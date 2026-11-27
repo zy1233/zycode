@@ -36,7 +36,9 @@ MOCK_REPLY = "Hello from mock"
 
 def _agent_command() -> list[str]:
     override = os.environ.get("PI_ACP_CONTRACT_COMMAND")
-    return shlex.split(override) if override else [sys.executable, "-m", "pi_agent_cli"]
+    if not override:
+        return [sys.executable, "-m", "pi_agent_cli"]
+    return shlex.split(override, posix=(os.name != "nt"))
 
 
 class RecordingClient:

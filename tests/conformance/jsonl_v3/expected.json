@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "description": "Expected replay semantics for pi JSONL v3 fixtures (shared by pi-python and pi-rust).",
+  "fixtures": [
+    {
+      "file": "linear.jsonl",
+      "session_id": "conf_linear_01",
+      "cwd": "/workspace/demo",
+      "parent_session": "/workspace/parent.jsonl",
+      "leaf_id": "e0000005",
+      "thinking_level": "high",
+      "model": {
+        "provider": "anthropic",
+        "modelId": "claude-3-7-sonnet"
+      },
+      "active_tools": ["read", "edit", "bash"],
+      "message_roles": ["user", "assistant"],
+      "extra_field_check": {
+        "entry_id": "e0000004",
+        "key": "futureField",
+        "value": "preserved-extra"
+      }
+    },
+    {
+      "file": "tree_compaction.jsonl",
+      "session_id": "conf_tree_01",
+      "cwd": "/workspace/demo",
+      "parent_session": null,
+      "leaf_id": "t0000010",
+      "label_check": {
+        "target_id": "t0000009",
+        "label": "checkpoint-1"
+      },
+      "message_roles": ["compactionSummary", "user", "assistant", "branchSummary"],
+      "compaction_summary": "Read README.md earlier",
+      "branch_summary": "Abandoned dead end"
+    }
+  ]
+}

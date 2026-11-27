@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "description": "Cross-language boundary contracts for all 7 built-in coding tools (read/write/edit/bash/grep/find/ls) and Invariant 8 ToolAnnotations.",
+  "annotations_matrix": {
+    "read": {"declared": true, "readOnlyHint": true},
+    "grep": {"declared": true, "readOnlyHint": true},
+    "find": {"declared": true, "readOnlyHint": true},
+    "ls": {"declared": true, "readOnlyHint": true},
+    "write": {"declared": false, "readOnlyHint": null},
+    "edit": {"declared": false, "readOnlyHint": null},
+    "bash": {"declared": false, "readOnlyHint": null}
+  },
+  "scenarios": {
+    "read_offset_limit": {
+      "lines": ["line1", "line2", "line3", "line4", "line5"],
+      "offset": 2,
+      "limit": 2,
+      "must_contain": ["line2", "line3"],
+      "must_not_contain": ["line1", "line4"]
+    },
+    "edit_crlf_preserved": {
+      "initial": "alpha\r\nbeta\r\ngamma\r\n",
+      "oldText": "beta",
+      "newText": "BETA",
+      "expected": "alpha\r\nBETA\r\ngamma\r\n"
+    },
+    "edit_ambiguous_rejected": {
+      "initial": "dup\ndup\n",
+      "oldText": "dup",
+      "newText": "unique"
+    }
+  }
+}

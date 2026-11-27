@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "spec": "docs/specs/2026-11-25-zycode-refactor-and-roadmap.md#324-zycodeworkspace-的-project-trust-强门控规范rm-3",
+  "description": "RM-3 zycode/workspace/* Project Trust gate matrix (Invariant 9 fail-closed: 0 git subprocesses on untrusted projects).",
+  "untrusted_error_code": "untrusted_project",
+  "methods": [
+    {"method": "zycode/workspace/register", "allowed_when_untrusted": true, "spawns_git": false},
+    {"method": "zycode/workspace/list", "allowed_when_untrusted": true, "spawns_git": false},
+    {"method": "zycode/workspace/remove", "allowed_when_untrusted": true, "spawns_git": false},
+    {"method": "zycode/workspace/worktree_create", "allowed_when_untrusted": false, "spawns_git": false},
+    {"method": "zycode/workspace/worktree_merge", "allowed_when_untrusted": false, "spawns_git": false},
+    {"method": "zycode/workspace/worktree_remove", "allowed_when_untrusted": false, "spawns_git": false},
+    {"method": "zycode/workspace/git_status", "allowed_when_untrusted": false, "spawns_git": false},
+    {"method": "zycode/workspace/git_diff", "allowed_when_untrusted": false, "spawns_git": false},
+    {"method": "zycode/workspace/stage", "allowed_when_untrusted": false, "spawns_git": false},
+    {"method": "zycode/workspace/commit", "allowed_when_untrusted": false, "spawns_git": false},
+    {"method": "zycode/workspace/push", "allowed_when_untrusted": false, "spawns_git": false}
+  ]
+}
