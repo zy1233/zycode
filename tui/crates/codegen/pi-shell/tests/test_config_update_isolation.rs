@@ -23,7 +23,7 @@ fn test_home() -> &'static PathBuf {
         // Keep so the directory survives the entire test process.
         let path = dir.keep();
         // SAFETY: called once at init before other threads touch this var.
-        unsafe { std::env::set_var("GROK_HOME", &path) };
+        unsafe { std::env::set_var("ZYCODE_HOME", &path) };
         path
     })
 }

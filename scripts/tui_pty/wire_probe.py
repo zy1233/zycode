@@ -51,7 +51,7 @@ IGNORED_METHODS = ("_x.ai/",)
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Variables of this harness: the same in every run, so they say nothing about a flag.
 HARNESS_ENV = re.compile(
-    r"^(PI_HOME|PI_AGENT_COMMAND|PI_USE_MOCK|PI_PYTHON|PI_TEST_.*|WIRE_.*|SPY_.*)$"
+    r"^(ZYCODE_HOME|PI_HOME|PI_AGENT_COMMAND|PI_USE_MOCK|PI_PYTHON|PI_TEST_.*|WIRE_.*|SPY_.*)$"
 )
 
 

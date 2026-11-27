@@ -87,7 +87,6 @@ from pi_agent_cli.config import (
     config_problem,
     load_config,
     load_local_env,
-    pi_home,
 )
 from pi_agent_cli.context_usage import (
     estimated_context_tokens,
@@ -150,6 +149,7 @@ from pi_agent_cli.trust_prompt import (
 )
 from pi_agent_cli.trust_store import TrustStore
 from pi_agent_core.coding_tools.path_utils import normalize_host_path
+from pi_agent_core.home import dual_home_notice_text, resolve_home
 from pi_agent_core.messages import ImageContent
 from pi_agent_core.types import MAX_TURNS_MESSAGE, StreamFn, ThinkingLevel
 from pi_agent_harness import (
@@ -241,7 +241,9 @@ class PiAcpAgent(Agent):
         extensions: list[Any] | None = None,
     ) -> None:
         self._conn = None
-        self._home = pi_home(home)
+        self._home_resolution = resolve_home(home)
+        self._home = self._home_resolution.read_path
+        self._dual_home_notified = False
         self._config = config if config is not None else load_config(self._home)
         self._stream_fn = stream_fn if stream_fn is not None else default_stream_fn()
         # The terminal login (``--setup``) is for an agent that reads its model and key from the
@@ -1500,6 +1502,7 @@ class PiAcpAgent(Agent):
         await self._notify_untrusted_project(session_id)
         await self._notify_failed_extensions(session_id)
         await self._notify_ignored_mcp_servers(session_id)
+        await self._notify_dual_home(session_id)
 
     async def _settle_project_trust(self, session_id: str) -> None:
         """Put the question about the project to the user, act on the answer, load extensions.
@@ -1713,6 +1716,18 @@ class PiAcpAgent(Agent):
         notice = ignored_mcp_servers_notice(names, extension_installed=mcp_extension_installed())
         if notice is None:
             return
+        await self._conn.session_update(
+            session_id=session_id, update=update_agent_message_text(notice)
+        )
+
+    async def _notify_dual_home(self, session_id: str) -> None:
+        """Emit a one-time notice when both ``~/.zycode`` and legacy ``~/.pi-python`` exist."""
+        if self._dual_home_notified or self._conn is None:
+            return
+        notice = dual_home_notice_text(self._home_resolution)
+        if notice is None:
+            return
+        self._dual_home_notified = True
         await self._conn.session_update(
             session_id=session_id, update=update_agent_message_text(notice)
         )

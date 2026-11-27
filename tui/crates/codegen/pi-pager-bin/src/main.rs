@@ -405,8 +405,10 @@ fn dispatch_python_setup(args: &PagerArgs) -> Option<i32> {
     }
     let (program, mut agent_args) = pi_pager::acp::spawn::pi_agent_command();
     agent_args.push("--setup".into());
+    let home = pi_shell::util::grok_home::grok_home();
     match print_mode::agent_command(&program, &agent_args)
-        .env("PI_HOME", pi_shell::util::grok_home::grok_home())
+        .env("ZYCODE_HOME", &home)
+        .env("PI_HOME", &home)
         .status()
     {
         Ok(status) => Some(status.code().unwrap_or(1)),

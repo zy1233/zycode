@@ -52,12 +52,20 @@ describe("failureNotice", () => {
 });
 
 describe("agentConfigPath", () => {
-  it("uses PI_HOME when it is set, and ~ in it", () => {
-    expect(agentConfigPath({ PI_HOME: "/x/home" }, "/h")).toBe(path.join("/x/home", "agent.toml"));
-    expect(agentConfigPath({ PI_HOME: "~/pi" }, "/h")).toBe(path.join("/h", "pi", "agent.toml"));
+  const none = (): boolean => false;
+
+  it("uses ZYCODE_HOME over PI_HOME and expands ~", () => {
+    expect(agentConfigPath({ ZYCODE_HOME: "/x/z", PI_HOME: "/x/p" }, "/h", none)).toBe(path.join("/x/z", "agent.toml"));
+    expect(agentConfigPath({ PI_HOME: "/x/home" }, "/h", none)).toBe(path.join("/x/home", "agent.toml"));
+    expect(agentConfigPath({ PI_HOME: "~/pi" }, "/h", none)).toBe(path.join("/h", "pi", "agent.toml"));
   });
-  it("uses ~/.pi-python otherwise", () => {
-    expect(agentConfigPath({}, "/h")).toBe(path.join("/h", ".pi-python", "agent.toml"));
-    expect(agentConfigPath({ PI_HOME: "" }, "/h")).toBe(path.join("/h", ".pi-python", "agent.toml"));
+
+  it("uses ~/.zycode on a fresh install, ignores GROK_HOME, and falls back to ~/.pi-python when only legacy exists", () => {
+    expect(agentConfigPath({}, "/h", none)).toBe(path.join("/h", ".zycode", "agent.toml"));
+    expect(agentConfigPath({ ZYCODE_HOME: "  ", PI_HOME: "", GROK_HOME: "/g" }, "/h", none)).toBe(
+      path.join("/h", ".zycode", "agent.toml"),
+    );
+    const onlyLegacy = (p: string): boolean => p === path.join("/h", ".pi-python");
+    expect(agentConfigPath({}, "/h", onlyLegacy)).toBe(path.join("/h", ".pi-python", "agent.toml"));
   });
 });

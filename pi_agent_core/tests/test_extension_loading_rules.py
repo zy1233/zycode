@@ -467,12 +467,13 @@ class TestExtensionHome:
 
         user = tmp_path / "user"
         user.mkdir()
+        monkeypatch.delenv("ZYCODE_HOME", raising=False)
         monkeypatch.delenv(HOME_ENV, raising=False)
         monkeypatch.setenv("HOME", str(user))
         monkeypatch.setenv("USERPROFILE", str(user))
         monkeypatch.setattr(Path, "home", classmethod(lambda cls: user))
         return SimpleNamespace(
-            default_ext=user / ".pi-python" / "extensions",
+            default_ext=user / ".zycode" / "extensions",
             env_home=tmp_path / "env-home",
             explicit_home=tmp_path / "explicit-home",
         )

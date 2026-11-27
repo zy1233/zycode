@@ -815,7 +815,7 @@ fn trust_folder_grants_and_resolves() {
     use pi_workspace::trust::{TrustStore, workspace_key};
     let home = tempfile::tempdir().expect("home tempdir");
     // The guards drop before `home` does: the variables are put back, then the directory goes.
-    let _home_env = crate::test_util::EnvVarGuard::set("GROK_HOME", home.path());
+    let _home_env = crate::test_util::EnvVarGuard::set("ZYCODE_HOME", home.path());
     let _release = simulate_release_build();
     let repo = tempfile::tempdir().expect("repo tempdir");
     let workspace = workspace_key(repo.path());

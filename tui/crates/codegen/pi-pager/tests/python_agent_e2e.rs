@@ -68,7 +68,7 @@ fn env() -> &'static Env {
             std::env::set_var("PI_HOME", &home);
             std::env::set_var("PI_USE_MOCK", "1");
             std::env::set_var("PI_E2E_MARK", &mark);
-            for stale in ["PI_PYTHON", "GROK_HOME", "GROK_SANDBOX"] {
+            for stale in ["ZYCODE_HOME", "PI_PYTHON", "GROK_HOME", "GROK_SANDBOX"] {
                 std::env::remove_var(stale);
             }
         }

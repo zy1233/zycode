@@ -133,7 +133,7 @@ timeout_minutes = 60
 # Several pager tests assert colour / cursor output and need a capable terminal environment.
 # The home / agent / sandbox variables are unset so a developer's shell cannot change results
 # (`PI_HOME` outranks the `GROK_HOME` that the config-isolation tests set for themselves).
-unset_env = ["NO_COLOR", "PI_HOME", "GROK_HOME", "PI_AGENT_COMMAND", "PI_PYTHON", "GROK_SANDBOX"]
+unset_env = ["NO_COLOR", "ZYCODE_HOME", "PI_HOME", "GROK_HOME", "PI_AGENT_COMMAND", "PI_PYTHON", "GROK_SANDBOX"]
 
 [test.env]
 TERM = "xterm-256color"
@@ -354,6 +354,14 @@ targets = [
 ]
 reference_passed = 105
 min_passed = 100
+
+# Single source of truth home-directory resolver + cross-language RM-7 conformance vectors
+# (`tests/conformance/home-dir-vectors.json`): 6 unit tests + 1 vector-table integration test.
+[[test.suite]]
+package = "pi-home"
+targets = ["--lib", "--test", "home_dir_conformance"]
+reference_passed = 7
+min_passed = 7
 
 [release]
 profile = "release-dist"

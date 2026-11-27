@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from pi_agent_cli.config import CliConfig, load_config, pi_home
+from pi_agent_cli.config import CliConfig, load_config
 from pi_agent_cli.extension_notices import failed_extensions_notice
 from pi_agent_cli.extension_trust import (
     ProjectTrust,
@@ -18,6 +18,7 @@ from pi_agent_cli.extension_trust import (
     untrusted_project_notice,
 )
 from pi_agent_cli.factory import create_session_harness, default_stream_fn, load_session_resources
+from pi_agent_core.home import dual_home_notice_text, resolve_home
 from pi_agent_harness import JsonlSessionRepo
 
 
@@ -110,7 +111,11 @@ async def run_print(
     if not text:
         print("error: empty prompt", flush=True)
         return 2
-    home_path = pi_home(home)
+    resolution = resolve_home(home)
+    home_path = resolution.read_path
+    dual_notice = dual_home_notice_text(resolution)
+    if dual_notice is not None:
+        print(dual_notice, file=sys.stderr, flush=True)
     sessions_dir = home_path / "sessions"
     sessions_dir.mkdir(parents=True, exist_ok=True)
     cwd_s = str(Path(cwd).resolve() if cwd is not None else Path.cwd())

@@ -81,6 +81,7 @@ async function rig(toml: (port: number) => string) {
   mkdirSync(home);
   writeFileSync(path.join(home, "agent.toml"), toml(port));
   setEnv({
+    ZYCODE_HOME: home,
     PI_HOME: home,
     ZYCODE_TEST_KEY: "sk-think-0123456789",
     PI_USE_MOCK: undefined,

@@ -938,7 +938,7 @@ mod tests {
         // remote flag is unambiguously the only enable being dropped here.)
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("GROK_HOME", home.path());
+        let _home = EnvVarGuard::set("ZYCODE_HOME", home.path());
         let _flag = EnvVarGuard::unset("GROK_FOLDER_TRUST");
 
         let remote = RemoteSettings {
@@ -963,7 +963,7 @@ mod tests {
         // process-per-test makes grok_home()'s OnceLock pick up the temp dir.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("GROK_HOME", home.path());
+        let _home = EnvVarGuard::set("ZYCODE_HOME", home.path());
         let _flag = EnvVarGuard::unset("GROK_FOLDER_TRUST");
 
         let remote = RemoteSettings {
@@ -986,7 +986,7 @@ mod tests {
         // never prompts). GROK_HOME isolated so on-disk config can't influence it.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("GROK_HOME", home.path());
+        let _home = EnvVarGuard::set("ZYCODE_HOME", home.path());
         let _flag = EnvVarGuard::set("GROK_FOLDER_TRUST", Path::new("1"));
 
         assert!(!feature_enabled_for_build(None, true));
@@ -999,7 +999,7 @@ mod tests {
         // GROK_FOLDER_TRUST unset so only the default applies.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("GROK_HOME", home.path());
+        let _home = EnvVarGuard::set("ZYCODE_HOME", home.path());
         let _flag = EnvVarGuard::unset("GROK_FOLDER_TRUST");
 
         assert!(feature_enabled_for_build(None, false));
@@ -1031,7 +1031,7 @@ mod tests {
         // and ENV_LOCK-serialized so toggling GROK_TEST_VERSION is race-safe.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("GROK_HOME", home.path());
+        let _home = EnvVarGuard::set("ZYCODE_HOME", home.path());
         let _unset = EnvVarGuard::unset(pi_version::TEST_VERSION_ENV);
         if option_env!("GROK_VERSION").is_some() {
             return; // a release-stamped test binary is not a local build
@@ -1078,7 +1078,7 @@ mod tests {
         // GROK_HOME-isolated so the seed/deny hit a temp store, not the real file.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _env = EnvVarGuard::set("GROK_HOME", home.path());
+        let _env = EnvVarGuard::set("ZYCODE_HOME", home.path());
         let _sim = simulate_release_build();
         let tmp = repo_tmp();
         let key = workspace_key(tmp.path());
@@ -1107,7 +1107,7 @@ mod tests {
         // GROK_HOME-isolated so the grant writes to a temp store.
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
-        let _env = EnvVarGuard::set("GROK_HOME", home.path());
+        let _env = EnvVarGuard::set("ZYCODE_HOME", home.path());
         let _sim = simulate_release_build();
         // Distinct git roots so `workspace_key` keeps parent/child as separate
         // keys (the child's own `.git` stops discovery at the child).

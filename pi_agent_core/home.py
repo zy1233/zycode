@@ -1,28 +1,309 @@
-"""Where pi-python keeps its user-level files: config, extensions, sessions, workflows.
+"""Where zycode / pi-python keeps its user-level files: config, extensions, sessions, workflows.
 
-One resolver for every component. The CLI, the extension loader and the extensions
-themselves used to disagree: the CLI honoured ``PI_HOME`` while the loader and the
-workflow extension went to ``Path.home() / ".pi-python"`` directly, so a session started
-with ``PI_HOME`` set read its config from one place and its extensions and workflow
-journals from another.
+One resolver for every component (RM-7 single source of truth, shared with Rust `pi-home`
+and TypeScript `vscode/src/core/first-run.ts` via `tests/conformance/home-dir-vectors.json`):
+
+1. Explicit ``override`` argument (if given), with leading ``~`` expanded.
+2. ``$ZYCODE_HOME`` (trimmed; non-empty wins), with leading ``~`` expanded.
+3. ``$PI_HOME`` (trimmed; non-empty wins), with leading ``~`` expanded.
+   (``$GROK_HOME`` is ignored.)
+4. When no env override is active:
+   - Rule A: if ``~/.zycode`` exists -> read & write ``~/.zycode``
+     (emit a one-time dual-home notice if ``~/.pi-python`` also exists and
+     ``~/.zycode/.migrated-from-pi-python`` is absent).
+   - Rule B: else if ``~/.pi-python`` exists -> sticky read & write ``~/.pi-python``
+     (never silently create ``~/.zycode`` behind the user's back).
+   - Rule C: else (fresh install) -> read & write ``~/.zycode``.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
+import stat
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
+ZYCODE_HOME_ENV = "ZYCODE_HOME"
 HOME_ENV = "PI_HOME"
+ZYCODE_DIR_NAME = ".zycode"
+LEGACY_DIR_NAME = ".pi-python"
+MIGRATION_MARKER = ".migrated-from-pi-python"
+
+HomeSource = Literal[
+    "override",
+    "ZYCODE_HOME",
+    "PI_HOME",
+    "default_zycode",
+    "legacy_pi_python",
+]
+
+_SEP_RE = re.compile(r"[/\\]+")
+
+
+@dataclass(frozen=True)
+class HomeResolution:
+    """Resolved user home directory and its metadata.
+
+    ``read_path`` and ``write_path`` are always equal (sticky read+write rule).
+    """
+
+    read_path: Path
+    write_path: Path
+    source: HomeSource
+    dual_home_notice: bool = False
+    legacy_path: Path | None = None
+
+    @property
+    def path(self) -> Path:
+        return self.read_path
+
+
+@dataclass(frozen=True)
+class HomeMigrationResult:
+    """Summary of an explicit ``~/.pi-python`` -> ``~/.zycode`` migration."""
+
+    source: Path
+    target: Path
+    copied: tuple[str, ...]
+    overwritten: tuple[str, ...]
+    skipped_existing: tuple[str, ...]
+    marker_path: Path
+    dry_run: bool
+
+
+def _expand_tilde(raw: str, user_home: Path) -> Path:
+    if raw == "~":
+        return user_home
+    if raw.startswith(("~/", "~\\")):
+        rest = raw[2:]
+        parts = [part for part in _SEP_RE.split(rest) if part]
+        return user_home.joinpath(*parts) if parts else user_home
+    return Path(raw).expanduser()
+
+
+def resolve_home(
+    override: Path | str | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    user_home: Path | None = None,
+) -> HomeResolution:
+    """Resolve the zycode/pi-python home directory according to RM-7 §2.4.1."""
+    base_home = Path(user_home) if user_home is not None else Path.home()
+
+    if override is not None:
+        raw_override = str(override).strip()
+        resolved = _expand_tilde(raw_override, base_home)
+        return HomeResolution(
+            read_path=resolved,
+            write_path=resolved,
+            source="override",
+            dual_home_notice=False,
+        )
+
+    environ = os.environ if env is None else env
+
+    for env_name in (ZYCODE_HOME_ENV, HOME_ENV):
+        raw = environ.get(env_name)
+        if raw is not None:
+            trimmed = raw.strip()
+            if trimmed:
+                resolved = _expand_tilde(trimmed, base_home)
+                source: HomeSource = "ZYCODE_HOME" if env_name == ZYCODE_HOME_ENV else "PI_HOME"
+                return HomeResolution(
+                    read_path=resolved,
+                    write_path=resolved,
+                    source=source,
+                    dual_home_notice=False,
+                )
+
+    zycode_dir = base_home / ZYCODE_DIR_NAME
+    legacy_dir = base_home / LEGACY_DIR_NAME
+    zycode_exists = zycode_dir.exists()
+    legacy_exists = legacy_dir.exists()
+
+    if zycode_exists:
+        migrated = (zycode_dir / MIGRATION_MARKER).exists()
+        notice = legacy_exists and not migrated
+        return HomeResolution(
+            read_path=zycode_dir,
+            write_path=zycode_dir,
+            source="default_zycode",
+            dual_home_notice=notice,
+            legacy_path=legacy_dir if legacy_exists else None,
+        )
+
+    if legacy_exists:
+        return HomeResolution(
+            read_path=legacy_dir,
+            write_path=legacy_dir,
+            source="legacy_pi_python",
+            dual_home_notice=False,
+            legacy_path=legacy_dir,
+        )
+
+    return HomeResolution(
+        read_path=zycode_dir,
+        write_path=zycode_dir,
+        source="default_zycode",
+        dual_home_notice=False,
+    )
 
 
 def pi_home(override: Path | str | None = None) -> Path:
-    """The pi-python home directory (the ``.pi-python`` directory itself).
+    """The zycode / pi-python home directory itself.
 
-    ``override`` if given, else ``$PI_HOME``, else ``~/.pi-python``. ``~`` is expanded.
+    Precedence: ``override`` > ``$ZYCODE_HOME`` > ``$PI_HOME`` > ``~/.zycode``
+    (with sticky fallback to ``~/.pi-python`` when ``~/.zycode`` does not exist
+    and ``~/.pi-python`` does).
     """
-    if override is not None:
-        return Path(override).expanduser()
-    raw = os.environ.get(HOME_ENV)
-    if raw:
-        return Path(raw).expanduser()
-    return Path.home() / ".pi-python"
+    return resolve_home(override).read_path
+
+
+def dual_home_notice_text(resolution: HomeResolution) -> str | None:
+    """One-time startup notice when both ``~/.zycode`` and ``~/.pi-python`` exist."""
+    if not resolution.dual_home_notice:
+        return None
+    legacy = resolution.legacy_path or (resolution.read_path.parent / LEGACY_DIR_NAME)
+    return (
+        f"Using {resolution.read_path} as your zycode home, while legacy data still exists "
+        f"in {legacy}. Run `zycode migrate-home` (or `pi-agent-cli migrate-home`) to merge "
+        f"your old config/sessions into {resolution.read_path}, or set ZYCODE_HOME / PI_HOME "
+        "explicitly."
+    )
+
+
+def _atomic_write_bytes(dest: Path, data: bytes, mode: int | None = None) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".migrate-", dir=dest.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+        if mode is not None and os.name == "posix":
+            os.chmod(tmp_path, mode)
+        os.replace(tmp_path, dest)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _atomic_copy_file(src: Path, dest: Path) -> None:
+    src_stat = src.stat()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".migrate-", dir=dest.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as out_handle, src.open("rb") as in_handle:
+            while True:
+                chunk = in_handle.read(65536)
+                if not chunk:
+                    break
+                out_handle.write(chunk)
+            out_handle.flush()
+        if os.name == "posix":
+            os.chmod(tmp_path, stat.S_IMODE(src_stat.st_mode))
+        os.replace(tmp_path, dest)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def migrate_home(
+    *,
+    user_home: Path | None = None,
+    source: Path | None = None,
+    target: Path | None = None,
+    force: bool = False,
+    dry_run: bool = False,
+) -> HomeMigrationResult:
+    """Explicitly copy/merge legacy ``~/.pi-python`` into ``~/.zycode``.
+
+    - Never deletes or modifies ``source`` (kept intact as backup).
+    - Existing files in ``target`` are skipped unless ``force=True``.
+    - Writes ``.migrated-from-pi-python`` marker atomically inside ``target`` when not ``dry_run``.
+    """
+    base_home = Path(user_home) if user_home is not None else Path.home()
+    src_root = Path(source).expanduser() if source is not None else base_home / LEGACY_DIR_NAME
+    dst_root = Path(target).expanduser() if target is not None else base_home / ZYCODE_DIR_NAME
+
+    if not src_root.exists() or not src_root.is_dir():
+        raise FileNotFoundError(f"Legacy home directory does not exist: {src_root}")
+    if src_root.resolve() == dst_root.resolve():
+        raise ValueError(f"Source and target home directories are identical: {src_root}")
+
+    copied: list[str] = []
+    overwritten: list[str] = []
+    skipped_existing: list[str] = []
+
+    if not dry_run:
+        dst_root.mkdir(parents=True, exist_ok=True)
+
+    for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+        dirnames.sort()
+        filenames.sort()
+        current = Path(dirpath)
+        rel_dir = current.relative_to(src_root)
+
+        if not dry_run and rel_dir != Path("."):
+            (dst_root / rel_dir).mkdir(parents=True, exist_ok=True)
+
+        for filename in filenames:
+            if rel_dir == Path(".") and filename == MIGRATION_MARKER:
+                continue
+            src_file = current / filename
+            rel_path = (rel_dir / filename).as_posix() if rel_dir != Path(".") else filename
+            dst_file = dst_root / rel_dir / filename
+            already_exists = dst_file.exists() or dst_file.is_symlink()
+
+            if already_exists and not force:
+                skipped_existing.append(rel_path)
+                continue
+
+            if not dry_run:
+                if src_file.is_symlink():
+                    link_target = os.readlink(src_file)
+                    dst_file.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_link = dst_file.parent / f".migrate-link-{os.getpid()}-{filename}"
+                    tmp_link.unlink(missing_ok=True)
+                    os.symlink(link_target, tmp_link)
+                    os.replace(tmp_link, dst_file)
+                else:
+                    _atomic_copy_file(src_file, dst_file)
+
+            if already_exists:
+                overwritten.append(rel_path)
+            else:
+                copied.append(rel_path)
+
+    marker_path = dst_root / MIGRATION_MARKER
+    if not dry_run:
+        payload = {
+            "version": 1,
+            "migrated_at": datetime.now(UTC).isoformat(),
+            "source": str(src_root),
+            "copied": len(copied),
+            "overwritten": len(overwritten),
+            "skipped_existing": len(skipped_existing),
+        }
+        _atomic_write_bytes(
+            marker_path,
+            (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+            mode=0o600,
+        )
+
+    return HomeMigrationResult(
+        source=src_root,
+        target=dst_root,
+        copied=tuple(copied),
+        overwritten=tuple(overwritten),
+        skipped_existing=tuple(skipped_existing),
+        marker_path=marker_path,
+        dry_run=dry_run,
+    )

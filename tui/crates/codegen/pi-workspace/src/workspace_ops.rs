@@ -272,11 +272,13 @@ fn repos_manifest_search_dirs(start: &std::path::Path) -> Vec<std::path::PathBuf
     let rel = pi_workspace_types::rpc::repos::REPOS_MANIFEST_RELATIVE_PATH;
     #[allow(deprecated)]
     let home = std::env::home_dir();
-    let mut global_manifests = Vec::with_capacity(2);
-    if let Some(v) = std::env::var_os("GROK_HOME")
-        && !v.is_empty()
-    {
-        global_manifests.push(std::path::PathBuf::from(v).join("repos.json"));
+    let mut global_manifests = Vec::with_capacity(3);
+    for env_name in ["ZYCODE_HOME", "PI_HOME"] {
+        if let Some(v) = std::env::var_os(env_name)
+            && !v.is_empty()
+        {
+            global_manifests.push(std::path::PathBuf::from(v).join("repos.json"));
+        }
     }
     if let Some(user_home) = pi_config::user_grok_home() {
         global_manifests.push(user_home.join("repos.json"));
