@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from pi_chat_gateway import cli
-from pi_chat_gateway.config import load_config, load_credentials
+from pi_chat_gateway.config import ConfigError, load_config, load_credentials
 from pi_chat_gateway.store import Owner, Store
 
 
@@ -24,6 +24,25 @@ def test_the_template_is_a_valid_configuration(home: Path, project: Path):
     config = load_config(home)
     assert config.start_mode == "ask" and config.project("demo").path == project.resolve()
     assert load_credentials(config)["feishu"]["app_secret"] == "secret-1"
+
+
+@pytest.mark.parametrize("kind", ["slack", "wecom"])
+def test_the_template_of_each_platform_is_a_valid_configuration(
+    home: Path, project: Path, kind: str
+):
+    (home / "chat.toml").write_text(cli._template("demo", project, kind, "", kind), "utf-8")
+    (platform,) = load_config(home).platforms
+    assert (platform.id, platform.type, platform.domain) == (kind, kind, "")
+
+
+def test_a_feishu_key_on_another_platform_is_refused(home: Path, project: Path):
+    text = cli._template("demo", project, "slack", "", "slack") + 'domain = "lark"\n'
+    text = text.replace('type = "slack"\n', 'type = "slack"\ndomain = "lark"\n').rsplit(
+        'domain = "lark"\n', 1
+    )[0]
+    (home / "chat.toml").write_text(text, "utf-8")
+    with pytest.raises(ConfigError, match="domain is for a feishu platform"):
+        load_config(home)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="mode bits")

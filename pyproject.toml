@@ -96,6 +96,7 @@ select = [
 "packages/pi-dynamic-workflows/pi_dynamic_workflows/builtin_workflows.py" = ["E501"]
 # The gateway's own words in Chinese use full-width punctuation, which RUF001 reads as confusable.
 "packages/pi-chat-gateway/pi_chat_gateway/texts.py" = ["RUF001", "E501"]
+"packages/pi-chat-gateway/tests/test_chat_wecom.py" = ["RUF001"]  # Chinese text
 
 [tool.ruff.lint.isort]
 known-first-party = ["pi_agent_core", "pi_agent_harness", "pi_agent_cli", "pi_chat_gateway"]

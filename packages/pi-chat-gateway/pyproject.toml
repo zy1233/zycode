@@ -33,6 +33,10 @@ dependencies = [
 [project.optional-dependencies]
 # The long connection and `card.action.trigger` handling were written against lark-oapi 1.9.0.
 feishu = ["lark-oapi>=1.9,<2"]
+# Socket Mode and the async Web API client (aiohttp); written against slack-sdk 3.48.0.
+slack = ["slack-sdk>=3.40,<4", "aiohttp>=3.9"]
+# The official WeCom smart-bot SDK (WecomTeam), long connection; written against 1.0.2.
+wecom = ["wecom-aibot-python-sdk>=1.0.2,<2"]
 
 [project.scripts]
 zycode-chat = "pi_chat_gateway.cli:main"

@@ -1,19 +1,21 @@
 # pi-chat-gateway-py
 
-Use the [zycode](https://github.com/zy1233/zycode) coding agent from a chat app. Version 0.1 speaks
-to **Feishu / Lark** and is for one person: the owner of the bot.
+Use the [zycode](https://github.com/zy1233/zycode) coding agent from a chat app: **Feishu / Lark**,
+**Slack** and **WeCom (企业微信)**. Version 0.1 is for one person: the owner of the bot.
 
 The gateway (`zycode-chat`) is one more standard [ACP](https://agentclientprotocol.com) client,
-like the VS Code extension and `zypi`. It keeps a long connection to Feishu (it connects out, so
-no public port is needed), turns your messages into prompts, and starts one `zycode-agent` per
+like the VS Code extension and `zypi`. It keeps a long connection to each platform (Feishu's
+long connection, Slack's Socket Mode, WeCom's smart-bot long connection: it connects out, so no
+public port is needed), turns your messages into prompts, and starts one `zycode-agent` per
 project on your machine. The agent does the work there; the chat shows it and asks you to approve.
 
 Design: [docs/specs/2026-11-28-chat-gateway-design.md](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-11-28-chat-gateway-design.md).
 
 Status: alpha, not published on PyPI yet. It is tested against the real agent with a fake chat
-platform, and the Feishu adapter is tested with hand-built events and a fake SDK client. It was
-run once against a live Feishu tenant on macOS, on 2026-11-29 (see [Live check](#live-check-2026-11-29));
-what that run did not cover is under [Not verified](#not-verified).
+platform, and each adapter is tested with hand-built events and a fake SDK client. Feishu was run
+against a live tenant on macOS on 2026-11-29 (see [Live check](#live-check-2026-11-29)). Slack and
+WeCom have not met a live workspace or tenant yet; what that leaves open is under
+[Not verified](#not-verified).
 
 ## What it does
 
@@ -73,15 +75,36 @@ does not guard what a call reads.
 1. Install it next to the agent (Python 3.11+). In a checkout of the repository:
 
    ```bash
-   pip install -e "./packages/pi-chat-gateway[feishu]"
+   pip install -e "./packages/pi-chat-gateway[feishu]"   # or [slack], [wecom], or several
    ```
+
+   Each platform's SDK is an extra: `lark-oapi` (Feishu), `slack-sdk` and `aiohttp` (Slack),
+   and the official `wecom-aibot-python-sdk` (WeCom).
 
    The agent must be 1.2.0 or later (steer and `/btw`). The gateway uses `zycode-agent` if it
    finds one next to itself or on `PATH`, else `python -m pi_agent_cli` of its own environment;
    `agent_command` in `chat.toml` overrides both. The agent needs a model in
    `~/.pi-python/agent.toml` as usual (`zycode-agent --setup`).
 
-2. In the Feishu (or Lark) developer console, create an app in your tenant:
+2. Make the bot on the platform's side ([Feishu / Lark](#feishu--lark), [Slack](#slack),
+   [WeCom](#wecom-企业微信) below).
+
+3. Run `zycode-chat setup`. It asks for the project and the platform, writes
+   `~/.pi-python/chat.toml` (the first time) and `~/.pi-python/chat/credentials.toml`, then tests
+   the credentials (Feishu and Slack: it reads the bot's identity; WeCom: not until `run`, because
+   connecting would take the bot's one long connection from a gateway that runs). It prints the
+   platform's steps again.
+
+4. Run `zycode-chat run`, then `zycode-chat pair` in another terminal and send the code it prints
+   to the bot in a direct chat: `/pair ABCD-EFGH`. The code is good for 10 minutes and one use.
+
+To run it as a service, start `zycode-chat run` from a systemd user unit, a launchd agent or a
+Windows scheduled task. With `env = "login-shell"` (the default on Linux and macOS) the agents get
+the environment of your login shell, so `bash` finds the same programs as in a terminal.
+
+### Feishu / Lark
+
+In the Feishu (or Lark) developer console, create an app in your tenant:
    - add the **Bot** capability;
    - grant the permissions to receive the messages users send to the bot (direct chats and
      @mentions in groups), to send messages as the app, to read message resources (images), to
@@ -106,15 +129,61 @@ does not guard what a call reads.
    - publish a version and have it approved in your tenant (with only you, or up to 5 more
      members, in its availability, Feishu publishes it with no review).
 
-3. Run `zycode-chat setup`. It writes `~/.pi-python/chat.toml` (the first time) and
-   `~/.pi-python/chat/credentials.toml`, then reads the bot's identity to test the credentials.
+### Slack
 
-4. Run `zycode-chat run`, then `zycode-chat pair` in another terminal and send the code it prints
-   to the bot in a direct chat: `/pair ABCD-EFGH`. The code is good for 10 minutes and one use.
+On https://api.slack.com/apps, **Create New App > From a manifest**, pick the workspace, paste
+this manifest and install the app:
 
-To run it as a service, start `zycode-chat run` from a systemd user unit, a launchd agent or a
-Windows scheduled task. With `env = "login-shell"` (the default on Linux and macOS) the agents get
-the environment of your login shell, so `bash` finds the same programs as in a terminal.
+```json
+{
+  "display_information": {"name": "zycode"},
+  "features": {
+    "bot_user": {"display_name": "zycode", "always_online": true},
+    "app_home": {"messages_tab_enabled": true, "messages_tab_read_only_enabled": false}
+  },
+  "oauth_config": {"scopes": {"bot": ["app_mentions:read", "chat:write", "im:history",
+    "im:write", "reactions:write", "files:read"]}},
+  "settings": {
+    "event_subscriptions": {"bot_events": ["app_mention", "message.im"]},
+    "interactivity": {"is_enabled": true},
+    "socket_mode_enabled": true,
+    "token_rotation_enabled": false
+  }
+}
+```
+
+Then **Basic Information > App-Level Tokens**: generate one with the scope `connections:write`
+(`xapp-...`); **OAuth & Permissions**: the Bot User OAuth Token (`xoxb-...`). `setup` asks for
+both. Invite the app to a channel that you list under `[[channels]]` (its id starts with `C`).
+
+How the gateway uses Slack: a direct message to the app, or an @mention in a bound channel,
+which starts a thread (the thread is the session). Cards are Block Kit messages (a header,
+sections of at most 3,000 characters, a context line, buttons), posted with link and media
+unfurls off; a turn card is updated with `chat.update` every 1.5 s at most. The streaming API
+(`chat.startStream`) is not used yet. A warning for the person who tapped a button (a stranger,
+a closed request) is an ephemeral message. Images are downloaded with the bot token from Slack's
+own hosts only.
+
+### WeCom (企业微信)
+
+In the WeCom admin console, create a smart bot (智能机器人) in API mode with the **long
+connection** (长连接), copy its Bot ID and Secret, set who may use it (可见范围), and add it to a
+group that you list under `[[channels]]` (the group's `chatid`). Send the bot a message first: it
+can write only to a chat that wrote to it. One bot keeps one long connection, so run one gateway
+per bot (a second one takes the connection over, and the first logs it).
+
+How the gateway uses WeCom, by the platform's rules (its long-connection docs, read 2026-11-29):
+
+- A reply goes to the last message of the chat (for 24 hours); without one the gateway sends
+  proactively. A turn card is a stream reply (the whole text in each frame, 20,000 bytes at
+  most), updated every 2.5 s: replies and proactive messages share 30 a minute per chat. A
+  stream ends after 10 minutes, so a longer turn goes on in a new message.
+- An approval is the whole request as Markdown, then a button card (its subtitle holds 112
+  characters). A tap changes the card in place (the platform allows that within 5 seconds of the
+  tap only); an approval that times out or is cancelled gets a line of its own instead.
+- No reactions: a steer that is queued gets a line. No threads: a group has one current session,
+  as a direct chat has (`/new` starts the next one).
+- Images in direct chats are downloaded and decrypted by the SDK; WeCom sends none from groups.
 
 ## `chat.toml`
 
@@ -141,9 +210,18 @@ domain = "feishu"                # feishu (open.feishu.cn) | lark (open.larksuit
 # tenant = "..."                 # empty: the tenant of the owner, learned at pairing
 cardkit = true                   # streaming turn cards (scope cardkit:card:write); false: plain
 
+# [[platforms]]                  # Slack: credentials bot_token (xoxb-) and app_token (xapp-)
+# id = "slack"
+# type = "slack"
+# tenant = "T..."                # the workspace; empty: the owner's, learned at pairing
+
+# [[platforms]]                  # WeCom: credentials bot_id and secret
+# id = "wecom"
+# type = "wecom"
+
 [[channels]]                     # optional
 platform = "feishu"
-chat_id = "oc_..."
+chat_id = "oc_..."               # Slack: C...; WeCom: the group's chatid
 project = "zycode"
 users = []                       # besides the owner, who may talk to the agent there
 approvers = []                   # besides the owner, who may approve there
@@ -230,6 +308,12 @@ after the turn card was posted, so it stood below the answer; and it counted tur
 
 ## Not verified
 
+- **Slack and WeCom have not run against a live workspace or tenant.** Their adapters follow the
+  platforms' docs as read on 2026-11-29, and are tested with hand-built events and fake clients.
+  Open: the manifest above, the Socket Mode envelopes, Block Kit and `mrkdwn` as Slack shows them,
+  `chat.update` limits in a busy workspace; WeCom's stream and template-card bodies, the button
+  styles (taken as 1 primary, 2 plain, 3 danger), Markdown as the clients show it, whether stream
+  updates count against the 30 a minute, a group's `chatid` and @mention text.
 - Lark (the international domain), Feishu on Linux or Windows, and the Feishu mobile apps.
 - Groups: a bound channel, threads, @mentions and approvals sent to the owner's direct chat.
 - Images in messages, the ❌ reaction (`CrossMark`), the approval timeout, `/new`, `/project`,
@@ -253,4 +337,6 @@ pytest packages/pi-chat-gateway/tests
 ```
 
 The tests start real agents with the mock LLM and with the scripted tool agent of
-`packages/pi-agent-cli/tests`; nothing goes to the network. The Feishu tests need `lark-oapi`.
+`packages/pi-agent-cli/tests`; nothing goes to the network. The Feishu, Slack and WeCom tests
+need their SDKs (`lark-oapi`, `slack-sdk`, `wecom-aibot-python-sdk`) and are skipped without
+them.

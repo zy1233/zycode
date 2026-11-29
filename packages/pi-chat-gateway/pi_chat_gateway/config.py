@@ -28,14 +28,18 @@ from .texts import LANGUAGES
 CONFIG_FILE = "chat.toml"
 CREDENTIALS_FILE = Path("chat") / "credentials.toml"
 
-PLATFORM_TYPES = ("feishu",)
+PLATFORM_TYPES = ("feishu", "slack", "wecom")
 FEISHU_DOMAINS = ("feishu", "lark")
 START_MODES = ("ask", "auto")
 TOOL_OUTPUT = ("none",)
 ENV_MODES = ("login-shell", "inherit")
 
 # What each platform needs in credentials.toml.
-REQUIRED_CREDENTIALS: dict[str, tuple[str, ...]] = {"feishu": ("app_id", "app_secret")}
+REQUIRED_CREDENTIALS: dict[str, tuple[str, ...]] = {
+    "feishu": ("app_id", "app_secret"),
+    "slack": ("bot_token", "app_token"),  # xoxb-..., and the app-level xapp-... for Socket Mode
+    "wecom": ("bot_id", "secret"),  # the smart bot (智能机器人) of 企业微信, long connection
+}
 
 
 class ConfigError(ValueError):
@@ -54,10 +58,10 @@ class PlatformConfig:
 
     id: str
     type: str
-    # The tenant (Feishu: ``tenant_key``) whose events are taken. Empty: the tenant of the
-    # owner, learned at pairing.
+    # The tenant whose events are taken (Feishu: ``tenant_key``; Slack: the workspace's team id;
+    # WeCom: the bot id). Empty: the tenant of the owner, learned at pairing.
     tenant: str = ""
-    domain: str = "feishu"
+    domain: str = "feishu"  # Feishu only: feishu | lark
     # Pins the owner by id. Empty: the owner is whoever pairs (stored in state.sqlite).
     owner: str = ""
     # Feishu: stream turn cards as CardKit entities (needs the scope ``cardkit:card:write``).
@@ -325,12 +329,18 @@ def _platform(item: Mapping[str, Any], source: str) -> PlatformConfig:
     if not platform_id or not kind:
         raise ConfigError(f"{source}: each [[platforms]] needs an id and a type.")
     _choice(kind, PLATFORM_TYPES, f"type of platform {platform_id!r}", source)
-    domain = _choice(
-        _str(item, "domain", "feishu", source),
-        FEISHU_DOMAINS,
-        f"domain of platform {platform_id!r}",
-        source,
-    )
+    domain = ""
+    if kind == "feishu":
+        domain = _choice(
+            _str(item, "domain", "feishu", source),
+            FEISHU_DOMAINS,
+            f"domain of platform {platform_id!r}",
+            source,
+        )
+    else:
+        for key in ("domain", "cardkit"):
+            if key in item:
+                raise ConfigError(f"{source}: {key} is for a feishu platform, not {kind}.")
     return PlatformConfig(
         id=platform_id,
         type=kind,

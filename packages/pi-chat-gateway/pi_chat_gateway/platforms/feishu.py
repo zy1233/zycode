@@ -388,6 +388,10 @@ class FeishuAdapter:
         # The connection thread is a daemon; it ends with the process.
         self._sink = None
 
+    async def check(self) -> str:
+        """The bot's open_id (``zycode-chat setup`` shows it): the credentials work."""
+        return await self.fetch_bot_open_id()
+
     async def fetch_bot_open_id(self) -> str:
         request = (
             lark.BaseRequest.builder()

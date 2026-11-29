@@ -358,3 +358,23 @@ async def test_what_another_process_wrote_is_one_line_not_part_of_the_turn(
         assert not [s for s in platform.sent if not s.live and line in s.text]
         assert "typed in the editor" not in second.text, "history is not drawn into the turn"
         assert "Hello from mock" in second.text
+
+
+async def test_on_a_platform_without_threads_a_group_has_one_session(home: Path, project: Path):
+    # WeCom has no threads: each mention would otherwise start a session of its own.
+    from pi_chat_gateway.config import ChannelConfig
+    from pi_chat_gateway.platforms.base import Capabilities
+
+    config = make_config(home, project, channels=(ChannelConfig("fake", "oc_group", "demo"),))
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        platform.capabilities = Capabilities(threads=False, reactions=False)
+        await platform.say("first", chat_id="oc_group", is_dm=False)
+        await platform.wait_for(lambda: len(_finished_turns(platform)) == 1, 120)
+        await platform.say("second", chat_id="oc_group", is_dm=False)
+        await platform.wait_for(lambda: len(_finished_turns(platform)) == 2, 120)
+        keys = [key for key in gateway.runners if key.chat_id == "oc_group"]
+        assert [key.thread_key for key in keys] == [""]
+        assert len(list((home / "sessions").glob("*.jsonl"))) == 1, "both turns in one session"

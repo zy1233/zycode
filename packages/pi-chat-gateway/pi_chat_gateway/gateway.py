@@ -233,6 +233,11 @@ class Gateway:
         chat = message.chat
         if chat.is_dm:
             return BindingKey(chat.platform, chat.chat_id, "")
+        adapter = self.adapters.get(chat.platform)
+        if adapter is not None and not adapter.capabilities.threads:
+            # A platform without threads (WeCom): the group has one current session, like a
+            # direct chat; a mention does not start a new one.
+            return BindingKey(chat.platform, chat.chat_id, "")
         return BindingKey(chat.platform, chat.chat_id, chat.thread_id or message.message_id)
 
     def _names(self) -> str:

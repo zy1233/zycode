@@ -34,6 +34,8 @@ from .config import (
     write_private_file,
 )
 from .logs import setup_logging
+from .platforms.kinds import KINDS, PlatformUnavailable, make_adapter
+from .platforms.kinds import check as check_platform
 from .store import Store
 
 logger = logging.getLogger("pi_chat_gateway")
@@ -49,7 +51,25 @@ def _ask(prompt: str, default: str = "") -> str:
     return answer or default
 
 
-def _template(project_name: str, project_path: Path, platform_id: str, domain: str) -> str:
+def _platform_lines(kind: str, domain: str) -> str:
+    """The lines of ``[[platforms]]`` after ``type``, with their comments."""
+    if kind == "feishu":
+        return "\n".join(
+            [
+                f"domain = {_toml_string(domain)}  # feishu (open.feishu.cn) | lark (larksuite)",
+                '# tenant = ""          # empty: the tenant of the owner, learned at pairing',
+                "cardkit = true         # streaming turn cards (cardkit:card:write); false: plain",
+                "",
+            ]
+        )
+    if kind == "slack":
+        return '# tenant = "T..."       # the workspace; empty: the owner\'s, learned at pairing\n'
+    return '# tenant = ""           # the bot id; empty: learned at pairing\n'
+
+
+def _template(
+    project_name: str, project_path: Path, platform_id: str, domain: str, kind: str = "feishu"
+) -> str:
     return f"""# zycode-chat, the chat gateway. Only the gateway reads this file, never the agent.
 # Design: docs/specs/2026-11-28-chat-gateway-design.md in the zycode repository.
 
@@ -71,32 +91,15 @@ path = {_toml_string(str(project_path))}
 
 [[platforms]]
 id = {_toml_string(platform_id)}
-type = "feishu"
-domain = {_toml_string(domain)}      # feishu (open.feishu.cn) | lark (open.larksuite.com)
-# tenant = ""                   # empty: the tenant of the owner, learned at pairing
-cardkit = true                  # stream turn cards (scope cardkit:card:write); false: plain cards
-
+type = {_toml_string(kind)}
+{_platform_lines(kind, domain)}
 # [[channels]]                  # a group chat bound to a project
 # platform = {_toml_string(platform_id)}
-# chat_id = "oc_..."
+# chat_id = "..."              # Feishu oc_..., Slack C..., WeCom the group chatid
 # project = {_toml_string(project_name)}
 # users = []                    # besides the owner, who may talk to the agent there
 # approvers = []                # besides the owner, who may approve its calls
 """
-
-
-FEISHU_STEPS = """\
-On the Feishu / Lark developer console (an app of your tenant):
-  1. Add the Bot capability.
-  2. Permissions (app scopes; the console's batch import takes them as a list):
-     im:message.p2p_msg:readonly, im:message.group_at_msg:readonly, im:message:send_as_bot,
-     im:message.reactions:write_only, im:resource, and cardkit:card:write (streaming cards;
-     without it the gateway posts plain cards). The names are Feishu's; Lark's may differ.
-  3. Events and callbacks: choose "receive events through a long connection"; subscribe to
-     im.message.receive_v1, and add the callback card.action.trigger (long connection too).
-     Run `zycode-chat run` while you save, so the console can see the connection.
-  4. Publish a version of the app and have it approved in your tenant.
-Then: `zycode-chat pair`, and send the code to the bot in a direct chat."""
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
@@ -123,22 +126,41 @@ def cmd_setup(args: argparse.Namespace) -> int:
         if not project_path.is_absolute() or not project_path.is_dir():
             print(f"error: {project_path} is not an absolute path to a folder", file=sys.stderr)
             return 1
-        platform_id = args.platform or "feishu"
-        domain = _ask("Domain: feishu (China) or lark (international)", "feishu")
-        if domain not in ("feishu", "lark"):
-            print("error: the domain is feishu or lark", file=sys.stderr)
+        kind = _ask("Platform: feishu, slack or wecom", "feishu")
+        if kind not in KINDS:
+            print("error: the platform is feishu, slack or wecom", file=sys.stderr)
             return 1
+        platform_id = args.platform or kind
+        domain = ""
+        if kind == "feishu":
+            domain = _ask("Domain: feishu (China) or lark (international)", "feishu")
+            if domain not in ("feishu", "lark"):
+                print("error: the domain is feishu or lark", file=sys.stderr)
+                return 1
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            _template(project_name, project_path.resolve(), platform_id, domain), "utf-8"
+            _template(project_name, project_path.resolve(), platform_id, domain, kind), "utf-8"
         )
         print(f"wrote {path}")
-    app_id = _ask("App ID (cli_...)")
-    app_secret = getpass.getpass("App Secret (not shown): ").strip()
-    if not app_id or not app_secret:
-        print("error: both the App ID and the App Secret are needed", file=sys.stderr)
-        return 1
-    _write_credentials(home, platform_id, {"app_id": app_id, "app_secret": app_secret})
+        try:
+            config = load_config(home)
+        except ConfigError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    platform = config.platform(platform_id)
+    assert platform is not None
+    kind_info = KINDS[platform.type]
+    values: dict[str, str] = {}
+    for field in kind_info.credentials:
+        if field.secret:
+            value = getpass.getpass(f"{field.prompt} (not shown): ").strip()
+        else:
+            value = _ask(field.prompt)
+        if not value:
+            print(f"error: {field.prompt} is needed", file=sys.stderr)
+            return 1
+        values[field.key] = value
+    _write_credentials(home, platform_id, values)
     print(f"wrote {credentials_path(home)} (only you can read it)")
     try:
         config = load_config(home)
@@ -146,16 +168,21 @@ def cmd_setup(args: argparse.Namespace) -> int:
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    bot = asyncio.run(_check_feishu(config, credentials, platform_id))
+    try:
+        adapter = make_adapter(config.platform(platform_id), credentials[platform_id])
+    except PlatformUnavailable as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    bot = asyncio.run(check_platform(adapter))
     if bot:
-        print(f"the credentials work: the bot's open_id is {bot}")
+        print(f"the credentials work: the bot is {bot}")
+    elif platform.type == "wecom":
+        # Connecting would take the bot's one long connection from a gateway that runs.
+        print("the credentials are checked when `zycode-chat run` connects")
     else:
-        print(
-            "warning: could not read the bot's identity; check the App ID, the App Secret and "
-            "that the Bot capability is on"
-        )
+        print("warning: could not read the bot's identity; check the credentials")
     print()
-    print(FEISHU_STEPS)
+    print(kind_info.steps)
     return 0
 
 
@@ -175,14 +202,6 @@ def _write_credentials(home: Path, platform_id: str, values: dict[str, str]) -> 
                 lines.append(f"{key} = {_toml_string(value)}")
         lines.append("")
     write_private_file(path, "\n".join(lines))
-
-
-async def _check_feishu(config: GatewayConfig, credentials: dict, platform_id: str) -> str:
-    from .platforms.feishu import FeishuAdapter
-
-    platform = config.platform(platform_id)
-    adapter = FeishuAdapter(platform, credentials[platform_id])
-    return await adapter.fetch_bot_open_id()
 
 
 def _one_platform(config: GatewayConfig, wanted: str | None) -> str | None:
@@ -233,7 +252,8 @@ def cmd_status(args: argparse.Namespace) -> int:
     for platform in config.platforms:
         owner = store.owner(platform.id)
         who = f"owner {owner.user_id} (tenant {owner.tenant or '?'})" if owner else "not paired"
-        print(f"platform {platform.id} ({platform.type}, {platform.domain}): {who}")
+        where = f", {platform.domain}" if platform.domain else ""
+        print(f"platform {platform.id} ({platform.type}{where}): {who}")
     return 0
 
 
@@ -245,17 +265,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     setup_logging(config.home, args.verbose, all_secret_values(credentials))
     adapters = []
     for platform in config.platforms:
-        if platform.type == "feishu":
-            try:
-                from .platforms.feishu import FeishuAdapter
-            except ImportError:
-                print(
-                    "error: the Feishu adapter needs lark-oapi: "
-                    "pip install 'pi-chat-gateway-py[feishu]'",
-                    file=sys.stderr,
-                )
-                return 1
-            adapters.append(FeishuAdapter(platform, credentials[platform.id]))
+        try:
+            adapters.append(make_adapter(platform, credentials[platform.id]))
+        except PlatformUnavailable as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
     gateway = Gateway(config, credentials, adapters)
 
     async def main() -> None:
