@@ -39,6 +39,8 @@ class TurnView:
         self.stop_reason: str | None = None
         self.error: str | None = None
         self.error_plain = False
+        # Turns that another process took on this session since this one last wrote (X11).
+        self.synced = 0
 
     @property
     def text(self) -> str:

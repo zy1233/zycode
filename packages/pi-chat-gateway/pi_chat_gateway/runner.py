@@ -410,9 +410,16 @@ class SessionRunner:
         if replay.get("isReplay") is True:
             # History, not this turn. At the start of a turn the agent replays what another
             # process (VS Code, zypi) wrote to the session meanwhile (``pi/synced``, X11); the
-            # chat gets one line that says so, not those messages again.
+            # chat gets one line that says so, not those messages again. One user message is one
+            # turn there. The line opens the turn card: a notice of its own would land below the
+            # card, which is already posted when the replay comes (live check, 2026-11-29).
             if replay.get("pi/synced") is True and kind == "user_message_chunk":
-                self._count_synced()
+                if self.busy and self.view is not None:
+                    self.view.synced += 1
+                    if self.throttle is not None:
+                        self.throttle.poke()
+                else:
+                    self._count_synced()
             return
         if kind == "user_message_chunk":
             meta = getattr(update, "field_meta", None) or {}

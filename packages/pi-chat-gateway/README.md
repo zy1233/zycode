@@ -24,7 +24,8 @@ what that run did not cover is under [Not verified](#not-verified).
   it is a plain card updated at most once a second.
 - **One writer per session.** A session that VS Code or `zypi` is writing (a turn there) is not
   written from the chat: the gateway says which program holds it. What they wrote meanwhile is
-  in the context of the next turn, and the chat gets one line that says so (register item X11).
+  in the context of the next turn, and the next turn card opens with one line that says so
+  (register item X11).
   This needs an agent that takes the lock (after 1.2.0); an older agent in VS Code does not.
 - **Approvals on your phone.** When the agent asks before a tool call, a card shows the whole
   command, path, code or script, with **Allow once** and **Reject**. A text too long for one card
@@ -94,8 +95,9 @@ does not guard what a call reads.
        "cardkit:card:write"], "user": []}}
      ```
 
-     The live check of 2026-11-29 used the first five. `cardkit:card:write` came with the
-     streaming card; without it the gateway logs a warning and posts plain cards.
+     The first live check of 2026-11-29 used the first five; the second added
+     `cardkit:card:write` (no review: the console published the change by itself). Without it
+     the gateway logs a warning and posts plain cards.
 
    - under events and callbacks, choose **receive through a long connection**, subscribe to
      `im.message.receive_v1`, and add the callback `card.action.trigger` (the new one, not
@@ -189,6 +191,43 @@ Found in that run and fixed the same day (each one was checked again in the tena
 5. A gateway that was killed while an approval waited left a turn card that said "waiting for
    approval" for good. Such cards are now marked interrupted at the next start.
 
+### Second live check: CardKit and one writer per session (2026-11-29, evening)
+
+The same tenant and app on macOS, with agent 1.2.0 of this tree and the gateway of
+`197d170`.
+
+- **Streaming card.** Without the scope, creating an entity failed with `99991672` and the
+  gateway logged one warning and posted plain cards. With `cardkit:card:write` added (a scope
+  that needs no review; the console published the change itself), a turn of about 2000
+  characters went: create the entity, one full update (status and first text), six stream-text
+  calls 0.5 s apart, streaming off, the final card; all answered 200. The client typed the
+  answer, the chat list showed "[生成中...]" while it streamed and the start of the answer after.
+  A short answer that the model sends in one burst (this one thinks for about 9 s, then sends
+  400 characters within 1 s) goes out as the final update alone, which is right. A `/btw` card
+  is an entity too and closed the same way.
+- **A streaming card of a killed process.** `kill -9` after nine stream-text calls, then a new
+  start: the gateway turned streaming off and put the interrupted card in place, on the first
+  try (the sequence from the clock was larger than the dead process's).
+- **One writer per session.** A process that held the chat's lock (`client = x11-live-check`):
+  a message from Feishu got "this session is being written by another zycode process
+  (x11-live-check, pid …)" and no turn ran. After it let go, a second agent process loaded the
+  chat over ACP and took turns on it; the next Feishu turn knew what was said there.
+
+- **One writer per session, with VS Code.** The VS Code extension 1.14.0, pointed at the agent of
+  this tree (`zycode.agentPath`; its bundled agent does not announce `singleWriter` and takes no
+  lock), on the same chat as the gateway. A Feishu turn that waited for an approval held the
+  lock: a message in VS Code failed with "This chat is in use in another zycode process
+  (zycode-chat 0.1.0, pid …)". A VS Code turn that waited for an approval held it: a message
+  from Feishu got the same in the chat's words, naming `zycode-vscode 1.14.0`. Neither refused
+  message reached the file. After each side's turn the other side's next turn had it (the Feishu
+  card opened with "1 turn taken in"; VS Code showed the Feishu turn), and the chat file stayed
+  one line of entries with no fork (60 entries). A turn that ends within seconds is hard to hit
+  by hand; a turn waiting for an approval holds the lock as long as it waits.
+
+Found and fixed: the line that says what another process wrote came as a notice of its own, 0.8 s
+after the turn card was posted, so it stood below the answer; and it counted turns but said
+"messages". The line now opens the turn card and says "turns".
+
 ## Not verified
 
 - Lark (the international domain), Feishu on Linux or Windows, and the Feishu mobile apps.
@@ -196,15 +235,14 @@ Found in that run and fixed the same day (each one was checked again in the tena
 - Images in messages, the ❌ reaction (`CrossMark`), the approval timeout, `/new`, `/project`,
   `/resume`, `/mode`, `/model`, `/thinking`, and an answer or a request too long for one card.
 - Whether Feishu previews links inside a card; the gateway neutralizes links either way.
-- The streaming card (CardKit) has not met a live tenant: the stream-text calls, the 10-minute
-  end of streaming mode and turning it on again, the summary while it streams, the scope name
-  `cardkit:card:write` on Lark, and how the mobile apps show the typing. It follows the CardKit
-  docs as read on 2026-11-29 (`platforms/cardkit.py` lists them), and falls back to plain cards
-  when creating an entity fails.
+- CardKit: the 10-minute end of streaming mode and turning it on again (no turn ran that
+  long), a refused sequence (`300317`), the scope name `cardkit:card:write` on Lark, and how the
+  mobile apps show the typing.
 - Windows: the credentials file is not checked for permissions there (ACLs), and the login-shell
   environment is not read (the gateway's own environment is used).
-- One writer per session (X11) is tested with real agent processes on Linux, not with VS Code or
-  `zypi` themselves, and not on Windows or macOS (the lock is `msvcrt.locking` on Windows). An
+- One writer per session (X11) is tested with real agent processes on Linux and macOS, and live
+  on macOS with VS Code (extension 1.14.0 with the agent of this tree) against the gateway, both
+  ways. Not with `zypi`, and not on Windows (the lock is `msvcrt.locking` there). An
   agent of 1.2.0 or older (the one in VS Code extension 1.14.0) does not take the lock: with it
   on the other side, do not continue one session in two places at once.
 

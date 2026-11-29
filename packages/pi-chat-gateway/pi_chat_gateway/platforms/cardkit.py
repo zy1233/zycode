@@ -25,7 +25,10 @@ What the CardKit docs say (read 2026-11-29), and what this module does about it:
   adapter posts plain cards (updated by message patch, as before) and tries CardKit again after
   ``RETRY_AFTER`` seconds.
 
-None of this has run against a live tenant yet; the tests drive a fake SDK client.
+Seen working in a live tenant (2026-11-29): creating an entity, stream-text, streaming off and
+the final card, the summary while it streams, the fallback on ``99991672`` (scope missing), and an
+entity of a killed process closed by the next one. Not seen yet: the 10-minute end of streaming
+(300309) and a refused sequence (300317). The tests drive a fake SDK client.
 """
 
 from __future__ import annotations

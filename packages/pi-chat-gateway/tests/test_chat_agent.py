@@ -351,7 +351,10 @@ async def test_what_another_process_wrote_is_one_line_not_part_of_the_turn(
         )
         await platform.say("again")
         await platform.wait_for(lambda: len(_finished_turns(platform)) == 2, 120)
-        await platform.wait_for(lambda: T("session_synced", count=1) in notices_text(platform), 30)
         second = _finished_turns(platform)[1]
+        # The line opens the turn card: a notice of its own landed below it (live check).
+        assert second.card.blocks[0] == T("session_synced", count=1)
+        line = T("session_synced", count=1)
+        assert not [s for s in platform.sent if not s.live and line in s.text]
         assert "typed in the editor" not in second.text, "history is not drawn into the turn"
         assert "Hello from mock" in second.text
