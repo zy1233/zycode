@@ -21,6 +21,11 @@ from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTr
 
 from pi_chat_gateway.config import PlatformConfig  # noqa: E402
 from pi_chat_gateway.platforms.base import ActionReply, Chat, ImageRef  # noqa: E402
+from pi_chat_gateway.platforms.cardkit import (  # noqa: E402
+    SEQUENCE_JUMP,
+    STREAM_INTERVAL,
+    changed_block,
+)
 from pi_chat_gateway.platforms.feishu import (  # noqa: E402
     FeishuAdapter,
     callback_response,
@@ -185,16 +190,25 @@ def _ok(**data):
     return SimpleNamespace(success=lambda: True, data=SimpleNamespace(**data), code=0, msg="")
 
 
+def _fail(code: int, msg: str = "refused"):
+    return SimpleNamespace(success=lambda: False, data=None, code=code, msg=msg)
+
+
 class _Calls:
     def __init__(self) -> None:
         self.calls: list[tuple[str, object]] = []
+        self.queued: dict[str, list[object]] = {}  # name -> answers to give first, in order
 
     def record(self, name: str, result):
         async def call(request):
             self.calls.append((name, request))
-            return result
+            queued = self.queued.get(name)
+            return queued.pop(0) if queued else result
 
         return call
+
+    def names(self) -> list[str]:
+        return [name for name, _ in self.calls]
 
 
 def _client(calls: _Calls):
@@ -216,18 +230,27 @@ def _client(calls: _Calls):
     info = SimpleNamespace(
         raw=SimpleNamespace(content=json.dumps({"bot": {"open_id": BOT}}).encode())
     )
+    cardkit = SimpleNamespace(
+        card=SimpleNamespace(
+            acreate=calls.record("entity_create", _ok(card_id="ck_1")),
+            aupdate=calls.record("entity_update", _ok()),
+            asettings=calls.record("entity_settings", _ok()),
+        ),
+        card_element=SimpleNamespace(acontent=calls.record("entity_text", _ok())),
+    )
     return SimpleNamespace(
         im=SimpleNamespace(
             v1=SimpleNamespace(
                 message=message, message_reaction=reaction, message_resource=resource
             )
         ),
+        cardkit=SimpleNamespace(v1=cardkit),
         arequest=calls.record("bot_info", info),
     )
 
 
-def _adapter(calls: _Calls) -> FeishuAdapter:
-    platform = PlatformConfig(id="f", type="feishu", domain="lark")
+def _adapter(calls: _Calls, *, cardkit: bool = True) -> FeishuAdapter:
+    platform = PlatformConfig(id="f", type="feishu", domain="lark", cardkit=cardkit)
     return FeishuAdapter(platform, {"app_id": "cli_x", "app_secret": "s"}, client=_client(calls))
 
 
@@ -292,3 +315,173 @@ async def test_the_hourglass_goes_when_the_outcome_is_on():
     assert unreact.message_id == "om_1" and unreact.reaction_id == "re_1"
     await adapter.react("om_2", "failed")  # no hourglass on it: nothing to take off
     assert [name for name, _ in calls.calls][-1] == "reaction"
+
+
+# -- live cards: CardKit entities ----------------------------------------------------------------
+
+DM = Chat("f", "oc_1", True)
+
+
+def _turn(*blocks: str, title: str = "zycode · 运行中", note: str = "", summary: str = "") -> Card:
+    return Card(title=title, blocks=blocks, note=note, summary=summary)
+
+
+async def _live(calls: _Calls, card: Card):
+    adapter = _adapter(calls)
+    live = await adapter.send_live_card(DM, card)
+    return adapter, live
+
+
+def test_which_block_changed():
+    old = _turn("🔧 `ls`", "He")
+    assert changed_block(old, _turn("🔧 `ls`", "Hello")) == 1
+    assert changed_block(old, _turn("🔧 `ls`", "He", summary="other")) == -1  # summary: no
+    assert changed_block(old, _turn("✅ `ls`", "Hello")) is None  # two blocks
+    assert changed_block(old, _turn("🔧 `ls`", "He", "x")) is None  # one more block
+    assert changed_block(old, _turn("🔧 `ls`", "He", title="zycode · 完成")) is None
+    assert changed_block(None, old) is None
+
+
+async def test_a_live_card_is_a_card_entity_that_streams():
+    calls = _Calls()
+    adapter, live = await _live(calls, _turn("思考中..."))
+    assert calls.names() == ["entity_create", "create"]
+    create = calls.calls[0][1].request_body
+    data = json.loads(create.data)
+    assert create.type == "card_json" and data["schema"] == "2.0"
+    assert data["config"]["streaming_mode"] is True and data["config"]["update_multi"] is True
+    assert data["config"]["streaming_config"]["print_strategy"] == "fast"
+    assert "summary" not in data["config"]  # the chat list shows the platform's "[生成中...]"
+    assert data["body"]["elements"][0]["element_id"] == "b0"
+    send = calls.calls[1][1]
+    assert send.request_body.msg_type == "interactive"
+    assert json.loads(send.request_body.content) == {"type": "card", "data": {"card_id": "ck_1"}}
+    assert live.ref == "cardkit:ck_1:om_new" and live.interval == STREAM_INTERVAL
+    reply = await adapter.send_live_card(
+        Chat("f", "oc_g", False, "om_root"), _turn("x"), reply_to="om_root"
+    )
+    assert calls.names()[-1] == "reply" and reply.ref == "cardkit:ck_1:om_reply"
+
+
+async def test_a_growing_answer_streams_and_any_other_change_replaces_the_card():
+    calls = _Calls()
+    adapter, live = await _live(calls, _turn("🔧 `ls`", "He"))
+    del calls.calls[:]
+    await adapter.update_card(live.ref, _turn("🔧 `ls`", "Hello"))
+    await adapter.update_card(live.ref, _turn("🔧 `ls`", "Hello"))  # nothing changed: no call
+    assert calls.names() == ["entity_text"]
+    text = calls.calls[0][1]
+    assert (text.card_id, text.element_id) == ("ck_1", "b1")
+    assert (text.request_body.content, text.request_body.sequence) == ("Hello", 1)
+    await adapter.update_card(live.ref, _turn("🔧 `ls`", "✅ `cat`", "Hello"))
+    assert calls.names()[-1] == "entity_update"
+    update = calls.calls[-1][1].request_body
+    assert update.sequence == 2 and json.loads(update.card.data)["config"]["streaming_mode"] is True
+    done = _turn("✅ `ls`", "Hello", title="zycode · 完成", note="上下文 1/2", summary="Hello")
+    await adapter.update_card(live.ref, done, final=True)
+    assert calls.names()[-2:] == ["entity_settings", "entity_update"]
+    settings = calls.calls[-2][1].request_body
+    assert json.loads(settings.settings) == {"config": {"streaming_mode": False}}
+    final = calls.calls[-1][1].request_body
+    data = json.loads(final.card.data)
+    assert (settings.sequence, final.sequence) == (3, 4)
+    assert data["config"]["streaming_mode"] is False and data["config"]["summary"] == {
+        "content": "Hello"
+    }
+    assert data["body"]["elements"][-1] == {
+        "tag": "markdown",
+        "content": "上下文 1/2",
+        "text_size": "notation",
+        "element_id": "note",
+    }
+    assert not [n for n in calls.names() if n == "patch"], "an entity is never patched as a message"
+
+
+async def test_streaming_that_the_platform_ended_is_turned_on_again():
+    # The platform ends streaming mode 10 minutes after it was turned on (code 300309).
+    calls = _Calls()
+    adapter, live = await _live(calls, _turn("He"))
+    calls.queued["entity_text"] = [_fail(300309, "Card streaming closed")]
+    del calls.calls[:]
+    await adapter.update_card(live.ref, _turn("Hello"))
+    assert calls.names() == ["entity_text", "entity_settings", "entity_text"]
+    assert json.loads(calls.calls[1][1].request_body.settings) == {
+        "config": {"streaming_mode": True}
+    }
+    assert [c[1].request_body.sequence for c in calls.calls] == [1, 2, 3]
+
+
+async def test_a_stream_that_cannot_be_turned_on_again_is_replaced_from_then_on():
+    calls = _Calls()
+    adapter, live = await _live(calls, _turn("He"))
+    calls.queued["entity_text"] = [_fail(300309)]
+    calls.queued["entity_settings"] = [_fail(300310)]
+    del calls.calls[:]
+    await adapter.update_card(live.ref, _turn("Hello"))
+    await adapter.update_card(live.ref, _turn("Hello there"))
+    assert calls.names() == ["entity_text", "entity_settings", "entity_update", "entity_update"]
+    data = json.loads(calls.calls[-1][1].request_body.card.data)
+    assert data["config"]["streaming_mode"] is False
+
+
+async def test_a_refused_sequence_jumps_ahead_once():
+    calls = _Calls()
+    adapter, live = await _live(calls, _turn("He"))
+    calls.queued["entity_text"] = [_fail(300317, "sequence")]
+    del calls.calls[:]
+    await adapter.update_card(live.ref, _turn("Hello"))
+    sequences = [c[1].request_body.sequence for c in calls.calls]
+    assert calls.names() == ["entity_text", "entity_text"]
+    assert sequences == [1, 1 + SEQUENCE_JUMP + 1]
+
+
+async def test_a_card_entity_of_an_earlier_process_is_closed_with_a_later_sequence():
+    # After a restart the gateway marks the cards it left open as interrupted: this process
+    # never numbered that entity, so its operations start from the clock.
+    calls = _Calls()
+    adapter = _adapter(calls)
+    await adapter.update_card(
+        "cardkit:ck_9:om_9", _turn("中断", title="zycode · 已中断"), final=True
+    )
+    assert calls.names() == ["entity_settings", "entity_update"]
+    first, second = (c[1].request_body.sequence for c in calls.calls)
+    assert first > 10_000_000 and second == first + 1
+    assert calls.calls[0][1].card_id == "ck_9"
+
+
+async def test_without_the_scope_live_cards_are_plain_cards_for_a_while():
+    calls = _Calls()
+    adapter = _adapter(calls)
+    calls.queued["entity_create"] = [
+        _fail(
+            99991672, "Access denied. One of the following scopes is required: [cardkit:card:write]"
+        )
+    ]
+    live = await adapter.send_live_card(DM, _turn("思考中..."))
+    assert calls.names() == ["entity_create", "create"]
+    assert live.ref == "om_new" and live.interval is None
+    assert json.loads(calls.calls[-1][1].request_body.content)["schema"] == "2.0"
+    await adapter.update_card(live.ref, _turn("Hello"), final=True)
+    assert calls.names()[-1] == "patch"
+    again = await adapter.send_live_card(DM, _turn("思考中..."))
+    assert calls.names()[-1] == "create" and calls.names().count("entity_create") == 1
+    assert again.interval is None
+    adapter._cardkit._clock = lambda: float("inf")  # ten minutes later: CardKit is tried again
+    assert (await adapter.send_live_card(DM, _turn("x"))).ref.startswith("cardkit:")
+
+
+async def test_an_entity_that_cannot_be_sent_falls_back_to_a_plain_card():
+    calls = _Calls()
+    adapter = _adapter(calls)
+    calls.queued["create"] = [_fail(230002, "bot is not in the chat")]
+    live = await adapter.send_live_card(DM, _turn("x"))
+    assert calls.names() == ["entity_create", "create", "create"]
+    assert live.ref == "om_new" and live.interval is None
+    assert adapter._cardkit.usable(), "a failed send is not a reason to stop using CardKit"
+
+
+async def test_cardkit_false_posts_plain_cards():
+    calls = _Calls()
+    adapter = _adapter(calls, cardkit=False)
+    live = await adapter.send_live_card(DM, _turn("x"))
+    assert calls.names() == ["create"] and live == type(live)(ref="om_new")

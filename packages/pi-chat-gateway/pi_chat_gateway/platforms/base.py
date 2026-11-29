@@ -71,6 +71,20 @@ class Capabilities:
     extra: Mapping[str, object] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class LiveCard:
+    """A card the gateway keeps changing (a turn, a ``/btw`` answer), as the platform posted it.
+
+    ``ref`` is what ``update_card`` takes for this card; the gateway stores it and hands it back
+    as it is (it may be more than a message id: Feishu streams such a card as a CardKit entity).
+    ``interval`` is how often the card takes an update, in seconds; ``None``: the gateway's own
+    ``update_interval``.
+    """
+
+    ref: str
+    interval: float | None = None
+
+
 class InboundSink(Protocol):
     async def on_message(self, message: InboundMessage) -> None: ...
 
@@ -92,7 +106,14 @@ class PlatformAdapter(Protocol):
     async def send_card_to_user(self, user_id: str, card: Card) -> str:
         """Post *card* to the direct chat with *user_id*. Its id back."""
 
-    async def update_card(self, message_id: str, card: Card) -> None: ...
+    async def send_live_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> LiveCard:
+        """Post a card that will change often; the platform may stream it."""
+
+    async def update_card(self, message_id: str, card: Card, *, final: bool = False) -> None:
+        """Put *card* in place of the card *message_id* (a message id, or a ``LiveCard.ref``).
+
+        ``final``: the last change of a live card; a streamed card stops streaming.
+        """
 
     async def react(self, message_id: str, reaction: str) -> None:
         """``reaction`` is ``"queued"``, ``"done"`` or ``"failed"``."""

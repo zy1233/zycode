@@ -506,7 +506,8 @@ class Gateway:
                     summary=title,
                 )
                 try:
-                    await adapter.update_card(message_id, card)
+                    # final: a turn card that streamed (Feishu: a CardKit entity) stops streaming.
+                    await adapter.update_card(message_id, card, final=True)
                 except Exception:
                     logger.info("closing a card left open failed", exc_info=True)
                 self.store.close_card(platform_id, message_id)

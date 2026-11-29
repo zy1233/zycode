@@ -55,6 +55,7 @@ For an item that is in use and fails a rule, `docs/DESIGN.md` section 8.5 says: 
 | X8 | `pi/yolo_mode_changed` | notification | client to agent | legacy, kept (D5; the user, 2026-11-04) |
 | X9 | `pi/session/steer` (with `pi/queue_update`, `_meta["pi/steered"]`, `_meta["pi/steerId"]`) | request + notifications | bidirectional | in use (Pre-Refactor spec 2026-11-26) |
 | X10 | `pi/session/btw`, `pi/session/btw_cancel`, `pi/btw_update` | requests + notification | bidirectional | in use (Pre-Refactor spec 2026-11-26) |
+| X11 | One writer per chat: the error `session_in_use`, and `_meta["pi/synced"]` on the replay of what another process wrote | error data + key in `session/update` | agent to client | in use (2026-11-29; audit item RM-12) |
 
 Registered in another spec: the terminal login (`clientCapabilities.auth.terminal`, `_meta["terminal-auth"]`, the authentication method `pi-setup`). Zed defines the first two. The spec `docs/specs/2026-10-28-acp-terminal-auth-setup-design.md` (section 3.2) describes all three. They are not repeated here.
 
@@ -110,7 +111,7 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 
 - **Wire.** Key in the `_meta` of `session/update` notifications, agent to client.
 - **Schema.** The boolean `true`. A live update does not have the key. `session/resume` does not replay.
-- **Where.** The agent sets it on each update that `session/load` replays: `user_message_chunk`, `agent_thought_chunk`, `agent_message_chunk`, `tool_call` and `tool_call_update` (`project_message_replay` in `events.py`).
+- **Where.** The agent sets it on each update that `session/load` replays: `user_message_chunk`, `agent_thought_chunk`, `agent_message_chunk`, `tool_call` and `tool_call_update` (`project_message_replay` in `events.py`). Since 2026-11-29 also on the replay, at the start of a turn, of the messages that another process wrote to the chat meanwhile; those updates have `_meta["pi/synced"]` as well (X11).
 - **Read by.** The pager: `NotificationMeta::from_json` in `acp/meta.rs` (a missing key is `false`) and `export_cmd/replay.rs` (`zypi export`). The pager needs the flag because a replayed update can arrive after the response to `session/load` (`late_replay_until` in `app/agent_view/mod.rs`), and it must not show that update as live. The VS Code extension: `ChatController.onUpdate` in `vscode/src/core/chat-controller.ts` (reads `update._meta.isReplay`).
 - **Tests.** `test_acp_agent.py` (`test_load_session_replays_history`, `test_resume_session_does_not_replay_history`); `python_agent_e2e.rs` (`a_session_is_listed_with_a_title_and_replayed_by_a_later_agent`).
 - **Status.** In use. The plan keeps the replay of `session/load` (appendix A.1, row "历史回放"). `SessionNotification` has no replay field in schema `schema-v1.19.0`.
@@ -174,6 +175,17 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 - **Tests.** `test_steer_and_btw.py`, `vscode/test/steer-and-btw.test.ts`, `pi-acp-lib` unit tests, `python_agent_e2e.rs`.
 - **Status.** In use (`docs/specs/2026-11-26-pre-refactor-steer-and-btw-design.md`). Meets all five admission rules.
 
+### X11. One writer per chat
+
+- **Capability.** Announced by the agent in the `initialize` response: `_meta["pi/capabilities"]["singleWriter"] = true`. The client sends nothing for it.
+- **What it guards.** One process writes a chat file at a time (`pi_agent_harness/session/file_lock.py`). A process holds an operating-system lock on `<home>/sessions/.locks/<file name>.lock` for a whole turn, a compaction or a move in the tree, and for a moment around each single write outside them. Before it writes, it takes in what another process appended, so it continues the newest leaf. Before 2026-11-29 the second writer's entries hung off the parent it had in memory, and the tree forked without a word (audit `docs/AUDIT/AUDIT-ROADMAP-2026-11-28.md`, RM-12, reproduced in its §8.4). Reading (`session/load`, `session/resume`, `session/list`) takes no lock, and it reads whole lines only.
+- **Wire, the error.** `session/prompt`, `session/set_config_option` and `pi/session/delete` of a chat that another process holds are answered with the JSON-RPC error code `-32602` (the code of the agent's own `busy`), a `message` for a person (`This chat is in use in another zycode process (<client>, pid <pid>, since <time>): one process writes a chat at a time. Try again when its turn there has ended.`), and `data = {"reason": "session_in_use", "holder"?: {"client"?: string, "pid"?: number, "since"?: string}}`. `holder` is what the lock file says: `client` is the `clientInfo` name and version of the holder's client, and `since` an ISO time in UTC. A single write waits up to 2 seconds for another process's single write, and a turn waits up to 1 second.
+- **Wire, the replay.** When a turn (or a compaction, or a move in the tree) starts and another process has written to the chat since this process read it, the agent sends the messages it took in, before the turn's own updates, as X5 replays with one more key: `_meta = {"isReplay": true, "pi/synced": true}`.
+- **Sent by / Read by.** Agent: `session_in_use_error`, `_in_use_as_acp_error` and `_replay_synced` in `agent.py`; the harness: `Session.writing` (`session.py`), `JsonlSessionStorage.hold` / `sync` (`jsonl_storage.py`), `AgentHarness._run_turn`, `compact` and `navigate_tree`, and the event `session_sync`. Chat gateway: `SessionRunner._in_use_text` (the chat's own words for the error) and `on_update` (a replay is not drawn into the turn card; one line says how many messages were taken in) in `runner.py`. VS Code and the pager show the error's `message` as they show any error, and read the replay as X5 history; neither has code for X11, and neither was tried with it.
+- **Tests.** `packages/pi-agent-harness/tests/test_session_single_writer.py` (two storages on one file, a child process that holds the lock, a killed holder, a turn that takes in what another wrote); `test_acp_single_writer.py` (over the wire: the error with its holder, the replay before the turn, two agent processes that take turns on one chat, a refused delete); `packages/pi-chat-gateway/tests/test_chat_agent.py` (`test_a_session_that_another_process_writes_*`, `test_what_another_process_wrote_*`).
+- **Limits.** The lock is advisory: an agent of an older version does not take it. Such an agent can still fork a chat that this one writes too; this agent never appends to a file that grew under it. A chat that has no file yet (a new session before its first message) is not locked until that message is written.
+- **Status.** In use. Rule 1: ACP has no notion of a writer of a session. Rule 4: no Rust party (the pager reads the message only). Rule 5: announced in `initialize`; a client that knows nothing of it sees an error with a readable message, and history marked as X5 history.
+
 ## 4. The admission check
 
 Each cell says how the item stands against the five rules. "Harmless" means: a client that does not know the item ignores it, and the agent works without it.
@@ -190,6 +202,7 @@ Each cell says how the item stands against the five rules. "Harmless" means: a c
 | X8 | **fails**: `session/set_config_option` and `session/set_mode` | yes | yes | no: the pager builds it in `app/effects/helpers.rs` | not negotiated; harmless |
 | X9 | meets: ACP v1 has no mid-turn steer or queue notification | yes | yes | yes (`extensions/steer.rs`) | negotiated (`_meta["pi/capabilities"]["steer"]`); harmless |
 | X10 | meets: ACP v1 has no ephemeral read-only side-chat channel | yes | yes | yes (`extensions/btw.rs`) | negotiated (`_meta["pi/capabilities"]["btw"]`); harmless |
+| X11 | meets: ACP has no notion of a writer of a session | yes | yes | no Rust party | announced (`_meta["pi/capabilities"]["singleWriter"]`); harmless (a readable error; replays are X5 history) |
 
 Result. Four items fail rule 1 (X1, X4, X7, X8). Each of them has a decision that keeps it (section 3). Six items have a Rust party (X1, X2, X4, X5, X7, X8) and none of them has its type in `pi-acp-lib`. No item is negotiated in `initialize`: the `initialize` response of the agent has no `_meta` (plan item 1.P5). Rule 3 is met by this document. The owner decided on 2026-11-05 that rules 4 and 5 apply to new items only (section 7), so the gap in rules 4 and 5 does not change any item.
 

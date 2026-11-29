@@ -18,8 +18,14 @@ what that run did not cover is under [Not verified](#not-verified).
 ## What it does
 
 - **Tasks from the chat.** Send the bot a direct message. The answer is a card that the gateway
-  updates while the agent works (status, one line per tool call, the answer), at most once a
-  second.
+  updates while the agent works (status, one line per tool call, the answer). On Feishu the card
+  streams: it is a CardKit card entity, and the client types the answer as it grows (an update
+  every 0.5 s). Without CardKit (the scope `cardkit:card:write` is missing, or `cardkit = false`)
+  it is a plain card updated at most once a second.
+- **One writer per session.** A session that VS Code or `zypi` is writing (a turn there) is not
+  written from the chat: the gateway says which program holds it. What they wrote meanwhile is
+  in the context of the next turn, and the chat gets one line that says so (register item X11).
+  This needs an agent that takes the lock (after 1.2.0); an older agent in VS Code does not.
 - **Approvals on your phone.** When the agent asks before a tool call, a card shows the whole
   command, path, code or script, with **Allow once** and **Reject**. A text too long for one card
   follows in full in more cards; nothing is cut silently. Only the owner (and, in a bound group,
@@ -77,14 +83,19 @@ does not guard what a call reads.
 2. In the Feishu (or Lark) developer console, create an app in your tenant:
    - add the **Bot** capability;
    - grant the permissions to receive the messages users send to the bot (direct chats and
-     @mentions in groups), to send messages as the app, to read message resources (images) and
-     to add and remove reactions. On Feishu these are the app scopes below; the console's
-     **batch import** takes them as JSON:
+     @mentions in groups), to send messages as the app, to read message resources (images), to
+     add and remove reactions, and to create and update cards (CardKit, for the streaming turn
+     card). On Feishu these are the app scopes below; the console's **batch import** takes them
+     as JSON:
 
      ```json
      {"scopes": {"tenant": ["im:message.p2p_msg:readonly", "im:message.group_at_msg:readonly",
-       "im:message:send_as_bot", "im:message.reactions:write_only", "im:resource"], "user": []}}
+       "im:message:send_as_bot", "im:message.reactions:write_only", "im:resource",
+       "cardkit:card:write"], "user": []}}
      ```
+
+     The live check of 2026-11-29 used the first five. `cardkit:card:write` came with the
+     streaming card; without it the gateway logs a warning and posts plain cards.
 
    - under events and callbacks, choose **receive through a long connection**, subscribe to
      `im.message.receive_v1`, and add the callback `card.action.trigger` (the new one, not
@@ -126,6 +137,7 @@ id = "feishu"
 type = "feishu"
 domain = "feishu"                # feishu (open.feishu.cn) | lark (open.larksuite.com)
 # tenant = "..."                 # empty: the tenant of the owner, learned at pairing
+cardkit = true                   # streaming turn cards (scope cardkit:card:write); false: plain
 
 [[channels]]                     # optional
 platform = "feishu"
@@ -184,11 +196,17 @@ Found in that run and fixed the same day (each one was checked again in the tena
 - Images in messages, the ❌ reaction (`CrossMark`), the approval timeout, `/new`, `/project`,
   `/resume`, `/mode`, `/model`, `/thinking`, and an answer or a request too long for one card.
 - Whether Feishu previews links inside a card; the gateway neutralizes links either way.
+- The streaming card (CardKit) has not met a live tenant: the stream-text calls, the 10-minute
+  end of streaming mode and turning it on again, the summary while it streams, the scope name
+  `cardkit:card:write` on Lark, and how the mobile apps show the typing. It follows the CardKit
+  docs as read on 2026-11-29 (`platforms/cardkit.py` lists them), and falls back to plain cards
+  when creating an entity fails.
 - Windows: the credentials file is not checked for permissions there (ACLs), and the login-shell
   environment is not read (the gateway's own environment is used).
-- The same session continued in the chat and in VS Code or `zypi` at the same time: there is no
-  lock across processes yet, so the session tree can fork. Do not continue one session in two
-  places at once.
+- One writer per session (X11) is tested with real agent processes on Linux, not with VS Code or
+  `zypi` themselves, and not on Windows or macOS (the lock is `msvcrt.locking` on Windows). An
+  agent of 1.2.0 or older (the one in VS Code extension 1.14.0) does not take the lock: with it
+  on the other side, do not continue one session in two places at once.
 
 ## Tests
 

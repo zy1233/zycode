@@ -57,6 +57,8 @@ async def test_a_message_runs_a_turn_and_the_card_shows_the_answer(home: Path, p
         assert "Hello from mock" in turn.text
         # The first version of the card went out before the answer, then it was updated.
         assert len(turn.cards) >= 2
+        # A live card (Feishu streams it), and its last update says so exactly once.
+        assert turn.live and turn.finals == 1
 
 
 async def test_allow_once_runs_the_tool(home: Path, project: Path):
@@ -199,6 +201,9 @@ async def test_btw_answers_beside_the_session(home: Path, project: Path):
 
         await platform.wait_for(btw_done, 120)
         assert sessions[0].read_bytes() == before, "/btw is never written to the session"
+        btw = next(s for s in platform.sent if s.card.title == T("btw_title"))
+        await platform.wait_for(lambda: btw.finals == 1, 30)
+        assert btw.live
 
 
 async def test_always_approve_from_agent_toml_is_put_back_to_ask(home: Path, project: Path):
@@ -293,3 +298,60 @@ async def test_a_restart_closes_the_cards_a_dead_gateway_left_open(home: Path, p
     assert turn.title.endswith(T("status_interrupted")) and not turn.buttons
     assert approval.title.endswith(T("approval_title_interrupted")) and not approval.buttons
     assert T("interrupted_by_restart") in turn.blocks
+
+
+def _finished_turns(platform: FakePlatform) -> list:
+    ends = (T("status_done"), T("status_cancelled"), T("status_error"))
+    return [s for s in platform.sent if s.live and any(s.card.title.endswith(e) for e in ends)]
+
+
+async def test_a_session_that_another_process_writes_is_not_written_from_the_chat(
+    home: Path, project: Path
+):
+    # One writer at a time (X11): VS Code or zypi in a turn on the same session.
+    from pi_agent_harness.session import file_lock
+
+    config = make_config(home, project)
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        _,
+        platform,
+    ):
+        await platform.say("hello")
+        await platform.wait_for(lambda: len(_finished_turns(platform)) == 1, 120)
+        (path,) = (home / "sessions").glob("*.jsonl")
+        file_lock.set_holder(client="vscode-test 1.0")
+        try:
+            async with file_lock.hold(path, wait=0):
+                await platform.say("again")
+                await platform.wait_for(lambda: len(_finished_turns(platform)) == 2, 120)
+        finally:
+            file_lock.set_holder()
+        refused = _finished_turns(platform)[1]
+        who = f" (vscode-test 1.0, pid {os.getpid()})"
+        assert T("session_in_use", who=who) in refused.card.blocks
+        assert refused.card.title.endswith(T("status_error"))
+
+
+async def test_what_another_process_wrote_is_one_line_not_part_of_the_turn(
+    home: Path, project: Path
+):
+    from pi_agent_harness.session import JsonlSessionStorage, Session
+
+    config = make_config(home, project)
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        _,
+        platform,
+    ):
+        await platform.say("hello")
+        await platform.wait_for(lambda: len(_finished_turns(platform)) == 1, 120)
+        (path,) = (home / "sessions").glob("*.jsonl")
+        elsewhere = Session(await JsonlSessionStorage.open_path(path))
+        await elsewhere.append_message(
+            {"role": "user", "content": "typed in the editor", "timestamp": 0}
+        )
+        await platform.say("again")
+        await platform.wait_for(lambda: len(_finished_turns(platform)) == 2, 120)
+        await platform.wait_for(lambda: T("session_synced", count=1) in notices_text(platform), 30)
+        second = _finished_turns(platform)[1]
+        assert "typed in the editor" not in second.text, "history is not drawn into the turn"
+        assert "Hello from mock" in second.text

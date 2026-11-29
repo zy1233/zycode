@@ -74,6 +74,7 @@ id = {_toml_string(platform_id)}
 type = "feishu"
 domain = {_toml_string(domain)}      # feishu (open.feishu.cn) | lark (open.larksuite.com)
 # tenant = ""                   # empty: the tenant of the owner, learned at pairing
+cardkit = true                  # stream turn cards (scope cardkit:card:write); false: plain cards
 
 # [[channels]]                  # a group chat bound to a project
 # platform = {_toml_string(platform_id)}
@@ -87,9 +88,10 @@ domain = {_toml_string(domain)}      # feishu (open.feishu.cn) | lark (open.lark
 FEISHU_STEPS = """\
 On the Feishu / Lark developer console (an app of your tenant):
   1. Add the Bot capability.
-  2. Permissions: receive the messages users send to the bot (direct chats and @mentions in
-     groups), send messages as the app, read message resources (images), and add reactions.
-     Use the names the console shows; they differ between Feishu and Lark.
+  2. Permissions (app scopes; the console's batch import takes them as a list):
+     im:message.p2p_msg:readonly, im:message.group_at_msg:readonly, im:message:send_as_bot,
+     im:message.reactions:write_only, im:resource, and cardkit:card:write (streaming cards;
+     without it the gateway posts plain cards). The names are Feishu's; Lark's may differ.
   3. Events and callbacks: choose "receive events through a long connection"; subscribe to
      im.message.receive_v1, and add the callback card.action.trigger (long connection too).
      Run `zycode-chat run` while you save, so the console can see the connection.

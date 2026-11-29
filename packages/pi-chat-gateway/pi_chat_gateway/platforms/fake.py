@@ -16,6 +16,7 @@ from .base import (
     InboundAction,
     InboundMessage,
     InboundSink,
+    LiveCard,
 )
 
 
@@ -26,6 +27,8 @@ class Sent:
     user_id: str
     reply_to: str
     cards: list[Card] = field(default_factory=list)  # every version, the newest last
+    live: bool = False  # sent with send_live_card
+    finals: int = 0  # updates that said final=True (a live card gets exactly one)
 
     @property
     def card(self) -> Card:
@@ -48,6 +51,7 @@ class FakePlatform:
         self.sink: InboundSink | None = None
         self._ids = itertools.count(1)
         self.changed = asyncio.Event()
+        self.live_interval: float | None = None  # what send_live_card says a live card takes
 
     async def start(self, sink: InboundSink) -> None:
         self.sink = sink
@@ -70,10 +74,16 @@ class FakePlatform:
         self.changed.set()
         return sent.message_id
 
-    async def update_card(self, message_id: str, card: Card) -> None:
+    async def send_live_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> LiveCard:
+        message_id = await self.send_card(chat, card, reply_to=reply_to)
+        self.find(message_id).live = True
+        return LiveCard(ref=message_id, interval=self.live_interval)
+
+    async def update_card(self, message_id: str, card: Card, *, final: bool = False) -> None:
         for sent in self.sent:
             if sent.message_id == message_id:
                 sent.cards.append(card)
+                sent.finals += int(final)
                 self.changed.set()
                 return
         raise KeyError(message_id)

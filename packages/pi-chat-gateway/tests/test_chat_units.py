@@ -83,6 +83,16 @@ def test_config_allows_auto_only_when_allowed(home: Path, project: Path):
     assert config.start_mode == "auto"
 
 
+def test_cardkit_is_on_unless_the_platform_turns_it_off(home: Path, project: Path):
+    assert parse_config(_config_data(project), home=home).platforms[0].cardkit is True
+    data = _config_data(project)
+    data["platforms"][0]["cardkit"] = False
+    assert parse_config(data, home=home).platforms[0].cardkit is False
+    data["platforms"][0]["cardkit"] = "no"
+    with pytest.raises(ConfigError, match="cardkit"):
+        parse_config(data, home=home)
+
+
 def test_a_project_path_must_be_absolute_and_exist(home: Path, project: Path):
     data = _config_data(project)
     data["projects"] = [{"name": "demo", "path": "relative/dir"}]

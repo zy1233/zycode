@@ -38,6 +38,7 @@ class TurnView:
         self.size: int | None = None
         self.stop_reason: str | None = None
         self.error: str | None = None
+        self.error_plain = False
 
     @property
     def text(self) -> str:
@@ -121,6 +122,8 @@ class TurnView:
         self.stop_reason = stop_reason
         self.status = "cancelled" if stop_reason == "cancelled" else "done"
 
-    def fail(self, error: str) -> None:
+    def fail(self, error: str, *, plain: bool = False) -> None:
+        """The turn ended with *error*. ``plain``: the text says it all (no "the agent failed")."""
         self.error = error
+        self.error_plain = plain
         self.status = "error"

@@ -9,6 +9,7 @@ from typing import Any, Protocol
 
 from ..env import LocalExecutionEnv
 from ..types import FileError, FileInfo, JsonlSessionMetadata, SessionError
+from . import file_lock
 from .jsonl_storage import (
     DeferredJsonlSessionStorage,
     JsonlSessionStorage,
@@ -257,6 +258,8 @@ class JsonlSessionRepo:
     async def delete(self, metadata: JsonlSessionMetadata) -> None:
         # pi deletes with `force: true`: deleting a missing session is a no-op.
         await self._fs.remove(metadata.path)
+        if getattr(self._fs, "local_paths", False) is True:
+            file_lock.discard(metadata.path)
 
     async def fork(
         self,

@@ -60,6 +60,9 @@ class PlatformConfig:
     domain: str = "feishu"
     # Pins the owner by id. Empty: the owner is whoever pairs (stored in state.sqlite).
     owner: str = ""
+    # Feishu: stream turn cards as CardKit entities (needs the scope ``cardkit:card:write``).
+    # False: update them as plain cards, at most once per ``update_interval_seconds``.
+    cardkit: bool = True
 
 
 @dataclass(frozen=True)
@@ -334,6 +337,7 @@ def _platform(item: Mapping[str, Any], source: str) -> PlatformConfig:
         tenant=_str(item, "tenant", "", source),
         domain=domain,
         owner=_str(item, "owner", "", source),
+        cardkit=_bool(item, "cardkit", True, source),
     )
 
 

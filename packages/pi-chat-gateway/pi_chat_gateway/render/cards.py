@@ -133,7 +133,8 @@ def turn_card(
                         )
                     )
     if view.error:
-        blocks.append(t("agent_failed", error=sanitize(view.error, redact)))
+        error = sanitize(view.error, redact)
+        blocks.append(error if view.error_plain else t("agent_failed", error=error))
     note = _footer(view, t) if view.finished else ""
     card = Card(
         title=title,

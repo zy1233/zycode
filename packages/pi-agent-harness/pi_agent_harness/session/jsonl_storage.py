@@ -1,9 +1,20 @@
-"""pi-v3-compatible append-only JSONL session storage."""
+"""pi-v3-compatible append-only JSONL session storage.
+
+A session file on the local disk has one writer at a time across processes (``file_lock``). The
+storage knows how much of the file it has taken in (``_FileState.consumed``). It reads only whole
+lines, so a line that another process is still writing waits for the next read. It appends only
+to a file it has read to the end, so that its entry continues the newest leaf: a file that grew
+under it is a ``changed_elsewhere`` error, and ``sync`` (under ``hold``) takes the new lines in
+first. ``Session.writing`` does both for every write of the harness.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -17,6 +28,8 @@ from ..types import (
     SessionTreeEntryAdapter,
     SessionTreeEntryBase,
 )
+from . import file_lock
+from .file_lock import WRITE_WAIT_SECONDS
 from .memory_storage import _generate_entry_id, _leaf_id_after_entry, _update_label_cache
 from .session import iso_now
 
@@ -32,6 +45,9 @@ class JsonlStorageFs(Protocol):
 
 
 class _PathJsonlStorageFs:
+    # Paths are files on this machine: the storage locks them and reads their bytes itself.
+    local_paths = True
+
     async def read_text_file(self, path: str) -> str:
         return await asyncio.to_thread(Path(path).read_text, encoding="utf-8")
 
@@ -63,6 +79,56 @@ class _PathJsonlStorageFs:
 
 def _json_dumps(value: dict[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+@dataclass
+class _FileState:
+    """How much of a local session file this storage has taken in (read or written)."""
+
+    consumed: int  # bytes
+    newline_due: bool = False  # the taken-in bytes end inside a line: write "\n" first
+
+
+def _is_local(fs: Any, file_path: str) -> bool:
+    """Whether *file_path* is a file on this machine that the storage may lock and read itself."""
+    return getattr(fs, "local_paths", False) is True and Path(file_path).is_absolute()
+
+
+def _split_lines(text: str) -> list[str]:
+    """The lines of a session file. Only "\\n" ends one (a "\\r" before it goes too).
+
+    Not ``str.splitlines``: it also splits at U+2028, U+2029, "\\x85" and others, which
+    ``json.dumps(ensure_ascii=False)`` writes as they are inside a string, so a message that holds
+    one made its session file unreadable.
+    """
+    return [line.removesuffix("\r") for line in text.split("\n")]
+
+
+def _whole_lines(data: bytes) -> tuple[list[str], int, bool]:
+    """The lines of *data* that are whole, how many bytes they take, and whether the last one
+    has no newline.
+
+    A last line without its newline counts when it is a whole JSON object (a file that another
+    program wrote without the final newline); otherwise it may still be growing, and waits.
+    """
+    end = data.rfind(b"\n") + 1
+    lines = _split_lines(data[:end].decode("utf-8"))[:-1] if end else []
+    tail = data[end:]
+    if tail.strip():
+        with contextlib.suppress(ValueError):
+            if isinstance(json.loads(tail.decode("utf-8")), dict):
+                return [*lines, tail.decode("utf-8")], len(data), True
+    return lines, end, False
+
+
+def _read_from(path: Path, offset: int) -> tuple[bytes, int] | None:
+    """The bytes of *path* from *offset* on, and its size; ``None`` when it is shorter."""
+    with path.open("rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        if size < offset:
+            return None
+        f.seek(offset)
+        return f.read(), size
 
 
 def _invalid_session(file_path: str, message: str, cause: Exception | None = None) -> SessionError:
@@ -172,6 +238,9 @@ class JsonlSessionStorage:
         for entry in entries:
             _update_label_cache(self._labels_by_id, entry)
         self._current_leaf_id = leaf_id
+        # Set for a file on this machine: what of it this storage has taken in.
+        self._state: _FileState | None = None
+        self._lines_read = 1 + len(entries)  # for the line number in an error of ``sync``
 
     @staticmethod
     def parse_header_line(line: str, file_path: str) -> dict[str, Any]:
@@ -214,8 +283,15 @@ class JsonlSessionStorage:
         fs: JsonlStorageFs,
         file_path: str,
     ) -> JsonlSessionStorage:
-        content = await fs.read_text_file(file_path)
-        lines = [line for line in content.splitlines() if line.strip()]
+        state: _FileState | None = None
+        if _is_local(fs, file_path):
+            # The bytes, so that what was taken in is exact; a line still being written waits.
+            raw = await asyncio.to_thread(Path(file_path).read_bytes)
+            texts, used, open_end = _whole_lines(raw)
+            state = _FileState(consumed=used, newline_due=open_end)
+        else:
+            texts = _split_lines(await fs.read_text_file(file_path))
+        lines = [line for line in texts if line.strip()]
         if not lines:
             raise _invalid_session(file_path, "missing session header")
         header = _parse_header_line(lines[0], file_path)
@@ -225,7 +301,9 @@ class JsonlSessionStorage:
             entry = cls.parse_entry_line(line, file_path, index)
             entries.append(entry)
             leaf_id = _leaf_id_after_entry(entry)
-        return cls(fs, file_path, header, entries, leaf_id)
+        storage = cls(fs, file_path, header, entries, leaf_id)
+        storage._state = state
+        return storage
 
     @classmethod
     async def open_path(cls, file_path: str | Path) -> JsonlSessionStorage:
@@ -245,7 +323,10 @@ class JsonlSessionStorage:
             cwd=cwd, session_id=session_id, parent_session_path=parent_session_path
         )
         await fs.write_file(file_path, f"{_json_dumps(header)}\n")
-        return cls(fs, file_path, header, [], None)
+        storage = cls(fs, file_path, header, [], None)
+        if _is_local(fs, file_path):
+            storage._state = _FileState(consumed=os.stat(file_path).st_size)
+        return storage
 
     @classmethod
     async def create_path(
@@ -290,8 +371,96 @@ class JsonlSessionStorage:
     async def append_entry(self, entry: SessionTreeEntry) -> None:
         if entry.id in self._by_id:
             raise SessionError("invalid_entry", f"Duplicate entry id {entry.id}")
-        await self._fs.append_file(self._file_path, f"{_entry_to_json(entry)}\n")
+        line = f"{_entry_to_json(entry)}\n"
+        state = self._state
+        if state is None:
+            await self._fs.append_file(self._file_path, line)
+        else:
+            async with self.hold():
+                self._ensure_current(state)
+                if state.newline_due:
+                    line = "\n" + line
+                await self._fs.append_file(self._file_path, line)
+                state.consumed = os.stat(self._file_path).st_size
+                state.newline_due = False
         self._record(entry)
+
+    # -- one writer at a time --------------------------------------------------------------------
+
+    def hold(
+        self, *, wait: float = WRITE_WAIT_SECONDS
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """Hold the file for writing (``file_lock.hold``), waiting up to *wait* seconds.
+
+        Nothing to hold for a file that is not on this machine, or not written yet.
+        """
+        if self._state is None:
+            return contextlib.nullcontext()
+        return file_lock.hold(self._file_path, wait=wait)
+
+    async def sync(self) -> list[SessionTreeEntry]:
+        """Take in the whole lines that another process appended since this storage last read or
+        wrote the file; their entries back, in file order. Call it holding the file (``hold``),
+        so no writer of this version is in the middle of a line."""
+        state = self._state
+        if state is None:
+            return []
+        read = await asyncio.to_thread(_read_from, Path(self._file_path), state.consumed)
+        if read is None:
+            return await self._reload()
+        data, _ = read
+        if not data:
+            return []
+        texts, used, open_end = _whole_lines(data)
+        new: list[SessionTreeEntry] = []
+        for text in texts:
+            self._lines_read += 1
+            if not text.strip():
+                continue
+            entry = self.parse_entry_line(text, self._file_path, self._lines_read)
+            if entry.id in self._by_id:
+                continue
+            self._record(entry)
+            new.append(entry)
+        if used:
+            state.consumed += used
+            state.newline_due = open_end
+        return new
+
+    async def _reload(self) -> list[SessionTreeEntry]:
+        """The file is shorter than what was taken in: it was replaced. Read all of it again."""
+        fresh = await JsonlSessionStorage.open(self._fs, self._file_path)
+        known = set(self._by_id)
+        self._entries, self._by_id = fresh._entries, fresh._by_id
+        self._labels_by_id, self._current_leaf_id = fresh._labels_by_id, fresh._current_leaf_id
+        self._state, self._lines_read = fresh._state, fresh._lines_read
+        return [entry for entry in self._entries if entry.id not in known]
+
+    def _ensure_current(self, state: _FileState) -> None:
+        """Refuse to append to a file that changed since it was taken in: it would fork."""
+        try:
+            size = os.stat(self._file_path).st_size
+        except FileNotFoundError:
+            raise SessionError(
+                "not_found", f"Session file {self._file_path} is gone (deleted meanwhile?)"
+            ) from None
+        if size == state.consumed:
+            return
+        if size > state.consumed:
+            read = _read_from(Path(self._file_path), state.consumed)
+            rest = read[0] if read is not None else b""
+            if rest and b"\n" not in rest:
+                raise SessionError(
+                    "invalid_session",
+                    f"Session file {self._file_path} ends with an unfinished line ({len(rest)} "
+                    "bytes: a write that was cut off). Nothing is appended to it until that "
+                    "line is removed.",
+                )
+        raise SessionError(
+            "changed_elsewhere",
+            f"Session file {self._file_path} changed after this process read it (another "
+            "process wrote to it); it has to be read again before anything is appended",
+        )
 
     def _record(self, entry: SessionTreeEntry) -> None:
         """Take the entry into the in-memory state (the file is the caller's business)."""
@@ -376,6 +545,9 @@ class DeferredJsonlSessionStorage(JsonlSessionStorage):
         ]
         await self._fs.write_file(self._file_path, "\n".join(lines) + "\n")
         self._written = True
+        if _is_local(self._fs, self._file_path):
+            # From now on the file is shared like any other: one writer at a time.
+            self._state = _FileState(consumed=os.stat(self._file_path).st_size)
 
 
 async def load_jsonl_session_metadata(

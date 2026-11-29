@@ -13,7 +13,9 @@ gateway's loop and return at once. A card tap waits up to 2.5 s for the gateway'
 the platform's time limit for a callback.
 
 Replies are interactive cards (card JSON 2.0, shared: ``update_multi``), so the gateway can update
-them in place and so no message is a plain text that the client would preview links of.
+them in place and so no message is a plain text that the client would preview links of. A live
+card (a turn, a ``/btw`` answer) is a CardKit entity that streams (``cardkit.py``), unless the
+platform says ``cardkit = false`` or CardKit refused to create one; then it is a plain card too.
 
 Seen working in a live tenant (2026-11-29): the long connection, cards and their updates, the
 ``card.action.trigger`` callback, and the reactions ``OnIt`` and ``DONE``. Not verified yet: the
@@ -58,7 +60,9 @@ from .base import (
     InboundAction,
     InboundMessage,
     InboundSink,
+    LiveCard,
 )
+from .cardkit import STREAM_INTERVAL, CardKit, entity_message, parse_ref
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +78,13 @@ TEMPLATES = {
     "purple": "purple",
 }
 TOAST_TYPES = {"info": "info", "success": "success", "warning": "warning", "error": "error"}
+# How the client types streamed text: 2 characters every 30 ms (about 66 a second; the platform's
+# default is 1 every 70 ms). "fast": text that is still being typed shows at once when more comes.
+STREAMING_CONFIG = {
+    "print_frequency_ms": {"default": 30},
+    "print_step": {"default": 2},
+    "print_strategy": "fast",
+}
 IMAGE_MAGIC = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
     (b"\xff\xd8\xff", "image/jpeg"),
@@ -93,16 +104,33 @@ class FeishuError(RuntimeError):
 # -- cards --------------------------------------------------------------------------------------
 
 
-def card_json(card: Card) -> dict[str, Any]:
-    """A ``Card`` as Feishu card JSON 2.0."""
+def card_json(
+    card: Card, *, element_ids: bool = False, streaming: bool | None = None
+) -> dict[str, Any]:
+    """A ``Card`` as Feishu card JSON 2.0.
+
+    ``element_ids`` names every element (``b0``, ``b1``, ..., ``note``, ``buttons``), so that
+    CardKit can change one. ``streaming`` sets a card entity's ``streaming_mode``; while it is
+    on, the summary is left to the platform ("[生成中...]").
+    """
+
+    def named(element: dict[str, Any], element_id: str) -> dict[str, Any]:
+        if element_ids:
+            element["element_id"] = element_id
+        return element
+
     elements: list[dict[str, Any]] = [
-        {"tag": "markdown", "content": block} for block in card.blocks
+        named({"tag": "markdown", "content": block}, f"b{index}")
+        for index, block in enumerate(card.blocks)
     ]
     if card.note:
-        elements.append({"tag": "markdown", "content": card.note, "text_size": "notation"})
+        elements.append(
+            named({"tag": "markdown", "content": card.note, "text_size": "notation"}, "note")
+        )
     if card.buttons:
         elements.append(
             {
+                **({"element_id": "buttons"} if element_ids else {}),
                 "tag": "column_set",
                 "flex_mode": "flow",
                 "horizontal_spacing": "8px",
@@ -125,18 +153,28 @@ def card_json(card: Card) -> dict[str, Any]:
                 ],
             }
         )
+    config: dict[str, Any] = {"update_multi": True}
+    if streaming is not None:
+        config["streaming_mode"] = streaming
+        if streaming:
+            config["streaming_config"] = STREAMING_CONFIG
+    if not streaming:
+        config["summary"] = {"content": card.summary or card.title}
     return {
         "schema": "2.0",
-        "config": {
-            "update_multi": True,
-            "summary": {"content": card.summary or card.title},
-        },
+        "config": config,
         "header": {
             "title": {"tag": "plain_text", "content": card.title},
             "template": TEMPLATES.get(card.color, "blue"),
         },
         "body": {"elements": elements},
     }
+
+
+def _entity_json(card: Card, streaming: bool) -> str:
+    """A ``Card`` as the JSON of a CardKit entity: every element named, streaming on or off."""
+    data = card_json(card, element_ids=True, streaming=streaming)
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
 def callback_response(reply: ActionReply) -> P2CardActionTriggerResponse:
@@ -305,6 +343,9 @@ class FeishuAdapter:
         # message id -> id of the "queued" reaction, taken off when "done" or "failed" is put on
         self._queued_reactions: dict[str, str] = {}
         self.bot_open_id = ""
+        # Also with cardkit = false: a card entity that an earlier run left open is closed by it.
+        self._cardkit = CardKit(self._client, _entity_json)
+        self._stream = platform.cardkit
 
     # -- life cycle ----------------------------------------------------------------------------
 
@@ -402,7 +443,30 @@ class FeishuAdapter:
         return response.data.message_id
 
     async def send_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> str:
-        content = self._content(card)
+        return await self._post(chat, self._content(card), reply_to)
+
+    async def send_live_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> LiveCard:
+        """A card entity that streams; a plain card when CardKit is off or refuses."""
+        if self._stream and self._cardkit.usable():
+            try:
+                card_id = await self._cardkit.create(card)
+            except Exception as exc:
+                self._cardkit.failed(exc)
+            else:
+                try:
+                    message_id = await self._post(chat, entity_message(card_id), reply_to)
+                except Exception:
+                    logger.warning(
+                        "%s: sending a card entity failed; sending a plain card",
+                        self.id,
+                        exc_info=True,
+                    )
+                else:
+                    ref = self._cardkit.adopt(card_id, message_id, card)
+                    return LiveCard(ref=ref, interval=STREAM_INTERVAL)
+        return LiveCard(ref=await self.send_card(chat, card, reply_to=reply_to))
+
+    async def _post(self, chat: Chat, content: str, reply_to: str) -> str:
         if reply_to:
             request = (
                 ReplyMessageRequest.builder()
@@ -437,7 +501,10 @@ class FeishuAdapter:
         )
         return self._message_id("send", await self._client.im.v1.message.acreate(request))
 
-    async def update_card(self, message_id: str, card: Card) -> None:
+    async def update_card(self, message_id: str, card: Card, *, final: bool = False) -> None:
+        if parse_ref(message_id) is not None:
+            await self._cardkit.update(message_id, card, final=final)
+            return
         request = (
             PatchMessageRequest.builder()
             .message_id(message_id)

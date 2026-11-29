@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,6 +35,7 @@ from ..types import (
     SessionTreeEntry,
     ThinkingLevelChangeEntry,
 )
+from .file_lock import WRITE_WAIT_SECONDS
 
 
 def iso_now() -> str:
@@ -204,9 +207,33 @@ class Session:
         # names read back as absent, not as "".
         return latest.name.strip() or None
 
-    async def _append_typed_entry(self, entry: SessionTreeEntry) -> str:
-        await self._storage.append_entry(entry)
-        return entry.id
+    @contextlib.asynccontextmanager
+    async def writing(
+        self, *, wait: float = WRITE_WAIT_SECONDS
+    ) -> AsyncIterator[list[SessionTreeEntry]]:
+        """Hold the session for writing, after taking in what another process wrote to it.
+
+        Every write of this class runs inside it, so a new entry's parent is the newest leaf of
+        the file, not the one this process saw last (two writers would fork the tree). A turn
+        holds it from start to end (``AgentHarness``). It yields the entries taken in. A
+        storage that is not a file shared with other processes holds nothing and yields none.
+        Another process that holds the session longer than *wait* seconds raises
+        ``SessionBusyError`` (``session.file_lock``).
+        """
+        hold = getattr(self._storage, "hold", None)
+        sync = getattr(self._storage, "sync", None)
+        if hold is None or sync is None:
+            yield []
+            return
+        async with hold(wait=wait):
+            yield await sync()
+
+    async def _append_new(self, build: Callable[[dict[str, Any]], SessionTreeEntry]) -> str:
+        """Append the entry that *build* makes from a new id, the newest leaf and the time."""
+        async with self.writing():
+            entry = build(await self._new_entry_base())
+            await self._storage.append_entry(entry)
+            return entry.id
 
     async def _new_entry_base(self) -> dict[str, Any]:
         return {
@@ -216,26 +243,23 @@ class Session:
         }
 
     async def append_message(self, message: AgentMessage) -> str:
-        return await self._append_typed_entry(
-            MessageEntry(**await self._new_entry_base(), message=_message_to_dict(message))
-        )
+        raw = _message_to_dict(message)
+        return await self._append_new(lambda base: MessageEntry(**base, message=raw))
 
     async def append_thinking_level_change(self, thinking_level: str) -> str:
-        return await self._append_typed_entry(
-            ThinkingLevelChangeEntry(**await self._new_entry_base(), thinkingLevel=thinking_level)
+        return await self._append_new(
+            lambda base: ThinkingLevelChangeEntry(**base, thinkingLevel=thinking_level)
         )
 
     async def append_model_change(self, provider: str, model_id: str) -> str:
-        return await self._append_typed_entry(
-            ModelChangeEntry(**await self._new_entry_base(), provider=provider, modelId=model_id)
+        return await self._append_new(
+            lambda base: ModelChangeEntry(**base, provider=provider, modelId=model_id)
         )
 
     async def append_active_tools_change(self, active_tool_names: list[str]) -> str:
-        return await self._append_typed_entry(
-            ActiveToolsChangeEntry(
-                **await self._new_entry_base(),
-                activeToolNames=list(active_tool_names),
-            )
+        names = list(active_tool_names)
+        return await self._append_new(
+            lambda base: ActiveToolsChangeEntry(**base, activeToolNames=names)
         )
 
     async def append_compaction(
@@ -246,9 +270,9 @@ class Session:
         details: Any = None,
         from_hook: bool | None = None,
     ) -> str:
-        return await self._append_typed_entry(
-            CompactionEntry(
-                **await self._new_entry_base(),
+        return await self._append_new(
+            lambda base: CompactionEntry(
+                **base,
                 summary=summary,
                 firstKeptEntryId=first_kept_entry_id,
                 tokensBefore=tokens_before,
@@ -258,8 +282,8 @@ class Session:
         )
 
     async def append_custom_entry(self, custom_type: str, data: Any = None) -> str:
-        return await self._append_typed_entry(
-            CustomEntry(**await self._new_entry_base(), customType=custom_type, data=data)
+        return await self._append_new(
+            lambda base: CustomEntry(**base, customType=custom_type, data=data)
         )
 
     async def append_custom_message_entry(
@@ -269,9 +293,9 @@ class Session:
         display: bool,
         details: Any = None,
     ) -> str:
-        return await self._append_typed_entry(
-            CustomMessageEntry(
-                **await self._new_entry_base(),
+        return await self._append_new(
+            lambda base: CustomMessageEntry(
+                **base,
                 customType=custom_type,
                 content=content,
                 display=display,
@@ -280,32 +304,31 @@ class Session:
         )
 
     async def append_label(self, target_id: str, label: str | None) -> str:
-        if not await self._storage.get_entry(target_id):
-            raise SessionError("not_found", f"Entry {target_id} not found")
-        return await self._append_typed_entry(
-            LabelEntry(**await self._new_entry_base(), targetId=target_id, label=label)
-        )
+        async with self.writing():
+            if not await self._storage.get_entry(target_id):
+                raise SessionError("not_found", f"Entry {target_id} not found")
+            return await self._append_new(
+                lambda base: LabelEntry(**base, targetId=target_id, label=label)
+            )
 
     async def append_session_name(self, name: str) -> str:
         # pi only folds newlines into spaces (`name.replace(/[\r\n]+/g, " ")`);
         # other whitespace runs (tabs, doubled spaces) are preserved.
         sanitized = re.sub(r"[\r\n]+", " ", name).strip()
-        return await self._append_typed_entry(
-            SessionInfoEntry(**await self._new_entry_base(), name=sanitized)
-        )
+        return await self._append_new(lambda base: SessionInfoEntry(**base, name=sanitized))
 
     async def move_to(
         self,
         entry_id: str | None,
         summary: dict[str, Any] | None = None,
     ) -> str | None:
-        if entry_id is not None and not await self._storage.get_entry(entry_id):
-            raise SessionError("not_found", f"Entry {entry_id} not found")
-        await self._storage.set_leaf_id(entry_id)
-        if not summary:
-            return None
-        return await self._append_typed_entry(
-            BranchSummaryEntry(
+        async with self.writing():
+            if entry_id is not None and not await self._storage.get_entry(entry_id):
+                raise SessionError("not_found", f"Entry {entry_id} not found")
+            await self._storage.set_leaf_id(entry_id)
+            if not summary:
+                return None
+            entry = BranchSummaryEntry(
                 id=await self._storage.create_entry_id(),
                 parentId=entry_id,
                 timestamp=iso_now(),
@@ -317,4 +340,5 @@ class Session:
                 details=summary.get("details"),
                 fromHook=summary.get("fromHook"),
             )
-        )
+            await self._storage.append_entry(entry)
+            return entry.id

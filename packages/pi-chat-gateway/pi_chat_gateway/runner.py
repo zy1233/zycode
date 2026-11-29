@@ -18,7 +18,7 @@ import logging
 import time
 import uuid
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -48,6 +48,7 @@ BTW_WINDOW_SECONDS = 600.0
 BTW_MAX_TURNS = 20
 BTW_MAX_BYTES = 32 * 1024
 RECENT_SECONDS = 600.0
+FINAL_RETRY_DELAY = 1.0
 
 
 class TurnSlots:
@@ -125,6 +126,8 @@ class SessionRunner:
         self._btw_until = 0.0
         self._btw: dict[str, _BtwStream] = {}
         self._approval_titles: dict[str, str] = {}
+        self._synced = 0  # user messages of another process that the agent took in (X11)
+        self._synced_task: asyncio.Task[None] | None = None
 
     # -- sending -------------------------------------------------------------------------------
 
@@ -247,9 +250,11 @@ class SessionRunner:
             self.busy = True
             self.view = TurnView()
             card, _ = self._turn_card()
-            self.card_id = await self.send(card)
+            live = await self.adapter.send_live_card(self.chat, card, reply_to=self._reply_to())
+            self.card_id = live.ref
             self.s.store.open_card(self.key.platform, self.card_id, "turn", self.s.clock())
-            self.throttle = Throttle(self.s.config.update_interval, self._update_turn_card)
+            interval = live.interval or self.s.config.update_interval
+            self.throttle = Throttle(interval, self._update_turn_card)
             self.throttle.poke()  # anything that came in while the first card was on its way
             self.turn_task = asyncio.get_running_loop().create_task(self._run_turn(blocks))
             started = True
@@ -271,11 +276,24 @@ class SessionRunner:
             max_bytes=self.adapter.capabilities.max_card_bytes,
         )
 
-    async def _update_turn_card(self) -> None:
+    async def _update_turn_card(self, *, final: bool = False) -> None:
         if self.view is None or not self.card_id:
             return
         card, _ = self._turn_card()
-        await self.adapter.update_card(self.card_id, card)
+        await self.adapter.update_card(self.card_id, card, final=final)
+
+    async def _final_update(self, update: Callable[[], Awaitable[None]], what: str) -> None:
+        """The last change of a live card, tried twice: a streamed card that misses it goes on
+        showing that it runs (Feishu: until the platform ends the stream, 10 minutes on)."""
+        for attempt in range(2):
+            try:
+                await update()
+                return
+            except Exception:
+                logger.warning("the final update of %s failed", what, exc_info=True)
+                if attempt or self.s.closing:
+                    return
+                await asyncio.sleep(FINAL_RETRY_DELAY)
 
     async def _run_turn(self, blocks: list[Any]) -> None:
         view = self.view
@@ -287,16 +305,36 @@ class SessionRunner:
             view.fail(self.t("turn_interrupted"))
             raise
         except Exception as exc:
-            view.fail(str(exc) or type(exc).__name__)
+            in_use = self._in_use_text(exc)
+            if in_use:
+                view.fail(in_use, plain=True)
+            else:
+                view.fail(str(exc) or type(exc).__name__)
         finally:
             await self._finish_turn()
+
+    def _in_use_text(self, exc: BaseException) -> str:
+        """The chat's words for "another process writes this session" (X11), or ``""``."""
+        data = getattr(exc, "data", None)
+        if not isinstance(data, dict) or data.get("reason") != "session_in_use":
+            return ""
+        holder = data.get("holder") if isinstance(data.get("holder"), dict) else {}
+        parts = [str(holder["client"])] if holder.get("client") else []
+        if isinstance(holder.get("pid"), int):
+            parts.append(f"pid {holder['pid']}")
+        who = f" ({', '.join(parts)})" if parts else ""
+        return self.t("session_in_use", who=who)
+
+    def _failure_text(self, exc: BaseException) -> str:
+        return self._in_use_text(exc) or self.t("agent_failed", error=str(exc))
 
     async def _finish_turn(self) -> None:
         view = self.view
         self.s.broker.cancel_session(self.key)
         if self.throttle is not None:
-            await self.throttle.flush_now()
             await self.throttle.close()
+            self.throttle = None  # nothing pokes it any more: the last update follows
+        await self._final_update(lambda: self._update_turn_card(final=True), "the turn card")
         if self.card_id and not self.s.closing:
             # The card shows how the turn ended now. On shutdown it stays open, and the next
             # start marks it interrupted (the update may not have reached the platform).
@@ -368,6 +406,14 @@ class SessionRunner:
 
     async def on_update(self, update: Any) -> None:
         kind = getattr(update, "session_update", None)
+        replay = getattr(update, "field_meta", None) or {}
+        if replay.get("isReplay") is True:
+            # History, not this turn. At the start of a turn the agent replays what another
+            # process (VS Code, zypi) wrote to the session meanwhile (``pi/synced``, X11); the
+            # chat gets one line that says so, not those messages again.
+            if replay.get("pi/synced") is True and kind == "user_message_chunk":
+                self._count_synced()
+            return
         if kind == "user_message_chunk":
             meta = getattr(update, "field_meta", None) or {}
             steer_id = meta.get("pi/steerId") if meta.get("pi/steered") is True else None
@@ -395,6 +441,17 @@ class SessionRunner:
             text = getattr(content, "text", "") if getattr(content, "type", None) == "text" else ""
             if text.strip():
                 self.note_later(text)
+
+    def _count_synced(self) -> None:
+        self._synced += 1
+        if self._synced_task is None or self._synced_task.done():
+            self._synced_task = asyncio.get_running_loop().create_task(self._say_synced())
+
+    async def _say_synced(self) -> None:
+        await asyncio.sleep(NOTICE_DELAY)  # the replay comes in one burst: count all of it
+        count, self._synced = self._synced, 0
+        if count:
+            await self.notify(self.t("session_synced", count=count))
 
     async def on_queue_update(self, params: dict[str, Any]) -> None:
         cleared = params.get("clearedSteerIds")
@@ -566,9 +623,14 @@ class SessionRunner:
         if now > self._btw_until:
             self._btw_history = []
         btw_id = uuid.uuid4().hex
-        card_id = await self.send(Card(title=self.t("btw_title"), color="purple", blocks=("...",)))
-        stream = _BtwStream(btw_id=btw_id, card_id=card_id)
-        stream.throttle = Throttle(self.s.config.update_interval, lambda: self._update_btw(stream))
+        live = await self.adapter.send_live_card(
+            self.chat,
+            Card(title=self.t("btw_title"), color="purple", blocks=("...",)),
+            reply_to=self._reply_to(),
+        )
+        stream = _BtwStream(btw_id=btw_id, card_id=live.ref)
+        interval = live.interval or self.s.config.update_interval
+        throttle = stream.throttle = Throttle(interval, lambda: self._update_btw(stream))
         self._btw[btw_id] = stream
         try:
             result = await agent.btw(
@@ -581,9 +643,10 @@ class SessionRunner:
         except Exception as exc:
             stream.status, stream.error = "error", str(exc)
         finally:
-            await stream.throttle.flush_now()
-            await stream.throttle.close()
+            await throttle.close()
+            stream.throttle = None
             self._btw.pop(btw_id, None)
+            await self._final_update(lambda: self._update_btw(stream, final=True), "a /btw card")
         answer = "".join(stream.parts)
         if stream.status == "done" and answer:
             self._btw_history = _trim_history(
@@ -595,14 +658,16 @@ class SessionRunner:
             )
             self._btw_until = time.monotonic() + BTW_WINDOW_SECONDS
 
-    async def _update_btw(self, stream: _BtwStream) -> None:
+    async def _update_btw(self, stream: _BtwStream, *, final: bool = False) -> None:
         body = sanitize("".join(stream.parts), self.s.redact) or "..."
         blocks = [body]
         if stream.status == "error":
             blocks.append(self.t("btw_failed", error=sanitize(stream.error, self.s.redact)))
         color = {"running": "purple", "done": "purple", "error": "red"}[stream.status]
         await self.adapter.update_card(
-            stream.card_id, Card(title=self.t("btw_title"), color=color, blocks=tuple(blocks))
+            stream.card_id,
+            Card(title=self.t("btw_title"), color=color, blocks=tuple(blocks)),
+            final=final,
         )
 
     async def on_btw_update(self, params: dict[str, Any]) -> None:
@@ -675,7 +740,7 @@ class SessionRunner:
         try:
             updated = await self.agent.set_config_option(self.session_id, option.id, value)
         except Exception as exc:
-            await self.notify(self.t("agent_failed", error=str(exc)), color="red")
+            await self.notify(self._failure_text(exc), color="red")
             return
         if updated:
             self.config_options = updated
