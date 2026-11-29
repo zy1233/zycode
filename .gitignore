@@ -32,3 +32,4 @@ tui/target/
 coverage.xml
 htmlcov/
 
+.DS_Store
