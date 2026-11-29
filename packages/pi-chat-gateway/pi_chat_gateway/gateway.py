@@ -107,8 +107,11 @@ class Gateway:
         for platform in self.config.platforms:
             if platform.id not in self.adapters:
                 raise ValueError(f"no adapter for platform {platform.id!r}")
+        # Read before any event comes in, so that no card of this process is on the list.
+        left_open = {pid: self.store.open_cards(pid) for pid in self.adapters}
         for adapter in self.adapters.values():
             await adapter.start(self)
+        self._spawn(self.close_left_open_cards(left_open))
         self._spawn(self._housekeeping())
 
     async def run_forever(self) -> None:
@@ -470,6 +473,10 @@ class Gateway:
         return self.runners.get(key) if isinstance(key, BindingKey) else None
 
     def _approval_closed(self, pending: Pending) -> None:
+        if not self.services.closing:
+            # On shutdown the card stays open: the next start marks it interrupted.
+            for platform_id, message_id in pending.card_targets:
+                self.store.close_card(platform_id, message_id)
         runner = self._runner_of(pending)
         if runner is None:
             return
@@ -478,6 +485,31 @@ class Gateway:
             adapter = self.adapters.get(platform_id)
             if adapter is not None:
                 self._spawn(_update_quietly(adapter, message_id, card))
+
+    async def close_left_open_cards(self, left_open: Mapping[str, list[tuple[str, str]]]) -> None:
+        """Mark the cards that a previous process left changing as interrupted.
+
+        Live run 2026-11-29: the gateway was killed while a turn waited for an approval, and
+        its card said "waiting for approval" for good. The turn and the request died with that
+        process (the agent is its child), so nothing is waiting any more. The store keeps no
+        message text, so the card says only that the turn was interrupted.
+        """
+        for platform_id, cards in left_open.items():
+            adapter = self.adapters[platform_id]
+            for message_id, kind in cards:
+                title_key = "approval_title_interrupted" if kind == "approval" else ""
+                title = self.t(title_key) if title_key else self.t("status_interrupted")
+                card = Card(
+                    title=f"{self.t('title')} · {title}",
+                    color="grey",
+                    blocks=(self.t("interrupted_by_restart"),),
+                    summary=title,
+                )
+                try:
+                    await adapter.update_card(message_id, card)
+                except Exception:
+                    logger.info("closing a card left open failed", exc_info=True)
+                self.store.close_card(platform_id, message_id)
 
 
 def _with_text(message: InboundMessage, text: str) -> InboundMessage:

@@ -26,12 +26,14 @@ from . import __version__
 from .config import (
     ConfigError,
     GatewayConfig,
+    all_secret_values,
     config_path,
     credentials_path,
     load_config,
     load_credentials,
     write_private_file,
 )
+from .logs import setup_logging
 from .store import Store
 
 logger = logging.getLogger("pi_chat_gateway")
@@ -238,7 +240,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     config = load_config()
     credentials = load_credentials(config)
-    _setup_logging(config.home, args.verbose)
+    setup_logging(config.home, args.verbose, all_secret_values(credentials))
     adapters = []
     for platform in config.platforms:
         if platform.type == "feishu":
@@ -264,20 +266,6 @@ def cmd_run(args: argparse.Namespace) -> int:
     logger.info("zycode-chat %s: starting", __version__)
     asyncio.run(main())
     return 0
-
-
-def _setup_logging(home: Path, verbose: bool) -> None:
-    log_dir = home / "chat" / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-    handlers: list[logging.Handler] = [
-        logging.StreamHandler(sys.stderr),
-        logging.FileHandler(log_dir / "gateway.log", encoding="utf-8"),
-    ]
-    logging.basicConfig(
-        level=logging.DEBUG if verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-        handlers=handlers,
-    )
 
 
 def build_parser() -> argparse.ArgumentParser:

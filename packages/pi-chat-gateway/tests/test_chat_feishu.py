@@ -203,7 +203,10 @@ def _client(calls: _Calls):
         areply=calls.record("reply", _ok(message_id="om_reply")),
         apatch=calls.record("patch", _ok()),
     )
-    reaction = SimpleNamespace(acreate=calls.record("reaction", _ok()))
+    reaction = SimpleNamespace(
+        acreate=calls.record("reaction", _ok(reaction_id="re_1")),
+        adelete=calls.record("unreact", _ok()),
+    )
     resource = SimpleNamespace(
         aget=calls.record(
             "resource",
@@ -275,3 +278,17 @@ async def test_a_tap_is_answered_from_the_gateways_loop():
         response.toast.content == "done"
         and response.card.data["header"]["title"]["content"] == "closed"
     )
+
+
+async def test_the_hourglass_goes_when_the_outcome_is_on():
+    # Live run 2026-11-29: a steer message showed both ⏳ and ✅.
+    calls = _Calls()
+    adapter = _adapter(calls)
+    await adapter.react("om_1", "queued")
+    await adapter.react("om_1", "done")
+    names = [name for name, _ in calls.calls]
+    assert names == ["reaction", "reaction", "unreact"]
+    _, unreact = calls.calls[-1]
+    assert unreact.message_id == "om_1" and unreact.reaction_id == "re_1"
+    await adapter.react("om_2", "failed")  # no hourglass on it: nothing to take off
+    assert [name for name, _ in calls.calls][-1] == "reaction"

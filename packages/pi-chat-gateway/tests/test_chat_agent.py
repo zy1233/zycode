@@ -63,7 +63,7 @@ async def test_allow_once_runs_the_tool(home: Path, project: Path):
     config = make_config(home, project)
     env = _write_call("allowed.txt", "from the chat")
     async with running_gateway(config, command=tool_agent_command(), agent_env=env) as (
-        _,
+        gateway,
         platform,
     ):
         await platform.say("write the file")
@@ -72,7 +72,9 @@ async def test_allow_once_runs_the_tool(home: Path, project: Path):
         assert "allowed.txt" in card.text and "from the chat" in card.text
         reply = await platform.tap(card.message_id, T("btn_allow_once"))
         assert reply.level == "success" and reply.card is not None and not reply.card.buttons
+        assert reply.card.title.endswith(T("approval_title_allowed"))
         await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        assert gateway.store.open_cards("fake") == []  # nothing left for a restart to close
     assert (project / "allowed.txt").read_text(encoding="utf-8") == "from the chat"
     log = (home / "chat" / "audit.log").read_text(encoding="utf-8")
     assert '"event":"approval"' in log and '"outcome":"allowed"' in log
@@ -255,3 +257,39 @@ def platform_chat():
     from pi_chat_gateway.platforms.base import Chat
 
     return Chat("fake", "oc_dm", True)
+
+
+async def test_a_restart_closes_the_cards_a_dead_gateway_left_open(home: Path, project: Path):
+    # Live run 2026-11-29: the gateway died while a turn waited for an approval, and after
+    # the restart its card still said "waiting for approval".
+    from pi_chat_gateway.gateway import Gateway
+    from pi_chat_gateway.platforms.base import Chat
+    from pi_chat_gateway.render.cards import Card
+    from pi_chat_gateway.store import Store
+
+    config = make_config(home, project)
+    platform = FakePlatform("fake", TENANT)
+    dm = Chat("fake", "oc_dm", True)
+    turn_id = await platform.send_card(dm, Card(title="zycode · waiting"))
+    approval_id = await platform.send_card(dm, Card(title="zycode · approval"))
+    store = Store(home)
+    store.open_card("fake", turn_id, "turn", 1.0)
+    store.open_card("fake", approval_id, "approval", 2.0)
+    store.open_card("fake", "om_gone", "turn", 3.0)  # deleted in the chat: the update fails
+    gateway = Gateway(
+        config,
+        {"fake": {"app_id": "cli_test_app", "app_secret": SECRET}},
+        [platform],
+        store=store,
+        base_env=dict(os.environ),
+        agent_command=mock_agent_command(),
+    )
+    await gateway.start()
+    try:
+        await platform.wait_for(lambda: not gateway.store.open_cards("fake"), 30)
+    finally:
+        await gateway.close()
+    turn, approval = platform.sent[0].card, platform.sent[1].card
+    assert turn.title.endswith(T("status_interrupted")) and not turn.buttons
+    assert approval.title.endswith(T("approval_title_interrupted")) and not approval.buttons
+    assert T("interrupted_by_restart") in turn.blocks

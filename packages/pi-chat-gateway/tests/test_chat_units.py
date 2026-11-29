@@ -24,6 +24,7 @@ from pi_chat_gateway.config import (
     write_private_file,
 )
 from pi_chat_gateway.identity import Authorizer, Pairing, PairResult, Sender, hash_code
+from pi_chat_gateway.logs import RedactingFilter, open_private_log, scrub
 from pi_chat_gateway.render.cards import approval_cards, request_text, turn_card
 from pi_chat_gateway.render.text import REDACTED, Redactor, sanitize, split_markdown, utf8_len
 from pi_chat_gateway.render.view import TurnView
@@ -418,7 +419,9 @@ def test_the_turn_card_shows_tools_and_the_answer():
     body = "\n".join(card.blocks)
     assert "`bash: npm test`" in body
     assert "`https://ci.example/run/1`" in body
-    assert card.title.endswith("Done") and card.note.startswith("end_turn")
+    assert card.title.endswith("Done")
+    # A normal end says nothing more; the raw ACP stop reason is never shown (live run).
+    assert "end_turn" not in card.note and card.note == ""
     assert extra == []
 
 
@@ -473,3 +476,90 @@ def test_no_credential_reaches_the_agent(tmp_path: Path):
             extra={"X": "the-app-secret-123"},
             home=tmp_path,
         )
+
+
+# -- fixes from the live run of 2026-11-29 -------------------------------------------------------
+
+
+def test_the_footer_names_a_stop_reason_that_matters_and_hides_the_rest():
+    t = Texts("en")
+    for reason, shown in (
+        ("end_turn", ""),
+        ("cancelled", ""),
+        ("max_tokens", t("stop_max_tokens")),
+        ("something_new", ""),
+    ):
+        view = TurnView()
+        view.finish(reason)
+        view.used = 1200
+        card, _ = turn_card(view, t, redact=None, show_thinking=False)
+        assert reason not in card.note
+        expected = " · ".join(part for part in (shown, t("footer", used=1200)) if part)
+        assert card.note == expected, reason
+
+
+def test_a_failed_turn_has_no_raw_error_word_in_the_footer():
+    view = TurnView()
+    view.fail("boom")
+    card, _ = turn_card(view, Texts("en"), redact=None, show_thinking=False)
+    assert card.note == "" and any("boom" in block for block in card.blocks)
+
+
+def test_a_closed_approval_card_says_its_outcome_in_the_title():
+    t = Texts("zh")
+    card, _ = approval_cards(
+        t=t,
+        request_md="**bash**",
+        redact=None,
+        buttons=[],
+        status_line="**x**",
+        title_key="approval_title_allowed",
+    )
+    assert card.title.endswith(t("approval_title_allowed"))
+    assert t("approval_title") not in card.title
+
+
+def test_the_log_hides_the_long_connection_key_and_known_secrets():
+    redact = Redactor(["APP-SECRET-0123456789"])
+    line = (
+        "> GET /ws/v2?fpid=493&access_key=827c92383724c166&service_id=3&ticket=6a4c-5623 "
+        "secret APP-SECRET-0123456789"
+    )
+    clean = scrub(line, redact)
+    assert "827c92383724c166" not in clean and "6a4c-5623" not in clean
+    assert "APP-SECRET-0123456789" not in clean
+    assert "fpid=493" in clean and "service_id=3" in clean
+
+
+def test_the_log_filter_rewrites_formatted_records():
+    import logging
+
+    record = logging.LogRecord(
+        "websockets.client", logging.DEBUG, __file__, 1, "> GET %s", ("/ws?ticket=abc",), None
+    )
+    RedactingFilter(Redactor()).filter(record)
+    assert "abc" not in record.getMessage() and record.args is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_the_log_file_is_private_even_when_it_was_not(tmp_path: Path):
+    path = tmp_path / "chat" / "logs" / "gateway.log"
+    path.parent.mkdir(parents=True)
+    path.write_text("old\n", encoding="utf-8")
+    os.chmod(path, 0o644)
+    open_private_log(path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert path.read_text(encoding="utf-8") == "old\n"  # appended to, never truncated
+
+
+def test_open_cards_are_kept_until_closed(tmp_path: Path):
+    store = Store(tmp_path)
+    store.open_card("f", "om_1", "turn", 1.0)
+    store.open_card("f", "om_2", "approval", 2.0)
+    store.open_card("g", "om_3", "turn", 3.0)
+    store.open_card("f", "", "turn", 4.0)  # no id: nothing to close later
+    assert store.open_cards("f") == [("om_1", "turn"), ("om_2", "approval")]
+    store.close_card("f", "om_1")
+    assert store.open_cards("f") == [("om_2", "approval")]
+    store.close()
+    assert Store(tmp_path).open_cards("g") == [("om_3", "turn")]  # it survives a restart

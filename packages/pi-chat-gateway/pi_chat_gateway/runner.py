@@ -248,6 +248,7 @@ class SessionRunner:
             self.view = TurnView()
             card, _ = self._turn_card()
             self.card_id = await self.send(card)
+            self.s.store.open_card(self.key.platform, self.card_id, "turn", self.s.clock())
             self.throttle = Throttle(self.s.config.update_interval, self._update_turn_card)
             self.throttle.poke()  # anything that came in while the first card was on its way
             self.turn_task = asyncio.get_running_loop().create_task(self._run_turn(blocks))
@@ -296,6 +297,10 @@ class SessionRunner:
         if self.throttle is not None:
             await self.throttle.flush_now()
             await self.throttle.close()
+        if self.card_id and not self.s.closing:
+            # The card shows how the turn ended now. On shutdown it stays open, and the next
+            # start marks it interrupted (the update may not have reached the platform).
+            self.s.store.close_card(self.key.platform, self.card_id)
         if view is not None:
             _, overflow = self._turn_card()
             for card in overflow:
@@ -503,6 +508,7 @@ class SessionRunner:
                 await self.send(part)
             message_id = await self.send(card)
         pending.card_targets.append((self.key.platform, message_id))
+        self.s.store.open_card(self.key.platform, message_id, "approval", self.s.clock())
 
     def closed_approval_card(self, pending: Pending) -> Card:
         when = datetime.now().strftime("%H:%M")
@@ -513,12 +519,18 @@ class SessionRunner:
             Resolution.TIMEOUT: self.t("approval_timeout"),
             Resolution.CANCELLED: self.t("approval_cancelled"),
         }.get(pending.resolution or Resolution.CANCELLED, "")
+        title_key = {
+            Resolution.ALLOWED: "approval_title_allowed",
+            Resolution.REJECTED: "approval_title_rejected",
+            Resolution.TIMEOUT: "approval_title_timeout",
+        }.get(pending.resolution or Resolution.CANCELLED, "approval_title_cancelled")
         card, _ = approval_cards(
             t=self.t,
             request_md=pending.detail,
             redact=self.s.redact,
             buttons=[],
             status_line=f"**{line}**",
+            title_key=title_key,
             max_bytes=self.adapter.capabilities.max_card_bytes,
         )
         return card

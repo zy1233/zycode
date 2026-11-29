@@ -1,7 +1,9 @@
 """The gateway's own state: ``<home>/chat/state.sqlite``.
 
 It holds who paired as owner, the pairing codes, which chat or thread maps to which session,
-and the ids of the events already handled. It holds no conversation: the agent's JSONL session
+the ids of the events already handled, and the ids of the cards that still change (a turn that
+runs, an approval that waits), so that a gateway that starts again can close the cards that a
+previous process left open. It holds no conversation: the agent's JSONL session
 files stay the only record of what was said. ``zycode-chat pair`` writes a code here while the
 gateway runs, so both processes open the same file (SQLite handles that).
 """
@@ -50,6 +52,13 @@ CREATE TABLE IF NOT EXISTS bindings (
 CREATE TABLE IF NOT EXISTS seen_events (
     key TEXT PRIMARY KEY,
     at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS open_cards (
+    platform TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    opened_at REAL NOT NULL,
+    PRIMARY KEY (platform, message_id)
 );
 """
 
@@ -192,6 +201,34 @@ class Store:
                     binding.updated_at,
                 ),
             )
+
+    # -- open cards ----------------------------------------------------------------------------
+
+    def open_card(self, platform: str, message_id: str, kind: str, now: float) -> None:
+        """A card that still changes: ``kind`` is ``"turn"`` or ``"approval"``."""
+        if not message_id:
+            return
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO open_cards VALUES (?, ?, ?, ?)",
+                (platform, message_id, kind, now),
+            )
+
+    def close_card(self, platform: str, message_id: str) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "DELETE FROM open_cards WHERE platform = ? AND message_id = ?",
+                (platform, message_id),
+            )
+
+    def open_cards(self, platform: str) -> list[tuple[str, str]]:
+        """(message id, kind) of the cards of *platform* that no process closed."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT message_id, kind FROM open_cards WHERE platform = ? ORDER BY opened_at",
+                (platform,),
+            ).fetchall()
+        return [(message_id, kind) for message_id, kind in rows]
 
     # -- handled events ------------------------------------------------------------------------
 

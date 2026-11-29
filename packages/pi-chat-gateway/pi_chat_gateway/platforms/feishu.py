@@ -15,8 +15,10 @@ the platform's time limit for a callback.
 Replies are interactive cards (card JSON 2.0, shared: ``update_multi``), so the gateway can update
 them in place and so no message is a plain text that the client would preview links of.
 
-Not verified against a live tenant: the reaction emoji types (``OnIt``, ``DONE``, ``CrossMark``)
-and whether Feishu previews links inside a card (the gateway neutralizes links either way).
+Seen working in a live tenant (2026-11-29): the long connection, cards and their updates, the
+``card.action.trigger`` callback, and the reactions ``OnIt`` and ``DONE``. Not verified yet: the
+reaction ``CrossMark`` and whether Feishu previews links inside a card (the gateway neutralizes
+links either way).
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from lark_oapi.api.im.v1 import (
     CreateMessageReactionRequestBody,
     CreateMessageRequest,
     CreateMessageRequestBody,
+    DeleteMessageReactionRequest,
     Emoji,
     GetMessageResourceRequest,
     PatchMessageRequest,
@@ -299,6 +302,8 @@ class FeishuAdapter:
         self._sink: InboundSink | None = None
         self._thread: threading.Thread | None = None
         self._ws: Any = None
+        # message id -> id of the "queued" reaction, taken off when "done" or "failed" is put on
+        self._queued_reactions: dict[str, str] = {}
         self.bot_open_id = ""
 
     # -- life cycle ----------------------------------------------------------------------------
@@ -460,6 +465,31 @@ class FeishuAdapter:
         response = await self._client.im.v1.message_reaction.acreate(request)
         if not response.success():
             raise FeishuError("reaction", response)
+        reaction_id = getattr(getattr(response, "data", None), "reaction_id", None) or ""
+        if reaction == "queued":
+            if reaction_id:
+                self._queued_reactions[message_id] = reaction_id
+            return
+        # A message shows one state: the hourglass goes once the outcome is on (live run
+        # 2026-11-29: both stayed). Best effort; a failure leaves both, as before.
+        queued_id = self._queued_reactions.pop(message_id, "")
+        if queued_id:
+            await self._remove_reaction(message_id, queued_id)
+
+    async def _remove_reaction(self, message_id: str, reaction_id: str) -> None:
+        request = (
+            DeleteMessageReactionRequest.builder()
+            .message_id(message_id)
+            .reaction_id(reaction_id)
+            .build()
+        )
+        try:
+            response = await self._client.im.v1.message_reaction.adelete(request)
+        except Exception:
+            logger.info("taking a reaction off failed", exc_info=True)
+            return
+        if not response.success():
+            logger.info("taking a reaction off failed: %s", getattr(response, "msg", ""))
 
     async def download_image(self, image: ImageRef) -> tuple[bytes, str]:
         request = (

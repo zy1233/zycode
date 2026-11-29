@@ -11,8 +11,9 @@ project on your machine. The agent does the work there; the chat shows it and as
 Design: [docs/specs/2026-11-28-chat-gateway-design.md](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-11-28-chat-gateway-design.md).
 
 Status: alpha, not published on PyPI yet. It is tested against the real agent with a fake chat
-platform, and the Feishu adapter is tested with hand-built events and a fake SDK client. It has
-**not** been run against a live Feishu tenant yet (see [Not verified](#not-verified)).
+platform, and the Feishu adapter is tested with hand-built events and a fake SDK client. It was
+run once against a live Feishu tenant on macOS, on 2026-11-29 (see [Live check](#live-check-2026-11-29));
+what that run did not cover is under [Not verified](#not-verified).
 
 ## What it does
 
@@ -77,10 +78,20 @@ does not guard what a call reads.
    - add the **Bot** capability;
    - grant the permissions to receive the messages users send to the bot (direct chats and
      @mentions in groups), to send messages as the app, to read message resources (images) and
-     to add reactions (use the names the console shows);
+     to add and remove reactions. On Feishu these are the app scopes below; the console's
+     **batch import** takes them as JSON:
+
+     ```json
+     {"scopes": {"tenant": ["im:message.p2p_msg:readonly", "im:message.group_at_msg:readonly",
+       "im:message:send_as_bot", "im:message.reactions:write_only", "im:resource"], "user": []}}
+     ```
+
    - under events and callbacks, choose **receive through a long connection**, subscribe to
-     `im.message.receive_v1`, and add the callback `card.action.trigger`;
-   - publish a version and have it approved in your tenant.
+     `im.message.receive_v1`, and add the callback `card.action.trigger` (the new one, not
+     `card.action.trigger_v1`). The console saves the long connection only while it sees one,
+     so run `zycode-chat setup` and `zycode-chat run` (steps 3 and 4) before this step;
+   - publish a version and have it approved in your tenant (with only you, or up to 5 more
+     members, in its availability, Feishu publishes it with no review).
 
 3. Run `zycode-chat setup`. It writes `~/.pi-python/chat.toml` (the first time) and
    `~/.pi-python/chat/credentials.toml`, then reads the bot's identity to test the credentials.
@@ -125,14 +136,53 @@ approvers = []                   # besides the owner, who may approve there
 ```
 
 The gateway keeps its own state in `~/.pi-python/chat/`: `state.sqlite` (the owner, the pairing
-codes as hashes, which chat maps to which session, the ids of handled events; no message text),
-`audit.log` (pairings, approvals, refusals) and `logs/` (the gateway's log and each agent's
-stderr). The conversations stay in the agent's session files.
+codes as hashes, which chat maps to which session, the ids of handled events, and the ids of the
+cards that still change; no message text), `audit.log` (pairings, approvals, refusals) and
+`logs/` (the gateway's log and each agent's stderr, all mode 600). The conversations stay in the
+agent's session files. If the gateway stops while a turn runs or an approval waits (a crash, a
+killed process, a reboot), the turn and the request end with it; when it starts again, it marks
+those cards **interrupted**, so that no card asks for an answer that nothing waits for.
+
+`zycode-chat run --verbose` logs the gateway's own debug messages. The libraries that log whole
+requests stay at INFO, and every line passes a filter that removes the credentials and the
+`access_key`, `ticket` and token parameters of a URL.
+
+## Live check (2026-11-29)
+
+One run on macOS against a Feishu tenant, with an app made as in [Set up](#set-up) (the scopes
+above, long connection, version 0.1.0 available to the owner only) and a real model behind the
+agent. The chat was driven in the Feishu desktop client.
+
+Seen working: the bot's identity and the long connection (the console's check of the long
+connection said "connected"); pairing with `/pair`; a turn card that updates while the agent
+works and ends with the answer; an approval card with the whole command and its arguments, where
+**Allow once** ran the command and closed the card ("allowed · owner"), and the audit log has
+`allowed`; the `card.action.trigger` callback over the long connection, also for a card of a
+previous process ("this request is closed"); a steer while a turn ran (⏳ `OnIt` when it was
+queued, ✅ `DONE` when the model read it, and the model followed it); `/btw` (its own card, a
+right answer from the session); `/status`; `/stop` while an approval waited (the approval card
+says cancelled, the command never ran, the audit log has `cancelled`); and no credential in the
+environment of the agent process.
+
+Found in that run and fixed the same day (each one was checked again in the tenant):
+
+1. `--verbose` wrote the request line of the long connection to `logs/gateway.log`, with its
+   `access_key` and `ticket`, and the file was mode 644. The log is now private and filtered (see
+   above).
+2. The turn card showed the raw ACP stop reason (`end_turn`, `cancelled`) under the answer. It
+   now shows a stop reason only when it says something (the length limit, the limit of model
+   calls, a refusal).
+3. A closed approval card kept the title "approval needed". The title now names the outcome.
+4. A steer message kept ⏳ beside ✅. The hourglass is now taken off.
+5. A gateway that was killed while an approval waited left a turn card that said "waiting for
+   approval" for good. Such cards are now marked interrupted at the next start.
 
 ## Not verified
 
-- A live Feishu or Lark tenant: the cards, the callback over the long connection, the reaction
-  emoji types (`OnIt`, `DONE`, `CrossMark`) and the permission names have not been tried there.
+- Lark (the international domain), Feishu on Linux or Windows, and the Feishu mobile apps.
+- Groups: a bound channel, threads, @mentions and approvals sent to the owner's direct chat.
+- Images in messages, the ❌ reaction (`CrossMark`), the approval timeout, `/new`, `/project`,
+  `/resume`, `/mode`, `/model`, `/thinking`, and an answer or a request too long for one card.
 - Whether Feishu previews links inside a card; the gateway neutralizes links either way.
 - Windows: the credentials file is not checked for permissions there (ACLs), and the login-shell
   environment is not read (the gateway's own environment is used).

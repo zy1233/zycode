@@ -73,13 +73,23 @@ def _inline_code(text: str) -> str:
     return f"`{text}`"
 
 
+# ACP stop reasons that say more than the card's title does. ``end_turn`` (a normal end) and
+# ``cancelled`` (the title says "stopped") get no words; an unknown one is not shown raw.
+_STOP_TEXTS = {
+    "max_tokens": "stop_max_tokens",
+    "max_turn_requests": "stop_max_turn_requests",
+    "refusal": "stop_refusal",
+}
+
+
 def _footer(view: TurnView, t: Texts) -> str:
-    stop = view.stop_reason or (view.error and "error") or ""
+    key = _STOP_TEXTS.get(view.stop_reason or "")
+    parts = [t(key)] if key else []
     if view.used is not None and view.size:
-        return t("footer_context", stop=stop, used=view.used, size=view.size)
-    if view.used is not None:
-        return t("footer", stop=stop, used=view.used)
-    return stop
+        parts.append(t("footer_context", used=view.used, size=view.size))
+    elif view.used is not None:
+        parts.append(t("footer", used=view.used))
+    return " · ".join(parts)
 
 
 def turn_card(
@@ -197,11 +207,13 @@ def approval_cards(
     redact: Redactor | None,
     buttons: list[Button],
     status_line: str = "",
+    title_key: str = "approval_title",
     max_bytes: int = DEFAULT_CARD_BYTES,
 ) -> tuple[Card, list[Card]]:
     """The approval card and, when the request does not fit, cards that carry the full text.
 
     The text is never cut silently: if it is too long, the card says so and the rest follows.
+    A closed card passes the *title_key* of its outcome, so its title no longer asks.
     """
     text = sanitize(request_md, redact)
     pieces = split_markdown(text, max_bytes - 1024)
@@ -220,11 +232,11 @@ def approval_cards(
     if status_line:
         blocks.append(status_line)
     card = Card(
-        title=f"{t('title')} · {t('approval_title')}",
+        title=f"{t('title')} · {t(title_key)}",
         color="orange" if buttons else "grey",
         blocks=tuple(blocks),
         buttons=tuple(buttons),
-        summary=t("approval_title"),
+        summary=t(title_key),
     )
     return card, extra_cards
 
