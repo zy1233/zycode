@@ -1,0 +1,107 @@
+name: Desktop App (NSH)
+
+# Phase 1.0 Spike & Desktop ADE CI for apps/zycode-app (longbridge/nsh TSX + Rust ext/zycode-nshm).
+# Runs nsh check, nsh test (Rust + headless TSX), and nsh package across Linux, macOS, and Windows,
+# uploading packaged artifacts for physical desktop verification (including Gate 3 CJK IME sign-off).
+
+on:
+  pull_request:
+    paths:
+      - "apps/zycode-app/**"
+      - ".github/workflows/desktop-app.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/zycode-app/**"
+      - ".github/workflows/desktop-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NSH_VERSION: v0.7.2
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  desktop-spike:
+    name: ${{ matrix.os }} (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+          - os: macos-latest
+            target: macos
+          - os: windows-latest
+            target: windows
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux GTK 4.14+ dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev clang xvfb pkg-config
+          pkg-config --modversion gtk4
+
+      - name: Install NSH ${{ env.NSH_VERSION }} (Unix)
+        if: matrix.target != 'windows'
+        shell: bash
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | NSH_VERSION="${NSH_VERSION}" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+
+      - name: Install NSH ${{ env.NSH_VERSION }} (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $env:NSH_VERSION = "${{ env.NSH_VERSION }}"
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$env:LOCALAPPDATA\nsh\bin\nsh.exe" --version
+
+      - name: Configure Windows build environment
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RUST_MIN_STACK=268435456" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Check Rust nshm & TSX types
+        run: nsh check apps/zycode-app
+
+      - name: Run Rust unit tests & headless TSX Spike Gates (1-4)
+        run: nsh test apps/zycode-app -v
+
+      - name: Package standalone native app (${{ matrix.target }})
+        run: nsh package apps/zycode-app --target ${{ matrix.target }} -o apps/zycode-app/dist/${{ matrix.target }}
+
+      - name: Linux headless GTK 4 smoke launch
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=$(find apps/zycode-app/dist/linux -maxdepth 3 -type f -executable -name 'zycode*' | head -n 1)
+          test -n "$BIN"
+          ls -lh "$BIN"
+          ldd "$BIN" | head -n 30
+          timeout 5s xvfb-run -a "$BIN" || [ $? -eq 124 ]
+
+      - name: Upload packaged desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zycode-app-${{ matrix.target }}
+          path: apps/zycode-app/dist/${{ matrix.target }}
+          retention-days: 14

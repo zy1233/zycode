@@ -13,8 +13,9 @@ build/
 .venv-*/
 venv/
 .env
-# Rust TUI workspace (Apache-2.0 fork under tui/)
+# Rust TUI workspace (Apache-2.0 fork under tui/) and NSH CLI build outputs
 tui/target/
+.nsh/
 **/*.rs.bk
 
 # Benchmark evaluation cache and trial artifacts

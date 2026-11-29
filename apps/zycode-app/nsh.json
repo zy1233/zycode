@@ -1,0 +1,11 @@
+{
+  "name": "zycode",
+  "id": "dev.zycode.app",
+  "version": "0.1.0",
+  "build": 1,
+  "dependencies": {
+    "zycode-nshm": {
+      "path": "ext/zycode-nshm"
+    }
+  }
+}

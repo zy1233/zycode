@@ -12,15 +12,19 @@ on:
     branches: [main]
     paths:
       - "**"
+      - "!apps/**"
       - "!vscode/**"
       - "!docs/**"
+      - "!.github/workflows/desktop-app.yml"
       - "!.github/workflows/vscode-extension.yml"
       - "**/*.py"
   pull_request:
     paths:
       - "**"
+      - "!apps/**"
       - "!vscode/**"
       - "!docs/**"
+      - "!.github/workflows/desktop-app.yml"
       - "!.github/workflows/vscode-extension.yml"
       - "**/*.py"
 

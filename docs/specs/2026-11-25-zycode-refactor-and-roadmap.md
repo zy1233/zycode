@@ -450,7 +450,7 @@ flowchart TB
    - 跨端契约一致性由 `tests/conformance/` 黄金测试集统一守护（Python、Rust、TypeScript 三端共同消费同一份 JSON 向量与协议夹具）。
 3. **NSH 平台下限与版本锁**：
    - 使用 `nsh.lock` 锁定 NSH 工具链与 crate 版本，升级走独立 PR 并跑全量 `nsh test` + 平台冒烟。
-   - 目标操作系统下限：macOS 14+（AppKit）、Windows 10 1809+（Win32/Direct2D/DirectWrite + IMM32）、Linux GTK 4.14+（若目标 Linux 发行版 GTK 低于 4.14，在 Phase 1.0 Spike 中同步评估 NSH 内置的 `--target gpui` 备选后端）、iOS 15+、Android 8+（API 26+）。
+   - 目标操作系统下限：macOS 14+（AppKit）、Windows 10 1809+（Win32/Direct2D/DirectWrite + IMM32）、Linux GTK 4.14+（Phase 1.0 Spike 实测确认 `--target gpui` 仅为开发/嵌入宿主、非 `nsh package` 独立打包目标，故 Linux 独立桌面包以 GTK 4.14+ / Ubuntu 24.04+ / Flatpak 为基线，旧版 Linux 由 `zypi` TUI 与 VS Code 插件覆盖）、iOS 15+、Android 8+（API 26+）。
 4. **未来扩展红利**：NSH 原生提供沙箱化 `.nshpkg` 动态包加载机制，待基础 ADE 稳定后，可探索让 Agent 动态生成受限的审阅面板或数据视图。
 
 **跨端代码分层**：
@@ -461,8 +461,8 @@ crates/
                             # → 同时被 NSH App (ext/zycode-nshm) 与 TUI (zypi attach) 共享
 apps/
 └── zycode-app/             # 统一 longbridge/nsh 混合工程（nsh init --template mixed）
-    ├── nsh.toml            # 工程清单与多端目标配置（macos / windows / linux / ios / android）
-    ├── nsh.lock            # 工具链与依赖锁文件
+    ├── nsh.json            # 工程清单与原生扩展依赖配置（ext/zycode-nshm）
+    ├── nsh.lock            # 扩展与依赖锁文件
     ├── src/                # TSX + Tailwind 声明式界面（Desktop 多栏工作台 + Mobile 响应式单栏/Sheet）
     └── ext/
         └── zycode-nshm/    # 薄 Rust nshm 原生模块（封装 crates/zycode-client，自动生成 .nsh/types/）
