@@ -112,14 +112,54 @@ jobs:
       - name: Package standalone native app (${{ matrix.target }})
         run: nsh package apps/zycode-app --target ${{ matrix.target }} -o apps/zycode-app/dist/${{ matrix.target }}
 
+      - name: Build release zycode-daemon for desktop bundle
+        working-directory: crates
+        run: cargo build --release --bin zycode-daemon
+
+      - name: Co-locate zycode-daemon beside packaged app (Unix)
+        if: matrix.target != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DAEMON="crates/target/release/zycode-daemon"
+          DIST="apps/zycode-app/dist/${{ matrix.target }}"
+          cp "$DAEMON" "$DIST/zycode-daemon"
+          chmod +x "$DIST/zycode-daemon"
+          if [ "${{ matrix.target }}" = "linux" ] && [ -d "$DIST/zycode" ]; then
+            cp "$DAEMON" "$DIST/zycode/zycode-daemon"
+            chmod +x "$DIST/zycode/zycode-daemon"
+            tar -C "$DIST" -czf "$DIST/zycode.tar.gz" zycode
+          fi
+          if [ "${{ matrix.target }}" = "macos" ]; then
+            for macos_dir in "$DIST"/*.app/Contents/MacOS; do
+              if [ -d "$macos_dir" ]; then
+                cp "$DAEMON" "$macos_dir/zycode-daemon"
+                chmod +x "$macos_dir/zycode-daemon"
+              fi
+            done
+          fi
+          ls -la "$DIST"
+
+      - name: Co-locate zycode-daemon.exe beside packaged app (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $daemon = "crates\target\release\zycode-daemon.exe"
+          $dist = "apps\zycode-app\dist\windows"
+          Copy-Item $daemon (Join-Path $dist "zycode-daemon.exe") -Force
+          Get-ChildItem -Path $dist -Recurse -Filter "zycode.exe" | ForEach-Object {
+            Copy-Item $daemon (Join-Path $_.DirectoryName "zycode-daemon.exe") -Force
+          }
+          Get-ChildItem -Path $dist -Recurse -Depth 2
+
       - name: Linux headless GTK 4 smoke launch
         if: matrix.target == 'linux'
         shell: bash
         run: |
           set -euo pipefail
-          BIN=$(find apps/zycode-app/dist/linux -maxdepth 3 -type f -executable -name 'zycode*' | head -n 1)
+          BIN=$(find apps/zycode-app/dist/linux -maxdepth 3 -type f -executable -name 'zycode' | head -n 1)
           test -n "$BIN"
-          ls -lh "$BIN"
+          ls -lh "$BIN" "$(dirname "$BIN")/zycode-daemon"
           ldd "$BIN" | head -n 30
           timeout 5s xvfb-run -a "$BIN" || [ $? -eq 124 ]
 
