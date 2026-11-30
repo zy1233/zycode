@@ -32,7 +32,7 @@ from .config import GatewayConfig, ProjectConfig, all_secret_values
 from .identity import Authorizer, Pairing, PairResult, Sender
 from .platforms.base import ActionReply, Chat, InboundAction, InboundMessage, PlatformAdapter
 from .render.cards import Button, Card, notice_card
-from .render.text import Redactor, preview
+from .render.text import Redactor, preview, sanitize
 from .runner import Services, SessionRunner, TurnSlots, is_recent
 from .store import Binding, BindingKey, Store
 from .texts import Texts
@@ -373,7 +373,10 @@ class Gateway:
         now = time.time()
         lines, buttons = [], []
         for index, info in enumerate(sessions[:RESUME_LIST_LIMIT], start=1):
-            title = preview(getattr(info, "title", None) or info.session_id, 60)
+            # The first words of a session from anywhere (VS Code, another chat): the rules of
+            # posted text apply (review of PR 158, finding 12).
+            raw = preview(getattr(info, "title", None) or info.session_id, 60)
+            title = sanitize(raw, self.redact)
             recent = (
                 self.t("resume_recent") if is_recent(getattr(info, "updated_at", None), now) else ""
             )
