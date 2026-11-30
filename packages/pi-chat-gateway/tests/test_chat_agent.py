@@ -163,7 +163,9 @@ async def test_no_credential_is_in_the_agents_environment(home: Path, project: P
 
 async def test_steer_while_a_tool_runs_then_stop(home: Path, project: Path, tmp_path: Path):
     pidfile = tmp_path / "tool.pid"
-    env = {"PI_TEST_PERMISSION": "ask", "PI_TEST_TOOL_PIDFILE": str(pidfile)}
+    # The tool is a bash command (``echo $$ > <file>``): Git Bash on Windows reads "C:/..."
+    # but not the backslashes of "C:\\...".
+    env = {"PI_TEST_PERMISSION": "ask", "PI_TEST_TOOL_PIDFILE": pidfile.as_posix()}
     config = make_config(home, project)
     async with running_gateway(config, command=tool_agent_command(), agent_env=env) as (
         _,

@@ -651,7 +651,6 @@ def test_the_log_filter_rewrites_formatted_records():
     assert "abc" not in record.getMessage() and record.args is None
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 def test_a_traceback_in_the_log_is_scrubbed_too():
     """The filter sees the message; the traceback comes after it (review of PR 158, 15)."""
     import logging
@@ -665,6 +664,7 @@ def test_a_traceback_in_the_log_is_scrubbed_too():
     assert "Traceback" in line and SECRET not in line and "abc123def456" not in line
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 def test_the_log_file_is_private_even_when_it_was_not(tmp_path: Path):
     path = tmp_path / "chat" / "logs" / "gateway.log"
     path.parent.mkdir(parents=True)
