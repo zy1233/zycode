@@ -156,3 +156,68 @@ def test_keyrings_fail_and_null_backends_count_as_none():
 
     assert credential_store._unusable(fail.Keyring())
     assert credential_store._unusable(null.Keyring())
+
+
+def test_a_plaintext_keyring_counts_as_no_credential_manager(monkeypatch):
+    """``keyrings.alt`` writes a file the agent's read opens (second review, N3)."""
+    from pi_chat_gateway import credential_store
+
+    class PlaintextKeyring:  # what keyrings.alt.file.PlaintextKeyring looks like to us
+        priority = 0.5
+
+    class Chainer:
+        priority = 10
+        backends = (PlaintextKeyring(),)
+
+    Chainer.__module__, Chainer.__name__ = "keyring.backends.chainer", "ChainerBackend"
+    assert credential_store._unusable(PlaintextKeyring())
+    assert credential_store._unusable(Chainer())
+
+
+def test_a_copy_left_in_the_file_is_named_and_cleared(
+    home: Path, project: Path, keyring, capsys: pytest.CaptureFixture[str]
+):
+    """The manager holds the platform; the file still has an old copy and an orphan (N4)."""
+    _config_only(home, project)
+    config = load_config(home)
+    assert cli._store_credentials(home, config, "feishu", {"app_id": "a", "app_secret": "new"})
+    cli._write_credentials(home, "feishu", {"app_id": "a", "app_secret": "old"})
+    cli._write_credentials(home, "ghost", {"app_id": "g", "app_secret": "g"})
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        cli.main(["status"])
+    assert "[feishu], [ghost], which nothing reads" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as done:
+        cli.main(["credentials", "--to-keyring"])
+    assert done.value.code == 0
+    assert "[ghost]" in capsys.readouterr().out
+    data = tomllib.loads((home / "chat" / "credentials.toml").read_text("utf-8"))
+    assert list(data) == ["ghost"], "the stale copy is gone, the orphan is named and kept"
+    assert find_credentials(load_config(home))["feishu"][0]["app_secret"] == "new"
+
+
+def test_moving_to_the_keyring_is_refused_when_the_setting_is_file(
+    home: Path, project: Path, keyring, capsys: pytest.CaptureFixture[str]
+):
+    """It would strand the credentials where the gateway does not look (N8)."""
+    _config_only(home, project, "file")
+    cli._write_credentials(home, "feishu", {"app_id": "a", "app_secret": "s"})
+    with pytest.raises(SystemExit) as done:
+        cli.main(["credentials", "--to-keyring"])
+    assert done.value.code == 1 and "credential_store" in capsys.readouterr().err
+    assert keyring.entries == {}
+
+
+def test_a_refusing_credential_manager_is_one_line_not_a_traceback(
+    home: Path, project: Path, keyring, monkeypatch, capsys: pytest.CaptureFixture[str]
+):
+    _setup_files(home, project)
+
+    def refuse(*args):
+        raise RuntimeError("the keychain is locked")
+
+    monkeypatch.setattr(keyring, "set_password", refuse)
+    with pytest.raises(SystemExit) as done:
+        cli.main(["credentials", "--to-keyring"])
+    assert done.value.code == 1
+    assert "the credential manager refused" in capsys.readouterr().err

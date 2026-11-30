@@ -41,7 +41,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from ..config import PlatformConfig
 from ..render.cards import Card
-from ..render.text import split_markdown
+from ..render.text import code_spans, split_markdown
 from .base import (
     ActionReply,
     Capabilities,
@@ -71,7 +71,6 @@ FILE_HOSTS = (".slack.com", ".slack-edge.com")
 # -- text ---------------------------------------------------------------------------------------
 
 _FENCE = re.compile(r"^(\s*)(`{3,})([^`]*)$")
-_INLINE_CODE = re.compile(r"(`+)(.+?)\1")
 _BOLD = re.compile(r"\*\*(.+?)\*\*|__(.+?)__")
 _STRIKE = re.compile(r"~~(.+?)~~")
 _HEADING = re.compile(r"^#{1,6}\s+(.*)$")
@@ -92,10 +91,10 @@ def _line(line: str) -> str:
     if heading:
         return f"*{_escape(heading.group(1)).strip()}*"
     out, last = [], 0
-    for match in _INLINE_CODE.finditer(line):
-        out.append(_prose(_escape(line[last : match.start()])))
-        out.append(_escape(match.group(0)))
-        last = match.end()
+    for start, end in code_spans(line):  # one pass; a regular expression was quadratic (N2)
+        out.append(_prose(_escape(line[last:start])))
+        out.append(_escape(line[start:end]))
+        last = end
     out.append(_prose(_escape(line[last:])))
     return "".join(out)
 

@@ -28,6 +28,21 @@ logger = logging.getLogger(__name__)
 
 SERVICE = "zycode-chat"
 STORES = ("auto", "keyring", "file")
+# The backends of ``keyring`` that keep a secret out of plain files. Any other one (the
+# plaintext and "encrypted" file keyrings of ``keyrings.alt``, which guides suggest for servers,
+# say) counts as no credential manager: it would write a file the agent's ``read`` opens
+# (review of PR 158, N3).
+SECURE_BACKENDS = frozenset(
+    {
+        "keyring.backends.macOS.Keyring",
+        "keyring.backends.Windows.WinVaultKeyring",
+        "keyring.backends.SecretService.Keyring",
+        "keyring.backends.libsecret.Keyring",
+        "keyring.backends.kwallet.DBusKeyring",
+        "keyring.backends.kwallet.DBusKeyringKWallet4",
+    }
+)
+_CHAINER = "keyring.backends.chainer.ChainerBackend"
 
 
 class CredentialStoreError(RuntimeError):
@@ -58,9 +73,17 @@ def backend_name() -> str:
     return getattr(backend, "name", "") or type(backend).__name__
 
 
+def _kind(backend: Any) -> str:
+    return f"{type(backend).__module__}.{type(backend).__name__}"
+
+
 def _unusable(backend: Any) -> bool:
-    kind = f"{type(backend).__module__}.{type(backend).__name__}"
-    if kind in ("keyring.backends.fail.Keyring", "keyring.backends.null.Keyring"):
+    kind = _kind(backend)
+    if kind == _CHAINER:
+        # It writes to the first of its backends (the one of the highest priority).
+        chained = list(getattr(backend, "backends", None) or [])
+        return not chained or _unusable(chained[0])
+    if kind not in SECURE_BACKENDS:
         return True
     try:
         priority = float(getattr(backend, "priority", 1))

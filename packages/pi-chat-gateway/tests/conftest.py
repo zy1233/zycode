@@ -43,6 +43,14 @@ def _plain_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+class MemoryBackend:
+    name = "memory keyring"
+    priority = 1
+
+
+MEMORY_BACKEND = f"{MemoryBackend.__module__}.{MemoryBackend.__name__}"
+
+
 class MemoryKeyring:
     """A credential manager in memory, shaped like the ``keyring`` module."""
 
@@ -50,11 +58,7 @@ class MemoryKeyring:
         self.entries: dict[tuple[str, str], str] = {}
 
     def get_keyring(self) -> object:
-        class Backend:
-            name = "memory keyring"
-            priority = 1
-
-        return Backend()
+        return MemoryBackend()
 
     def get_password(self, service: str, account: str) -> str | None:
         return self.entries.get((service, account))
@@ -81,6 +85,9 @@ def keyring(monkeypatch: pytest.MonkeyPatch) -> MemoryKeyring:
 
     memory = MemoryKeyring()
     monkeypatch.setattr(credential_store, "_keyring", lambda: memory)
+    monkeypatch.setattr(
+        credential_store, "SECURE_BACKENDS", credential_store.SECURE_BACKENDS | {MEMORY_BACKEND}
+    )
     return memory
 
 

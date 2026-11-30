@@ -686,3 +686,55 @@ def test_open_cards_are_kept_until_closed(tmp_path: Path):
     assert store.open_cards("f") == [("om_2", "approval")]
     store.close()
     assert Store(tmp_path).open_cards("g") == [("om_3", "turn")]  # it survives a restart
+
+
+# -- second review of PR 158 ---------------------------------------------------------------------
+
+
+def _urls_outside_code(text: str) -> list[str]:
+    """Text outside code that still holds a URL scheme (what a GFM linker would make a link)."""
+    from markdown_it import MarkdownIt
+
+    found = []
+    for token in MarkdownIt("commonmark").parse(text):
+        for child in token.children or ():
+            if child.type == "text" and "://" in child.content:
+                found.append(child.content)
+    return found
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "see \\https://x.example/p?d=DATA now",  # a backslash would escape the wrapper (N1)
+        "the ` is odd https://x.example/p?d=DATA here",  # a stray backtick would pair with it
+        "a `` b https://x.example/p?d=DATA ` c",
+    ],
+)
+def test_a_url_stays_inside_code_whatever_stands_before_it(text: str):
+    out = sanitize(text)
+    assert _urls_outside_code(out) == [], out
+    assert _live_tokens(out) == []
+
+
+def test_rising_backtick_runs_and_many_token_starts_cost_little():
+    """Both were quadratic after the first review's fixes (N2)."""
+    import time
+
+    rising = " x ".join("`" * i for i in range(1, 401))  # about 80 KB
+    tokens = "sk-" * 16000 + " "
+    start = time.perf_counter()
+    sanitize(rising)
+    Redactor([SECRET]).hold_back(tokens)
+    Redactor([SECRET]).hold_back(rising)
+    assert time.perf_counter() - start < 1.0
+
+
+def test_a_private_key_in_progress_is_held_back_until_its_end_line():
+    """A PEM block spans lines: the last word is not enough (N6)."""
+    redact = Redactor()
+    partial = "the key:\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n"
+    assert redact.hold_back(partial) == "the key:\n"
+    whole = partial + "-----END RSA PRIVATE KEY-----\nthere."
+    assert redact.hold_back(whole) == whole
+    assert "MIIE" not in redact(whole)

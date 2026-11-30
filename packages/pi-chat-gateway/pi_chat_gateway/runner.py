@@ -747,10 +747,22 @@ class SessionRunner:
         if mode not in ("ask", "auto"):
             await self.notify(self.t("mode_unknown", mode=mode, auto=auto), color="orange")
             return
-        self.desired_mode = mode
         live = self.session_id and self.agent is not None and self.agent.alive
-        if live and not await self._enforce_mode():
-            return  # the user has been told; the next message tries again
+        if live and self.mode != mode:
+            assert self.agent is not None
+            try:
+                await self.agent.set_mode(self.session_id, mode)
+            except Exception:
+                # The wanted mode stays as it was, so the next message is not refused for a
+                # mode the session never reached (review of PR 158, N9).
+                logger.warning("setting the mode of %s failed", self.session_id, exc_info=True)
+                await self.notify(
+                    self.t("mode_change_failed", target=mode, mode=self.mode or self.desired_mode),
+                    color="orange",
+                )
+                return
+            self.mode = mode
+        self.desired_mode = mode
         await self.notify(self.t("mode_set", mode=mode))
 
     async def option(self, category: str, label_key: str, value: str) -> None:

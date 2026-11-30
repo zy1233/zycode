@@ -85,6 +85,7 @@ _ZH: Final[dict[str, str]] = {
     "mode_forced_back": "会话处于 {mode}，网关已把它切回 {target}。聊天里只用 ask 或 auto。",
     "mode_unsafe": "会话处于 {mode}，而且没能切换到 {target}，所以没有把消息交给它。",
     "mode_unknown_value": "未知模式",
+    "mode_change_failed": "没能把会话切换到 {target}，它仍处于 {mode}。",
     "option_list": "{label}：{current}。可选：{values}",
     "option_set": "{label}：{value}",
     "option_missing": "这个 agent 没有公布 {label} 配置项。",
@@ -202,6 +203,7 @@ _EN: Final[dict[str, str]] = {
         "not given to it."
     ),
     "mode_unknown_value": "an unknown mode",
+    "mode_change_failed": "The session could not be put in {target}; it stays in {mode}.",
     "option_list": "{label}: {current}. Choices: {values}",
     "option_set": "{label}: {value}",
     "option_missing": "This agent does not offer a {label} option.",

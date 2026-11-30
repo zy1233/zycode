@@ -23,6 +23,7 @@ is ugly, and it is rare: a gap in the expressions cannot reach a platform (revie
 
 from __future__ import annotations
 
+import bisect
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -47,8 +48,8 @@ _PATTERNS = [
 ]
 
 _FENCE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)$")
-# A code span: not after a backslash, and not across a blank line (CommonMark).
-_INLINE_CODE = re.compile(r"(?<!\\)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.S)
+_TICKS = re.compile(r"`+")
+_BLANK_LINE = re.compile(r"\n[ \t]*\n")
 # Bounded, so that a long line of brackets costs little (each start scans 300 characters at most).
 # A target stops at ``(``: a URL with parentheses is not matched here, and the parser below
 # finds it; ``[a](`` repeated then costs a few characters per start, not 2048.
@@ -70,10 +71,9 @@ _HOLDER = re.compile(r"\x00(\d+)\x00")
 _TRAILING = ".,;:!?)]}'\""
 
 
-# The start of a token that the patterns above would replace once it is long enough.
-_TOKEN_START = re.compile(
-    r"(?:\bsk-|\bAKIA|\bgh[pousr]_|\bgithub_pat_|\bxox[abprs]-|\beyJ|-----BEGIN)[^\s]*$"
-)
+# The start of a token that the patterns above would replace once it is long enough. It is
+# looked for in the last word only: a search to the end from each start is quadratic (N2).
+_TOKEN_START = re.compile(r"\bsk-|\bAKIA|\bgh[pousr]_|\bgithub_pat_|\bxox[abprs]-|\beyJ")
 # Characters of a known secret that a card in progress may show at its end.
 _HELD_PREFIX = 4
 
@@ -104,9 +104,16 @@ class Redactor:
                 if ch == value[0] and value.startswith(window[i:]):
                     cut = min(cut, len(text) - rest)
                     break
-        match = _TOKEN_START.search(text)
+        word = len(text)
+        while word > 0 and not text[word - 1].isspace():
+            word -= 1
+        match = _TOKEN_START.search(text, word)
         if match:
             cut = min(cut, match.start())
+        # A private key spans lines: held from its BEGIN line until its END line came (N6).
+        begin = text.rfind("-----BEGIN ")
+        if begin >= 0 and text.find("-----END ", begin) < 0:
+            cut = min(cut, begin)
         return text[:cut]
 
     def __call__(self, text: str) -> str:
@@ -132,6 +139,9 @@ def _split_url(url: str) -> tuple[str, str]:
 
 def _neutralize_plain(text: str) -> str:
     """Links, images and tags in text that is not code."""
+    # A backtick here is not part of a code span (``code_spans``): escaped, it cannot pair
+    # with the backticks put around a URL below and take the URL out of code (review N1).
+    text = re.sub(r"(?<!\\)`", "\\`", text)
     holders: list[str] = []
 
     def hold(value: str) -> str:
@@ -152,20 +162,56 @@ def _neutralize_plain(text: str) -> str:
 
     text = _BARE_URL.sub(bare, text)
     text = _TAG_START.sub("<" + _ZWSP, text)
+    # A backslash right before a code span made here would escape its first backtick (N1).
+    text = text.replace("\\\x00", "\\" + _ZWSP + "\x00")
     # A holder can hold another one (an image inside a link): restore until none is left.
     while "\x00" in text:
         text = _HOLDER.sub(lambda m: holders[int(m.group(1))], text)
     return text
 
 
+def code_spans(text: str) -> list[tuple[int, int]]:
+    """Where the code spans of *text* are, by CommonMark: a backtick run that is not escaped
+    opens one, and the next run of the same length closes it; no span crosses a blank line.
+
+    One pass over the runs, with the runs of each length in a list (``bisect``): a regular
+    expression that tries every opening run against the rest of the text is quadratic when the
+    runs grow (1, 2, 3, ... backticks; review of PR 158, N2)."""
+    runs = [(m.start(), m.end()) for m in _TICKS.finditer(text)]
+    if len(runs) < 2:
+        return []
+    by_length: dict[int, list[int]] = {}
+    for index, (start, end) in enumerate(runs):
+        by_length.setdefault(end - start, []).append(index)
+    blanks = [m.start() for m in _BLANK_LINE.finditer(text)]
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(runs):
+        start, end = runs[i]
+        if start > 0 and text[start - 1] == "\\":
+            i += 1  # escaped: literal backticks
+            continue
+        same = by_length[end - start]
+        k = bisect.bisect_right(same, i)
+        if k < len(same):
+            close_start, close_end = runs[same[k]]
+            b = bisect.bisect_left(blanks, end - 1)
+            if not (b < len(blanks) and blanks[b] < close_start):
+                spans.append((start, close_end))
+                i = same[k] + 1
+                continue
+        i += 1
+    return spans
+
+
 def _neutralize_line_runs(text: str) -> str:
     """Inline code stays; the rest of a paragraph is neutralized."""
     out: list[str] = []
     last = 0
-    for match in _INLINE_CODE.finditer(text):
-        out.append(_neutralize_plain(text[last : match.start()]))
-        out.append(match.group(0))
-        last = match.end()
+    for start, end in code_spans(text):
+        out.append(_neutralize_plain(text[last:start]))
+        out.append(text[start:end])
+        last = end
     out.append(_neutralize_plain(text[last:]))
     return "".join(out)
 

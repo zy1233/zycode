@@ -21,8 +21,8 @@ _IS_WINDOWS = sys.platform == "win32"
 
 
 class LocalExecutionEnv:
-    # Absolute paths are files on this machine: session storage locks and reads them itself
-    # (``session.jsonl_storage``).
+    # Its paths, absolute or relative, are files on this machine: session storage locks and
+    # reads them itself (``session.jsonl_storage``).
     local_paths = True
 
     def __init__(self, cwd: str | Path) -> None:

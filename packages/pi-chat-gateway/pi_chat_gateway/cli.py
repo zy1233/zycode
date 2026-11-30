@@ -307,18 +307,48 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _file_tables(home: Path) -> list[str]:
+    """The platform tables that ``credentials.toml`` holds (none when it is not there)."""
+    path = credentials_path(home)
+    if not path.is_file():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return []
+    return [name for name, table in data.items() if isinstance(table, dict)]
+
+
+def _leftovers(config: GatewayConfig, found: dict[str, tuple[dict[str, str], str]]) -> list[str]:
+    """Tables of the file that nothing reads: their platform is in the credential manager, or
+    no longer in ``chat.toml``. Secrets in a file the agent can read, for nothing (N4)."""
+    used = {platform_id for platform_id, (_, where) in found.items() if where == "file"}
+    return [name for name in _file_tables(config.home) if name not in used]
+
+
 def _print_credential_places(config: GatewayConfig) -> None:
     try:
         found = find_credentials(config)
     except ConfigError as exc:
         print(f"credentials: {exc}")
         return
-    manager = credential_store.backend_name()
+    manager = credential_store.backend_name() if config.credential_store != "file" else ""
+    path = credentials_path(config.home)
     for platform_id, (_, where) in found.items():
-        place = manager if where == "keyring" else str(credentials_path(config.home))
+        place = manager if where == "keyring" else str(path)
         print(f"credentials of {platform_id}: {place}")
-        if where == "file" and manager:
-            print("  move them into the credential manager: zycode-chat credentials --to-keyring")
+        if where == "file":
+            print(f"  {FILE_WARNING[len('note: ') :]}")
+            if manager:
+                print(
+                    "  move them into the credential manager: zycode-chat credentials --to-keyring"
+                )
+    leftovers = _leftovers(config, found)
+    if leftovers:
+        print(
+            f"{path} still holds [{'], ['.join(leftovers)}], which nothing reads; the agent's "
+            "read can open it. Run `zycode-chat credentials --to-keyring`, or delete the tables."
+        )
 
 
 def cmd_credentials(args: argparse.Namespace) -> int:
@@ -327,24 +357,42 @@ def cmd_credentials(args: argparse.Namespace) -> int:
     if not args.to_keyring:
         _print_credential_places(config)
         return 0
+    if config.credential_store == "file":
+        print(
+            'error: credential_store = "file" in chat.toml: the gateway would not read them in '
+            'the credential manager. Set it to "auto" or "keyring" first.',
+            file=sys.stderr,
+        )
+        return 1
     manager = credential_store.backend_name()
     if not manager:
         print("error: this machine has no credential manager that keyring can use", file=sys.stderr)
         return 1
-    moved = 0
-    for platform_id, (values, where) in find_credentials(config).items():
-        if where != "file":
+    found = find_credentials(config)
+    changed = 0
+    for platform_id, (values, where) in found.items():
+        if where == "file":
+            credential_store.save(config.home, platform_id, values)
+            if credential_store.load(config.home, platform_id) != values:
+                print(
+                    f"error: {platform_id}: the credential manager did not keep them",
+                    file=sys.stderr,
+                )
+                return 1
+            print(f"{platform_id}: moved to {manager}")
+        elif platform_id in _file_tables(config.home):
+            print(f"{platform_id}: the credential manager has them; the copy in the file goes")
+        else:
             continue
-        credential_store.save(config.home, platform_id, values)
-        if credential_store.load(config.home, platform_id) != values:
-            print(
-                f"error: {platform_id}: the credential manager did not keep them", file=sys.stderr
-            )
-            return 1
         _write_credentials(config.home, platform_id, None)
-        print(f"{platform_id}: moved to {manager}")
-        moved += 1
-    if not moved:
+        changed += 1
+    orphans = [name for name in _file_tables(config.home) if name not in found]
+    if orphans:
+        print(
+            f"{credentials_path(config.home)} still holds [{'], ['.join(orphans)}], of no "
+            "platform in chat.toml: delete them if they are not needed."
+        )
+    elif not changed:
         print("nothing to move")
     return 0
 
@@ -357,6 +405,14 @@ def cmd_run(args: argparse.Namespace) -> int:
     credentials = {platform_id: values for platform_id, (values, _) in found.items()}
     setup_logging(config.home, args.verbose, all_secret_values(credentials))
     in_file = [platform_id for platform_id, (_, where) in found.items() if where == "file"]
+    leftovers = _leftovers(config, found)
+    if leftovers:
+        logger.warning(
+            "%s still holds [%s], which nothing reads, and the agent's read tool can open it. "
+            "Run zycode-chat credentials --to-keyring, or delete the tables.",
+            credentials_path(config.home),
+            "], [".join(leftovers),
+        )
     if in_file:
         hint = (
             " Move them: zycode-chat credentials --to-keyring."
@@ -422,7 +478,7 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     try:
         code = args.handler(args)
-    except ConfigError as exc:
+    except (ConfigError, credential_store.CredentialStoreError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         code = 1
     except KeyboardInterrupt:

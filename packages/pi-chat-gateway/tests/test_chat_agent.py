@@ -438,3 +438,31 @@ async def test_on_a_platform_without_threads_a_group_has_one_session(home: Path,
         keys = [key for key in gateway.runners if key.chat_id == "oc_group"]
         assert [key.thread_key for key in keys] == [""]
         assert len(list((home / "sessions").glob("*.jsonl"))) == 1, "both turns in one session"
+
+
+async def test_a_failed_mode_change_leaves_the_chat_usable(
+    home: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The wanted mode changes only once the agent took it (second review of PR 158, N9)."""
+
+    async def fails(self, session_id: str, mode: str) -> None:
+        raise RuntimeError("set_mode refused")
+
+    config = make_config(home, project, allow_auto=True)
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("hello")
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        monkeypatch.setattr(AgentProcess, "set_mode", fails)
+        await platform.say("/mode auto")
+        failed = T("mode_change_failed", target="auto", mode="ask")
+        await platform.wait_for(lambda: failed in notices_text(platform), 60)
+        (runner,) = gateway.runners.values()
+        assert (runner.mode, runner.desired_mode) == ("ask", "ask")
+        await platform.say("hello again")
+        await platform.wait_for(
+            lambda: sum(1 for s in platform.sent if "Hello from mock" in s.text) >= 2, 120
+        )
+        assert T("mode_unsafe", mode="ask", target="auto") not in notices_text(platform)

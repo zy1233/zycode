@@ -64,10 +64,14 @@ These are fixed, not options:
    `keyring`: service `zycode-chat`, account `<platform id>@<home>`. Not in `local.env`, which
    the agent loads into its own environment, and the agents start without any variable that
    holds a platform credential. The agent's file tools (`read`, `grep`, `find`) cannot reach an
-   entry of the credential manager; a `bash` call can (`security`, `secret-tool`, a line of
-   Python), and `ask` asks about every `bash` call, so read what you approve. That is the
+   entry of the credential manager; a `bash` call can (`security`, `secret-tool`, the `keyring`
+   command, a line of Python), and `ask` asks about every `bash` call, so read what you approve.
+   In `auto`, the rules ask for the programs they know; for one they do not decide (the
+   `keyring` command, say), the model step decides when it is on (`classifier = "rules"` asks). That is the
    boundary this gives, and no more: for a process of the same user, the boundary is a sandbox
    (`zypi --sandbox`, a container or a VM).
+   Only the managers above count: a `keyring` backend that writes a file (the plaintext ones of
+   `keyrings.alt`) counts as none.
    **A machine with no credential manager** (a server with no desktop session, a container)
    keeps them in `<home>/chat/credentials.toml` (mode 600; a looser file is refused), and
    `setup`, `status` and `run` say so. The agent's `read` declares itself harmless, so `ask` and
@@ -78,7 +82,9 @@ These are fixed, not options:
    agents in a sandbox there, and keep `users` to people you would give those secrets to.
    `credential_store` in `[gateway]` chooses: `auto` (default), `keyring` (refuse to start
    without one) or `file`. `zycode-chat credentials --to-keyring` moves a file of an earlier
-   setup into the credential manager and deletes the file.
+   setup into the credential manager, drops the copies the manager already holds, and deletes
+   the file when nothing is left; `status` and `run` name every table that the file still
+   holds and nothing reads.
 5. **Nothing the platform could fetch.** Links in answers are shown as code and Markdown images
    as text, so the platform's servers do not fetch a URL the model wrote (a link preview would
    send whatever the URL carries). After that, a CommonMark parser reads the text: if it still
