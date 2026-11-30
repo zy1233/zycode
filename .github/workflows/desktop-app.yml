@@ -8,11 +8,17 @@ on:
   pull_request:
     paths:
       - "apps/zycode-app/**"
+      - "crates/zycode-protocol/**"
+      - "crates/zycode-client/**"
+      - "crates/zycode-daemon/**"
       - ".github/workflows/desktop-app.yml"
   push:
     branches: [main]
     paths:
       - "apps/zycode-app/**"
+      - "crates/zycode-protocol/**"
+      - "crates/zycode-client/**"
+      - "crates/zycode-daemon/**"
       - ".github/workflows/desktop-app.yml"
   workflow_dispatch:
 
@@ -79,10 +85,14 @@ jobs:
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RUST_MIN_STACK=268435456" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Build standalone zycode-daemon for ADE E2E tests
+        working-directory: crates
+        run: cargo build --bin zycode-daemon
+
       - name: Check Rust nshm & TSX types
         run: nsh check apps/zycode-app
 
-      - name: Run Rust unit tests & headless TSX Spike Gates (1-4)
+      - name: Run Rust unit tests & headless TSX ADE E2E + Spike Gates
         run: nsh test apps/zycode-app -v
 
       - name: Package standalone native app (${{ matrix.target }})

@@ -1,0 +1,219 @@
+// TypeScript mirrors of canonical crates/zycode-protocol JSON wire contracts.
+
+export type SessionStatus = "idle" | "busy" | "aborting";
+
+export interface CommittedMessage {
+  id: string;
+  role: string;
+  text: string;
+  thinking?: string;
+  timestamp_ms: number;
+}
+
+export interface InFlightAssistant {
+  text: string;
+  thinking: string;
+  partial_tool_calls: string[];
+}
+
+export interface RunningTool {
+  tool_call_id: string;
+  name: string;
+  status: string;
+  output_tail: string;
+}
+
+export interface PendingApproval {
+  request_id: string;
+  session_id: string;
+  tool_name: string;
+  summary: string;
+  payload: unknown;
+  requested_at_ms: number;
+  seq: number;
+}
+
+export interface PendingSteer {
+  steer_id: string;
+  preview: string;
+  seq: number;
+}
+
+export interface SessionMeta {
+  session_id: string;
+  cwd: string;
+  status: SessionStatus;
+  engine: string;
+  model?: string;
+  thinking_level: string;
+  permission_mode: string;
+  worktree_path?: string;
+}
+
+export interface SessionStateSnapshot {
+  snapshot_seq: number;
+  daemon_epoch: string;
+  committed_messages: CommittedMessage[];
+  in_flight_assistant: InFlightAssistant | null;
+  running_tools: RunningTool[];
+  pending_approvals: PendingApproval[];
+  pending_steers: PendingSteer[];
+  session_meta: SessionMeta;
+}
+
+export type SessionEventKind =
+  | { type: "session_status_changed"; status: SessionStatus }
+  | { type: "text_delta"; delta: string }
+  | { type: "thinking_delta"; delta: string }
+  | { type: "tool_start"; tool_call_id: string; name: string }
+  | { type: "tool_update"; tool_call_id: string; chunk: string }
+  | { type: "tool_end"; tool_call_id: string; status: string }
+  | { type: "message_committed"; message: CommittedMessage }
+  | { type: "approval_requested"; approval: PendingApproval }
+  | { type: "approval_resolved"; request_id: string; decision: string }
+  | { type: "steer_queued"; steer_id: string; preview: string }
+  | { type: "steer_announced"; steer_id: string }
+  | { type: "steer_cleared"; steer_id: string; reason: string }
+  | { type: "btw_delta"; btw_id: string; delta: string }
+  | { type: "btw_done"; btw_id: string; stop_reason: string; error?: string }
+  | { type: "turn_finished"; stop_reason: string }
+  | { type: "error"; message: string };
+
+export interface EventEnvelope {
+  session_id: string;
+  daemon_epoch: string;
+  seq: number;
+  timestamp_ms: number;
+  event: SessionEventKind;
+}
+
+export interface AttachResponse {
+  gap: boolean;
+  current_epoch: string;
+  snapshot_seq?: number;
+  events?: EventEnvelope[];
+  snapshot?: SessionStateSnapshot;
+}
+
+export interface AttachPayload {
+  attach: AttachResponse;
+  snapshot: SessionStateSnapshot;
+}
+
+export interface NativeEventMessage {
+  kind: "event" | "gap";
+  session_id: string;
+  envelope: EventEnvelope;
+  snapshot: SessionStateSnapshot;
+}
+
+export interface HandshakeResponse {
+  daemon_epoch: string;
+  daemon_version: string;
+  protocol_version: string;
+  compatible: boolean;
+  engine_default: string;
+}
+
+export interface DaemonStatusResponse {
+  daemon_epoch: string;
+  pid: number;
+  active_turns: number;
+  pending_approvals: number;
+  attached_clients: number;
+  session_count: number;
+}
+
+export interface DrainAndRestartResponse {
+  drained: boolean;
+  active_turns: number;
+  pending_approvals: number;
+  daemon_epoch: string;
+}
+
+export interface CreateSessionResponse {
+  session_id: string;
+  daemon_epoch: string;
+  engine: string;
+}
+
+export interface SteerResponse {
+  queued: boolean;
+  steer_id: string;
+  reason?: string;
+}
+
+export interface BtwResponse {
+  btw_id: string;
+  text: string;
+  stop_reason: string;
+  error?: string;
+}
+
+export interface ApprovalRespondResponse {
+  claimed: boolean;
+  request_id: string;
+  decision: string;
+}
+
+export interface WorkspaceRecord {
+  path: string;
+  trusted: boolean;
+  registered_at_ms: number;
+}
+
+export interface WorktreeInfo {
+  path: string;
+  branch?: string;
+  head?: string;
+  is_main: boolean;
+}
+
+export interface GitStatusSummary {
+  branch: string;
+  staged: string[];
+  modified: string[];
+  untracked: string[];
+}
+
+export interface HomeSummary {
+  read_path: string;
+  write_path: string;
+  source: string;
+  dual_home_notice: boolean;
+  daemon_endpoint: string;
+  daemon_discovery_path: string;
+  trust_store_path: string;
+  config_path: string;
+  config_exists: boolean;
+  daemon_binary: string | null;
+}
+
+export interface ConfigSummary {
+  config_path: string;
+  config_exists: boolean;
+  trust_store_path: string;
+  trusted_project_count: number;
+  skills_dir: string;
+  skills_count: number;
+  settings: [string, string][];
+}
+
+export interface BtwTurn {
+  id: string;
+  question: string;
+  answer: string;
+  status: "streaming" | "done" | "error";
+  error?: string;
+}
+
+export interface ResolvedApprovalLog {
+  request_id: string;
+  session_id: string;
+  tool_name: string;
+  decision: string;
+  claimed: boolean;
+  resolved_at_ms: number;
+}
+
+export type AdeTab = "chat" | "diff" | "approvals" | "settings" | "spike";

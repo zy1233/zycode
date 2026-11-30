@@ -1,0 +1,711 @@
+// Reactive ADE store backed by ext/zycode-nshm (crates/zycode-client + crates/zycode-protocol).
+// Keeps UI state synchronized with zycode-daemon using RM-1 gap:true snapshots and rAF coalescing.
+
+import { batch, signal } from "nsh";
+import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
+import type {
+  AdeTab,
+  ApprovalRespondResponse,
+  AttachPayload,
+  BtwResponse,
+  BtwTurn,
+  ConfigSummary,
+  CreateSessionResponse,
+  DaemonStatusResponse,
+  DrainAndRestartResponse,
+  GitStatusSummary,
+  HandshakeResponse,
+  HomeSummary,
+  NativeEventMessage,
+  PendingApproval,
+  ResolvedApprovalLog,
+  SessionMeta,
+  SessionStateSnapshot,
+  SteerResponse,
+  WorkspaceRecord,
+  WorktreeInfo,
+} from "./types";
+
+function errorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+export function isUntrustedError(err: unknown): boolean {
+  const msg = errorMessage(err);
+  return msg.includes("reason=untrusted_project") || msg.includes("-32010");
+}
+
+function nextClientId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
+}
+
+export interface ConnectParams {
+  home?: string;
+  mockEngine?: boolean;
+  idleTimeoutSecs?: number;
+}
+
+export function createAdeStore() {
+  const native = new ZycodeNativeClient();
+
+  const activeTab = signal<AdeTab>("chat");
+  const connected = signal(false);
+  const connecting = signal(false);
+  const connectionError = signal<string | null>(null);
+  const daemonEpoch = signal("");
+  const daemonEngine = signal("");
+  const daemonStatus = signal<DaemonStatusResponse | null>(null);
+
+  const homeOverride = signal("");
+  const mockMode = signal(false);
+  const homeInfo = signal<HomeSummary | null>(null);
+  const configSummary = signal<ConfigSummary | null>(null);
+
+  const workspaces = signal<WorkspaceRecord[]>([]);
+  const activeWorkspacePath = signal("");
+  const worktrees = signal<WorktreeInfo[]>([]);
+  const gitStatus = signal<GitStatusSummary | null>(null);
+  const gitDiff = signal("");
+  const diffStaged = signal(false);
+  const diffTrustBlocked = signal(false);
+  const diffError = signal<string | null>(null);
+
+  const sessions = signal<SessionMeta[]>([]);
+  const activeSessionId = signal("");
+  const snapshots = signal<Record<string, SessionStateSnapshot>>({});
+
+  const resolvedApprovals = signal<ResolvedApprovalLog[]>([]);
+  const btwOpen = signal(false);
+  const btwTurns = signal<BtwTurn[]>([]);
+  const btwBusy = signal(false);
+  const lastSteerStatus = signal<string | null>(null);
+  const handoffMessage = signal<string | null>(null);
+  const activityLog = signal<string[]>([]);
+
+  const pushLog = (line: string) => {
+    activityLog.update((prev) => [...prev.slice(-24), line]);
+  };
+
+  // Frame-coalesced snapshot updates so high-rate streaming deltas never thrash layout.
+  const pendingSnapshots = new Map<string, SessionStateSnapshot>();
+  let flushScheduled = false;
+
+  const flushSnapshots = () => {
+    flushScheduled = false;
+    if (pendingSnapshots.size === 0) return;
+    const entries = Array.from(pendingSnapshots.entries());
+    pendingSnapshots.clear();
+    batch(() => {
+      snapshots.update((prev) => {
+        const next = { ...prev };
+        for (const [sid, snap] of entries) {
+          next[sid] = snap;
+        }
+        return next;
+      });
+      sessions.update((prev) =>
+        prev.map((meta) => {
+          const updated = entries.find(([sid]) => sid === meta.session_id)?.[1];
+          return updated ? updated.session_meta : meta;
+        }),
+      );
+    });
+  };
+
+  const scheduleSnapshot = (sid: string, snap: SessionStateSnapshot, immediate: boolean) => {
+    pendingSnapshots.set(sid, snap);
+    if (immediate) {
+      flushSnapshots();
+    } else if (!flushScheduled) {
+      flushScheduled = true;
+      requestAnimationFrame(flushSnapshots);
+    }
+  };
+
+  native.onEvent((raw: string) => {
+    let msg: NativeEventMessage;
+    try {
+      msg = JSON.parse(raw) as NativeEventMessage;
+    } catch {
+      return;
+    }
+    const ev = msg.envelope.event;
+    if (ev.type === "btw_delta") {
+      btwTurns.update((prev) =>
+        prev.map((t) => (t.id === ev.btw_id ? { ...t, answer: t.answer + ev.delta } : t)),
+      );
+      return;
+    }
+    if (ev.type === "btw_done") {
+      btwTurns.update((prev) =>
+        prev.map((t) =>
+          t.id === ev.btw_id
+            ? {
+                ...t,
+                status: ev.error ? "error" : "done",
+                error: ev.error,
+              }
+            : t,
+        ),
+      );
+      return;
+    }
+
+    const immediate =
+      ev.type === "approval_requested" ||
+      ev.type === "approval_resolved" ||
+      ev.type === "message_committed" ||
+      ev.type === "turn_finished" ||
+      ev.type === "session_status_changed" ||
+      ev.type === "steer_queued" ||
+      ev.type === "steer_announced" ||
+      ev.type === "steer_cleared";
+
+    scheduleSnapshot(msg.session_id, msg.snapshot, immediate);
+
+    if (msg.kind === "gap") {
+      // Automatic RM-1 gap recovery via authoritative snapshot attach.
+      void reattachSession(msg.session_id);
+    }
+  });
+
+  const refreshEnvInfo = (overridePath?: string) => {
+    const chosen = overridePath !== undefined ? overridePath : homeOverride();
+    try {
+      homeInfo.set(JSON.parse(ZycodeEnv.resolveHomeInfo(chosen || null)) as HomeSummary);
+    } catch (err) {
+      pushLog(`home resolve error: ${errorMessage(err)}`);
+    }
+    try {
+      configSummary.set(
+        JSON.parse(ZycodeEnv.readConfigSummary(chosen || null)) as ConfigSummary,
+      );
+    } catch (err) {
+      pushLog(`config summary error: ${errorMessage(err)}`);
+    }
+  };
+
+  const reattachSession = async (sessionId: string) => {
+    if (!connected()) return;
+    try {
+      const current = snapshots()[sessionId];
+      const raw = await native.attachSession(
+        sessionId,
+        current?.daemon_epoch ?? null,
+        current ? current.snapshot_seq : null,
+      );
+      const parsed = JSON.parse(raw) as AttachPayload;
+      scheduleSnapshot(sessionId, parsed.snapshot, true);
+    } catch (err) {
+      pushLog(`attach ${sessionId} failed: ${errorMessage(err)}`);
+    }
+  };
+
+  const refreshDaemonStatus = async () => {
+    if (!connected()) return;
+    try {
+      const raw = await native.status();
+      daemonStatus.set(JSON.parse(raw) as DaemonStatusResponse);
+    } catch (err) {
+      pushLog(`status error: ${errorMessage(err)}`);
+    }
+  };
+
+  const refreshWorkspaces = async () => {
+    if (!connected()) return;
+    try {
+      const raw = await native.workspaceList();
+      const list = JSON.parse(raw) as WorkspaceRecord[];
+      workspaces.set(list);
+      if (!activeWorkspacePath() && list.length > 0) {
+        activeWorkspacePath.set(list[0].path);
+      }
+    } catch (err) {
+      pushLog(`workspace_list error: ${errorMessage(err)}`);
+    }
+  };
+
+  const refreshSessions = async () => {
+    if (!connected()) return;
+    try {
+      const raw = await native.listSessions();
+      const list = JSON.parse(raw) as SessionMeta[];
+      sessions.set(list);
+      if (!activeSessionId() && list.length > 0) {
+        activeSessionId.set(list[0].session_id);
+        await reattachSession(list[0].session_id);
+      }
+    } catch (err) {
+      pushLog(`session_list error: ${errorMessage(err)}`);
+    }
+  };
+
+  const refreshGitState = async (pathOverride?: string) => {
+    const target = pathOverride ?? activeWorkspacePath();
+    if (!connected() || !target) return;
+
+    diffError.set(null);
+    try {
+      const statusRaw = await native.workspaceGitStatus(target);
+      const parsedStatus = JSON.parse(statusRaw) as GitStatusSummary;
+      const diffText = await native.workspaceGitDiff(target, diffStaged());
+      const wtRaw = await native.workspaceWorktreeList(target);
+      const wtList = JSON.parse(wtRaw) as WorktreeInfo[];
+      batch(() => {
+        diffTrustBlocked.set(false);
+        gitStatus.set(parsedStatus);
+        gitDiff.set(diffText);
+        worktrees.set(wtList);
+      });
+    } catch (err) {
+      if (isUntrustedError(err)) {
+        batch(() => {
+          diffTrustBlocked.set(true);
+          gitStatus.set(null);
+          gitDiff.set("");
+          worktrees.set([]);
+          diffError.set(
+            "RM-3 Guard: Project is untrusted (0 git subprocesses spawned). Grant Project Trust to inspect Git status, diffs, and worktrees.",
+          );
+        });
+      } else {
+        batch(() => {
+          diffTrustBlocked.set(false);
+          diffError.set(errorMessage(err));
+        });
+      }
+    }
+  };
+
+  const connectDaemon = async (params?: ConnectParams) => {
+    if (connecting()) return;
+    connecting.set(true);
+    connectionError.set(null);
+    const chosenHome = params?.home !== undefined ? params.home : homeOverride();
+    const useMock = params?.mockEngine !== undefined ? params.mockEngine : mockMode();
+    if (params?.home !== undefined) homeOverride.set(params.home);
+    if (params?.mockEngine !== undefined) mockMode.set(params.mockEngine);
+
+    try {
+      const raw = await native.connect(
+        chosenHome || null,
+        null,
+        useMock,
+        "zycode-desktop-nsh",
+        params?.idleTimeoutSecs ?? 1800,
+      );
+      const hs = JSON.parse(raw) as HandshakeResponse;
+      batch(() => {
+        connected.set(true);
+        daemonEpoch.set(hs.daemon_epoch);
+        daemonEngine.set(hs.engine_default);
+        connecting.set(false);
+      });
+      pushLog(`connected daemon epoch=${hs.daemon_epoch} engine=${hs.engine_default}`);
+      refreshEnvInfo(chosenHome);
+      await Promise.all([refreshDaemonStatus(), refreshWorkspaces(), refreshSessions()]);
+      if (activeWorkspacePath()) {
+        await refreshGitState(activeWorkspacePath());
+      }
+    } catch (err) {
+      batch(() => {
+        connected.set(false);
+        connecting.set(false);
+        connectionError.set(errorMessage(err));
+      });
+      pushLog(`connect failed: ${errorMessage(err)}`);
+    }
+  };
+
+  const disconnectDaemon = () => {
+    native.disconnect();
+    batch(() => {
+      connected.set(false);
+      daemonEpoch.set("");
+      daemonEngine.set("");
+      daemonStatus.set(null);
+    });
+    pushLog("disconnected from daemon (daemon stays alive per RM-2)");
+  };
+
+  const drainAndRestartDaemon = async (force = false) => {
+    if (!connected()) return null;
+    try {
+      const raw = await native.drainAndRestart(force);
+      const resp = JSON.parse(raw) as DrainAndRestartResponse;
+      pushLog(
+        `drain_and_restart drained=${resp.drained} active_turns=${resp.active_turns} pending_approvals=${resp.pending_approvals}`,
+      );
+      if (resp.drained) {
+        disconnectDaemon();
+      }
+      return resp;
+    } catch (err) {
+      pushLog(`drain_and_restart error: ${errorMessage(err)}`);
+      return null;
+    }
+  };
+
+  const registerWorkspace = async (path: string) => {
+    const trimmed = path.trim();
+    if (!trimmed || !connected()) return;
+    try {
+      const raw = await native.workspaceRegister(trimmed);
+      const rec = JSON.parse(raw) as WorkspaceRecord;
+      await refreshWorkspaces();
+      activeWorkspacePath.set(rec.path);
+      pushLog(`registered workspace ${rec.path} (trusted=${rec.trusted})`);
+      await refreshGitState(rec.path);
+    } catch (err) {
+      pushLog(`register workspace error: ${errorMessage(err)}`);
+    }
+  };
+
+  const removeWorkspace = async (path: string) => {
+    if (!connected()) return;
+    try {
+      await native.workspaceRemove(path);
+      await refreshWorkspaces();
+      if (activeWorkspacePath() === path) {
+        const remaining = workspaces();
+        const nextPath = remaining[0]?.path ?? "";
+        activeWorkspacePath.set(nextPath);
+        if (nextPath) {
+          await refreshGitState(nextPath);
+        } else {
+          gitStatus.set(null);
+          gitDiff.set("");
+          worktrees.set([]);
+        }
+      }
+    } catch (err) {
+      pushLog(`remove workspace error: ${errorMessage(err)}`);
+    }
+  };
+
+  const selectWorkspace = async (path: string) => {
+    activeWorkspacePath.set(path);
+    await refreshGitState(path);
+  };
+
+  const setWorkspaceTrust = async (path: string, trusted: boolean) => {
+    if (!connected()) return;
+    try {
+      await native.workspaceTrustSet(path, trusted);
+      await refreshWorkspaces();
+      refreshEnvInfo();
+      pushLog(`project trust updated: ${path} -> trusted=${trusted}`);
+      if (activeWorkspacePath() === path) {
+        await refreshGitState(path);
+      }
+    } catch (err) {
+      pushLog(`trust_set error: ${errorMessage(err)}`);
+    }
+  };
+
+  const toggleDiffStaged = async () => {
+    diffStaged.update((v) => !v);
+    await refreshGitState();
+  };
+
+  const createWorktree = async (branch: string, worktreePath: string) => {
+    const root = activeWorkspacePath();
+    if (!connected() || !root) return;
+    try {
+      const raw = await native.workspaceWorktreeCreate(root, worktreePath, branch);
+      const wt = JSON.parse(raw) as WorktreeInfo;
+      pushLog(`created worktree ${wt.path} (branch=${wt.branch ?? branch})`);
+      await refreshGitState(root);
+    } catch (err) {
+      pushLog(`worktree_create error: ${errorMessage(err)}`);
+      if (isUntrustedError(err)) {
+        diffTrustBlocked.set(true);
+      }
+    }
+  };
+
+  const removeWorktree = async (worktreePath: string, force = false) => {
+    const root = activeWorkspacePath();
+    if (!connected() || !root) return;
+    try {
+      await native.workspaceWorktreeRemove(root, worktreePath, force);
+      pushLog(`removed worktree ${worktreePath}`);
+      await refreshGitState(root);
+    } catch (err) {
+      pushLog(`worktree_remove error: ${errorMessage(err)}`);
+    }
+  };
+
+  const createSession = async (cwdOverride?: string, permissionMode = "ask") => {
+    if (!connected()) return null;
+    const cwd = cwdOverride ?? (activeWorkspacePath() || ZycodeEnv.currentDir());
+    try {
+      const raw = await native.createSession(
+        cwd,
+        null,
+        mockMode() ? "mock" : null,
+        permissionMode,
+      );
+      const created = JSON.parse(raw) as CreateSessionResponse;
+      await refreshSessions();
+      activeSessionId.set(created.session_id);
+      await reattachSession(created.session_id);
+      await refreshDaemonStatus();
+      pushLog(`created session ${created.session_id} (${created.engine})`);
+      return created.session_id;
+    } catch (err) {
+      pushLog(`create_session error: ${errorMessage(err)}`);
+      return null;
+    }
+  };
+
+  const selectSession = async (sessionId: string) => {
+    activeSessionId.set(sessionId);
+    await reattachSession(sessionId);
+  };
+
+  const askBtw = async (question: string) => {
+    const trimmed = question.trim();
+    const sid = activeSessionId();
+    if (!trimmed || !sid || !connected() || btwBusy()) return;
+
+    const btwId = nextClientId("btw");
+    const priorHistory = btwTurns()
+      .filter((t) => t.status === "done")
+      .flatMap((t) => [
+        { role: "user", content: t.question },
+        { role: "assistant", content: t.answer },
+      ]);
+
+    btwOpen.set(true);
+    btwBusy.set(true);
+    btwTurns.update((prev) => [
+      ...prev,
+      { id: btwId, question: trimmed, answer: "", status: "streaming" },
+    ]);
+
+    try {
+      const raw = await native.askBtw(sid, btwId, trimmed, JSON.stringify(priorHistory));
+      const resp = JSON.parse(raw) as BtwResponse;
+      btwTurns.update((prev) =>
+        prev.map((t) =>
+          t.id === btwId
+            ? {
+                ...t,
+                answer: resp.text || t.answer,
+                status: resp.error ? "error" : "done",
+                error: resp.error,
+              }
+            : t,
+        ),
+      );
+    } catch (err) {
+      const msg = errorMessage(err);
+      btwTurns.update((prev) =>
+        prev.map((t) => (t.id === btwId ? { ...t, status: "error", error: msg } : t)),
+      );
+    } finally {
+      btwBusy.set(false);
+    }
+  };
+
+  const sendPromptOrSteer = async (rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed || !connected()) return;
+
+    if (trimmed.startsWith("/btw ")) {
+      await askBtw(trimmed.slice(5));
+      return;
+    }
+
+    let sid = activeSessionId();
+    if (!sid) {
+      const created = await createSession();
+      if (!created) return;
+      sid = created;
+    }
+
+    const snap = snapshots()[sid];
+    const isBusy = snap?.session_meta.status === "busy";
+    if (isBusy) {
+      const steerId = nextClientId("steer");
+      try {
+        const raw = await native.steer(sid, steerId, trimmed);
+        const resp = JSON.parse(raw) as SteerResponse;
+        lastSteerStatus.set(
+          resp.queued
+            ? `steer queued (${resp.steer_id})`
+            : `steer rejected (${resp.reason ?? "unknown"})`,
+        );
+        pushLog(`steer ${steerId}: queued=${resp.queued} reason=${resp.reason ?? "none"}`);
+      } catch (err) {
+        lastSteerStatus.set(`steer error: ${errorMessage(err)}`);
+      }
+      return;
+    }
+
+    // Fire prompt asynchronously so the UI remains interactive for steer, /btw, cancel, and approvals!
+    void (async () => {
+      try {
+        const stopReason = await native.prompt(sid, trimmed);
+        pushLog(`turn finished (${sid}): ${stopReason}`);
+        await refreshDaemonStatus();
+      } catch (err) {
+        pushLog(`prompt error (${sid}): ${errorMessage(err)}`);
+      }
+    })();
+  };
+
+  const cancelActiveTurn = async () => {
+    const sid = activeSessionId();
+    if (!sid || !connected()) return;
+    try {
+      await native.cancel(sid);
+      pushLog(`cancelled turn for ${sid}`);
+    } catch (err) {
+      pushLog(`cancel error: ${errorMessage(err)}`);
+    }
+  };
+
+  const respondApproval = async (
+    sessionId: string,
+    requestId: string,
+    toolName: string,
+    decision: "allow_once" | "allow_always" | "reject",
+  ) => {
+    if (!connected()) return null;
+    try {
+      const raw = await native.respondApproval(sessionId, requestId, decision);
+      const resp = JSON.parse(raw) as ApprovalRespondResponse;
+      resolvedApprovals.update((prev) => [
+        {
+          request_id: resp.request_id,
+          session_id: sessionId,
+          tool_name: toolName,
+          decision: resp.decision,
+          claimed: resp.claimed,
+          resolved_at_ms: Date.now(),
+        },
+        ...prev.slice(0, 29),
+      ]);
+      pushLog(`approval ${requestId}: decision=${resp.decision} claimed=${resp.claimed}`);
+      await refreshDaemonStatus();
+      return resp;
+    } catch (err) {
+      pushLog(`approval respond error: ${errorMessage(err)}`);
+      return null;
+    }
+  };
+
+  const openActiveWorkspaceInIde = (ide?: string) => {
+    const target = activeWorkspacePath() || ZycodeEnv.currentDir();
+    try {
+      const msg = ZycodeEnv.openInIde(target, ide ?? null);
+      handoffMessage.set(msg);
+      pushLog(`handoff: ${msg}`);
+    } catch (err) {
+      const msg = errorMessage(err);
+      handoffMessage.set(msg);
+      pushLog(`handoff error: ${msg}`);
+    }
+  };
+
+  const bootstrapSandboxDemo = async () => {
+    try {
+      const raw = ZycodeEnv.createE2eSandbox("ade");
+      const sandbox = JSON.parse(raw) as { root: string; home: string; repo_path: string };
+      await connectDaemon({ home: sandbox.home, mockEngine: true, idleTimeoutSecs: 120 });
+      if (!connected()) return null;
+      await registerWorkspace(sandbox.repo_path);
+      await createSession(sandbox.repo_path, "ask");
+      return sandbox;
+    } catch (err) {
+      connectionError.set(errorMessage(err));
+      return null;
+    }
+  };
+
+  const activeSnapshot = (): SessionStateSnapshot | null => {
+    const sid = activeSessionId();
+    return sid ? (snapshots()[sid] ?? null) : null;
+  };
+
+  const activeWorkspace = (): WorkspaceRecord | null => {
+    const target = activeWorkspacePath();
+    return workspaces().find((w) => w.path === target) ?? null;
+  };
+
+  const allPendingApprovals = (): PendingApproval[] => {
+    const map = snapshots();
+    const out: PendingApproval[] = [];
+    for (const snap of Object.values(map)) {
+      for (const ap of snap.pending_approvals) {
+        out.push(ap);
+      }
+    }
+    out.sort((a, b) => a.requested_at_ms - b.requested_at_ms);
+    return out;
+  };
+
+  // Populate RM-7 home summary immediately on startup (read-only, zero side effects).
+  refreshEnvInfo();
+
+  return {
+    activeTab,
+    connected,
+    connecting,
+    connectionError,
+    daemonEpoch,
+    daemonEngine,
+    daemonStatus,
+    homeOverride,
+    mockMode,
+    homeInfo,
+    configSummary,
+    workspaces,
+    activeWorkspacePath,
+    activeWorkspace,
+    worktrees,
+    gitStatus,
+    gitDiff,
+    diffStaged,
+    diffTrustBlocked,
+    diffError,
+    sessions,
+    activeSessionId,
+    snapshots,
+    activeSnapshot,
+    allPendingApprovals,
+    resolvedApprovals,
+    btwOpen,
+    btwTurns,
+    btwBusy,
+    lastSteerStatus,
+    handoffMessage,
+    activityLog,
+    refreshEnvInfo,
+    connectDaemon,
+    disconnectDaemon,
+    refreshDaemonStatus,
+    drainAndRestartDaemon,
+    registerWorkspace,
+    removeWorkspace,
+    selectWorkspace,
+    setWorkspaceTrust,
+    refreshGitState,
+    toggleDiffStaged,
+    createWorktree,
+    removeWorktree,
+    createSession,
+    selectSession,
+    sendPromptOrSteer,
+    cancelActiveTurn,
+    askBtw,
+    respondApproval,
+    openActiveWorkspaceInIde,
+    bootstrapSandboxDemo,
+  };
+}
+
+export type AdeStore = ReturnType<typeof createAdeStore>;

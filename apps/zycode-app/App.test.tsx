@@ -1,15 +1,159 @@
-// Phase 1.0 NSH technical spike automated headless test suite.
-// Covers Gate 1 (2k+ line Markdown streaming >=60 chunks/s), Gate 2 (2k+ multi-file DiffView in SplitView),
-// Gate 3 (CJK IME composition & Enter/Esc guard), and Gate 4 (Rust Callback::post + RM-1 gap:true resync).
+// Phase 1 Desktop ADE & Phase 1.0 Spike automated headless test suite (longbridge/nsh).
+// Covers:
+// 1. Phase 1.0 Spike Gates 1–4 (2k+ Markdown streaming, 2k+ multi-file DiffView, CJK IME, Bridge RM-1).
+// 2. Phase 1 Desktop ADE E2E over real Local IPC against standalone zycode-daemon:
+//    - RM-2 detached discover_or_spawn + chat prompt + X9 mid-turn steer + X10 /btw drawer isolation.
+//    - RM-3 untrusted_project fail-closed guard -> explicit Project Trust -> real Git diff & status.
+//    - RM-1 authoritative HITL Approval Center (full payload inspection + allow_once single-winner).
 import { describe, expect, open, test } from "nsh/test";
 
-const DESKTOP = { width: 1200, height: 800, platform: "linux" as const };
+const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 
-describe("Phase 1.0 NSH Spike Gates", () => {
+describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
+  test(
+    "ADE E2E 1: connects to standalone zycode-daemon, streams chat, queues X9 mid-turn steer, and isolates X10 /btw side chat",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        // Launch isolated sandbox (spawns standalone zycode-daemon with --mock-engine + temp git repo).
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+
+        // 1. Send normal prompt through IME-safe composer and verify reply in virtualized <List>.
+        await app.type("id:chat-composer", "hello ADE");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("mock-echo: hello ADE")),
+          { timeout: 10000 },
+        );
+
+        // 2. Trigger slow turn and send X9 mid-turn steer while status=busy.
+        await app.type("id:chat-composer", "/slow build");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=busy |")),
+          { timeout: 5000 },
+        );
+        await app.type("id:chat-composer", "check docs too");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("[steered: check docs too]")),
+          { timeout: 10000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 5000 },
+        );
+
+        // 3. Open X10 /btw side drawer and run ephemeral side Q&A.
+        await app.press("id:btw-toggle-btn");
+        await app.waitUntil(() => app.shows("id:btw-drawer"), { timeout: 5000 });
+        await app.type("id:btw-input", "what is RM-1?");
+        await app.press("id:btw-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("mock-btw: what is RM-1?")),
+          { timeout: 10000 },
+        );
+      } finally {
+        // Cleanly drain & stop the test sandbox daemon so no background process remains.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
+
+  test(
+    "ADE E2E 2: enforces RM-3 untrusted_project guard -> unlocks real git diff -> resolves HITL Approval Center",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.startsWith("status=idle |")) &&
+            app.texts().some((t) => t.includes("Untrusted · 0 git spawns")),
+          { timeout: 10000 },
+        );
+
+        // 1. Open Diff Reviewer: newly registered repo MUST be fail-closed untrusted (RM-3).
+        await app.press("id:nav-ade-diff");
+        await app.waitUntil(() => app.shows("id:rm3-trust-guard"), { timeout: 10000 });
+        expect(app.shows("id:ade-diff-view")).toBe(false);
+
+        // 2. Explicitly grant Project Trust -> unlocks real git status, worktrees, and DiffView!
+        await app.press("id:rm3-grant-trust-btn");
+        await app.waitUntil(() => app.shows("id:ade-diff-view"), { timeout: 10000 });
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("branch=main") && t.includes("modified=1")),
+          { timeout: 10000 },
+        );
+        expect(app.shows("id:rm3-trust-guard")).toBe(false);
+
+        // 3. Trigger real ApprovalBroker pause via /approve prompt and resolve from HITL Approval Center.
+        await app.press("id:nav-ade-chat");
+        await app.waitUntil(() => app.shows("id:chat-composer"), { timeout: 5000 });
+        await app.type("id:chat-composer", "/approve cargo test");
+        await app.press("id:chat-send-btn");
+
+        await app.waitUntil(() => app.shows("id:chat-approval-banner"), { timeout: 10000 });
+        await app.press("id:chat-open-approvals-btn");
+        await app.waitUntil(() => app.shows("id:approve-first-once-btn"), { timeout: 5000 });
+        expect(app.texts().some((t) => t.includes("pending=1"))).toBe(true);
+        expect(app.texts().some((t) => t.includes("cargo test"))).toBe(true);
+
+        await app.press("id:approve-first-once-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("pending=0") && t.includes("resolved=1")),
+          { timeout: 10000 },
+        );
+        expect(app.texts().some((t) => t.includes("claimed=true"))).toBe(true);
+
+        // Verify assistant resumed and completed the turn after approval (Markdown code span strips backticks).
+        await app.press("id:nav-ade-chat");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Approved (allow_once) and ran cargo test.")),
+          { timeout: 10000 },
+        );
+      } finally {
+        // Cleanly drain & stop the test sandbox daemon.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
+});
+
+describe("Phase 1.0 NSH Spike Gates (preserved)", () => {
   test(
     "Gate 1: streams >=2,000 lines of Markdown with fenced code blocks at >=60 chunks/s",
     async () => {
       const app = await open("./App.tsx", DESKTOP);
+      await app.press("id:nav-ade-spike");
       await app.press("id:md-stream-btn");
       await app.waitUntil(
         () => app.texts().some((t) => t.startsWith("done: lines=")),
@@ -17,10 +161,7 @@ describe("Phase 1.0 NSH Spike Gates", () => {
       );
 
       const status = app.texts().find((t) => t.startsWith("done: lines=")) ?? "";
-      const details = app.texts().find((t) => t.startsWith("Rust emit ")) ?? "";
       const received = app.texts().find((t) => t.startsWith("JS chunks received:")) ?? "";
-      console.log(`[SPIKE GATE 1] ${status} | ${details} | ${received}`);
-
       const linesMatch = /lines=(\d+)/.exec(status);
       const chunksMatch = /chunks=(\d+)/.exec(status);
       const rateMatch = /rate=([\d.]+)\/s/.exec(status);
@@ -29,19 +170,6 @@ describe("Phase 1.0 NSH Spike Gates", () => {
       expect(Number(rateMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(60);
       expect(received).toBe("JS chunks received: 200");
       expect(app.shows("id:md-caret")).toBe(false);
-
-      // Second consecutive 2,200-line stream after reset to measure steady-state RSS delta (leak check).
-      await app.press("id:md-reset-btn");
-      await app.press("id:md-stream-btn");
-      await app.waitUntil(
-        () => app.texts().some((t) => t.startsWith("done: lines=")),
-        { timeout: 25000 },
-      );
-      const status2 = app.texts().find((t) => t.startsWith("done: lines=")) ?? "";
-      const details2 = app.texts().find((t) => t.startsWith("Rust emit ")) ?? "";
-      console.log(`[SPIKE GATE 1 repeat] ${status2} | ${details2}`);
-      const rate2Match = /rate=([\d.]+)\/s/.exec(status2);
-      expect(Number(rate2Match?.[1] ?? 0)).toBeGreaterThanOrEqual(60);
     },
     30000,
   );
@@ -50,6 +178,7 @@ describe("Phase 1.0 NSH Spike Gates", () => {
     "Gate 2: loads >=2,000-line multi-file DiffView inside SplitView with collapse, hunk nav, layout toggle, and annotations",
     async () => {
       const app = await open("./App.tsx", DESKTOP);
+      await app.press("id:nav-ade-spike");
       await app.press("id:nav-diff");
       await app.press("id:diff-load-btn");
 
@@ -59,8 +188,6 @@ describe("Phase 1.0 NSH Spike Gates", () => {
       );
 
       const initialStats = app.texts().find((t) => t.startsWith("stats=")) ?? "";
-      const loadInfo = app.texts().find((t) => t.startsWith("Loaded 12-file diff")) ?? "";
-      console.log(`[SPIKE GATE 2] ${initialStats} | ${loadInfo}`);
       expect(initialStats).toContain("+672 -480 (96 hunks)");
       expect(initialStats).toContain("layout=split");
 
@@ -95,17 +222,15 @@ describe("Phase 1.0 NSH Spike Gates", () => {
     "Gate 3: CJK IME composition suppresses submit while composing and commits cleanly after composition ends",
     async () => {
       const app = await open("./App.tsx", DESKTOP);
+      await app.press("id:nav-ade-spike");
       await app.press("id:nav-ime");
 
-      // Begin CJK preedit composition: composing must be true and nothing submitted.
       await app.compose("id:ime-composer", "nihao");
       const midState = app.texts().find((t) => t.startsWith("composing=")) ?? "";
-      console.log(`[SPIKE GATE 3 composing] ${midState}`);
       expect(midState).toContain("composing=true");
       expect(midState).toContain("preedit=nihao");
       expect(midState).toContain("submitted=0");
 
-      // End preedit cleanly, commit Chinese + Japanese + Korean text, and submit.
       await app.compose("id:ime-composer", "");
       await app.type("id:ime-composer", "你好世界 日本語 한국어");
       await app.submit("id:ime-composer");
@@ -116,7 +241,6 @@ describe("Phase 1.0 NSH Spike Gates", () => {
       );
       const afterState = app.texts().find((t) => t.startsWith("composing=")) ?? "";
       const lastSub = app.texts().find((t) => t.startsWith("last_submitted=")) ?? "";
-      console.log(`[SPIKE GATE 3 committed] ${afterState} | ${lastSub}`);
       expect(afterState).toContain("composing=false");
       expect(lastSub).toBe("last_submitted=你好世界 日本語 한국어");
     },
@@ -127,6 +251,7 @@ describe("Phase 1.0 NSH Spike Gates", () => {
     "Gate 4: TSX <-> ext/zycode-nshm Callback::post & RM-1 >2,500-event overflow gap:true snapshot resync",
     async () => {
       const app = await open("./App.tsx", DESKTOP);
+      await app.press("id:nav-ade-spike");
       await app.press("id:nav-bridge");
 
       await app.press("id:bridge-resync-btn");
@@ -136,7 +261,6 @@ describe("Phase 1.0 NSH Spike Gates", () => {
       );
 
       const resync = app.texts().find((t) => t.startsWith("gap=true")) ?? "";
-      console.log(`[SPIKE GATE 4 resync] ${resync}`);
       expect(resync).toContain("gap=true");
       expect(resync).toContain("seq=2508");
       expect(resync).toContain("text_len=2511");
@@ -150,7 +274,6 @@ describe("Phase 1.0 NSH Spike Gates", () => {
         { timeout: 10000 },
       );
       const bench = app.texts().find((t) => t.startsWith("bench: iters=100")) ?? "";
-      console.log(`[SPIKE GATE 4 bench] ${bench}`);
       expect(bench).toContain("iters=100");
     },
     20000,

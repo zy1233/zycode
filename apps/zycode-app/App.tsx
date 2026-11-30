@@ -1,6 +1,5 @@
 import { horizontalSizeClass, mount, signal, Text, View } from "nsh";
 import {
-  Button,
   type ColumnVisibility,
   createNavStack,
   NavPage,
@@ -8,27 +7,39 @@ import {
   SplitView,
 } from "nsh/base";
 import { Window } from "nsh/desktop";
-import { BridgeSpike } from "./src/BridgeSpike";
-import { DiffSpike } from "./src/DiffSpike";
-import { ImeSpike } from "./src/ImeSpike";
-import { MarkdownSpike } from "./src/MarkdownSpike";
+import { ApprovalCenter } from "./src/ade/ApprovalCenter";
+import { ChatWorkspace } from "./src/ade/ChatWorkspace";
+import { DiffWorkbench } from "./src/ade/DiffWorkbench";
+import { SettingsPanel } from "./src/ade/SettingsPanel";
+import { Sidebar } from "./src/ade/Sidebar";
+import { SpikeLab } from "./src/ade/SpikeLab";
+import { createAdeStore } from "./src/ade/store";
+import type { AdeTab } from "./src/ade/types";
 
-type BenchId = "markdown" | "diff" | "ime" | "bridge";
+const TAB_TITLES: Record<AdeTab, { title: string; subtitle: string }> = {
+  chat: {
+    title: "Agent Chat",
+    subtitle: "Streaming Markdown · X9 Mid-Turn Steer · X10 /btw Drawer",
+  },
+  diff: {
+    title: "Diff Reviewer",
+    subtitle: "RM-3 TrustedRepoGate · Split/Unified Diff & Worktrees",
+  },
+  approvals: {
+    title: "HITL Approval Center",
+    subtitle: "RM-1 Authoritative ApprovalBroker · Full Payload Inspection",
+  },
+  settings: {
+    title: "Settings & Project Trust",
+    subtitle: "RM-7 Home Dir · RM-3 Trust Store · RM-2 Daemon Lifecycle",
+  },
+  spike: {
+    title: "Phase 1.0 Spike Lab",
+    subtitle: "NSH v0.7.2 Gate 1–4 Automated Benchmarks",
+  },
+};
 
-interface BenchEntry {
-  id: BenchId;
-  label: string;
-  subtitle: string;
-}
-
-const BENCHES: BenchEntry[] = [
-  { id: "markdown", label: "Markdown Stream", subtitle: "Gate 1: >=60 chunks/s 2k+ lines" },
-  { id: "diff", label: "Large Diff", subtitle: "Gate 2: 2k+ multi-file SplitView" },
-  { id: "ime", label: "CJK IME", subtitle: "Gate 3: preedit / Enter / Esc" },
-  { id: "bridge", label: "Bridge RM-1", subtitle: "Gate 4: Callback & gap:true snapshot" },
-];
-
-const sidebarNav = createNavStack(["benches"]);
+const sidebarNav = createNavStack(["sidebar"]);
 const detailNav = createNavStack(["detail"]);
 
 function HeaderBar(props: { title: string; subtitle?: string }) {
@@ -44,18 +55,17 @@ function HeaderBar(props: { title: string; subtitle?: string }) {
   );
 }
 
-function SpikeApp() {
-  const activeBench = signal<BenchId>("markdown");
+function ZycodeAdeApp() {
+  const store = createAdeStore();
   const visibility = signal<ColumnVisibility>("automatic");
 
-  const selectBench = (id: BenchId) => {
-    activeBench.set(id);
+  const handleNavigate = () => {
     if (horizontalSizeClass() === "compact") {
       visibility.set("detailOnly");
     }
   };
 
-  const activeEntry = () => BENCHES.find((b) => b.id === activeBench()) ?? BENCHES[0];
+  const tabMeta = () => TAB_TITLES[store.activeTab()];
 
   return (
     <SplitView
@@ -66,41 +76,15 @@ function SpikeApp() {
         <NavStack state={sidebarNav} class="flex-1">
           {() => (
             <NavPage
-              title="zycode Spike"
-              header={<HeaderBar title="zycode Phase 1.0" subtitle="NSH v0.7.2 Technical Spike" />}
+              title="zycode"
+              header={
+                <HeaderBar
+                  title="zycode ADE"
+                  subtitle="Phase 1 Desktop · Independent zycode-daemon"
+                />
+              }
             >
-              <View class="flex-1 gap-1 p-2">
-                {BENCHES.map((bench) => (
-                  <Button
-                    testID={`nav-${bench.id}`}
-                    onPress={() => selectBench(bench.id)}
-                    class={
-                      activeBench() === bench.id
-                        ? "rounded-md bg-primary px-3 py-2.5 items-start"
-                        : "rounded-md bg-transparent px-3 py-2.5 items-start"
-                    }
-                  >
-                    <Text
-                      class={
-                        activeBench() === bench.id
-                          ? "text-sm font-medium text-primary-foreground"
-                          : "text-sm font-medium text-foreground"
-                      }
-                    >
-                      {bench.label}
-                    </Text>
-                    <Text
-                      class={
-                        activeBench() === bench.id
-                          ? "text-xs text-primary-foreground"
-                          : "text-xs text-muted-foreground"
-                      }
-                    >
-                      {bench.subtitle}
-                    </Text>
-                  </Button>
-                ))}
-              </View>
+              <Sidebar store={store} onNavigate={handleNavigate} />
             </NavPage>
           )}
         </NavStack>
@@ -109,14 +93,15 @@ function SpikeApp() {
         <NavStack state={detailNav} class="flex-1">
           {() => (
             <NavPage
-              title={activeEntry().label}
-              header={<HeaderBar title={activeEntry().label} subtitle={activeEntry().subtitle} />}
+              title={tabMeta().title}
+              header={<HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />}
             >
               <View class="flex-1 bg-background">
-                {activeBench() === "markdown" ? <MarkdownSpike /> : null}
-                {activeBench() === "diff" ? <DiffSpike /> : null}
-                {activeBench() === "ime" ? <ImeSpike /> : null}
-                {activeBench() === "bridge" ? <BridgeSpike /> : null}
+                {store.activeTab() === "chat" ? <ChatWorkspace store={store} /> : null}
+                {store.activeTab() === "diff" ? <DiffWorkbench store={store} /> : null}
+                {store.activeTab() === "approvals" ? <ApprovalCenter store={store} /> : null}
+                {store.activeTab() === "settings" ? <SettingsPanel store={store} /> : null}
+                {store.activeTab() === "spike" ? <SpikeLab /> : null}
               </View>
             </NavPage>
           )}
@@ -127,7 +112,7 @@ function SpikeApp() {
 }
 
 mount(() => (
-  <Window id="main" title="zycode — Phase 1.0 NSH Spike">
-    <SpikeApp />
+  <Window id="main" title="zycode — Agent Development Environment">
+    <ZycodeAdeApp />
   </Window>
 ));

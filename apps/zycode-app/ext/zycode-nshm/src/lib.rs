@@ -7,9 +7,12 @@
 //! `steer_queue` state, `gap: true` `SessionStateSnapshot` resync, and
 //! high-frequency `Callback::post` streaming).
 
+mod client_bridge;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
+use client_bridge::{ZycodeEnv, ZycodeNativeClient};
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -20,10 +23,14 @@ pub const DEFAULT_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Number of deterministic chunks in the 2,200+ line streaming Markdown fixture.
 pub const MARKDOWN_CHUNK_COUNT: u32 = 200;
 
-/// Exports `SpikeFixtures` and `DaemonBridge` to TSX under `"zycode-nshm"`.
+/// Exports `SpikeFixtures`, `DaemonBridge`, `ZycodeEnv`, and `ZycodeNativeClient` to TSX under `"zycode-nshm"`.
 #[native_module("zycode-nshm")]
 fn native(registry: &mut Registry) {
-    registry.module::<SpikeFixtures>().class::<DaemonBridge>();
+    registry
+        .module::<SpikeFixtures>()
+        .module::<ZycodeEnv>()
+        .class::<DaemonBridge>()
+        .class::<ZycodeNativeClient>();
 }
 
 /// Deterministic data generators and process metrics for Phase 1.0 Spike gates.
@@ -206,7 +213,9 @@ impl DaemonBridge {
     pub fn new(epoch: Option<String>, max_events: Option<u32>) -> Self {
         DaemonBridge {
             daemon_epoch: epoch.unwrap_or_else(|| "epoch-spike-01".to_owned()),
-            max_events: max_events.map(|n| n.max(1) as usize).unwrap_or(DEFAULT_MAX_EVENTS),
+            max_events: max_events
+                .map(|n| n.max(1) as usize)
+                .unwrap_or(DEFAULT_MAX_EVENTS),
             max_bytes: DEFAULT_MAX_BYTES,
             latest_seq: 0,
             ring: VecDeque::new(),
@@ -581,9 +590,7 @@ impl DaemonBridge {
         let oldest = self.oldest_seq();
         let needs_snapshot = match (last_epoch, after_seq) {
             (Some(ep), Some(seq)) => {
-                ep != self.daemon_epoch
-                    || seq.saturating_add(1) < oldest
-                    || seq > self.latest_seq
+                ep != self.daemon_epoch || seq.saturating_add(1) < oldest || seq > self.latest_seq
             }
             _ => true,
         };
@@ -682,12 +689,11 @@ fn read_rss_kib() -> u64 {
     {
         if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
             for line in status.lines() {
-                if let Some(rest) = line.strip_prefix("VmRSS:") {
-                    if let Some(val) = rest.split_whitespace().next() {
-                        if let Ok(kib) = val.parse::<u64>() {
-                            return kib;
-                        }
-                    }
+                if let Some(rest) = line.strip_prefix("VmRSS:")
+                    && let Some(val) = rest.split_whitespace().next()
+                    && let Ok(kib) = val.parse::<u64>()
+                {
+                    return kib;
                 }
             }
         }
@@ -720,7 +726,10 @@ mod tests {
     fn markdown_fixture_exceeds_2000_lines_and_contains_code_fences() {
         let doc = SpikeFixtures::full_markdown();
         let line_count = doc.lines().count();
-        assert!(line_count >= 2000, "expected >=2000 lines, got {line_count}");
+        assert!(
+            line_count >= 2000,
+            "expected >=2000 lines, got {line_count}"
+        );
         assert!(doc.contains("```rust"));
         assert!(doc.contains("```python"));
         assert!(doc.contains("```tsx"));
@@ -730,7 +739,10 @@ mod tests {
     fn multifile_diff_fixture_exceeds_2000_lines() {
         let diff = SpikeFixtures::large_multifile_diff(Some(12), Some(8));
         let line_count = diff.lines().count();
-        assert!(line_count >= 2000, "expected >=2000 diff lines, got {line_count}");
+        assert!(
+            line_count >= 2000,
+            "expected >=2000 diff lines, got {line_count}"
+        );
         assert_eq!(diff.matches("diff --git ").count(), 12);
         assert_eq!(diff.matches("\n@@ -").count(), 96);
     }
@@ -741,11 +753,7 @@ mod tests {
         let seq_before = bridge.emit_text_delta("start:".to_owned());
         assert_eq!(seq_before, 1);
 
-        let latest = bridge.simulate_offline_overflow(
-            2505,
-            "req-42".to_owned(),
-            "st-9".to_owned(),
-        );
+        let latest = bridge.simulate_offline_overflow(2505, "req-42".to_owned(), "st-9".to_owned());
         assert_eq!(latest, 2508);
         assert_eq!(bridge.ring_len(), 2048);
         assert!(bridge.oldest_seq() > seq_before + 10);
@@ -776,12 +784,7 @@ mod tests {
         let inc_raw = bridge.attach(Some("epoch-02".to_owned()), Some(1));
         let inc: AttachResponse = serde_json::from_str(&inc_raw).unwrap();
         assert!(!inc.gap);
-        let seqs: Vec<u64> = inc
-            .events
-            .unwrap()
-            .into_iter()
-            .map(|e| e.seq)
-            .collect();
+        let seqs: Vec<u64> = inc.events.unwrap().into_iter().map(|e| e.seq).collect();
         assert_eq!(seqs, vec![2, 3]);
 
         let mismatch_raw = bridge.attach(Some("epoch-01".to_owned()), Some(2));

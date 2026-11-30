@@ -10,3 +10,6 @@ publish = false
 nsh-core = "0.7.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+zycode-client = { path = "../../../../crates/zycode-client" }
+zycode-protocol = { path = "../../../../crates/zycode-protocol" }

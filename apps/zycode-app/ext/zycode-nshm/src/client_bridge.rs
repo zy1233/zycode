@@ -1,0 +1,828 @@
+//! Thin NSH `nshm` bridge over `crates/zycode-client` and `crates/zycode-protocol`.
+//!
+//! Zero protocol, ring-buffer, or trust-gate business logic is duplicated here:
+//! - All daemon discovery/spawning (RM-2), Local IPC transport, RM-1 `gap: true`
+//!   projection resync, HITL approval brokerage, X9 `steer`, X10 `/btw`, and RM-3
+//!   trust-gated workspace operations run directly inside `zycode_client::ZycodeClient`.
+//! - A shared background Tokio runtime drives IPC sockets while `nsh_core::prelude::spawn`
+//!   pumps incoming `EventEnvelope` items onto the NSH JS thread via `Callback::post`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use nsh_core::prelude::*;
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::runtime::Runtime;
+use tokio::sync::oneshot;
+use zycode_client::{
+    ClientError, ClientSessionProjection, ConnectOptions, ZycodeClient, discover_or_spawn,
+};
+use zycode_protocol::{
+    ApprovalRespondRequest, AttachRequest, BtwRequest, CreateSessionRequest, SteerRequest,
+    daemon_discovery_path, daemon_ipc_endpoint, resolve_home, trust_store_path,
+};
+
+/// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
+fn client_runtime() -> &'static Runtime {
+    static RT: OnceLock<Runtime> = OnceLock::new();
+    RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("zycode-nshm-ipc")
+            .enable_all()
+            .build()
+            .expect("build zycode-nshm tokio runtime")
+    })
+}
+
+/// Run an async `zycode_client` future on the Tokio runtime and await its result on NSH's executor.
+async fn run_on_rt<T, F>(fut: F) -> Result<T, JsError>
+where
+    T: Send + 'static,
+    F: std::future::Future<Output = Result<T, ClientError>> + Send + 'static,
+{
+    let (tx, rx) = oneshot::channel();
+    client_runtime().spawn(async move {
+        let _ = tx.send(fut.await);
+    });
+    match rx.await {
+        Ok(Ok(val)) => Ok(val),
+        Ok(Err(err)) => Err(client_err_to_js(err)),
+        Err(_) => Err(JsError::Error("zycode client worker cancelled".to_owned())),
+    }
+}
+
+fn client_err_to_js(err: ClientError) -> JsError {
+    match err {
+        ClientError::Rpc(rpc) => {
+            let reason = rpc
+                .data
+                .as_ref()
+                .and_then(|d| d.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or("rpc_error");
+            JsError::Error(format!(
+                "[code={} reason={reason}] {}",
+                rpc.code, rpc.message
+            ))
+        }
+        other => JsError::Error(other.to_string()),
+    }
+}
+
+fn daemon_binary_name() -> &'static str {
+    if cfg!(windows) {
+        "zycode-daemon.exe"
+    } else {
+        "zycode-daemon"
+    }
+}
+
+fn locate_daemon_binary() -> Option<PathBuf> {
+    if let Ok(env_bin) = std::env::var("ZYCODE_DAEMON_BIN") {
+        let trimmed = env_bin.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+
+    let bin_name = daemon_binary_name();
+
+    // 1. Sibling binary next to packaged desktop app executable.
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(bin_name);
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+
+    // 2. Monorepo dev target paths relative to CWD or manifest dir.
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.clone());
+        let mut cur = cwd.as_path();
+        for _ in 0..5 {
+            if let Some(p) = cur.parent() {
+                roots.push(p.to_path_buf());
+                cur = p;
+            } else {
+                break;
+            }
+        }
+    }
+    let manifest_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../..")
+        .to_path_buf();
+    roots.push(manifest_root);
+
+    for root in roots {
+        for profile in ["debug", "release"] {
+            let candidate = root.join("crates/target").join(profile).join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 3. Fallback to PATH lookup.
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+#[derive(Serialize)]
+struct HomeSummary {
+    read_path: String,
+    write_path: String,
+    source: String,
+    dual_home_notice: bool,
+    daemon_endpoint: String,
+    daemon_discovery_path: String,
+    trust_store_path: String,
+    config_path: String,
+    config_exists: bool,
+    daemon_binary: Option<String>,
+}
+
+/// Environment, RM-7 home-dir resolution, and external IDE handoff helpers for TSX.
+#[module]
+pub struct ZycodeEnv;
+
+#[module]
+impl ZycodeEnv {
+    /// Resolves the canonical zycode home directory (RM-7 §2.4.1) and daemon/config paths as JSON.
+    pub fn resolve_home_info(home_override: Option<String>) -> Result<String, JsError> {
+        let override_path = home_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let res = resolve_home(override_path.as_deref())
+            .ok_or_else(|| JsError::Error("could not resolve home directory".to_owned()))?;
+        let config_path = res.read_path.join("agent.toml");
+        let summary = HomeSummary {
+            read_path: res.read_path.to_string_lossy().into_owned(),
+            write_path: res.write_path.to_string_lossy().into_owned(),
+            source: res.source.as_str().to_owned(),
+            dual_home_notice: res.dual_home_notice,
+            daemon_endpoint: daemon_ipc_endpoint(&res.read_path),
+            daemon_discovery_path: daemon_discovery_path(&res.read_path)
+                .to_string_lossy()
+                .into_owned(),
+            trust_store_path: trust_store_path(&res.read_path)
+                .to_string_lossy()
+                .into_owned(),
+            config_exists: config_path.is_file(),
+            config_path: config_path.to_string_lossy().into_owned(),
+            daemon_binary: locate_daemon_binary().map(|p| p.to_string_lossy().into_owned()),
+        };
+        serde_json::to_string(&summary).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Returns the discovered `zycode-daemon` executable path, or `null` if not yet built/installed.
+    pub fn discover_daemon_binary() -> Option<String> {
+        locate_daemon_binary().map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// Returns a sensible initial working directory (current directory).
+    pub fn current_dir() -> String {
+        std::env::current_dir()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| ".".to_owned())
+    }
+
+    /// Reads safe non-secret summary lines from `<home>/agent.toml` (model, permission, thinking, MCP/skills hints).
+    pub fn read_config_summary(home_override: Option<String>) -> Result<String, JsError> {
+        let override_path = home_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let res = resolve_home(override_path.as_deref())
+            .ok_or_else(|| JsError::Error("could not resolve home directory".to_owned()))?;
+        let config_path = res.read_path.join("agent.toml");
+        let trust_path = trust_store_path(&res.read_path);
+
+        let mut safe_keys: Vec<(String, String)> = Vec::new();
+        if let Ok(raw) = std::fs::read_to_string(&config_path) {
+            for line in raw.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    continue;
+                }
+                let lower = trimmed.to_ascii_lowercase();
+                if lower.contains("api_key")
+                    || lower.contains("token")
+                    || lower.contains("secret")
+                    || lower.contains("password")
+                {
+                    continue;
+                }
+                if let Some((k, v)) = trimmed.split_once('=') {
+                    safe_keys.push((k.trim().to_owned(), v.trim().to_owned()));
+                }
+            }
+        }
+
+        let trusted_count = std::fs::read_to_string(&trust_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v.get("projects")?.as_object().map(|m| m.len()))
+            .unwrap_or(0);
+
+        let skills_dir = res.read_path.join("skills");
+        let skills_count = std::fs::read_dir(&skills_dir)
+            .map(|rd| rd.filter_map(Result::ok).count())
+            .unwrap_or(0);
+
+        let payload = json!({
+            "config_path": config_path.to_string_lossy(),
+            "config_exists": config_path.is_file(),
+            "trust_store_path": trust_path.to_string_lossy(),
+            "trusted_project_count": trusted_count,
+            "skills_dir": skills_dir.to_string_lossy(),
+            "skills_count": skills_count,
+            "settings": safe_keys,
+        });
+        serde_json::to_string(&payload).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Launches an external IDE (`code`, `cursor`, `zed`, or `ZYCODE_IDE` env) detached at `project_path` (no shell).
+    pub fn open_in_ide(project_path: String, ide: Option<String>) -> Result<String, JsError> {
+        let target = PathBuf::from(&project_path);
+        if !target.exists() {
+            return Err(JsError::Error(format!(
+                "workspace path does not exist: {project_path}"
+            )));
+        }
+        let chosen = ide
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                std::env::var("ZYCODE_IDE")
+                    .ok()
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_else(|| "code".to_owned());
+
+        // Restrict to explicit allow-listed CLI launchers to avoid arbitrary binary execution.
+        let allowed = ["code", "code-insiders", "cursor", "zed", "windsurf"];
+        if !allowed.contains(&chosen.as_str()) {
+            return Err(JsError::Error(format!(
+                "unsupported IDE launcher '{chosen}' (expected one of: {})",
+                allowed.join(", ")
+            )));
+        }
+
+        let mut cmd = Command::new(&chosen);
+        cmd.arg(&target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd.spawn().map_err(|e| {
+            JsError::Error(format!(
+                "failed to launch '{chosen}' for {}: {e}",
+                target.display()
+            ))
+        })?;
+        Ok(format!("opened {} in {chosen}", target.display()))
+    }
+
+    /// Creates a clean temporary git repository with a modified tracked file for deterministic E2E testing.
+    ///
+    /// Returns JSON `{ home, repo_path }` under `std::env::temp_dir()`.
+    pub fn create_e2e_sandbox(label: Option<String>) -> Result<String, JsError> {
+        let tag = label
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("ade");
+        let unique = format!(
+            "zycode-nsh-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let root = std::env::temp_dir().join(unique);
+        let home = root.join("home");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&home).map_err(|e| JsError::Error(e.to_string()))?;
+        std::fs::create_dir_all(&repo).map_err(|e| JsError::Error(e.to_string()))?;
+
+        // Initialize a small git repo with one committed file and one working-tree edit for DiffView E2E.
+        let run_git = |args: &[&str]| -> Result<(), JsError> {
+            let status = Command::new("git")
+                .current_dir(&repo)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .map_err(|e| JsError::Error(format!("git {args:?}: {e}")))?;
+            if !status.success() {
+                return Err(JsError::Error(format!("git {args:?} failed with {status}")));
+            }
+            Ok(())
+        };
+
+        run_git(&["init", "-b", "main"])?;
+        run_git(&["config", "user.name", "zycode-test"])?;
+        run_git(&["config", "user.email", "test@zycode.dev"])?;
+        let file = repo.join("hello.rs");
+        std::fs::write(
+            &file,
+            "pub fn greet(name: &str) -> String {\n    format!(\"hello {name}\")\n}\n",
+        )
+        .map_err(|e| JsError::Error(e.to_string()))?;
+        run_git(&["add", "hello.rs"])?;
+        run_git(&["commit", "-m", "initial commit"])?;
+        std::fs::write(
+            &file,
+            "pub fn greet(name: &str) -> String {\n    // RM-3 verified diff edit\n    format!(\"hello from zycode ADE, {name}!\")\n}\n",
+        )
+        .map_err(|e| JsError::Error(e.to_string()))?;
+
+        serde_json::to_string(&json!({
+            "root": root.to_string_lossy(),
+            "home": home.to_string_lossy(),
+            "repo_path": repo.to_string_lossy(),
+        }))
+        .map_err(|e| JsError::Error(e.to_string()))
+    }
+}
+
+/// Thin NSH class wrapping `zycode_client::ZycodeClient` + per-session `ClientSessionProjection`.
+#[class]
+pub struct ZycodeNativeClient {
+    client: Option<Arc<ZycodeClient>>,
+    daemon_epoch: String,
+    engine_default: String,
+    projections: HashMap<String, ClientSessionProjection>,
+    /// Generation counter per session to cleanly stop superseded NSH local event pumps.
+    pump_generations: HashMap<String, u64>,
+    listeners: Vec<Callback<String>>,
+}
+
+#[class]
+impl ZycodeNativeClient {
+    /// Creates an unconnected native client handle; call `connect(...)` to discover or spawn `zycode-daemon`.
+    pub fn new() -> Self {
+        Self {
+            client: None,
+            daemon_epoch: String::new(),
+            engine_default: String::new(),
+            projections: HashMap::new(),
+            pump_generations: HashMap::new(),
+            listeners: Vec::new(),
+        }
+    }
+
+    /// Whether a live Local IPC connection to `zycode-daemon` is currently established.
+    #[getter]
+    pub fn connected(&self) -> bool {
+        self.client.is_some()
+    }
+
+    /// The `daemon_epoch` negotiated during `zycode/daemon/handshake`.
+    #[getter]
+    pub fn daemon_epoch(&self) -> String {
+        self.daemon_epoch.clone()
+    }
+
+    /// Default engine advertised by the connected daemon (`"python"` or `"mock"`).
+    #[getter]
+    pub fn engine_default(&self) -> String {
+        self.engine_default.clone()
+    }
+
+    /// Subscribes a TSX callback invoked on the main thread for live session events (`{ kind, session_id, envelope, snapshot }`).
+    pub fn on_event(&mut self, #[args(payload)] listener: Callback<String>) {
+        self.listeners.push(listener);
+    }
+
+    /// Discovers a running `zycode-daemon` or lazily spawns one detached (RM-2), then performs token handshake.
+    pub async fn connect(
+        this: Instance<Self>,
+        home: Option<String>,
+        daemon_binary: Option<String>,
+        mock_engine: Option<bool>,
+        client_name: Option<String>,
+        idle_timeout_secs: Option<u32>,
+    ) -> Result<String, JsError> {
+        let bin = daemon_binary
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(locate_daemon_binary)
+            .ok_or_else(|| {
+                JsError::Error(
+                    "zycode-daemon binary not found (build `crates/` with `cargo build --bin zycode-daemon` or set ZYCODE_DAEMON_BIN)".to_owned(),
+                )
+            })?;
+
+        let mut extra_args = Vec::new();
+        if mock_engine.unwrap_or(false) {
+            extra_args.push("--mock-engine".to_owned());
+        }
+        if let Some(secs) = idle_timeout_secs {
+            extra_args.push("--idle-timeout-secs".to_owned());
+            extra_args.push(secs.to_string());
+        }
+
+        let opts = ConnectOptions {
+            home: home
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from),
+            client_name: client_name.unwrap_or_else(|| "zycode-desktop-nsh".to_owned()),
+            daemon_binary: bin,
+            extra_args,
+            spawn_timeout: Duration::from_secs(10),
+        };
+
+        let connected = run_on_rt(async move { discover_or_spawn(opts).await }).await?;
+        let hs = connected.handshake().clone();
+        let client_arc = Arc::new(connected);
+
+        this.with_mut(|state| {
+            state.client = Some(client_arc);
+            state.daemon_epoch = hs.daemon_epoch.clone();
+            state.engine_default = hs.engine_default.clone();
+            state.projections.clear();
+            for generation in state.pump_generations.values_mut() {
+                *generation = generation.wrapping_add(1);
+            }
+        });
+
+        serde_json::to_string(&hs).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Disconnects the local IPC socket without terminating the independent `zycode-daemon` process (RM-2).
+    pub fn disconnect(&mut self) -> bool {
+        let was_connected = self.client.take().is_some();
+        self.daemon_epoch.clear();
+        self.engine_default.clear();
+        self.projections.clear();
+        for generation in self.pump_generations.values_mut() {
+            *generation = generation.wrapping_add(1);
+        }
+        was_connected
+    }
+
+    /// Fetches `zycode/daemon/status` as JSON.
+    pub async fn status(this: Instance<Self>) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let resp = run_on_rt(async move { client.status().await }).await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Requests graceful `zycode/daemon/drain_and_restart` as JSON.
+    pub async fn drain_and_restart(
+        this: Instance<Self>,
+        force: Option<bool>,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let f = force.unwrap_or(false);
+        let resp = run_on_rt(async move { client.drain_and_restart(f).await }).await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Lists all active sessions via `zycode/session/list` as JSON array.
+    pub async fn list_sessions(this: Instance<Self>) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let list = run_on_rt(async move { client.list_sessions().await }).await?;
+        serde_json::to_string(&list).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Creates a new session bound to `cwd` via `zycode/session/create`.
+    pub async fn create_session(
+        this: Instance<Self>,
+        cwd: String,
+        session_id: Option<String>,
+        engine: Option<String>,
+        permission_mode: Option<String>,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let req = CreateSessionRequest {
+            cwd,
+            session_id,
+            engine,
+            permission_mode,
+        };
+        let resp = run_on_rt(async move { client.create_session(req).await }).await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Attaches to a session via RM-1 `zycode/daemon/attach`, updates Rust-side `ClientSessionProjection`,
+    /// starts the live `Callback::post` event pump, and returns `{ attach, snapshot }` JSON.
+    pub async fn attach_session(
+        this: Instance<Self>,
+        session_id: String,
+        last_epoch: Option<String>,
+        after_seq: Option<u64>,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let sid_req = session_id.clone();
+        let (attach_resp, mut rx) = run_on_rt(async move {
+            client
+                .attach(AttachRequest {
+                    session_id: sid_req,
+                    last_epoch,
+                    after_seq,
+                })
+                .await
+        })
+        .await?;
+
+        let (snapshot, generation) = this.with_mut(|state| {
+            let proj = state
+                .projections
+                .entry(session_id.clone())
+                .or_insert_with(ClientSessionProjection::empty);
+            let _ = proj.apply_attach(&attach_resp);
+            let snap = proj.to_snapshot();
+            let gen_entry = state
+                .pump_generations
+                .entry(session_id.clone())
+                .or_insert(0);
+            *gen_entry = gen_entry.wrapping_add(1);
+            (snap, *gen_entry)
+        });
+
+        let this_pump = this.clone();
+        let sid_pump = session_id.clone();
+        spawn(async move {
+            while let Some(envelope) = rx.recv().await {
+                let mut should_stop = false;
+                let mut outbound: Option<(Vec<Callback<String>>, String)> = None;
+                this_pump.with_mut(|state| {
+                    let current_gen = state.pump_generations.get(&sid_pump).copied().unwrap_or(0);
+                    if current_gen != generation || state.client.is_none() {
+                        should_stop = true;
+                        return;
+                    }
+                    let proj = state
+                        .projections
+                        .entry(sid_pump.clone())
+                        .or_insert_with(ClientSessionProjection::empty);
+                    let gap_detected = proj.apply_event(&envelope).is_err();
+                    let snap = proj.to_snapshot();
+                    if let Ok(payload) = serde_json::to_string(&json!({
+                        "kind": if gap_detected { "gap" } else { "event" },
+                        "session_id": sid_pump,
+                        "envelope": envelope,
+                        "snapshot": snap,
+                    })) {
+                        outbound = Some((state.listeners.clone(), payload));
+                    }
+                });
+                if should_stop {
+                    break;
+                }
+                if let Some((listeners, payload)) = outbound {
+                    for cb in listeners {
+                        cb.post(payload.clone());
+                    }
+                }
+            }
+        });
+
+        serde_json::to_string(&json!({
+            "attach": attach_resp,
+            "snapshot": snapshot,
+        }))
+        .map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Returns the latest Rust-projected `SessionStateSnapshot` JSON for `session_id`, or `null`.
+    pub fn session_snapshot(&self, session_id: String) -> Option<String> {
+        self.projections
+            .get(&session_id)
+            .and_then(|p| serde_json::to_string(&p.to_snapshot()).ok())
+    }
+
+    /// Submits a user prompt turn (`zycode/session/prompt`) and resolves with the stop reason.
+    pub async fn prompt(
+        this: Instance<Self>,
+        session_id: String,
+        text: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.prompt(&session_id, &text).await }).await
+    }
+
+    /// Cancels the active turn (`zycode/session/cancel`).
+    pub async fn cancel(this: Instance<Self>, session_id: String) -> Result<bool, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.cancel(&session_id).await }).await?;
+        Ok(true)
+    }
+
+    /// Queues an X9 mid-turn steer (`zycode/session/steer`) and returns `SteerResponse` JSON.
+    pub async fn steer(
+        this: Instance<Self>,
+        session_id: String,
+        steer_id: String,
+        text: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let resp = run_on_rt(async move {
+            client
+                .steer(SteerRequest {
+                    session_id,
+                    steer_id,
+                    text,
+                })
+                .await
+        })
+        .await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Runs an X10 ephemeral `/btw` side question (`zycode/session/btw`) and returns `BtwResponse` JSON.
+    pub async fn ask_btw(
+        this: Instance<Self>,
+        session_id: String,
+        btw_id: String,
+        text: String,
+        history_json: Option<String>,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let history: Vec<Value> = match history_json {
+            Some(raw) if !raw.trim().is_empty() => {
+                serde_json::from_str(&raw).map_err(|e| JsError::Error(e.to_string()))?
+            }
+            _ => Vec::new(),
+        };
+        let resp = run_on_rt(async move {
+            client
+                .ask_btw(BtwRequest {
+                    session_id,
+                    btw_id,
+                    text,
+                    history,
+                })
+                .await
+        })
+        .await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Resolves a pending HITL approval (`zycode/approval/respond`) and returns `{ claimed }` JSON.
+    pub async fn respond_approval(
+        this: Instance<Self>,
+        session_id: String,
+        request_id: String,
+        decision: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let resp = run_on_rt(async move {
+            client
+                .respond_approval(ApprovalRespondRequest {
+                    session_id,
+                    request_id,
+                    decision,
+                })
+                .await
+        })
+        .await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    // ---- RM-3 Workspace & TrustedRepoGate RPCs ----
+
+    /// Registers a workspace path (allowed when untrusted, spawns 0 git processes).
+    pub async fn workspace_register(this: Instance<Self>, path: String) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let rec =
+            run_on_rt(async move { client.workspace_register(Path::new(&path)).await }).await?;
+        serde_json::to_string(&rec).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Lists registered workspaces and their current RM-3 trust status.
+    pub async fn workspace_list(this: Instance<Self>) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let list = run_on_rt(async move { client.workspace_list().await }).await?;
+        serde_json::to_string(&list).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Removes a workspace registration.
+    pub async fn workspace_remove(this: Instance<Self>, path: String) -> Result<bool, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.workspace_remove(Path::new(&path)).await }).await
+    }
+
+    /// Reads the saved RM-3 trust status for `path`.
+    pub async fn workspace_trust_status(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<bool, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.workspace_trust_status(Path::new(&path)).await }).await
+    }
+
+    /// Explicitly grants or revokes RM-3 project trust for `path` (persisted in `<home>/agent/trust.json`).
+    pub async fn workspace_trust_set(
+        this: Instance<Self>,
+        path: String,
+        trusted: bool,
+    ) -> Result<bool, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.workspace_trust_set(Path::new(&path), trusted).await }).await
+    }
+
+    /// Fetches `zycode/workspace/git_status` (RM-3 trust-gated; errors with `reason=untrusted_project` when untrusted).
+    pub async fn workspace_git_status(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let status =
+            run_on_rt(async move { client.workspace_git_status(Path::new(&path)).await }).await?;
+        serde_json::to_string(&status).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Fetches unified `git diff` via `zycode/workspace/git_diff` (RM-3 trust-gated).
+    pub async fn workspace_git_diff(
+        this: Instance<Self>,
+        path: String,
+        staged: Option<bool>,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let s = staged.unwrap_or(false);
+        run_on_rt(async move { client.workspace_git_diff(Path::new(&path), s).await }).await
+    }
+
+    /// Lists git worktrees via `zycode/workspace/worktree_list` (RM-3 trust-gated).
+    pub async fn workspace_worktree_list(
+        this: Instance<Self>,
+        path: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let list = run_on_rt(async move { client.workspace_worktree_list(Path::new(&path)).await })
+            .await?;
+        serde_json::to_string(&list).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Creates a git worktree via `zycode/workspace/worktree_create` (RM-3 trust-gated).
+    pub async fn workspace_worktree_create(
+        this: Instance<Self>,
+        path: String,
+        worktree_path: String,
+        branch: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let info = run_on_rt(async move {
+            client
+                .workspace_worktree_create(Path::new(&path), Path::new(&worktree_path), &branch)
+                .await
+        })
+        .await?;
+        serde_json::to_string(&info).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Removes a git worktree via `zycode/workspace/worktree_remove` (RM-3 trust-gated).
+    pub async fn workspace_worktree_remove(
+        this: Instance<Self>,
+        path: String,
+        worktree_path: String,
+        force: Option<bool>,
+    ) -> Result<bool, JsError> {
+        let client = require_client(&this)?;
+        let f = force.unwrap_or(false);
+        run_on_rt(async move {
+            client
+                .workspace_worktree_remove(Path::new(&path), Path::new(&worktree_path), f)
+                .await
+        })
+        .await?;
+        Ok(true)
+    }
+}
+
+fn require_client(this: &Instance<ZycodeNativeClient>) -> Result<Arc<ZycodeClient>, JsError> {
+    this.with(|state| state.client.clone())
+        .ok_or_else(|| JsError::Error("not connected to zycode-daemon".to_owned()))
+}
