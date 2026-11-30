@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -99,7 +100,7 @@ async def test_write_read_edit_boundaries(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_grep_find_ls_and_ignore_boundaries(tmp_path: Path) -> None:
     (tmp_path / ".git").mkdir()
-    (tmp_path / ".gitignore").write_text("ignored_dir/\n", encoding="utf-8")
+    (tmp_path / ".gitignore").write_text("ignored_dir/\nnode_modules/\n", encoding="utf-8")
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "main.py").write_text("needle_token = 42\n", encoding="utf-8")
     (tmp_path / "ignored_dir").mkdir()
@@ -109,10 +110,12 @@ async def test_grep_find_ls_and_ignore_boundaries(tmp_path: Path) -> None:
 
     tools = create_all_tools(str(tmp_path))
 
-    # grep (rg) respects .gitignore inside a git repo
+    # grep prunes node_modules (both paths); .gitignore requires rg (grep.py §4.5)
     grep_txt = _text(await _call(tools["grep"], "g1", {"pattern": "needle_token"}))
     assert "main.py" in grep_txt
-    assert "secret.py" not in grep_txt
+    assert "vendor.py" not in grep_txt
+    if shutil.which("rg"):
+        assert "secret.py" not in grep_txt
 
     # find prunes DEFAULT_IGNORE_DIRS (node_modules, .git, __pycache__, ...)
     find_txt = _text(await _call(tools["find"], "f1", {"pattern": "*.py"}))

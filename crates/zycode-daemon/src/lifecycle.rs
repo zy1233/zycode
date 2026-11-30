@@ -7,9 +7,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use subtle::ConstantTimeEq;
 use thiserror::Error;
+#[cfg(unix)]
+use zycode_protocol::daemon_ipc_endpoint;
 use zycode_protocol::{
-    DaemonDiscovery, daemon_dir, daemon_discovery_path, daemon_ipc_endpoint, daemon_lock_path,
-    daemon_token_path,
+    DaemonDiscovery, daemon_dir, daemon_discovery_path, daemon_lock_path, daemon_token_path,
 };
 
 #[derive(Debug, Error)]

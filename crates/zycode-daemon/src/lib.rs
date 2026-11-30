@@ -24,9 +24,11 @@ use zycode_protocol::{
 };
 
 use crate::engine::{MockWorker, PythonAcpWorker, PythonWorkerConfig, SessionWorker};
+#[cfg(unix)]
+use crate::lifecycle::restrict_socket_permissions;
 use crate::lifecycle::{
     DaemonInstanceLock, LifecycleError, cleanup_runtime_files, generate_and_write_token,
-    now_unix_ms, restrict_socket_permissions, write_discovery_atomic,
+    now_unix_ms, write_discovery_atomic,
 };
 use crate::session_bus::{RingConfig, SessionBus};
 use crate::transport::{serve_ipc_stream, serve_ws_stream};

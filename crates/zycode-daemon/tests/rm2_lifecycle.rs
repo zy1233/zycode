@@ -15,9 +15,10 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use zycode_daemon::lifecycle::LifecycleError;
 use zycode_daemon::{DaemonConfig, DaemonError, DaemonServer};
 use zycode_protocol::{
-    CreateSessionRequest, SessionEventKind, SessionStatus, daemon_dir, daemon_discovery_path,
-    daemon_lock_path, daemon_token_path, methods,
+    CreateSessionRequest, SessionEventKind, SessionStatus, daemon_discovery_path, methods,
 };
+#[cfg(unix)]
+use zycode_protocol::{daemon_dir, daemon_lock_path, daemon_token_path};
 
 #[tokio::test]
 async fn rm2_single_instance_lock_and_tight_permissions() {

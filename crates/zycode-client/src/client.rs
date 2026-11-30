@@ -49,7 +49,18 @@ impl ZycodeClient {
         #[cfg(windows)]
         {
             use tokio::net::windows::named_pipe::ClientOptions;
-            let stream = ClientOptions::new().open(endpoint)?;
+            const ERROR_PIPE_BUSY: i32 = 231;
+            let mut attempts = 0u32;
+            let stream = loop {
+                match ClientOptions::new().open(endpoint) {
+                    Ok(client) => break client,
+                    Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempts < 60 => {
+                        attempts += 1;
+                        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            };
             Self::from_stream(stream, token, client_name).await
         }
     }
