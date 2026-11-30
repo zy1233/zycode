@@ -698,12 +698,88 @@ impl MockWorker {
                 },
             })
             .await;
-        let reply = format!("mock-echo: {text}");
-        self.bus
-            .emit(SessionEventKind::TextDelta {
-                delta: reply.clone(),
-            })
-            .await;
+        let reply = if let Some(cmd) = text.strip_prefix("/approve ") {
+            let cmd = cmd.trim().to_owned();
+            let req_id = format!("req-{}", uuid::Uuid::now_v7());
+            let tool_id = format!("tc-{}", uuid::Uuid::now_v7());
+            self.bus
+                .emit(SessionEventKind::ThinkingDelta {
+                    delta: format!("Checking permission for command: {cmd}"),
+                })
+                .await;
+            let (_env, rx) = self
+                .bus
+                .request_approval(
+                    req_id.clone(),
+                    "bash".to_owned(),
+                    cmd.clone(),
+                    json!({ "command": cmd, "tool": "bash" }),
+                )
+                .await;
+            let decision = rx.await.unwrap_or_else(|_| "reject".to_owned());
+            if decision == "allow" || decision == "allow_once" || decision == "allow_always" {
+                self.bus
+                    .emit(SessionEventKind::ToolStart {
+                        tool_call_id: tool_id.clone(),
+                        name: "bash".to_owned(),
+                    })
+                    .await;
+                self.bus
+                    .emit(SessionEventKind::ToolUpdate {
+                        tool_call_id: tool_id.clone(),
+                        chunk: format!("$ {cmd}\nexecuted ({decision})\n"),
+                    })
+                    .await;
+                self.bus
+                    .emit(SessionEventKind::ToolEnd {
+                        tool_call_id: tool_id,
+                        status: "completed".to_owned(),
+                    })
+                    .await;
+                format!("Approved ({decision}) and ran `{cmd}`.")
+            } else {
+                format!("Rejected ({decision}) command `{cmd}`.")
+            }
+        } else if let Some(body) = text.strip_prefix("/slow ") {
+            let body = body.trim();
+            let mut acc = String::new();
+            for step in 1..=4u8 {
+                let piece = format!("step {step}: {body}\n");
+                acc.push_str(&piece);
+                self.bus
+                    .emit(SessionEventKind::TextDelta { delta: piece })
+                    .await;
+                tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+            }
+            // Announce any queued steers gathered while busy.
+            let pending_steers = self.bus.snapshot().await.pending_steers;
+            for st in pending_steers {
+                self.bus
+                    .emit(SessionEventKind::SteerAnnounced {
+                        steer_id: st.steer_id.clone(),
+                    })
+                    .await;
+                let note = format!("\n[steered: {}]", st.preview);
+                acc.push_str(&note);
+                self.bus
+                    .emit(SessionEventKind::TextDelta { delta: note })
+                    .await;
+            }
+            acc
+        } else {
+            let msg = format!("mock-echo: {text}");
+            self.bus
+                .emit(SessionEventKind::TextDelta { delta: msg.clone() })
+                .await;
+            msg
+        };
+        if text.starts_with("/approve ") {
+            self.bus
+                .emit(SessionEventKind::TextDelta {
+                    delta: reply.clone(),
+                })
+                .await;
+        }
         self.bus
             .emit(SessionEventKind::MessageCommitted {
                 message: CommittedMessage {

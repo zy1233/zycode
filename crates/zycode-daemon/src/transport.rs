@@ -80,10 +80,7 @@ where
         if line.trim().is_empty() {
             continue;
         }
-        let resp = dispatch_raw_line(&line, &state, &conn, &out_tx).await;
-        if let Ok(encoded) = serde_json::to_string(&resp)
-            && out_tx.send(encoded).is_err()
-        {
+        if !handle_incoming_frame(line, &state, &conn, &out_tx).await {
             break;
         }
     }
@@ -137,10 +134,7 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
     while let Some(Ok(msg)) = ws_read.next().await {
         match msg {
             WsMessage::Text(text) => {
-                let resp = dispatch_raw_line(&text, &state, &conn, &out_tx).await;
-                if let Ok(encoded) = serde_json::to_string(&resp)
-                    && out_tx.send(encoded).is_err()
-                {
+                if !handle_incoming_frame(text.to_string(), &state, &conn, &out_tx).await {
                     break;
                 }
             }
@@ -155,39 +149,63 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
     state.attached_clients.fetch_sub(1, Ordering::SeqCst);
 }
 
-async fn dispatch_raw_line(
-    raw: &str,
+/// Process one incoming JSON-RPC line.
+///
+/// Handshake and unauthenticated checks execute inline so authentication settles before pipelined
+/// frames; authenticated requests spawn concurrently so long-running turns (`session/prompt`)
+/// never block `approval/respond`, `session/steer`, `session/btw`, or `session/cancel` on the
+/// same connection (and survive client disconnect per RM-2).
+async fn handle_incoming_frame(
+    raw: String,
     state: &Arc<DaemonState>,
     conn: &Arc<Mutex<ConnectionState>>,
     out_tx: &mpsc::UnboundedSender<String>,
-) -> RpcResponse {
-    let req: RpcRequest = match serde_json::from_str(raw) {
+) -> bool {
+    let req: RpcRequest = match serde_json::from_str(&raw) {
         Ok(r) => r,
         Err(err) => {
-            return RpcResponse::err(
+            let resp = RpcResponse::err(
                 Value::Null,
                 RpcError::new(error_codes::PARSE_ERROR, format!("invalid JSON-RPC: {err}")),
             );
+            return serde_json::to_string(&resp)
+                .map(|enc| out_tx.send(enc).is_ok())
+                .unwrap_or(true);
         }
     };
 
     let id = req.id.clone();
 
     if req.method == methods::DAEMON_HANDSHAKE {
-        return handle_handshake(id, req.params, state, conn).await;
+        let resp = handle_handshake(id, req.params, state, conn).await;
+        return serde_json::to_string(&resp)
+            .map(|enc| out_tx.send(enc).is_ok())
+            .unwrap_or(true);
     }
 
     if !conn.lock().await.authenticated {
-        return RpcResponse::err(
+        let resp = RpcResponse::err(
             id,
             RpcError::unauthorized("must complete zycode/daemon/handshake with valid daemon.token"),
         );
+        return serde_json::to_string(&resp)
+            .map(|enc| out_tx.send(enc).is_ok())
+            .unwrap_or(true);
     }
 
-    match dispatch_authenticated(req, state, conn, out_tx).await {
-        Ok(result) => RpcResponse::ok(id, result),
-        Err(error) => RpcResponse::err(id, error),
-    }
+    let state = Arc::clone(state);
+    let conn = Arc::clone(conn);
+    let out_tx = out_tx.clone();
+    tokio::spawn(async move {
+        let resp = match dispatch_authenticated(req, &state, &conn, &out_tx).await {
+            Ok(result) => RpcResponse::ok(id, result),
+            Err(error) => RpcResponse::err(id, error),
+        };
+        if let Ok(encoded) = serde_json::to_string(&resp) {
+            let _ = out_tx.send(encoded);
+        }
+    });
+    true
 }
 
 async fn handle_handshake(
@@ -246,7 +264,11 @@ async fn dispatch_authenticated(
             let (active_turns, pending_approvals, _) = state.activity_counts().await;
             let can_drain = parsed.force || (active_turns == 0 && pending_approvals == 0);
             if can_drain {
-                state.request_shutdown();
+                let st = Arc::clone(state);
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    st.request_shutdown();
+                });
             }
             let resp = DrainAndRestartResponse {
                 drained: can_drain,
