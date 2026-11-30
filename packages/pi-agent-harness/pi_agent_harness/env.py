@@ -21,6 +21,10 @@ _IS_WINDOWS = sys.platform == "win32"
 
 
 class LocalExecutionEnv:
+    # Its paths, absolute or relative, are files on this machine: session storage locks and
+    # reads them itself (``session.jsonl_storage``).
+    local_paths = True
+
     def __init__(self, cwd: str | Path) -> None:
         self.cwd = str(Path(normalize_host_path(str(cwd))).resolve())
         self._temp_paths: list[Path] = []

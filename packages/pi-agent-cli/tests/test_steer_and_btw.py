@@ -131,7 +131,7 @@ async def test_initialize_advertises_steer_and_btw_capabilities(tmp_path: Path):
     resp = await agent.initialize(protocol_version=1)
     assert resp.field_meta is not None
     caps = resp.field_meta.get("pi/capabilities")
-    assert caps == {"steer": True, "btw": True}
+    assert caps == {"steer": True, "btw": True, "singleWriter": True}
 
 
 @pytest.mark.asyncio
@@ -1372,7 +1372,7 @@ async def test_stdio_wire_capabilities_steer_and_btw(tmp_path: Path):
     ) as (conn, _proc):
         init = await asyncio.wait_for(conn.initialize(protocol_version=PROTOCOL_VERSION), 30.0)
         meta = getattr(init, "field_meta", None) or {}
-        assert meta.get("pi/capabilities") == {"steer": True, "btw": True}
+        assert meta.get("pi/capabilities") == {"steer": True, "btw": True, "singleWriter": True}
 
         created = await asyncio.wait_for(conn.new_session(cwd=str(tmp_path), mcp_servers=[]), 30.0)
         sid = created.session_id

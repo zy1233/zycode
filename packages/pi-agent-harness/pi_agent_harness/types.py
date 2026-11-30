@@ -90,6 +90,10 @@ SessionErrorCode = Literal[
     "invalid_entry",
     "invalid_fork_target",
     "storage",
+    # Another process holds the session file for writing (``session.file_lock``).
+    "busy_elsewhere",
+    # The file grew after this process read it: a write would fork the tree, so it is refused.
+    "changed_elsewhere",
     "unknown",
 ]
 
@@ -103,6 +107,8 @@ class SessionError(HarnessError):
 
 AgentHarnessErrorCode = Literal[
     "busy",
+    # Another process is writing the session (a turn there): not this harness's own "busy".
+    "busy_elsewhere",
     "invalid_state",
     "invalid_argument",
     "session",
@@ -127,7 +133,10 @@ def normalize_harness_error(
     if isinstance(error, AgentHarnessError):
         return error
     if isinstance(error, SessionError):
-        return AgentHarnessError("session", str(error), error)
+        code: AgentHarnessErrorCode = (
+            "busy_elsewhere" if error.code == "busy_elsewhere" else "session"
+        )
+        return AgentHarnessError(code, str(error), error)
     if isinstance(error, CompactionError):
         return AgentHarnessError("compaction", str(error), error)
     if isinstance(error, BranchSummaryError):
@@ -564,6 +573,20 @@ class SessionTreeEvent(BaseModel):
     result: NavigateTreeResult
 
 
+class SessionSyncEvent(BaseModel):
+    """Another process wrote to the session since this one read it, and the harness took it in.
+
+    Sent before a turn (or a compaction, or a move in the tree) starts writing, so the new
+    entries are the session's context from then on and the turn continues the newest leaf.
+    ``messages`` are what those entries show (the messages, in file order); ``entries`` counts
+    all new entries (a model change has no message).
+    """
+
+    type: Literal["session_sync"] = "session_sync"
+    messages: list[AgentMessage]
+    entries: int
+
+
 class NoticeEvent(BaseModel):
     """One line for the user, from an extension (``ExtensionAPI.notify``).
 
@@ -595,6 +618,7 @@ AgentHarnessOwnEvent = (
     | SessionCompactEvent
     | SessionBeforeTreeEvent
     | SessionTreeEvent
+    | SessionSyncEvent
     | NoticeEvent
 )
 
