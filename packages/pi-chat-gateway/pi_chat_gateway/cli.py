@@ -22,13 +22,14 @@ from pathlib import Path
 
 from pi_agent_core.home import pi_home
 
-from . import __version__
+from . import __version__, credential_store
 from .config import (
     ConfigError,
     GatewayConfig,
     all_secret_values,
     config_path,
     credentials_path,
+    find_credentials,
     load_config,
     load_credentials,
     write_private_file,
@@ -83,6 +84,8 @@ max_active_turns = 3
 show_thinking = false
 env = "login-shell"              # login-shell | inherit: the environment of the agents
 language = "zh"                  # zh | en: the gateway's own words
+credential_store = "auto"        # auto | keyring | file: auto is the system's credential
+                                 # manager, and chat/credentials.toml where there is none
 # agent_command = ["zycode-agent"]
 
 [[projects]]
@@ -160,8 +163,8 @@ def cmd_setup(args: argparse.Namespace) -> int:
             print(f"error: {field.prompt} is needed", file=sys.stderr)
             return 1
         values[field.key] = value
-    _write_credentials(home, platform_id, values)
-    print(f"wrote {credentials_path(home)} (only you can read it)")
+    if not _store_credentials(home, config, platform_id, values):
+        return 1
     try:
         config = load_config(home)
         credentials = load_credentials(config)
@@ -186,12 +189,58 @@ def cmd_setup(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_credentials(home: Path, platform_id: str, values: dict[str, str]) -> None:
+FILE_WARNING = (
+    "note: the agent's own `read` tool can open this file with no question (README, rule 4)."
+)
+
+
+def _store_credentials(
+    home: Path, config: GatewayConfig, platform_id: str, values: dict[str, str]
+) -> bool:
+    """Into the credential manager where there is one (and out of the file), else the file."""
+    manager = credential_store.backend_name() if config.credential_store != "file" else ""
+    if manager:
+        try:
+            credential_store.save(home, platform_id, values)
+        except credential_store.CredentialStoreError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return False
+        _write_credentials(home, platform_id, None)
+        print(
+            f"stored the credentials in {manager} (service {credential_store.SERVICE}, "
+            f"account {credential_store.account(home, platform_id)})"
+        )
+        return True
+    if config.credential_store == "keyring":
+        print(
+            'error: credential_store = "keyring", but this machine has no credential manager',
+            file=sys.stderr,
+        )
+        return False
+    _write_credentials(home, platform_id, values)
+    if config.credential_store == "auto":
+        print("this machine has no credential manager that keyring can use")
+    print(f"wrote {credentials_path(home)} (only you can read it)")
+    print(FILE_WARNING)
+    return True
+
+
+def _write_credentials(home: Path, platform_id: str, values: dict[str, str] | None) -> None:
+    """Set the table of *platform_id* in the file; ``None`` removes it (and an empty file)."""
     path = credentials_path(home)
     existing: dict = {}
     if path.is_file():
         existing = tomllib.loads(path.read_text(encoding="utf-8"))
-    existing[platform_id] = values
+    if values is None:
+        if platform_id not in existing:
+            return
+        del existing[platform_id]
+        if not any(isinstance(v, dict) for v in existing.values()):
+            path.unlink()
+            print(f"removed {path}")
+            return
+    else:
+        existing[platform_id] = values
     lines = ["# zycode-chat credentials. Keep this file to yourself (mode 600).", ""]
     for table, entries in existing.items():
         if not isinstance(entries, dict):
@@ -254,6 +303,49 @@ def cmd_status(args: argparse.Namespace) -> int:
         who = f"owner {owner.user_id} (tenant {owner.tenant or '?'})" if owner else "not paired"
         where = f", {platform.domain}" if platform.domain else ""
         print(f"platform {platform.id} ({platform.type}{where}): {who}")
+    _print_credential_places(config)
+    return 0
+
+
+def _print_credential_places(config: GatewayConfig) -> None:
+    try:
+        found = find_credentials(config)
+    except ConfigError as exc:
+        print(f"credentials: {exc}")
+        return
+    manager = credential_store.backend_name()
+    for platform_id, (_, where) in found.items():
+        place = manager if where == "keyring" else str(credentials_path(config.home))
+        print(f"credentials of {platform_id}: {place}")
+        if where == "file" and manager:
+            print("  move them into the credential manager: zycode-chat credentials --to-keyring")
+
+
+def cmd_credentials(args: argparse.Namespace) -> int:
+    """Where the credentials are; ``--to-keyring`` moves those of the file."""
+    config = load_config()
+    if not args.to_keyring:
+        _print_credential_places(config)
+        return 0
+    manager = credential_store.backend_name()
+    if not manager:
+        print("error: this machine has no credential manager that keyring can use", file=sys.stderr)
+        return 1
+    moved = 0
+    for platform_id, (values, where) in find_credentials(config).items():
+        if where != "file":
+            continue
+        credential_store.save(config.home, platform_id, values)
+        if credential_store.load(config.home, platform_id) != values:
+            print(
+                f"error: {platform_id}: the credential manager did not keep them", file=sys.stderr
+            )
+            return 1
+        _write_credentials(config.home, platform_id, None)
+        print(f"{platform_id}: moved to {manager}")
+        moved += 1
+    if not moved:
+        print("nothing to move")
     return 0
 
 
@@ -261,8 +353,23 @@ def cmd_run(args: argparse.Namespace) -> int:
     from .gateway import Gateway
 
     config = load_config()
-    credentials = load_credentials(config)
+    found = find_credentials(config)
+    credentials = {platform_id: values for platform_id, (values, _) in found.items()}
     setup_logging(config.home, args.verbose, all_secret_values(credentials))
+    in_file = [platform_id for platform_id, (_, where) in found.items() if where == "file"]
+    if in_file:
+        hint = (
+            " Move them: zycode-chat credentials --to-keyring."
+            if credential_store.backend_name()
+            else " This machine has no credential manager; run the agents in a sandbox."
+        )
+        logger.warning(
+            "the credentials of %s are in %s, which the agent's read tool can open with no "
+            "question.%s",
+            ", ".join(in_file),
+            credentials_path(config.home),
+            hint,
+        )
     adapters = []
     for platform in config.platforms:
         try:
@@ -294,6 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("unpair", cmd_unpair, "forget the owner of a platform"),
         ("run", cmd_run, "run the gateway in the foreground"),
         ("status", cmd_status, "show the configuration and the owners"),
+        ("credentials", cmd_credentials, "where the credentials are; move them to the keyring"),
     ):
         sub = commands.add_parser(name, help=help_text)
         sub.set_defaults(handler=handler)
@@ -301,6 +409,12 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--platform", help="the id of a [[platforms]] entry")
         if name == "run":
             sub.add_argument("-v", "--verbose", action="store_true")
+        if name == "credentials":
+            sub.add_argument(
+                "--to-keyring",
+                action="store_true",
+                help="move the credentials of chat/credentials.toml into the credential manager",
+            )
     return parser
 
 

@@ -43,6 +43,47 @@ def _plain_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
+class MemoryKeyring:
+    """A credential manager in memory, shaped like the ``keyring`` module."""
+
+    def __init__(self) -> None:
+        self.entries: dict[tuple[str, str], str] = {}
+
+    def get_keyring(self) -> object:
+        class Backend:
+            name = "memory keyring"
+            priority = 1
+
+        return Backend()
+
+    def get_password(self, service: str, account: str) -> str | None:
+        return self.entries.get((service, account))
+
+    def set_password(self, service: str, account: str, value: str) -> None:
+        self.entries[(service, account)] = value
+
+    def delete_password(self, service: str, account: str) -> None:
+        del self.entries[(service, account)]
+
+
+@pytest.fixture(autouse=True)
+def _no_real_keyring(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reaches the machine's real credential manager (the CI runners of macOS and
+    Windows have one): by default there is none; ``keyring`` gives one in memory."""
+    from pi_chat_gateway import credential_store
+
+    monkeypatch.setattr(credential_store, "_keyring", lambda: None)
+
+
+@pytest.fixture
+def keyring(monkeypatch: pytest.MonkeyPatch) -> MemoryKeyring:
+    from pi_chat_gateway import credential_store
+
+    memory = MemoryKeyring()
+    monkeypatch.setattr(credential_store, "_keyring", lambda: memory)
+    return memory
+
+
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
     return Path(os.environ["PI_HOME"])

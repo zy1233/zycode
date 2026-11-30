@@ -59,17 +59,26 @@ These are fixed, not options:
    anyone else, or from another tenant, are dropped without an answer, except `/pair`, which
    always gets one (whether the code worked). The owner pairs with a one-time code printed in the
    machine's terminal.
-4. **The credentials are not in the agent's environment.** They live in
-   `<home>/chat/credentials.toml` (mode 600; a looser file is refused), not in `local.env`,
-   which the agent loads into its own environment, and the agents start without any variable
-   that holds a platform credential. **But the agent's file tools can read that file:** `read`
-   declares itself harmless, so `ask` and `auto` run it with no question, and the file is in
-   the agent's own home. A prompt that makes the model read it (from you, from a listed
-   `users` member, or from text the agent read: a web page, a file) puts the platform secrets
-   into the model's context, the session file and the request to the model provider. The posted
-   text is redacted, so the plain value does not reach the chat. The boundary is a sandbox
-   (`zypi --sandbox`, a container or a VM), as for any secret on the machine. Keep `users` to
-   people you would give those secrets to.
+4. **The credentials are in the system's credential manager, not in a file.** macOS Keychain,
+   Windows Credential Manager, or the Secret Service on Linux (GNOME Keyring, KWallet), through
+   `keyring`: service `zycode-chat`, account `<platform id>@<home>`. Not in `local.env`, which
+   the agent loads into its own environment, and the agents start without any variable that
+   holds a platform credential. The agent's file tools (`read`, `grep`, `find`) cannot reach an
+   entry of the credential manager; a `bash` call can (`security`, `secret-tool`, a line of
+   Python), and `ask` asks about every `bash` call, so read what you approve. That is the
+   boundary this gives, and no more: for a process of the same user, the boundary is a sandbox
+   (`zypi --sandbox`, a container or a VM).
+   **A machine with no credential manager** (a server with no desktop session, a container)
+   keeps them in `<home>/chat/credentials.toml` (mode 600; a looser file is refused), and
+   `setup`, `status` and `run` say so. The agent's `read` declares itself harmless, so `ask` and
+   `auto` run it with no question, and the file is in the agent's own home: a prompt that makes
+   the model read it (from you, from a listed `users` member, or from text the agent read) puts
+   the platform secrets into the model's context, the session file and the request to the model
+   provider (the posted text is redacted, so the plain value does not reach the chat). Run the
+   agents in a sandbox there, and keep `users` to people you would give those secrets to.
+   `credential_store` in `[gateway]` chooses: `auto` (default), `keyring` (refuse to start
+   without one) or `file`. `zycode-chat credentials --to-keyring` moves a file of an earlier
+   setup into the credential manager and deletes the file.
 5. **Nothing the platform could fetch.** Links in answers are shown as code and Markdown images
    as text, so the platform's servers do not fetch a URL the model wrote (a link preview would
    send whatever the URL carries). After that, a CommonMark parser reads the text: if it still
@@ -104,7 +113,8 @@ does not guard what a call reads.
    [WeCom](#wecom-企业微信) below).
 
 3. Run `zycode-chat setup`. It asks for the project and the platform, writes
-   `~/.pi-python/chat.toml` (the first time) and `~/.pi-python/chat/credentials.toml`, then tests
+   `~/.pi-python/chat.toml` (the first time), stores the credentials in the system's credential
+   manager (or, on a machine without one, in `~/.pi-python/chat/credentials.toml`), then tests
    the credentials (Feishu and Slack: it reads the bot's identity; WeCom: not until `run`, because
    connecting would take the bot's one long connection from a gateway that runs). It prints the
    platform's steps again.
@@ -212,6 +222,7 @@ max_active_turns = 3
 show_thinking = false
 env = "login-shell"              # login-shell | inherit
 language = "zh"                  # zh | en
+credential_store = "auto"        # auto | keyring | file (rule 4)
 
 [[projects]]
 name = "zycode"
@@ -329,6 +340,9 @@ after the turn card was posted, so it stood below the answer; and it counted tur
   `chat.update` limits in a busy workspace; WeCom's stream and template-card bodies, the button
   styles (taken as 1 primary, 2 plain, 3 danger), Markdown as the clients show it, whether stream
   updates count against the 30 a minute, a group's `chatid` and @mention text.
+- The credential manager on a real machine: the tests use one in memory (none of them may touch
+  the runner's own). Not tried: the Keychain prompt on macOS, Credential Manager on Windows, a
+  locked Secret Service collection on Linux.
 - Lark (the international domain), Feishu on Linux or Windows, and the Feishu mobile apps.
 - Groups: a bound channel, threads, @mentions and approvals sent to the owner's direct chat.
 - Images in messages, the ❌ reaction (`CrossMark`), the approval timeout, `/new`, `/project`,

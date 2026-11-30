@@ -462,7 +462,7 @@ approvers = []                   # 除所有者外，谁能审批这里的会话
 
 存在 `<home>/chat/credentials.toml`（`0600`），或系统的凭据管理器（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service），按 `[[platforms]]` 的 `id` 分组。**不放进 `local.env`**，因为 agent 启动时会把 `local.env` 读进自己的环境，模型就能用 `bash` 读到。
 
-**这只挡住了环境变量这一条路。** agent 的 `read` 工具声明自己无害，`ask` 和 `auto` 都不问就执行，而这个文件就在 agent 自己的 home 里：一个让模型去读它的提示（来自所有者、群里列出的 `users`，或 agent 读到的网页、文件）会把平台密钥带进模型上下文、会话文件和发给模型服务商的请求。发到聊天里的文字会被脱敏，明文不会出现在聊天里。真正的边界是沙箱（`zypi --sandbox`、容器或虚拟机）。系统凭据管理器或给 agent 的文件工具加受保护路径，是两条可选的后续路线，尚未决定（PR 158 评审第 3 条）。
+**这只挡住了环境变量这一条路。** agent 的 `read` 工具声明自己无害，`ask` 和 `auto` 都不问就执行，而这个文件就在 agent 自己的 home 里：一个让模型去读它的提示（来自所有者、群里列出的 `users`，或 agent 读到的网页、文件）会把平台密钥带进模型上下文、会话文件和发给模型服务商的请求。发到聊天里的文字会被脱敏，明文不会出现在聊天里。真正的边界是沙箱（`zypi --sandbox`、容器或虚拟机）。所以默认存进系统凭据管理器（PR 158 评审第 3 条，2026-11-30 决定）：`keyring`，服务名 `zycode-chat`，账户 `<platform id>@<home>`，值是该平台凭据的 JSON。`read`、`grep`、`find` 碰不到凭据管理器里的条目；`bash` 能（`security`、`secret-tool`、一行 Python），而 `ask` 对每个 `bash` 调用都会问。同一用户的进程之间，边界仍然是沙箱。没有凭据管理器的机器（无桌面会话的服务器、容器）退回到文件，`setup`、`status`、`run` 都会提示。`[gateway] credential_store = "auto" | "keyring" | "file"`；`zycode-chat credentials --to-keyring` 把旧文件迁进凭据管理器并删除文件。另一条路线（给 agent 的文件工具加受保护路径）没有采用：它要改不变量 8。
 
 ```toml
 [slack-main]

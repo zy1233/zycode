@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from pi_chat_gateway import cli
-from pi_chat_gateway.config import ConfigError, load_config, load_credentials
+from pi_chat_gateway.config import ConfigError, find_credentials, load_config, load_credentials
 from pi_chat_gateway.store import Owner, Store
 
 
@@ -82,3 +82,77 @@ def test_a_missing_configuration_is_a_clear_error(home: Path, capsys: pytest.Cap
         cli.main(["status"])
     assert done.value.code == 1
     assert "chat.toml is missing" in capsys.readouterr().err
+
+
+# -- the credential manager (review of PR 158, finding 3) ----------------------------------------
+
+
+def _config_only(home: Path, project: Path, store: str = "auto") -> None:
+    text = cli._template("demo", project, "feishu", "feishu")
+    text = text.replace('credential_store = "auto"', f'credential_store = "{store}"')
+    (home / "chat.toml").write_text(text, "utf-8")
+
+
+def test_setup_stores_the_credentials_in_the_credential_manager(
+    home: Path, project: Path, keyring, capsys: pytest.CaptureFixture[str]
+):
+    _config_only(home, project)
+    config = load_config(home)
+    values = {"app_id": "cli_x", "app_secret": "secret-1"}
+    assert cli._store_credentials(home, config, "feishu", values)
+    assert not (home / "chat" / "credentials.toml").exists(), "no file the agent could read"
+    assert find_credentials(config) == {"feishu": (values, "keyring")}
+    (account,) = [a for (service, a) in keyring.entries if service == "zycode-chat"]
+    assert account == f"feishu@{home}"
+    assert "memory keyring" in capsys.readouterr().out
+
+
+def test_without_a_credential_manager_the_file_is_used_and_said_to_be_readable(
+    home: Path, project: Path, capsys: pytest.CaptureFixture[str]
+):
+    _config_only(home, project)
+    config = load_config(home)
+    assert cli._store_credentials(home, config, "feishu", {"app_id": "a", "app_secret": "s"})
+    assert (home / "chat" / "credentials.toml").is_file()
+    assert find_credentials(config)["feishu"][1] == "file"
+    assert "can open this file" in capsys.readouterr().out
+
+
+def test_keyring_only_refuses_a_machine_without_one(home: Path, project: Path):
+    _config_only(home, project, "keyring")
+    config = load_config(home)
+    assert not cli._store_credentials(home, config, "feishu", {"app_id": "a", "app_secret": "s"})
+    with pytest.raises(ConfigError, match="no credential manager"):
+        find_credentials(config)
+
+
+def test_file_only_never_touches_the_credential_manager(home: Path, project: Path, keyring):
+    _config_only(home, project, "file")
+    config = load_config(home)
+    assert cli._store_credentials(home, config, "feishu", {"app_id": "a", "app_secret": "s"})
+    assert keyring.entries == {} and find_credentials(config)["feishu"][1] == "file"
+
+
+def test_the_file_moves_into_the_credential_manager(
+    home: Path, project: Path, keyring, capsys: pytest.CaptureFixture[str]
+):
+    _setup_files(home, project)  # the file, as a gateway of before wrote it
+    with pytest.raises(SystemExit):
+        cli.main(["status"])
+    assert "--to-keyring" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as done:
+        cli.main(["credentials", "--to-keyring"])
+    assert done.value.code == 0
+    assert not (home / "chat" / "credentials.toml").exists()
+    found = find_credentials(load_config(home))
+    assert found["feishu"] == ({"app_id": "cli_x", "app_secret": "secret-1"}, "keyring")
+
+
+def test_keyrings_fail_and_null_backends_count_as_none():
+    """What a server with no desktop session gets from ``keyring`` (this CI's Linux, say)."""
+    from keyring.backends import fail, null
+
+    from pi_chat_gateway import credential_store
+
+    assert credential_store._unusable(fail.Keyring())
+    assert credential_store._unusable(null.Keyring())

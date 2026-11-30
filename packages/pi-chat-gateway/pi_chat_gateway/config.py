@@ -1,6 +1,8 @@
-"""``<home>/chat.toml`` and ``<home>/chat/credentials.toml``.
+"""``<home>/chat.toml``, and the credentials: the system's credential manager, else
+``<home>/chat/credentials.toml`` (``credential_store``; ``credential_store.py`` says why).
 
-Only the gateway reads these files; the agent never does. ``<home>`` is the agent's home
+The gateway reads these; the agent has no reason to (its ``read`` could open the file, which is
+why the credential manager comes first). ``<home>`` is the agent's home
 (``pi_home()``: ``PI_HOME``, else ``~/.pi-python``), so the gateway and the agents it starts
 share sessions, trust decisions and ``agent.toml``.
 
@@ -23,6 +25,8 @@ from typing import Any
 
 from pi_agent_core.home import pi_home
 
+from . import credential_store
+from .credential_store import STORES, CredentialStoreError
 from .texts import LANGUAGES
 
 CONFIG_FILE = "chat.toml"
@@ -100,6 +104,9 @@ class GatewayConfig:
     language: str = "zh"
     update_interval: float = 1.0
     max_image_bytes: int = 10 * 1024 * 1024
+    # Where the credentials are: "auto" (the credential manager, else the file), "keyring"
+    # (the credential manager only) or "file" (``<home>/chat/credentials.toml`` only).
+    credential_store: str = "auto"
 
     def project(self, name: str) -> ProjectConfig | None:
         return next((p for p in self.projects if p.name == name), None)
@@ -174,6 +181,9 @@ def parse_config(
     max_turns = int(_number(gateway, "max_active_turns", 3, source))
     if max_turns < 1:
         raise ConfigError(f"{source}: max_active_turns must be at least 1.")
+    store = _choice(
+        _str(gateway, "credential_store", "auto", source), STORES, "credential_store", source
+    )
     interval = _number(gateway, "update_interval_seconds", 1.0, source)
     if not 0.2 <= interval <= 10:
         raise ConfigError(f"{source}: update_interval_seconds must be from 0.2 to 10.")
@@ -196,6 +206,7 @@ def parse_config(
         env_mode=env_mode,
         language=language,
         update_interval=interval,
+        credential_store=store,
     )
     _check_references(config, source)
     return config
@@ -205,26 +216,62 @@ def load_credentials(
     config: GatewayConfig, *, check_permissions: bool = True
 ) -> dict[str, dict[str, str]]:
     """The credentials of each configured platform, by platform id."""
+    found = find_credentials(config, check_permissions=check_permissions)
+    return {platform_id: values for platform_id, (values, _) in found.items()}
+
+
+def find_credentials(
+    config: GatewayConfig, *, check_permissions: bool = True
+) -> dict[str, tuple[dict[str, str], str]]:
+    """The credentials of each platform and where they are: ``"keyring"`` or ``"file"``."""
+    store = config.credential_store
+    manager = credential_store.backend_name() if store != "file" else ""
+    if store == "keyring" and not manager:
+        raise ConfigError(
+            'credential_store = "keyring", but this machine has no credential manager that '
+            'keyring can use (on Linux: a Secret Service, such as GNOME Keyring). Use "auto" '
+            'or "file".'
+        )
     path = config.home / CREDENTIALS_FILE
+    file_data: dict[str, Any] | None = None
+    out: dict[str, tuple[dict[str, str], str]] = {}
+    for platform in config.platforms:
+        values: dict[str, str] | None = None
+        where = ""
+        if manager:
+            try:
+                values = credential_store.load(config.home, platform.id)
+            except CredentialStoreError as exc:
+                raise ConfigError(f"[{platform.id}]: {exc}") from None
+            where = "keyring" if values is not None else ""
+        if values is None and store != "keyring":
+            if file_data is None:
+                file_data = _read_credentials_file(path, check_permissions)
+            table = file_data.get(platform.id)
+            if isinstance(table, dict):
+                values = {str(k): v for k, v in table.items() if isinstance(v, str)}
+                where = "file"
+        if values is None:
+            raise ConfigError(
+                f"there are no credentials for [{platform.id}]. Run `zycode-chat setup`."
+            )
+        missing = [key for key in REQUIRED_CREDENTIALS[platform.type] if not values.get(key)]
+        if missing:
+            place = path if where == "file" else f"the credential manager ({manager})"
+            raise ConfigError(f"{place}: [{platform.id}] needs {', '.join(missing)}.")
+        out[platform.id] = (values, where)
+    return out
+
+
+def _read_credentials_file(path: Path, check_permissions: bool) -> dict[str, Any]:
     if not path.is_file():
-        raise ConfigError(f"{path} is missing. Run `zycode-chat setup` to write it.")
+        return {}
     if check_permissions:
         check_private_file(path)
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path} is not valid TOML: {exc}") from None
-    out: dict[str, dict[str, str]] = {}
-    for platform in config.platforms:
-        table = data.get(platform.id)
-        if not isinstance(table, dict):
-            raise ConfigError(f"{path}: there is no [{platform.id}] table.")
-        values = {str(k): v for k, v in table.items() if isinstance(v, str)}
-        missing = [key for key in REQUIRED_CREDENTIALS[platform.type] if not values.get(key)]
-        if missing:
-            raise ConfigError(f"{path}: [{platform.id}] needs {', '.join(missing)}.")
-        out[platform.id] = values
-    return out
 
 
 def check_private_file(path: Path) -> None:
