@@ -198,3 +198,57 @@ async fn rm2_decoupled_idle_exit_waits_for_busy_turn_and_pending_approval() {
         .expect("daemon should shut down after continuous idle grace period");
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn rm2_long_home_path_binds_ipc_and_cleans_up() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    // Construct a deeply nested home (>104 bytes with `/daemon/daemon.sock`) to exercise macOS SUN_LEN fallback.
+    let home = tmp
+        .path()
+        .join("nested-sandbox-directory-0123456789abcdef0123456789abcdef")
+        .join("zycode-home-segment-0123456789abcdef")
+        .join("home");
+
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(home.clone()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: true,
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("daemon must start cleanly even when home path exceeds macOS SUN_LEN");
+
+    let endpoint = server.discovery().ipc_endpoint.clone();
+    #[cfg(windows)]
+    assert!(
+        endpoint.starts_with(r"\\.\pipe\zycode-daemon-"),
+        "unexpected Windows Named Pipe endpoint: {endpoint}"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(
+            endpoint.len() <= zycode_protocol::MAX_UNIX_SOCKET_PATH_BYTES,
+            "UDS endpoint {endpoint} exceeded SUN_LEN ceiling"
+        );
+        let sock_path = std::path::PathBuf::from(&endpoint);
+        assert!(sock_path.exists(), "fallback socket must exist on disk");
+        let mode = std::fs::metadata(&sock_path)
+            .expect("socket metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "fallback socket must remain 0600 owner-only");
+    }
+
+    server.shutdown().await;
+    assert!(!daemon_discovery_path(&home).exists());
+    #[cfg(unix)]
+    {
+        assert!(
+            !std::path::Path::new(&endpoint).exists(),
+            "fallback socket {endpoint} must be removed on graceful shutdown"
+        );
+    }
+}

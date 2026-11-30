@@ -361,13 +361,14 @@ impl ZycodeEnv {
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("ade");
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
         let unique = format!(
-            "zycode-nsh-{tag}-{}-{}",
+            "zc-{tag}-{}-{:08x}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
+            nanos & 0xffff_ffff
         );
         let root = std::env::temp_dir().join(unique);
         let home = root.join("home");

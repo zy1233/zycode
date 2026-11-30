@@ -1,4 +1,4 @@
-import { Scroll, type ScrollRef, signal, Text, View } from "nsh";
+import { List, type ListRef, signal, Text, View } from "nsh";
 import { Button, TextView } from "nsh/base";
 import { DaemonBridge, SpikeFixtures } from "zycode-nshm";
 
@@ -22,35 +22,60 @@ interface EventPayload {
   delta?: string;
 }
 
+interface MarkdownBlock {
+  id: string;
+  markdown: string;
+}
+
 export function MarkdownSpike() {
   const bridge = new DaemonBridge("epoch-md-spike", 2048);
-  const markdown = signal("");
+  const blocks = signal<MarkdownBlock[]>([]);
+  const activeChunk = signal("");
   const streaming = signal(false);
   const receivedChunks = signal(0);
   const uiCommits = signal(0);
   const status = signal("ready");
   const details = signal("Press 'Stream 2k Markdown' to benchmark >=60 chunks/s streaming.");
   const followBottom = signal(true);
-  let scrollRef: ScrollRef | undefined;
+  let listRef: ListRef | undefined;
+  let nextBlockId = 0;
 
   // Frame-coalesced delta buffer: incoming Rust Callback::post deltas arrive at >=60-200 chunks/s
-  // while UI signal updates flush at most once per animation frame (avoiding redundant Taffy passes).
+  // while UI signal updates flush at most once per animation frame. Completed chunks are committed
+  // as immutable virtualized <List> rows (O(1) parse per chunk instead of O(N^2) whole-doc reparse).
   let pendingDeltas: string[] = [];
   let pendingCount = 0;
   let flushScheduled = false;
 
+  const commitBlock = (items: MarkdownBlock[], markdown: string) => {
+    if (!markdown) return;
+    items.push({ id: `chunk-${nextBlockId++}`, markdown });
+  };
+
   const flushPending = () => {
     flushScheduled = false;
     if (pendingDeltas.length === 0) return;
-    const batch = pendingDeltas.join("");
+    const deltas = pendingDeltas;
     const count = pendingCount;
     pendingDeltas = [];
     pendingCount = 0;
-    markdown.update((prev) => prev + batch);
+
+    const toCommit: MarkdownBlock[] = [];
+    const prevActive = activeChunk();
+    if (prevActive) {
+      commitBlock(toCommit, prevActive);
+    }
+    for (let i = 0; i < deltas.length - 1; i++) {
+      commitBlock(toCommit, deltas[i]);
+    }
+    if (toCommit.length > 0) {
+      blocks.update((prev) => prev.concat(toCommit));
+    }
+    activeChunk.set(deltas[deltas.length - 1] ?? "");
     receivedChunks.update((n) => n + count);
     uiCommits.update((n) => n + 1);
-    if (followBottom() && scrollRef) {
-      scrollRef.scrollTo({ y: 999_999, animated: false });
+    if (followBottom() && listRef) {
+      listRef.scrollToEnd({ animated: false });
     }
   };
 
@@ -72,18 +97,27 @@ export function MarkdownSpike() {
     pendingDeltas = [];
     pendingCount = 0;
     flushScheduled = false;
-    markdown.set("");
+    nextBlockId = 0;
+    blocks.set([]);
+    activeChunk.set("");
     receivedChunks.set(0);
     uiCommits.set(0);
     streaming.set(true);
     status.set("streaming");
     const totalChunks = SpikeFixtures.markdownChunkCount();
     const jsStart = performance.now();
-    // Pace Rust Callback::post at 5ms (~200 chunks/s target) to stress >=60 chunks/s ingestion.
-    const rawReport = await bridge.streamMarkdownBurst(totalChunks, 5);
+    // Pace Rust Callback::post at 2ms so macOS/Windows timer coalescing stays well above >=60 chunks/s.
+    const rawReport = await bridge.streamMarkdownBurst(totalChunks, 2);
     // Flush any remaining deltas buffered in the final frame after stream completion.
     await new Promise<void>((resolve) => queueMicrotask(() => resolve()));
     flushPending();
+    const tail = activeChunk();
+    if (tail) {
+      const finalItems: MarkdownBlock[] = [];
+      commitBlock(finalItems, tail);
+      blocks.update((prev) => prev.concat(finalItems));
+      activeChunk.set("");
+    }
     const report = JSON.parse(rawReport) as StreamBurstReport;
     const wallMs = Math.round((performance.now() - jsStart) * 100) / 100;
     const rate = wallMs > 0 ? Math.round((report.chunks_sent / (wallMs / 1000)) * 10) / 10 : 0;
@@ -100,14 +134,22 @@ export function MarkdownSpike() {
   const loadFull = () => {
     const rssBefore = SpikeFixtures.rssKib();
     const t0 = performance.now();
-    const doc = SpikeFixtures.fullMarkdown();
-    markdown.set(doc);
+    const count = SpikeFixtures.markdownChunkCount();
+    const loaded: MarkdownBlock[] = [];
+    let lines = 0;
+    nextBlockId = 0;
+    for (let i = 0; i < count; i++) {
+      const chunk = SpikeFixtures.markdownChunk(i);
+      lines += chunk.split("\n").length;
+      commitBlock(loaded, chunk);
+    }
+    blocks.set(loaded);
+    activeChunk.set("");
     streaming.set(false);
     const elapsedMs = Math.round((performance.now() - t0) * 100) / 100;
-    const lines = doc.split("\n").length;
     const rssAfter = SpikeFixtures.rssKib();
     status.set(`loaded: lines=${lines} elapsed_ms=${elapsedMs}`);
-    details.set(`Full 2k+ Markdown mounted | rss=${rssBefore}->${rssAfter}KiB`);
+    details.set(`Full 2k+ Markdown mounted (${count} virtualized blocks) | rss=${rssBefore}->${rssAfter}KiB`);
   };
 
   const reset = () => {
@@ -115,7 +157,9 @@ export function MarkdownSpike() {
     pendingDeltas = [];
     pendingCount = 0;
     flushScheduled = false;
-    markdown.set("");
+    nextBlockId = 0;
+    blocks.set([]);
+    activeChunk.set("");
     receivedChunks.set(0);
     uiCommits.set(0);
     streaming.set(false);
@@ -170,27 +214,34 @@ export function MarkdownSpike() {
         </Text>
       </View>
 
-      <Scroll
+      <List<MarkdownBlock>
         testID="md-scroll"
         ref={(r) => {
-          scrollRef = r;
+          listRef = r;
         }}
+        each={blocks()}
+        keyExtractor={(item) => item.id}
         class="flex-1 rounded-md border border-border bg-background"
-        contentClass="p-4"
+        contentClass="p-4 gap-2"
+        footer={
+          activeChunk() || streaming() ? (
+            <TextView
+              testID="md-textview"
+              markdown={activeChunk()}
+              selectable
+              options={{ streaming: streaming() }}
+              streamingCaret={
+                streaming() ? (
+                  <View testID="md-caret" class="ml-1 h-4 w-2 rounded-sm bg-primary" />
+                ) : undefined
+              }
+              class="text-sm text-foreground"
+            />
+          ) : undefined
+        }
       >
-        <TextView
-          testID="md-textview"
-          markdown={markdown()}
-          selectable
-          options={{ streaming: streaming() }}
-          streamingCaret={
-            streaming() ? (
-              <View testID="md-caret" class="ml-1 h-4 w-2 rounded-sm bg-primary" />
-            ) : undefined
-          }
-          class="text-sm text-foreground"
-        />
-      </Scroll>
+        {(item) => <TextView markdown={item().markdown} selectable class="text-sm text-foreground" />}
+      </List>
     </View>
   );
 }

@@ -185,24 +185,40 @@ pub fn daemon_token_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("daemon.token")
 }
 
+/// Safe byte ceiling for Unix Domain Socket paths (`sockaddr_un.sun_path` is 104 bytes on
+/// macOS — 103 chars + NUL — and 108 bytes on Linux).
+pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 96;
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 /// Local IPC endpoint string for `home` (UDS path on Unix; deterministic Named Pipe on Windows).
 pub fn daemon_ipc_endpoint(home: &Path) -> String {
     #[cfg(unix)]
     {
-        daemon_dir(home)
-            .join("daemon.sock")
-            .to_string_lossy()
-            .into_owned()
+        let default_sock = daemon_dir(home).join("daemon.sock");
+        if default_sock.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
+            default_sock.to_string_lossy().into_owned()
+        } else {
+            // Long home paths (e.g. macOS `/var/folders/...` sandboxes or deeply nested home
+            // directories) exceed macOS's 104-byte `sun_path` limit; fall back to a deterministic
+            // 37-byte socket path in `/tmp` (daemon sets `0600` perms and enforces 256-bit token).
+            let canonical = canonical_base(home);
+            let hash = fnv1a64(canonical.as_os_str().as_encoded_bytes());
+            format!("/tmp/zycode-d-{hash:016x}.sock")
+        }
     }
     #[cfg(windows)]
     {
         // Deterministic 64-bit FNV-1a hash of canonical home path so multiple homes don't collide.
         let canonical = canonical_base(home).to_string_lossy().to_ascii_lowercase();
-        let mut hash: u64 = 0xcbf29ce484222325;
-        for b in canonical.as_bytes() {
-            hash ^= u64::from(*b);
-            hash = hash.wrapping_mul(0x100000001b3);
-        }
+        let hash = fnv1a64(canonical.as_bytes());
         format!(r"\\.\pipe\zycode-daemon-{hash:016x}")
     }
 }

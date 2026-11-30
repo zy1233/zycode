@@ -319,7 +319,7 @@ impl DaemonServer {
         #[cfg(unix)]
         {
             let sock_path = PathBuf::from(&ipc_endpoint);
-            if sock_path.exists() {
+            if sock_path.symlink_metadata().is_ok() {
                 let _ = std::fs::remove_file(&sock_path);
             }
             let uds_listener = tokio::net::UnixListener::bind(&sock_path)?;

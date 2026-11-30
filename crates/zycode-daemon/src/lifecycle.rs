@@ -7,8 +7,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use subtle::ConstantTimeEq;
 use thiserror::Error;
-#[cfg(unix)]
-use zycode_protocol::daemon_ipc_endpoint;
 use zycode_protocol::{
     DaemonDiscovery, daemon_dir, daemon_discovery_path, daemon_lock_path, daemon_token_path,
 };
@@ -110,8 +108,7 @@ pub fn cleanup_runtime_files(home: &Path, expected_epoch: &str) {
         let _ = fs::remove_file(&disc_path);
         #[cfg(unix)]
         {
-            let sock = PathBuf::from(daemon_ipc_endpoint(home));
-            let _ = fs::remove_file(sock);
+            let _ = fs::remove_file(&disc.ipc_endpoint);
         }
     }
 }

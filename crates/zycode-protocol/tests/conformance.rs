@@ -293,3 +293,41 @@ fn rm3_workspace_trust_matrix_conformance_all_pass() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn unix_daemon_ipc_endpoint_avoids_sun_len_overflow() {
+    use zycode_protocol::{MAX_UNIX_SOCKET_PATH_BYTES, daemon_ipc_endpoint};
+
+    let short_home = PathBuf::from("/Users/alice/.zycode");
+    assert_eq!(
+        daemon_ipc_endpoint(&short_home),
+        "/Users/alice/.zycode/daemon/daemon.sock"
+    );
+
+    let long_home_a = PathBuf::from(
+        "/var/folders/xx/0123456789abcdef0123456789abcdef/T/zycode-nsh-ade-99999-1796009630000000000/home",
+    );
+    let long_home_b = PathBuf::from(
+        "/var/folders/xx/0123456789abcdef0123456789abcdef/T/zycode-nsh-ade-99999-1796009630000000001/home",
+    );
+    let ep_a1 = daemon_ipc_endpoint(&long_home_a);
+    let ep_a2 = daemon_ipc_endpoint(&long_home_a);
+    let ep_b = daemon_ipc_endpoint(&long_home_b);
+
+    assert_eq!(ep_a1, ep_a2, "fallback socket path must be deterministic");
+    assert_ne!(
+        ep_a1, ep_b,
+        "distinct long homes must not collide in fallback /tmp socket"
+    );
+    assert!(
+        ep_a1.starts_with("/tmp/zycode-d-") && ep_a1.ends_with(".sock"),
+        "unexpected fallback endpoint: {ep_a1}"
+    );
+    assert!(
+        ep_a1.len() <= MAX_UNIX_SOCKET_PATH_BYTES,
+        "endpoint length {} must fit macOS SUN_LEN ceiling {}",
+        ep_a1.len(),
+        MAX_UNIX_SOCKET_PATH_BYTES
+    );
+}
