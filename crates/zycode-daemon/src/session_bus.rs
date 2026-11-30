@@ -382,6 +382,10 @@ impl SessionBus {
     pub async fn set_thinking_level(&self, level: String) {
         self.state.lock().await.meta.thinking_level = level;
     }
+
+    pub async fn set_model(&self, model: Option<String>) {
+        self.state.lock().await.meta.model = model;
+    }
 }
 
 fn truncate_utf8_tail(buf: &mut String, max_bytes: usize) {

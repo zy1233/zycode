@@ -50,6 +50,17 @@ async fn main() -> ExitCode {
             "--mock-engine" => {
                 cfg.use_mock_engine = true;
             }
+            "--pi-use-mock" => {
+                cfg.python_worker
+                    .extra_env
+                    .push(("PI_USE_MOCK".to_owned(), "1".to_owned()));
+            }
+            "--python-bin" => {
+                if let Some(val) = args.next() {
+                    cfg.python_worker.program = val;
+                    cfg.python_worker.args = vec!["-m".to_owned(), "pi_agent_cli".to_owned()];
+                }
+            }
             "--version" | "-V" => {
                 println!("zycode-daemon {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;

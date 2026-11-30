@@ -99,6 +99,15 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
               >
                 <Text class="text-xs font-medium text-secondary-foreground">Mock Sandbox</Text>
               </Button>
+              {store.pythonAvailable ? (
+                <Button
+                  testID="ade-py-sandbox-btn"
+                  onPress={() => void store.bootstrapPythonSandbox()}
+                  class="rounded-md border border-border bg-card px-2.5 py-1.5"
+                >
+                  <Text class="text-xs font-medium text-foreground">Python Sandbox</Text>
+                </Button>
+              ) : null}
             </>
           ) : (
             <Button

@@ -146,6 +146,47 @@ fn locate_daemon_binary() -> Option<PathBuf> {
     None
 }
 
+fn locate_python_agent() -> Option<PathBuf> {
+    for var in ["PI_PYTHON", "PI_E2E_PYTHON", "ZYCODE_AGENT_BIN"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                let p = PathBuf::from(trimmed);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+
+    let venv_rel = if cfg!(windows) {
+        ".venv/Scripts/python.exe"
+    } else {
+        ".venv/bin/python"
+    };
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd.clone());
+        let mut cur = cwd.as_path();
+        for _ in 0..5 {
+            if let Some(p) = cur.parent() {
+                roots.push(p.to_path_buf());
+                cur = p;
+            } else {
+                break;
+            }
+        }
+    }
+    roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.."));
+    for root in roots {
+        let candidate = root.join(venv_rel);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 #[derive(Serialize)]
 struct HomeSummary {
     read_path: String,
@@ -198,6 +239,11 @@ impl ZycodeEnv {
     /// Returns the discovered `zycode-daemon` executable path, or `null` if not yet built/installed.
     pub fn discover_daemon_binary() -> Option<String> {
         locate_daemon_binary().map(|p| p.to_string_lossy().into_owned())
+    }
+
+    /// Returns the discovered `pi-python` interpreter / `zycode-agent` path, or `null` if unavailable.
+    pub fn discover_python_agent() -> Option<String> {
+        locate_python_agent().map(|p| p.to_string_lossy().into_owned())
     }
 
     /// Returns a sensible initial working directory (current directory).
@@ -428,6 +474,7 @@ impl ZycodeNativeClient {
         mock_engine: Option<bool>,
         client_name: Option<String>,
         idle_timeout_secs: Option<u32>,
+        pi_use_mock: Option<bool>,
     ) -> Result<String, JsError> {
         let bin = daemon_binary
             .as_deref()
@@ -444,6 +491,18 @@ impl ZycodeNativeClient {
         let mut extra_args = Vec::new();
         if mock_engine.unwrap_or(false) {
             extra_args.push("--mock-engine".to_owned());
+        } else if pi_use_mock.unwrap_or(false) {
+            extra_args.push("--pi-use-mock".to_owned());
+            if let Some(py) = locate_python_agent()
+                && !py
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .starts_with("zycode-agent")
+            {
+                extra_args.push("--python-bin".to_owned());
+                extra_args.push(py.to_string_lossy().into_owned());
+            }
         }
         if let Some(secs) = idle_timeout_secs {
             extra_args.push("--idle-timeout-secs".to_owned());

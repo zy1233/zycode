@@ -42,19 +42,82 @@ pub struct PythonWorkerConfig {
 }
 
 impl PythonWorkerConfig {
-    /// Discover default `zycode-agent` or `PI_PYTHON` / `python3 -m pi_agent_cli`.
+    /// Discover `zycode-agent` or `pi_agent_cli` Python interpreter in priority order:
+    /// `ZYCODE_AGENT_BIN` > sibling `zycode-agent` binary > `PI_PYTHON` / `PI_E2E_PYTHON`
+    /// > monorepo `.venv` > `python3` (`python` on Windows).
     pub fn discover() -> Self {
-        if let Ok(py) = std::env::var("PI_PYTHON")
-            && !py.trim().is_empty()
+        if let Ok(bin) = std::env::var("ZYCODE_AGENT_BIN")
+            && !bin.trim().is_empty()
         {
             return Self {
-                program: py,
-                args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
+                program: bin.trim().to_owned(),
+                args: Vec::new(),
                 extra_env: Vec::new(),
             };
         }
+
+        let agent_bin_name = if cfg!(windows) {
+            "zycode-agent.exe"
+        } else {
+            "zycode-agent"
+        };
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(dir) = exe.parent()
+        {
+            let sibling = dir.join(agent_bin_name);
+            if sibling.is_file() {
+                return Self {
+                    program: sibling.to_string_lossy().into_owned(),
+                    args: Vec::new(),
+                    extra_env: Vec::new(),
+                };
+            }
+        }
+
+        for var in ["PI_PYTHON", "PI_E2E_PYTHON"] {
+            if let Ok(py) = std::env::var(var)
+                && !py.trim().is_empty()
+            {
+                return Self {
+                    program: py.trim().to_owned(),
+                    args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
+                    extra_env: Vec::new(),
+                };
+            }
+        }
+
+        let venv_rel = if cfg!(windows) {
+            ".venv/Scripts/python.exe"
+        } else {
+            ".venv/bin/python"
+        };
+        let mut roots: Vec<PathBuf> = Vec::new();
+        if let Ok(cwd) = std::env::current_dir() {
+            roots.push(cwd.clone());
+            let mut cur = cwd.as_path();
+            for _ in 0..5 {
+                if let Some(parent) = cur.parent() {
+                    roots.push(parent.to_path_buf());
+                    cur = parent;
+                } else {
+                    break;
+                }
+            }
+        }
+        roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        for root in roots {
+            let candidate = root.join(venv_rel);
+            if candidate.is_file() {
+                return Self {
+                    program: candidate.to_string_lossy().into_owned(),
+                    args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
+                    extra_env: Vec::new(),
+                };
+            }
+        }
+
         Self {
-            program: "python3".to_owned(),
+            program: if cfg!(windows) { "python" } else { "python3" }.to_owned(),
             args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
             extra_env: Vec::new(),
         }
@@ -137,7 +200,7 @@ impl PythonAcpWorker {
             .env("PI_HOME", home)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
         for (k, v) in &cfg.extra_env {
             cmd.env(k, v);
@@ -154,6 +217,23 @@ impl PythonAcpWorker {
             .stdout
             .take()
             .ok_or_else(|| EngineError::Spawn("missing child stdout".to_owned()))?;
+        let stderr = child.stderr.take();
+
+        let stderr_tail: Arc<Mutex<std::collections::VecDeque<String>>> =
+            Arc::new(Mutex::new(std::collections::VecDeque::with_capacity(24)));
+        if let Some(stderr_pipe) = stderr {
+            let tail_buf = Arc::clone(&stderr_tail);
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr_pipe).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let mut guard = tail_buf.lock().await;
+                    if guard.len() >= 24 {
+                        guard.pop_front();
+                    }
+                    guard.push_back(line);
+                }
+            });
+        }
 
         let pending: PendingAcpMap = Arc::new(Mutex::new(HashMap::new()));
         let btw_buffers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -229,7 +309,7 @@ impl PythonAcpWorker {
         });
 
         // ACP initialize + negotiate X9 steer & X10 btw
-        worker
+        if let Err(err) = worker
             .request(
                 "initialize",
                 json!({
@@ -244,14 +324,17 @@ impl PythonAcpWorker {
                     }
                 }),
             )
-            .await?;
+            .await
+        {
+            return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await);
+        }
 
         // ACP session/new bound to daemon's chosen session_id
         let cwd_str = dunce::canonicalize(cwd)
             .unwrap_or_else(|_| PathBuf::from(cwd))
             .to_string_lossy()
             .into_owned();
-        worker
+        let new_resp = match worker
             .request(
                 "session/new",
                 json!({
@@ -260,7 +343,12 @@ impl PythonAcpWorker {
                     "_meta": { "sessionId": session_id }
                 }),
             )
-            .await?;
+            .await
+        {
+            Ok(val) => val,
+            Err(err) => return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await),
+        };
+        apply_session_new_metadata(&new_resp, &bus).await;
 
         Ok(worker)
     }
@@ -309,30 +397,34 @@ impl PythonAcpWorker {
             .await;
 
         let decision = rx.await.unwrap_or_else(|_| "reject".to_owned());
-        let allow_option = params
-            .get("options")
-            .and_then(Value::as_array)
-            .and_then(|opts| {
-                opts.iter().find_map(|o| {
+        let find_option = |preferred: &[&str]| -> Option<String> {
+            let opts = params.get("options")?.as_array()?;
+            for wanted in preferred {
+                if let Some(id) = opts.iter().find_map(|o| {
                     let kind = o.get("kind").and_then(Value::as_str).unwrap_or("");
-                    if kind.starts_with("allow") {
+                    if kind == *wanted {
                         o.get("optionId").and_then(Value::as_str).map(str::to_owned)
                     } else {
                         None
                     }
-                })
-            });
-
-        let outcome =
-            if decision == "allow" || decision == "allow_once" || decision == "allow_always" {
-                if let Some(option_id) = allow_option {
-                    json!({ "outcome": "selected", "optionId": option_id })
-                } else {
-                    json!({ "outcome": "cancelled" })
+                }) {
+                    return Some(id);
                 }
-            } else {
-                json!({ "outcome": "cancelled" })
-            };
+            }
+            None
+        };
+
+        let outcome = match decision.as_str() {
+            "allow_always" => find_option(&["allow_always", "allow_once"])
+                .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
+                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+            "allow" | "allow_once" => find_option(&["allow_once", "allow_always"])
+                .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
+                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+            _ => find_option(&["reject_once", "reject_always"])
+                .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
+                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+        };
 
         let resp = json!({
             "jsonrpc": "2.0",
@@ -514,6 +606,47 @@ impl PythonAcpWorker {
     }
 }
 
+async fn enrich_startup_error(
+    err: EngineError,
+    program: &str,
+    stderr_tail: &Mutex<std::collections::VecDeque<String>>,
+) -> EngineError {
+    // Allow stderr pipe reader a brief beat to flush final traceback lines on immediate exit.
+    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    let lines: Vec<String> = stderr_tail.lock().await.iter().cloned().collect();
+    if lines.is_empty() {
+        err
+    } else {
+        EngineError::Spawn(format!("{program} ({err}): {}", lines.join(" | ")))
+    }
+}
+
+async fn apply_session_new_metadata(resp: &Value, bus: &SessionBus) {
+    if let Some(mode) = resp.pointer("/modes/currentModeId").and_then(Value::as_str) {
+        bus.set_permission_mode(mode.to_owned()).await;
+    }
+    if let Some(opts) = resp.get("configOptions").and_then(Value::as_array) {
+        apply_config_options(opts, bus).await;
+    }
+}
+
+async fn apply_config_options(opts: &[Value], bus: &SessionBus) {
+    for opt in opts {
+        let id = opt.get("id").and_then(Value::as_str).unwrap_or("");
+        let cat = opt.get("category").and_then(Value::as_str).unwrap_or("");
+        let cur = opt.get("currentValue").and_then(Value::as_str);
+        if let Some(val) = cur {
+            if id == "thinking_level" || cat == "thought_level" {
+                bus.set_thinking_level(val.to_owned()).await;
+            } else if id == "model" || cat == "model" {
+                bus.set_model(Some(val.to_owned())).await;
+            } else if id == "mode" || cat == "mode" {
+                bus.set_permission_mode(val.to_owned()).await;
+            }
+        }
+    }
+}
+
 async fn handle_acp_notification(
     method: &str,
     params: &Value,
@@ -599,6 +732,16 @@ async fn handle_acp_notification(
                             chunk: chunk.to_owned(),
                         })
                         .await;
+                    }
+                }
+                "config_option_update" => {
+                    if let Some(opts) = update.get("configOptions").and_then(Value::as_array) {
+                        apply_config_options(opts, bus).await;
+                    }
+                }
+                "current_mode_update" => {
+                    if let Some(mode) = update.get("currentModeId").and_then(Value::as_str) {
+                        bus.set_permission_mode(mode.to_owned()).await;
                     }
                 }
                 _ => {}

@@ -146,6 +146,70 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
     },
     30000,
   );
+
+  test(
+    "ADE E2E 3: drives real pi-python ACP worker (pi_agent_cli) through standalone zycode-daemon (prompt + X10 /btw + RM-3 diff)",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      if (!app.shows("id:ade-py-sandbox-btn")) {
+        console.log("[ADE E2E 3] skipping real pi-python Desktop E2E: Python agent not present on runner");
+        return;
+      }
+
+      try {
+        await app.press("id:ade-py-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (python)")),
+          { timeout: 20000 },
+        );
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.startsWith("status=idle |") && t.includes("engine=python")) &&
+            app.texts().some((t) => t.includes("Untrusted · 0 git spawns")),
+          { timeout: 15000 },
+        );
+
+        // 1. Send prompt to REAL pi_agent_cli over ACP stdio and verify live streamed reply in <List>.
+        await app.type("id:chat-composer", "hello real pi-python ADE");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Hello from mock")),
+          { timeout: 15000 },
+        );
+
+        // 2. Run X10 /btw side chat against REAL pi_agent_cli (_pi/session/btw + _pi/btw_update).
+        await app.press("id:btw-toggle-btn");
+        await app.waitUntil(() => app.shows("id:btw-drawer"), { timeout: 5000 });
+        await app.type("id:btw-input", "side check via real pi-python");
+        await app.press("id:btw-send-btn");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.includes("Q: side check via real pi-python")) &&
+            app.texts().filter((t) => t.includes("Hello from mock")).length >= 2,
+          { timeout: 15000 },
+        );
+
+        // 3. Verify RM-3 untrusted guard -> explicit trust -> real DiffView under python engine.
+        await app.press("id:nav-ade-diff");
+        await app.waitUntil(() => app.shows("id:rm3-trust-guard"), { timeout: 10000 });
+        await app.press("id:rm3-grant-trust-btn");
+        await app.waitUntil(() => app.shows("id:ade-diff-view"), { timeout: 10000 });
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("branch=main") && t.includes("modified=1")),
+          { timeout: 10000 },
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    45000,
+  );
 });
 
 describe("Phase 1.0 NSH Spike Gates (preserved)", () => {

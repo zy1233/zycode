@@ -85,6 +85,20 @@ jobs:
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "RUST_MIN_STACK=268435456" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
+      - name: Setup Python for real pi-python Desktop ADE E2E (Linux)
+        if: matrix.target == 'linux'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install pi-python editable packages for real Desktop ADE E2E (Linux)
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli"
+          echo "PI_E2E_PYTHON=$(which python)" >> "$GITHUB_ENV"
+
       - name: Build standalone zycode-daemon for ADE E2E tests
         working-directory: crates
         run: cargo build --bin zycode-daemon

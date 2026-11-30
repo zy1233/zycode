@@ -43,6 +43,7 @@ function nextClientId(prefix: string): string {
 export interface ConnectParams {
   home?: string;
   mockEngine?: boolean;
+  piUseMock?: boolean;
   idleTimeoutSecs?: number;
 }
 
@@ -294,6 +295,7 @@ export function createAdeStore() {
         useMock,
         "zycode-desktop-nsh",
         params?.idleTimeoutSecs ?? 1800,
+        params?.piUseMock ?? false,
       );
       const hs = JSON.parse(raw) as HandshakeResponse;
       batch(() => {
@@ -626,6 +628,28 @@ export function createAdeStore() {
     }
   };
 
+  const bootstrapPythonSandbox = async () => {
+    try {
+      const raw = ZycodeEnv.createE2eSandbox("py-ade");
+      const sandbox = JSON.parse(raw) as { root: string; home: string; repo_path: string };
+      await connectDaemon({
+        home: sandbox.home,
+        mockEngine: false,
+        piUseMock: true,
+        idleTimeoutSecs: 120,
+      });
+      if (!connected()) return null;
+      await registerWorkspace(sandbox.repo_path);
+      await createSession(sandbox.repo_path, "ask");
+      return sandbox;
+    } catch (err) {
+      connectionError.set(errorMessage(err));
+      return null;
+    }
+  };
+
+  const pythonAvailable = Boolean(ZycodeEnv.discoverPythonAgent());
+
   const activeSnapshot = (): SessionStateSnapshot | null => {
     const sid = activeSessionId();
     return sid ? (snapshots()[sid] ?? null) : null;
@@ -661,6 +685,7 @@ export function createAdeStore() {
     daemonStatus,
     homeOverride,
     mockMode,
+    pythonAvailable,
     homeInfo,
     configSummary,
     workspaces,
@@ -705,6 +730,7 @@ export function createAdeStore() {
     respondApproval,
     openActiveWorkspaceInIde,
     bootstrapSandboxDemo,
+    bootstrapPythonSandbox,
   };
 }
 
