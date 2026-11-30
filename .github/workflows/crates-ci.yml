@@ -1,0 +1,88 @@
+name: Daemon & Protocol Crates CI
+
+# Phase 1 zero-UI MIT Rust foundation under crates/ (zycode-protocol, zycode-daemon, zycode-client).
+# Enforces formatting, clippy (-D warnings), RM-1/RM-2/RM-3/RM-7 conformance & integration tests
+# across Linux, macOS, and Windows, plus real pi-python ACP worker E2E on Linux.
+
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "tests/conformance/home-dir-vectors.json"
+      - "tests/conformance/daemon/**"
+      - ".github/workflows/crates-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crates/**"
+      - "tests/conformance/home-dir-vectors.json"
+      - "tests/conformance/daemon/**"
+      - ".github/workflows/crates-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  crates:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+          shared-key: crates-${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Setup Python for real pi-python ACP worker E2E (Linux)
+        if: matrix.os == 'ubuntu-24.04'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install pi-python editable packages for real ACP E2E (Linux)
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli"
+          echo "PI_E2E_PYTHON=$(which python)" >> "$GITHUB_ENV"
+
+      - name: Check formatting
+        working-directory: crates
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (-D warnings)
+        working-directory: crates
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Build zycode-daemon binary
+        working-directory: crates
+        run: cargo build --bin zycode-daemon
+
+      - name: Run workspace unit, conformance & E2E tests
+        working-directory: crates
+        run: cargo test --workspace

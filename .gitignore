@@ -13,8 +13,9 @@ build/
 .venv-*/
 venv/
 .env
-# Rust TUI workspace (Apache-2.0 fork under tui/) and NSH CLI build outputs
+# Rust workspaces (tui/, crates/) and NSH CLI build outputs
 tui/target/
+crates/target/
 .nsh/
 **/*.rs.bk
 

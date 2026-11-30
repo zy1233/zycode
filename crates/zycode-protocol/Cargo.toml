@@ -1,0 +1,16 @@
+[package]
+name = "zycode-protocol"
+description = "Canonical zycode protocol types, RM-1 SessionStateSnapshot, RM-2/RM-3 contracts, and RM-7 home-dir resolver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dirs.workspace = true
+dunce.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

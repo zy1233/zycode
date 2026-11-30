@@ -1,0 +1,787 @@
+//! Pluggable Agent Engine layer: `PythonAcpWorker` (driving `pi-python` / `zycode-agent` over ACP stdio)
+//! plus `MockWorker` for deterministic in-process daemon tests.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
+use serde_json::{Value, json};
+use thiserror::Error;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{Mutex, oneshot};
+use zycode_protocol::{
+    BtwResponse, CommittedMessage, SessionEventKind, SessionStatus, SteerResponse,
+};
+
+use crate::lifecycle::now_unix_ms;
+use crate::session_bus::SessionBus;
+
+#[derive(Debug, Error)]
+pub enum EngineError {
+    #[error("failed to spawn python ACP worker: {0}")]
+    Spawn(String),
+    #[error("ACP worker closed unexpectedly")]
+    Closed,
+    #[error("ACP error ({code}): {message}")]
+    Rpc { code: i32, message: String },
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// Configuration specifying how `zycode-daemon` starts the `pi-python` ACP worker.
+#[derive(Debug, Clone)]
+pub struct PythonWorkerConfig {
+    pub program: String,
+    pub args: Vec<String>,
+    pub extra_env: Vec<(String, String)>,
+}
+
+impl PythonWorkerConfig {
+    /// Discover default `zycode-agent` or `PI_PYTHON` / `python3 -m pi_agent_cli`.
+    pub fn discover() -> Self {
+        if let Ok(py) = std::env::var("PI_PYTHON")
+            && !py.trim().is_empty()
+        {
+            return Self {
+                program: py,
+                args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
+                extra_env: Vec::new(),
+            };
+        }
+        Self {
+            program: "python3".to_owned(),
+            args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
+            extra_env: Vec::new(),
+        }
+    }
+}
+
+/// Runtime backend driving a single session inside `zycode-daemon`.
+pub enum SessionWorker {
+    Python(Arc<PythonAcpWorker>),
+    Mock(Arc<MockWorker>),
+}
+
+impl SessionWorker {
+    pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
+        match self {
+            Self::Python(w) => w.submit_prompt(text).await,
+            Self::Mock(w) => w.submit_prompt(text).await,
+        }
+    }
+
+    pub async fn cancel(&self) -> Result<(), EngineError> {
+        match self {
+            Self::Python(w) => w.cancel().await,
+            Self::Mock(w) => w.cancel().await,
+        }
+    }
+
+    pub async fn steer(
+        &self,
+        steer_id: String,
+        text: String,
+    ) -> Result<SteerResponse, EngineError> {
+        match self {
+            Self::Python(w) => w.steer(steer_id, text).await,
+            Self::Mock(w) => w.steer(steer_id, text).await,
+        }
+    }
+
+    pub async fn ask_btw(
+        &self,
+        btw_id: String,
+        text: String,
+        history: Vec<Value>,
+    ) -> Result<BtwResponse, EngineError> {
+        match self {
+            Self::Python(w) => w.ask_btw(btw_id, text, history).await,
+            Self::Mock(w) => w.ask_btw(btw_id, text, history).await,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PythonAcpWorker — real stdio ACP child (`pi_agent_cli` / `zycode-agent`)
+// ---------------------------------------------------------------------------
+
+type PendingAcpMap = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, EngineError>>>>>;
+
+pub struct PythonAcpWorker {
+    session_id: String,
+    bus: Arc<SessionBus>,
+    stdin: Mutex<ChildStdin>,
+    pending: PendingAcpMap,
+    btw_buffers: Arc<Mutex<HashMap<String, String>>>,
+    next_id: AtomicI64,
+    _child: Mutex<Child>,
+}
+
+impl PythonAcpWorker {
+    pub async fn start(
+        cfg: &PythonWorkerConfig,
+        home: &Path,
+        cwd: &Path,
+        session_id: String,
+        bus: Arc<SessionBus>,
+    ) -> Result<Arc<Self>, EngineError> {
+        let mut cmd = Command::new(&cfg.program);
+        cmd.args(&cfg.args)
+            .current_dir(cwd)
+            .env("ZYCODE_HOME", home)
+            .env("PI_HOME", home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        for (k, v) in &cfg.extra_env {
+            cmd.env(k, v);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| EngineError::Spawn(format!("{}: {e}", cfg.program)))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| EngineError::Spawn("missing child stdin".to_owned()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| EngineError::Spawn("missing child stdout".to_owned()))?;
+
+        let pending: PendingAcpMap = Arc::new(Mutex::new(HashMap::new()));
+        let btw_buffers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+
+        let worker = Arc::new(Self {
+            session_id: session_id.clone(),
+            bus: Arc::clone(&bus),
+            stdin: Mutex::new(stdin),
+            pending: Arc::clone(&pending),
+            btw_buffers: Arc::clone(&btw_buffers),
+            next_id: AtomicI64::new(1),
+            _child: Mutex::new(child),
+        });
+
+        let reader_worker = Arc::downgrade(&worker);
+        let reader_pending = Arc::clone(&pending);
+        let reader_btw = Arc::clone(&btw_buffers);
+        let reader_bus = Arc::clone(&bus);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let Ok(frame) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                // Response to our outbound request
+                if frame.get("method").is_none()
+                    && let Some(id) = frame.get("id").and_then(Value::as_i64)
+                {
+                    if let Some(tx) = reader_pending.lock().await.remove(&id) {
+                        if let Some(err) = frame.get("error") {
+                            let code =
+                                err.get("code").and_then(Value::as_i64).unwrap_or(-32603) as i32;
+                            let msg = err
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("ACP error")
+                                .to_owned();
+                            let _ = tx.send(Err(EngineError::Rpc { code, message: msg }));
+                        } else {
+                            let _ =
+                                tx.send(Ok(frame.get("result").cloned().unwrap_or(Value::Null)));
+                        }
+                    }
+                    continue;
+                }
+
+                // Inbound notification or server->client request
+                if let Some(method) = frame.get("method").and_then(Value::as_str) {
+                    let params = frame.get("params").cloned().unwrap_or(Value::Null);
+                    if let Some(req_id) = frame.get("id").cloned() {
+                        // Inbound request from agent (e.g. session/request_permission)
+                        if method == "session/request_permission"
+                            && let Some(w) = reader_worker.upgrade()
+                        {
+                            let w_clone = Arc::clone(&w);
+                            tokio::spawn(async move {
+                                w_clone.handle_permission_request(req_id, params).await;
+                            });
+                        }
+                    } else {
+                        handle_acp_notification(method, &params, &reader_bus, &reader_btw).await;
+                    }
+                }
+            }
+            // Fail any remaining waiters on EOF
+            let mut map = reader_pending.lock().await;
+            for (_, tx) in map.drain() {
+                let _ = tx.send(Err(EngineError::Closed));
+            }
+        });
+
+        // ACP initialize + negotiate X9 steer & X10 btw
+        worker
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": 1,
+                    "clientCapabilities": {
+                        "_meta": {
+                            "pi/capabilities": {
+                                "steer": true,
+                                "btw": true
+                            }
+                        }
+                    }
+                }),
+            )
+            .await?;
+
+        // ACP session/new bound to daemon's chosen session_id
+        let cwd_str = dunce::canonicalize(cwd)
+            .unwrap_or_else(|_| PathBuf::from(cwd))
+            .to_string_lossy()
+            .into_owned();
+        worker
+            .request(
+                "session/new",
+                json!({
+                    "cwd": cwd_str,
+                    "mcpServers": [],
+                    "_meta": { "sessionId": session_id }
+                }),
+            )
+            .await?;
+
+        Ok(worker)
+    }
+
+    async fn send_frame(&self, frame: &Value) -> Result<(), EngineError> {
+        let mut line = serde_json::to_string(frame)?;
+        line.push('\n');
+        let mut guard = self.stdin.lock().await;
+        guard.write_all(line.as_bytes()).await?;
+        guard.flush().await?;
+        Ok(())
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, EngineError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.insert(id, tx);
+        let frame = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        if let Err(err) = self.send_frame(&frame).await {
+            self.pending.lock().await.remove(&id);
+            return Err(err);
+        }
+        rx.await.map_err(|_| EngineError::Closed)?
+    }
+
+    async fn handle_permission_request(&self, req_id: Value, params: Value) {
+        let request_id = format!("perm-{}", uuid::Uuid::now_v7());
+        let tool_name = params
+            .pointer("/toolCall/title")
+            .and_then(Value::as_str)
+            .unwrap_or("tool")
+            .to_owned();
+        let summary = params
+            .pointer("/toolCall/rawInput")
+            .map(ToString::to_string)
+            .unwrap_or_else(|| tool_name.clone());
+
+        let (_env, rx) = self
+            .bus
+            .request_approval(request_id, tool_name, summary, params.clone())
+            .await;
+
+        let decision = rx.await.unwrap_or_else(|_| "reject".to_owned());
+        let allow_option = params
+            .get("options")
+            .and_then(Value::as_array)
+            .and_then(|opts| {
+                opts.iter().find_map(|o| {
+                    let kind = o.get("kind").and_then(Value::as_str).unwrap_or("");
+                    if kind.starts_with("allow") {
+                        o.get("optionId").and_then(Value::as_str).map(str::to_owned)
+                    } else {
+                        None
+                    }
+                })
+            });
+
+        let outcome =
+            if decision == "allow" || decision == "allow_once" || decision == "allow_always" {
+                if let Some(option_id) = allow_option {
+                    json!({ "outcome": "selected", "optionId": option_id })
+                } else {
+                    json!({ "outcome": "cancelled" })
+                }
+            } else {
+                json!({ "outcome": "cancelled" })
+            };
+
+        let resp = json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": { "outcome": outcome }
+        });
+        let _ = self.send_frame(&resp).await;
+    }
+
+    pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
+        self.bus
+            .emit(SessionEventKind::SessionStatusChanged {
+                status: SessionStatus::Busy,
+            })
+            .await;
+        self.bus
+            .emit(SessionEventKind::MessageCommitted {
+                message: CommittedMessage {
+                    id: format!("u-{}", uuid::Uuid::now_v7()),
+                    role: "user".to_owned(),
+                    text: text.clone(),
+                    thinking: None,
+                    timestamp_ms: now_unix_ms(),
+                },
+            })
+            .await;
+
+        let result = self
+            .request(
+                "session/prompt",
+                json!({
+                    "sessionId": self.session_id,
+                    "prompt": [{ "type": "text", "text": text }]
+                }),
+            )
+            .await;
+
+        match result {
+            Ok(val) => {
+                let stop_reason = val
+                    .get("stopReason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("end_turn")
+                    .to_owned();
+                let snap = self.bus.snapshot().await;
+                if let Some(inflight) = snap.in_flight_assistant {
+                    self.bus
+                        .emit(SessionEventKind::MessageCommitted {
+                            message: CommittedMessage {
+                                id: format!("a-{}", uuid::Uuid::now_v7()),
+                                role: "assistant".to_owned(),
+                                text: inflight.text,
+                                thinking: (!inflight.thinking.is_empty())
+                                    .then_some(inflight.thinking),
+                                timestamp_ms: now_unix_ms(),
+                            },
+                        })
+                        .await;
+                }
+                self.bus
+                    .emit(SessionEventKind::TurnFinished {
+                        stop_reason: stop_reason.clone(),
+                    })
+                    .await;
+                Ok(stop_reason)
+            }
+            Err(err) => {
+                self.bus
+                    .emit(SessionEventKind::Error {
+                        message: err.to_string(),
+                    })
+                    .await;
+                self.bus
+                    .emit(SessionEventKind::TurnFinished {
+                        stop_reason: "error".to_owned(),
+                    })
+                    .await;
+                Err(err)
+            }
+        }
+    }
+
+    pub async fn cancel(&self) -> Result<(), EngineError> {
+        self.bus
+            .emit(SessionEventKind::SessionStatusChanged {
+                status: SessionStatus::Aborting,
+            })
+            .await;
+        self.send_frame(&json!({
+            "jsonrpc": "2.0",
+            "method": "session/cancel",
+            "params": { "sessionId": self.session_id }
+        }))
+        .await
+    }
+
+    pub async fn steer(
+        &self,
+        steer_id: String,
+        text: String,
+    ) -> Result<SteerResponse, EngineError> {
+        // ACP extension wire name carries leading underscore (`_pi/session/steer`, register X9).
+        let val = self
+            .request(
+                "_pi/session/steer",
+                json!({
+                    "sessionId": self.session_id,
+                    "steerId": steer_id,
+                    "prompt": [{ "type": "text", "text": text }]
+                }),
+            )
+            .await?;
+        let queued = val.get("queued").and_then(Value::as_bool).unwrap_or(false);
+        let reason = val.get("reason").and_then(Value::as_str).map(str::to_owned);
+        if queued {
+            self.bus
+                .emit(SessionEventKind::SteerQueued {
+                    steer_id: steer_id.clone(),
+                    preview: text,
+                })
+                .await;
+        }
+        Ok(SteerResponse {
+            queued,
+            steer_id,
+            reason,
+        })
+    }
+
+    pub async fn ask_btw(
+        &self,
+        btw_id: String,
+        text: String,
+        history: Vec<Value>,
+    ) -> Result<BtwResponse, EngineError> {
+        self.btw_buffers
+            .lock()
+            .await
+            .insert(btw_id.clone(), String::new());
+        // ACP extension wire name carries leading underscore (`_pi/session/btw`, register X10).
+        let result = self
+            .request(
+                "_pi/session/btw",
+                json!({
+                    "sessionId": self.session_id,
+                    "btwId": btw_id,
+                    "prompt": [{ "type": "text", "text": text }],
+                    "history": history,
+                }),
+            )
+            .await;
+        let streamed_text = self
+            .btw_buffers
+            .lock()
+            .await
+            .remove(&btw_id)
+            .unwrap_or_default();
+        let val = result?;
+        let stop_reason = val
+            .get("stopReason")
+            .and_then(Value::as_str)
+            .unwrap_or("end_turn")
+            .to_owned();
+        let error = val.get("error").and_then(Value::as_str).map(str::to_owned);
+        let reply_text = if !streamed_text.is_empty() {
+            streamed_text
+        } else {
+            val.get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned()
+        };
+        Ok(BtwResponse {
+            btw_id,
+            text: reply_text,
+            stop_reason,
+            error,
+        })
+    }
+}
+
+async fn handle_acp_notification(
+    method: &str,
+    params: &Value,
+    bus: &SessionBus,
+    btw_buffers: &Mutex<HashMap<String, String>>,
+) {
+    match method {
+        "session/update" => {
+            let Some(update) = params.get("update") else {
+                return;
+            };
+            let kind = update
+                .get("sessionUpdate")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            match kind {
+                "user_message_chunk" => {
+                    if update
+                        .pointer("/_meta/pi~1steered")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false)
+                        && let Some(steer_id) =
+                            update.pointer("/_meta/pi~1steerId").and_then(Value::as_str)
+                    {
+                        bus.emit(SessionEventKind::SteerAnnounced {
+                            steer_id: steer_id.to_owned(),
+                        })
+                        .await;
+                    }
+                }
+                "agent_message_chunk" => {
+                    if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
+                        bus.emit(SessionEventKind::TextDelta {
+                            delta: text.to_owned(),
+                        })
+                        .await;
+                    }
+                }
+                "agent_thought_chunk" => {
+                    if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
+                        bus.emit(SessionEventKind::ThinkingDelta {
+                            delta: text.to_owned(),
+                        })
+                        .await;
+                    }
+                }
+                "tool_call" => {
+                    let id = update
+                        .get("toolCallId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("tool")
+                        .to_owned();
+                    let name = update
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("tool")
+                        .to_owned();
+                    bus.emit(SessionEventKind::ToolStart {
+                        tool_call_id: id,
+                        name,
+                    })
+                    .await;
+                }
+                "tool_call_update" => {
+                    let id = update
+                        .get("toolCallId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("tool")
+                        .to_owned();
+                    let status = update
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("in_progress");
+                    if status == "completed" || status == "failed" {
+                        bus.emit(SessionEventKind::ToolEnd {
+                            tool_call_id: id,
+                            status: status.to_owned(),
+                        })
+                        .await;
+                    } else if let Some(chunk) = update.get("rawOutput").and_then(Value::as_str) {
+                        bus.emit(SessionEventKind::ToolUpdate {
+                            tool_call_id: id,
+                            chunk: chunk.to_owned(),
+                        })
+                        .await;
+                    }
+                }
+                _ => {}
+            }
+        }
+        "_pi/queue_update" | "pi/queue_update" => {
+            let cleared_by_abort = params
+                .get("clearedByAbort")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let reason = if cleared_by_abort {
+                "aborted".to_owned()
+            } else {
+                "cleared".to_owned()
+            };
+            if let Some(cleared) = params.get("clearedSteerIds").and_then(Value::as_array) {
+                for id_val in cleared {
+                    if let Some(steer_id) = id_val.as_str()
+                        && !steer_id.is_empty()
+                    {
+                        bus.emit(SessionEventKind::SteerCleared {
+                            steer_id: steer_id.to_owned(),
+                            reason: reason.clone(),
+                        })
+                        .await;
+                    }
+                }
+            }
+        }
+        "_pi/btw_update" | "pi/btw_update" => {
+            let btw_id = params
+                .get("btwId")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let kind = params.get("kind").and_then(Value::as_str).unwrap_or("");
+            if (kind == "text_delta" || kind == "delta")
+                && let Some(delta) = params.get("delta").and_then(Value::as_str)
+            {
+                if let Some(buf) = btw_buffers.lock().await.get_mut(&btw_id) {
+                    buf.push_str(delta);
+                }
+                bus.emit(SessionEventKind::BtwDelta {
+                    btw_id,
+                    delta: delta.to_owned(),
+                })
+                .await;
+            } else if kind == "done" || kind == "error" {
+                let stop_reason = params
+                    .get("stopReason")
+                    .and_then(Value::as_str)
+                    .unwrap_or(if kind == "error" { "error" } else { "end_turn" })
+                    .to_owned();
+                let error = params
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                bus.emit(SessionEventKind::BtwDone {
+                    btw_id,
+                    stop_reason,
+                    error,
+                })
+                .await;
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// MockWorker — deterministic in-process engine for fast integration tests
+// ---------------------------------------------------------------------------
+
+pub struct MockWorker {
+    bus: Arc<SessionBus>,
+}
+
+impl MockWorker {
+    pub fn new(bus: Arc<SessionBus>) -> Arc<Self> {
+        Arc::new(Self { bus })
+    }
+
+    pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
+        self.bus
+            .emit(SessionEventKind::SessionStatusChanged {
+                status: SessionStatus::Busy,
+            })
+            .await;
+        self.bus
+            .emit(SessionEventKind::MessageCommitted {
+                message: CommittedMessage {
+                    id: format!("u-{}", uuid::Uuid::now_v7()),
+                    role: "user".to_owned(),
+                    text: text.clone(),
+                    thinking: None,
+                    timestamp_ms: now_unix_ms(),
+                },
+            })
+            .await;
+        let reply = format!("mock-echo: {text}");
+        self.bus
+            .emit(SessionEventKind::TextDelta {
+                delta: reply.clone(),
+            })
+            .await;
+        self.bus
+            .emit(SessionEventKind::MessageCommitted {
+                message: CommittedMessage {
+                    id: format!("a-{}", uuid::Uuid::now_v7()),
+                    role: "assistant".to_owned(),
+                    text: reply,
+                    thinking: None,
+                    timestamp_ms: now_unix_ms(),
+                },
+            })
+            .await;
+        self.bus
+            .emit(SessionEventKind::TurnFinished {
+                stop_reason: "end_turn".to_owned(),
+            })
+            .await;
+        Ok("end_turn".to_owned())
+    }
+
+    pub async fn cancel(&self) -> Result<(), EngineError> {
+        self.bus
+            .emit(SessionEventKind::TurnFinished {
+                stop_reason: "cancelled".to_owned(),
+            })
+            .await;
+        Ok(())
+    }
+
+    pub async fn steer(
+        &self,
+        steer_id: String,
+        text: String,
+    ) -> Result<SteerResponse, EngineError> {
+        if !self.bus.is_busy().await {
+            return Ok(SteerResponse {
+                queued: false,
+                steer_id,
+                reason: Some("idle".to_owned()),
+            });
+        }
+        self.bus
+            .emit(SessionEventKind::SteerQueued {
+                steer_id: steer_id.clone(),
+                preview: text,
+            })
+            .await;
+        Ok(SteerResponse {
+            queued: true,
+            steer_id,
+            reason: None,
+        })
+    }
+
+    pub async fn ask_btw(
+        &self,
+        btw_id: String,
+        text: String,
+        _history: Vec<Value>,
+    ) -> Result<BtwResponse, EngineError> {
+        let answer = format!("mock-btw: {text}");
+        self.bus
+            .emit(SessionEventKind::BtwDelta {
+                btw_id: btw_id.clone(),
+                delta: answer.clone(),
+            })
+            .await;
+        self.bus
+            .emit(SessionEventKind::BtwDone {
+                btw_id: btw_id.clone(),
+                stop_reason: "end_turn".to_owned(),
+                error: None,
+            })
+            .await;
+        Ok(BtwResponse {
+            btw_id,
+            text: answer,
+            stop_reason: "end_turn".to_owned(),
+            error: None,
+        })
+    }
+}

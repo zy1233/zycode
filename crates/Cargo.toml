@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "zycode-protocol",
+    "zycode-daemon",
+    "zycode-client",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/zy1233/zycode"
+
+[workspace.dependencies]
+zycode-protocol = { path = "zycode-protocol" }
+zycode-daemon = { path = "zycode-daemon" }
+dirs = "6"
+dunce = "1"
+futures-util = "0.3"
+getrandom = "0.3"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2.6"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.28"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v7", "v4", "serde"] }

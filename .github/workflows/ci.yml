@@ -13,8 +13,10 @@ on:
     paths:
       - "**"
       - "!apps/**"
+      - "!crates/**"
       - "!vscode/**"
       - "!docs/**"
+      - "!.github/workflows/crates-ci.yml"
       - "!.github/workflows/desktop-app.yml"
       - "!.github/workflows/vscode-extension.yml"
       - "**/*.py"
@@ -22,8 +24,10 @@ on:
     paths:
       - "**"
       - "!apps/**"
+      - "!crates/**"
       - "!vscode/**"
       - "!docs/**"
+      - "!.github/workflows/crates-ci.yml"
       - "!.github/workflows/desktop-app.yml"
       - "!.github/workflows/vscode-extension.yml"
       - "**/*.py"

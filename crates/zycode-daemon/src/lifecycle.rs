@@ -1,0 +1,224 @@
+//! RM-2 single-instance OS file lock, tight permissions, atomic `daemon.json`, and 256-bit `daemon.token` (roadmap §3.2.2).
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use subtle::ConstantTimeEq;
+use thiserror::Error;
+use zycode_protocol::{
+    DaemonDiscovery, daemon_dir, daemon_discovery_path, daemon_ipc_endpoint, daemon_lock_path,
+    daemon_token_path,
+};
+
+#[derive(Debug, Error)]
+pub enum LifecycleError {
+    #[error("another zycode-daemon instance already holds {0}")]
+    AlreadyRunning(PathBuf),
+    #[error("I/O error during daemon lifecycle operation: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("failed to generate cryptographic daemon token: {0}")]
+    Entropy(String),
+    #[error("JSON serialization error: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// Exclusive OS file lock held for the lifetime of one `zycode-daemon` process.
+///
+/// Uses `std::fs::File::try_lock()` (`flock` on Unix, `LockFileEx` on Windows).
+/// Dropping this handle releases the lock automatically, even on crash.
+pub struct DaemonInstanceLock {
+    _file: File,
+    lock_path: PathBuf,
+}
+
+impl DaemonInstanceLock {
+    /// Attempt to acquire the exclusive single-instance lock for `home`.
+    ///
+    /// Fails immediately with [`LifecycleError::AlreadyRunning`] if another daemon holds it.
+    pub fn acquire(home: &Path) -> Result<Self, LifecycleError> {
+        ensure_daemon_dir(home)?;
+        let lock_path = daemon_lock_path(home);
+        let file = open_private_rw(&lock_path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self {
+                _file: file,
+                lock_path,
+            }),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                Err(LifecycleError::AlreadyRunning(lock_path))
+            }
+            Err(std::fs::TryLockError::Error(err)) => Err(LifecycleError::Io(err)),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.lock_path
+    }
+}
+
+/// Ensure `<home>/daemon` exists with owner-only permissions (`0700` on POSIX).
+pub fn ensure_daemon_dir(home: &Path) -> Result<PathBuf, LifecycleError> {
+    let dir = daemon_dir(home);
+    fs::create_dir_all(&dir)?;
+    set_dir_owner_only(&dir)?;
+    Ok(dir)
+}
+
+/// Generate a fresh 256-bit cryptographically random hex token and write it atomically with `0600` perms.
+pub fn generate_and_write_token(home: &Path) -> Result<String, LifecycleError> {
+    ensure_daemon_dir(home)?;
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).map_err(|e| LifecycleError::Entropy(e.to_string()))?;
+    let token = hex::encode(raw);
+    let path = daemon_token_path(home);
+    atomic_write_private(&path, format!("{token}\n").as_bytes())?;
+    Ok(token)
+}
+
+/// Constant-time comparison of two authentication tokens.
+pub fn constant_time_token_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    ab.ct_eq(bb).into()
+}
+
+/// Atomically write `<home>/daemon/daemon.json` via temporary file + fsync + rename.
+pub fn write_discovery_atomic(
+    home: &Path,
+    discovery: &DaemonDiscovery,
+) -> Result<PathBuf, LifecycleError> {
+    ensure_daemon_dir(home)?;
+    let path = daemon_discovery_path(home);
+    let payload = serde_json::to_vec_pretty(discovery)?;
+    atomic_write_private(&path, &payload)?;
+    Ok(path)
+}
+
+/// Clean up `daemon.json` and Unix socket on graceful exit, only if they still belong to `expected_epoch`.
+pub fn cleanup_runtime_files(home: &Path, expected_epoch: &str) {
+    let disc_path = daemon_discovery_path(home);
+    if let Ok(raw) = fs::read_to_string(&disc_path)
+        && let Ok(disc) = serde_json::from_str::<DaemonDiscovery>(&raw)
+        && disc.daemon_epoch == expected_epoch
+    {
+        let _ = fs::remove_file(&disc_path);
+        #[cfg(unix)]
+        {
+            let sock = PathBuf::from(daemon_ipc_endpoint(home));
+            let _ = fs::remove_file(sock);
+        }
+    }
+}
+
+/// Current wall-clock timestamp in Unix milliseconds.
+pub fn now_unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Write `bytes` to a private temporary file in the same directory and atomically rename to `dest`.
+pub fn atomic_write_private(dest: &Path, bytes: &[u8]) -> Result<(), LifecycleError> {
+    let parent = dest.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "destination has no parent",
+        )
+    })?;
+    fs::create_dir_all(parent)?;
+    let tmp_name = format!(
+        ".{}.tmp-{}-{}",
+        dest.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("daemon"),
+        std::process::id(),
+        uuid::Uuid::now_v7()
+    );
+    let tmp_path = parent.join(tmp_name);
+    let result = (|| -> Result<(), LifecycleError> {
+        let mut f = create_private_new(&tmp_path)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp_path, dest)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    result
+}
+
+fn open_private_rw(path: &Path) -> Result<File, std::io::Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let f = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path)?;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+        Ok(f)
+    }
+    #[cfg(not(unix))]
+    {
+        OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(path)
+    }
+}
+
+fn create_private_new(path: &Path) -> Result<File, std::io::Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(not(unix))]
+    {
+        OpenOptions::new().create_new(true).write(true).open(path)
+    }
+}
+
+fn set_dir_owner_only(dir: &Path) -> Result<(), std::io::Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
+    Ok(())
+}
+
+/// Set POSIX `0600` permissions on a Unix Domain Socket path after binding.
+pub fn restrict_socket_permissions(path: &Path) -> Result<(), std::io::Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}

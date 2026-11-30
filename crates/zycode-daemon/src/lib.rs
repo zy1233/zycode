@@ -1,0 +1,488 @@
+//! Independent `zycode-daemon` background service implementing RM-1, RM-2, RM-3, and RM-7.
+
+pub mod engine;
+pub mod lifecycle;
+pub mod session_bus;
+pub mod transport;
+pub mod workspace;
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use thiserror::Error;
+use tokio::net::TcpListener;
+use tokio::sync::{Mutex, Notify};
+use tokio::task::JoinHandle;
+use zycode_protocol::{
+    BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, PROTOCOL_VERSION,
+    RpcError, SessionMeta, SessionStatus, SteerResponse, daemon_ipc_endpoint, error_codes,
+    resolve_home,
+};
+
+use crate::engine::{MockWorker, PythonAcpWorker, PythonWorkerConfig, SessionWorker};
+use crate::lifecycle::{
+    DaemonInstanceLock, LifecycleError, cleanup_runtime_files, generate_and_write_token,
+    now_unix_ms, restrict_socket_permissions, write_discovery_atomic,
+};
+use crate::session_bus::{RingConfig, SessionBus};
+use crate::transport::{serve_ipc_stream, serve_ws_stream};
+use crate::workspace::TrustedRepoGate;
+
+#[derive(Debug, Error)]
+pub enum DaemonError {
+    #[error("could not resolve zycode home directory")]
+    NoHome,
+    #[error("lifecycle error: {0}")]
+    Lifecycle(#[from] LifecycleError),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Configuration for starting a [`DaemonServer`].
+#[derive(Debug, Clone)]
+pub struct DaemonConfig {
+    /// Explicit home override (`None` resolves via RM-7 `ZYCODE_HOME > PI_HOME > ~/.zycode`).
+    pub home: Option<PathBuf>,
+    /// Localhost WebSocket port (`0` asks OS for an ephemeral port on `127.0.0.1`).
+    pub ws_port: u16,
+    /// Continuous idle grace duration before auto-exit (`None` disables idle exit for system-service mode).
+    pub idle_timeout: Option<Duration>,
+    /// Bounded event ring-buffer limits (defaults to RM-1 `2,048` events / `8 MiB`).
+    pub ring_config: RingConfig,
+    /// Use in-process [`MockWorker`] instead of spawning `pi-python` ACP workers.
+    pub use_mock_engine: bool,
+    /// Command used to spawn `pi-python` ACP workers when `use_mock_engine == false`.
+    pub python_worker: PythonWorkerConfig,
+}
+
+impl Default for DaemonConfig {
+    fn default() -> Self {
+        Self {
+            home: None,
+            ws_port: 0,
+            idle_timeout: Some(Duration::from_secs(600)),
+            ring_config: RingConfig::default(),
+            use_mock_engine: false,
+            python_worker: PythonWorkerConfig::discover(),
+        }
+    }
+}
+
+struct ManagedSession {
+    bus: Arc<SessionBus>,
+    worker: SessionWorker,
+}
+
+/// Shared runtime state held by the daemon across IPC and WebSocket handlers.
+pub struct DaemonState {
+    pub home: PathBuf,
+    pub daemon_epoch: String,
+    pub token: String,
+    pub workspace_gate: Arc<TrustedRepoGate>,
+    pub attached_clients: AtomicUsize,
+    ring_config: RingConfig,
+    use_mock_engine: bool,
+    python_worker: PythonWorkerConfig,
+    sessions: Mutex<HashMap<String, ManagedSession>>,
+    shutdown_flag: AtomicBool,
+    shutdown_notify: Notify,
+}
+
+impl DaemonState {
+    pub fn default_engine_name(&self) -> &'static str {
+        if self.use_mock_engine {
+            "mock"
+        } else {
+            "python"
+        }
+    }
+
+    pub fn request_shutdown(&self) {
+        if !self.shutdown_flag.swap(true, Ordering::SeqCst) {
+            self.shutdown_notify.notify_waiters();
+        }
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        self.shutdown_flag.load(Ordering::SeqCst)
+    }
+
+    pub async fn wait_shutdown(&self) {
+        if self.is_shutting_down() {
+            return;
+        }
+        self.shutdown_notify.notified().await;
+    }
+
+    pub async fn get_session_bus(&self, session_id: &str) -> Option<Arc<SessionBus>> {
+        self.sessions
+            .lock()
+            .await
+            .get(session_id)
+            .map(|s| Arc::clone(&s.bus))
+    }
+
+    pub async fn list_sessions(&self) -> Vec<SessionMeta> {
+        let buses: Vec<Arc<SessionBus>> = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .map(|s| Arc::clone(&s.bus))
+            .collect();
+        let mut out = Vec::with_capacity(buses.len());
+        for b in buses {
+            out.push(b.snapshot().await.session_meta);
+        }
+        out
+    }
+
+    pub async fn activity_counts(&self) -> (usize, usize, usize) {
+        let buses: Vec<Arc<SessionBus>> = self
+            .sessions
+            .lock()
+            .await
+            .values()
+            .map(|s| Arc::clone(&s.bus))
+            .collect();
+        let mut active_turns = 0usize;
+        let mut pending_approvals = 0usize;
+        for bus in &buses {
+            if bus.is_busy().await {
+                active_turns += 1;
+            }
+            pending_approvals += bus.pending_approval_count().await;
+        }
+        (active_turns, pending_approvals, buses.len())
+    }
+
+    pub async fn create_session(
+        &self,
+        req: CreateSessionRequest,
+    ) -> Result<CreateSessionResponse, RpcError> {
+        let session_id = req
+            .session_id
+            .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+        let engine_choice = req
+            .engine
+            .unwrap_or_else(|| self.default_engine_name().to_owned());
+
+        let meta = SessionMeta {
+            session_id: session_id.clone(),
+            cwd: req.cwd.clone(),
+            status: SessionStatus::Idle,
+            engine: engine_choice.clone(),
+            model: None,
+            thinking_level: "off".to_owned(),
+            permission_mode: req.permission_mode.unwrap_or_else(|| "ask".to_owned()),
+            worktree_path: None,
+        };
+        let bus = Arc::new(SessionBus::new(
+            self.daemon_epoch.clone(),
+            meta,
+            self.ring_config,
+        ));
+
+        let worker = if engine_choice == "mock" || self.use_mock_engine {
+            SessionWorker::Mock(MockWorker::new(Arc::clone(&bus)))
+        } else {
+            let py = PythonAcpWorker::start(
+                &self.python_worker,
+                &self.home,
+                Path::new(&req.cwd),
+                session_id.clone(),
+                Arc::clone(&bus),
+            )
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            SessionWorker::Python(py)
+        };
+
+        self.sessions
+            .lock()
+            .await
+            .insert(session_id.clone(), ManagedSession { bus, worker });
+
+        Ok(CreateSessionResponse {
+            session_id,
+            daemon_epoch: self.daemon_epoch.clone(),
+            engine: engine_choice,
+        })
+    }
+
+    pub async fn submit_prompt(&self, session_id: &str, text: String) -> Result<String, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .submit_prompt(text)
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
+    pub async fn cancel_session(&self, session_id: &str) -> Result<(), RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .cancel()
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
+    pub async fn steer_session(
+        &self,
+        session_id: &str,
+        steer_id: String,
+        text: String,
+    ) -> Result<SteerResponse, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .steer(steer_id, text)
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
+    pub async fn ask_btw(
+        &self,
+        session_id: &str,
+        btw_id: String,
+        text: String,
+        history: Vec<Value>,
+    ) -> Result<BtwResponse, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .ask_btw(btw_id, text, history)
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
+    async fn clone_worker(&self, session_id: &str) -> Result<SessionWorker, RpcError> {
+        let guard = self.sessions.lock().await;
+        let managed = guard.get(session_id).ok_or_else(|| {
+            RpcError::new(
+                error_codes::SESSION_NOT_FOUND,
+                format!("unknown session: {session_id}"),
+            )
+        })?;
+        Ok(match &managed.worker {
+            SessionWorker::Python(w) => SessionWorker::Python(Arc::clone(w)),
+            SessionWorker::Mock(w) => SessionWorker::Mock(Arc::clone(w)),
+        })
+    }
+}
+
+/// Running `zycode-daemon` server instance holding the single-instance lock and listeners.
+pub struct DaemonServer {
+    _lock: DaemonInstanceLock,
+    discovery: DaemonDiscovery,
+    state: Arc<DaemonState>,
+    tasks: Vec<JoinHandle<()>>,
+}
+
+impl DaemonServer {
+    /// Start `zycode-daemon`, acquiring `daemon.lock`, writing `daemon.token` & `daemon.json`,
+    /// and binding Local IPC + Localhost WebSocket listeners.
+    pub async fn start(config: DaemonConfig) -> Result<Self, DaemonError> {
+        let resolved = resolve_home(config.home.as_deref()).ok_or(DaemonError::NoHome)?;
+        let home = resolved.write_path;
+
+        // RM-2: exclusive OS single-instance lock MUST be acquired before touching any runtime file.
+        let lock = DaemonInstanceLock::acquire(&home)?;
+        let token = generate_and_write_token(&home)?;
+        let daemon_epoch = uuid::Uuid::now_v7().to_string();
+        let ipc_endpoint = daemon_ipc_endpoint(&home);
+
+        // Bind Localhost WS first so ws_port is concrete before publishing daemon.json.
+        let ws_listener = TcpListener::bind(("127.0.0.1", config.ws_port)).await?;
+        let ws_port = ws_listener.local_addr()?.port();
+
+        let state = Arc::new(DaemonState {
+            home: home.clone(),
+            daemon_epoch: daemon_epoch.clone(),
+            token,
+            workspace_gate: Arc::new(TrustedRepoGate::new(home.clone())),
+            attached_clients: AtomicUsize::new(0),
+            ring_config: config.ring_config,
+            use_mock_engine: config.use_mock_engine,
+            python_worker: config.python_worker,
+            sessions: Mutex::new(HashMap::new()),
+            shutdown_flag: AtomicBool::new(false),
+            shutdown_notify: Notify::new(),
+        });
+
+        let mut tasks = Vec::new();
+
+        // Bind Local IPC listener
+        #[cfg(unix)]
+        {
+            let sock_path = PathBuf::from(&ipc_endpoint);
+            if sock_path.exists() {
+                let _ = std::fs::remove_file(&sock_path);
+            }
+            let uds_listener = tokio::net::UnixListener::bind(&sock_path)?;
+            restrict_socket_permissions(&sock_path)?;
+            let ipc_state = Arc::clone(&state);
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = ipc_state.wait_shutdown() => break,
+                        res = uds_listener.accept() => {
+                            match res {
+                                Ok((stream, _)) => {
+                                    let st = Arc::clone(&ipc_state);
+                                    tokio::spawn(async move {
+                                        serve_ipc_stream(stream, st).await;
+                                    });
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+
+        #[cfg(windows)]
+        {
+            use tokio::net::windows::named_pipe::ServerOptions;
+            let pipe_name = ipc_endpoint.clone();
+            let first_pipe = ServerOptions::new()
+                .first_pipe_instance(true)
+                .create(&pipe_name)?;
+            let ipc_state = Arc::clone(&state);
+            tasks.push(tokio::spawn(async move {
+                let mut server = first_pipe;
+                loop {
+                    tokio::select! {
+                        _ = ipc_state.wait_shutdown() => break,
+                        res = server.connect() => {
+                            if res.is_err() {
+                                break;
+                            }
+                            let connected = server;
+                            let st = Arc::clone(&ipc_state);
+                            tokio::spawn(async move {
+                                serve_ipc_stream(connected, st).await;
+                            });
+                            match ServerOptions::new().create(&pipe_name) {
+                                Ok(next) => server = next,
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+
+        // Spawn Localhost WebSocket accept loop
+        {
+            let ws_state = Arc::clone(&state);
+            tasks.push(tokio::spawn(async move {
+                loop {
+                    tokio::select! {
+                        _ = ws_state.wait_shutdown() => break,
+                        res = ws_listener.accept() => {
+                            match res {
+                                Ok((stream, _)) => {
+                                    let st = Arc::clone(&ws_state);
+                                    tokio::spawn(async move {
+                                        serve_ws_stream(stream, st).await;
+                                    });
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+
+        // RM-2 decoupled idle exit task: never exits while active turns, pending approvals, or attached clients exist.
+        if let Some(idle_timeout) = config.idle_timeout {
+            let idle_state = Arc::clone(&state);
+            tasks.push(tokio::spawn(async move {
+                let check_every =
+                    (idle_timeout / 4).clamp(Duration::from_millis(25), Duration::from_secs(5));
+                let mut idle_since: Option<Instant> = None;
+                loop {
+                    tokio::select! {
+                        _ = idle_state.wait_shutdown() => break,
+                        _ = tokio::time::sleep(check_every) => {
+                            let (active, approvals, _) = idle_state.activity_counts().await;
+                            let clients = idle_state.attached_clients.load(Ordering::SeqCst);
+                            if active == 0 && approvals == 0 && clients == 0 {
+                                let start = *idle_since.get_or_insert_with(Instant::now);
+                                if start.elapsed() >= idle_timeout {
+                                    idle_state.request_shutdown();
+                                    break;
+                                }
+                            } else {
+                                idle_since = None;
+                            }
+                        }
+                    }
+                }
+            }));
+        }
+
+        // Publish daemon.json atomically ONLY after listeners are bound and ready!
+        let discovery = DaemonDiscovery {
+            pid: std::process::id(),
+            daemon_epoch,
+            daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            ipc_endpoint,
+            ws_port,
+            started_at_ms: now_unix_ms(),
+        };
+        write_discovery_atomic(&home, &discovery)?;
+
+        Ok(Self {
+            _lock: lock,
+            discovery,
+            state,
+            tasks,
+        })
+    }
+
+    pub fn discovery(&self) -> &DaemonDiscovery {
+        &self.discovery
+    }
+
+    pub fn token(&self) -> &str {
+        &self.state.token
+    }
+
+    pub fn state(&self) -> Arc<DaemonState> {
+        Arc::clone(&self.state)
+    }
+
+    /// Trigger graceful shutdown and wait for accept loops to exit.
+    pub async fn shutdown(mut self) {
+        self.state.request_shutdown();
+        for task in self.tasks.drain(..) {
+            let _ = task.await;
+        }
+        cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
+    }
+
+    /// Block until shutdown is triggered (via `drain_and_restart`, idle timeout, or signal).
+    pub async fn run_until_shutdown(mut self) {
+        self.state.wait_shutdown().await;
+        for task in self.tasks.drain(..) {
+            let _ = task.await;
+        }
+        cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
+    }
+}
+
+impl Drop for DaemonServer {
+    fn drop(&mut self) {
+        self.state.request_shutdown();
+        for task in &self.tasks {
+            task.abort();
+        }
+        cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
+    }
+}

@@ -1,0 +1,86 @@
+//! Standalone `zycode-daemon` executable entrypoint (RM-2 independent OS process).
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use zycode_daemon::lifecycle::LifecycleError;
+use zycode_daemon::{DaemonConfig, DaemonError, DaemonServer};
+
+/// Exit code returned when another `zycode-daemon` already holds `daemon.lock` (RM-2).
+const EXIT_ALREADY_RUNNING: u8 = 0;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .init();
+
+    let mut cfg = DaemonConfig::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--home" => {
+                if let Some(val) = args.next() {
+                    cfg.home = Some(PathBuf::from(val));
+                }
+            }
+            "--ws-port" => {
+                if let Some(val) = args.next()
+                    && let Ok(port) = val.parse::<u16>()
+                {
+                    cfg.ws_port = port;
+                }
+            }
+            "--idle-timeout-secs" => {
+                if let Some(val) = args.next()
+                    && let Ok(secs) = val.parse::<u64>()
+                {
+                    cfg.idle_timeout = if secs == 0 {
+                        None
+                    } else {
+                        Some(Duration::from_secs(secs))
+                    };
+                }
+            }
+            "--mock-engine" => {
+                cfg.use_mock_engine = true;
+            }
+            "--version" | "-V" => {
+                println!("zycode-daemon {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            _ => {}
+        }
+    }
+
+    match DaemonServer::start(cfg).await {
+        Ok(server) => {
+            tracing::info!(
+                epoch = %server.discovery().daemon_epoch,
+                ipc = %server.discovery().ipc_endpoint,
+                ws_port = server.discovery().ws_port,
+                "zycode-daemon listening"
+            );
+            let st = server.state();
+            tokio::spawn(async move {
+                let _ = tokio::signal::ctrl_c().await;
+                st.request_shutdown();
+            });
+            server.run_until_shutdown().await;
+            ExitCode::SUCCESS
+        }
+        Err(DaemonError::Lifecycle(LifecycleError::AlreadyRunning(lock_path))) => {
+            tracing::info!(lock = %lock_path.display(), "another zycode-daemon already owns lock; exiting cleanly");
+            ExitCode::from(EXIT_ALREADY_RUNNING)
+        }
+        Err(err) => {
+            eprintln!("zycode-daemon failed to start: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
