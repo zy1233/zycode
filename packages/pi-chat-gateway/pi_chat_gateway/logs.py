@@ -21,7 +21,7 @@ from .render.text import REDACTED, Redactor
 
 LOG_FILE = Path("chat") / "logs" / "gateway.log"
 # Libraries that log whole requests (with their query) or every frame at DEBUG.
-NOISY_LOGGERS = ("websockets", "httpcore", "urllib3", "hpack", "asyncio")
+NOISY_LOGGERS = ("websockets", "httpcore", "urllib3", "hpack", "asyncio", "aibot")
 _SECRET_QUERY = re.compile(
     r"(?i)\b(access_key|ticket|app_secret|secret|tenant_access_token|access_token|token)"
     r"=([^&\s'\"]+)"
@@ -50,6 +50,21 @@ class RedactingFilter(logging.Filter):
         return True
 
 
+class ScrubbingFormatter(logging.Formatter):
+    """Scrubs the whole line, the traceback included: the filter sees the message only, and the
+    traceback is added after it (an exception text can hold a secret; review of PR 158, 15)."""
+
+    def __init__(self, fmt: str, redact: Redactor) -> None:
+        super().__init__(fmt)
+        self._redact = redact
+
+    def format(self, record: logging.LogRecord) -> str:
+        return scrub(super().format(record), self._redact)
+
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+
 def open_private_log(path: Path) -> None:
     """Create *path* mode 600 if it is new, and make an older, looser file private."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -65,12 +80,13 @@ def setup_logging(home: Path, verbose: bool, secrets: Iterable[str] = ()) -> Non
         logging.StreamHandler(sys.stderr),
         logging.FileHandler(path, encoding="utf-8"),
     ]
-    redacting = RedactingFilter(Redactor(secrets))
+    redact = Redactor(secrets)
+    redacting = RedactingFilter(redact)
     for handler in handlers:
         handler.addFilter(redacting)
+        handler.setFormatter(ScrubbingFormatter(LOG_FORMAT, redact))
     logging.basicConfig(
         level=logging.DEBUG if verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         handlers=handlers,
         force=True,
     )

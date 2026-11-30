@@ -83,7 +83,8 @@ _ZH: Final[dict[str, str]] = {
     "mode_refused_auto": "配置没有允许 auto（chat.toml 的 allow_auto）。",
     "mode_unknown": "不认识的模式：{mode}。可选：ask{auto}",
     "mode_forced_back": "会话处于 {mode}，网关已把它切回 {target}。聊天里只用 ask 或 auto。",
-    "mode_unsafe": "会话处于 {mode}，而且没能切回 ask，所以没有把消息交给它。",
+    "mode_unsafe": "会话处于 {mode}，而且没能切换到 {target}，所以没有把消息交给它。",
+    "mode_unknown_value": "未知模式",
     "option_list": "{label}：{current}。可选：{values}",
     "option_set": "{label}：{value}",
     "option_missing": "这个 agent 没有公布 {label} 配置项。",
@@ -197,9 +198,10 @@ _EN: Final[dict[str, str]] = {
         "The chat uses ask or auto only."
     ),
     "mode_unsafe": (
-        "The session is in {mode} and could not be put back to ask, so the message was "
+        "The session is in {mode} and could not be put in {target}, so the message was "
         "not given to it."
     ),
+    "mode_unknown_value": "an unknown mode",
     "option_list": "{label}: {current}. Choices: {values}",
     "option_set": "{label}: {value}",
     "option_missing": "This agent does not offer a {label} option.",

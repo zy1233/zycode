@@ -263,6 +263,41 @@ async def test_the_lock_files_are_out_of_the_sessions_folder_and_go_with_the_ses
     assert not Path(metadata.path).exists() and not lock.exists()
 
 
+async def test_the_first_turn_of_a_new_chat_holds_the_file_to_its_end(tmp_path: Path):
+    """A deferred session has no file before its first message; the hold that began before it
+    takes the lock with that first write, not only for the write (review of PR 158, finding 7).
+    """
+    repo = JsonlSessionRepo(tmp_path)
+    session = await repo.create({"cwd": str(tmp_path), "deferred": True})
+    path = Path((await session.get_metadata()).path)
+    async with session.writing():
+        assert not path.exists() and not file_lock.lock_path(path).exists(), "nothing on disk yet"
+        await session.append_message(_user("first"))
+        assert _another_process_tries(path) == "busy", "the turn holds the file"
+        await session.append_message(_user("second"))
+        assert _another_process_tries(path) == "busy"
+    assert _another_process_tries(path) == "got"
+    assert await _user_texts_on_the_path(path) == ["first", "second"]
+
+
+async def test_a_blank_new_chat_leaves_no_lock_file(tmp_path: Path):
+    repo = JsonlSessionRepo(tmp_path)
+    session = await repo.create({"cwd": str(tmp_path), "deferred": True})
+    async with session.writing():
+        pass
+    assert not (tmp_path / ".locks").exists()
+
+
+async def test_a_relative_sessions_folder_is_locked_too(tmp_path: Path, monkeypatch):
+    """``PI_HOME=.pi`` gives relative paths: the lock must not turn off (finding 20)."""
+    monkeypatch.chdir(tmp_path)
+    path = Path("s.jsonl")
+    session = await _new_session(path)
+    await session.append_message(_user("one"))
+    async with session.writing():
+        assert _another_process_tries(tmp_path / "s.jsonl") == "busy"
+
+
 # -- a turn -------------------------------------------------------------------------------------
 
 

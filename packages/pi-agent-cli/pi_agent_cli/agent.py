@@ -2075,7 +2075,9 @@ def _client_label(info: Implementation | None) -> str:
     """``zycode-chat 0.1.0``: the client that this process serves, for a session's lock file."""
     if info is None:
         return ""
-    return " ".join(part for part in (info.name, info.version) if part)
+    label = " ".join(str(part) for part in (info.name, info.version) if part)
+    # The peer names itself, and the text reaches the next client's error: printable, short.
+    return "".join(ch for ch in label if ch.isprintable())[:64]
 
 
 def session_in_use_error(holder: Mapping[str, Any] | None) -> RequestError:
@@ -2085,7 +2087,8 @@ def session_in_use_error(holder: Mapping[str, Any] | None) -> RequestError:
         f"This chat is in use in another zycode process{file_lock.describe_holder(shown)}: one "
         "process writes a chat at a time. Try again when its turn there has ended."
     )
-    data: dict[str, Any] = {"reason": "session_in_use"}
+    # ``message`` too: clients that show ``data.message`` (zypi's pager does) show the text.
+    data: dict[str, Any] = {"reason": "session_in_use", "message": message}
     if shown:
         data["holder"] = shown
     return RequestError(-32602, message, data)

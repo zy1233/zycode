@@ -14,6 +14,11 @@ things are done to text before it goes out (design section 7):
    as text.
 
 Code blocks and inline code are left as they are, except for redaction.
+
+The regular expressions do the common forms. Then a CommonMark parser reads the result
+(``_live_markup``): if it still finds a link, an image or HTML outside code, every link and tag
+opener of the text, code included, gets a zero-width space, so no renderer reads one. That
+is ugly, and it is rare: a gap in the expressions cannot reach a platform (review of PR 158).
 """
 
 from __future__ import annotations
@@ -21,6 +26,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+from markdown_it import MarkdownIt
 
 REDACTED = "[redacted]"
 _ZWSP = "​"
@@ -40,13 +47,35 @@ _PATTERNS = [
 ]
 
 _FENCE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)$")
-_INLINE_CODE = re.compile(r"(`+)(.+?)\1", re.S)
-_IMAGE = re.compile(r"!\[([^\]\n]*)\]\(([^)\s]*)(?:\s+\"[^\"]*\")?\)")
-_LINK = re.compile(r"\[([^\]\n]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+# A code span: not after a backslash, and not across a blank line (CommonMark).
+_INLINE_CODE = re.compile(r"(?<!\\)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.S)
+# Bounded, so that a long line of brackets costs little (each start scans 300 characters at most).
+# A target stops at ``(``: a URL with parentheses is not matched here, and the parser below
+# finds it; ``[a](`` repeated then costs a few characters per start, not 2048.
+_IMAGE = re.compile(r"!\[([^\]\n]{0,300})\]\(([^()\s]{0,2048})(?:\s+\"[^\"\n]{0,300}\")?\)")
+_IMAGE_REF = re.compile(r"!\[([^\]\n]{0,300})\](?:\[[^\]\n]{0,300}\])?")
+_LINK = re.compile(r"\[([^\]\n]{1,300})\]\(([^()\s]{1,2048})(?:\s+\"[^\"\n]{0,300}\")?\)")
+_REF_DEFINITION = re.compile(r"^( {0,3}\[[^\]\n]{1,300}\]:)[ \t]*(\S+)", re.M)
 _AUTOLINK = re.compile(r"<((?:https?|ftp|mailto):[^>\s]+)>", re.I)
-_BARE_URL = re.compile(r"\b((?:https?|ftp)://[^\s<>`\"']+)", re.I)
-_TAG_START = re.compile(r"<(?=[A-Za-z/!?])")
+# Not after a letter or digit, so ``_https://x_`` is found too; ``www.`` and ``//host`` as well.
+_BARE_URL = re.compile(
+    r"(?<![A-Za-z0-9])((?:(?:https?|ftp):)?//[^\s<>`\"']+|www\.[^\s<>`\"']+)", re.I
+)
+# Tags, and the mention forms of Slack and WeCom (``<@U1>``, ``<#C1|x>``, ``<!channel>``).
+_TAG_START = re.compile(r"<(?=[A-Za-z/!?@#])")
+# What the last resort breaks: link and image openers, reference forms, URL schemes, tags.
+_DEFANG = re.compile(r"(?<=\])(?=[(\[:])|(?<=!)(?=\[)|(?<=:)(?=//)|(?<=<)(?=\S)|(?<=www)(?=\.)")
+_PARSER = MarkdownIt("commonmark")
+_HOLDER = re.compile(r"\x00(\d+)\x00")
 _TRAILING = ".,;:!?)]}'\""
+
+
+# The start of a token that the patterns above would replace once it is long enough.
+_TOKEN_START = re.compile(
+    r"(?:\bsk-|\bAKIA|\bgh[pousr]_|\bgithub_pat_|\bxox[abprs]-|\beyJ|-----BEGIN)[^\s]*$"
+)
+# Characters of a known secret that a card in progress may show at its end.
+_HELD_PREFIX = 4
 
 
 class Redactor:
@@ -54,7 +83,31 @@ class Redactor:
         values = sorted(
             {s for s in secrets if s and len(s) >= _MIN_SECRET_LENGTH}, key=len, reverse=True
         )
+        self._values = values
         self._exact = re.compile("|".join(re.escape(v) for v in values)) if values else None
+
+    def hold_back(self, text: str) -> str:
+        """*text* without an end that may be the start of a secret.
+
+        Text in progress arrives in pieces, and a token can come over several of them; the
+        exact match sees a whole value only. So a card that is still changing does not show
+        an end that is the start of a known secret (more than three characters of it) or of a
+        token in a known format: it shows once the next piece came (review of PR 158, 4).
+        """
+        cut = len(text)
+        for value in self._values:
+            window = text[-(len(value) - 1) :] if len(value) > 1 else ""
+            for i, ch in enumerate(window):
+                rest = len(window) - i
+                if rest < _HELD_PREFIX:
+                    break
+                if ch == value[0] and value.startswith(window[i:]):
+                    cut = min(cut, len(text) - rest)
+                    break
+        match = _TOKEN_START.search(text)
+        if match:
+            cut = min(cut, match.start())
+        return text[:cut]
 
     def __call__(self, text: str) -> str:
         if self._exact is not None:
@@ -88,7 +141,9 @@ def _neutralize_plain(text: str) -> str:
     text = _IMAGE.sub(
         lambda m: hold(f"[image: {m.group(1) or 'untitled'}] {_code_span(m.group(2))}"), text
     )
+    text = _IMAGE_REF.sub(lambda m: hold(f"[image: {m.group(1) or 'untitled'}]"), text)
     text = _LINK.sub(lambda m: hold(f"{m.group(1)} ({_code_span(m.group(2))})"), text)
+    text = _REF_DEFINITION.sub(lambda m: hold(f"{m.group(1)} {_code_span(m.group(2))}"), text)
     text = _AUTOLINK.sub(lambda m: hold(_code_span(m.group(1))), text)
 
     def bare(m: re.Match[str]) -> str:
@@ -97,7 +152,10 @@ def _neutralize_plain(text: str) -> str:
 
     text = _BARE_URL.sub(bare, text)
     text = _TAG_START.sub("<" + _ZWSP, text)
-    return re.sub(r"\x00(\d+)\x00", lambda m: holders[int(m.group(1))], text)
+    # A holder can hold another one (an image inside a link): restore until none is left.
+    while "\x00" in text:
+        text = _HOLDER.sub(lambda m: holders[int(m.group(1))], text)
+    return text
 
 
 def _neutralize_line_runs(text: str) -> str:
@@ -112,18 +170,54 @@ def _neutralize_line_runs(text: str) -> str:
     return "".join(out)
 
 
+def _opens_fence(line: str) -> re.Match[str] | None:
+    """A fence line by CommonMark: the info string of a backtick fence has no backtick."""
+    match = _FENCE.match(line)
+    if match and match.group("fence")[0] == "`" and "`" in match.group("info"):
+        return None
+    return match
+
+
+def _live_markup(text: str) -> bool:
+    """Whether a CommonMark renderer finds a link, an image or HTML in *text*."""
+    if "](" not in text and "]:" not in text and "<" not in text:
+        return False  # a link, an image or a tag needs one of these: no parse (it is slow)
+    for token in _PARSER.parse(text):
+        if token.type == "html_block":
+            return True
+        for child in token.children or ():
+            if child.type in ("link_open", "image", "html_inline"):
+                return True
+    return False
+
+
+def defang(text: str) -> str:
+    """Every link opener, reference form, URL scheme and tag opener of *text* broken by a
+    zero-width space, code included: the last resort when the regular expressions missed one."""
+    return _DEFANG.sub(_ZWSP, text)
+
+
+def guard(text: str) -> str:
+    """*text* if no renderer finds a link, an image or HTML in it; else ``defang(text)``."""
+    return defang(text) if _live_markup(text) else text
+
+
 def sanitize(text: str, redact: Redactor | None = None) -> str:
     """The agent's Markdown, safe for a card: redacted, no fetchable links, no platform tags."""
     text = text.replace("\x00", "")  # the placeholders of _neutralize_plain use it
     if redact is not None:
         text = redact(text)
+    return guard(_sanitize_markdown(text))
+
+
+def _sanitize_markdown(text: str) -> str:
     lines = text.split("\n")
     out: list[str] = []
     prose: list[str] = []
     fence: str | None = None
     for line in lines:
         if fence is None:
-            match = _FENCE.match(line)
+            match = _opens_fence(line)
             if match:
                 if prose:
                     out.append(_neutralize_line_runs("\n".join(prose)))
@@ -191,7 +285,7 @@ def split_markdown(text: str, max_bytes: int) -> list[str]:
                 close_piece()
             current.append(chunk)
             size += added
-        match = _FENCE.match(line)
+        match = _opens_fence(line)
         if fence is None and match:
             fence = _Fence(match.group("fence"), match.group("info"))
         elif fence is not None and _closes(line, fence.marker):

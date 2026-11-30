@@ -257,6 +257,11 @@ class Gateway:
             name, _, rest = text[1:].partition(" ")
             project = self.config.project(name)
             if project is not None:
+                runner = self.runners.get(key)
+                if runner is not None and runner.busy and runner.project.name != project.name:
+                    # As ``/project``: a turn of the other project runs (review of PR 158, 13).
+                    await runner.notify(self.t("busy_later"), color="orange")
+                    return None, message
                 self._dm_projects[(chat.platform, chat.chat_id)] = project.name
                 return project, _with_text(message, rest.strip())
         if chosen:

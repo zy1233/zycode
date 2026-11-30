@@ -302,3 +302,24 @@ async def test_no_reactions_and_images_are_decrypted_by_the_sdk():
     )
     assert mime == "image/png" and client.calls[-1] == ("download", "https://x/1", "k")
     assert not adapter.capabilities.threads and not adapter.capabilities.reactions
+
+
+def test_the_sdk_prints_nothing_and_keeps_frames_out_of_the_log(capsys, caplog):
+    """The SDK's own logger prints every frame to stderr (review of PR 158, finding 5)."""
+    import logging
+
+    adapter = WeComAdapter(PlatformConfig(id="w", type="wecom"), {"bot_id": "b", "secret": "s"})
+    client = adapter._make_client()
+    with caplog.at_level(logging.DEBUG, logger="aibot"):
+        client._logger.debug("Received push message: %s", '{"aeskey": "SECRETAESKEY=="}')
+        client._logger.info("Authenticated")
+    assert capsys.readouterr().err == ""
+    assert "SECRETAESKEY" not in caplog.text and "Authenticated" in caplog.text
+
+
+async def test_a_takeover_by_another_connection_is_not_fought():
+    _, client, _, sink = await _adapter()
+    await client.handlers["event.disconnected_event"]({"body": {}})
+    assert client.calls[-1] == ("disconnect",)
+    await _say(client, "after")
+    assert sink.messages == [], "this gateway gave way"

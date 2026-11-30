@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..texts import Texts
-from .text import Redactor, preview, sanitize, split_markdown, tail, utf8_len
+from .text import Redactor, guard, preview, sanitize, split_markdown, tail, utf8_len
 from .view import TurnView
 
 # Feishu refuses a card above 30 KB. Leave room for the JSON around the text.
@@ -110,18 +110,19 @@ def turn_card(
         blocks.append(tools)
     budget = max_bytes - utf8_len(tools) - 512
     if show_thinking and view.thought:
-        thought = sanitize(view.thought, redact)
         thought_budget = max(512, budget // 4)
-        quoted = "\n".join("> " + line for line in tail(thought, thought_budget).split("\n"))
+        thought = _live_end(view.thought, thought_budget, redact, finished=view.finished)
+        quoted = "\n".join("> " + line for line in thought.split("\n"))
         blocks.append(quoted)
         budget -= utf8_len(quoted)
-    answer = sanitize(view.text, redact) if view.text else ""
     overflow: list[Card] = []
-    if answer:
+    if view.text:
         if not view.finished:
-            blocks.append(tail(answer, max(1024, budget)))
+            blocks.append(_live_end(view.text, max(1024, budget), redact, finished=False))
         else:
-            pieces = split_markdown(answer, max(1024, budget))
+            answer = sanitize(view.text, redact)
+            # A cut can fall inside inline code (a very long line): each piece is checked.
+            pieces = [guard(piece) for piece in split_markdown(answer, max(1024, budget))]
             blocks.append(pieces[0])
             if len(pieces) > 1:
                 blocks.append(t("answer_continued"))
@@ -143,9 +144,31 @@ def turn_card(
         color=COLORS[view.status],
         blocks=tuple(blocks) or (t("status_thinking") + "...",),
         note=note,
-        summary=preview(view.text or title, 60),
+        # The line of the chat list and of a push: the same rules as the body.
+        summary=preview(sanitize(_held(view.text, redact, view.finished), redact), 60)
+        if view.text
+        else preview(title, 60),
     )
     return card, overflow
+
+
+def _held(text: str, redact: Redactor | None, finished: bool) -> str:
+    hold_back = getattr(redact, "hold_back", None)
+    return text if finished or hold_back is None else hold_back(text)
+
+
+def _live_end(text: str, max_bytes: int, redact: Redactor | None, *, finished: bool) -> str:
+    """The end of *text* that a card in progress shows, safe to post.
+
+    Redacted first (a cut inside a secret would hide it from the exact match), then cut, then
+    neutralized: a cut inside a code block drops its opening fence, and what was code is prose
+    from then on, so it is the cut text that must be checked (review of PR 158, 2 D)."""
+    held = _held(text, redact, finished)
+    redacted = redact(held) if redact is not None else held
+    shown = sanitize(tail(redacted, max_bytes))
+    if utf8_len(shown) > max_bytes:
+        shown = guard(tail(shown, max_bytes))
+    return shown
 
 
 def request_text(tool_call: Any, fallback_raw_input: Any = None) -> str:

@@ -12,6 +12,7 @@ import os
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from gateway_support import (
@@ -26,6 +27,7 @@ from gateway_support import (
 )
 
 from conftest import mock_agent_command, tool_agent_command
+from pi_chat_gateway.backend import AgentProcess
 from pi_chat_gateway.identity import Pairing
 from pi_chat_gateway.platforms.base import InboundMessage
 from pi_chat_gateway.platforms.fake import FakePlatform
@@ -211,12 +213,68 @@ async def test_always_approve_from_agent_toml_is_put_back_to_ask(home: Path, pro
     config = make_config(home, project)
     env = {**MOCK, **_write_call("unused.txt", "x")}
     async with running_gateway(config, command=mock_agent_command(), agent_env=env) as (
-        _,
+        gateway,
         platform,
     ):
         await platform.say("hello")
         await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
         assert T("mode_forced_back", mode="always-approve", target="ask") in notices_text(platform)
+        (runner,) = gateway.runners.values()
+        assert runner.mode == "ask"
+
+
+async def test_a_session_that_cannot_leave_always_approve_is_never_prompted(
+    home: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The refusal sticks: the second message checks the mode again (review of PR 158, 1)."""
+    (home / "agent.toml").write_text('permission = "always-approve"\n', encoding="utf-8")
+
+    async def fails(self, session_id: str, mode: str) -> None:
+        raise RuntimeError("set_mode refused")
+
+    monkeypatch.setattr(AgentProcess, "set_mode", fails)
+    config = make_config(home, project)
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        _,
+        platform,
+    ):
+        unsafe = T("mode_unsafe", mode="always-approve", target="ask")
+        for attempt in (1, 2):
+            await platform.say(f"hello ({attempt})")
+            await platform.wait_for(
+                lambda n=attempt: notices_text(platform).count(unsafe) >= n, 120
+            )
+        assert finished_turn(platform) is None, "no turn ran"
+        assert "Hello from mock" not in notices_text(platform)
+
+
+async def test_a_mode_flip_in_a_turn_that_cannot_be_undone_stops_the_turn(
+    home: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    async def fails(self, session_id: str, mode: str) -> None:
+        raise RuntimeError("set_mode refused")
+
+    config = make_config(home, project)
+    env = _write_call("flipped.txt", "x")
+    async with running_gateway(config, command=tool_agent_command(), agent_env=env) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("write the file")
+        await platform.wait_for(lambda: _approval(platform) is not None, 120)
+        (runner,) = gateway.runners.values()
+        monkeypatch.setattr(AgentProcess, "set_mode", fails)
+        update = SimpleNamespace(session_update="current_mode_update", current_mode_id="auto")
+        await runner.on_update(update)
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        assert finished_turn(platform).card.title.endswith(T("status_cancelled"))
+        assert T("mode_unsafe", mode="auto", target="ask") in notices_text(platform)
+        await platform.say("again")
+        await platform.wait_for(
+            lambda: notices_text(platform).count(T("mode_unsafe", mode="auto", target="ask")) >= 2,
+            60,
+        )
+    assert not (project / "flipped.txt").exists()
 
 
 async def test_strangers_are_not_heard_and_pairing_works(home: Path, project: Path):

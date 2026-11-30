@@ -39,12 +39,21 @@ CONTENTS = {
 }
 
 
+def test_a_header_with_a_line_separator_is_one_line(tmp_path):
+    path = tmp_path / "s.jsonl"
+    header = {**HEADER, "cwd": "/work/a\u2028b"}
+    path.write_text(json.dumps(header, ensure_ascii=False) + "\n", encoding="utf-8")
+    assert [json.loads(line) for line in read_head_lines(path, 1)] == [header]
+
+
 @pytest.mark.parametrize("name", CONTENTS)
 @pytest.mark.parametrize("max_lines", [None, 0, 1, 2, 3, 5, 100, -1, -2])
 def test_head_lines_are_what_reading_everything_gives(tmp_path, name, max_lines):
     path = tmp_path / "f.txt"
     path.write_bytes(CONTENTS[name])
-    everything = path.read_text(encoding="utf-8").splitlines()
+    # A line ends at "\n" only (after universal newlines): U+2028 and friends stay in it.
+    text = path.read_text(encoding="utf-8")
+    everything = text.split("\n")[:-1] if text.endswith("\n") else text.split("\n") if text else []
     expected = everything if max_lines is None else everything[:max_lines]
     assert read_head_lines(path, max_lines) == expected
 

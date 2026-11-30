@@ -397,11 +397,13 @@ async def test_a_growing_answer_streams_and_any_other_change_replaces_the_card()
     assert not [n for n in calls.names() if n == "patch"], "an entity is never patched as a message"
 
 
-async def test_streaming_that_the_platform_ended_is_turned_on_again():
-    # The platform ends streaming mode 10 minutes after it was turned on (code 300309).
+@pytest.mark.parametrize("code", [300309, 200850])
+async def test_streaming_that_the_platform_ended_is_turned_on_again(code: int):
+    # The platform ends streaming mode 10 minutes after it was turned on (code 300309, or
+    # 200850, streaming timed out: the API gives both the same cure).
     calls = _Calls()
     adapter, live = await _live(calls, _turn("He"))
-    calls.queued["entity_text"] = [_fail(300309, "Card streaming closed")]
+    calls.queued["entity_text"] = [_fail(code, "Card streaming closed")]
     del calls.calls[:]
     await adapter.update_card(live.ref, _turn("Hello"))
     assert calls.names() == ["entity_text", "entity_settings", "entity_text"]

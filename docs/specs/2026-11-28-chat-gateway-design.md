@@ -462,6 +462,8 @@ approvers = []                   # 除所有者外，谁能审批这里的会话
 
 存在 `<home>/chat/credentials.toml`（`0600`），或系统的凭据管理器（macOS 钥匙串、Windows 凭据管理器、Linux Secret Service），按 `[[platforms]]` 的 `id` 分组。**不放进 `local.env`**，因为 agent 启动时会把 `local.env` 读进自己的环境，模型就能用 `bash` 读到。
 
+**这只挡住了环境变量这一条路。** agent 的 `read` 工具声明自己无害，`ask` 和 `auto` 都不问就执行，而这个文件就在 agent 自己的 home 里：一个让模型去读它的提示（来自所有者、群里列出的 `users`，或 agent 读到的网页、文件）会把平台密钥带进模型上下文、会话文件和发给模型服务商的请求。发到聊天里的文字会被脱敏，明文不会出现在聊天里。真正的边界是沙箱（`zypi --sandbox`、容器或虚拟机）。系统凭据管理器或给 agent 的文件工具加受保护路径，是两条可选的后续路线，尚未决定（PR 158 评审第 3 条）。
+
 ```toml
 [slack-main]
 bot_token = "xoxb-…"

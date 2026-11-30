@@ -60,7 +60,9 @@ logger = logging.getLogger(__name__)
 STREAM_INTERVAL = 0.5
 RETRY_AFTER = 600.0
 REF_PREFIX = "cardkit:"
-STREAMING_CLOSED = 300309
+# Streaming closed (300309) and streaming timed out (200850): the stream-text API gives both the
+# same cure, turning streaming on again (review of PR 158, finding 30).
+STREAMING_CLOSED = (300309, 200850)
 SEQUENCE_REFUSED = 300317
 SEQUENCE_JUMP = 100_000
 NO_CHANGE = -1
@@ -220,7 +222,7 @@ class CardKit:
             await self._stream_text(entity, element_id, text)
             return True
         except CardKitError as exc:
-            if exc.code != STREAMING_CLOSED:
+            if exc.code not in STREAMING_CLOSED:
                 logger.info("streaming text failed (%s); replacing the card", exc)
                 return False
         # Streaming mode ends by itself 10 minutes after it was turned on: turn it on again.

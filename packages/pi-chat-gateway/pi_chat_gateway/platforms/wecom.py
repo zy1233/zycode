@@ -36,6 +36,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+# At the top, so that a missing extra is the ``pip install`` hint (review of PR 158, 32).
+from aibot import WSClient, WSClientOptions
+
 from ..config import PlatformConfig
 from ..render.cards import Card
 from ..render.text import utf8_len
@@ -51,9 +54,13 @@ from .base import (
 
 logger = logging.getLogger(__name__)
 
-LIVE_INTERVAL = 2.5
+# 30 messages a minute per chat, and it is not known whether stream frames count: 15 a minute
+# leaves room for notices and approvals (review of PR 158, finding 34).
+LIVE_INTERVAL = 4.0
 REPLY_WINDOW = 23 * 3600.0  # the platform allows 24 h after a callback
-STREAM_SECONDS = 570.0  # the platform ends a stream 10 minutes after it began
+# The doc says a stream ends 10 minutes after it began; two other sources report about 6
+# (errcodes 846604 and 846608). Not verified: a new stream begins after 5 (finding 35).
+STREAM_SECONDS = 300.0
 MAX_CONTENT_BYTES = 20_000  # 20,480 bytes at most
 EVENT_SECONDS = 4.0  # a card may change within 5 s of the tap
 TITLE_CHARS, DESC_CHARS, SUBTITLE_CHARS, BUTTON_CHARS = 26, 30, 112, 10
@@ -65,6 +72,33 @@ IMAGE_MAGIC = (
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"GIF8", "image/gif"),
 )
+
+
+class SdkLogger:
+    """The SDK's log, through ``logging`` (so through the gateway's filter), with no DEBUG.
+
+    The SDK's own logger prints every line to stderr, DEBUG included, and at DEBUG it prints
+    every frame it receives: message text, chat ids, and the download URL and AES key of an
+    image (review of PR 158, finding 5)."""
+
+    def __init__(self, name: str = "aibot") -> None:
+        self._log = logging.getLogger(name)
+
+    @staticmethod
+    def _text(message: str, args: tuple[object, ...]) -> str:
+        return " ".join([str(message), *(str(a) for a in args)])
+
+    def debug(self, message: str, *args: object) -> None:
+        return None
+
+    def info(self, message: str, *args: object) -> None:
+        self._log.info("%s", self._text(message, args))
+
+    def warn(self, message: str, *args: object) -> None:
+        self._log.warning("%s", self._text(message, args))
+
+    def error(self, message: str, *args: object) -> None:
+        self._log.error("%s", self._text(message, args))
 
 
 # -- content ------------------------------------------------------------------------------------
@@ -220,6 +254,7 @@ class _Stream:
     frame: Mapping[str, Any] | None  # the callback it replies to; None: proactive
     stream_id: str = ""
     started: float = 0.0
+    shown: str = ""  # what the current stream shows
 
 
 def _headers(frame: Mapping[str, Any]) -> dict[str, Any]:
@@ -253,10 +288,13 @@ class WeComAdapter:
         return ""  # connecting would take the one long connection from a gateway that runs
 
     def _make_client(self) -> Any:
-        from aibot import WSClient, WSClientOptions
-
         return WSClient(
-            WSClientOptions(bot_id=self._bot_id, secret=self._secret, max_reconnect_attempts=-1)
+            WSClientOptions(
+                bot_id=self._bot_id,
+                secret=self._secret,
+                max_reconnect_attempts=-1,
+                logger=SdkLogger(),
+            )
         )
 
     async def start(self, sink: InboundSink) -> None:
@@ -274,7 +312,16 @@ class WeComAdapter:
             self._client.disconnect()
 
     async def _on_replaced(self, frame: Any) -> None:
-        logger.error("%s: another connection of this bot took over (one gateway per bot)", self.id)
+        # The SDK would connect again and take the bot back, and the other gateway would do the
+        # same: they would push each other off for ever. This one gives way (finding 31).
+        logger.error(
+            "%s: another connection of this bot took over; this gateway stops using it "
+            "(one gateway per bot). Stop the other one and restart this one.",
+            self.id,
+        )
+        self._sink = None
+        if self._client is not None:
+            self._client.disconnect()
 
     # -- what comes in -------------------------------------------------------------------------
 
@@ -375,14 +422,16 @@ class WeComAdapter:
         assert stream.frame is not None
         if not stream.stream_id or self._clock() - stream.started > STREAM_SECONDS:
             if stream.stream_id:
-                # The platform ends a stream after 10 minutes: close this one, go on in another.
+                # The platform ends a stream after some minutes: close this one with what it
+                # shows already (not the new text, which would show twice), go on in another.
                 await self._client.reply_stream(
-                    _headers(stream.frame), stream.stream_id, content, finish=True
+                    _headers(stream.frame), stream.stream_id, stream.shown, finish=True
                 )
             stream.stream_id, stream.started = uuid.uuid4().hex, self._clock()
         await self._client.reply_stream(
             _headers(stream.frame), stream.stream_id, content, finish=finish
         )
+        stream.shown = content
 
     async def update_card(self, message_id: str, card: Card, *, final: bool = False) -> None:
         stream = self._streams.get(message_id)

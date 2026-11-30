@@ -18,7 +18,7 @@ import logging
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -117,6 +117,9 @@ class SessionRunner:
         self.card_id = ""
         self.throttle: Throttle | None = None
         self.turn_task: asyncio.Task[None] | None = None
+        # ``/stop`` came while the turn was starting (before its prompt went out).
+        self.stop_requested = False
+        self._tasks: set[asyncio.Task[None]] = set()
         self.queued: deque[tuple[list[Any], str]] = deque()
         self.steers: dict[str, tuple[str, str]] = {}  # steer id -> (message id, preview)
         self._lock = asyncio.Lock()
@@ -184,7 +187,9 @@ class SessionRunner:
             await self.notify(self.t("agent_start_failed", error=str(exc)), color="red")
             return False
         if agent is self.agent and self.session_id in agent.sessions and not fresh:
-            return True
+            # Every turn checks the mode again: a refusal must stick, and the mode can change
+            # between turns (``current_mode_update``).
+            return await self._enforce_mode()
         self.agent = agent
         start: SessionStart | None = None
         binding = self._binding()
@@ -211,6 +216,8 @@ class SessionRunner:
         return await self._enforce_mode()
 
     async def _enforce_mode(self) -> bool:
+        """Put the session in ``desired_mode``. ``False`` (the user has been told): it is in
+        another mode, or in one that is not known, and could not be moved; it is not prompted."""
         if self.mode == self.desired_mode:
             return True
         assert self.agent is not None
@@ -218,10 +225,15 @@ class SessionRunner:
             await self.agent.set_mode(self.session_id, self.desired_mode)
         except Exception:
             logger.warning("setting the mode of %s failed", self.session_id, exc_info=True)
-            if self.mode == "always-approve":
-                await self.notify(self.t("mode_unsafe", mode=self.mode), color="red")
-                return False
-            return True
+            await self.notify(
+                self.t(
+                    "mode_unsafe",
+                    mode=self.mode or self.t("mode_unknown_value"),
+                    target=self.desired_mode,
+                ),
+                color="red",
+            )
+            return False
         if self.mode == "always-approve":
             await self.notify(
                 self.t("mode_forced_back", mode=self.mode, target=self.desired_mode), color="orange"
@@ -248,6 +260,7 @@ class SessionRunner:
             if not await self.ensure_session():
                 return
             self.busy = True
+            self.stop_requested = False
             self.view = TurnView()
             card, _ = self._turn_card()
             live = await self.adapter.send_live_card(self.chat, card, reply_to=self._reply_to())
@@ -299,6 +312,11 @@ class SessionRunner:
         view = self.view
         assert view is not None and self.agent is not None
         try:
+            if self.stop_requested:
+                # ``/stop`` came before the prompt went out: nothing to cancel then, so the
+                # prompt is not sent (review of PR 158, finding 10).
+                view.finish("cancelled")
+                return
             response = await self.agent.prompt(self.session_id, blocks)
             view.finish(getattr(response, "stop_reason", None))
         except asyncio.CancelledError:
@@ -330,25 +348,36 @@ class SessionRunner:
 
     async def _finish_turn(self) -> None:
         view = self.view
-        self.s.broker.cancel_session(self.key)
-        if self.throttle is not None:
-            await self.throttle.close()
-            self.throttle = None  # nothing pokes it any more: the last update follows
-        await self._final_update(lambda: self._update_turn_card(final=True), "the turn card")
-        if self.card_id and not self.s.closing:
-            # The card shows how the turn ended now. On shutdown it stays open, and the next
-            # start marks it interrupted (the update may not have reached the platform).
-            self.s.store.close_card(self.key.platform, self.card_id)
-        if view is not None:
-            _, overflow = self._turn_card()
-            for card in overflow:
-                with contextlib.suppress(Exception):
-                    await self.send(card)
-        self.busy = False
-        self.s.slots.release()
+        try:
+            self.s.broker.cancel_session(self.key)
+            if self.throttle is not None:
+                await self.throttle.close()
+                self.throttle = None  # nothing pokes it any more: the last update follows
+            await self._final_update(lambda: self._update_turn_card(final=True), "the turn card")
+            if self.card_id and not self.s.closing:
+                # The card shows how the turn ended now. On shutdown it stays open, and the next
+                # start marks it interrupted (the update may not have reached the platform).
+                self.s.store.close_card(self.key.platform, self.card_id)
+            if view is not None:
+                _, overflow = self._turn_card()
+                for card in overflow:
+                    with contextlib.suppress(Exception):
+                        await self.send(card)
+        except Exception:
+            logger.warning("finishing the turn failed", exc_info=True)
+        finally:
+            # Whatever failed above, the runner takes the next message (review of PR 158, 40c).
+            self.busy = False
+            self.s.slots.release()
         if self.queued and not self.s.closing:
             blocks, message_id = self.queued.popleft()
-            asyncio.get_running_loop().create_task(self._start_queued(blocks, message_id))
+            self._spawn(self._start_queued(blocks, message_id))
+
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
+        """A task that is kept until it ends: the loop keeps weak references only (40e)."""
+        task = asyncio.get_running_loop().create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     async def _start_queued(self, blocks: list[Any], message_id: str) -> None:
         async with self._lock:
@@ -395,6 +424,7 @@ class SessionRunner:
         if not self.busy or self.agent is None:
             await self.notify(self.t("nothing_running"))
             return
+        self.stop_requested = True
         try:
             await self.agent.cancel(self.session_id)
         finally:
@@ -430,8 +460,13 @@ class SessionRunner:
             return
         if kind == "current_mode_update":
             self.mode = getattr(update, "current_mode_id", None)
-            if self.mode == "always-approve":
-                await self._enforce_mode()
+            moved = self.mode == self.desired_mode or await self._enforce_mode()
+            if not moved and self.busy and self.agent is not None:
+                # Not a mode the chat may run in, and it could not be moved back: the turn
+                # stops here (the next message checks the mode again before it runs).
+                with contextlib.suppress(Exception):
+                    await self.agent.cancel(self.session_id)
+                self.s.broker.cancel_session(self.key)
             return
         if kind == "config_option_update":
             self.config_options = list(getattr(update, "config_options", None) or [])
@@ -514,7 +549,9 @@ class SessionRunner:
 
     async def _refuse_trust(self, tool_call: Any, options: list[Any]) -> RequestPermissionResponse:
         explanation = ""
-        if self.view is not None and not self.view.tools and self.view.text:
+        # Only the view of a turn that runs: after a turn, the view is that turn's answer
+        # (``/new`` asks the question with no turn; review of PR 158, finding 17).
+        if self.busy and self.view is not None and not self.view.tools and self.view.text:
             # The agent puts its explanation right before the question; it is not the answer.
             explanation = self.view.text
             self.view.text_parts.clear()
@@ -711,8 +748,9 @@ class SessionRunner:
             await self.notify(self.t("mode_unknown", mode=mode, auto=auto), color="orange")
             return
         self.desired_mode = mode
-        if self.session_id and self.agent is not None and self.agent.alive:
-            await self._enforce_mode()
+        live = self.session_id and self.agent is not None and self.agent.alive
+        if live and not await self._enforce_mode():
+            return  # the user has been told; the next message tries again
         await self.notify(self.t("mode_set", mode=mode))
 
     async def option(self, category: str, label_key: str, value: str) -> None:

@@ -253,3 +253,17 @@ async def test_the_bot_token_goes_to_slack_hosts_only():
         await adapter.download_image(ImageRef("D1:1.1", "https://evil.example/x.png"))
     with pytest.raises(ValueError, match="not a Slack file"):
         await adapter.download_image(ImageRef("D1:1.1", "http://files.slack.com/x.png"))
+
+
+def test_a_section_stays_within_3000_characters_after_the_escape():
+    """``&`` grows to five characters and ``<`` to four (review of PR 158, finding 6)."""
+    code = "\n".join("const f = (a: Map<string, number>) => a.size && 1 && 2;" for _ in range(200))
+    blocks, _ = blocks_of(Card(title="t", blocks=(f"```ts\n{code}\n```", "&" * 2800)))
+    sections = [b["text"]["text"] for b in blocks if b["type"] == "section"]
+    assert sections and all(len(text) <= 3000 for text in sections)
+    assert sum(text.count("&amp;&amp; 1 &amp;&amp; 2;") for text in sections) == 200, "no line lost"
+
+
+def test_the_notification_text_cannot_mention_anyone():
+    _, text = blocks_of(Card(title="t", summary="<!channel> look <@U1>"))
+    assert "<" not in text and "&lt;!channel&gt;" in text

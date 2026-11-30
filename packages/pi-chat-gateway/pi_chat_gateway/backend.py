@@ -287,6 +287,7 @@ class AgentPool:
         self._on_exit = on_exit
         self._agents: dict[str, AgentProcess] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        self._closing: set[asyncio.Task[None]] = set()  # kept: the loop holds weak references
 
     def running(self, project: str) -> AgentProcess | None:
         agent = self._agents.get(project)
@@ -316,7 +317,9 @@ class AgentPool:
         if self._agents.get(agent.project.name) is agent:
             del self._agents[agent.project.name]
         self._on_exit(agent)
-        asyncio.get_running_loop().create_task(agent.close())
+        task = asyncio.get_running_loop().create_task(agent.close())
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
 
     async def reap_idle(self, busy: Callable[[str], bool]) -> None:
         now = time.monotonic()

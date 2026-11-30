@@ -55,15 +55,29 @@ These are fixed, not options:
 2. **No project trust from the chat.** When the agent asks whether to trust the project (its
    extensions, saved workflows, prompt files or skills), the gateway answers no and tells you to
    trust the project on the machine (in `zypi` or VS Code). Trusting runs the project's code.
-3. **Only the owner is heard.** Messages from anyone else, or from another tenant, are dropped
-   without an answer. The owner pairs with a one-time code printed in the machine's terminal.
-4. **The credentials stay out of the agent.** They live in `<home>/chat/credentials.toml`
-   (mode 600; a looser file is refused), not in `local.env`, which the agent loads into its own
-   environment. The agents start without any variable that holds a credential.
+3. **Only the owner is heard**, and in a bound group the `users` listed there. Messages from
+   anyone else, or from another tenant, are dropped without an answer, except `/pair`, which
+   always gets one (whether the code worked). The owner pairs with a one-time code printed in the
+   machine's terminal.
+4. **The credentials are not in the agent's environment.** They live in
+   `<home>/chat/credentials.toml` (mode 600; a looser file is refused), not in `local.env`,
+   which the agent loads into its own environment, and the agents start without any variable
+   that holds a platform credential. **But the agent's file tools can read that file:** `read`
+   declares itself harmless, so `ask` and `auto` run it with no question, and the file is in
+   the agent's own home. A prompt that makes the model read it (from you, from a listed
+   `users` member, or from text the agent read: a web page, a file) puts the platform secrets
+   into the model's context, the session file and the request to the model provider. The posted
+   text is redacted, so the plain value does not reach the chat. The boundary is a sandbox
+   (`zypi --sandbox`, a container or a VM), as for any secret on the machine. Keep `users` to
+   people you would give those secrets to.
 5. **Nothing the platform could fetch.** Links in answers are shown as code and Markdown images
-   as text, so the platform's servers never fetch a URL the model wrote (a link preview would
-   send whatever the URL carries). Card tags such as `<at id=all>` are shown as text. Known
-   secret values and common token formats are redacted (best effort).
+   as text, so the platform's servers do not fetch a URL the model wrote (a link preview would
+   send whatever the URL carries). After that, a CommonMark parser reads the text: if it still
+   finds a link, an image or HTML, every link opener and tag of the text gets a zero-width
+   space. Card tags such as `<at id=all>` and the mention forms of Slack and WeCom
+   (`<!channel>`, `<@U...>`) are shown as text, in the card and in its notification line. Known
+   secret values and common token formats are redacted (best effort); while a card still
+   changes, an end that could be the start of a secret waits for the next piece.
 6. **Tool output is not posted.** A tool call shows as one line; its output stays on the machine.
 
 What is posted to the chat (answers, commands, paths, code) is stored on Feishu's servers. The
@@ -236,8 +250,9 @@ killed process, a reboot), the turn and the request end with it; when it starts 
 those cards **interrupted**, so that no card asks for an answer that nothing waits for.
 
 `zycode-chat run --verbose` logs the gateway's own debug messages. The libraries that log whole
-requests stay at INFO, and every line passes a filter that removes the credentials and the
-`access_key`, `ticket` and token parameters of a URL.
+requests stay at INFO, and every line, tracebacks included, passes a filter that removes the
+credentials and the `access_key`, `ticket` and token parameters of a URL. The WeCom SDK logs
+through it too, without its DEBUG lines (which print every frame it receives).
 
 ## Live check (2026-11-29)
 
@@ -323,7 +338,12 @@ after the turn card was posted, so it stood below the answer; and it counted tur
   long), a refused sequence (`300317`), the scope name `cardkit:card:write` on Lark, and how the
   mobile apps show the typing.
 - Windows: the credentials file is not checked for permissions there (ACLs), and the login-shell
-  environment is not read (the gateway's own environment is used).
+  environment is not read (the gateway's own environment is used). The tests of the gateway and
+  of the session lock run in CI on Windows and macOS since the review of PR 158.
+- WeCom: a stream is closed and a new one begins after 5 minutes (the doc says 10; two other
+  sources say about 6); `from.userid` may be an encrypted id unless the bot's creator is a super
+  admin, so `users` and `approvers` would need that form; the tenant check never refuses there
+  (the tenant is the bot id).
 - One writer per session (X11) is tested with real agent processes on Linux and macOS, and live
   on macOS with VS Code (extension 1.14.0 with the agent of this tree) against the gateway, both
   ways. Not with `zypi`, and not on Windows (the lock is `msvcrt.locking` there). An

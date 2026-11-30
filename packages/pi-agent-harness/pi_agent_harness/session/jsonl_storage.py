@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import json
 import os
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -90,8 +91,10 @@ class _FileState:
 
 
 def _is_local(fs: Any, file_path: str) -> bool:
-    """Whether *file_path* is a file on this machine that the storage may lock and read itself."""
-    return getattr(fs, "local_paths", False) is True and Path(file_path).is_absolute()
+    """Whether *file_path* is a file on this machine that the storage may lock and read itself.
+
+    A relative path counts too (``PI_HOME=.pi``): the lock works on its absolute form."""
+    return getattr(fs, "local_paths", False) is True
 
 
 def _split_lines(text: str) -> list[str]:
@@ -520,6 +523,32 @@ class DeferredJsonlSessionStorage(JsonlSessionStorage):
         # One writer at a time: two first messages must not both write the whole file, and the
         # entries must reach the file in the order they were recorded.
         self._lock = asyncio.Lock()
+        # The holds (``hold``) that began before the file existed; the first write takes the
+        # file's lock for each of them, to their end.
+        self._waiting_holds: list[tuple[contextlib.AsyncExitStack, float]] = []
+
+    def hold(
+        self, *, wait: float = WRITE_WAIT_SECONDS
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """As ``JsonlSessionStorage.hold``, and before the first message too.
+
+        No file, nothing to lock yet, and a blank session leaves nothing on disk (no lock file
+        either). The first message that is written takes the lock, and the hold keeps it to its
+        end: the first turn of a new chat holds the file like every later one (review of PR 158,
+        finding 7)."""
+        if self._state is not None or not _is_local(self._fs, self._file_path):
+            return super().hold(wait=wait)
+        return self._hold_from_first_write(wait)
+
+    @contextlib.asynccontextmanager
+    async def _hold_from_first_write(self, wait: float) -> AsyncIterator[None]:
+        async with contextlib.AsyncExitStack() as stack:
+            waiting = (stack, wait)
+            self._waiting_holds.append(waiting)
+            try:
+                yield
+            finally:
+                self._waiting_holds.remove(waiting)
 
     @property
     def written(self) -> bool:
@@ -538,6 +567,9 @@ class DeferredJsonlSessionStorage(JsonlSessionStorage):
             self._record(entry)
 
     async def _write_file_with(self, first_message: SessionTreeEntry) -> None:
+        if self._waiting_holds and _is_local(self._fs, self._file_path):
+            for stack, wait in self._waiting_holds:
+                await stack.enter_async_context(file_lock.hold(self._file_path, wait=wait))
         lines = [
             _json_dumps(self._header),
             *(_entry_to_json(held) for held in self._entries),

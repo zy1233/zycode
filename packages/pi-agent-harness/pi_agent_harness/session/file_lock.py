@@ -71,7 +71,7 @@ class SessionBusyError(SessionError):
 
 def lock_path(session_file: str | Path) -> Path:
     """Where the lock of *session_file* lives: ``.locks/`` beside it, so listings skip it."""
-    path = Path(session_file)
+    path = Path(os.path.abspath(session_file))  # a relative path names the same lock
     return path.parent / LOCK_DIR / f"{path.name}.lock"
 
 

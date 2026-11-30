@@ -31,6 +31,14 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
+# At the top, so that a missing extra is the ``pip install`` hint of ``kinds.make_adapter``,
+# not a traceback later (review of PR 158, finding 32).
+import aiohttp
+from slack_sdk.http_retry.builtin_async_handlers import AsyncRateLimitErrorRetryHandler
+from slack_sdk.socket_mode.aiohttp import SocketModeClient
+from slack_sdk.socket_mode.response import SocketModeResponse
+from slack_sdk.web.async_client import AsyncWebClient
+
 from ..config import PlatformConfig
 from ..render.cards import Card
 from ..render.text import split_markdown
@@ -47,8 +55,11 @@ from .base import (
 
 logger = logging.getLogger(__name__)
 
-LIVE_INTERVAL = 1.5
+# ``chat.update`` is about 50 calls a minute per workspace, and three turns may run at once:
+# 20 a minute per card (review of PR 158, finding 34).
+LIVE_INTERVAL = 3.0
 SECTION_BYTES = 2900  # a section holds 3000 characters; bytes are counted, which is stricter
+SECTION_CHARS = 3000  # after the escape: 3001 gives ``invalid_blocks`` for the whole message
 MAX_BLOCKS = 50
 HEADER_CHARS = 150
 BUTTON_TEXT_CHARS = 75
@@ -126,11 +137,8 @@ def blocks_of(card: Card) -> tuple[list[dict[str, Any]], str]:
         {"type": "header", "text": {"type": "plain_text", "text": _plain(card.title, HEADER_CHARS)}}
     ]
     for block in card.blocks:
-        for piece in split_markdown(block, SECTION_BYTES):
-            if piece.strip():
-                blocks.append(
-                    {"type": "section", "text": {"type": "mrkdwn", "text": mrkdwn(piece)}}
-                )
+        for text in _sections(block, SECTION_BYTES):
+            blocks.append({"type": "section", "text": {"type": "mrkdwn", "text": text}})
     if card.note:
         blocks.append(
             {"type": "context", "elements": [{"type": "mrkdwn", "text": mrkdwn(card.note)}]}
@@ -157,7 +165,23 @@ def blocks_of(card: Card) -> tuple[list[dict[str, Any]], str]:
             {"type": "section", "text": {"type": "mrkdwn", "text": "…"}},
             *tail,
         ]
-    return blocks, _plain(card.summary or card.title, 3000)
+    # The text of notifications and push is mrkdwn too: ``<!channel>`` there would ping.
+    return blocks, _plain(_escape(card.summary or card.title), 3000)
+
+
+def _sections(block: str, budget: int) -> list[str]:
+    """*block* as section texts of at most ``SECTION_CHARS`` characters each, measured after
+    the conversion: the escape makes ``&`` five characters and ``<`` and ``>`` four."""
+    out: list[str] = []
+    for piece in split_markdown(block, budget):
+        if not piece.strip():
+            continue
+        text = mrkdwn(piece)
+        if len(text) > SECTION_CHARS and budget > 256:
+            out.extend(_sections(piece, budget // 2))
+        else:
+            out.append(text[:SECTION_CHARS])
+    return out
 
 
 # -- ids ----------------------------------------------------------------------------------------
@@ -277,11 +301,6 @@ class SlackAdapter:
         self._bot_token = credentials["bot_token"]
         self._app_token = credentials["app_token"]
         if web_client is None:
-            from slack_sdk.http_retry.builtin_async_handlers import (
-                AsyncRateLimitErrorRetryHandler,
-            )
-            from slack_sdk.web.async_client import AsyncWebClient
-
             web_client = AsyncWebClient(
                 token=self._bot_token,
                 retry_handlers=[AsyncRateLimitErrorRetryHandler(max_retry_count=2)],
@@ -304,13 +323,16 @@ class SlackAdapter:
 
     async def start(self, sink: InboundSink) -> None:
         self._sink = sink
-        try:
-            await self.check()
-        except Exception:
-            logger.warning("%s: auth.test failed; mentions are not recognized", self.id)
+        for attempt in range(2):
+            try:
+                await self.check()
+                break
+            except Exception:
+                if attempt:
+                    logger.warning("%s: auth.test failed; mentions are not recognized", self.id)
+                else:
+                    await asyncio.sleep(2.0)
         if self._socket is None:
-            from slack_sdk.socket_mode.aiohttp import SocketModeClient
-
             self._socket = SocketModeClient(app_token=self._app_token, web_client=self._web)
         self._socket.socket_mode_request_listeners.append(self._on_request)
         await self._socket.connect()
@@ -332,8 +354,6 @@ class SlackAdapter:
         task.add_done_callback(self._tasks.discard)
 
     async def _ack(self, req: Any) -> None:
-        from slack_sdk.socket_mode.response import SocketModeResponse
-
         await self._socket.send_socket_mode_response(
             SocketModeResponse(envelope_id=req.envelope_id)
         )
@@ -420,8 +440,6 @@ class SlackAdapter:
         if urlparse(image.key).scheme != "https" or not host.endswith(FILE_HOSTS):
             # The bot token goes to Slack only; a file shared from elsewhere is not fetched.
             raise ValueError(f"not a Slack file: {host}")
-        import aiohttp
-
         headers = {"Authorization": f"Bearer {self._bot_token}"}
         async with (
             aiohttp.ClientSession() as session,
