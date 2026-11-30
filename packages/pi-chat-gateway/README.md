@@ -340,6 +340,9 @@ after the turn card was posted, so it stood below the answer; and it counted tur
 
 ## Not verified
 
+What the two reviews of PR 158 left open (none of it blocks personal mode) is kept in
+[`docs/AUDIT/REVIEW-PR158-FOLLOWUPS-2026-11-30.md`](../../docs/AUDIT/REVIEW-PR158-FOLLOWUPS-2026-11-30.md).
+
 - **Slack and WeCom have not run against a live workspace or tenant.** Their adapters follow the
   platforms' docs as read on 2026-11-29, and are tested with hand-built events and fake clients.
   Open: the manifest above, the Socket Mode envelopes, Block Kit and `mrkdwn` as Slack shows them,
