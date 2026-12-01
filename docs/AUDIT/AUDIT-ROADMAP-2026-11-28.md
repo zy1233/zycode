@@ -46,7 +46,7 @@
 | RM-13 | 中 | 286、343、559 | 每任务一个 worktree：信任记录与会话列表都按精确路径；现有 worktree 建在临时目录 | `[ ]` |
 | RM-14 | 中 | 23、360、368、558、564 | `vscode/src/core/` 不是"零宿主依赖"：23 个模块里 6 个用 Node 内置模块，包括 2,132 行的 `chat-controller.ts`；CI 的路径过滤会漏测共享核心 | `[ ]` |
 | RM-15 | 中 | 478、592；README；`web/src/i18n/*.ts` | Windows `zypi` 被绑到 Phase 3，实际阻塞是一处 build script | `[ ]` |
-| RM-16 | 中 | 21–22、397–404、578 | Phase 2 的对照组是未优化的打包 | `[ ]` |
+| RM-16 | 中 | 21–22、397–404、578 | Phase 2 的对照组是未优化的打包 | `[~]` |
 | RM-17 | 中 | 339–346、412、416、439 | `zycode/*` 控制面在登记之外；X9、X10 会有第二个名字与第二份 Rust 类型，违反准入规则 4 | `[ ]` |
 | RM-18 | 中 | 290、296、559–560 | daemon 拉起的 agent 用什么环境（`PATH`、密钥），规划没有写 | `[ ]` |
 | RM-19 | 中 | 308、351、379–381、559、602 | 本机与远程的网络面没有威胁模型：本机 WebSocket、设备撤销与权限范围、推送元数据、托管中继 | `[ ]` |
@@ -187,7 +187,7 @@
 - **问题**：一个工作量有限、用户看得见的交付，被绑到一个不确定、要几个月的门禁上。门禁如果选路线 B，Windows 用户就一直没有 `zypi`。
 - **建议**：把 Windows `zypi` 从 Phase 3 拿出来，作为独立的一步，可以放进 Phase 0 的"计划中"：给 `emit_rerun_if_changed` 加 Windows 分支（或在 Windows 上跳过它）；修两处测试代码；逐个处理 37 个失败；加 Windows 的 CI 与发布构建。§4.3 批次 2 改为"不再是 Windows 的前提"。
 
-### RM-16. `[ ]` Phase 2 门禁的对照组是未优化的打包
+### RM-16. `[~]` Phase 2 门禁的对照组是未优化的打包
 
 - **位置**：§0.1（第 21 行：`zycode-agent`"体积大、冷启动慢"；第 22 行：`zypi`"约 407 MB"）；§4.1 对比表（第 399–400 行"启动与响应延迟""资源与体积"）；Phase 2 M2.5（第 578 行）。
 - **事实**（v1.2.0 的发布产物，只读字节；§八 8.1、8.2、8.3）：
@@ -200,6 +200,11 @@
 - **建议**：
   1. 先做低成本的打包修正，再定门禁的基线：Linux 构建后 strip（或 `strip = "debuginfo"`，调试信息单独上传）；沙箱子进程复用主程序的 `_internal`；只收集用到的 `zstandard` 后端；VSIX 与桌面端用 one-dir（安装时解压一次）。每一项都要量体积与启动时间，并跑 `packaging/agent/smoke.py`。
   2. §4.1 的对照组写成"优化后的 `pi-python`"，并给出各场景（daemon 常驻、编辑器直接启动）的权重。与 RM-5 的阈值一起，在 Phase 2 开始前定下。
+- **处理记录（2026-12-01，PR #161）**：建议 1 的 strip 部分已做。
+  1. `zypi`：`release.yml` 的两个 Linux job 在构建后把调试信息分出去（`objcopy --only-keep-debug`，再 `--strip-all` 并写 `.gnu_debuglink`），调试文件压缩后作为单独的发布资产。Release 演练里：`zypi-linux-x86_64` 362.1 MB → 49.1 MB，`zypi-linux-aarch64` 361.0 MB → 42.6 MB，两个都能启动并打印版本；调试文件 74.9 MB 与 69.9 MB。
+  2. agent：PyInstaller 在 Linux 上 strip 主程序与沙箱子进程。CI 构建的压缩包：`linux-x86_64` 约 42.7 MB（v1.2.0 是 77.0 MB），`linux-aarch64` 约 41.8 MB（74.2 MB）；macOS 与 Windows 不变。五个平台的 smoke、ACP 契约测试与冻结沙箱测试都通过。本机（2 vCPU，系统 Python 的 libpython 本来就没有调试信息）构建：程序 50.0 → 43.0 MB，每次启动解压 117.1 → 85.1 MB，大于 200 KB 的共享库里不再有调试信息与符号表。
+  3. 启动时间没有变：本机 `initialize` 前后都约 1.7 s（各 16 次的中位数）；不解压的 one-dir 构建快约 0.1 s。启动的大头是导入 Python 包，不是打包。所以 §0.1 的"冷启动慢"在这台机器上主要不是打包造成的；CI runner 与用户机器上没有量。
+  4. 没做：沙箱子进程复用主程序的 `_internal`（strip 之后重复的部分约 16 MB：libpython 9.1 MB、libcrypto 5.3 MB、base_library.zip 1.3 MB、libssl 0.7 MB）；`zstandard` 只收一个后端（strip 之后两个后端各约 1 MB）；VSIX 与桌面端改 one-dir（要改 `vscode/agent-assets.json` 与 registry 条目的形式）；建议 2（对照组与场景权重）是规划的决定，留给项目负责人。
 
 ### RM-17. `[ ]` `zycode/*` 控制面在登记之外；X9、X10 会有第二个名字与第二份 Rust 类型
 
