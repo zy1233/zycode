@@ -45,7 +45,7 @@
 | RM-12 | 中 | 331、347–348、473–475、564 | 会话文件没有单一写者；两个写者同写一个会话，树悄悄分叉（已复现） | `[~]` |
 | RM-13 | 中 | 286、343、559 | 每任务一个 worktree：信任记录与会话列表都按精确路径；现有 worktree 建在临时目录 | `[ ]` |
 | RM-14 | 中 | 23、360、368、558、564 | `vscode/src/core/` 不是"零宿主依赖"：23 个模块里 6 个用 Node 内置模块，包括 2,132 行的 `chat-controller.ts`；CI 的路径过滤会漏测共享核心 | `[ ]` |
-| RM-15 | 中 | 478、592；README；`web/src/i18n/*.ts` | Windows `zypi` 被绑到 Phase 3，实际阻塞是一处 build script | `[ ]` |
+| RM-15 | 中 | 478、592；README；`web/src/i18n/*.ts` | Windows `zypi` 被绑到 Phase 3，实际阻塞是一处 build script | `[~]` |
 | RM-16 | 中 | 21–22、397–404、578 | Phase 2 的对照组是未优化的打包 | `[ ]` |
 | RM-17 | 中 | 339–346、412、416、439 | `zycode/*` 控制面在登记之外；X9、X10 会有第二个名字与第二份 Rust 类型，违反准入规则 4 | `[ ]` |
 | RM-18 | 中 | 290、296、559–560 | daemon 拉起的 agent 用什么环境（`PATH`、密钥），规划没有写 | `[ ]` |
@@ -177,7 +177,7 @@
   2. 在 Phase 1 的交付里单列"拆分 `ChatController` 的传输与文件访问"，并估计工作量。
   3. 在搬迁的同一个 PR 里更新 `vscode-extension.yml` 与 `ci.yml` 的 `paths`，让 `clients/core/**` 触发 VS Code（以后还有桌面端）的检查。
 
-### RM-15. `[ ]` 原生 Windows `zypi` 被绑到 Phase 3，实际阻塞是一处 build script
+### RM-15. `[~]` 原生 Windows `zypi` 被绑到 Phase 3，实际阻塞是一处 build script
 
 - **位置**：§4.3 批次 2（第 478 行"同步解决 `/dev/stdout` 阻塞，打通原生 Windows `zypi` 编译"）；Phase 3 交付 4（第 592 行）；README 的 Roadmap 表（"Phase 3 … It starts only if Phase 2 says yes"）；`web/src/i18n/en.ts` 与 `zh.ts` 的 `next`。
 - **现状**：
@@ -186,6 +186,12 @@
   3. 规划之前，README 与网站把 Windows `zypi` 写成"计划中，没有日期"。提交 `0ae5ddc` 把网站的说法改成了"只是提案"。
 - **问题**：一个工作量有限、用户看得见的交付，被绑到一个不确定、要几个月的门禁上。门禁如果选路线 B，Windows 用户就一直没有 `zypi`。
 - **建议**：把 Windows `zypi` 从 Phase 3 拿出来，作为独立的一步，可以放进 Phase 0 的"计划中"：给 `emit_rerun_if_changed` 加 Windows 分支（或在 Windows 上跳过它）；修两处测试代码；逐个处理 37 个失败；加 Windows 的 CI 与发布构建。§4.3 批次 2 改为"不再是 Windows 的前提"。
+- **处理记录（2026-12-01，PR #160）**：
+  1. `emit_rerun_if_changed` 不再用 `/dev/stdout` 与 `/dev/null`：`protoc` 把依赖清单写进临时文件；解析认带盘符的目标与两种斜杠；拿不到清单时退回粗粒度的 `rerun-if-changed` 并给警告，不再让构建失败。
+  2. 两处编不过的测试代码已修（`link_opener.rs` 的测试在 Windows 上关掉；`fix_tests.rs` 补了缺的三个辅助函数）。
+  3. `TUI CI` 加了 `windows-2025` 的 job：构建 `zypi.exe`、运行 `--version`、跑 `pi-pager-render` 与 `pi-pager` 的全部单元测试（6,291 个）。第一次完整运行有 106 个失败（2026-11-11 的记录是"至少 37 个"，因为当时只跑了一部分）：45 个来自 runner 被当成老式控制台（ASCII 字形）、8.3 短路径、用 `/` 拼的测试路径，已在测试或 job 里修；1 个是显示问题，已修（`memory_search` 只按 `/` 切路径）；其余 60 个测的是 Windows 上本来就不同的行为或用了 Unix 路径，标成 `#[cfg_attr(windows, ignore = "<原因>")]`（42 个 Unix 路径用例，9 个 bash 模式的 Tab 补全，这个功能在 Windows 上是关的，另 9 个）。
+  4. 发布（项目负责人 2026-12-01 决定发布）：`Release` 加了 `build-tui-windows`，产出 `zypi-windows-x86_64.exe`；`Agent binaries` 把它和 `zycode-agent.exe` 打成 `zycode-windows-x86_64-<版本>.zip`。README、`docs/WINDOWS.md` 与网站已改；Roadmap 把 Windows `zypi` 从 Phase 3 移到 Phase 0（已完成，从 1.2.0 之后的版本起发布）。
+  5. 没做：在真的 Windows 终端里运行 `zypi.exe`；Windows 路径的链接与路径处理没有单元测试（被忽略的那些）；`pi-pager` 的集成测试目标没有在 Windows 上跑；roadmap spec（`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`）§4.3 与 §5.1 的文字没改。
 
 ### RM-16. `[ ]` Phase 2 门禁的对照组是未优化的打包
 

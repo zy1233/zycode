@@ -238,6 +238,7 @@ mod tests {
         assert!(!link(url, &[url_w.saturating_add(40)]).looks_like_bare_url_text());
     }
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn file_target_provenance_survives_overlay_to_visible_map() {
         let path = Arc::<std::path::Path>::from(std::path::Path::new(

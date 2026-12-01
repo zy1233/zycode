@@ -1035,15 +1035,24 @@ def test_the_end_to_end_workflow_has_the_environment_of_the_manifest():
 
 
 def test_the_end_to_end_workflow_installs_the_agent_and_nextest_as_the_test_job_does():
-    full = WORKFLOW.read_text(encoding="utf-8")
+    test_job = _jobs(WORKFLOW.read_text(encoding="utf-8"))["test"]
     end_to_end = E2E_WORKFLOW.read_text(encoding="utf-8")
     for pattern in (r"^\s*pip install .+$", r"tool: (nextest@\S+)"):
         found = re.findall(pattern, end_to_end, re.MULTILINE)
         assert found, pattern
-        assert found == re.findall(pattern, full, re.MULTILINE), pattern
+        assert found == re.findall(pattern, test_job, re.MULTILINE), pattern
     # A Python without the agent is a failure of the job, not a skipped test.
     assert 'echo "PI_E2E_PYTHON=$(command -v python)" >> "$GITHUB_ENV"' in end_to_end
     assert 'echo "PI_E2E_REQUIRED=1" >> "$GITHUB_ENV"' in end_to_end
+
+
+def test_every_job_that_installs_nextest_installs_the_same_version():
+    # The Windows job (audit RM-15) installs nextest too; scripts/tui_baseline.py reads the
+    # output of one version, so a second version would be a second parser to keep.
+    versions = {key: re.findall(r"tool: (nextest@\S+)", job) for key, job in _all_jobs().items()}
+    versions = {key: found for key, found in versions.items() if found}
+    assert {"tui-ci.yml:test", "tui-ci.yml:windows", "tui-e2e.yml:e2e"} <= set(versions)
+    assert len({v for found in versions.values() for v in found}) == 1, versions
 
 
 def test_the_end_to_end_workflow_restores_the_cache_of_the_test_job_and_never_saves_it():
