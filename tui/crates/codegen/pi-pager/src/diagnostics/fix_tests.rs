@@ -218,6 +218,40 @@ fn conflicting_direct_form_after_managed_block_fails_persistent_verification() {
     }
 }
 
+// The three helpers of the Windows test below. They were missing from this file, so the test did
+// not compile on Windows and kept the whole `pi-pager` test binary from building there (audit
+// RM-15). They compile on every platform so that a change that breaks them shows on Linux too.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn request(home: &Path, validator: &str) -> FixRequest {
+    FixRequest {
+        id: SSH_WRAP_ID,
+        home: SafeAbsoluteDirectory::parse(home.to_path_buf(), "HOME").unwrap(),
+        shell: None,
+        validator: Some(PathBuf::from(validator)),
+        byobu_config_dir: None,
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn terminal() -> crate::terminal::TerminalContext {
+    crate::terminal::TerminalContext::default()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn report() -> DiagnosticReport {
+    let terminal = terminal();
+    crate::diagnostics::view(crate::diagnostics::probes::collect_standalone(&terminal).into())
+}
+
+#[test]
+fn the_windows_test_helpers_build_an_ssh_wrap_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let request = request(temp.path(), "/usr/bin/bash");
+    assert_eq!(request.id, SSH_WRAP_ID);
+    assert_eq!(request.validator.as_deref(), Some(Path::new("/usr/bin/bash")));
+    let _ = report();
+}
+
 #[cfg(windows)]
 #[test]
 fn windows_is_manual_only_before_shell_selection() {
