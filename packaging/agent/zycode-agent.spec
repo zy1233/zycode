@@ -5,6 +5,7 @@
 # ``langchain_deepseek``) are left out on purpose: a frozen build says so when one of them is
 # chosen (``pi_agent_core.adapters.langchain_stream``).
 import os
+import sys
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
@@ -62,7 +63,13 @@ exe = EXE(
     a.datas,
     name="zycode-agent",
     debug=False,
-    strip=False,
+    # Linux only: the shared objects of the wheels and of python.org's libpython carry their
+    # debug information and symbol tables (76.8 % of libpython, 91 % of each zstandard module in
+    # the v1.2.0 build; audit RM-16), and the one-file program unpacks all of it at every start.
+    # `strip` keeps `.dynsym`, which is what loading needs. Off on macOS (PyInstaller signs the
+    # binaries there, and they hold no DWARF; it lives in dSYM bundles) and on Windows (PE files
+    # keep their debug information in .pdb files that wheels do not ship).
+    strip=sys.platform.startswith("linux"),
     upx=False,
     console=True,
 )
