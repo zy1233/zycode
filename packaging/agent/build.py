@@ -62,11 +62,14 @@ def _pyinstaller(*args: str, env: dict[str, str] | None = None) -> None:
 def freeze(work: Path) -> Path:
     """Freeze the child, then the agent. Returns the agent program."""
     child_dist = work / "child-dist"
+    # `--strip` on Linux for the same reason as `strip=` in the agent's spec (audit RM-16).
+    strip = ["--strip"] if sys.platform.startswith("linux") else []
     _pyinstaller(
         "--onedir",
         "--name",
         "pi-sandbox-child",
         "--noupx",
+        *strip,
         "--python-option",
         "X utf8",
         "--distpath",

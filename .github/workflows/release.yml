@@ -105,15 +105,28 @@ jobs:
         working-directory: tui
         run: cargo build --profile release-dist -p pi-pager-bin
 
-      - name: Prepare binary artifact
+      # release-dist keeps the line tables and the symbols (`debug = 1`, `strip = false`,
+      # tui/Cargo.toml) so that they can be split off here: they were 86.5 % of the Linux binary of
+      # v1.2.0 (313 of 362 MB; audit RM-16). The binary that users download is stripped and names
+      # its debug file (`.gnu_debuglink`); the debug file, compressed, is a release asset of its
+      # own, for a stack trace or a debugger. The same step is in each Linux job.
+      - name: Prepare binary artifact (split off the debug information)
         run: |
-          cp tui/target/release-dist/zypi zypi-linux-x86_64
-          chmod +x zypi-linux-x86_64
+          bin=zypi-linux-x86_64
+          cp tui/target/release-dist/zypi "$bin"
+          objcopy --only-keep-debug --compress-debug-sections=zlib "$bin" "$bin.debug"
+          objcopy --strip-all --add-gnu-debuglink="$bin.debug" "$bin"
+          chmod +x "$bin"
+          chmod -x "$bin.debug"
+          ls -l "$bin" "$bin.debug" tui/target/release-dist/zypi
+          "./$bin" --version
 
       - uses: actions/upload-artifact@v6
         with:
           name: tui-binary
-          path: zypi-linux-x86_64
+          path: |
+            zypi-linux-x86_64
+            zypi-linux-x86_64.debug
 
   build-tui-linux-arm:
     name: Build TUI binary (Linux aarch64)
@@ -145,15 +158,28 @@ jobs:
         working-directory: tui
         run: cargo build --profile release-dist -p pi-pager-bin
 
-      - name: Prepare binary artifact
+      # release-dist keeps the line tables and the symbols (`debug = 1`, `strip = false`,
+      # tui/Cargo.toml) so that they can be split off here: they were 86.5 % of the Linux binary of
+      # v1.2.0 (313 of 362 MB; audit RM-16). The binary that users download is stripped and names
+      # its debug file (`.gnu_debuglink`); the debug file, compressed, is a release asset of its
+      # own, for a stack trace or a debugger. The same step is in each Linux job.
+      - name: Prepare binary artifact (split off the debug information)
         run: |
-          cp tui/target/release-dist/zypi zypi-linux-aarch64
-          chmod +x zypi-linux-aarch64
+          bin=zypi-linux-aarch64
+          cp tui/target/release-dist/zypi "$bin"
+          objcopy --only-keep-debug --compress-debug-sections=zlib "$bin" "$bin.debug"
+          objcopy --strip-all --add-gnu-debuglink="$bin.debug" "$bin"
+          chmod +x "$bin"
+          chmod -x "$bin.debug"
+          ls -l "$bin" "$bin.debug" tui/target/release-dist/zypi
+          "./$bin" --version
 
       - uses: actions/upload-artifact@v6
         with:
           name: tui-binary-linux-aarch64
-          path: zypi-linux-aarch64
+          path: |
+            zypi-linux-aarch64
+            zypi-linux-aarch64.debug
 
   build-tui-macos-arm:
     name: Build TUI binary (macOS arm64)
