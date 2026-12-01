@@ -200,6 +200,12 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # The runner has no Windows Terminal, so the pager would take the console for a legacy
+      # ConHost and swap its glyphs for ASCII (`is_legacy_windows_console`, pi-pager-render
+      # glyphs.rs). The tests assume a modern console, as Windows Terminal is (the default on
+      # Windows 11); the fallback itself has tests of its own that do not read the environment.
+      GROK_FORCE_LEGACY_CONSOLE: "0"
     steps:
       - name: Allow long paths in git
         run: git config --system core.longpaths true

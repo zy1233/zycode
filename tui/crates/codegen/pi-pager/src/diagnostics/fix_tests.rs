@@ -225,11 +225,18 @@ fn conflicting_direct_form_after_managed_block_fails_persistent_verification() {
 fn request(home: &Path, validator: &str) -> FixRequest {
     FixRequest {
         id: SSH_WRAP_ID,
-        home: SafeAbsoluteDirectory::parse(home.to_path_buf(), "HOME").unwrap(),
+        home: SafeAbsoluteDirectory::parse(long_path(home), "HOME").unwrap(),
         shell: None,
         validator: Some(PathBuf::from(validator)),
         byobu_config_dir: None,
     }
+}
+
+/// The temporary directory with its long name. On Windows the temp folder can be an 8.3 short
+/// name (`C:\Users\RUNNER~1\...`), and `SafeAbsoluteDirectory` refuses a `~`, as it should for a
+/// real home; `dunce::canonicalize` gives the long name without a `\\?\` prefix.
+fn long_path(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap()
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
