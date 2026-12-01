@@ -242,15 +242,25 @@ jobs:
           if [ "$bundles" = yes ]; then
             mkdir -p tui-downloads
             made=()
-            # Each of the three must work. A missing input or a failed download stops the step.
+            # Each one must work. A missing input or a failed download stops the step.
             # Without a bundle, the download links in the README and on the web site give a 404,
             # and the run would still be green.
-            for pair in "zypi-linux-x86_64:linux-x86_64" "zypi-linux-aarch64:linux-aarch64" "zypi-macos-arm64:darwin-aarch64"; do
+            # Windows: the agent archive and the bundle are .zip files (build.py), and the
+            # bundle holds zypi.exe and zycode-agent.exe.
+            for pair in "zypi-linux-x86_64:linux-x86_64" "zypi-linux-aarch64:linux-aarch64" "zypi-macos-arm64:darwin-aarch64" "zypi-windows-x86_64.exe:windows-x86_64"; do
               asset="${pair%%:*}"
               target="${pair##*:}"
+              ext=tar.gz
+              case "$target" in windows-*) ext=zip ;; esac
               tui_bin="tui-downloads/$asset"
-              agent_archive="archives/zycode-agent-$target-$VERSION.tar.gz"
-              bundle="archives/zycode-$target-$VERSION.tar.gz"
+              agent_archive="archives/zycode-agent-$target-$VERSION.$ext"
+              bundle="archives/zycode-$target-$VERSION.$ext"
+              # Releases up to 1.2.0 have no Windows zypi. A release that should have one has
+              # it, because the Release workflow creates no release when that build fails.
+              if [ "$target" = windows-x86_64 ] && ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$asset"; then
+                echo "::notice::The release $TAG has no $asset, so it gets no Windows bundle."
+                continue
+              fi
               gh release download "$TAG" -p "$asset" -D tui-downloads
               [ -f "$tui_bin" ] || { echo "::error::The release $TAG has no file $asset."; exit 1; }
               [ -f "$agent_archive" ] || { echo "::error::There is no agent archive $agent_archive."; exit 1; }
@@ -266,11 +276,15 @@ jobs:
             done
             gh release upload "$TAG" "${made[@]}" --clobber
 
-            # The release must now hold all three bundles.
+            # The release must now hold every bundle (the Windows one when it has a Windows zypi).
             assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
-            for target in linux-x86_64 linux-aarch64 darwin-aarch64; do
-              printf '%s\n' "$assets" | grep -Fxq "zycode-$target-$VERSION.tar.gz" \
-                || { echo "::error::The release $TAG has no bundle for $target."; exit 1; }
+            expected="linux-x86_64-$VERSION.tar.gz linux-aarch64-$VERSION.tar.gz darwin-aarch64-$VERSION.tar.gz"
+            if printf '%s\n' "$assets" | grep -Fxq zypi-windows-x86_64.exe; then
+              expected="$expected windows-x86_64-$VERSION.zip"
+            fi
+            for name in $expected; do
+              printf '%s\n' "$assets" | grep -Fxq "zycode-$name" \
+                || { echo "::error::The release $TAG has no bundle zycode-$name."; exit 1; }
             done
           fi
 

@@ -1548,6 +1548,7 @@ mod tests {
     use crate::render::tool_paths::ToolPathSurface;
     use std::path::Path;
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn test_edit_block_header() {
         let block = EditToolCallBlock::new("src/main.rs", vec![]);
@@ -1680,6 +1681,7 @@ mod tests {
         assert!(!text.contains("let y"), "no diff body while collapsed");
     }
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn expanded_shows_relative_when_under_cwd_preamble_absolute() {
         let abs = "/Users/me/project/src/foo.rs";
@@ -1725,6 +1727,7 @@ mod tests {
         assert!(header.selection_text.is_none());
     }
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn header_link_target_is_absolute_file_for_all_surfaces() {
         let abs = "/Users/me/project/src/foo.rs";

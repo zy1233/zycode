@@ -2,9 +2,9 @@ mod debug_redact;
 pub mod find_protoc;
 
 use anyhow::Context;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::{fs, iter};
 
 /// Find the protoc well-known types include directory.
 ///
@@ -29,6 +29,50 @@ fn find_protoc_include_dir(protoc: Option<&Path>) -> Option<PathBuf> {
     } else {
         None
     }
+}
+
+/// Reads the file that `protoc --dependency_out` writes: `<descriptor_out>: <dep> \` then one
+/// dependency per line, each but the last ending with ` \`. Returns the dependencies, without
+/// protoc's own well-known types (their absolute paths would make the output depend on where
+/// protoc is installed).
+///
+/// `target` is the `--descriptor_set_out` path as it was passed; on Windows it holds a drive
+/// colon, so the line is split after the whole target, not at the first colon. The target is
+/// compared with either kind of slash, in case protoc writes it with the other one.
+fn parse_dependency_file<'a>(output: &'a str, target: &str) -> anyhow::Result<Vec<&'a str>> {
+    let slashes = |s: &str| s.replace('\\', "/");
+    let head = format!("{}:", slashes(target));
+    // `replace` swaps one ASCII byte for another, so the lengths, and the index below, agree.
+    if !slashes(output).starts_with(&head) {
+        return Err(anyhow::anyhow!(
+            "protoc dependency output must start with {target}: {output:?}"
+        ));
+    }
+    let rest = &output[head.len()..];
+    let mut dependencies = Vec::new();
+    for line in rest.lines() {
+        let line = line.trim();
+        let line = line.strip_suffix('\\').unwrap_or(line).trim_end();
+        if line.is_empty() {
+            continue;
+        }
+        // Depending on absolute paths like
+        // /Users/user/homebrew/Cellar/protobuf/29.1/include/google/protobuf/timestamp.proto
+        // is valid, but we want to have output more deterministic.
+        if line
+            .replace('\\', "/")
+            .contains("/include/google/protobuf/")
+        {
+            continue;
+        }
+        dependencies.push(line);
+    }
+    if dependencies.is_empty() {
+        return Err(anyhow::anyhow!(
+            "protoc dependency output is empty: {output:?}"
+        ));
+    }
+    Ok(dependencies)
 }
 
 pub struct PiProtoBuilder {
@@ -141,12 +185,27 @@ impl PiProtoBuilder {
             );
         }
 
+        // protoc writes the dependency list to a file of ours, not to `/dev/stdout`: Windows has no
+        // `/dev/stdout` and no `/dev/null`, and a build script that needed them made the whole
+        // workspace fail to build on native Windows (audit RM-15).
+        let scratch = tempfile::TempDir::new().context("temporary directory for protoc")?;
+        let descriptor_out = scratch.path().join("deps.pb");
+        let dependency_out = scratch.path().join("deps.d");
+        let descriptor_out_str = descriptor_out
+            .to_str()
+            .context("temporary path not UTF-8")?;
+
         // Can only process one input file when using --dependency_out=FILE.
         for proto in protos {
             let mut command = Command::new(protoc.unwrap_or(Path::new("protoc")));
             command
-                .arg("--dependency_out=/dev/stdout")
-                .arg("--descriptor_set_out=/dev/null");
+                .arg(format!(
+                    "--dependency_out={}",
+                    dependency_out
+                        .to_str()
+                        .context("temporary path not UTF-8")?
+                ))
+                .arg(format!("--descriptor_set_out={descriptor_out_str}"));
 
             // Add protoc's well-known types include directory first (if found).
             // This is needed for Bazel sandboxed builds where protoc and its
@@ -165,37 +224,22 @@ impl PiProtoBuilder {
             command.arg(proto);
 
             command.stdin(Stdio::null());
+            command.stdout(Stdio::null());
             command.stderr(Stdio::inherit());
 
-            let output = command.output().context("protoc command failed")?;
-            if !output.status.success() {
+            let status = command.status().context("protoc command failed")?;
+            if !status.success() {
                 return Err(anyhow::anyhow!("protoc command failed"));
             }
 
-            let output =
-                String::from_utf8(output.stdout).context("protoc command output not UTF-8")?;
-
-            let mut lines = output.lines();
-            let first_line = lines.next().context("protoc command output is empty")?;
-            let prefix = "/dev/null:";
-            let rem = first_line.strip_prefix(prefix).with_context(|| {
-                format!("protoc command output must start with /dev/null: {output:?}")
-            })?;
-            for line in iter::once(rem).chain(lines) {
-                let line = line.trim();
-                let line = line.strip_suffix("\\").unwrap_or(line);
-                // Depending on absolute paths like
-                // /Users/user/homebrew/Cellar/protobuf/29.1/include/google/protobuf/timestamp.proto
-                // is valid, but we want to have output more deterministic.
-                if line.contains("/include/google/protobuf/") {
-                    continue;
+            let output = fs::read_to_string(&dependency_out)
+                .context("protoc dependency output not readable or not UTF-8")?;
+            for dependency in parse_dependency_file(&output, descriptor_out_str)? {
+                if !fs::exists(dependency)? {
+                    return Err(anyhow::anyhow!("dependency file not found: {dependency}"));
                 }
 
-                if !fs::exists(line)? {
-                    return Err(anyhow::anyhow!("dependency file not found: {line}"));
-                }
-
-                println!("cargo:rerun-if-changed={line}");
+                println!("cargo:rerun-if-changed={dependency}");
             }
         }
 
@@ -242,12 +286,26 @@ impl PiProtoBuilder {
         let protoc_include_dir = find_protoc_include_dir(protoc.as_deref());
 
         let mut builder = builder.emit_rerun_if_changed(false);
-        Self::emit_rerun_if_changed(
+        // The exact list is an optimization (fewer rebuilds). When it cannot be had, rebuild on any
+        // change under the protos and the include directories instead of failing the build.
+        if let Err(error) = Self::emit_rerun_if_changed(
             protoc.as_deref(),
             protoc_include_dir.as_deref(),
             protos.iter().map(|p| p.as_ref()),
             includes.iter().map(|i| i.as_ref()),
-        )?;
+        ) {
+            println!(
+                "cargo:warning=pi-proto-build: no exact rerun-if-changed list ({error:#}); \
+                 watching the protos and include directories instead"
+            );
+            for path in protos
+                .iter()
+                .map(|p| p.as_ref())
+                .chain(includes.iter().map(|i| i.as_ref()))
+            {
+                println!("cargo:rerun-if-changed={}", path.display());
+            }
+        }
 
         let tempfile;
 
@@ -345,5 +403,48 @@ pub fn configure() -> PiProtoBuilder {
         pbjson_exclude: Vec::new(),
         file_descriptor_set_path: None,
         honor_debug_redact: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_dependency_file;
+
+    #[test]
+    fn parses_a_unix_dependency_file() {
+        let target = "/tmp/x/deps.pb";
+        let output = "/tmp/x/deps.pb: proto/a.proto \\\n  proto/b.proto \\\n  /usr/include/google/protobuf/timestamp.proto\n";
+        assert_eq!(
+            parse_dependency_file(output, target).unwrap(),
+            ["proto/a.proto", "proto/b.proto"]
+        );
+    }
+
+    #[test]
+    fn parses_a_windows_dependency_file_with_a_drive_colon() {
+        let target = r"C:\Users\me\AppData\Local\Temp\.tmpAbc\deps.pb";
+        let output = "C:\\Users\\me\\AppData\\Local\\Temp\\.tmpAbc\\deps.pb: proto\\a.proto \\\r\n  D:\\protoc\\include\\google\\protobuf\\any.proto \\\r\n  proto\\b.proto\r\n";
+        assert_eq!(
+            parse_dependency_file(output, target).unwrap(),
+            [r"proto\a.proto", r"proto\b.proto"]
+        );
+    }
+
+    #[test]
+    fn a_single_dependency_on_the_first_line() {
+        assert_eq!(
+            parse_dependency_file("out.pb: a.proto\n", "out.pb").unwrap(),
+            ["a.proto"]
+        );
+    }
+
+    #[test]
+    fn refuses_output_for_another_target() {
+        assert!(parse_dependency_file("other.pb: a.proto\n", "out.pb").is_err());
+    }
+
+    #[test]
+    fn refuses_output_with_no_dependency() {
+        assert!(parse_dependency_file("out.pb:\n", "out.pb").is_err());
     }
 }

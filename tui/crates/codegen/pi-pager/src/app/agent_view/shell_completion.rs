@@ -250,6 +250,7 @@ mod shell_suggestion_key_tests {
     /// (pure path/file completions never carry one). Two candidates with no
     /// shared prefix beyond the typed token = the plain-open path (a single
     /// candidate insta-accepts instead — see the terminal-Tab tests below).
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_opens_dropdown_without_ghost() {
         let mut agent = bash_agent("ls | gr");
@@ -287,6 +288,7 @@ mod shell_suggestion_key_tests {
 
     /// Exactly one token candidate: Tab accepts it immediately — no
     /// dropdown flash — and the accept re-fetch keeps the pipeline alive.
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_single_token_candidate_accepts_without_dropdown_flash() {
         let mut agent = bash_agent("cat no");
@@ -301,6 +303,7 @@ mod shell_suggestion_key_tests {
 
     /// A single HISTORY item keeps the plain dropdown-open behavior:
     /// terminal Tab semantics apply to token completions only.
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_single_history_item_opens_dropdown() {
         let mut agent = bash_agent("git st");
@@ -317,6 +320,7 @@ mod shell_suggestion_key_tests {
     /// shells send `insertText: "grep"`, no range) must never insta-accept
     /// — its whole-line fallback would replace `ls | gr` with `grep`. Tab
     /// plain-opens instead, sole match or not.
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_sole_rangeless_path_row_opens_dropdown_never_accepts() {
         let mut agent = bash_agent("ls | gr");
@@ -330,6 +334,7 @@ mod shell_suggestion_key_tests {
 
     /// Any rangeless row in a MIXED set (legacy PATH row next to a ranged
     /// file row) forces plain-open too — no insta-accept, no fill.
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_mixed_rangeless_and_ranged_rows_open_dropdown() {
         let mut agent = bash_agent("ls | gr");
@@ -347,6 +352,7 @@ mod shell_suggestion_key_tests {
     /// A MIXED set (any non-token item alongside file/path rows) disables
     /// terminal-Tab semantics wholesale: no insta-accept, no fill — Tab
     /// plain-opens so the user sees every candidate, history included.
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_mixed_file_and_history_items_opens_dropdown() {
         let mut agent = bash_agent("cat no");
@@ -363,6 +369,7 @@ mod shell_suggestion_key_tests {
 
     /// Whole-line history sets never prefix-fill (half a history line is
     /// not a command) — Tab plain-opens.
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_whole_line_history_items_open_dropdown_not_fill() {
         let mut agent = bash_agent("git st");
@@ -399,6 +406,7 @@ mod shell_suggestion_key_tests {
     /// draft change. The declined fill now degrades to opening the
     /// dropdown: candidates visible, nothing fetched, chip intact, and the
     /// second Tab rides the normal open-dropdown handling.
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_fill_clipping_paste_chip_opens_dropdown_without_refetch() {
         // Two candidates whose shared range (chip bytes 0..2, "li") fills
@@ -428,6 +436,7 @@ mod shell_suggestion_key_tests {
     /// Same hole on the insta-accept arm: committing would consume the
     /// sole candidate and THEN decline the splice, leaving every Tab to
     /// refetch the same set. The probe degrades to showing the candidate.
+    #[cfg_attr(windows, ignore = "Tab completion in bash mode is off on Windows (`cfg!(not(windows))` in agent_view/prompt.rs)")]
     #[test]
     fn tab_insta_accept_clipping_paste_chip_opens_dropdown_without_refetch() {
         let (mut agent, text) = chip_agent(vec![file_item("lima_one.txt", "lima_one.txt", 0..2)]);

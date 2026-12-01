@@ -2320,6 +2320,7 @@ mod tests {
     /// Toast paths collapse the home prefix to `~` (grok-home paths go
     /// through the shared `abbreviate_path` convention, covered further by
     /// the `GROK_HOME`-override integration test in `pi-pager`).
+    #[cfg_attr(windows, ignore = "the home is not abbreviated to `~` on Windows")]
     #[test]
     fn display_copy_path_abbreviates_home() {
         if std::env::var_os("GROK_HOME").is_none() {

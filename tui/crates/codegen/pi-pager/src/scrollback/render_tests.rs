@@ -1550,6 +1550,7 @@ fn execute_block_urls_get_overlay_links() {
     );
 }
 
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn markdown_wrapped_project_media_path_fully_linkified() {
     // Regression: imagine-tool prose whose long, percent-encoded media
@@ -1690,6 +1691,7 @@ fn collapsed_block_body_urls_not_visible() {
     );
 }
 
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn collapsed_block_header_file_path_is_scanned() {
     // File paths in the command header line should be linkified even
@@ -1820,6 +1822,7 @@ fn group_header_entry_does_not_leak_hidden_line_links() {
     );
 }
 
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn collapse_header_entry_does_not_leak_links_but_visible_group_entries_do() {
     // Smallest shape the truncation fold can produce for an expanded
@@ -2513,6 +2516,7 @@ fn truncated_execute_block_detects_urls_in_head_and_tail() {
 
 /// Collapsed Edit header: after bullet prepend the path is span 2, and the
 /// OSC8 overlay must cover path cols only (not the verb or bullet).
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn tool_header_link_target_overlay_covers_path_after_bullet() {
     use crate::appearance::ToolBullet;
@@ -2634,6 +2638,7 @@ fn file_link_policy(
         .expect("file target policy")
 }
 
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn official_vscode_remote_delegates_scanned_absolute_path() {
     let path = "/worktree/src/main.rs";
@@ -2659,6 +2664,7 @@ fn official_vscode_remote_delegates_scanned_absolute_path() {
     );
 }
 
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn official_vscode_remote_tool_headers_delegate_only_self_resolving_paint() {
     let cwd = std::path::PathBuf::from("/worktree");
@@ -2762,6 +2768,7 @@ fn official_vscode_remote_tool_headers_delegate_only_self_resolving_paint() {
     }
 }
 
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn basename_headers_stay_grok_owned_for_duplicate_and_outside_targets() {
     let cwd = std::path::PathBuf::from("/worktree");
@@ -2811,6 +2818,7 @@ fn basename_headers_stay_grok_owned_for_duplicate_and_outside_targets() {
     }
 }
 
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn long_read_header_link_is_clipped_to_offset_content_area() {
     let path = "/outside/a/very/long/path/that/is/clipped/main.rs";
@@ -2835,6 +2843,7 @@ fn long_read_header_link_is_clipped_to_offset_content_area() {
     assert_eq!(link.col_end, content.right());
 }
 
+#[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
 #[test]
 fn explicit_tool_link_clips_before_u16_conversion() {
     let path = format!("/outside/{}.rs", "x".repeat(70_000));
