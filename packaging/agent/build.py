@@ -119,6 +119,14 @@ def pack_bundle(
     version: str,
 ) -> Path:
     out.mkdir(parents=True, exist_ok=True)
+    if target.startswith("windows-"):
+        # A Windows bundle is a .zip of `zypi.exe` and `zycode-agent.exe`: `zypi` looks for the
+        # agent next to itself under that name (tui/.../acp/spawn.rs), and Explorer opens a zip.
+        archive = out / f"zycode-{target}-{version}.zip"
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            for prog, arcname in [(tui_program, "zypi.exe"), (agent_program, "zycode-agent.exe")]:
+                zf.write(prog, arcname)
+        return archive
     archive = out / f"zycode-{target}-{version}.tar.gz"
     with tarfile.open(archive, "w:gz") as tf:
         for prog, arcname in [(tui_program, "zypi"), (agent_program, "zycode-agent")]:

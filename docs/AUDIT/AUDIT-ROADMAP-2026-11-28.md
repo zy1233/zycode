@@ -190,7 +190,8 @@
   1. `emit_rerun_if_changed` 不再用 `/dev/stdout` 与 `/dev/null`：`protoc` 把依赖清单写进临时文件；解析认带盘符的目标与两种斜杠；拿不到清单时退回粗粒度的 `rerun-if-changed` 并给警告，不再让构建失败。
   2. 两处编不过的测试代码已修（`link_opener.rs` 的测试在 Windows 上关掉；`fix_tests.rs` 补了缺的三个辅助函数）。
   3. `TUI CI` 加了 `windows-2025` 的 job：构建 `zypi.exe`、运行 `--version`、跑 `pi-pager-render` 与 `pi-pager` 的全部单元测试（6,291 个）。第一次完整运行有 106 个失败（2026-11-11 的记录是"至少 37 个"，因为当时只跑了一部分）：45 个来自 runner 被当成老式控制台（ASCII 字形）、8.3 短路径、用 `/` 拼的测试路径，已在测试或 job 里修；1 个是显示问题，已修（`memory_search` 只按 `/` 切路径）；其余 60 个测的是 Windows 上本来就不同的行为或用了 Unix 路径，标成 `#[cfg_attr(windows, ignore = "<原因>")]`（42 个 Unix 路径用例，9 个 bash 模式的 Tab 补全，这个功能在 Windows 上是关的，另 9 个）。
-  4. 没做：发布构建（Windows 的 `zypi` 要不要进 Release，要项目负责人定）；在真的 Windows 终端里运行 `zypi.exe`；Windows 路径的链接与路径处理没有单元测试（被忽略的那些）；`pi-pager` 的集成测试目标没有在 Windows 上跑；README 与网站的 Roadmap 文字没改。
+  4. 发布（项目负责人 2026-12-01 决定发布）：`Release` 加了 `build-tui-windows`，产出 `zypi-windows-x86_64.exe`；`Agent binaries` 把它和 `zycode-agent.exe` 打成 `zycode-windows-x86_64-<版本>.zip`。README、`docs/WINDOWS.md` 与网站已改；Roadmap 把 Windows `zypi` 从 Phase 3 移到 Phase 0（已完成，从 1.2.0 之后的版本起发布）。
+  5. 没做：在真的 Windows 终端里运行 `zypi.exe`；Windows 路径的链接与路径处理没有单元测试（被忽略的那些）；`pi-pager` 的集成测试目标没有在 Windows 上跑；roadmap spec（`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`）§4.3 与 §5.1 的文字没改。
 
 ### RM-16. `[ ]` Phase 2 门禁的对照组是未优化的打包
 

@@ -44,7 +44,7 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 
 | Component | Status | Distribution |
 |-----------|--------|--------------|
-| `zypi` (Rust TUI) | **Stable** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (Linux x86_64 and aarch64, macOS arm64) |
+| `zypi` (Rust TUI) | **Stable** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (Linux x86_64 and aarch64, macOS arm64; Windows x86_64 from the release after 1.2.0: built and unit-tested in CI, not yet run in a real Windows terminal) |
 | `zycode.zycode` (VS Code extension) | **Stable** | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=zycode.zycode) and [Open VSX](https://open-vsx.org/extension/zycode/zycode) (five platforms; the project owner tested the install of 1.0.0 and the update from 0.1.0 to 1.0.0 on Windows on 2026-11-12, and 1.4.0 with a real model on Windows on 2026-11-17 (the `max` level and the Context row); the rest of the Windows flow, macOS and Linux in a real VS Code are not verified) |
 | `pi-agent-cli-lc` | **Stable** | [PyPI](https://pypi.org/project/pi-agent-cli-lc/) |
 | `pi-agent-core-lc` | **Stable** | [PyPI](https://pypi.org/project/pi-agent-core-lc/) |
@@ -115,14 +115,16 @@ export PI_PYTHON=python3
 zypi --setup
 ```
 
-Or build `zypi` from source (requires Rust toolchain; on Windows, build and run in WSL2):
+On Windows x86_64, from the release after 1.2.0: download `zycode-windows-x86_64-<version>.zip` from [GitHub Releases](https://github.com/zy1233/zycode/releases), unpack `zypi.exe` and `zycode-agent.exe` into one folder, and run `zypi.exe --setup`, then `zypi.exe`. CI builds it and runs its unit tests on Windows; nobody has run it in a real Windows terminal yet, so report what you find. Release 1.2.0 has no Windows `zypi`: build it from source or use WSL2.
+
+Or build `zypi` from source (requires Rust toolchain; it builds on Linux, macOS and native Windows):
 
 ```bash
 cd tui && cargo build --profile release-dist -p pi-pager-bin
 # binary at target/release-dist/zypi
 ```
 
-See [TUI & Code-Agent Guide](docs/TUI-AND-CODE-AGENT.md) and [Windows notes](docs/WINDOWS.md) for platform details (glibc 2.39+ on Linux, unsigned macOS builds, WSL2 setup).
+See [TUI & Code-Agent Guide](docs/TUI-AND-CODE-AGENT.md) and [Windows notes](docs/WINDOWS.md) for platform details (glibc 2.39+ on Linux, unsigned macOS and Windows builds, WSL2 setup).
 
 ### VS Code extension
 
@@ -250,7 +252,8 @@ The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/spe
 | Phase 0 | PyPI Trusted Publishing for the eight packages, the config directory `~/.zycode` with a fallback to `~/.pi-python`, and golden tests in `tests/conformance/` | Planned |
 | Phase 1 | A shared daemon and a desktop app that run the Python agent | Proposed |
 | Phase 2 | A Rust engine (`pi-rust`) and a published comparison with the Python agent. The result decides if the Rust engine becomes the default | Proposed |
-| Phase 3 | `zypi` on the Rust engine, and with it a prebuilt binary for Windows | Proposed. It starts only if Phase 2 says yes |
+| Phase 0 | A prebuilt `zypi` for Windows x86_64 (audit RM-15): it builds on native Windows, CI runs its unit tests there, and the Release workflow builds it | **Done** in the repository (2026-12-01); first shipped in the release after 1.2.0 |
+| Phase 3 | `zypi` on the Rust engine | Proposed. It starts only if Phase 2 says yes |
 | Phase 4 | A remote relay and a mobile app | Proposed |
 
 **Planned** means that the scope is clear. **Proposed** means that the plan is written, but its design decisions are not made, and the [audit of the plan](docs/AUDIT/AUDIT-ROADMAP-2026-11-27.md) lists open design issues. There is no macOS `x86_64` build of `zypi` and none is planned, and there is no automatic update.

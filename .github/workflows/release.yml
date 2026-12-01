@@ -195,6 +195,56 @@ jobs:
           name: tui-binary-macos-arm64
           path: zypi-macos-arm64
 
+  build-tui-windows:
+    name: Build TUI binary (Windows x86_64)
+    needs: test
+    # Native Windows (audit RM-15). TUI CI builds and tests the same target on every PR.
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths in git
+        run: git config --system core.longpaths true
+
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tui/target
+          key: tui-release-${{ runner.os }}-x86_64-${{ hashFiles('tui/Cargo.lock') }}
+          restore-keys: tui-release-${{ runner.os }}-x86_64-
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "28.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build zypi (release-dist)
+        working-directory: tui
+        run: cargo build --profile release-dist -p pi-pager-bin
+
+      # The debug information of a Windows build is in zypi.pdb, not in the .exe, so the .exe
+      # is shipped as it is.
+      - name: Prepare binary artifact
+        run: |
+          cp tui/target/release-dist/zypi.exe zypi-windows-x86_64.exe
+          ls -l zypi-windows-x86_64.exe
+          ./zypi-windows-x86_64.exe --version
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tui-binary-windows-x86_64
+          path: zypi-windows-x86_64.exe
+
   publish-pypi:
     name: Publish to PyPI
     needs: build
@@ -216,7 +266,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [build, build-tui, build-tui-linux-arm, build-tui-macos-arm]
+    needs: [build, build-tui, build-tui-linux-arm, build-tui-macos-arm, build-tui-windows]
     # Same rule as publish-pypi.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -243,6 +293,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: tui-binary-macos-arm64
+          path: tui-bin/
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: tui-binary-windows-x86_64
           path: tui-bin/
 
       - name: Extract version from tag

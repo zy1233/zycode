@@ -70,7 +70,24 @@ The `bash` coding tool runs **Git Bash** (`bash.exe` on `PATH`). Install [Git fo
 
 ## Rust TUI (`zypi`)
 
-Upstream grok-build treats **Windows native `cargo build` as best-effort**. For development, use **WSL2**:
+### Native Windows
+
+From the release after 1.2.0, each release has `zypi-windows-x86_64.exe` and the bundle `zycode-windows-x86_64-<version>.zip` (`zypi.exe` and `zycode-agent.exe`). Unpack the bundle into one folder and run `zypi.exe --setup`, then `zypi.exe` in your project; `zypi.exe` starts the `zycode-agent.exe` next to it (or the agent that `PI_AGENT_COMMAND` or `PI_PYTHON` names, see above). Neither file is code-signed, so SmartScreen may ask before the first start.
+
+What is checked (audit RM-15, 2026-12-01): the workspace builds with `cargo build` on native Windows (`windows-2025` runner, MSVC); `TUI CI` builds `zypi.exe` on every pull request that touches `tui/`, runs `zypi.exe --version`, and runs the 6,291 unit tests of `pi-pager-render` and `pi-pager`; 60 of them are skipped on Windows only, each with its reason in the code (most use Unix path fixtures, nine test the bash-mode Tab completion, which is off on Windows). What is **not** checked: nobody has run `zypi.exe` in a real Windows terminal yet, link and path handling with Windows paths has no unit test, and the integration tests of `pi-pager` do not run on Windows. The tests assume a modern console (Windows Terminal, the default on Windows 11); in the old console host, `zypi` replaces some symbols with ASCII (`GROK_FORCE_LEGACY_CONSOLE=0` or `1` overrides the detection).
+
+To build it yourself (Rust from `tui/rust-toolchain.toml`, `protoc` on `PATH`, Visual Studio Build Tools):
+
+```powershell
+git config --global core.longpaths true
+cd tui
+cargo build --profile release-dist -p pi-pager-bin
+# binary: tui\target\release-dist\zypi.exe
+```
+
+### WSL2
+
+Upstream grok-build treated Windows native `cargo build` as best-effort, and before 2026-12-01 it did not build here. WSL2 still works:
 
 ```bash
 cd /mnt/d/work/pi-python/tui
@@ -116,7 +133,7 @@ Set `PI_HOME` or place config under `%USERPROFILE%\.pi-python`.
 
 - No xAI login / `x.ai/*` RPCs
 - No grok auto-update or marketplace from the forked TUI
-- No official prebuilt `zypi` Windows release in this repo yet — build from `tui/` or use Python headless
+- Release 1.2.0 and earlier have no Windows `zypi`; it ships from the release after 1.2.0 (see [Native Windows](#native-windows))
 
 ## Foundation benchmark (pelican on a bicycle)
 
