@@ -282,6 +282,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn expanded_surface_normalizes_and_classifies_against_cwd() {
         let cwd = Path::new("/Users/me/project");
@@ -348,6 +349,7 @@ mod tests {
         assert_eq!(unresolved.relative_to_cwd, None);
     }
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn expanded_outside_cwd_stays_normalized_target() {
         let cwd = Path::new("/Users/me/project");
@@ -358,6 +360,7 @@ mod tests {
         assert!(!got.starts_with("/Users/me/project"), "got {got}");
     }
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn expanded_surface_uses_worktree_cwd() {
         let cwd = Path::new("/Users/me/.grok/worktrees/foo");
@@ -368,6 +371,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn fullscreen_surface_uses_anchored_or_honestly_relative_target() {
         let cwd = Path::new("/Users/me/project");

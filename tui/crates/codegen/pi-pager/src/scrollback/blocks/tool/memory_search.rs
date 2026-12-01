@@ -305,14 +305,16 @@ fn shorten_path(path: &str) -> &str {
     let memory_root = pi_config::grok_home().join("memory");
     let memory_prefix = memory_root.display().to_string();
     if let Some(rest) = path.strip_prefix(&memory_prefix) {
-        let rest = rest.strip_prefix('/').unwrap_or(rest);
-        if let Some(after_slash) = rest.find('/') {
+        // `is_separator`: `/` everywhere, and `\\` too on Windows, where the memory root is
+        // displayed with backslashes and a file below it can be named with either.
+        let rest = rest.strip_prefix(std::path::is_separator).unwrap_or(rest);
+        if let Some(after_slash) = rest.find(std::path::is_separator) {
             return &rest[after_slash + 1..];
         }
         return rest;
     }
     // Fallback: strip to filename
-    path.rsplit('/').next().unwrap_or(path)
+    path.rsplit(std::path::is_separator).next().unwrap_or(path)
 }
 
 pub fn parse_memory_results(output: &str) -> Vec<MemoryResult> {

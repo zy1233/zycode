@@ -2425,6 +2425,7 @@ mod tests {
 
     // ----- try_read_image_from_path ----------------------------------------
 
+    #[cfg_attr(windows, ignore = "backslash escapes in a pasted path; on Windows `\\` is a separator")]
     #[test]
     fn try_read_image_with_escaped_parens() {
         let dir = tempfile::tempdir().unwrap();
@@ -2447,6 +2448,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(windows, ignore = "backslash escapes in a pasted path; on Windows `\\` is a separator")]
     #[test]
     fn try_read_image_with_escaped_spaces() {
         let dir = tempfile::tempdir().unwrap();
@@ -2809,6 +2811,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(windows, ignore = "backslash escapes in a pasted path; on Windows `\\` is a separator")]
     #[test]
     fn quoted_path_with_internal_backslash_escape() {
         let dir = tempfile::tempdir().unwrap();
@@ -2826,6 +2829,7 @@ mod tests {
 
     // ----- file:// URL edge cases ----------------------------
 
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn file_url_with_localhost_host() {
         let dir = tempfile::tempdir().unwrap();
@@ -3143,6 +3147,7 @@ mod tests {
         assert_eq!(non_images[0], canon(&txt));
     }
 
+    #[cfg_attr(windows, ignore = "`?` is not allowed in a Windows file name")]
     #[test]
     fn dropped_path_percent_encoded_question_round_trips() {
         // `%3F` decodes to `?`. The URL parser must not treat the

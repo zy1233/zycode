@@ -2,9 +2,9 @@ mod debug_redact;
 pub mod find_protoc;
 
 use anyhow::Context;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::fs;
 
 /// Find the protoc well-known types include directory.
 ///
@@ -59,13 +59,18 @@ fn parse_dependency_file<'a>(output: &'a str, target: &str) -> anyhow::Result<Ve
         // Depending on absolute paths like
         // /Users/user/homebrew/Cellar/protobuf/29.1/include/google/protobuf/timestamp.proto
         // is valid, but we want to have output more deterministic.
-        if line.replace('\\', "/").contains("/include/google/protobuf/") {
+        if line
+            .replace('\\', "/")
+            .contains("/include/google/protobuf/")
+        {
             continue;
         }
         dependencies.push(line);
     }
     if dependencies.is_empty() {
-        return Err(anyhow::anyhow!("protoc dependency output is empty: {output:?}"));
+        return Err(anyhow::anyhow!(
+            "protoc dependency output is empty: {output:?}"
+        ));
     }
     Ok(dependencies)
 }

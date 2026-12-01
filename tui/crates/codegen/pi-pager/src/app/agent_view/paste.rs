@@ -2326,6 +2326,7 @@ pub(super) mod paste_key_tests {
             )
         );
     }
+    #[cfg_attr(windows, ignore = "Unix path fixture: on Windows a `/...` path is not absolute and `\\` is a separator (audit RM-15)")]
     #[test]
     fn agent_completion_inserts_unreadable_file_url_as_path_text() {
         let mut agent = make_agent();
