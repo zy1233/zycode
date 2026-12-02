@@ -43,10 +43,13 @@ jobs:
         include:
           - os: ubuntu-24.04
             target: linux
+            artifact_file: zycode-linux.tar.gz
           - os: macos-latest
             target: macos
+            artifact_file: zycode-macos.tar.gz
           - os: windows-latest
             target: windows
+            artifact_file: zycode-setup.exe
 
     steps:
       - uses: actions/checkout@v7
@@ -124,15 +127,15 @@ jobs:
           DAEMON="crates/target/release/zycode-daemon"
           DIST="apps/zycode-app/dist/${{ matrix.target }}"
           OUT="apps/zycode-app/dist/upload-${{ matrix.target }}"
+          rm -rf "$OUT"
           mkdir -p "$OUT"
-          if [ "${{ matrix.target }}" = "linux" ] && [ -d "$DIST/zycode" ]; then
+          if [ "${{ matrix.target }}" = "linux" ]; then
+            test -d "$DIST/zycode"
             cp "$DAEMON" "$DIST/zycode/zycode-daemon"
             chmod +x "$DIST/zycode/zycode-daemon" "$DIST/zycode/zycode"
             tar -C "$DIST" -czf "$OUT/zycode-linux.tar.gz" zycode
           fi
           if [ "${{ matrix.target }}" = "macos" ]; then
-            cp "$DAEMON" "$DIST/zycode-daemon"
-            chmod +x "$DIST/zycode-daemon"
             APP_NAMES=()
             for app_bundle in "$DIST"/*.app; do
               if [ -d "$app_bundle/Contents/MacOS" ]; then
@@ -144,24 +147,83 @@ jobs:
                 APP_NAMES+=("$(basename "$app_bundle")")
               fi
             done
-            tar -C "$DIST" -czf "$OUT/zycode-macos.tar.gz" "${APP_NAMES[@]}" zycode-daemon
+            if [ "${#APP_NAMES[@]}" -eq 0 ]; then
+              echo "No macOS .app bundle found under $DIST" >&2
+              exit 1
+            fi
+            tar -C "$DIST" -czf "$OUT/zycode-macos.tar.gz" "${APP_NAMES[@]}"
           fi
           ls -lh "$OUT"
 
-      - name: Co-locate zycode-daemon.exe beside packaged app (Windows)
+      - name: Bundle zycode-daemon.exe into Windows installer & smoke-verify
         if: matrix.target == 'windows'
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           $daemon = "crates\target\release\zycode-daemon.exe"
           $dist = "apps\zycode-app\dist\windows"
+          $appDir = Join-Path $dist "zycode"
+          $iss = Join-Path $dist "zycode.iss"
+          $setupExe = Join-Path $dist "zycode-setup.exe"
           $out = "apps\zycode-app\dist\upload-windows"
-          New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Copy-Item (Join-Path $dist "*") $out -Recurse -Force
-          Copy-Item $daemon (Join-Path $out "zycode-daemon.exe") -Force
-          Get-ChildItem -Path $out -Recurse -Filter "zycode.exe" | ForEach-Object {
-            Copy-Item $daemon (Join-Path $_.DirectoryName "zycode-daemon.exe") -Force
+
+          if (-not (Test-Path $daemon)) { throw "Missing release daemon: $daemon" }
+          if (-not (Test-Path (Join-Path $appDir "zycode.exe"))) { throw "Missing packaged app: $appDir\zycode.exe" }
+          if (-not (Test-Path $iss)) { throw "Missing Inno Setup script: $iss" }
+
+          # Inject zycode-daemon.exe beside zycode.exe before compiling the Inno Setup installer.
+          Copy-Item $daemon (Join-Path $appDir "zycode-daemon.exe") -Force
+
+          # Drop the pre-daemon installer and portable zip so only the rebuilt installer ships.
+          Remove-Item $setupExe -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dist "zycode.zip") -Force -ErrorAction SilentlyContinue
+
+          # Locate Inno Setup 6 compiler (ISCC.exe) and rebuild zycode-setup.exe with zycode-daemon.exe included.
+          $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
+          if (-not $iscc) {
+            $candidates = @()
+            if (${env:ProgramFiles(x86)}) { $candidates += Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe" }
+            if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe" }
+            if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe" }
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
-          Get-ChildItem -Path $out -Recurse -Depth 2
+          if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) not found" }
+
+          Write-Host "Rebuilding Windows installer with $iscc using $iss"
+          & $iscc $iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path $setupExe)) { throw "Rebuilt installer missing: $setupExe" }
+
+          # Smoke-test silent installation and verify zycode.exe + zycode-daemon.exe are installed side-by-side.
+          $smokeDir = Join-Path $env:RUNNER_TEMP "zycode-install-smoke"
+          if (Test-Path $smokeDir) { Remove-Item $smokeDir -Recurse -Force }
+          $installProc = Start-Process -FilePath $setupExe -ArgumentList @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/NOICONS",
+            "/DIR=`"$smokeDir`""
+          ) -Wait -PassThru
+          if ($installProc.ExitCode -ne 0) {
+            throw "Silent installer smoke test failed with exit code $($installProc.ExitCode)"
+          }
+          $installedApp = Join-Path $smokeDir "zycode.exe"
+          $installedDaemon = Join-Path $smokeDir "zycode-daemon.exe"
+          if (-not (Test-Path $installedApp)) { throw "zycode.exe missing after install in $smokeDir" }
+          if (-not (Test-Path $installedDaemon)) { throw "zycode-daemon.exe missing after install in $smokeDir" }
+          & $installedDaemon --version
+          if ($LASTEXITCODE -ne 0) { throw "Installed zycode-daemon.exe --version failed ($LASTEXITCODE)" }
+          $uninst = Join-Path $smokeDir "unins000.exe"
+          if (Test-Path $uninst) {
+            Start-Process -FilePath $uninst -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait | Out-Null
+          }
+
+          # Stage ONLY the single standalone installer executable (uploaded directly via archive: false).
+          if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item $setupExe (Join-Path $out "zycode-setup.exe") -Force
+          Get-ChildItem -Path $out
 
       - name: Linux headless GTK 4 smoke launch
         if: matrix.target == 'linux'
@@ -175,8 +237,9 @@ jobs:
           timeout 5s xvfb-run -a "$BIN" || [ $? -eq 124 ]
 
       - name: Upload packaged desktop artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
-          name: zycode-app-${{ matrix.target }}
-          path: apps/zycode-app/dist/upload-${{ matrix.target }}
+          path: apps/zycode-app/dist/upload-${{ matrix.target }}/${{ matrix.artifact_file }}
+          archive: false
+          if-no-files-found: error
           retention-days: 14
