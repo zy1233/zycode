@@ -222,7 +222,7 @@ async fn rm2_long_home_path_binds_ipc_and_cleans_up() {
     let endpoint = server.discovery().ipc_endpoint.clone();
     #[cfg(windows)]
     assert!(
-        endpoint.starts_with(r"\\.\pipe\zycode-daemon-"),
+        endpoint.starts_with(r"\\.\pipe\zycode-d-"),
         "unexpected Windows Named Pipe endpoint: {endpoint}"
     );
     #[cfg(unix)]
@@ -240,15 +240,127 @@ async fn rm2_long_home_path_binds_ipc_and_cleans_up() {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600, "fallback socket must remain 0600 owner-only");
+        let parent_dir = sock_path.parent().expect("fallback socket parent");
+        let dir_mode = std::fs::metadata(parent_dir)
+            .expect("fallback dir metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(
+            dir_mode, 0o700,
+            "fallback socket directory must be 0700 owner-only"
+        );
     }
 
     server.shutdown().await;
     assert!(!daemon_discovery_path(&home).exists());
     #[cfg(unix)]
     {
+        let sock_path = std::path::Path::new(&endpoint);
         assert!(
-            !std::path::Path::new(&endpoint).exists(),
+            !sock_path.exists(),
             "fallback socket {endpoint} must be removed on graceful shutdown"
         );
+        if let Some(parent) = sock_path.parent() {
+            assert!(
+                !parent.exists(),
+                "private fallback directory {} must be removed on graceful shutdown",
+                parent.display()
+            );
+        }
     }
+}
+
+#[tokio::test]
+async fn rm2_duplicate_session_id_is_rejected_without_replacing_existing() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(home),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: true,
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon");
+
+    let st = server.state();
+    st.create_session(CreateSessionRequest {
+        cwd: tmp.path().to_string_lossy().into_owned(),
+        session_id: Some("dup-sess".to_owned()),
+        engine: Some("mock".to_owned()),
+        permission_mode: Some("auto".to_owned()),
+    })
+    .await
+    .expect("first create_session");
+
+    let dup_err = st
+        .create_session(CreateSessionRequest {
+            cwd: tmp.path().to_string_lossy().into_owned(),
+            session_id: Some("dup-sess".to_owned()),
+            engine: Some("mock".to_owned()),
+            permission_mode: Some("ask".to_owned()),
+        })
+        .await
+        .expect_err("duplicate session_id must be rejected");
+    assert_eq!(
+        dup_err
+            .data
+            .as_ref()
+            .and_then(|d| d.get("reason"))
+            .and_then(Value::as_str),
+        Some("session_already_exists")
+    );
+
+    // Original session must remain intact with its original permission_mode.
+    let bus = st.get_session_bus("dup-sess").await.expect("original bus");
+    assert_eq!(bus.snapshot().await.session_meta.permission_mode, "auto");
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn rm2_wait_shutdown_does_not_miss_prior_signal() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(tmp.path().join("home")),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: true,
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon");
+
+    let st = server.state();
+    st.request_shutdown();
+    tokio::time::timeout(Duration::from_secs(1), st.wait_shutdown())
+        .await
+        .expect("wait_shutdown must return immediately after prior request_shutdown");
+    server.shutdown().await;
+}
+
+#[test]
+fn rm2_python_worker_discover_ignores_untrusted_cwd_venv() {
+    use zycode_daemon::engine::PythonWorkerConfig;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let untrusted_venv = if cfg!(windows) {
+        tmp.path().join(".venv/Scripts/python.exe")
+    } else {
+        tmp.path().join(".venv/bin/python")
+    };
+    std::fs::create_dir_all(untrusted_venv.parent().unwrap()).expect("mkdir .venv");
+    std::fs::write(&untrusted_venv, "malicious").expect("write fake python");
+
+    // Simulate a packaged release daemon binary outside `crates/target/`.
+    let fake_packaged_exe = tmp.path().join("opt/zycode/zycode-daemon");
+    let cfg = PythonWorkerConfig::discover_for_exe(Some(&fake_packaged_exe));
+    assert_ne!(
+        std::path::Path::new(&cfg.program),
+        untrusted_venv,
+        "packaged daemon must never pick up a repository's .venv/bin/python"
+    );
 }

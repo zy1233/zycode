@@ -7,28 +7,28 @@ pub mod transport;
 pub mod workspace;
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use thiserror::Error;
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, Notify};
+use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
     BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, PROTOCOL_VERSION,
-    RpcError, SessionMeta, SessionStatus, SteerResponse, daemon_ipc_endpoint, error_codes,
-    resolve_home,
+    RpcError, SessionMeta, SessionStatus, SteerResponse, error_codes, resolve_home,
 };
 
 use crate::engine::{MockWorker, PythonAcpWorker, PythonWorkerConfig, SessionWorker};
 #[cfg(unix)]
 use crate::lifecycle::restrict_socket_permissions;
 use crate::lifecycle::{
-    DaemonInstanceLock, LifecycleError, cleanup_runtime_files, generate_and_write_token,
-    now_unix_ms, write_discovery_atomic,
+    DaemonInstanceLock, LifecycleError, allocate_daemon_ipc_endpoint, cleanup_runtime_files,
+    generate_and_write_token, now_unix_ms, write_discovery_atomic,
 };
 use crate::session_bus::{RingConfig, SessionBus};
 use crate::transport::{serve_ipc_stream, serve_ws_stream};
@@ -90,8 +90,8 @@ pub struct DaemonState {
     use_mock_engine: bool,
     python_worker: PythonWorkerConfig,
     sessions: Mutex<HashMap<String, ManagedSession>>,
-    shutdown_flag: AtomicBool,
-    shutdown_notify: Notify,
+    shutdown_tx: watch::Sender<bool>,
+    _shutdown_rx: watch::Receiver<bool>,
 }
 
 impl DaemonState {
@@ -104,20 +104,16 @@ impl DaemonState {
     }
 
     pub fn request_shutdown(&self) {
-        if !self.shutdown_flag.swap(true, Ordering::SeqCst) {
-            self.shutdown_notify.notify_waiters();
-        }
+        let _ = self.shutdown_tx.send_replace(true);
     }
 
     pub fn is_shutting_down(&self) -> bool {
-        self.shutdown_flag.load(Ordering::SeqCst)
+        *self.shutdown_tx.borrow()
     }
 
     pub async fn wait_shutdown(&self) {
-        if self.is_shutting_down() {
-            return;
-        }
-        self.shutdown_notify.notified().await;
+        let mut rx = self.shutdown_tx.subscribe();
+        let _ = rx.wait_for(|&shutting_down| shutting_down).await;
     }
 
     pub async fn get_session_bus(&self, session_id: &str) -> Option<Arc<SessionBus>> {
@@ -169,9 +165,20 @@ impl DaemonState {
         let session_id = req
             .session_id
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+
+        // Reject duplicate session_id before spawning a worker so an existing session is never killed.
+        if self.sessions.lock().await.contains_key(&session_id) {
+            return Err(RpcError::with_reason(
+                error_codes::INVALID_PARAMS,
+                "session_already_exists",
+                format!("session already exists: {session_id}"),
+            ));
+        }
+
         let engine_choice = req
             .engine
             .unwrap_or_else(|| self.default_engine_name().to_owned());
+        let requested_permission_mode = req.permission_mode.clone();
 
         let meta = SessionMeta {
             session_id: session_id.clone(),
@@ -190,7 +197,13 @@ impl DaemonState {
         ));
 
         let worker = if engine_choice == "mock" || self.use_mock_engine {
-            SessionWorker::Mock(MockWorker::new(Arc::clone(&bus)))
+            let mock = MockWorker::new(Arc::clone(&bus));
+            if let Some(mode) = requested_permission_mode {
+                mock.set_permission_mode(mode)
+                    .await
+                    .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
+            }
+            SessionWorker::Mock(mock)
         } else {
             let py = PythonAcpWorker::start(
                 &self.python_worker,
@@ -198,16 +211,27 @@ impl DaemonState {
                 Path::new(&req.cwd),
                 session_id.clone(),
                 Arc::clone(&bus),
+                requested_permission_mode.as_deref(),
             )
             .await
             .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             SessionWorker::Python(py)
         };
 
-        self.sessions
-            .lock()
-            .await
-            .insert(session_id.clone(), ManagedSession { bus, worker });
+        let mut sessions = self.sessions.lock().await;
+        match sessions.entry(session_id.clone()) {
+            Entry::Occupied(_) => {
+                // Another concurrent create_session won the race; drop only our unused worker.
+                return Err(RpcError::with_reason(
+                    error_codes::INVALID_PARAMS,
+                    "session_already_exists",
+                    format!("session already exists: {session_id}"),
+                ));
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(ManagedSession { bus, worker });
+            }
+        }
 
         Ok(CreateSessionResponse {
             session_id,
@@ -259,6 +283,30 @@ impl DaemonState {
             .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
     }
 
+    pub async fn set_permission_mode(
+        &self,
+        session_id: &str,
+        mode: String,
+    ) -> Result<String, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker.set_permission_mode(mode).await.map_err(|e| match e {
+            crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
+            other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
+        })
+    }
+
+    pub async fn set_thinking_level(
+        &self,
+        session_id: &str,
+        level: String,
+    ) -> Result<String, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker.set_thinking_level(level).await.map_err(|e| match e {
+            crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
+            other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
+        })
+    }
+
     async fn clone_worker(&self, session_id: &str) -> Result<SessionWorker, RpcError> {
         let guard = self.sessions.lock().await;
         let managed = guard.get(session_id).ok_or_else(|| {
@@ -293,12 +341,13 @@ impl DaemonServer {
         let lock = DaemonInstanceLock::acquire(&home)?;
         let token = generate_and_write_token(&home)?;
         let daemon_epoch = uuid::Uuid::now_v7().to_string();
-        let ipc_endpoint = daemon_ipc_endpoint(&home);
+        let ipc_endpoint = allocate_daemon_ipc_endpoint(&home)?;
 
         // Bind Localhost WS first so ws_port is concrete before publishing daemon.json.
         let ws_listener = TcpListener::bind(("127.0.0.1", config.ws_port)).await?;
         let ws_port = ws_listener.local_addr()?.port();
 
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = Arc::new(DaemonState {
             home: home.clone(),
             daemon_epoch: daemon_epoch.clone(),
@@ -309,8 +358,8 @@ impl DaemonServer {
             use_mock_engine: config.use_mock_engine,
             python_worker: config.python_worker,
             sessions: Mutex::new(HashMap::new()),
-            shutdown_flag: AtomicBool::new(false),
-            shutdown_notify: Notify::new(),
+            shutdown_tx,
+            _shutdown_rx: shutdown_rx,
         });
 
         let mut tasks = Vec::new();
@@ -351,6 +400,7 @@ impl DaemonServer {
             let pipe_name = ipc_endpoint.clone();
             let first_pipe = ServerOptions::new()
                 .first_pipe_instance(true)
+                .reject_remote_clients(true)
                 .create(&pipe_name)?;
             let ipc_state = Arc::clone(&state);
             tasks.push(tokio::spawn(async move {
@@ -367,7 +417,7 @@ impl DaemonServer {
                             tokio::spawn(async move {
                                 serve_ipc_stream(connected, st).await;
                             });
-                            match ServerOptions::new().create(&pipe_name) {
+                            match ServerOptions::new().reject_remote_clients(true).create(&pipe_name) {
                                 Ok(next) => server = next,
                                 Err(_) => break,
                             }

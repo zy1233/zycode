@@ -98,7 +98,39 @@ pub fn write_discovery_atomic(
     Ok(path)
 }
 
-/// Clean up `daemon.json` and Unix socket on graceful exit, only if they still belong to `expected_epoch`.
+/// Allocate the Local IPC endpoint for a newly started `zycode-daemon` instance (RM-2 / Item 6).
+///
+/// - On Unix: uses `<home>/daemon/daemon.sock` (inside `0700` `<home>/daemon`) when within
+///   `MAX_UNIX_SOCKET_PATH_BYTES`; otherwise creates a fresh, unpredictable, owner-only `0700`
+///   directory in `/tmp` (`zcd-<rand>/s`) so no other local user can pre-create or squat the socket.
+/// - On Windows: generates an unpredictable 128-bit random Named Pipe name published only in
+///   `<home>/daemon/daemon.json`, preventing local pipe-name squatting.
+pub fn allocate_daemon_ipc_endpoint(home: &Path) -> Result<String, LifecycleError> {
+    #[cfg(unix)]
+    {
+        let default_sock = daemon_dir(home).join("daemon.sock");
+        if default_sock.as_os_str().len() <= zycode_protocol::MAX_UNIX_SOCKET_PATH_BYTES {
+            return Ok(default_sock.to_string_lossy().into_owned());
+        }
+        let tmp_dir = tempfile::Builder::new()
+            .prefix("zcd-")
+            .rand_bytes(8)
+            .tempdir_in("/tmp")?;
+        set_dir_owner_only(tmp_dir.path())?;
+        let dir_path = tmp_dir.keep();
+        Ok(dir_path.join("s").to_string_lossy().into_owned())
+    }
+    #[cfg(windows)]
+    {
+        let _ = home;
+        let mut raw = [0u8; 16];
+        getrandom::fill(&mut raw).map_err(|e| LifecycleError::Entropy(e.to_string()))?;
+        Ok(format!(r"\\.\pipe\zycode-d-{}", hex::encode(raw)))
+    }
+}
+
+/// Clean up `daemon.json`, Unix socket, and any private fallback directory on graceful exit,
+/// only if they still belong to `expected_epoch`.
 pub fn cleanup_runtime_files(home: &Path, expected_epoch: &str) {
     let disc_path = daemon_discovery_path(home);
     if let Ok(raw) = fs::read_to_string(&disc_path)
@@ -108,7 +140,17 @@ pub fn cleanup_runtime_files(home: &Path, expected_epoch: &str) {
         let _ = fs::remove_file(&disc_path);
         #[cfg(unix)]
         {
-            let _ = fs::remove_file(&disc.ipc_endpoint);
+            let sock_path = PathBuf::from(&disc.ipc_endpoint);
+            let _ = fs::remove_file(&sock_path);
+            if let Some(parent) = sock_path.parent()
+                && parent != daemon_dir(home)
+                && parent
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("zcd-"))
+            {
+                let _ = fs::remove_dir(parent);
+            }
         }
     }
 }

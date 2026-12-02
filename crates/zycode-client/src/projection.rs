@@ -127,6 +127,9 @@ impl ClientSessionProjection {
                     self.running_tools.clear();
                 }
             }
+            SessionEventKind::SessionMetaUpdated { meta } => {
+                self.session_meta = Some(meta.clone());
+            }
             SessionEventKind::TextDelta { delta } => {
                 if let Some(meta) = &mut self.session_meta {
                     meta.status = SessionStatus::Busy;

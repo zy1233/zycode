@@ -117,3 +117,69 @@ async fn rm1_approval_broker_allows_exactly_one_winning_client() {
         assert_eq!(winning_decision, "reject");
     }
 }
+
+#[tokio::test]
+async fn rm1_concurrent_emits_deliver_strictly_monotonic_seq_on_live_broadcast() {
+    let bus = Arc::new(SessionBus::new(
+        "epoch-order".to_owned(),
+        test_meta("sess-order"),
+        RingConfig::default(),
+    ));
+    let (_resp, mut rx) = bus.attach(None, None).await;
+
+    let mut handles = Vec::new();
+    for worker in 0..8usize {
+        let b = Arc::clone(&bus);
+        handles.push(tokio::spawn(async move {
+            for i in 0..50usize {
+                b.emit(SessionEventKind::TextDelta {
+                    delta: format!("{worker}:{i}"),
+                })
+                .await;
+            }
+        }));
+    }
+    for h in handles {
+        h.await.expect("emit task");
+    }
+
+    for expected_seq in 1..=400u64 {
+        let env = rx.recv().await.expect("broadcast event");
+        assert_eq!(
+            env.seq, expected_seq,
+            "live broadcast must deliver strictly ordered seq (no out-of-order frames)"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rm1_cancel_pending_approvals_clears_state_and_resolves_waiters() {
+    let bus = Arc::new(SessionBus::new(
+        "epoch-cancel".to_owned(),
+        test_meta("sess-cancel"),
+        RingConfig::default(),
+    ));
+    let (_env1, waiter1) = bus
+        .request_approval(
+            "ap-1".to_owned(),
+            "bash".to_owned(),
+            "ls".to_owned(),
+            json!({}),
+        )
+        .await;
+    let (_env2, waiter2) = bus
+        .request_approval(
+            "ap-2".to_owned(),
+            "bash".to_owned(),
+            "pwd".to_owned(),
+            json!({}),
+        )
+        .await;
+    assert_eq!(bus.pending_approval_count().await, 2);
+
+    let cleared = bus.cancel_pending_approvals("cancelled").await;
+    assert_eq!(cleared, 2);
+    assert_eq!(bus.pending_approval_count().await, 0);
+    assert_eq!(waiter1.await.expect("waiter 1"), "cancelled");
+    assert_eq!(waiter2.await.expect("waiter 2"), "cancelled");
+}

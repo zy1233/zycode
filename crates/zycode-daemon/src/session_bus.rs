@@ -65,6 +65,9 @@ impl SessionState {
                     self.running_tools.clear();
                 }
             }
+            SessionEventKind::SessionMetaUpdated { meta } => {
+                self.meta = meta.clone();
+            }
             SessionEventKind::TextDelta { delta } => {
                 self.meta.status = SessionStatus::Busy;
                 let inflight = self
@@ -161,6 +164,21 @@ impl SessionState {
             session_meta: self.meta.clone(),
         }
     }
+
+    fn push_ring_entry(&mut self, env: EventEnvelope) -> EventEnvelope {
+        let serialized_len = serde_json::to_vec(&env).map(|v| v.len()).unwrap_or(64);
+        self.ring.push_back((env.seq, serialized_len, env.clone()));
+        self.ring_bytes += serialized_len;
+        while !self.ring.is_empty()
+            && (self.ring.len() > self.ring_cfg.max_events
+                || self.ring_bytes > self.ring_cfg.max_bytes)
+        {
+            if let Some((_, evicted_bytes, _)) = self.ring.pop_front() {
+                self.ring_bytes = self.ring_bytes.saturating_sub(evicted_bytes);
+            }
+        }
+        env
+    }
 }
 
 /// Thread-safe RM-1 event bus and authoritative `ApprovalBroker` for one session.
@@ -191,35 +209,28 @@ impl SessionBus {
         }
     }
 
+    /// Push `env` into the bounded ring buffer and broadcast while holding `guard`,
+    /// preserving strict `seq` total order on the live channel (no out-of-order frames).
+    fn publish_locked(&self, guard: &mut SessionState, env: EventEnvelope) -> EventEnvelope {
+        let env = guard.push_ring_entry(env);
+        let _ = self.tx.send(Arc::new(env.clone()));
+        env
+    }
+
     /// Append an event to the bounded ring buffer, update the authoritative projection, and broadcast live.
     pub async fn emit(&self, event: SessionEventKind) -> EventEnvelope {
-        let envelope = {
-            let mut guard = self.state.lock().await;
-            guard.latest_seq += 1;
-            let seq = guard.latest_seq;
-            guard.apply_projection(seq, &event);
-            let env = EventEnvelope {
-                session_id: guard.meta.session_id.clone(),
-                daemon_epoch: guard.daemon_epoch.clone(),
-                seq,
-                timestamp_ms: now_unix_ms(),
-                event,
-            };
-            let serialized_len = serde_json::to_vec(&env).map(|v| v.len()).unwrap_or(64);
-            guard.ring.push_back((seq, serialized_len, env.clone()));
-            guard.ring_bytes += serialized_len;
-            while !guard.ring.is_empty()
-                && (guard.ring.len() > guard.ring_cfg.max_events
-                    || guard.ring_bytes > guard.ring_cfg.max_bytes)
-            {
-                if let Some((_, evicted_bytes, _)) = guard.ring.pop_front() {
-                    guard.ring_bytes = guard.ring_bytes.saturating_sub(evicted_bytes);
-                }
-            }
-            env
+        let mut guard = self.state.lock().await;
+        guard.latest_seq += 1;
+        let seq = guard.latest_seq;
+        guard.apply_projection(seq, &event);
+        let env = EventEnvelope {
+            session_id: guard.meta.session_id.clone(),
+            daemon_epoch: guard.daemon_epoch.clone(),
+            seq,
+            timestamp_ms: now_unix_ms(),
+            event,
         };
-        let _ = self.tx.send(Arc::new(envelope.clone()));
-        envelope
+        self.publish_locked(&mut guard, env)
     }
 
     /// Register a pending HITL approval in the authoritative `ApprovalBroker` and return a receiver
@@ -232,45 +243,30 @@ impl SessionBus {
         payload: serde_json::Value,
     ) -> (EventEnvelope, oneshot::Receiver<String>) {
         let (waiter_tx, waiter_rx) = oneshot::channel();
-        let env = {
-            let mut guard = self.state.lock().await;
-            guard.latest_seq += 1;
-            let seq = guard.latest_seq;
-            let approval = PendingApproval {
-                request_id: request_id.clone(),
-                session_id: guard.meta.session_id.clone(),
-                tool_name,
-                summary,
-                payload,
-                requested_at_ms: now_unix_ms(),
-                seq,
-            };
-            guard
-                .pending_approvals
-                .insert(request_id.clone(), approval.clone());
-            guard.approval_waiters.insert(request_id, waiter_tx);
-            let event = SessionEventKind::ApprovalRequested { approval };
-            let env = EventEnvelope {
-                session_id: guard.meta.session_id.clone(),
-                daemon_epoch: guard.daemon_epoch.clone(),
-                seq,
-                timestamp_ms: now_unix_ms(),
-                event,
-            };
-            let serialized_len = serde_json::to_vec(&env).map(|v| v.len()).unwrap_or(64);
-            guard.ring.push_back((seq, serialized_len, env.clone()));
-            guard.ring_bytes += serialized_len;
-            while !guard.ring.is_empty()
-                && (guard.ring.len() > guard.ring_cfg.max_events
-                    || guard.ring_bytes > guard.ring_cfg.max_bytes)
-            {
-                if let Some((_, evicted_bytes, _)) = guard.ring.pop_front() {
-                    guard.ring_bytes = guard.ring_bytes.saturating_sub(evicted_bytes);
-                }
-            }
-            env
+        let mut guard = self.state.lock().await;
+        guard.latest_seq += 1;
+        let seq = guard.latest_seq;
+        let approval = PendingApproval {
+            request_id: request_id.clone(),
+            session_id: guard.meta.session_id.clone(),
+            tool_name,
+            summary,
+            payload,
+            requested_at_ms: now_unix_ms(),
+            seq,
         };
-        let _ = self.tx.send(Arc::new(env.clone()));
+        guard
+            .pending_approvals
+            .insert(request_id.clone(), approval.clone());
+        guard.approval_waiters.insert(request_id, waiter_tx);
+        let env = EventEnvelope {
+            session_id: guard.meta.session_id.clone(),
+            daemon_epoch: guard.daemon_epoch.clone(),
+            seq,
+            timestamp_ms: now_unix_ms(),
+            event: SessionEventKind::ApprovalRequested { approval },
+        };
+        let env = self.publish_locked(&mut guard, env);
         (env, waiter_rx)
     }
 
@@ -278,13 +274,41 @@ impl SessionBus {
     ///
     /// Returns `true` only for the single winning client; concurrent/duplicate responses return `false`.
     pub async fn respond_approval(&self, request_id: &str, decision: String) -> bool {
-        let (claimed, env) = {
-            let mut guard = self.state.lock().await;
-            if guard.pending_approvals.remove(request_id).is_none() {
-                return false;
-            }
-            if let Some(tx) = guard.approval_waiters.remove(request_id) {
-                let _ = tx.send(decision.clone());
+        let mut guard = self.state.lock().await;
+        if guard.pending_approvals.remove(request_id).is_none() {
+            return false;
+        }
+        if let Some(tx) = guard.approval_waiters.remove(request_id) {
+            let _ = tx.send(decision.clone());
+        }
+        guard.latest_seq += 1;
+        let seq = guard.latest_seq;
+        let env = EventEnvelope {
+            session_id: guard.meta.session_id.clone(),
+            daemon_epoch: guard.daemon_epoch.clone(),
+            seq,
+            timestamp_ms: now_unix_ms(),
+            event: SessionEventKind::ApprovalResolved {
+                request_id: request_id.to_owned(),
+                decision,
+            },
+        };
+        self.publish_locked(&mut guard, env);
+        true
+    }
+
+    /// Cancel and clear every pending approval on this session (used on `session/cancel` or child exit).
+    ///
+    /// Resolves every open waiter with `reason` (e.g. `"cancelled"`) and broadcasts `ApprovalResolved`
+    /// so stale approvals never block idle exit or non-forced `drain_and_restart`.
+    pub async fn cancel_pending_approvals(&self, reason: &str) -> usize {
+        let mut guard = self.state.lock().await;
+        let ids: Vec<String> = guard.pending_approvals.keys().cloned().collect();
+        let count = ids.len();
+        for request_id in ids {
+            guard.pending_approvals.remove(&request_id);
+            if let Some(tx) = guard.approval_waiters.remove(&request_id) {
+                let _ = tx.send(reason.to_owned());
             }
             guard.latest_seq += 1;
             let seq = guard.latest_seq;
@@ -294,27 +318,17 @@ impl SessionBus {
                 seq,
                 timestamp_ms: now_unix_ms(),
                 event: SessionEventKind::ApprovalResolved {
-                    request_id: request_id.to_owned(),
-                    decision,
+                    request_id,
+                    decision: reason.to_owned(),
                 },
             };
-            let serialized_len = serde_json::to_vec(&env).map(|v| v.len()).unwrap_or(64);
-            guard.ring.push_back((seq, serialized_len, env.clone()));
-            guard.ring_bytes += serialized_len;
-            while !guard.ring.is_empty()
-                && (guard.ring.len() > guard.ring_cfg.max_events
-                    || guard.ring_bytes > guard.ring_cfg.max_bytes)
-            {
-                if let Some((_, evicted_bytes, _)) = guard.ring.pop_front() {
-                    guard.ring_bytes = guard.ring_bytes.saturating_sub(evicted_bytes);
-                }
-            }
-            (true, env)
-        };
-        if claimed {
-            let _ = self.tx.send(Arc::new(env));
+            self.publish_locked(&mut guard, env);
         }
-        claimed
+        // Drain any orphaned waiters without a matching pending entry.
+        for (_, tx) in guard.approval_waiters.drain() {
+            let _ = tx.send(reason.to_owned());
+        }
+        count
     }
 
     /// Execute RM-1 `zycode/daemon/attach` atomically alongside a live broadcast subscription.
@@ -376,15 +390,45 @@ impl SessionBus {
     }
 
     pub async fn set_permission_mode(&self, mode: String) {
-        self.state.lock().await.meta.permission_mode = mode;
+        let mut guard = self.state.lock().await;
+        if guard.meta.permission_mode == mode {
+            return;
+        }
+        guard.meta.permission_mode = mode;
+        self.emit_meta_updated_locked(&mut guard);
     }
 
     pub async fn set_thinking_level(&self, level: String) {
-        self.state.lock().await.meta.thinking_level = level;
+        let mut guard = self.state.lock().await;
+        if guard.meta.thinking_level == level {
+            return;
+        }
+        guard.meta.thinking_level = level;
+        self.emit_meta_updated_locked(&mut guard);
     }
 
     pub async fn set_model(&self, model: Option<String>) {
-        self.state.lock().await.meta.model = model;
+        let mut guard = self.state.lock().await;
+        if guard.meta.model == model {
+            return;
+        }
+        guard.meta.model = model;
+        self.emit_meta_updated_locked(&mut guard);
+    }
+
+    fn emit_meta_updated_locked(&self, guard: &mut SessionState) {
+        guard.latest_seq += 1;
+        let seq = guard.latest_seq;
+        let env = EventEnvelope {
+            session_id: guard.meta.session_id.clone(),
+            daemon_epoch: guard.daemon_epoch.clone(),
+            seq,
+            timestamp_ms: now_unix_ms(),
+            event: SessionEventKind::SessionMetaUpdated {
+                meta: guard.meta.clone(),
+            },
+        };
+        self.publish_locked(guard, env);
     }
 }
 

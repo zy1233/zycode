@@ -1664,10 +1664,12 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 name = "zycode-client"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+ "windows-sys 0.61.2",
  "zycode-protocol",
 ]
 
@@ -1689,6 +1691,7 @@ version = "0.1.0"
 dependencies = [
  "dirs",
  "dunce",
+ "libc",
  "serde",
  "serde_json",
 ]

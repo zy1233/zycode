@@ -41,11 +41,24 @@ pub struct PythonWorkerConfig {
     pub extra_env: Vec<(String, String)>,
 }
 
+const VALID_PERMISSION_MODES: &[&str] = &["ask", "auto", "always-approve"];
+const VALID_THINKING_LEVELS: &[&str] = &["max", "xhigh", "high", "medium", "low", "minimal", "off"];
+
 impl PythonWorkerConfig {
     /// Discover `zycode-agent` or `pi_agent_cli` Python interpreter in priority order:
     /// `ZYCODE_AGENT_BIN` > sibling `zycode-agent` binary > `PI_PYTHON` / `PI_E2E_PYTHON`
-    /// > monorepo `.venv` > `python3` (`python` on Windows).
+    /// > dev-only checkout `.venv` derived strictly from `current_exe()` inside `crates/target/`
+    /// > `python3` (`python` on Windows) from `PATH`.
+    ///
+    /// Security (Item 9): NEVER searches `current_dir()` or its parent directories for `.venv`,
+    /// and NEVER bakes in `CARGO_MANIFEST_DIR`, so launching the daemon from an untrusted repo
+    /// cannot execute that repository's Python interpreter.
     pub fn discover() -> Self {
+        let exe = std::env::current_exe().ok();
+        Self::discover_for_exe(exe.as_deref())
+    }
+
+    pub fn discover_for_exe(exe_path: Option<&Path>) -> Self {
         if let Ok(bin) = std::env::var("ZYCODE_AGENT_BIN")
             && !bin.trim().is_empty()
         {
@@ -61,9 +74,7 @@ impl PythonWorkerConfig {
         } else {
             "zycode-agent"
         };
-        if let Ok(exe) = std::env::current_exe()
-            && let Some(dir) = exe.parent()
-        {
+        if let Some(dir) = exe_path.and_then(Path::parent) {
             let sibling = dir.join(agent_bin_name);
             if sibling.is_file() {
                 return Self {
@@ -86,34 +97,12 @@ impl PythonWorkerConfig {
             }
         }
 
-        let venv_rel = if cfg!(windows) {
-            ".venv/Scripts/python.exe"
-        } else {
-            ".venv/bin/python"
-        };
-        let mut roots: Vec<PathBuf> = Vec::new();
-        if let Ok(cwd) = std::env::current_dir() {
-            roots.push(cwd.clone());
-            let mut cur = cwd.as_path();
-            for _ in 0..5 {
-                if let Some(parent) = cur.parent() {
-                    roots.push(parent.to_path_buf());
-                    cur = parent;
-                } else {
-                    break;
-                }
-            }
-        }
-        roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-        for root in roots {
-            let candidate = root.join(venv_rel);
-            if candidate.is_file() {
-                return Self {
-                    program: candidate.to_string_lossy().into_owned(),
-                    args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
-                    extra_env: Vec::new(),
-                };
-            }
+        if let Some(venv_py) = exe_path.and_then(dev_monorepo_venv_from_exe) {
+            return Self {
+                program: venv_py.to_string_lossy().into_owned(),
+                args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
+                extra_env: Vec::new(),
+            };
         }
 
         Self {
@@ -122,6 +111,31 @@ impl PythonWorkerConfig {
             extra_env: Vec::new(),
         }
     }
+}
+
+/// Only when the running executable itself lives inside `<checkout>/crates/target/<profile>/...`
+/// (local Cargo dev/test run), locate `<checkout>/.venv` after confirming `<checkout>/packages/pi-agent-cli`.
+fn dev_monorepo_venv_from_exe(exe_path: &Path) -> Option<PathBuf> {
+    let venv_rel = if cfg!(windows) {
+        ".venv/Scripts/python.exe"
+    } else {
+        ".venv/bin/python"
+    };
+    let mut cur = exe_path.parent()?;
+    while let Some(parent) = cur.parent() {
+        if cur.file_name().and_then(|n| n.to_str()) == Some("target")
+            && parent.file_name().and_then(|n| n.to_str()) == Some("crates")
+            && let Some(repo_root) = parent.parent()
+            && repo_root.join("packages").join("pi-agent-cli").is_dir()
+        {
+            let candidate = repo_root.join(venv_rel);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        cur = parent;
+    }
+    None
 }
 
 /// Runtime backend driving a single session inside `zycode-daemon`.
@@ -167,6 +181,20 @@ impl SessionWorker {
             Self::Mock(w) => w.ask_btw(btw_id, text, history).await,
         }
     }
+
+    pub async fn set_permission_mode(&self, mode: String) -> Result<String, EngineError> {
+        match self {
+            Self::Python(w) => w.set_permission_mode(mode).await,
+            Self::Mock(w) => w.set_permission_mode(mode).await,
+        }
+    }
+
+    pub async fn set_thinking_level(&self, level: String) -> Result<String, EngineError> {
+        match self {
+            Self::Python(w) => w.set_thinking_level(level).await,
+            Self::Mock(w) => w.set_thinking_level(level).await,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -192,7 +220,17 @@ impl PythonAcpWorker {
         cwd: &Path,
         session_id: String,
         bus: Arc<SessionBus>,
+        initial_permission_mode: Option<&str>,
     ) -> Result<Arc<Self>, EngineError> {
+        if let Some(mode) = initial_permission_mode
+            && !VALID_PERMISSION_MODES.contains(&mode)
+        {
+            return Err(EngineError::Rpc {
+                code: zycode_protocol::error_codes::INVALID_PARAMS,
+                message: format!("unknown permission mode: {mode}"),
+            });
+        }
+
         let mut cmd = Command::new(&cfg.program);
         cmd.args(&cfg.args)
             .current_dir(cwd)
@@ -301,10 +339,22 @@ impl PythonAcpWorker {
                     }
                 }
             }
-            // Fail any remaining waiters on EOF
-            let mut map = reader_pending.lock().await;
-            for (_, tx) in map.drain() {
-                let _ = tx.send(Err(EngineError::Closed));
+            // Clear any pending approvals and fail remaining RPC waiters when the child exits (Item 4).
+            reader_bus.cancel_pending_approvals("cancelled").await;
+            let had_pending_calls = {
+                let mut map = reader_pending.lock().await;
+                let had = !map.is_empty();
+                for (_, tx) in map.drain() {
+                    let _ = tx.send(Err(EngineError::Closed));
+                }
+                had
+            };
+            if !had_pending_calls && reader_bus.is_busy().await {
+                reader_bus
+                    .emit(SessionEventKind::TurnFinished {
+                        stop_reason: "error".to_owned(),
+                    })
+                    .await;
             }
         });
 
@@ -329,18 +379,25 @@ impl PythonAcpWorker {
             return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await);
         }
 
-        // ACP session/new bound to daemon's chosen session_id
+        // ACP session/new bound to daemon's chosen session_id (forwarding requested mode in _meta).
         let cwd_str = dunce::canonicalize(cwd)
             .unwrap_or_else(|_| PathBuf::from(cwd))
             .to_string_lossy()
             .into_owned();
+        let mut session_meta = serde_json::Map::new();
+        session_meta.insert("sessionId".to_owned(), json!(session_id));
+        if initial_permission_mode == Some("always-approve") {
+            session_meta.insert("yoloMode".to_owned(), json!(true));
+        } else if initial_permission_mode == Some("auto") {
+            session_meta.insert("autoMode".to_owned(), json!(true));
+        }
         let new_resp = match worker
             .request(
                 "session/new",
                 json!({
                     "cwd": cwd_str,
                     "mcpServers": [],
-                    "_meta": { "sessionId": session_id }
+                    "_meta": Value::Object(session_meta)
                 }),
             )
             .await
@@ -349,6 +406,17 @@ impl PythonAcpWorker {
             Err(err) => return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await),
         };
         apply_session_new_metadata(&new_resp, &bus).await;
+
+        // If the caller explicitly requested a permission_mode (e.g. "ask" overriding agent.toml),
+        // push it to the live ACP session so agent and SessionMeta stay strictly aligned (Item 5).
+        if let Some(requested_mode) = initial_permission_mode {
+            let current_mode = bus.snapshot().await.session_meta.permission_mode;
+            if current_mode != requested_mode {
+                worker
+                    .set_permission_mode(requested_mode.to_owned())
+                    .await?;
+            }
+        }
 
         Ok(worker)
     }
@@ -396,7 +464,7 @@ impl PythonAcpWorker {
             .request_approval(request_id, tool_name, summary, params.clone())
             .await;
 
-        let decision = rx.await.unwrap_or_else(|_| "reject".to_owned());
+        let decision = rx.await.unwrap_or_else(|_| "cancelled".to_owned());
         let find_option = |preferred: &[&str]| -> Option<String> {
             let opts = params.get("options")?.as_array()?;
             for wanted in preferred {
@@ -415,6 +483,7 @@ impl PythonAcpWorker {
         };
 
         let outcome = match decision.as_str() {
+            "cancelled" => json!({ "outcome": "cancelled" }),
             "allow_always" => find_option(&["allow_always", "allow_once"])
                 .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
                 .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
@@ -492,6 +561,7 @@ impl PythonAcpWorker {
                 Ok(stop_reason)
             }
             Err(err) => {
+                self.bus.cancel_pending_approvals("cancelled").await;
                 self.bus
                     .emit(SessionEventKind::Error {
                         message: err.to_string(),
@@ -513,12 +583,69 @@ impl PythonAcpWorker {
                 status: SessionStatus::Aborting,
             })
             .await;
+        // Per ACP spec, answer all open session/request_permission requests with `cancelled`
+        // and clear them from the daemon bus so stale approvals cannot block drain/idle exit.
+        self.bus.cancel_pending_approvals("cancelled").await;
         self.send_frame(&json!({
             "jsonrpc": "2.0",
             "method": "session/cancel",
             "params": { "sessionId": self.session_id }
         }))
         .await
+    }
+
+    pub async fn set_permission_mode(&self, mode: String) -> Result<String, EngineError> {
+        if !VALID_PERMISSION_MODES.contains(&mode.as_str()) {
+            return Err(EngineError::Rpc {
+                code: zycode_protocol::error_codes::INVALID_PARAMS,
+                message: format!("unknown permission mode: {mode}"),
+            });
+        }
+        if mode == "always-approve" {
+            // `session/set_mode` only accepts `ask` and `auto`; `always-approve` uses the ACP
+            // extension notification `_pi/yolo_mode_changed` (matching `pi_agent_cli/agent.py`).
+            self.send_frame(&json!({
+                "jsonrpc": "2.0",
+                "method": "_pi/yolo_mode_changed",
+                "params": { "permission_mode": "always-approve" }
+            }))
+            .await?;
+        } else {
+            self.request(
+                "session/set_mode",
+                json!({
+                    "sessionId": self.session_id,
+                    "modeId": mode
+                }),
+            )
+            .await?;
+        }
+        self.bus.set_permission_mode(mode.clone()).await;
+        Ok(mode)
+    }
+
+    pub async fn set_thinking_level(&self, level: String) -> Result<String, EngineError> {
+        if !VALID_THINKING_LEVELS.contains(&level.as_str()) {
+            return Err(EngineError::Rpc {
+                code: zycode_protocol::error_codes::INVALID_PARAMS,
+                message: format!("unknown thinking level: {level}"),
+            });
+        }
+        let resp = self
+            .request(
+                "session/set_config_option",
+                json!({
+                    "sessionId": self.session_id,
+                    "configId": "thinking_level",
+                    "value": level
+                }),
+            )
+            .await?;
+        if let Some(opts) = resp.get("configOptions").and_then(Value::as_array) {
+            apply_config_options(opts, &self.bus).await;
+        }
+        self.bus.set_thinking_level(level.clone()).await;
+        Ok(level)
     }
 
     pub async fn steer(
@@ -859,8 +986,16 @@ impl MockWorker {
                     json!({ "command": cmd, "tool": "bash" }),
                 )
                 .await;
-            let decision = rx.await.unwrap_or_else(|_| "reject".to_owned());
-            if decision == "allow" || decision == "allow_once" || decision == "allow_always" {
+            let decision = rx.await.unwrap_or_else(|_| "cancelled".to_owned());
+            if decision == "cancelled" {
+                self.bus
+                    .emit(SessionEventKind::TurnFinished {
+                        stop_reason: "cancelled".to_owned(),
+                    })
+                    .await;
+                return Ok("cancelled".to_owned());
+            } else if decision == "allow" || decision == "allow_once" || decision == "allow_always"
+            {
                 self.bus
                     .emit(SessionEventKind::ToolStart {
                         tool_call_id: tool_id.clone(),
@@ -943,12 +1078,35 @@ impl MockWorker {
     }
 
     pub async fn cancel(&self) -> Result<(), EngineError> {
+        self.bus.cancel_pending_approvals("cancelled").await;
         self.bus
             .emit(SessionEventKind::TurnFinished {
                 stop_reason: "cancelled".to_owned(),
             })
             .await;
         Ok(())
+    }
+
+    pub async fn set_permission_mode(&self, mode: String) -> Result<String, EngineError> {
+        if !VALID_PERMISSION_MODES.contains(&mode.as_str()) {
+            return Err(EngineError::Rpc {
+                code: zycode_protocol::error_codes::INVALID_PARAMS,
+                message: format!("unknown permission mode: {mode}"),
+            });
+        }
+        self.bus.set_permission_mode(mode.clone()).await;
+        Ok(mode)
+    }
+
+    pub async fn set_thinking_level(&self, level: String) -> Result<String, EngineError> {
+        if !VALID_THINKING_LEVELS.contains(&level.as_str()) {
+            return Err(EngineError::Rpc {
+                code: zycode_protocol::error_codes::INVALID_PARAMS,
+                message: format!("unknown thinking level: {level}"),
+            });
+        }
+        self.bus.set_thinking_level(level.clone()).await;
+        Ok(level)
     }
 
     pub async fn steer(

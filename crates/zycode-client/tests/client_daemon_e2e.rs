@@ -321,7 +321,7 @@ async fn e2e_daemon_drives_real_pi_python_acp_worker() {
             cwd: work.to_string_lossy().into_owned(),
             session_id: None,
             engine: Some("python".to_owned()),
-            permission_mode: Some("ask".to_owned()),
+            permission_mode: Some("auto".to_owned()),
         })
         .await
         .expect("create python session");
@@ -335,6 +335,30 @@ async fn e2e_daemon_drives_real_pi_python_acp_worker() {
         .await
         .expect("attach");
     assert!(att.gap);
+    // Requested permission_mode on session/create must actually be honored by the real ACP agent.
+    assert_eq!(
+        att.snapshot.as_ref().unwrap().session_meta.permission_mode,
+        "auto"
+    );
+
+    // Live set_permission_mode and set_thinking_level must forward to real pi_agent_cli and broadcast.
+    assert_eq!(
+        client
+            .set_permission_mode(&created.session_id, "ask")
+            .await
+            .expect("set_permission_mode"),
+        "ask"
+    );
+    assert_eq!(
+        client
+            .set_thinking_level(&created.session_id, "high")
+            .await
+            .expect("set_thinking_level"),
+        "high"
+    );
+    let listed = client.list_sessions().await.expect("list_sessions");
+    assert_eq!(listed[0].permission_mode, "ask");
+    assert_eq!(listed[0].thinking_level, "high");
 
     let stop_reason = client
         .prompt(&created.session_id, "hello from zycode-daemon")
@@ -385,6 +409,263 @@ async fn e2e_daemon_drives_real_pi_python_acp_worker() {
         !btw.text.is_empty(),
         "expected streamed /btw answer text via _pi/btw_update"
     );
+
+    drop(client);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn e2e_cancel_clears_pending_approval_and_unblocks_drain_and_meta_broadcasts() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(home.clone()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: true,
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon");
+
+    let client_a = ZycodeClient::connect_home(&home, "client-a")
+        .await
+        .expect("connect A");
+    let client_b = ZycodeClient::connect_home(&home, "client-b")
+        .await
+        .expect("connect B");
+
+    let created = client_a
+        .create_session(CreateSessionRequest {
+            cwd: tmp.path().to_string_lossy().into_owned(),
+            session_id: Some("sess-cancel-meta".to_owned()),
+            engine: Some("mock".to_owned()),
+            permission_mode: Some("ask".to_owned()),
+        })
+        .await
+        .expect("create");
+
+    let (att_b, mut rx_b) = client_b
+        .attach(AttachRequest {
+            session_id: created.session_id.clone(),
+            last_epoch: None,
+            after_seq: None,
+        })
+        .await
+        .expect("attach B");
+    let mut proj_b = ClientSessionProjection::empty();
+    proj_b.apply_attach(&att_b).expect("apply B");
+
+    // Client A updates permission_mode & thinking_level -> Client B receives SessionMetaUpdated live.
+    client_a
+        .set_permission_mode(&created.session_id, "auto")
+        .await
+        .expect("set mode");
+    client_a
+        .set_thinking_level(&created.session_id, "high")
+        .await
+        .expect("set thinking");
+
+    for _ in 0..2 {
+        let ev = tokio::time::timeout(Duration::from_secs(2), rx_b.recv())
+            .await
+            .expect("meta timeout")
+            .expect("meta event");
+        proj_b.apply_event(&ev).expect("apply meta");
+    }
+    let meta_b = proj_b.session_meta.as_ref().expect("meta B");
+    assert_eq!(meta_b.permission_mode, "auto");
+    assert_eq!(meta_b.thinking_level, "high");
+
+    // Trigger pending approval via `/approve`, verify non-forced drain refuses, then cancel clears it!
+    let sid = created.session_id.clone();
+    let prompt_task = tokio::spawn({
+        let home_c = home.clone();
+        async move {
+            let c = ZycodeClient::connect_home(&home_c, "prompt-caller")
+                .await
+                .unwrap();
+            c.prompt(&sid, "/approve echo hi").await
+        }
+    });
+
+    // Wait until approval_requested arrives on Client B.
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(3), rx_b.recv())
+            .await
+            .expect("approval timeout")
+            .expect("event");
+        proj_b.apply_event(&ev).expect("apply");
+        if !proj_b.pending_approvals.is_empty() {
+            break;
+        }
+    }
+
+    let blocked = client_a
+        .drain_and_restart(false)
+        .await
+        .expect("drain blocked");
+    assert!(!blocked.drained);
+    assert_eq!(blocked.pending_approvals, 1);
+
+    client_a
+        .cancel(&created.session_id)
+        .await
+        .expect("cancel session");
+    let stop = prompt_task
+        .await
+        .expect("prompt task")
+        .expect("prompt result");
+    assert_eq!(stop, "cancelled");
+
+    let st = client_a.status().await.expect("status");
+    assert_eq!(st.pending_approvals, 0);
+    assert_eq!(st.active_turns, 0);
+
+    let drained = client_a.drain_and_restart(false).await.expect("drain ok");
+    assert!(drained.drained);
+
+    drop(client_a);
+    drop(client_b);
+    server.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn e2e_client_rejects_incompatible_protocol_version() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::UnixListener;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let sock = tmp.path().join("fake.sock");
+    let listener = UnixListener::bind(&sock).expect("bind fake unix sock");
+
+    let server_task = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accept");
+        let (r, mut w) = tokio::io::split(stream);
+        let mut lines = BufReader::new(r).lines();
+        if let Ok(Some(line)) = lines.next_line().await {
+            let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+            let id = req.get("id").cloned().unwrap_or(json!(1));
+            let resp = json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "daemon_epoch": "old-ep",
+                    "daemon_version": "0.0.1",
+                    "protocol_version": "9.0.0",
+                    "compatible": false,
+                    "engine_default": "mock"
+                }
+            });
+            let mut out = serde_json::to_string(&resp).unwrap();
+            out.push('\n');
+            let _ = w.write_all(out.as_bytes()).await;
+            let _ = w.flush().await;
+        }
+    });
+
+    let err = match ZycodeClient::connect_ipc(&sock.to_string_lossy(), "tok", "test-client").await {
+        Ok(_) => panic!("client must reject compatible: false"),
+        Err(err) => err,
+    };
+    assert!(
+        matches!(err, ClientError::IncompatibleVersion { .. }),
+        "expected IncompatibleVersion, got: {err:?}"
+    );
+    let _ = server_task.await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn e2e_dying_acp_child_clears_pending_approvals_and_unblocks_drain() {
+    let py = ["python3", "python"].into_iter().find(|p| {
+        std::process::Command::new(p)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    let Some(python_cmd) = py else {
+        return;
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+
+    // Minimal ACP script: completes initialize + session/new, sends session/request_permission on prompt, then crashes.
+    let fake_acp = tmp.path().join("crash_acp.py");
+    std::fs::write(
+        &fake_acp,
+        r#"import json, sys, time
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    mid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": msg["params"]["_meta"]["sessionId"]}}), flush=True)
+    elif m == "session/prompt":
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": 999,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": msg["params"]["sessionId"],
+                "toolCall": {"title": "bash", "rawInput": {"command": "echo boom"}},
+                "options": [{"optionId": "allow", "kind": "allow_once"}]
+            }
+        }), flush=True)
+        time.sleep(0.15)
+        sys.exit(1)
+"#,
+    )
+    .expect("write fake_acp.py");
+
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(home.clone()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: false,
+        python_worker: PythonWorkerConfig {
+            program: python_cmd.to_owned(),
+            args: vec![fake_acp.to_string_lossy().into_owned()],
+            extra_env: Vec::new(),
+        },
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon");
+
+    let client = ZycodeClient::connect_home(&home, "crash-test")
+        .await
+        .expect("connect");
+    let created = client
+        .create_session(CreateSessionRequest {
+            cwd: work.to_string_lossy().into_owned(),
+            session_id: Some("crash-sess".to_owned()),
+            engine: Some("python".to_owned()),
+            permission_mode: None,
+        })
+        .await
+        .expect("create");
+
+    // Prompt will fail once child crashes while approval is pending.
+    let err = client
+        .prompt(&created.session_id, "trigger crash")
+        .await
+        .expect_err("prompt must fail when child crashes");
+    assert!(matches!(err, ClientError::Rpc(_)));
+
+    // Pending approval from crashed child MUST be cleared, allowing non-forced drain_and_restart.
+    let st = client.status().await.expect("status");
+    assert_eq!(st.pending_approvals, 0);
+    assert_eq!(st.active_turns, 0);
+    let drained = client.drain_and_restart(false).await.expect("drain");
+    assert!(drained.drained);
 
     drop(client);
     server.shutdown().await;

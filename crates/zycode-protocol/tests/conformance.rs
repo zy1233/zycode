@@ -321,8 +321,8 @@ fn unix_daemon_ipc_endpoint_avoids_sun_len_overflow() {
         "distinct long homes must not collide in fallback /tmp socket"
     );
     assert!(
-        ep_a1.starts_with("/tmp/zycode-d-") && ep_a1.ends_with(".sock"),
-        "unexpected fallback endpoint: {ep_a1}"
+        ep_a1.ends_with(".sock") && !ep_a1.starts_with("/tmp/zycode-d-"),
+        "fallback endpoint should be scoped in XDG_RUNTIME_DIR or per-UID dir, got: {ep_a1}"
     );
     assert!(
         ep_a1.len() <= MAX_UNIX_SOCKET_PATH_BYTES,

@@ -121,6 +121,9 @@ pub enum SessionEventKind {
     SessionStatusChanged {
         status: SessionStatus,
     },
+    SessionMetaUpdated {
+        meta: SessionMeta,
+    },
     TextDelta {
         delta: String,
     },

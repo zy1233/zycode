@@ -95,16 +95,62 @@ pub fn spawn_detached_daemon(
 /// Connect to a running `zycode-daemon` for `opts.home`, or spawn one detached and wait for readiness.
 ///
 /// Concurrent callers racing to spawn all converge onto the single daemon holding `daemon.lock`.
+/// If an existing daemon reports an incompatible protocol version, attempts a non-forced
+/// `drain_and_restart` when idle before spawning `opts.daemon_binary`; if busy, returns
+/// [`ClientError::IncompatibleVersion`].
 pub async fn discover_or_spawn(opts: ConnectOptions) -> Result<ZycodeClient, ClientError> {
     let resolved = resolve_home(opts.home.as_deref()).ok_or(ClientError::NoHome)?;
     let home = resolved.read_path;
 
-    // 1. Fast path: try connecting to already-running daemon.
-    if let Some((disc, token)) = read_discovery(&home)?
-        && let Ok(client) =
-            ZycodeClient::connect_ipc(&disc.ipc_endpoint, &token, &opts.client_name).await
-    {
-        return Ok(client);
+    // 1. Fast path: try connecting to already-running daemon (verifying peer UID/PID + protocol compat).
+    if let Some((disc, token)) = read_discovery(&home)? {
+        match ZycodeClient::connect_ipc_with_pid(
+            &disc.ipc_endpoint,
+            &token,
+            &opts.client_name,
+            Some(disc.pid),
+            true,
+        )
+        .await
+        {
+            Ok(client) => return Ok(client),
+            Err(err @ ClientError::IncompatibleVersion { .. }) => {
+                // Attempt graceful non-forced drain of the older idle daemon before upgrading.
+                let old_epoch = disc.daemon_epoch.clone();
+                if let Ok(old_client) = ZycodeClient::connect_ipc_with_pid(
+                    &disc.ipc_endpoint,
+                    &token,
+                    &opts.client_name,
+                    Some(disc.pid),
+                    false,
+                )
+                .await
+                {
+                    let drained = old_client
+                        .drain_and_restart(false)
+                        .await
+                        .map(|r| r.drained)
+                        .unwrap_or(false);
+                    drop(old_client);
+                    if !drained {
+                        return Err(err);
+                    }
+                    // Wait briefly for the drained daemon to remove its old daemon.json.
+                    let drain_deadline = Instant::now() + Duration::from_secs(2);
+                    while Instant::now() < drain_deadline {
+                        match read_discovery(&home)? {
+                            Some((cur, _)) if cur.daemon_epoch == old_epoch => {
+                                tokio::time::sleep(Duration::from_millis(25)).await;
+                            }
+                            _ => break,
+                        }
+                    }
+                } else {
+                    return Err(err);
+                }
+            }
+            Err(_) => {}
+        }
     }
 
     // 2. Spawn detached daemon (if another client races, the loser exits cleanly on daemon.lock).
@@ -114,11 +160,20 @@ pub async fn discover_or_spawn(opts: ConnectOptions) -> Result<ZycodeClient, Cli
     let deadline = Instant::now() + opts.spawn_timeout;
     let mut delay = Duration::from_millis(20);
     loop {
-        if let Some((disc, token)) = read_discovery(&home)?
-            && let Ok(client) =
-                ZycodeClient::connect_ipc(&disc.ipc_endpoint, &token, &opts.client_name).await
-        {
-            return Ok(client);
+        if let Some((disc, token)) = read_discovery(&home)? {
+            match ZycodeClient::connect_ipc_with_pid(
+                &disc.ipc_endpoint,
+                &token,
+                &opts.client_name,
+                Some(disc.pid),
+                true,
+            )
+            .await
+            {
+                Ok(client) => return Ok(client),
+                Err(err @ ClientError::IncompatibleVersion { .. }) => return Err(err),
+                Err(_) => {}
+            }
         }
         if Instant::now() >= deadline {
             return Err(ClientError::SpawnTimeout(opts.spawn_timeout));

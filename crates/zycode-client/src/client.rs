@@ -41,14 +41,60 @@ impl ZycodeClient {
         token: &str,
         client_name: &str,
     ) -> Result<Self, ClientError> {
+        Self::connect_ipc_inner(endpoint, token, client_name, None, true).await
+    }
+
+    pub(crate) async fn connect_ipc_with_pid(
+        endpoint: &str,
+        token: &str,
+        client_name: &str,
+        expected_pid: Option<u32>,
+        require_compatible: bool,
+    ) -> Result<Self, ClientError> {
+        Self::connect_ipc_inner(
+            endpoint,
+            token,
+            client_name,
+            expected_pid,
+            require_compatible,
+        )
+        .await
+    }
+
+    async fn connect_ipc_inner(
+        endpoint: &str,
+        token: &str,
+        client_name: &str,
+        expected_pid: Option<u32>,
+        require_compatible: bool,
+    ) -> Result<Self, ClientError> {
         #[cfg(unix)]
         {
             let stream = tokio::net::UnixStream::connect(endpoint).await?;
-            Self::from_stream(stream, token, client_name).await
+            // Item 6: verify peer UID (SO_PEERCRED / getpeereid) and expected PID BEFORE sending token.
+            let cred = stream.peer_cred()?;
+            let expected_uid = unsafe { libc::geteuid() };
+            if cred.uid() != expected_uid {
+                return Err(ClientError::PeerVerificationFailed(format!(
+                    "socket peer uid {} does not match current uid {expected_uid}",
+                    cred.uid()
+                )));
+            }
+            if let (Some(want_pid), Some(got_pid)) = (expected_pid, cred.pid())
+                && (got_pid <= 0 || got_pid as u32 != want_pid)
+            {
+                return Err(ClientError::PeerVerificationFailed(format!(
+                    "socket peer pid {got_pid} does not match discovery pid {want_pid}"
+                )));
+            }
+            Self::from_stream(stream, token, client_name, require_compatible).await
         }
         #[cfg(windows)]
         {
+            use std::os::windows::io::AsRawHandle;
             use tokio::net::windows::named_pipe::ClientOptions;
+            use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+
             const ERROR_PIPE_BUSY: i32 = 231;
             let mut attempts = 0u32;
             let stream = loop {
@@ -61,17 +107,40 @@ impl ZycodeClient {
                     Err(e) => return Err(e.into()),
                 }
             };
-            Self::from_stream(stream, token, client_name).await
+            // Item 6: verify Named Pipe server PID against discovery.pid BEFORE sending daemon.token.
+            if let Some(want_pid) = expected_pid {
+                let mut server_pid: u32 = 0;
+                let ok =
+                    unsafe { GetNamedPipeServerProcessId(stream.as_raw_handle(), &mut server_pid) };
+                if ok == 0 || server_pid != want_pid {
+                    return Err(ClientError::PeerVerificationFailed(format!(
+                        "named pipe server pid {server_pid} does not match discovery pid {want_pid}"
+                    )));
+                }
+            }
+            Self::from_stream(stream, token, client_name, require_compatible).await
         }
     }
 
     /// Connect to an already-running daemon discovered under `home`.
     pub async fn connect_home(home: &Path, client_name: &str) -> Result<Self, ClientError> {
         let (disc, token) = read_discovery(home)?.ok_or(ClientError::NotRunning)?;
-        Self::connect_ipc(&disc.ipc_endpoint, &token, client_name).await
+        Self::connect_ipc_with_pid(
+            &disc.ipc_endpoint,
+            &token,
+            client_name,
+            Some(disc.pid),
+            true,
+        )
+        .await
     }
 
-    async fn from_stream<S>(stream: S, token: &str, client_name: &str) -> Result<Self, ClientError>
+    async fn from_stream<S>(
+        stream: S,
+        token: &str,
+        client_name: &str,
+        require_compatible: bool,
+    ) -> Result<Self, ClientError>
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
@@ -169,6 +238,13 @@ impl ZycodeClient {
                 })?,
             )
             .await?;
+        if require_compatible && !hs.compatible {
+            return Err(ClientError::IncompatibleVersion {
+                client_protocol: PROTOCOL_VERSION.to_owned(),
+                daemon_protocol: hs.protocol_version,
+                daemon_version: hs.daemon_version,
+            });
+        }
         client.handshake = hs;
         Ok(client)
     }
@@ -264,6 +340,42 @@ impl ZycodeClient {
     pub async fn ask_btw(&self, req: BtwRequest) -> Result<BtwResponse, ClientError> {
         self.call(methods::SESSION_BTW, serde_json::to_value(req)?)
             .await
+    }
+
+    pub async fn set_permission_mode(
+        &self,
+        session_id: &str,
+        mode: &str,
+    ) -> Result<String, ClientError> {
+        let val = self
+            .raw_call(
+                methods::SESSION_SET_PERMISSION_MODE,
+                json!({ "session_id": session_id, "mode": mode }),
+            )
+            .await?;
+        Ok(val
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or(mode)
+            .to_owned())
+    }
+
+    pub async fn set_thinking_level(
+        &self,
+        session_id: &str,
+        level: &str,
+    ) -> Result<String, ClientError> {
+        let val = self
+            .raw_call(
+                methods::SESSION_SET_THINKING_LEVEL,
+                json!({ "session_id": session_id, "level": level }),
+            )
+            .await?;
+        Ok(val
+            .get("level")
+            .and_then(Value::as_str)
+            .unwrap_or(level)
+            .to_owned())
     }
 
     /// Subscribe to a session's event stream (RM-1: returns incremental events or `gap: true` snapshot

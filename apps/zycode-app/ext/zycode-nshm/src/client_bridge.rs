@@ -105,28 +105,15 @@ fn locate_daemon_binary() -> Option<PathBuf> {
         }
     }
 
-    // 2. Monorepo dev target paths relative to CWD or manifest dir.
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        roots.push(cwd.clone());
-        let mut cur = cwd.as_path();
-        for _ in 0..5 {
-            if let Some(p) = cur.parent() {
-                roots.push(p.to_path_buf());
-                cur = p;
-            } else {
-                break;
-            }
-        }
-    }
-    let manifest_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../..")
-        .to_path_buf();
-    roots.push(manifest_root);
-
-    for root in roots {
+    // 2. Local debug-build monorepo lookup only (never search CWD or bake CI paths into release builds).
+    #[cfg(debug_assertions)]
+    {
+        let manifest_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
         for profile in ["debug", "release"] {
-            let candidate = root.join("crates/target").join(profile).join(bin_name);
+            let candidate = manifest_root
+                .join("crates/target")
+                .join(profile)
+                .join(bin_name);
             if candidate.is_file() {
                 return Some(candidate);
             }
@@ -147,7 +134,7 @@ fn locate_daemon_binary() -> Option<PathBuf> {
 }
 
 fn locate_python_agent() -> Option<PathBuf> {
-    for var in ["PI_PYTHON", "PI_E2E_PYTHON", "ZYCODE_AGENT_BIN"] {
+    for var in ["ZYCODE_AGENT_BIN", "PI_PYTHON", "PI_E2E_PYTHON"] {
         if let Ok(val) = std::env::var(var) {
             let trimmed = val.trim();
             if !trimmed.is_empty() {
@@ -159,27 +146,31 @@ fn locate_python_agent() -> Option<PathBuf> {
         }
     }
 
-    let venv_rel = if cfg!(windows) {
-        ".venv/Scripts/python.exe"
+    // Sibling zycode-agent next to packaged desktop app executable.
+    let agent_bin_name = if cfg!(windows) {
+        "zycode-agent.exe"
     } else {
-        ".venv/bin/python"
+        "zycode-agent"
     };
-    let mut roots: Vec<PathBuf> = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        roots.push(cwd.clone());
-        let mut cur = cwd.as_path();
-        for _ in 0..5 {
-            if let Some(p) = cur.parent() {
-                roots.push(p.to_path_buf());
-                cur = p;
-            } else {
-                break;
-            }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(agent_bin_name);
+        if sibling.is_file() {
+            return Some(sibling);
         }
     }
-    roots.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.."));
-    for root in roots {
-        let candidate = root.join(venv_rel);
+
+    // Local debug-build monorepo .venv only (never search arbitrary CWD repos or bake CI paths in release).
+    #[cfg(debug_assertions)]
+    {
+        let venv_rel = if cfg!(windows) {
+            ".venv/Scripts/python.exe"
+        } else {
+            ".venv/bin/python"
+        };
+        let manifest_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+        let candidate = manifest_root.join(venv_rel);
         if candidate.is_file() {
             return Some(candidate);
         }

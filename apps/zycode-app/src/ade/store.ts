@@ -159,6 +159,7 @@ export function createAdeStore() {
       ev.type === "message_committed" ||
       ev.type === "turn_finished" ||
       ev.type === "session_status_changed" ||
+      ev.type === "session_meta_updated" ||
       ev.type === "steer_queued" ||
       ev.type === "steer_announced" ||
       ev.type === "steer_cleared";

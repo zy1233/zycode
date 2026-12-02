@@ -199,6 +199,11 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 /// Local IPC endpoint string for `home` (UDS path on Unix; deterministic Named Pipe on Windows).
+///
+/// Note: `zycode-daemon` itself allocates an unpredictable private `0700` fallback directory on
+/// Unix (when `daemon.sock` exceeds `MAX_UNIX_SOCKET_PATH_BYTES`) and a random per-epoch Named Pipe
+/// on Windows, publishing the concrete endpoint in `<home>/daemon/daemon.json`. Clients MUST
+/// always connect to `discovery.ipc_endpoint`.
 pub fn daemon_ipc_endpoint(home: &Path) -> String {
     #[cfg(unix)]
     {
@@ -206,17 +211,23 @@ pub fn daemon_ipc_endpoint(home: &Path) -> String {
         if default_sock.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
             default_sock.to_string_lossy().into_owned()
         } else {
-            // Long home paths (e.g. macOS `/var/folders/...` sandboxes or deeply nested home
-            // directories) exceed macOS's 104-byte `sun_path` limit; fall back to a deterministic
-            // 37-byte socket path in `/tmp` (daemon sets `0600` perms and enforces 256-bit token).
             let canonical = canonical_base(home);
             let hash = fnv1a64(canonical.as_os_str().as_encoded_bytes());
-            format!("/tmp/zycode-d-{hash:016x}.sock")
+            let uid = unsafe { libc::geteuid() };
+            if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+                let candidate = PathBuf::from(runtime_dir).join(format!("zc-{hash:016x}.sock"));
+                if candidate.is_absolute()
+                    && candidate.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES
+                {
+                    return candidate.to_string_lossy().into_owned();
+                }
+            }
+            format!("/tmp/zc-{uid}/d-{hash:016x}.sock")
         }
     }
     #[cfg(windows)]
     {
-        // Deterministic 64-bit FNV-1a hash of canonical home path so multiple homes don't collide.
+        // Deterministic 64-bit FNV-1a hash of canonical home path (preview only; daemon uses random pipe).
         let canonical = canonical_base(home).to_string_lossy().to_ascii_lowercase();
         let hash = fnv1a64(canonical.as_bytes());
         format!(r"\\.\pipe\zycode-daemon-{hash:016x}")

@@ -396,27 +396,15 @@ async fn dispatch_authenticated(
         methods::SESSION_SET_PERMISSION_MODE => {
             let session_id = req_string(&req.params, "session_id")?;
             let mode = req_string(&req.params, "mode")?;
-            let bus = state.get_session_bus(&session_id).await.ok_or_else(|| {
-                RpcError::new(
-                    error_codes::SESSION_NOT_FOUND,
-                    format!("unknown session: {session_id}"),
-                )
-            })?;
-            bus.set_permission_mode(mode.clone()).await;
-            Ok(json!({ "session_id": session_id, "mode": mode }))
+            let applied = state.set_permission_mode(&session_id, mode).await?;
+            Ok(json!({ "session_id": session_id, "mode": applied }))
         }
 
         methods::SESSION_SET_THINKING_LEVEL => {
             let session_id = req_string(&req.params, "session_id")?;
             let level = req_string(&req.params, "level")?;
-            let bus = state.get_session_bus(&session_id).await.ok_or_else(|| {
-                RpcError::new(
-                    error_codes::SESSION_NOT_FOUND,
-                    format!("unknown session: {session_id}"),
-                )
-            })?;
-            bus.set_thinking_level(level.clone()).await;
-            Ok(json!({ "session_id": session_id, "level": level }))
+            let applied = state.set_thinking_level(&session_id, level).await?;
+            Ok(json!({ "session_id": session_id, "level": applied }))
         }
 
         methods::APPROVAL_RESPOND => {
@@ -492,6 +480,7 @@ async fn dispatch_authenticated(
             let summary = state
                 .workspace_gate
                 .git_status(Path::new(&path))
+                .await
                 .map_err(map_ws_err)?;
             Ok(serde_json::to_value(summary).unwrap())
         }
@@ -506,6 +495,7 @@ async fn dispatch_authenticated(
             let diff = state
                 .workspace_gate
                 .git_diff(Path::new(&path), staged)
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "diff": diff }))
         }
@@ -517,6 +507,7 @@ async fn dispatch_authenticated(
             let info = state
                 .workspace_gate
                 .worktree_create(Path::new(&path), Path::new(&worktree_path), &branch)
+                .await
                 .map_err(map_ws_err)?;
             Ok(serde_json::to_value(info).unwrap())
         }
@@ -526,6 +517,7 @@ async fn dispatch_authenticated(
             let list = state
                 .workspace_gate
                 .worktree_list(Path::new(&path))
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "worktrees": list }))
         }
@@ -536,6 +528,7 @@ async fn dispatch_authenticated(
             let out = state
                 .workspace_gate
                 .worktree_merge(Path::new(&path), &branch)
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "output": out }))
         }
@@ -551,6 +544,7 @@ async fn dispatch_authenticated(
             state
                 .workspace_gate
                 .worktree_remove(Path::new(&path), Path::new(&worktree_path), force)
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "removed": true }))
         }
@@ -571,6 +565,7 @@ async fn dispatch_authenticated(
             state
                 .workspace_gate
                 .stage(Path::new(&path), &files)
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "staged": true }))
         }
@@ -581,6 +576,7 @@ async fn dispatch_authenticated(
             let out = state
                 .workspace_gate
                 .commit(Path::new(&path), &message)
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "output": out }))
         }
@@ -592,6 +588,7 @@ async fn dispatch_authenticated(
             let out = state
                 .workspace_gate
                 .push(Path::new(&path), remote, branch)
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "output": out }))
         }
@@ -631,6 +628,12 @@ fn map_ws_err(err: WorkspaceError) -> RpcError {
     match err {
         WorkspaceError::UntrustedProject(path) => RpcError::untrusted_project(&path),
         WorkspaceError::InvalidPath(p) => RpcError::new(error_codes::INVALID_PARAMS, p),
+        WorkspaceError::InvalidArgument(msg) => RpcError::new(error_codes::INVALID_PARAMS, msg),
+        WorkspaceError::GitTimeout(d) => RpcError::with_reason(
+            error_codes::INTERNAL_ERROR,
+            "git_timeout",
+            format!("git command timed out after {d:?}"),
+        ),
         other => RpcError::new(error_codes::INTERNAL_ERROR, other.to_string()),
     }
 }

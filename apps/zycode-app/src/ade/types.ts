@@ -63,6 +63,7 @@ export interface SessionStateSnapshot {
 
 export type SessionEventKind =
   | { type: "session_status_changed"; status: SessionStatus }
+  | { type: "session_meta_updated"; meta: SessionMeta }
   | { type: "text_delta"; delta: string }
   | { type: "thinking_delta"; delta: string }
   | { type: "tool_start"; tool_call_id: string; name: string }

@@ -26,6 +26,16 @@ pub enum ClientError {
     SpawnTimeout(Duration),
     #[error("daemon connection closed")]
     Closed,
+    #[error(
+        "incompatible daemon protocol version {daemon_protocol} (daemon {daemon_version}; client requires {client_protocol})"
+    )]
+    IncompatibleVersion {
+        client_protocol: String,
+        daemon_protocol: String,
+        daemon_version: String,
+    },
+    #[error("IPC peer verification failed: {0}")]
+    PeerVerificationFailed(String),
     #[error("daemon RPC error ({}): {}", .0.code, .0.message)]
     Rpc(RpcError),
     #[error("I/O error: {0}")]
