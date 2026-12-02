@@ -166,6 +166,69 @@ def test_migrate_home_copies_atomically_preserves_legacy_and_suppresses_notice(u
     assert "provider = 'openai'" in (zycode_dir / "agent.toml").read_text(encoding="utf-8")
 
 
+def test_migrate_home_skips_daemon_dir_and_special_files(tmp_path: Path) -> None:
+    import socket
+
+    user_home = tmp_path / "u"
+    legacy = user_home / LEGACY_DIR_NAME
+    (legacy / "daemon").mkdir(parents=True)
+    (legacy / "agent.toml").write_text("permission = 'ask'\n", encoding="utf-8")
+    (legacy / "daemon" / "daemon.json").write_text('{"pid": 1}\n', encoding="utf-8")
+    (legacy / "daemon" / "daemon.token").write_text("secret\n", encoding="utf-8")
+    (legacy / "daemon" / "daemon.lock").write_text("", encoding="utf-8")
+
+    sock = None
+    try:
+        if hasattr(socket, "AF_UNIX") and os.name == "posix":
+            sock_path = legacy / "daemon" / "daemon.sock"
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.bind(str(sock_path))
+            os.mkfifo(legacy / "ephemeral.fifo")
+
+        res = migrate_home(user_home=user_home)
+        target = user_home / ZYCODE_DIR_NAME
+        assert res.copied == ("agent.toml",)
+        assert (target / "agent.toml").read_text(encoding="utf-8") == "permission = 'ask'\n"
+        assert (target / MIGRATION_MARKER).is_file()
+        assert not (target / "daemon").exists()
+        assert not (target / "ephemeral.fifo").exists()
+    finally:
+        if sock is not None:
+            sock.close()
+
+
+def test_migrate_home_fresh_failure_leaves_no_partial_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pi_agent_core.home as home_mod
+
+    user_home = tmp_path / "u"
+    legacy = user_home / LEGACY_DIR_NAME
+    legacy.mkdir(parents=True)
+    (legacy / "a.txt").write_text("first\n", encoding="utf-8")
+    (legacy / "b.txt").write_text("second\n", encoding="utf-8")
+
+    real_copy = home_mod._atomic_copy_file
+    calls = 0
+
+    def flaky_copy(src: Path, dest: Path) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated disk full")
+        real_copy(src, dest)
+
+    monkeypatch.setattr(home_mod, "_atomic_copy_file", flaky_copy)
+
+    with pytest.raises(OSError, match="simulated disk full"):
+        migrate_home(user_home=user_home)
+
+    target = user_home / ZYCODE_DIR_NAME
+    assert not target.exists(), "fresh migration failure must not leave partial ~/.zycode"
+    leftovers = [p.name for p in user_home.iterdir() if ".migrating-" in p.name]
+    assert leftovers == [], f"staging directory leaked: {leftovers}"
+
+
 def test_a_test_starts_without_pi_home():
     """The probe of the test below; on its own it only says the variables are not exported."""
     assert HOME_ENV not in os.environ

@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import stat
 import tempfile
 from collections.abc import Mapping
@@ -34,6 +35,7 @@ HOME_ENV = "PI_HOME"
 ZYCODE_DIR_NAME = ".zycode"
 LEGACY_DIR_NAME = ".pi-python"
 MIGRATION_MARKER = ".migrated-from-pi-python"
+_SKIPPED_MIGRATE_ROOT_DIRS = frozenset({"daemon"})
 
 HomeSource = Literal[
     "override",
@@ -242,61 +244,95 @@ def migrate_home(
     overwritten: list[str] = []
     skipped_existing: list[str] = []
 
-    if not dry_run:
-        dst_root.mkdir(parents=True, exist_ok=True)
-
-    for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
-        dirnames.sort()
-        filenames.sort()
-        current = Path(dirpath)
-        rel_dir = current.relative_to(src_root)
-
-        if not dry_run and rel_dir != Path("."):
-            (dst_root / rel_dir).mkdir(parents=True, exist_ok=True)
-
-        for filename in filenames:
-            if rel_dir == Path(".") and filename == MIGRATION_MARKER:
-                continue
-            src_file = current / filename
-            rel_path = (rel_dir / filename).as_posix() if rel_dir != Path(".") else filename
-            dst_file = dst_root / rel_dir / filename
-            already_exists = dst_file.exists() or dst_file.is_symlink()
-
-            if already_exists and not force:
-                skipped_existing.append(rel_path)
-                continue
-
-            if not dry_run:
-                if src_file.is_symlink():
-                    link_target = os.readlink(src_file)
-                    dst_file.parent.mkdir(parents=True, exist_ok=True)
-                    tmp_link = dst_file.parent / f".migrate-link-{os.getpid()}-{filename}"
-                    tmp_link.unlink(missing_ok=True)
-                    os.symlink(link_target, tmp_link)
-                    os.replace(tmp_link, dst_file)
-                else:
-                    _atomic_copy_file(src_file, dst_file)
-
-            if already_exists:
-                overwritten.append(rel_path)
-            else:
-                copied.append(rel_path)
-
-    marker_path = dst_root / MIGRATION_MARKER
-    if not dry_run:
-        payload = {
-            "version": 1,
-            "migrated_at": datetime.now(UTC).isoformat(),
-            "source": str(src_root),
-            "copied": len(copied),
-            "overwritten": len(overwritten),
-            "skipped_existing": len(skipped_existing),
-        }
-        _atomic_write_bytes(
-            marker_path,
-            (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
-            mode=0o600,
+    creating_fresh = not dry_run and not dst_root.exists()
+    staging_root: Path | None = None
+    if creating_fresh:
+        dst_root.parent.mkdir(parents=True, exist_ok=True)
+        staging_root = Path(
+            tempfile.mkdtemp(prefix=f".{dst_root.name}.migrating-", dir=dst_root.parent)
         )
+        if os.name == "posix":
+            os.chmod(staging_root, stat.S_IMODE(src_root.stat().st_mode))
+        write_root = staging_root
+    else:
+        if not dry_run:
+            dst_root.mkdir(parents=True, exist_ok=True)
+        write_root = dst_root
+
+    try:
+        for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+            current = Path(dirpath)
+            rel_dir = current.relative_to(src_root)
+            if rel_dir == Path("."):
+                dirnames[:] = [d for d in dirnames if d not in _SKIPPED_MIGRATE_ROOT_DIRS]
+            dirnames.sort()
+            filenames.sort()
+
+            if not dry_run and rel_dir != Path("."):
+                (write_root / rel_dir).mkdir(parents=True, exist_ok=True)
+
+            for filename in filenames:
+                if rel_dir == Path(".") and filename == MIGRATION_MARKER:
+                    continue
+                src_file = current / filename
+                try:
+                    entry_mode = os.lstat(src_file).st_mode
+                except OSError:
+                    continue
+                is_symlink = stat.S_ISLNK(entry_mode)
+                if not is_symlink and not stat.S_ISREG(entry_mode):
+                    # Skip sockets (e.g. daemon.sock), FIFOs, and device nodes.
+                    continue
+
+                rel_path = (rel_dir / filename).as_posix() if rel_dir != Path(".") else filename
+                dst_check = dst_root / rel_dir / filename
+                dst_file = write_root / rel_dir / filename
+                already_exists = not creating_fresh and (
+                    dst_check.exists() or dst_check.is_symlink()
+                )
+
+                if already_exists and not force:
+                    skipped_existing.append(rel_path)
+                    continue
+
+                if not dry_run:
+                    if is_symlink:
+                        link_target = os.readlink(src_file)
+                        dst_file.parent.mkdir(parents=True, exist_ok=True)
+                        tmp_link = dst_file.parent / f".migrate-link-{os.getpid()}-{filename}"
+                        tmp_link.unlink(missing_ok=True)
+                        os.symlink(link_target, tmp_link)
+                        os.replace(tmp_link, dst_file)
+                    else:
+                        _atomic_copy_file(src_file, dst_file)
+
+                if already_exists:
+                    overwritten.append(rel_path)
+                else:
+                    copied.append(rel_path)
+
+        marker_path = dst_root / MIGRATION_MARKER
+        if not dry_run:
+            payload = {
+                "version": 1,
+                "migrated_at": datetime.now(UTC).isoformat(),
+                "source": str(src_root),
+                "copied": len(copied),
+                "overwritten": len(overwritten),
+                "skipped_existing": len(skipped_existing),
+            }
+            _atomic_write_bytes(
+                write_root / MIGRATION_MARKER,
+                (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"),
+                mode=0o600,
+            )
+            if staging_root is not None:
+                os.rename(staging_root, dst_root)
+                staging_root = None
+    except BaseException:
+        if staging_root is not None:
+            shutil.rmtree(staging_root, ignore_errors=True)
+        raise
 
     return HomeMigrationResult(
         source=src_root,
