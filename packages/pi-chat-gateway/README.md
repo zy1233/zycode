@@ -1,0 +1,385 @@
+# pi-chat-gateway-py
+
+Use the [zycode](https://github.com/zy1233/zycode) coding agent from a chat app: **Feishu / Lark**,
+**Slack** and **WeCom (企业微信)**. Version 0.1 is for one person: the owner of the bot.
+
+The gateway (`zycode-chat`) is one more standard [ACP](https://agentclientprotocol.com) client,
+like the VS Code extension and `zypi`. It keeps a long connection to each platform (Feishu's
+long connection, Slack's Socket Mode, WeCom's smart-bot long connection: it connects out, so no
+public port is needed), turns your messages into prompts, and starts one `zycode-agent` per
+project on your machine. The agent does the work there; the chat shows it and asks you to approve.
+
+Design: [docs/specs/2026-11-28-chat-gateway-design.md](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-11-28-chat-gateway-design.md).
+
+Status: alpha, not published on PyPI yet. It is tested against the real agent with a fake chat
+platform, and each adapter is tested with hand-built events and a fake SDK client. Feishu was run
+against a live tenant on macOS on 2026-11-29 (see [Live check](#live-check-2026-11-29)). Slack and
+WeCom have not met a live workspace or tenant yet; what that leaves open is under
+[Not verified](#not-verified).
+
+## What it does
+
+- **Tasks from the chat.** Send the bot a direct message. The answer is a card that the gateway
+  updates while the agent works (status, one line per tool call, the answer). On Feishu the card
+  streams: it is a CardKit card entity, and the client types the answer as it grows (an update
+  every 0.5 s). Without CardKit (the scope `cardkit:card:write` is missing, or `cardkit = false`)
+  it is a plain card updated at most once a second.
+- **One writer per session.** A session that VS Code or `zypi` is writing (a turn there) is not
+  written from the chat: the gateway says which program holds it. What they wrote meanwhile is
+  in the context of the next turn, and the next turn card opens with one line that says so
+  (register item X11).
+  This needs an agent that takes the lock (after 1.2.0); an older agent in VS Code does not.
+- **Approvals on your phone.** When the agent asks before a tool call, a card shows the whole
+  command, path, code or script, with **Allow once** and **Reject**. A text too long for one card
+  follows in full in more cards; nothing is cut silently. Only the owner (and, in a bound group,
+  the listed `approvers`) can approve. An approval nobody answers in 30 minutes is rejected.
+- **Steer.** A message sent while a turn runs is added to it (`pi/session/steer`): ⏳ when it is
+  queued, ✅ when the model read it, ❌ with a note when the turn ended first.
+- **`/btw`.** A side question answered in its own card from a copy of the session, never saved
+  in it (`pi/session/btw`).
+- **Commands:** `/new`, `/project <name>`, `/resume`, `/stop`, `/btw <question>` (`/btw end`),
+  `/mode ask|auto`, `/model`, `/thinking`, `/status`, `/help`. Any other `/command` goes to the
+  agent (its `/skill:<name>` commands, say).
+- **Groups (optional).** A group listed under `[[channels]]` is bound to one project. Mention the
+  bot to start; each mention starts a thread with its own session. Approvals of group sessions
+  go to the owner's direct chat.
+
+## Safety rules
+
+These are fixed, not options:
+
+1. **Never `always-approve`.** `start_mode` is `ask` (default) or `auto` (only with
+   `allow_auto = true`). If `agent.toml` puts a session in `always-approve`, the gateway puts it
+   back to `ask` and says so; a session it cannot put back is not used. The gateway never sends
+   `pi/yolo_mode_changed`, which would move every session of an agent process.
+2. **No project trust from the chat.** When the agent asks whether to trust the project (its
+   extensions, saved workflows, prompt files or skills), the gateway answers no and tells you to
+   trust the project on the machine (in `zypi` or VS Code). Trusting runs the project's code.
+3. **Only the owner is heard**, and in a bound group the `users` listed there. Messages from
+   anyone else, or from another tenant, are dropped without an answer, except `/pair`, which
+   always gets one (whether the code worked). The owner pairs with a one-time code printed in the
+   machine's terminal.
+4. **The credentials are in the system's credential manager, not in a file.** macOS Keychain,
+   Windows Credential Manager, or the Secret Service on Linux (GNOME Keyring, KWallet), through
+   `keyring`: service `zycode-chat`, account `<platform id>@<home>`. Not in `local.env`, which
+   the agent loads into its own environment, and the agents start without any variable that
+   holds a platform credential. The agent's file tools (`read`, `grep`, `find`) cannot reach an
+   entry of the credential manager; a `bash` call can (`security`, `secret-tool`, the `keyring`
+   command, a line of Python), and `ask` asks about every `bash` call, so read what you approve.
+   In `auto`, the rules ask for the programs they know; for one they do not decide (the
+   `keyring` command, say), the model step decides when it is on (`classifier = "rules"` asks). That is the
+   boundary this gives, and no more: for a process of the same user, the boundary is a sandbox
+   (`zypi --sandbox`, a container or a VM).
+   Only the managers above count: a `keyring` backend that writes a file (the plaintext ones of
+   `keyrings.alt`) counts as none.
+   **A machine with no credential manager** (a server with no desktop session, a container)
+   keeps them in `<home>/chat/credentials.toml` (mode 600; a looser file is refused), and
+   `setup`, `status` and `run` say so. The agent's `read` declares itself harmless, so `ask` and
+   `auto` run it with no question, and the file is in the agent's own home: a prompt that makes
+   the model read it (from you, from a listed `users` member, or from text the agent read) puts
+   the platform secrets into the model's context, the session file and the request to the model
+   provider (the posted text is redacted, so the plain value does not reach the chat). Run the
+   agents in a sandbox there, and keep `users` to people you would give those secrets to.
+   `credential_store` in `[gateway]` chooses: `auto` (default), `keyring` (refuse to start
+   without one) or `file`. `zycode-chat credentials --to-keyring` moves a file of an earlier
+   setup into the credential manager, drops the copies the manager already holds, and deletes
+   the file when nothing is left; `status` and `run` name every table that the file still
+   holds and nothing reads.
+5. **Nothing the platform could fetch.** Links in answers are shown as code and Markdown images
+   as text, so the platform's servers do not fetch a URL the model wrote (a link preview would
+   send whatever the URL carries). After that, a CommonMark parser reads the text: if it still
+   finds a link, an image or HTML, every link opener and tag of the text gets a zero-width
+   space. Card tags such as `<at id=all>` and the mention forms of Slack and WeCom
+   (`<!channel>`, `<@U...>`) are shown as text, in the card and in its notification line. Known
+   secret values and common token formats are redacted (best effort); while a card still
+   changes, an end that could be the start of a secret waits for the next piece.
+6. **Tool output is not posted.** A tool call shows as one line; its output stays on the machine.
+
+What is posted to the chat (answers, commands, paths, code) is stored on Feishu's servers. The
+gateway is not a sandbox: the agent runs on your machine with your permissions, and Auto mode
+does not guard what a call reads.
+
+## Set up
+
+1. Install it next to the agent (Python 3.11+). In a checkout of the repository:
+
+   ```bash
+   pip install -e "./packages/pi-chat-gateway[feishu]"   # or [slack], [wecom], or several
+   ```
+
+   Each platform's SDK is an extra: `lark-oapi` (Feishu), `slack-sdk` and `aiohttp` (Slack),
+   and the official `wecom-aibot-python-sdk` (WeCom).
+
+   The agent must be 1.2.0 or later (steer and `/btw`). The gateway uses `zycode-agent` if it
+   finds one next to itself or on `PATH`, else `python -m pi_agent_cli` of its own environment;
+   `agent_command` in `chat.toml` overrides both. The agent needs a model in
+   `~/.pi-python/agent.toml` as usual (`zycode-agent --setup`).
+
+2. Make the bot on the platform's side ([Feishu / Lark](#feishu--lark), [Slack](#slack),
+   [WeCom](#wecom-企业微信) below).
+
+3. Run `zycode-chat setup`. It asks for the project and the platform, writes
+   `~/.pi-python/chat.toml` (the first time), stores the credentials in the system's credential
+   manager (or, on a machine without one, in `~/.pi-python/chat/credentials.toml`), then tests
+   the credentials (Feishu and Slack: it reads the bot's identity; WeCom: not until `run`, because
+   connecting would take the bot's one long connection from a gateway that runs). It prints the
+   platform's steps again.
+
+4. Run `zycode-chat run`, then `zycode-chat pair` in another terminal and send the code it prints
+   to the bot in a direct chat: `/pair ABCD-EFGH`. The code is good for 10 minutes and one use.
+
+To run it as a service, start `zycode-chat run` from a systemd user unit, a launchd agent or a
+Windows scheduled task. With `env = "login-shell"` (the default on Linux and macOS) the agents get
+the environment of your login shell, so `bash` finds the same programs as in a terminal.
+
+### Feishu / Lark
+
+In the Feishu (or Lark) developer console, create an app in your tenant:
+   - add the **Bot** capability;
+   - grant the permissions to receive the messages users send to the bot (direct chats and
+     @mentions in groups), to send messages as the app, to read message resources (images), to
+     add and remove reactions, and to create and update cards (CardKit, for the streaming turn
+     card). On Feishu these are the app scopes below; the console's **batch import** takes them
+     as JSON:
+
+     ```json
+     {"scopes": {"tenant": ["im:message.p2p_msg:readonly", "im:message.group_at_msg:readonly",
+       "im:message:send_as_bot", "im:message.reactions:write_only", "im:resource",
+       "cardkit:card:write"], "user": []}}
+     ```
+
+     The first live check of 2026-11-29 used the first five; the second added
+     `cardkit:card:write` (no review: the console published the change by itself). Without it
+     the gateway logs a warning and posts plain cards.
+
+   - under events and callbacks, choose **receive through a long connection**, subscribe to
+     `im.message.receive_v1`, and add the callback `card.action.trigger` (the new one, not
+     `card.action.trigger_v1`). The console saves the long connection only while it sees one,
+     so run `zycode-chat setup` and `zycode-chat run` (steps 3 and 4) before this step;
+   - publish a version and have it approved in your tenant (with only you, or up to 5 more
+     members, in its availability, Feishu publishes it with no review).
+
+### Slack
+
+On https://api.slack.com/apps, **Create New App > From a manifest**, pick the workspace, paste
+this manifest and install the app:
+
+```json
+{
+  "display_information": {"name": "zycode"},
+  "features": {
+    "bot_user": {"display_name": "zycode", "always_online": true},
+    "app_home": {"messages_tab_enabled": true, "messages_tab_read_only_enabled": false}
+  },
+  "oauth_config": {"scopes": {"bot": ["app_mentions:read", "chat:write", "im:history",
+    "im:write", "reactions:write", "files:read"]}},
+  "settings": {
+    "event_subscriptions": {"bot_events": ["app_mention", "message.im"]},
+    "interactivity": {"is_enabled": true},
+    "socket_mode_enabled": true,
+    "token_rotation_enabled": false
+  }
+}
+```
+
+Then **Basic Information > App-Level Tokens**: generate one with the scope `connections:write`
+(`xapp-...`); **OAuth & Permissions**: the Bot User OAuth Token (`xoxb-...`). `setup` asks for
+both. Invite the app to a channel that you list under `[[channels]]` (its id starts with `C`).
+
+How the gateway uses Slack: a direct message to the app, or an @mention in a bound channel,
+which starts a thread (the thread is the session). Cards are Block Kit messages (a header,
+sections of at most 3,000 characters, a context line, buttons), posted with link and media
+unfurls off; a turn card is updated with `chat.update` every 1.5 s at most. The streaming API
+(`chat.startStream`) is not used yet. A warning for the person who tapped a button (a stranger,
+a closed request) is an ephemeral message. Images are downloaded with the bot token from Slack's
+own hosts only.
+
+### WeCom (企业微信)
+
+In the WeCom admin console, create a smart bot (智能机器人) in API mode with the **long
+connection** (长连接), copy its Bot ID and Secret, set who may use it (可见范围), and add it to a
+group that you list under `[[channels]]` (the group's `chatid`). Send the bot a message first: it
+can write only to a chat that wrote to it. One bot keeps one long connection, so run one gateway
+per bot (a second one takes the connection over, and the first logs it).
+
+How the gateway uses WeCom, by the platform's rules (its long-connection docs, read 2026-11-29):
+
+- A reply goes to the last message of the chat (for 24 hours); without one the gateway sends
+  proactively. A turn card is a stream reply (the whole text in each frame, 20,000 bytes at
+  most), updated every 2.5 s: replies and proactive messages share 30 a minute per chat. A
+  stream ends after 10 minutes, so a longer turn goes on in a new message.
+- An approval is the whole request as Markdown, then a button card (its subtitle holds 112
+  characters). A tap changes the card in place (the platform allows that within 5 seconds of the
+  tap only); an approval that times out or is cancelled gets a line of its own instead.
+- No reactions: a steer that is queued gets a line. No threads: a group has one current session,
+  as a direct chat has (`/new` starts the next one).
+- Images in direct chats are downloaded and decrypted by the SDK; WeCom sends none from groups.
+
+## `chat.toml`
+
+```toml
+[gateway]
+start_mode = "ask"               # ask | auto (needs allow_auto = true)
+allow_auto = false
+approval_timeout_minutes = 30
+approvals_in_dm = true
+idle_agent_minutes = 20          # an idle agent process is stopped, and started again when needed
+max_active_turns = 3
+show_thinking = false
+env = "login-shell"              # login-shell | inherit
+language = "zh"                  # zh | en
+credential_store = "auto"        # auto | keyring | file (rule 4)
+
+[[projects]]
+name = "zycode"
+path = "/home/me/work/zycode"    # absolute; the chat picks projects by name only
+
+[[platforms]]
+id = "feishu"
+type = "feishu"
+domain = "feishu"                # feishu (open.feishu.cn) | lark (open.larksuite.com)
+# tenant = "..."                 # empty: the tenant of the owner, learned at pairing
+cardkit = true                   # streaming turn cards (scope cardkit:card:write); false: plain
+
+# [[platforms]]                  # Slack: credentials bot_token (xoxb-) and app_token (xapp-)
+# id = "slack"
+# type = "slack"
+# tenant = "T..."                # the workspace; empty: the owner's, learned at pairing
+
+# [[platforms]]                  # WeCom: credentials bot_id and secret
+# id = "wecom"
+# type = "wecom"
+
+[[channels]]                     # optional
+platform = "feishu"
+chat_id = "oc_..."               # Slack: C...; WeCom: the group's chatid
+project = "zycode"
+users = []                       # besides the owner, who may talk to the agent there
+approvers = []                   # besides the owner, who may approve there
+```
+
+The gateway keeps its own state in `~/.pi-python/chat/`: `state.sqlite` (the owner, the pairing
+codes as hashes, which chat maps to which session, the ids of handled events, and the ids of the
+cards that still change; no message text), `audit.log` (pairings, approvals, refusals) and
+`logs/` (the gateway's log and each agent's stderr, all mode 600). The conversations stay in the
+agent's session files. If the gateway stops while a turn runs or an approval waits (a crash, a
+killed process, a reboot), the turn and the request end with it; when it starts again, it marks
+those cards **interrupted**, so that no card asks for an answer that nothing waits for.
+
+`zycode-chat run --verbose` logs the gateway's own debug messages. The libraries that log whole
+requests stay at INFO, and every line, tracebacks included, passes a filter that removes the
+credentials and the `access_key`, `ticket` and token parameters of a URL. The WeCom SDK logs
+through it too, without its DEBUG lines (which print every frame it receives).
+
+## Live check (2026-11-29)
+
+One run on macOS against a Feishu tenant, with an app made as in [Set up](#set-up) (the scopes
+above, long connection, version 0.1.0 available to the owner only) and a real model behind the
+agent. The chat was driven in the Feishu desktop client.
+
+Seen working: the bot's identity and the long connection (the console's check of the long
+connection said "connected"); pairing with `/pair`; a turn card that updates while the agent
+works and ends with the answer; an approval card with the whole command and its arguments, where
+**Allow once** ran the command and closed the card ("allowed · owner"), and the audit log has
+`allowed`; the `card.action.trigger` callback over the long connection, also for a card of a
+previous process ("this request is closed"); a steer while a turn ran (⏳ `OnIt` when it was
+queued, ✅ `DONE` when the model read it, and the model followed it); `/btw` (its own card, a
+right answer from the session); `/status`; `/stop` while an approval waited (the approval card
+says cancelled, the command never ran, the audit log has `cancelled`); and no credential in the
+environment of the agent process.
+
+Found in that run and fixed the same day (each one was checked again in the tenant):
+
+1. `--verbose` wrote the request line of the long connection to `logs/gateway.log`, with its
+   `access_key` and `ticket`, and the file was mode 644. The log is now private and filtered (see
+   above).
+2. The turn card showed the raw ACP stop reason (`end_turn`, `cancelled`) under the answer. It
+   now shows a stop reason only when it says something (the length limit, the limit of model
+   calls, a refusal).
+3. A closed approval card kept the title "approval needed". The title now names the outcome.
+4. A steer message kept ⏳ beside ✅. The hourglass is now taken off.
+5. A gateway that was killed while an approval waited left a turn card that said "waiting for
+   approval" for good. Such cards are now marked interrupted at the next start.
+
+### Second live check: CardKit and one writer per session (2026-11-29, evening)
+
+The same tenant and app on macOS, with agent 1.2.0 of this tree and the gateway of
+`197d170`.
+
+- **Streaming card.** Without the scope, creating an entity failed with `99991672` and the
+  gateway logged one warning and posted plain cards. With `cardkit:card:write` added (a scope
+  that needs no review; the console published the change itself), a turn of about 2000
+  characters went: create the entity, one full update (status and first text), six stream-text
+  calls 0.5 s apart, streaming off, the final card; all answered 200. The client typed the
+  answer, the chat list showed "[生成中...]" while it streamed and the start of the answer after.
+  A short answer that the model sends in one burst (this one thinks for about 9 s, then sends
+  400 characters within 1 s) goes out as the final update alone, which is right. A `/btw` card
+  is an entity too and closed the same way.
+- **A streaming card of a killed process.** `kill -9` after nine stream-text calls, then a new
+  start: the gateway turned streaming off and put the interrupted card in place, on the first
+  try (the sequence from the clock was larger than the dead process's).
+- **One writer per session.** A process that held the chat's lock (`client = x11-live-check`):
+  a message from Feishu got "this session is being written by another zycode process
+  (x11-live-check, pid …)" and no turn ran. After it let go, a second agent process loaded the
+  chat over ACP and took turns on it; the next Feishu turn knew what was said there.
+
+- **One writer per session, with VS Code.** The VS Code extension 1.14.0, pointed at the agent of
+  this tree (`zycode.agentPath`; its bundled agent does not announce `singleWriter` and takes no
+  lock), on the same chat as the gateway. A Feishu turn that waited for an approval held the
+  lock: a message in VS Code failed with "This chat is in use in another zycode process
+  (zycode-chat 0.1.0, pid …)". A VS Code turn that waited for an approval held it: a message
+  from Feishu got the same in the chat's words, naming `zycode-vscode 1.14.0`. Neither refused
+  message reached the file. After each side's turn the other side's next turn had it (the Feishu
+  card opened with "1 turn taken in"; VS Code showed the Feishu turn), and the chat file stayed
+  one line of entries with no fork (60 entries). A turn that ends within seconds is hard to hit
+  by hand; a turn waiting for an approval holds the lock as long as it waits.
+
+Found and fixed: the line that says what another process wrote came as a notice of its own, 0.8 s
+after the turn card was posted, so it stood below the answer; and it counted turns but said
+"messages". The line now opens the turn card and says "turns".
+
+## Not verified
+
+What the two reviews of PR 158 left open (none of it blocks personal mode) is kept in
+[`docs/AUDIT/REVIEW-PR158-FOLLOWUPS-2026-11-30.md`](https://github.com/zy1233/zycode/blob/main/docs/AUDIT/REVIEW-PR158-FOLLOWUPS-2026-11-30.md).
+
+- **Slack and WeCom have not run against a live workspace or tenant.** Their adapters follow the
+  platforms' docs as read on 2026-11-29, and are tested with hand-built events and fake clients.
+  Open: the manifest above, the Socket Mode envelopes, Block Kit and `mrkdwn` as Slack shows them,
+  `chat.update` limits in a busy workspace; WeCom's stream and template-card bodies, the button
+  styles (taken as 1 primary, 2 plain, 3 danger), Markdown as the clients show it, whether stream
+  updates count against the 30 a minute, a group's `chatid` and @mention text.
+- The credential manager on a real machine: the tests use one in memory (none of them may touch
+  the runner's own). Not tried: the Keychain prompt on macOS, Credential Manager on Windows, a
+  locked Secret Service collection on Linux.
+- Lark (the international domain), Feishu on Linux or Windows, and the Feishu mobile apps.
+- Groups: a bound channel, threads, @mentions and approvals sent to the owner's direct chat.
+- Images in messages, the ❌ reaction (`CrossMark`), the approval timeout, `/new`, `/project`,
+  `/resume`, `/mode`, `/model`, `/thinking`, and an answer or a request too long for one card.
+- Whether Feishu previews links inside a card; the gateway neutralizes links either way.
+- CardKit: the 10-minute end of streaming mode and turning it on again (no turn ran that
+  long), a refused sequence (`300317`), the scope name `cardkit:card:write` on Lark, and how the
+  mobile apps show the typing.
+- Windows: the credentials file is not checked for permissions there (ACLs), and the login-shell
+  environment is not read (the gateway's own environment is used). The tests of the gateway and
+  of the session lock run in CI on Windows and macOS since the review of PR 158.
+- WeCom: a stream is closed and a new one begins after 5 minutes (the doc says 10; two other
+  sources say about 6); `from.userid` may be an encrypted id unless the bot's creator is a super
+  admin, so `users` and `approvers` would need that form; the tenant check never refuses there
+  (the tenant is the bot id).
+- One writer per session (X11) is tested with real agent processes on Linux and macOS, and live
+  on macOS with VS Code (extension 1.14.0 with the agent of this tree) against the gateway, both
+  ways. Not with `zypi`, and not on Windows (the lock is `msvcrt.locking` there). An
+  agent of 1.2.0 or older (the one in VS Code extension 1.14.0) does not take the lock: with it
+  on the other side, do not continue one session in two places at once.
+
+## Tests
+
+```bash
+pytest packages/pi-chat-gateway/tests
+```
+
+The tests start real agents with the mock LLM and with the scripted tool agent of
+`packages/pi-agent-cli/tests`; nothing goes to the network. The Feishu, Slack and WeCom tests
+need their SDKs (`lark-oapi`, `slack-sdk`, `wecom-aibot-python-sdk`) and are skipped without
+them.

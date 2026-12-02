@@ -65,7 +65,8 @@ from pi_agent_harness.compaction import (
 )
 from pi_agent_harness.messages import CustomMessage, harness_convert_to_llm
 from pi_agent_harness.prompt_templates import substitute_args
-from pi_agent_harness.session.session import Session, iso_now
+from pi_agent_harness.session.file_lock import RUN_WAIT_SECONDS
+from pi_agent_harness.session.session import Session, _append_message_from_entry, iso_now
 from pi_agent_harness.skills import format_skill_invocation
 from pi_agent_harness.system_prompt import build_harness_system_prompt
 from pi_agent_harness.types import (
@@ -92,6 +93,7 @@ from pi_agent_harness.types import (
     SessionBeforeCompactEvent,
     SessionBeforeTreeEvent,
     SessionCompactEvent,
+    SessionSyncEvent,
     SessionTreeEvent,
     SettledEvent,
     ThinkingLevelUpdateEvent,
@@ -1889,13 +1891,18 @@ class AgentHarness:
             await self._clear_undelivered_steers()
             raise
         try:
-            return await self._execute_turn(
-                await self._create_turn_state(),
-                text,
-                images,
-                message=message,
-                abort_epoch=abort_epoch,
-            )
+            # One process writes a session at a time: the turn holds the session file to its
+            # end, and first takes in what another process wrote, so that it continues the
+            # newest leaf (``Session.writing``; another process in a turn: ``busy_elsewhere``).
+            async with self.session.writing(wait=RUN_WAIT_SECONDS) as synced:
+                await self._announce_synced(synced)
+                return await self._execute_turn(
+                    await self._create_turn_state(),
+                    text,
+                    images,
+                    message=message,
+                    abort_epoch=abort_epoch,
+                )
         except AgentHarnessError:
             self._set_phase("idle")
             await self._clear_undelivered_steers()
@@ -1904,6 +1911,16 @@ class AgentHarness:
             self._set_phase("idle")
             await self._clear_undelivered_steers()
             raise normalize_harness_error(e, "unknown") from e
+
+    async def _announce_synced(self, entries: Sequence[Any]) -> None:
+        """Another process wrote to the session since this one read it: tell the subscribers
+        what it wrote (the messages), before this process writes anything."""
+        if not entries:
+            return
+        messages: list[AgentMessage] = []
+        for entry in entries:
+            _append_message_from_entry(messages, entry)
+        await self._emit_any(SessionSyncEvent(messages=messages, entries=len(entries)))
 
     @property
     def is_aborting(self) -> bool:
@@ -2196,7 +2213,10 @@ class AgentHarness:
             raise AgentHarnessError("busy", "AgentHarness is busy")
         self._set_phase("compaction")
         try:
-            return await self._compact_internal(custom_instructions)
+            # Held to the end: the summary is of the branch as it is in the file.
+            async with self.session.writing(wait=RUN_WAIT_SECONDS) as synced:
+                await self._announce_synced(synced)
+                return await self._compact_internal(custom_instructions)
         except AgentHarnessError:
             raise
         except Exception as e:
@@ -2210,13 +2230,15 @@ class AgentHarness:
         self._set_phase("branch_summary")
         options = options or {}
         try:
-            return await self._navigate_tree_internal(
-                target_id,
-                summarize=bool(options.get("summarize")),
-                custom_instructions=options.get("custom_instructions")
-                or options.get("customInstructions"),
-                label=options.get("label"),
-            )
+            async with self.session.writing(wait=RUN_WAIT_SECONDS) as synced:
+                await self._announce_synced(synced)
+                return await self._navigate_tree_internal(
+                    target_id,
+                    summarize=bool(options.get("summarize")),
+                    custom_instructions=options.get("custom_instructions")
+                    or options.get("customInstructions"),
+                    label=options.get("label"),
+                )
         except AgentHarnessError:
             raise
         except Exception as e:

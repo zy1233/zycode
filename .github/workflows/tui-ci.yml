@@ -190,6 +190,75 @@ jobs:
           name: tui-baseline-test
           path: tui-baseline/
 
+  windows:
+    name: Build zypi + cargo nextest (Windows x86_64)
+    # Native Windows (audit RM-15, docs/AUDIT/AUDIT-ROADMAP-2026-11-28.md). Until this job, nothing
+    # built the workspace on Windows, and it did not build there: `pi-proto-build` asked `protoc`
+    # for `/dev/stdout`. The job builds `zypi.exe` and runs the unit tests of the two crates that
+    # had Windows failures (`pi-pager-render`, `pi-pager`). Tests that cannot hold on Windows are
+    # marked in the code with the reason; nothing is skipped here.
+    runs-on: windows-2025
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The runner has no Windows Terminal, so the pager would take the console for a legacy
+      # ConHost and swap its glyphs for ASCII (`is_legacy_windows_console`, pi-pager-render
+      # glyphs.rs). The tests assume a modern console, as Windows Terminal is (the default on
+      # Windows 11); the fallback itself has tests of its own that do not read the environment.
+      GROK_FORCE_LEGACY_CONSOLE: "0"
+    steps:
+      - name: Allow long paths in git
+        run: git config --system core.longpaths true
+
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain (pinned by tui/rust-toolchain.toml)
+        working-directory: tui
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version --verbose
+
+      # The same step as in the job `check` (see the comment there).
+      - name: Keep only the pinned Rust toolchain
+        working-directory: tui
+        run: |
+          pinned="$(basename "$(rustc --print sysroot)")"
+          rustup default "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$pinned" ] || rustup toolchain uninstall "$t" || echo "::warning::could not uninstall the Rust toolchain $t"
+          done
+          rustup toolchain list
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "28.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tui
+          shared-key: tui-windows-x86_64-test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.148
+
+      - name: Build zypi
+        working-directory: tui
+        run: |
+          cargo build -p pi-pager-bin
+          target/debug/zypi.exe --version
+
+      - name: Unit tests (pi-pager-render, pi-pager)
+        working-directory: tui
+        run: cargo nextest run --lib --no-fail-fast -p pi-pager-render -p pi-pager
+
   release-baseline:
     name: Release build baseline (Linux x86_64)
     if: github.event_name == 'workflow_dispatch' && inputs.release_baseline

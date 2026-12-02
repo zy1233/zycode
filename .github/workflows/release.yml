@@ -22,7 +22,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install packages (dev)
-        run: pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode"
+        run: pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode" -e "./packages/pi-chat-gateway[feishu,slack,wecom]"
       - name: Run tests
         run: pytest -v
       - name: Lint
@@ -105,15 +105,28 @@ jobs:
         working-directory: tui
         run: cargo build --profile release-dist -p pi-pager-bin
 
-      - name: Prepare binary artifact
+      # release-dist keeps the line tables and the symbols (`debug = 1`, `strip = false`,
+      # tui/Cargo.toml) so that they can be split off here: they were 86.5 % of the Linux binary of
+      # v1.2.0 (313 of 362 MB; audit RM-16). The binary that users download is stripped and names
+      # its debug file (`.gnu_debuglink`); the debug file, compressed, is a release asset of its
+      # own, for a stack trace or a debugger. The same step is in each Linux job.
+      - name: Prepare binary artifact (split off the debug information)
         run: |
-          cp tui/target/release-dist/zypi zypi-linux-x86_64
-          chmod +x zypi-linux-x86_64
+          bin=zypi-linux-x86_64
+          cp tui/target/release-dist/zypi "$bin"
+          objcopy --only-keep-debug --compress-debug-sections=zlib "$bin" "$bin.debug"
+          objcopy --strip-all --add-gnu-debuglink="$bin.debug" "$bin"
+          chmod +x "$bin"
+          chmod -x "$bin.debug"
+          ls -l "$bin" "$bin.debug" tui/target/release-dist/zypi
+          "./$bin" --version
 
       - uses: actions/upload-artifact@v6
         with:
           name: tui-binary
-          path: zypi-linux-x86_64
+          path: |
+            zypi-linux-x86_64
+            zypi-linux-x86_64.debug
 
   build-tui-linux-arm:
     name: Build TUI binary (Linux aarch64)
@@ -145,15 +158,28 @@ jobs:
         working-directory: tui
         run: cargo build --profile release-dist -p pi-pager-bin
 
-      - name: Prepare binary artifact
+      # release-dist keeps the line tables and the symbols (`debug = 1`, `strip = false`,
+      # tui/Cargo.toml) so that they can be split off here: they were 86.5 % of the Linux binary of
+      # v1.2.0 (313 of 362 MB; audit RM-16). The binary that users download is stripped and names
+      # its debug file (`.gnu_debuglink`); the debug file, compressed, is a release asset of its
+      # own, for a stack trace or a debugger. The same step is in each Linux job.
+      - name: Prepare binary artifact (split off the debug information)
         run: |
-          cp tui/target/release-dist/zypi zypi-linux-aarch64
-          chmod +x zypi-linux-aarch64
+          bin=zypi-linux-aarch64
+          cp tui/target/release-dist/zypi "$bin"
+          objcopy --only-keep-debug --compress-debug-sections=zlib "$bin" "$bin.debug"
+          objcopy --strip-all --add-gnu-debuglink="$bin.debug" "$bin"
+          chmod +x "$bin"
+          chmod -x "$bin.debug"
+          ls -l "$bin" "$bin.debug" tui/target/release-dist/zypi
+          "./$bin" --version
 
       - uses: actions/upload-artifact@v6
         with:
           name: tui-binary-linux-aarch64
-          path: zypi-linux-aarch64
+          path: |
+            zypi-linux-aarch64
+            zypi-linux-aarch64.debug
 
   build-tui-macos-arm:
     name: Build TUI binary (macOS arm64)
@@ -195,6 +221,56 @@ jobs:
           name: tui-binary-macos-arm64
           path: zypi-macos-arm64
 
+  build-tui-windows:
+    name: Build TUI binary (Windows x86_64)
+    needs: test
+    # Native Windows (audit RM-15). TUI CI builds and tests the same target on every PR.
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths in git
+        run: git config --system core.longpaths true
+
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            tui/target
+          key: tui-release-${{ runner.os }}-x86_64-${{ hashFiles('tui/Cargo.lock') }}
+          restore-keys: tui-release-${{ runner.os }}-x86_64-
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "28.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build zypi (release-dist)
+        working-directory: tui
+        run: cargo build --profile release-dist -p pi-pager-bin
+
+      # The debug information of a Windows build is in zypi.pdb, not in the .exe, so the .exe
+      # is shipped as it is.
+      - name: Prepare binary artifact
+        run: |
+          cp tui/target/release-dist/zypi.exe zypi-windows-x86_64.exe
+          ls -l zypi-windows-x86_64.exe
+          ./zypi-windows-x86_64.exe --version
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tui-binary-windows-x86_64
+          path: zypi-windows-x86_64.exe
+
   publish-pypi:
     name: Publish to PyPI
     needs: build
@@ -216,7 +292,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [build, build-tui, build-tui-linux-arm, build-tui-macos-arm]
+    needs: [build, build-tui, build-tui-linux-arm, build-tui-macos-arm, build-tui-windows]
     # Same rule as publish-pypi.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -243,6 +319,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: tui-binary-macos-arm64
+          path: tui-bin/
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: tui-binary-windows-x86_64
           path: tui-bin/
 
       - name: Extract version from tag

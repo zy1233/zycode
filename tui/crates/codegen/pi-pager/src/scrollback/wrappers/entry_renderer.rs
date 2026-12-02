@@ -1439,6 +1439,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(windows, ignore = "the Windows contrast boost (theme/mod.rs) changes the block background")]
     #[test]
     fn background_block_gutter_uses_block_background_fill() {
         // Background blocks own the gutter via the existing full-area fill, so

@@ -54,6 +54,24 @@ def test_pack_bundle(tmp_path: Path) -> None:
                 assert content == b"mock-agent-binary"
 
 
+def test_a_windows_bundle_is_a_zip_of_the_two_exe_files(tmp_path: Path) -> None:
+    tui_bin = tmp_path / "zypi-windows-x86_64.exe"
+    tui_bin.write_bytes(b"mock-zypi-binary")
+    agent_zip = tmp_path / "zycode-agent-windows-x86_64-1.0.0.zip"
+    with zipfile.ZipFile(agent_zip, "w") as zf:
+        zf.writestr("zycode-agent.exe", b"agent-payload")
+
+    bundle = bundle_from_agent_archive(
+        tui_bin, agent_zip, tmp_path / "out", "windows-x86_64", "1.0.0"
+    )
+
+    assert bundle.name == "zycode-windows-x86_64-1.0.0.zip"
+    with zipfile.ZipFile(bundle) as zf:
+        assert set(zf.namelist()) == {"zypi.exe", "zycode-agent.exe"}
+        assert zf.read("zypi.exe") == b"mock-zypi-binary"
+        assert zf.read("zycode-agent.exe") == b"agent-payload"
+
+
 def test_bundle_from_agent_archive(tmp_path: Path) -> None:
     # 1. Create a mock zycode-agent tar.gz archive
     agent_bin = tmp_path / "zycode-agent"

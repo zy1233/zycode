@@ -67,8 +67,8 @@ fn collect_report_joins_registry_and_flags_untracked() {
     let tmp = tempfile::TempDir::new().unwrap();
     let base = dunce::canonicalize(tmp.path()).unwrap();
     let home = base.join("grok-home");
-    let tracked = home.join("worktrees/pi/wt-tracked");
-    let untracked = home.join("worktrees/pi/wt-untracked");
+    let tracked = home.join("worktrees").join("pi").join("wt-tracked");
+    let untracked = home.join("worktrees").join("pi").join("wt-untracked");
     let external = base.join("external-repo");
     std::fs::create_dir_all(&tracked).unwrap();
     std::fs::create_dir_all(&untracked).unwrap();

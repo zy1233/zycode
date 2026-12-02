@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.metadata
 import logging
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
@@ -160,6 +161,8 @@ from pi_agent_harness import (
     Session,
     ThinkingLevelChangeEntry,
 )
+from pi_agent_harness.session import file_lock
+from pi_agent_harness.session.file_lock import SessionBusyError
 
 logger = logging.getLogger(__name__)
 
@@ -314,6 +317,9 @@ class PiAcpAgent(Agent):
         self._client_capabilities = client_capabilities
         self._client_info = client_info
         self._client_supports_btw = _client_supports_btw(client_capabilities)
+        # What the lock file of a session that this process writes says about it, for the error
+        # that another process gets (``file_lock``, X11).
+        file_lock.set_holder(client=_client_label(client_info))
         remote_mcp = mcp_extension_installed()
         setup_method = (
             setup_auth_method(client_capabilities, self._home) if self._offers_setup else None
@@ -340,6 +346,8 @@ class PiAcpAgent(Agent):
                 "pi/capabilities": {
                     "steer": True,
                     "btw": True,
+                    # One writer per chat (X11): ``session_in_use``, and ``pi/synced`` replays.
+                    "singleWriter": True,
                 }
             },
         )
@@ -566,7 +574,8 @@ class PiAcpAgent(Agent):
             auto = self._autos.get(session_id)
             if auto is not None:
                 auto.note_user_message(text)
-            message = await self._run_prompt(session_id, harness, text, images)
+            with _in_use_as_acp_error():
+                message = await self._run_prompt(session_id, harness, text, images)
             if message is None:
                 return PromptResponse(stop_reason="cancelled")
             return PromptResponse(stop_reason=_stop_reason(message))
@@ -624,6 +633,14 @@ class PiAcpAgent(Agent):
         self, config_id: str, session_id: str, value: str | bool, **kwargs: Any
     ) -> SetSessionConfigOptionResponse | None:
         """``session/set_config_option``: ``model``, ``mode``, and ``thinking_level``."""
+        # A change of model or level is written to the chat: refused while another process
+        # writes it (X11).
+        with _in_use_as_acp_error():
+            return await self._set_config_option(config_id, session_id, value)
+
+    async def _set_config_option(
+        self, config_id: str, session_id: str, value: str | bool
+    ) -> SetSessionConfigOptionResponse | None:
         harness = self._require_harness(session_id)
         if config_id == MODE_CONFIG_ID:
             await self._select_mode(session_id, value, {"configId": config_id, "value": value})
@@ -690,15 +707,25 @@ class PiAcpAgent(Agent):
                 )
             session_id = session_id_raw.strip()
             metadata = await self._find_metadata(session_id)
-            harness = self._release_session(session_id)
-            if harness is not None:
-                # Deleting ends the session, like ``session/close``: stop the turn, then run
-                # the extensions' cleanup (background workflows, worktrees).
-                await harness.abort()
-                await harness.close()
-            # Idempotent delete: missing session still returns success.
-            if metadata is not None:
-                await self._repo.delete(metadata)
+            lock_target = _session_file(metadata)
+            async with contextlib.AsyncExitStack() as stack:
+                if lock_target is not None:
+                    # A chat that another process is writing is not deleted under it (X11).
+                    try:
+                        await stack.enter_async_context(file_lock.hold(lock_target, wait=0))
+                    except SessionBusyError as exc:
+                        raise session_in_use_error(exc.holder) from exc
+                harness = self._release_session(session_id)
+                if harness is not None:
+                    # Deleting ends the session, like ``session/close``: stop the turn, then run
+                    # the extensions' cleanup (background workflows, worktrees).
+                    await harness.abort()
+                    await harness.close()
+                # Idempotent delete: missing session still returns success.
+                if metadata is not None:
+                    await self._repo.delete(metadata)
+            if lock_target is not None:
+                file_lock.discard(lock_target)  # Windows: an open lock file stayed above
             return {"sessionId": session_id, "deleted": True}
         if method == "pi/session/steer":
             return await self._handle_steer(params)
@@ -1409,6 +1436,8 @@ class PiAcpAgent(Agent):
                     await self._emit_queue_update(
                         session_id, harness, getattr(event, "steer", ()) or ()
                     )
+            elif etype == "session_sync":
+                await self._replay_synced(session_id, event)
             elif etype == "abort":
                 cleared = getattr(event, "clearedSteer", None) or ()
                 if cleared:
@@ -1850,6 +1879,28 @@ class PiAcpAgent(Agent):
         )
         self._commands_advertised.add(session_id)
 
+    async def _replay_synced(self, session_id: str, event: Any) -> None:
+        """Another process wrote to the chat since this one read it (X11): the client gets what
+        it wrote as history (``_meta.isReplay``, and ``pi/synced``), before this turn's updates.
+
+        A send never raises: the harness would turn the error into an error of the turn.
+        """
+        messages = getattr(event, "messages", None) or ()
+        logger.info(
+            "session %s: took in %s entries that another process wrote",
+            session_id,
+            getattr(event, "entries", len(messages)),
+        )
+        if self._conn is None:
+            return
+        try:
+            for message in messages:
+                for update in project_message_replay(message):
+                    update.field_meta = {**(update.field_meta or {}), "pi/synced": True}
+                    await self._conn.session_update(session_id=session_id, update=update)
+        except Exception:
+            logger.warning("Could not show the client what another process wrote", exc_info=True)
+
     async def _emit_updates(self, session_id: str, event: Any) -> None:
         if self._conn is None:
             return
@@ -2027,6 +2078,62 @@ def _prompt_to_text_images(
 def _is_busy(exc: Exception) -> bool:
     """Whether *exc* is the harness saying it is running something else."""
     return isinstance(exc, AgentHarnessError) and exc.code == "busy"
+
+
+def _session_file(metadata: Any) -> str | None:
+    """The session file on this machine that *metadata* names, if it names one."""
+    path = getattr(metadata, "path", None)
+    return path if isinstance(path, str) and Path(path).is_absolute() else None
+
+
+def _client_label(info: Implementation | None) -> str:
+    """``zycode-chat 0.1.0``: the client that this process serves, for a session's lock file."""
+    if info is None:
+        return ""
+    label = " ".join(str(part) for part in (info.name, info.version) if part)
+    # The peer names itself, and the text reaches the next client's error: printable, short.
+    return "".join(ch for ch in label if ch.isprintable())[:64]
+
+
+def session_in_use_error(holder: Mapping[str, Any] | None) -> RequestError:
+    """The answer to a request that would write a session another process is writing (X11)."""
+    shown = {k: holder[k] for k in ("client", "pid", "since") if holder and k in holder}
+    message = (
+        f"This chat is in use in another zycode process{file_lock.describe_holder(shown)}: one "
+        "process writes a chat at a time. Try again when its turn there has ended."
+    )
+    # ``message`` too: clients that show ``data.message`` (zypi's pager does) show the text.
+    data: dict[str, Any] = {"reason": "session_in_use", "message": message}
+    if shown:
+        data["holder"] = shown
+    return RequestError(-32602, message, data)
+
+
+def _in_use_error(exc: BaseException) -> RequestError | None:
+    """``session_in_use_error`` when *exc* (or what caused it) says another process writes."""
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    found = False
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, SessionBusyError):
+            return session_in_use_error(current.holder)
+        if isinstance(current, AgentHarnessError) and current.code == "busy_elsewhere":
+            found = True
+        current = current.__cause__
+    return session_in_use_error(None) if found else None
+
+
+@contextlib.contextmanager
+def _in_use_as_acp_error() -> Iterator[None]:
+    """A write that another process holds the session against becomes ``session_in_use``."""
+    try:
+        yield
+    except Exception as exc:
+        error = _in_use_error(exc)
+        if error is None:
+            raise
+        raise error from exc
 
 
 def _chosen_session_id(meta: dict[str, Any]) -> str | None:

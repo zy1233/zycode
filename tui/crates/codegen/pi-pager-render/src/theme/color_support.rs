@@ -360,6 +360,7 @@ mod tests {
             .collect()
     }
 
+    #[cfg_attr(windows, ignore = "Windows assumes truecolor (theme/color_support.rs)")]
     #[test]
     fn standalone_color_uses_stderr_terminal_not_stdout() {
         assert_eq!(
@@ -400,6 +401,7 @@ mod tests {
         );
     }
 
+    #[cfg_attr(windows, ignore = "Windows assumes truecolor (theme/color_support.rs)")]
     #[test]
     fn standalone_color_uses_controlling_terminal_when_stderr_is_piped() {
         assert_eq!(

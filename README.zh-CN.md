@@ -46,7 +46,7 @@
 
 | 组件 | 状态 | 发布渠道 |
 |------|------|----------|
-| `zypi`（Rust 终端界面） | **稳定** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（Linux x86_64 与 aarch64、macOS arm64） |
+| `zypi`（Rust 终端界面） | **稳定** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（Linux x86_64 与 aarch64、macOS arm64；Windows x86_64 从 1.2.0 之后的版本起：CI 已构建并跑过单元测试，尚未在真实 Windows 终端中运行） |
 | `zycode.zycode`（VS Code 扩展） | **稳定** | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=zycode.zycode) 与 [Open VSX](https://open-vsx.org/extension/zycode/zycode)（五个平台；项目所有者已在 Windows 上测试 1.0.0 安装与 0.1.0→1.0.0 更新（2026-11-12），并于 2026-11-17 在 Windows 上用真实模型实测 1.4.0 的 `max` 思考等级与 Context 行；Windows 其余流程、macOS 与 Linux 真实 VS Code 环境尚未验证） |
 | `pi-agent-cli-lc` | **稳定** | [PyPI](https://pypi.org/project/pi-agent-cli-lc/) |
 | `pi-agent-core-lc` | **稳定** | [PyPI](https://pypi.org/project/pi-agent-core-lc/) |
@@ -117,14 +117,16 @@ export PI_PYTHON=python3
 zypi --setup
 ```
 
-也可从源码构建 `zypi`（需 Rust 工具链；Windows 下请在 WSL2 中构建并运行）：
+Windows x86_64（1.2.0 之后的版本起）：从 [GitHub Releases](https://github.com/zy1233/zycode/releases) 下载 `zycode-windows-x86_64-<版本>.zip`，把 `zypi.exe` 与 `zycode-agent.exe` 解压到同一个文件夹，先运行 `zypi.exe --setup`，再运行 `zypi.exe`。CI 会在 Windows 上构建它并跑单元测试；还没有人在真实的 Windows 终端里用过它，遇到问题请反馈。1.2.0 没有 Windows 版 `zypi`：请从源码构建，或使用 WSL2。
+
+也可从源码构建 `zypi`（需 Rust 工具链；Linux、macOS 与原生 Windows 上都能构建）：
 
 ```bash
 cd tui && cargo build --profile release-dist -p pi-pager-bin
 # 产物路径：target/release-dist/zypi
 ```
 
-平台限制与详细配置（Linux 需 glibc 2.39+、未签名 macOS 构建、WSL2 说明）见 [TUI 与编程智能体指南](docs/TUI-AND-CODE-AGENT.md) 和 [Windows 说明](docs/WINDOWS.md)。
+平台限制与详细配置（Linux 需 glibc 2.39+、未签名的 macOS 与 Windows 构建、WSL2 说明）见 [TUI 与编程智能体指南](docs/TUI-AND-CODE-AGENT.md) 和 [Windows 说明](docs/WINDOWS.md)。
 
 ### VS Code 扩展
 
@@ -241,11 +243,22 @@ cd vscode && npm run check
 
 ## 路线图
 
-核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.2.0` 稳定版，VS Code 扩展已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
+核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.2.0` 稳定版，VS Code 扩展 `1.14.0` 已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
 
-**下一步：**
+完整计划见 [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md)。所有步骤都没有时间表。在第 2 阶段的对比结论出来之前，Python 版 agent 持续维护。
 
-- **TUI 平台扩展** — 计划中，暂无时间表：提供 Windows 预编译版 `zypi`。暂无且不计划提供 macOS `x86_64` 版 `zypi`，亦不提供自动更新。
+| 步骤 | 内容 | 状态 |
+|------|------|------|
+| Pre-Refactor | 对话中途**引导**（`steer`：回合运行时再发一条消息）与 **`/btw`** 侧边聊天（问一个不写入主对话的临时问题） | **已发布**（2026-11-27）：agent 与 `zypi` `1.2.0`，VS Code 扩展 `1.14.0` |
+| 第 0 阶段 | 仓库已改名为 `zy1233/zycode`。改名后，发布到 PyPI、Open VSX、Marketplace 与官网均正常 | **已完成**（2026-11-27） |
+| 第 0 阶段 | 8 个 PyPI 包改用 Trusted Publishing、配置目录 `~/.zycode`（回退到 `~/.pi-python`）、`tests/conformance/` 黄金测试集 | 计划中 |
+| 第 1 阶段 | 共享守护进程与桌面应用，底层运行 Python 版 agent | 提案 |
+| 第 2 阶段 | Rust 引擎（`pi-rust`），并发布与 Python 版 agent 的对比；结论决定 Rust 引擎是否成为默认引擎 | 提案 |
+| 第 0 阶段 | Windows x86_64 的 `zypi` 预编译版（审计 RM-15）：原生 Windows 能构建，CI 在 Windows 上跑单元测试，Release 流程会构建它 | 仓库内**已完成**（2026-12-01）；从 1.2.0 之后的版本起发布 |
+| 第 3 阶段 | `zypi` 改用 Rust 引擎 | 提案；仅当第 2 阶段的结论为“是”时开始 |
+| 第 4 阶段 | 远程中继与移动端应用 | 提案 |
+
+**计划中**表示范围已明确。**提案**表示计划已写成，但设计决策尚未做出，且[计划审计](docs/AUDIT/AUDIT-ROADMAP-2026-11-27.md)列出了尚未解决的设计问题。暂无且不计划提供 macOS `x86_64` 版 `zypi`，亦不提供自动更新。
 
 ## 许可证
 
