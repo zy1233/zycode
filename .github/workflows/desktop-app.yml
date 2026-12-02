@@ -174,8 +174,9 @@ jobs:
           # Inject zycode-daemon.exe beside zycode.exe before compiling the Inno Setup installer.
           Copy-Item $daemon (Join-Path $appDir "zycode-daemon.exe") -Force
 
-          # Drop the pre-daemon installer and portable zip so only the rebuilt installer ships.
+          # Drop the pre-daemon installer, prior ISCC Output dir, and portable zip so only the rebuilt installer ships.
           Remove-Item $setupExe -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dist "Output") -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dist "zycode.zip") -Force -ErrorAction SilentlyContinue
 
           # Locate Inno Setup 6 compiler (ISCC.exe) and rebuild zycode-setup.exe with zycode-daemon.exe included.
@@ -193,12 +194,16 @@ jobs:
           Write-Host "Rebuilding Windows installer with $iscc using $iss"
           & $iscc $iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
-          if (-not (Test-Path $setupExe)) { throw "Rebuilt installer missing: $setupExe" }
+          $rebuiltSetup = Join-Path $dist "Output\zycode-setup.exe"
+          if (-not (Test-Path $rebuiltSetup)) { $rebuiltSetup = $setupExe }
+          if (-not (Test-Path $rebuiltSetup)) {
+            throw "Rebuilt installer missing under $dist\Output or $dist"
+          }
 
           # Smoke-test silent installation and verify zycode.exe + zycode-daemon.exe are installed side-by-side.
           $smokeDir = Join-Path $env:RUNNER_TEMP "zycode-install-smoke"
           if (Test-Path $smokeDir) { Remove-Item $smokeDir -Recurse -Force }
-          $installProc = Start-Process -FilePath $setupExe -ArgumentList @(
+          $installProc = Start-Process -FilePath $rebuiltSetup -ArgumentList @(
             "/VERYSILENT",
             "/SUPPRESSMSGBOXES",
             "/NORESTART",
@@ -222,7 +227,7 @@ jobs:
           # Stage ONLY the single standalone installer executable (uploaded directly via archive: false).
           if (Test-Path $out) { Remove-Item $out -Recurse -Force }
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          Copy-Item $setupExe (Join-Path $out "zycode-setup.exe") -Force
+          Copy-Item $rebuiltSetup (Join-Path $out "zycode-setup.exe") -Force
           Get-ChildItem -Path $out
 
       - name: Linux headless GTK 4 smoke launch
