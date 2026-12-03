@@ -310,10 +310,21 @@ fn usage_of(value: &Value) -> Usage {
     }
 }
 
+/// One tool call of the response, collected from every chunk of its `index`.
+#[derive(Default)]
+struct PendingCall {
+    id: String,
+    name: String,
+    args: String,
+    signature: Option<String>,
+}
+
 /// Applies the chunks of one response to the partial message.
 struct ChunkState {
-    /// Tool call indexes of the response, in the order they started.
-    started: Vec<u64>,
+    /// Tool calls by `index` (`tool_calls_acc` of `langchain_stream.py`): a chunk may carry
+    /// the id, the name or a piece of the arguments of any call, so nothing is final before
+    /// the stream ends.
+    calls: std::collections::BTreeMap<u64, PendingCall>,
     finish: Option<StopReason>,
     /// `provider = "openai"` only: Gemini's thoughts inside the text (tags are parsed only
     /// when the request asked for Gemini thinking).
@@ -329,7 +340,7 @@ impl ChunkState {
             )
         });
         Self {
-            started: Vec::new(),
+            calls: Default::default(),
             finish: None,
             splitter,
         }
@@ -340,6 +351,29 @@ impl ChunkState {
             let (thinking, text) = splitter.flush();
             b.thinking_delta(&thinking);
             b.text_delta(&text);
+        }
+    }
+
+    /// The collected tool calls as blocks, after the text, in `index` order. A call with no
+    /// id or name gets `call_<index>` / `unknown`, as in `langchain_stream.py`.
+    fn finish_calls(&mut self, b: &mut PartialBuilder) {
+        for (index, call) in std::mem::take(&mut self.calls) {
+            let id = if call.id.is_empty() {
+                format!("call_{index}")
+            } else {
+                call.id
+            };
+            let name = if call.name.is_empty() {
+                "unknown"
+            } else {
+                &call.name
+            };
+            b.tool_call_start(&id, name);
+            b.tool_call_delta(&call.args);
+            if let Some(sig) = &call.signature {
+                b.tool_call_signature(sig);
+            }
+            b.end_block();
         }
     }
 }
@@ -374,29 +408,26 @@ impl ChunkState {
             }
             if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                 self.flush_splitter(b);
-                for (pos, call) in calls.iter().enumerate() {
-                    let index = call
-                        .get("index")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(pos as u64);
-                    if !self.started.contains(&index) {
-                        self.started.push(index);
-                        let id = call.get("id").and_then(Value::as_str).unwrap_or_default();
-                        let name = call
-                            .pointer("/function/name")
+                for call in calls {
+                    // LangChain reads a missing index as 0.
+                    let index = call.get("index").and_then(Value::as_u64).unwrap_or(0);
+                    let pending = self.calls.entry(index).or_default();
+                    let text = |pointer: &str| {
+                        call.pointer(pointer)
                             .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        b.tool_call_start(id, name);
+                            .filter(|v| !v.is_empty())
+                    };
+                    if let Some(id) = text("/id") {
+                        pending.id = id.to_string();
                     }
-                    if let Some(args) = call.pointer("/function/arguments").and_then(Value::as_str)
-                    {
-                        b.tool_call_delta(args);
+                    if let Some(name) = text("/function/name") {
+                        pending.name = name.to_string();
                     }
-                    if let Some(sig) = call
-                        .pointer("/extra_content/google/thought_signature")
-                        .and_then(Value::as_str)
-                    {
-                        b.tool_call_signature(sig);
+                    if let Some(args) = text("/function/arguments") {
+                        pending.args.push_str(args);
+                    }
+                    if let Some(sig) = text("/extra_content/google/thought_signature") {
+                        pending.signature = Some(sig.to_string());
                     }
                 }
             }
@@ -451,6 +482,7 @@ async fn run(
         return;
     }
     state.flush_splitter(&mut b);
+    state.finish_calls(&mut b);
     b.done(state.finish.unwrap_or(StopReason::Stop));
     send_all(&mut b, &tx);
 }

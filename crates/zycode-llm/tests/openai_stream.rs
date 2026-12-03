@@ -171,6 +171,47 @@ async fn streams_thinking_text_tool_calls_and_usage() {
 }
 
 #[tokio::test]
+async fn tool_call_chunks_are_merged_by_index() {
+    // The id first and the name later; two calls whose chunks interleave; a reasoning delta
+    // between argument chunks; a call with no id at all.
+    let body = sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_a"}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"name": "read", "arguments": "{\"path\""}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 1, "id": "call_b", "function": {"name": "ls", "arguments": "{\"path\":"}}]}}]}),
+        json!({"choices": [{"delta": {"reasoning": "thinking on"}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": ":\"a.txt\"}"}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 1, "function": {"arguments": "\".\"}"}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 2, "function": {"name": "find", "arguments": "{}"}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ]);
+    let (url, _) = fake_server(vec![ok(body)]).await;
+    let mut model = Model::new("openai", "gpt-test");
+    model.base_url = Some(url);
+    let (_, message) = run(&fast_stream(), &model, StreamOptions::default()).await;
+
+    assert_eq!(message.stop_reason, StopReason::ToolUse);
+    assert_eq!(
+        message.content[0],
+        ContentBlock::Thinking {
+            thinking: "thinking on".into(),
+            signature: None
+        }
+    );
+    let calls: Vec<_> = message
+        .tool_calls()
+        .map(|c| (c.id.as_str(), c.name.as_str(), c.arguments.clone()))
+        .collect();
+    assert_eq!(
+        calls,
+        vec![
+            ("call_a", "read", json!({"path": "a.txt"})),
+            ("call_b", "ls", json!({"path": "."})),
+            ("call_2", "find", json!({})),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn retries_a_server_error_before_the_first_chunk() {
     let (url, bodies) = fake_server(vec![
         Answer {

@@ -143,6 +143,9 @@ PI_ACP_CONTRACT_COMMAND="$PWD/target/release/pi-rust" \
 | 11 | Gemini 签名 | OpenAI 兼容层上，`pi-rust` 记下 `tool_calls[].extra_content.google.thought_signature` 并原样发回（存为工具调用的 `thoughtSignature`，pi-ai 的字段名；Python 读这类会话时保留该键）。`pi-python` 不发回 | 接受 |
 | 12 | Anthropic | 关闭思考且调用方未给值时 `max_tokens` 为 8192（LangChain 按模型选值）；没有 `signature` 的思考块（来自别的 provider）不发；失败消息里的工具调用、空的文本块不发（API 会拒绝）。`pi-python` 照发，会得到 400 | 接受 |
 | 13 | TLS 根证书 | `SSL_CERT_DIR` 读文件夹里的每个文件（OpenSSL 的 `capath` 只认哈希文件名）；`SSL_CERT_FILE` / `SSL_CERT_DIR` 读不了或没有证书时，记一条警告并用内置根证书（httpx 在建客户端时报错） | 接受 |
+| 14 | 没有结果的工具调用 | 一批工具调用在中途取消后，后面的调用没有 `toolResult`；之后每次请求都会被 OpenAI 与 Anthropic 以 400 拒绝。`pi-rust` 在 `transform_messages` 里给这样的调用补一条错误结果 `No result provided`（与 pi-ai 的 `transformMessages` 相同；只在发给模型的历史里补，不写进会话文件）。`pi-python` 不补（只有 `/btw` 补） | 接受 |
+| 15 | 重试 | 证书不被信任（`invalid peer certificate`）与无法构造的请求不重试，立即失败；`pi-python` 对每个连接错误都重试（`APIConnectionError`） | 接受 |
+| 16 | 会话文件的写入 | 与 Python 相同：读时跳过写了一半的末行，末行缺换行时下一次写入先补 `"\n"`，文件末尾有别人没写完的行时拒绝追加。不同：另一个进程追加了完整的行时，`pi-rust` 照样追加（没有 X11 的锁，见第 4 项）；Python 报 `changed_elsewhere` | M2.3 |
 | 6 | 会话 | 没有 compaction、`usage_update`、`available_commands_update`、`session_sync` | M2.3 |
 | 7 | `bash` | 不向命令暴露 `PI_*` 会话变量（只像 Python 一样把它们从环境里去掉）；Windows 上只杀 shell 本身 | M2.2 |
 | 8 | `agentInfo` | `name` 是 `pi-rust`，`version` 是 crate 版本 | 接受 |

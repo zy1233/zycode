@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use zycode_core::{ContentBlock, Message, Model, UserContent};
+use zycode_core::{ContentBlock, Message, Model, ToolResultMessage, UserContent};
 
 const IMAGE_REMOVED: &str = "[image content removed]";
 
@@ -128,7 +128,50 @@ pub fn strip_unsupported_images(messages: Vec<Message>, model: &Model) -> Vec<Me
         .collect()
 }
 
+/// The text of a result that a tool call never got (pi-ai's `transformMessages`).
+pub const NO_RESULT: &str = "No result provided";
+
+/// Give every tool call without a result an error result, right after the results it has.
+///
+/// A cancel in the middle of a batch leaves later calls of the assistant message with no
+/// result, and OpenAI and Anthropic answer such a history with 400 on every later request.
+/// pi-ai's transform adds these results; `pi-python` does not (plan §6).
+pub fn repair_dangling_tool_calls(messages: Vec<Message>) -> Vec<Message> {
+    let mut out = Vec::with_capacity(messages.len());
+    // The calls of the last assistant message that have no result yet.
+    let mut pending: Vec<(String, String)> = Vec::new();
+    let flush = |out: &mut Vec<Message>, pending: &mut Vec<(String, String)>| {
+        for (id, name) in pending.drain(..) {
+            out.push(Message::ToolResult(ToolResultMessage {
+                tool_call_id: id,
+                tool_name: name,
+                content: vec![ContentBlock::text(NO_RESULT)],
+                details: serde_json::Value::Null,
+                is_error: true,
+                timestamp: zycode_core::messages::now_ms(),
+            }));
+        }
+    };
+    for message in messages {
+        match &message {
+            Message::ToolResult(r) => pending.retain(|(id, _)| *id != r.tool_call_id),
+            Message::Assistant(a) => {
+                flush(&mut out, &mut pending);
+                pending = a
+                    .tool_calls()
+                    .map(|c| (c.id.clone(), c.name.clone()))
+                    .collect();
+            }
+            Message::User(_) => flush(&mut out, &mut pending),
+        }
+        out.push(message);
+    }
+    flush(&mut out, &mut pending);
+    out
+}
+
 pub fn transform_messages(messages: Vec<Message>, model: &Model) -> Vec<Message> {
+    let messages = repair_dangling_tool_calls(messages);
     let messages = normalize_tool_call_ids(messages, model);
     let messages = downgrade_thinking(messages, model);
     strip_unsupported_images(messages, model)
@@ -184,6 +227,76 @@ mod tests {
             panic!()
         };
         assert_eq!(r.tool_call_id, "call_abc");
+    }
+
+    fn call(id: &str, name: &str) -> ContentBlock {
+        ContentBlock::ToolCall(ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments: json!({}),
+            thought_signature: None,
+        })
+    }
+
+    fn result(id: &str) -> Message {
+        Message::ToolResult(ToolResultMessage {
+            tool_call_id: id.into(),
+            tool_name: "write".into(),
+            content: vec![],
+            details: Value::Null,
+            is_error: true,
+            timestamp: 0,
+        })
+    }
+
+    fn roles_and_ids(messages: &[Message]) -> Vec<String> {
+        messages
+            .iter()
+            .map(|m| match m {
+                Message::ToolResult(r) => format!("toolResult:{}", r.tool_call_id),
+                other => other.role().to_string(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_call_cut_off_by_a_cancel_gets_a_result() {
+        // A cancel after the first of two calls: the file holds one result, then the aborted
+        // turn, then the next prompt.
+        let mut batch = AssistantMessage::empty("langchain", "openai", "m");
+        batch.content.push(call("call_a", "write"));
+        batch.content.push(call("call_b", "bash"));
+        let aborted = AssistantMessage::empty("langchain", "openai", "m");
+        let mut last = AssistantMessage::empty("langchain", "openai", "m");
+        last.content.push(call("call_c", "ls"));
+        let out = repair_dangling_tool_calls(vec![
+            Message::User(zycode_core::UserMessage::text("go")),
+            Message::Assistant(batch),
+            result("call_a"),
+            Message::Assistant(aborted),
+            Message::User(zycode_core::UserMessage::text("again")),
+            Message::Assistant(last),
+        ]);
+        assert_eq!(
+            roles_and_ids(&out),
+            vec![
+                "user",
+                "assistant",
+                "toolResult:call_a",
+                "toolResult:call_b",
+                "assistant",
+                "user",
+                "assistant",
+                "toolResult:call_c",
+            ]
+        );
+        let Message::ToolResult(r) = &out[3] else {
+            panic!()
+        };
+        assert_eq!((r.tool_name.as_str(), r.is_error), ("bash", true));
+        assert_eq!(r.content[0].as_text(), Some(NO_RESULT));
+        // A history with every result is left as it is.
+        assert_eq!(repair_dangling_tool_calls(history()), history());
     }
 
     #[test]

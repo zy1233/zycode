@@ -504,3 +504,96 @@ async fn gemini_turn_gives_the_signature_back_on_the_function_call() {
         json!({"functionResponse": {"name": "read", "response": {"output": "alpha\n"}}})
     );
 }
+
+/// The entries of the one session file under `home`, after the header.
+fn session_entries(home: &Path) -> Vec<Value> {
+    let dir = home.join("sessions");
+    let file = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .unwrap();
+    std::fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn loading_a_session_while_its_turn_runs_waits_for_the_turn_to_end() {
+    let args = json!({"command": "sleep 30"}).to_string();
+    let (url, requests) = fake_model(vec![
+        sse(&[
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_b", "function": {"name": "bash", "arguments": args}}]}}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        ]),
+        text_reply("after"),
+    ])
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "id": 99, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": [{"type": "text", "text": "wait"}]}}),
+        )
+        .await;
+    loop {
+        let line = client.stdout.next_line().await.unwrap().unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["params"]["update"]["sessionUpdate"] == "tool_call" {
+            break;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The client opens the chat again while the bash call runs (VS Code does this on reload).
+    let load = client
+        .call(
+            "session/load",
+            json!({"sessionId": session, "cwd": home.path(), "mcpServers": []}),
+        )
+        .await;
+    assert!(load.get("error").is_none(), "{load}");
+    let prompt = client
+        .seen
+        .iter()
+        .find(|m| m["id"] == 99)
+        .cloned()
+        .expect("the turn ended before the load answered");
+    assert_eq!(prompt["result"]["stopReason"], "cancelled");
+
+    let next = client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "go on"}]}),
+        )
+        .await;
+    assert_eq!(next["result"]["stopReason"], "end_turn");
+
+    // One chain: each entry's parent is the entry before it.
+    let entries = session_entries(home.path());
+    for pair in entries.windows(2) {
+        assert_eq!(pair[1]["parentId"], pair[0]["id"], "{entries:#?}");
+    }
+    // The model sees the result of the cancelled call.
+    let last = requests.lock().unwrap().last().cloned().unwrap();
+    let tool = last["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .cloned()
+        .expect("the cancelled call's result is in the history");
+    assert_eq!(tool["tool_call_id"], "call_b");
+    assert_eq!(client.close().await, 0);
+}

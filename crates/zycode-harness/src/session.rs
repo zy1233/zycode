@@ -353,12 +353,39 @@ pub struct Session {
     labels: HashMap<String, String>,
     /// No file yet: the header and the entries go to disk with the first message.
     deferred: bool,
+    /// Bytes of the file taken in: the next append checks that the file still ends here.
+    consumed: u64,
+    /// The taken-in bytes end inside a line (a whole entry with no newline): write "\n" first.
+    newline_due: bool,
+}
+
+/// The whole lines of `data`, the bytes they take, and whether the last one has no newline
+/// (`_whole_lines` of `jsonl_storage.py`). A last line without its newline counts only when
+/// it is a whole JSON object (a file another program wrote without the final newline);
+/// otherwise it may still be growing, or is what is left of a cut-off write, and is left out.
+fn whole_lines(data: &[u8]) -> (Vec<&[u8]>, usize, bool) {
+    let end = data.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+    let mut lines: Vec<&[u8]> = if end == 0 {
+        Vec::new()
+    } else {
+        let mut parts: Vec<&[u8]> = data[..end].split(|&b| b == b'\n').collect();
+        parts.pop();
+        parts
+    };
+    let tail = &data[end..];
+    if !tail.trim_ascii().is_empty()
+        && matches!(serde_json::from_slice::<Value>(tail), Ok(Value::Object(_)))
+    {
+        lines.push(tail);
+        return (lines, data.len(), true);
+    }
+    (lines, end, false)
 }
 
 impl Session {
     /// A new session. A deferred one writes no file until its first message.
     pub fn create(path: PathBuf, header: Entry, deferred: bool) -> Result<Self, SessionError> {
-        let session = Self {
+        let mut session = Self {
             path,
             header,
             entries: Vec::new(),
@@ -366,17 +393,29 @@ impl Session {
             leaf_id: None,
             labels: HashMap::new(),
             deferred,
+            consumed: 0,
+            newline_due: false,
         };
         if !deferred {
-            session.write_all()?;
+            session.consumed = session.write_all(None)?;
         }
         Ok(session)
     }
 
     pub fn open(path: &Path) -> Result<Self, SessionError> {
-        let text = std::fs::read_to_string(path)?;
-        // Only "\n" ends a line (a "\r" before it goes too); U+2028 and friends do not.
-        let mut lines = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
+        let data = std::fs::read(path)?;
+        let (raw_lines, used, open_end) = whole_lines(&data);
+        let mut lines = Vec::new();
+        for raw in raw_lines {
+            let text = std::str::from_utf8(raw)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+            // Only "\n" ends a line (a "\r" before it goes too); U+2028 and friends do not.
+            let text = text.strip_suffix('\r').unwrap_or(text);
+            if !text.trim().is_empty() {
+                lines.push(text);
+            }
+        }
+        let mut lines = lines.into_iter();
         let header = parse_header(lines.next().unwrap_or(""), path)?;
         let mut session = Self {
             path: path.to_path_buf(),
@@ -386,11 +425,10 @@ impl Session {
             leaf_id: None,
             labels: HashMap::new(),
             deferred: false,
+            consumed: used as u64,
+            newline_due: open_end,
         };
         for (n, line) in lines.enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
             let value: Value =
                 serde_json::from_str(line).map_err(|e| SessionError::InvalidEntry {
                     path: path.display().to_string(),
@@ -487,16 +525,50 @@ impl Session {
         uuid::Uuid::now_v7().to_string()
     }
 
-    fn write_all(&self) -> Result<(), SessionError> {
+    /// Write the header, the entries and `extra`; returns the bytes written.
+    fn write_all(&self, extra: Option<&Entry>) -> Result<u64, SessionError> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let mut text = entry_line(&self.header);
-        for entry in &self.entries {
+        for entry in self.entries.iter().chain(extra) {
             text.push_str(&entry_line(entry));
         }
-        std::fs::write(&self.path, text)?;
-        Ok(())
+        std::fs::write(&self.path, &text)?;
+        Ok(text.len() as u64)
+    }
+
+    /// Refuse to append to a file that ends inside a line this session did not take in
+    /// (`_ensure_current`): the new entry would be glued onto it, and both lines lost.
+    /// `true` when another process appended whole lines since this session read the file.
+    fn check_end(&self) -> Result<bool, SessionError> {
+        use std::io::{Read as _, Seek as _};
+        let invalid = |message: String| SessionError::InvalidSession {
+            path: self.path.display().to_string(),
+            message,
+        };
+        let mut file = std::fs::File::open(&self.path)?;
+        let size = file.metadata()?.len();
+        if size < self.consumed {
+            return Err(invalid(
+                "changed after this process read it (it is shorter now); open it again before anything is appended".into(),
+            ));
+        }
+        if size == self.consumed {
+            return Ok(false);
+        }
+        // Lines that another process appended: pi-rust takes no lock yet (plan §6, item 4),
+        // so it appends after them when they are whole.
+        file.seek(std::io::SeekFrom::Start(self.consumed))?;
+        let mut rest = Vec::new();
+        file.read_to_end(&mut rest)?;
+        if rest.last() != Some(&b'\n') {
+            return Err(invalid(format!(
+                "ends with an unfinished line ({} bytes: a write that was cut off). Nothing is appended to it until that line is removed.",
+                rest.len() - rest.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)
+            )));
+        }
+        Ok(true)
     }
 
     /// Append an entry of `kind` with the given fields; returns its id.
@@ -521,17 +593,28 @@ impl Session {
                 entry.insert(key, value);
             }
         }
-        let line = entry_line(&entry);
-        self.take_in(entry);
+        // The entry joins the session only once it is on disk (or the file is still deferred),
+        // so a failed write leaves memory as the file is.
         if self.deferred {
             if kind == "message" {
+                self.consumed = self.write_all(Some(&entry))?;
+                self.newline_due = false;
                 self.deferred = false;
-                self.write_all()?;
             }
+            self.take_in(entry);
             return Ok(id);
+        }
+        let grew = self.check_end()?;
+        let mut line = entry_line(&entry);
+        // After lines of another process the file ends with a newline already.
+        if self.newline_due && !grew {
+            line.insert(0, '\n');
         }
         let mut file = std::fs::OpenOptions::new().append(true).open(&self.path)?;
         file.write_all(line.as_bytes())?;
+        self.consumed = file.metadata()?.len();
+        self.newline_due = false;
+        self.take_in(entry);
         Ok(id)
     }
 

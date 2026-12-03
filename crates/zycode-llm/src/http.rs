@@ -134,6 +134,17 @@ pub fn error_chain(error: &dyn std::error::Error) -> String {
     text
 }
 
+/// Whether a failed send may work on a second try. A bad request (`is_builder`) and a server
+/// certificate that this machine does not trust never do, so they fail at once instead of
+/// after the retry waits. `pi-python` retries every connection error (plan §6).
+pub fn send_error_is_retryable(error: &reqwest::Error, chain: &str) -> bool {
+    if error.is_builder() {
+        return false;
+    }
+    let chain = chain.to_ascii_lowercase();
+    !(chain.contains("invalid peer certificate") || chain.contains("certificate verify failed"))
+}
+
 /// POST `body` with `headers`; retry a retryable failure up to `max_retries` times. On a final
 /// failure or a cancel, the builder gets its end event and `Ended` comes back.
 #[allow(clippy::too_many_arguments)]
@@ -174,7 +185,11 @@ pub async fn post(
                     wait,
                 )
             }
-            Err(e) => (format!("Request failed: {}", error_chain(&e)), true, None),
+            Err(e) => {
+                let text = error_chain(&e);
+                let retryable = send_error_is_retryable(&e, &text);
+                (format!("Request failed: {text}"), retryable, None)
+            }
         };
         if !retryable || attempt >= max_retries {
             b.fail(false, message);

@@ -149,3 +149,78 @@ fn pages_go_newest_first_with_a_cursor() {
     assert!(repo.list_page(2, None, Some("/other")).sessions.is_empty());
     assert!(zycode_harness::decode_cursor("bogus").is_none());
 }
+
+/// A session file with a header and one user message, as this crate writes it.
+fn one_message_file(dir: &std::path::Path) -> (PathBuf, String) {
+    let repo = SessionRepo::new(dir);
+    let mut session = repo
+        .create("0198a1b2-0000-7000-8000-000000000001", "/w", true)
+        .unwrap();
+    let id = session
+        .append_message(&Message::User(UserMessage::text("hi")))
+        .unwrap();
+    (session.path().to_path_buf(), id)
+}
+
+#[test]
+fn a_cut_off_last_line_is_left_out_and_blocks_appends() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, first) = one_message_file(dir.path());
+    // A write that was cut off: half an entry, no newline.
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    std::io::Write::write_all(&mut file, br#"{"type":"message","id":"half","par"#).unwrap();
+    drop(file);
+
+    let mut session = Session::open(&path).unwrap();
+    assert_eq!(session.leaf_id(), Some(first.as_str()));
+    let err = session
+        .append_message(&Message::User(UserMessage::text("next")))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("unfinished line"), "{err}");
+    // Nothing was glued on, and the session is as it was.
+    assert_eq!(session.leaf_id(), Some(first.as_str()));
+    assert!(std::fs::read_to_string(&path).unwrap().ends_with(r#""par"#));
+}
+
+#[test]
+fn a_whole_last_line_without_newline_gets_one_before_the_next_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, first) = one_message_file(dir.path());
+    // Another program wrote the file without the final newline.
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.trim_end_matches('\n')).unwrap();
+
+    let mut session = Session::open(&path).unwrap();
+    assert_eq!(session.leaf_id(), Some(first.as_str()));
+    let second = session
+        .append_message(&Message::User(UserMessage::text("next")))
+        .unwrap();
+    let reopened = Session::open(&path).unwrap();
+    assert_eq!(reopened.entries().len(), 2);
+    assert_eq!(reopened.leaf_id(), Some(second.as_str()));
+    assert_eq!(
+        reopened.entries()[1]
+            .get("parentId")
+            .and_then(Value::as_str),
+        Some(first.as_str())
+    );
+}
+
+#[test]
+fn a_failed_write_leaves_the_session_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, first) = one_message_file(dir.path());
+    let mut session = Session::open(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert!(
+        session
+            .append_message(&Message::User(UserMessage::text("lost")))
+            .is_err()
+    );
+    assert_eq!(session.leaf_id(), Some(first.as_str()));
+    assert_eq!(session.entries().len(), 1);
+}

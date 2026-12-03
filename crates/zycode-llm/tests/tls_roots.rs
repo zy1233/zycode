@@ -92,6 +92,14 @@ async fn tls_server() -> String {
 
 /// One request through `client`; the text of the answer, or the error message.
 async fn ask(url: &str, client: reqwest::Client) -> Result<String, String> {
+    ask_with_retries(url, client, 0).await
+}
+
+async fn ask_with_retries(
+    url: &str,
+    client: reqwest::Client,
+    max_retries: u32,
+) -> Result<String, String> {
     let stream_fn = OpenAiStream {
         http: HttpSettings {
             client,
@@ -107,7 +115,7 @@ async fn ask(url: &str, client: reqwest::Client) -> Result<String, String> {
     };
     let options = StreamOptions {
         api_key: Some("k-test".into()),
-        max_retries: 0,
+        max_retries,
         ..Default::default()
     };
     let mut stream = stream_fn.stream(&model, ctx, options).await;
@@ -148,6 +156,22 @@ async fn built_in_roots_refuse_an_unknown_issuer_and_say_why() {
     let err = ask(&url, client_from_env(env(&[]))).await.unwrap_err();
     // The cause, not only reqwest's "error sending request".
     assert!(err.contains("UnknownIssuer"), "{err}");
+}
+
+#[tokio::test]
+async fn an_untrusted_certificate_is_not_retried() {
+    // Two retries would wait 1 s and 2 s (HttpSettings::default); a retry cannot fix trust.
+    let url = tls_server().await;
+    let started = std::time::Instant::now();
+    let err = ask_with_retries(&url, client_from_env(env(&[])), 2)
+        .await
+        .unwrap_err();
+    assert!(err.contains("UnknownIssuer"), "{err}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(900),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[tokio::test]

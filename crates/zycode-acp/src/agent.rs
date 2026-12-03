@@ -22,6 +22,9 @@ use crate::system_prompt::{build_system_prompt, discover_context_files};
 
 pub const AGENT_NAME: &str = "pi-rust";
 pub const SESSION_LIST_PAGE_SIZE: usize = 50;
+/// How long `session/load`, `session/resume` and `session/close` wait for a cancelled turn of
+/// the same session to end before they answer with an error.
+pub const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// One open session.
 struct SessionState {
@@ -30,6 +33,8 @@ struct SessionState {
     inner: tokio::sync::Mutex<SessionInner>,
     /// The running prompt's cancel token.
     run: Mutex<Option<CancellationToken>>,
+    /// Held for the whole of a prompt, until its last write to the session file.
+    running: tokio::sync::Mutex<()>,
     mode: Mutex<PermissionMode>,
     model_id: Mutex<String>,
     thinking: Mutex<ThinkingLevel>,
@@ -170,12 +175,12 @@ impl Agent {
             "initialize" => Ok(self.initialize()),
             "authenticate" => Ok(json!({})),
             "session/new" => self.new_session(params),
-            "session/load" => self.load_session(params, true),
-            "session/resume" => self.load_session(params, false),
-            "session/close" => self.close_session(params),
+            "session/load" => self.load_session(params, true).await,
+            "session/resume" => self.load_session(params, false).await,
+            "session/close" => self.close_session(params).await,
             "session/list" => self.list_sessions(params),
             "session/prompt" => self.prompt(params).await,
-            "session/set_config_option" => self.set_config_option(params),
+            "session/set_config_option" => self.set_config_option(params).await,
             "session/set_mode" => self.set_mode(params),
             other => Err(RpcError::method_not_found(other)),
         }
@@ -338,6 +343,7 @@ impl Agent {
                 file,
             }),
             run: Mutex::new(None),
+            running: tokio::sync::Mutex::new(()),
             mode: Mutex::new(self.start_mode(params)),
             model_id: Mutex::new(model_id),
             thinking: Mutex::new(saved_level.unwrap_or(config.thinking_level)),
@@ -390,9 +396,29 @@ impl Agent {
         Ok(self.session_response(&state, true))
     }
 
-    fn load_session(&self, params: Value, replay: bool) -> RpcResult {
+    /// Cancel the session's running turn and wait until it wrote its last entry, so that no
+    /// second `Session` of the same file is opened while the first one still writes.
+    async fn stop_run(&self, state: &SessionState) -> Result<(), RpcError> {
+        if let Some(token) = state.run.lock().unwrap().as_ref() {
+            token.cancel();
+        }
+        match tokio::time::timeout(STOP_WAIT, state.running.lock()).await {
+            Ok(_ended) => Ok(()),
+            Err(_) => Err(RpcError::internal(format!(
+                "the running turn of session {} did not stop within {} seconds",
+                state.id,
+                STOP_WAIT.as_secs()
+            ))),
+        }
+    }
+
+    async fn load_session(&self, params: Value, replay: bool) -> RpcResult {
         let id = require_session_id(&params)?;
         let cwd = str_param(&params, "cwd").unwrap_or("").to_string();
+        let open = self.sessions.lock().unwrap().get(&id).cloned();
+        if let Some(open) = open {
+            self.stop_run(&open).await?;
+        }
         // A config fixed while the agent runs (`--setup` in a terminal) counts from here.
         if self.config().default_choice().provider == MOCK_PROVIDER {
             let fresh = load_config(&self.config().home);
@@ -446,14 +472,13 @@ impl Agent {
         Ok(self.session_response(&state, false))
     }
 
-    fn close_session(&self, params: Value) -> RpcResult {
+    async fn close_session(&self, params: Value) -> RpcResult {
         let id = require_session_id(&params)?;
-        if let Some(state) = self.sessions.lock().unwrap().remove(&id)
-            && let Some(token) = state.run.lock().unwrap().as_ref()
-        {
-            token.cancel();
-        }
+        let state = self.sessions.lock().unwrap().remove(&id);
         self.reserved.lock().unwrap().remove(&id);
+        if let Some(state) = state {
+            self.stop_run(&state).await?;
+        }
         Ok(json!({}))
     }
 
@@ -489,7 +514,7 @@ impl Agent {
         Ok(result)
     }
 
-    fn set_config_option(&self, params: Value) -> RpcResult {
+    async fn set_config_option(&self, params: Value) -> RpcResult {
         let id = require_session_id(&params)?;
         let state = self.session(&id)?;
         let config_id = str_param(&params, "configId").unwrap_or("");
@@ -504,8 +529,9 @@ impl Agent {
                     ));
                 };
                 *state.model_id.lock().unwrap() = choice.id.clone();
-                if let Ok(mut inner) = state.inner.try_lock() {
-                    let _ = inner.file.append_model_change(&choice.provider, &choice.id);
+                let mut inner = state.inner.lock().await;
+                if let Err(error) = inner.file.append_model_change(&choice.provider, &choice.id) {
+                    tracing::warn!(%error, session = %id, "could not save the model change");
                 }
             }
             "thinking_level" => {
@@ -515,8 +541,9 @@ impl Agent {
                     ));
                 };
                 *state.thinking.lock().unwrap() = level;
-                if let Ok(mut inner) = state.inner.try_lock() {
-                    let _ = inner.file.append_thinking_level_change(level.as_str());
+                let mut inner = state.inner.lock().await;
+                if let Err(error) = inner.file.append_thinking_level_change(level.as_str()) {
+                    tracing::warn!(%error, session = %id, "could not save the thinking level");
                 }
             }
             "mode" => self.select_mode(&state, text, config_id)?,
@@ -577,10 +604,12 @@ impl Agent {
             }
             *run = Some(token.clone());
         }
+        let running = state.running.lock().await;
         let result = self
             .run_prompt(&state, prompt_message(&blocks), token.clone())
             .await;
         *state.run.lock().unwrap() = None;
+        drop(running);
         let stop_reason = match result {
             _ if token.is_cancelled() => "cancelled",
             Ok(reason) => reason,
