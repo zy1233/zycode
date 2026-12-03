@@ -219,6 +219,17 @@ How the gateway uses WeCom, by the platform's rules (its long-connection docs, r
   as a direct chat has (`/new` starts the next one).
 - Images in direct chats are downloaded and decrypted by the SDK; WeCom sends none from groups.
 
+The adapter keeps the connection, not the SDK. SDK 1.0.2 does not connect again after a normal
+close (code 1000 or 1001), and its receive loop ends at its first failed reconnect when nothing
+listens to its `error` event: the process then lives on and the bot hears nothing. So the adapter
+listens to all the SDK's events, turns the SDK's own reconnect off, looks at the socket every 2
+seconds, and connects again with a new client after 1 s, then 2, 4 ... 30 s. A Bot ID or Secret
+that the platform refuses (code 853000) is an error line that says to run `zycode-chat setup`
+again; the next attempt comes 60 s later at the earliest. When another connection of the bot takes
+this one over, the adapter does not connect again. A frame that the adapter cannot handle is
+logged and dropped: it does not end the connection. `run` starts also when WeCom cannot be
+reached yet: it waits at most 20 seconds for the first attempt, then goes on.
+
 ## `chat.toml`
 
 ```toml
@@ -354,8 +365,10 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   styles (taken as 1 primary, 2 plain, 3 danger), Markdown as the clients show it, whether stream
   updates count against the 30 a minute, a group's `chatid` and @mention text.
 - The credential manager on a real machine: the tests use one in memory (none of them may touch
-  the runner's own). Not tried: the Keychain prompt on macOS, Credential Manager on Windows, a
-  locked Secret Service collection on Linux.
+  the runner's own). Credential Manager on Windows was tried by hand on 2026-12-03: `setup`
+  stores, `status` and `run` read, a delete removes, and several entries under the service
+  `zycode-chat` work. Not tried: it from a scheduled task or a service, the Keychain prompt on
+  macOS, a locked Secret Service collection on Linux.
 - Lark (the international domain), Feishu on Linux or Windows, and the Feishu mobile apps.
 - Groups: a bound channel, threads, @mentions and approvals sent to the owner's direct chat.
 - Images in messages, the ❌ reaction (`CrossMark`), the approval timeout, `/new`, `/project`,
@@ -371,6 +384,12 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   sources say about 6); `from.userid` may be an encrypted id unless the bot's creator is a super
   admin, so `users` and `approvers` would need that form; the tenant check never refuses there
   (the tenant is the bot id).
+- WeCom, the connection: the adapter's reconnection was tried with the real SDK against a fake
+  server on the same machine (`tests/test_chat_wecom_server.py`; Windows and Linux), and the
+  platform's answer to a wrong Secret was probed once with fake credentials (2026-12-03: code
+  853000, and the socket stays open). Not tried: the loss of a connection to the real platform
+  (its close codes, its heartbeat timeout, a long outage), and a Bot ID and Secret that it
+  accepts.
 - One writer per session (X11) is tested with real agent processes on Linux and macOS, and live
   on macOS with VS Code (extension 1.14.0 with the agent of this tree) against the gateway, both
   ways. Not with `zypi`, and not on Windows (the lock is `msvcrt.locking` there). An
@@ -386,4 +405,5 @@ pytest packages/pi-chat-gateway/tests
 The tests start real agents with the mock LLM and with the scripted tool agent of
 `packages/pi-agent-cli/tests`; nothing goes to the network. The Feishu, Slack and WeCom tests
 need their SDKs (`lark-oapi`, `slack-sdk`, `wecom-aibot-python-sdk`) and are skipped without
-them.
+them. The WeCom connection tests (`test_chat_wecom_server.py`) also need `websockets` 13 or later,
+and they start a fake WeCom server on `127.0.0.1`.

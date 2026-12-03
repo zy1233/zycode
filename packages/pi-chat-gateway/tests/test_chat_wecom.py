@@ -2,23 +2,30 @@
 
 What these tests cannot show: that a live tenant takes the stream and card bodies as the
 docs describe them, that the button styles look right, and how the clients show Markdown.
+The fake client also cannot show what the real SDK does when a connection ends: that is
+``test_chat_wecom_server.py``, which runs the SDK against a fake server on this machine.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 
 import pytest
 
 pytest.importorskip("aibot")
 
 from pi_chat_gateway.config import PlatformConfig
+from pi_chat_gateway.platforms import wecom
 from pi_chat_gateway.platforms.base import ActionReply, Chat, ImageRef
 from pi_chat_gateway.platforms.wecom import (
     LIVE_INTERVAL,
     REPLY_WINDOW,
     STREAM_SECONDS,
+    SdkLogger,
     WeComAdapter,
+    _Link,
     markdown_of,
     parse_card_event,
     parse_message,
@@ -134,17 +141,54 @@ def test_markdown_keeps_the_end_of_a_long_answer():
 
 
 class _Client:
-    def __init__(self) -> None:
+    """A fake SDK client. As the SDK does, it signs in while it connects, and it emits the
+    events that the SDK emits; ``outcome`` says how the attempt goes:
+
+    - ``up``: the platform accepts the sign-in;
+    - ``down``: no connection (an ``error`` for the cause, one more for "gave up": what the SDK
+      does with ``max_reconnect_attempts=0``);
+    - ``refused``: the platform refuses the Secret (an ``error``; the socket stays open, as the
+      real platform does: probed 2026-12-03);
+    - ``silent``: the socket is open and nothing answers the sign-in.
+    """
+
+    def __init__(self, outcome: str = "up") -> None:
         self.calls: list[tuple] = []
         self.handlers: dict[str, object] = {}
+        self.outcome = outcome
+        self.is_connected = False
 
     def on(self, event, handler):
         self.handlers[event] = handler
 
+    def emit(self, event, *args):
+        """As ``pyee`` does it: an ``error`` event that nobody listens to raises."""
+        handler = self.handlers.get(event)
+        if handler is None:
+            if event == "error":
+                raise args[0]
+            return
+        handler(*args)
+
     async def connect(self):
+        if self.outcome == "up":
+            self.is_connected = True
+            self.emit("authenticated")
+        elif self.outcome == "refused":
+            self.is_connected = True
+            self.emit(
+                "error",
+                Exception("Authentication failed: invalid bot_id or secret (code: 853000)"),
+            )
+        elif self.outcome == "silent":
+            self.is_connected = True
+        else:
+            self.emit("error", OSError("connection refused"))
+            self.emit("error", Exception("Max reconnect attempts exceeded"))
         return self
 
     def disconnect(self):
+        self.is_connected = False
         self.calls.append(("disconnect",))
 
     async def reply(self, frame, body, cmd=None):
@@ -172,14 +216,66 @@ class _Clock:
         return self.now
 
 
-async def _adapter(sink=None):
-    client, clock = _Client(), _Clock()
+class _Factory:
+    """What the adapter calls for each connection after the first: one fake client per call,
+    with the outcomes in the order given (the last one stays)."""
+
+    def __init__(self, *outcomes: str) -> None:
+        self.outcomes = list(outcomes) or ["up"]
+        self.clients: list[_Client] = []
+
+    def __call__(self) -> _Client:
+        outcome = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
+        self.clients.append(_Client(outcome))
+        return self.clients[-1]
+
+
+_started: list[WeComAdapter] = []
+
+
+@pytest.fixture(autouse=True)
+async def _stop_adapters():
+    yield
+    while _started:
+        await _started.pop().stop()
+
+
+@pytest.fixture(autouse=True)
+def _fast_connection(monkeypatch):
+    """Waits of a few milliseconds, so that a test of the connection takes no time."""
+    for name, value in (
+        ("RECONNECT_FIRST", 0.01),
+        ("RECONNECT_MAX", 0.04),
+        ("REFUSED_WAIT", 0.05),
+        ("WATCH_SECONDS", 0.01),
+        ("SIGN_IN_SECONDS", 0.2),
+        ("START_SECONDS", 2.0),
+    ):
+        monkeypatch.setattr(wecom, name, value)
+
+
+async def _until(condition, seconds: float = 3.0) -> None:
+    loop = asyncio.get_running_loop()
+    end = loop.time() + seconds
+    while not condition():
+        assert loop.time() < end, "timed out"
+        await asyncio.sleep(0.005)
+
+
+async def _adapter(sink=None, *, first="up", factory=None, sleeper=None):
+    """A started adapter. *first* is the outcome of its first connection; *factory* makes the
+    clients of the later ones (by default fake ones that come up, never the real SDK)."""
+    client, clock = _Client(first), _Clock()
     adapter = WeComAdapter(
         PlatformConfig(id="w", type="wecom", domain=""),
         {"bot_id": "bot1", "secret": "s"},
         client=client,
+        make_client=factory or _Factory("up"),
         clock=clock,
     )
+    if sleeper is not None:
+        adapter._sleep = sleeper
+    _started.append(adapter)
 
     class Sink:
         def __init__(self) -> None:
@@ -318,8 +414,208 @@ def test_the_sdk_prints_nothing_and_keeps_frames_out_of_the_log(capsys, caplog):
 
 
 async def test_a_takeover_by_another_connection_is_not_fought():
-    _, client, _, sink = await _adapter()
+    factory = _Factory("up")
+    adapter, client, _, sink = await _adapter(factory=factory)
     await client.handlers["event.disconnected_event"]({"body": {}})
     assert client.calls[-1] == ("disconnect",)
     await _say(client, "after")
     assert sink.messages == [], "this gateway gave way"
+    await asyncio.sleep(0.1)  # time for many attempts, if the adapter made any
+    assert factory.clients == [] and not adapter.connected, "and it does not connect again"
+
+
+# -- the connection -----------------------------------------------------------------------------
+#
+# What the SDK does (1.0.2, on Windows, 2026-12-03): after an abrupt end it reports the end with
+# the events ``disconnected`` and ``error``; after a normal close (code 1000 or 1001) it reports
+# nothing and stays down; an ``error`` event that nobody listens to raises in its receive loop,
+# and ends that loop. The adapter keeps the connection itself; these tests use the fake client.
+
+
+def _close_quietly(client: _Client) -> None:
+    client.is_connected = False  # a normal close: no event
+
+
+def _drop_abruptly(client: _Client) -> None:
+    client.is_connected = False
+    client.emit("disconnected", "code: 1006")
+    client.emit("error", Exception("Max reconnect attempts exceeded"))
+
+
+def _waits() -> tuple[list[float], object]:
+    """The waits that the adapter asks for between attempts, and a ``_sleep`` that takes none."""
+    asked: list[float] = []
+
+    async def sleeper(seconds: float) -> None:
+        asked.append(seconds)
+        await asyncio.sleep(0)
+
+    return asked, sleeper
+
+
+async def test_every_sdk_event_has_a_listener():
+    _, client, _, _ = await _adapter()
+    assert {
+        "message",
+        "event.template_card_event",
+        "event.disconnected_event",
+        "authenticated",
+        "disconnected",
+        "error",
+    } <= set(client.handlers)
+
+
+async def test_a_late_take_over_word_from_a_closed_connection_is_not_a_take_over():
+    """The platform tells the older connection of a bot when a newer one signs in. If that older
+    one is ours, which we closed, the word is no reason to stop."""
+    factory = _Factory("up")
+    adapter, first, _, sink = await _adapter(factory=factory)
+    _close_quietly(first)
+    await _until(lambda: factory.clients and adapter.connected)
+    await first.handlers["event.disconnected_event"]({"body": {}})
+    assert adapter._running and adapter.connected
+    await _say(factory.clients[0], "still here")
+    assert sink.messages[-1].text == "still here"
+
+
+async def test_a_frame_that_cannot_be_handled_is_logged_and_raises_nothing(caplog):
+    """An exception out of a handler would be an ``error`` event of the SDK client, and the
+    adapter takes an ``error`` event for the end of the connection."""
+    _, client, _, sink = await _adapter()
+    odd = _frame({"chattype": "single", "msgtype": "text", "text": {"content": "x"}, "from": "?"})
+    with caplog.at_level(logging.ERROR, logger=wecom.logger.name):
+        await client.handlers["message"](odd)
+        await client.handlers["event.template_card_event"]({"body": {"event": "?"}})
+    assert caplog.text.count("handling a frame failed") == 2 and sink.messages == []
+    await _say(client, "after")  # and the next frame is handled
+    assert sink.messages[-1].text == "after"
+
+
+async def test_start_returns_as_soon_as_the_platform_accepts_the_sign_in(caplog):
+    with caplog.at_level(logging.INFO, logger=wecom.logger.name):
+        adapter, _, _, _ = await _adapter()  # ``start`` waits for START_SECONDS, if it must
+    assert adapter.connected
+    assert "not connected to WeCom yet" not in caplog.text
+
+
+def test_an_error_event_does_not_raise_in_the_real_sdk():
+    """``pyee`` raises an ``error`` event that nobody listens to, inside the SDK's receive loop."""
+    adapter = WeComAdapter(PlatformConfig(id="w", type="wecom"), {"bot_id": "b", "secret": "s"})
+    client = adapter._make_client()
+    with pytest.raises(Exception, match="boom"):
+        client.emit("error", Exception("boom"))
+    adapter._wire(client, _Link(client=client))
+    client.emit("error", Exception("boom"))
+    client.emit("error", Exception("Authentication failed: invalid bot_id (code: 853000)"))
+
+
+async def test_a_normal_close_is_followed_by_a_new_connection(caplog):
+    factory = _Factory("up")
+    with caplog.at_level(logging.INFO, logger=wecom.logger.name):
+        adapter, first, _, sink = await _adapter(factory=factory)
+        assert adapter.connected
+        _close_quietly(first)
+        await _until(lambda: factory.clients and adapter.connected)
+    second = factory.clients[0]
+    assert first.calls[-1] == ("disconnect",), "the client that went down is closed"
+    await _say(second, "after")
+    assert sink.messages[-1].text == "after"
+    await adapter.send_card(Chat("w", "zhang", True), Card(title="t", blocks=("b",)))
+    assert second.calls[-1][0] == "reply", "the reply goes through the new client"
+    assert not [call for call in first.calls if call[0] == "reply"]
+    assert "connected to WeCom again" in caplog.text and "connecting again" in caplog.text
+
+
+async def test_an_abrupt_loss_is_followed_by_a_new_connection():
+    factory = _Factory("up")
+    adapter, first, _, _ = await _adapter(factory=factory)
+    _drop_abruptly(first)  # the events of the SDK; the SDK itself does not reconnect
+    await _until(lambda: factory.clients and adapter.connected)
+    assert first.calls[-1] == ("disconnect",)
+    assert len(factory.clients) == 1, "one new connection, not one for each event"
+
+
+async def test_failed_attempts_are_repeated_and_the_wait_doubles_up_to_a_limit():
+    asked, sleeper = _waits()
+    factory = _Factory("down", "down", "down", "down", "up")
+    adapter, _, _, _ = await _adapter(first="down", factory=factory, sleeper=sleeper)
+    await _until(lambda: adapter.connected)
+    first, limit = wecom.RECONNECT_FIRST, wecom.RECONNECT_MAX
+    assert asked == [first, first * 2, first * 4, limit, limit] and first * 4 == limit
+    assert len(factory.clients) == 5
+    assert all(client.calls[-1] == ("disconnect",) for client in factory.clients[:-1])
+
+
+def test_the_wait_doubles_to_the_limit_and_stays_there(monkeypatch):
+    monkeypatch.setattr(wecom, "RECONNECT_MAX", 30.0)  # the real values
+    wait, seen = 1.0, []
+    for _ in range(8):
+        seen.append(wait)
+        wait = wecom._next_wait(wait)
+    assert seen == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0, 30.0]
+
+
+async def test_the_wait_starts_again_after_a_connection_that_held():
+    asked, sleeper = _waits()
+    factory = _Factory("up", "up")
+    adapter, first, clock, _ = await _adapter(factory=factory, sleeper=sleeper)
+    _close_quietly(first)  # lost at once: the next wait is the first, the one after it doubles
+    await _until(lambda: len(factory.clients) == 1 and adapter.connected)
+    clock.now += wecom.RECONNECT_STABLE  # the second connection holds for a long time
+    _close_quietly(factory.clients[0])
+    await _until(lambda: len(factory.clients) == 2 and adapter.connected)
+    assert asked == [wecom.RECONNECT_FIRST, wecom.RECONNECT_FIRST]
+
+
+async def test_a_refused_secret_is_an_error_with_a_hint_and_a_long_wait(caplog):
+    asked, sleeper = _waits()
+    with caplog.at_level(logging.INFO, logger=wecom.logger.name):
+        adapter, refused, _, _ = await _adapter(first="refused", sleeper=sleeper)
+        await _until(lambda: adapter.connected)  # the next attempt: as if it had been transient
+    errors = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1 and "853000" in errors[0] and "zycode-chat setup" in errors[0]
+    assert asked[0] >= wecom.REFUSED_WAIT, "a wrong Secret is not tried again at once"
+    assert refused.calls[-1] == ("disconnect",), "the socket that stayed open is closed"
+
+
+async def test_no_answer_to_the_sign_in_ends_the_attempt(caplog):
+    with caplog.at_level(logging.INFO, logger=wecom.logger.name):
+        adapter, silent, _, _ = await _adapter(first="silent")
+        await _until(lambda: adapter.connected)
+    assert silent.calls[-1] == ("disconnect",)
+    assert "no answer to the sign-in" in caplog.text
+
+
+async def test_start_returns_when_the_first_attempt_fails_and_the_adapter_goes_on():
+    factory = _Factory("up")
+    adapter, down, _, _ = await _adapter(first="down", factory=factory)
+    await _until(lambda: factory.clients and adapter.connected)
+    assert down.calls[-1] == ("disconnect",)
+
+
+async def test_start_does_not_wait_for_ever(monkeypatch, caplog):
+    monkeypatch.setattr(wecom, "SIGN_IN_SECONDS", 5.0)
+    monkeypatch.setattr(wecom, "START_SECONDS", 0.05)
+    with caplog.at_level(logging.INFO, logger=wecom.logger.name):
+        adapter, _, _, _ = await _adapter(first="silent")
+    assert not adapter.connected and "not connected to WeCom yet" in caplog.text
+
+
+async def test_stop_closes_the_connection_and_ends_the_attempts():
+    factory = _Factory("up")
+    adapter, client, _, _ = await _adapter(factory=factory)
+    await adapter.stop()
+    assert client.calls[-1] == ("disconnect",) and not adapter.connected
+    await adapter.stop()  # twice is fine
+    await asyncio.sleep(0.1)
+    assert factory.clients == [] and adapter._supervisor is None
+
+
+async def test_the_end_of_the_sdks_own_reconnect_is_no_error_in_the_log(caplog):
+    log = SdkLogger()
+    with caplog.at_level(logging.DEBUG, logger="aibot"):
+        log.error("Max reconnect attempts reached (0), giving up")
+        log.error("Failed to create WebSocket connection: boom")
+    levels = {record.getMessage(): record.levelno for record in caplog.records}
+    assert levels["Max reconnect attempts reached (0), giving up"] == logging.DEBUG
+    assert levels["Failed to create WebSocket connection: boom"] == logging.ERROR
