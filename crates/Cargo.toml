@@ -4,6 +4,11 @@ members = [
     "zycode-protocol",
     "zycode-daemon",
     "zycode-client",
+    "zycode-core",
+    "zycode-llm",
+    "zycode-tools",
+    "zycode-harness",
+    "zycode-acp",
 ]
 
 [workspace.package]
@@ -15,6 +20,20 @@ repository = "https://github.com/zy1233/zycode"
 [workspace.dependencies]
 zycode-protocol = { path = "zycode-protocol" }
 zycode-daemon = { path = "zycode-daemon" }
+zycode-core = { path = "zycode-core" }
+zycode-llm = { path = "zycode-llm" }
+zycode-tools = { path = "zycode-tools" }
+zycode-harness = { path = "zycode-harness" }
+async-trait = "0.1"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = "0.3"
+globset = "0.4"
+ignore = "0.4"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+similar = "2"
+tokio-util = "0.7"
 dirs = "6"
 dunce = "1"
 futures-util = "0.3"
