@@ -567,7 +567,47 @@ fn immediate(tool_call: &ToolCall, message: impl Into<String>) -> Preparation {
     })
 }
 
+/// Runs `fut`; a panic comes back as `Err(text)`. Python catches `Exception` around the prepare
+/// step with the before hook, the tool call and the after hook, and makes it an error result
+/// that the model sees; a panic in a tool (a bad argument value) must not end the run instead.
+async fn guarded<T>(fut: impl std::future::Future<Output = T>) -> Result<T, String> {
+    use futures::FutureExt;
+    std::panic::AssertUnwindSafe(fut)
+        .catch_unwind()
+        .await
+        .map_err(|payload| {
+            payload
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".into())
+        })
+}
+
 async fn prepare_tool_call(
+    current: &AgentContext,
+    assistant_message: &AssistantMessage,
+    tool_call: &ToolCall,
+    config: &AgentLoopConfig,
+    signal: &CancellationToken,
+) -> Preparation {
+    guarded(prepare_tool_call_unguarded(
+        current,
+        assistant_message,
+        tool_call,
+        config,
+        signal,
+    ))
+    .await
+    .unwrap_or_else(|text| {
+        immediate(
+            tool_call,
+            format!("Tool {} panicked: {text}", tool_call.name),
+        )
+    })
+}
+
+async fn prepare_tool_call_unguarded(
     current: &AgentContext,
     assistant_message: &AssistantMessage,
     tool_call: &ToolCall,
@@ -624,7 +664,11 @@ async fn execute_prepared(
         let _ = tx.send(partial);
     });
     let exec = async {
-        let fut = tool.execute(&tool_call.id, args, signal.clone(), on_update);
+        let fut = async {
+            guarded(tool.execute(&tool_call.id, args, signal.clone(), on_update))
+                .await
+                .unwrap_or_else(|text| Err(format!("Tool {} panicked: {text}", tool_call.name)))
+        };
         match timeout {
             Some(limit) => match tokio::time::timeout(limit, fut).await {
                 Ok(result) => result.map_err(Some),
@@ -680,20 +724,19 @@ async fn finalize(
     config: &AgentLoopConfig,
     signal: &CancellationToken,
 ) -> Finalized {
-    let after = config
-        .hooks
-        .after_tool_call(
-            AfterToolCallContext {
-                assistant_message,
-                tool_call: &tool_call,
-                args,
-                result: &result,
-                is_error,
-                context: current,
-            },
-            signal,
-        )
-        .await;
+    let after = guarded(config.hooks.after_tool_call(
+        AfterToolCallContext {
+            assistant_message,
+            tool_call: &tool_call,
+            args,
+            result: &result,
+            is_error,
+            context: current,
+        },
+        signal,
+    ))
+    .await
+    .unwrap_or_else(|text| Err(format!("after_tool_call panicked: {text}")));
     match after {
         Ok(None) => Finalized {
             tool_call,

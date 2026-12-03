@@ -19,7 +19,7 @@
   - Custom headers：Header name `Authorization`，Prefix `Bearer`，Value 填 OpenRouter key。
 
   key 不会进入会话；代理只在发往 `openrouter.ai` 的请求上加这个头。此时会话里的 `OPENROUTER_API_KEY` 为空。
-- **或者：环境变量。** Network access 设为 Full（或在 Limited 的 Allowed domains 加 `openrouter.ai`），并在 Environment variables 加 `OPENROUTER_API_KEY=...`。
+- **或者：环境变量。** Network access 设为 Full（或在 Limited 的 Allowed domains 加 `openrouter.ai`），并在 Environment variables 加 `OPENROUTER_API_KEY=...`。脚本允许每一个工具调用，所以模型可以用 `bash`（例如 `printenv`）读出这个变量，并把它写进对话、ACP 日志与会话文件。用这个方式时，用额度小的 key，并在运行后作废它。
 
 建议在 OpenRouter 后台给这个 key 设一个额度上限。一次完整运行（两个 agent，5 个任务）大约发 15 到 25 次请求；用 mini 级别的模型，花费在几美分以内。
 

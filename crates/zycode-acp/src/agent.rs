@@ -34,12 +34,28 @@ struct SessionState {
     /// The running prompt's cancel token.
     run: Mutex<Option<CancellationToken>>,
     /// Held for the whole of a prompt, until its last write to the session file.
-    running: tokio::sync::Mutex<()>,
+    running: Arc<tokio::sync::Mutex<()>>,
     mode: Mutex<PermissionMode>,
     model_id: Mutex<String>,
     thinking: Mutex<ThinkingLevel>,
     /// One permission question at a time per session.
     asking: tokio::sync::Mutex<()>,
+}
+
+/// A registered turn of `session/prompt`. Dropping it frees the session for the next prompt:
+/// first the cancel token, then the run lock (`stop_run` waits for that lock).
+pub struct Turn {
+    state: Arc<SessionState>,
+    token: CancellationToken,
+    blocks: Vec<Value>,
+    _running: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // Only this turn can be registered while its guard lives (`start_prompt`).
+        *self.state.run.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 struct SessionInner {
@@ -71,12 +87,37 @@ pub struct Agent {
     mock: bool,
 }
 
+/// The modes a session lists: `ask`, and the current mode when it is another one, so that a
+/// client can show it (Python's `_listed`; pi-rust v1 has no Auto to choose).
+fn listed_modes(current: PermissionMode) -> Vec<(&'static str, &'static str, &'static str)> {
+    let describe = |mode: PermissionMode| match mode {
+        PermissionMode::Ask => (
+            "ask",
+            "Ask",
+            "Ask before every action that is not read-only.",
+        ),
+        PermissionMode::Auto => ("auto", "Auto", "Run safe actions. Ask about the rest."),
+        PermissionMode::AlwaysApprove => (
+            "always-approve",
+            "Always approve",
+            "Run every action with no question. Set in agent.toml.",
+        ),
+    };
+    let mut modes = vec![describe(PermissionMode::Ask)];
+    if current != PermissionMode::Ask {
+        modes.push(describe(current));
+    }
+    modes
+}
+
 fn modes_json(mode: PermissionMode) -> Value {
+    let available: Vec<Value> = listed_modes(mode)
+        .into_iter()
+        .map(|(id, name, description)| json!({"id": id, "name": name, "description": description}))
+        .collect();
     json!({
         "currentModeId": mode.as_str(),
-        "availableModes": [
-            {"id": "ask", "name": "Ask", "description": "Ask before every action that is not read-only."}
-        ]
+        "availableModes": available,
     })
 }
 
@@ -179,7 +220,10 @@ impl Agent {
             "session/resume" => self.load_session(params, false).await,
             "session/close" => self.close_session(params).await,
             "session/list" => self.list_sessions(params),
-            "session/prompt" => self.prompt(params).await,
+            "session/prompt" => {
+                let turn = self.start_prompt(params)?;
+                self.run_turn(turn).await
+            }
             "session/set_config_option" => self.set_config_option(params).await,
             "session/set_mode" => self.set_mode(params),
             other => Err(RpcError::method_not_found(other)),
@@ -252,7 +296,10 @@ impl Agent {
             }),
             json!({
                 "currentValue": state.mode().as_str(),
-                "options": [{"value": "ask", "name": "Ask", "description": "Ask before every action that is not read-only."}],
+                "options": listed_modes(state.mode())
+                    .into_iter()
+                    .map(|(value, name, description)| json!({"value": value, "name": name, "description": description}))
+                    .collect::<Vec<_>>(),
                 "id": "mode", "name": "Mode", "description": "Which tool calls run with no question.",
                 "category": "mode", "type": "select",
             }),
@@ -343,7 +390,7 @@ impl Agent {
                 file,
             }),
             run: Mutex::new(None),
-            running: tokio::sync::Mutex::new(()),
+            running: Arc::new(tokio::sync::Mutex::new(())),
             mode: Mutex::new(self.start_mode(params)),
             model_id: Mutex::new(model_id),
             thinking: Mutex::new(saved_level.unwrap_or(config.thinking_level)),
@@ -546,7 +593,9 @@ impl Agent {
                     tracing::warn!(%error, session = %id, "could not save the thinking level");
                 }
             }
-            "mode" => self.select_mode(&state, text, config_id)?,
+            "mode" => {
+                self.select_mode(&state, text, json!({"configId": config_id, "value": value}))?
+            }
             _ => {
                 return Err(RpcError::invalid_params(
                     json!({"configId": config_id, "reason": "unknown config option"}),
@@ -560,14 +609,14 @@ impl Agent {
         &self,
         state: &SessionState,
         value: &str,
-        config_id: &str,
+        detail: Value,
     ) -> Result<(), RpcError> {
         // Only `ask` can be chosen here: pi-rust v1 has no Auto, and `always-approve` comes
         // from `agent.toml` or the pager's own notification (decision D6 of the Auto design).
         if value != "ask" {
-            return Err(RpcError::invalid_params(
-                json!({"configId": config_id, "value": value, "reason": "unknown mode"}),
-            ));
+            let mut data = detail;
+            data["reason"] = "unknown mode".into();
+            return Err(RpcError::invalid_params(data));
         }
         *state.mode.lock().unwrap() = PermissionMode::Ask;
         Ok(())
@@ -577,7 +626,7 @@ impl Agent {
         let id = require_session_id(&params)?;
         let state = self.session(&id)?;
         let mode = str_param(&params, "modeId").unwrap_or("");
-        self.select_mode(&state, mode, "mode")?;
+        self.select_mode(&state, mode, json!({"modeId": mode}))?;
         Ok(json!({}))
     }
 
@@ -588,7 +637,10 @@ impl Agent {
         );
     }
 
-    async fn prompt(self: &Arc<Self>, params: Value) -> RpcResult {
+    /// Register a turn of `session/prompt` before anything awaits, so that a `session/cancel`,
+    /// `session/load` or `session/close` that comes right after it (in the same write) finds it,
+    /// as in Python, where the turn is registered before its first `await`.
+    pub fn start_prompt(&self, params: Value) -> Result<Turn, RpcError> {
         let id = require_session_id(&params)?;
         let state = self.session(&id)?;
         let blocks = params
@@ -596,20 +648,49 @@ impl Agent {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let token = CancellationToken::new();
-        {
-            let mut run = state.run.lock().unwrap();
-            if run.is_some() {
-                return Err(RpcError::invalid_params(json!({"reason": "busy"})));
-            }
-            *run = Some(token.clone());
+        let busy = || RpcError::invalid_params(json!({"reason": "busy"}));
+        let mut run = state.run.lock().unwrap();
+        if run.is_some() {
+            return Err(busy());
         }
-        let running = state.running.lock().await;
+        // Free while no turn is registered, except in the moment a turn's guard drops.
+        let running = state.running.clone().try_lock_owned().map_err(|_| busy())?;
+        let token = CancellationToken::new();
+        *run = Some(token.clone());
+        drop(run);
+        Ok(Turn {
+            state: state.clone(),
+            token,
+            blocks,
+            _running: running,
+        })
+    }
+
+    /// Run a turn that [`Agent::start_prompt`] registered. Every prompt gets an answer: a
+    /// panic in the turn is answered with -32603, as Python answers an uncaught error. The
+    /// turn's slot is free again when this returns, and also when its future is dropped.
+    pub async fn run_turn(self: &Arc<Self>, turn: Turn) -> RpcResult {
+        use futures::FutureExt;
+        std::panic::AssertUnwindSafe(self.run_turn_unguarded(turn))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|payload| {
+                let text = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "unknown panic".into());
+                tracing::error!(%text, "a turn panicked");
+                Err(RpcError::internal(format!("the turn failed: {text}")))
+            })
+    }
+
+    async fn run_turn_unguarded(self: &Arc<Self>, turn: Turn) -> RpcResult {
+        let token = turn.token.clone();
         let result = self
-            .run_prompt(&state, prompt_message(&blocks), token.clone())
+            .run_prompt(&turn.state, prompt_message(&turn.blocks), token.clone())
             .await;
-        *state.run.lock().unwrap() = None;
-        drop(running);
+        drop(turn);
         let stop_reason = match result {
             _ if token.is_cancelled() => "cancelled",
             Ok(reason) => reason,

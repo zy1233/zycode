@@ -312,3 +312,39 @@ async fn a_cancelled_run_sends_no_request() {
     let connected = tokio::time::timeout(Duration::from_millis(200), listener.accept()).await;
     assert!(connected.is_err(), "a cancelled run opened a connection");
 }
+
+#[test]
+fn a_huge_retry_after_does_not_panic() {
+    use zycode_llm::http::parse_retry_after;
+    assert_eq!(parse_retry_after("2"), Some(Duration::from_secs(2)));
+    assert_eq!(parse_retry_after("1e300"), Some(Duration::MAX));
+    assert_eq!(parse_retry_after("-1"), None);
+    assert_eq!(parse_retry_after("Wed, 21 Oct 2026 07:28:00 GMT"), None);
+}
+
+#[tokio::test]
+async fn a_cancel_stops_the_read_of_a_stalled_error_body() {
+    let (url, _) = fake_server(vec![Answer {
+        status: 502,
+        body: "{\"error\":\"late\"}".into(),
+        stall: Duration::from_secs(10),
+    }])
+    .await;
+    let mut model = Model::new("openai", "m");
+    model.base_url = Some(url);
+    let signal = CancellationToken::new();
+    let options = StreamOptions {
+        signal: signal.clone(),
+        ..Default::default()
+    };
+    let canceller = signal.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        canceller.cancel();
+    });
+    let (_, message) =
+        tokio::time::timeout(Duration::from_secs(3), run(&fast_stream(), &model, options))
+            .await
+            .expect("the cancel ends the stream");
+    assert_eq!(message.stop_reason, StopReason::Aborted);
+}

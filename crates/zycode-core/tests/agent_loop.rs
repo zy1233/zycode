@@ -457,3 +457,133 @@ async fn steering_and_follow_up_messages_start_new_turns() {
     );
     assert_eq!(llm.seen.lock().unwrap().len(), 3);
 }
+
+/// Panics like a tool with an overflow on a value from the model.
+struct Panicker;
+
+#[async_trait]
+impl AgentTool for Panicker {
+    fn name(&self) -> &str {
+        "boom"
+    }
+    fn description(&self) -> &str {
+        "boom"
+    }
+    fn parameters(&self) -> Value {
+        json!({"type": "object", "properties": {}})
+    }
+    async fn execute(
+        &self,
+        _id: &str,
+        _args: Value,
+        _signal: CancellationToken,
+        _on_update: UpdateSink,
+    ) -> Result<ToolResult, String> {
+        panic!("attempt to add with overflow");
+    }
+}
+
+#[tokio::test]
+async fn a_tool_that_panics_gives_an_error_result_and_the_run_goes_on() {
+    // Python catches the exception of a tool and gives the model an error result.
+    for mode in [ExecutionMode::Parallel, ExecutionMode::Sequential] {
+        let llm = Scripted::new(vec![
+            Reply::Calls(vec![
+                ("p", "boom", json!({})),
+                ("s", "sleep", json!({"ms": 1})),
+            ]),
+            Reply::Text("ok"),
+        ]);
+        let mut config = AgentLoopConfig::new(Model::new("mock", "mock"), llm);
+        config.tool_execution = mode;
+        let events = Recorder::default();
+        let new = run_agent_loop(
+            prompt("go"),
+            &context(vec![Arc::new(Panicker), Arc::new(Sleeper)]),
+            &config,
+            &events,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let results: Vec<_> = new
+            .iter()
+            .filter_map(|m| match m {
+                Message::ToolResult(r) => Some(r),
+                _ => None,
+            })
+            .collect();
+        assert!(results[0].is_error);
+        assert_eq!(
+            results[0].content[0].as_text(),
+            Some("Tool boom panicked: attempt to add with overflow")
+        );
+        assert!(!results[1].is_error);
+        assert_eq!(events.names().last().unwrap(), "agent_end");
+    }
+}
+
+struct PanickyHooks {
+    before: bool,
+}
+
+#[async_trait]
+impl LoopHooks for PanickyHooks {
+    async fn before_tool_call(
+        &self,
+        _ctx: zycode_core::agent_loop::BeforeToolCallContext<'_>,
+        _signal: &CancellationToken,
+    ) -> Option<zycode_core::agent_loop::BeforeToolCallResult> {
+        if self.before {
+            panic!("before hook broke");
+        }
+        None
+    }
+    async fn after_tool_call(
+        &self,
+        _ctx: zycode_core::agent_loop::AfterToolCallContext<'_>,
+        _signal: &CancellationToken,
+    ) -> Result<Option<zycode_core::agent_loop::AfterToolCallResult>, String> {
+        panic!("after hook broke");
+    }
+}
+
+#[tokio::test]
+async fn a_hook_that_panics_gives_an_error_result() {
+    for before in [true, false] {
+        let llm = Scripted::new(vec![
+            Reply::Calls(vec![("a", "sleep", json!({"ms": 1}))]),
+            Reply::Text("ok"),
+        ]);
+        let mut config = AgentLoopConfig::new(Model::new("mock", "mock"), llm);
+        config.hooks = Arc::new(PanickyHooks { before });
+        let events = Recorder::default();
+        let new = run_agent_loop(
+            prompt("go"),
+            &context(vec![Arc::new(Sleeper)]),
+            &config,
+            &events,
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let result = new
+            .iter()
+            .find_map(|m| match m {
+                Message::ToolResult(r) => Some(r),
+                _ => None,
+            })
+            .unwrap();
+        assert!(result.is_error);
+        let text = result.content[0].as_text().unwrap();
+        assert!(
+            text.contains(if before {
+                "before hook broke"
+            } else {
+                "after hook broke"
+            }),
+            "{text}"
+        );
+        assert_eq!(events.names().last().unwrap(), "agent_end");
+    }
+}

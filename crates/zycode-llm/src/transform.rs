@@ -170,7 +170,27 @@ pub fn repair_dangling_tool_calls(messages: Vec<Message>) -> Vec<Message> {
     out
 }
 
+/// Remove the tool calls of every failed (`error` or `aborted`) assistant message. A cancel
+/// while the model streams a call leaves a cut-off call that never ran (the loop runs no tool
+/// of a failed message). pi-ai's transform skips such messages; the text stays here, as the
+/// Anthropic and Gemini formats kept it before. Without this, the repair below would give the
+/// cut-off call a result whose call those formats leave out: HTTP 400 on every later request.
+pub fn drop_calls_of_failed_messages(messages: Vec<Message>) -> Vec<Message> {
+    messages
+        .into_iter()
+        .map(|message| match message {
+            Message::Assistant(mut a) if a.stop_reason.is_failure() => {
+                a.content
+                    .retain(|block| !matches!(block, ContentBlock::ToolCall(_)));
+                Message::Assistant(a)
+            }
+            other => other,
+        })
+        .collect()
+}
+
 pub fn transform_messages(messages: Vec<Message>, model: &Model) -> Vec<Message> {
+    let messages = drop_calls_of_failed_messages(messages);
     let messages = repair_dangling_tool_calls(messages);
     let messages = normalize_tool_call_ids(messages, model);
     let messages = downgrade_thinking(messages, model);

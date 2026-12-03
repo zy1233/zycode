@@ -400,7 +400,7 @@ fn format_matches(
         let (start, end) = if context > 0 {
             (
                 m.line_number.saturating_sub(context).max(1),
-                (m.line_number + context).min(lines.len()),
+                m.line_number.saturating_add(context).min(lines.len()),
             )
         } else {
             (m.line_number, m.line_number)
@@ -465,7 +465,7 @@ impl AgentTool for GrepTool {
             return Err(format!("Path not found: {}", root.display()));
         }
         let is_dir = root.is_dir();
-        let context = opt_u64(&args, "context").unwrap_or(0) as usize;
+        let context = usize::try_from(opt_u64(&args, "context").unwrap_or(0)).unwrap_or(usize::MAX);
         let limit = (opt_u64(&args, "limit").unwrap_or(DEFAULT_GREP_LIMIT as u64) as usize).max(1);
         let params = GrepParams {
             pattern: req_str(&args, "pattern")?.to_string(),
@@ -568,6 +568,32 @@ mod tests {
         assert_eq!(
             r.content[0].as_text(),
             Some("a.txt-1- one\na.txt:2: two needle\na.txt-3- three")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_huge_context_shows_the_whole_file() {
+        // The model chooses `context`; `line + context` overflowed.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\ntwo needle\nthree\n").unwrap();
+        let tool = GrepTool {
+            cwd: dir.path().to_path_buf(),
+            force_fallback: true,
+        };
+        let noop: UpdateSink = std::sync::Arc::new(|_| {});
+        let r = tool
+            .execute(
+                "x",
+                json!({"pattern": "needle", "context": u64::MAX}),
+                CancellationToken::new(),
+                noop,
+            )
+            .await
+            .unwrap();
+        // The trailing newline gives an empty line 4, as in the Python tool.
+        assert_eq!(
+            r.content[0].as_text(),
+            Some("a.txt-1- one\na.txt:2: two needle\na.txt-3- three\na.txt-4- ")
         );
     }
 }

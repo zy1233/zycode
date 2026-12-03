@@ -48,7 +48,9 @@ pub fn read_text_output(
     }
     let (selected, user_limited) = match limit {
         Some(limit) => {
-            let end = (start + limit as usize).min(total);
+            let end = start
+                .saturating_add(usize::try_from(limit).unwrap_or(usize::MAX))
+                .min(total);
             (all_lines[start..end].join("\n"), Some(end - start))
         }
         None => (all_lines[start..].join("\n"), None),
@@ -338,5 +340,12 @@ mod tests {
                 .unwrap_err()
                 .contains("beyond end of file")
         );
+    }
+
+    #[test]
+    fn a_huge_limit_reads_to_the_end() {
+        // The model chooses `limit`; `start + limit` overflowed (a panic in a debug build).
+        let (out, _) = read_text_output("a\nb\nc", "f", Some(2), Some(u64::MAX)).unwrap();
+        assert_eq!(out, "b\nc");
     }
 }

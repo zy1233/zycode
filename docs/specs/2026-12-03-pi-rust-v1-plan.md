@@ -92,7 +92,7 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 - 思考内容：OpenRouter 在 `reasoning` 字段返回（不是 `reasoning_content`），并且流式返回：`tools` 任务里 `pi-rust` 收到 24 / 54 个 `agent_thought_chunk`，Python 收到 39 / 63 个（DeepSeek / Qwen）。两个 agent 都发 `reasoning_effort`，OpenRouter 接受。
 - 网络密钥：`pi-rust` 不发 `Authorization` 头，Python 发占位值 `key-added-by-proxy`；两者都成功，所以代理会替换已有的 `Authorization` 头。
 - 没有检查：OpenAI、Anthropic、Gemini 的模型（这个 key 不能用）；原生 Anthropic 与 Gemini API（没有这些厂商的 key）。
-- 验收：`tests/conformance/providers/` 的向量全过。
+- 验收：`tests/conformance/providers/` 的向量全过。还没有 Rust 的消费者：现在只有 Python 的测试读这个目录。
 
 ### M2.2 权限与工具契约
 
@@ -102,7 +102,8 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 
 ### M2.3 Harness 其余部分
 
-- Compaction、`thinking_level_change` / `model_change` 的保存与恢复、X9 steer、X10 `/btw`、X11 单写者锁（Invariant 10）、Project Trust（Invariant 9）、Skills、系统提示词（`AGENTS.md` / `CLAUDE.md`）。
+- Compaction、X1 `pi/session/delete`、X9 steer、X10 `/btw`、X11 单写者锁（Invariant 10）、Project Trust（Invariant 9）、Skills。
+- 已做：`thinking_level_change` / `model_change` 的保存与恢复（`set_config_option` 写入，`session/load` 恢复）；系统提示词里的 `AGENTS.md` / `CLAUDE.md`（`system_prompt.rs`）。
 
 ### M2.4 Auto 与 MCP
 
@@ -134,19 +135,20 @@ PI_ACP_CONTRACT_COMMAND="$PWD/target/release/pi-rust" \
 
 | # | 位置 | 差异 | 状态 |
 |---|---|---|---|
-| 1 | `zycode-core` 参数校验 | 只查 `required` 与各字段的 `type`；错误文字与 pydantic 不同 | 接受 |
+| 1 | `zycode-core` 参数校验 | 只查 `required` 与各字段的 `type`；错误文字与 pydantic 不同。pydantic 的宽松模式接受 `"limit": "5"` 与 `"limit": true` 并转换；`pi-rust` 拒绝，模型要多调用一次 | 待定 |
 | 2 | 系统提示词 | 没有 pi 文档的几行（`pi-rust` 不带文档）、技能、`<git_status>`、`SYSTEM.md` / `APPEND_SYSTEM.md` 与 `agent.toml` 的提示词设置 | M2.3 |
-| 3 | 权限模式 | 没有 Auto。`agent.toml` 的 `auto`、`_meta.autoMode`、`pi/yolo_mode_changed` 的 `auto` 都按 `ask` 处理（fail closed，与 9b 同向）；`mode` 选项只有 `ask` | M2.4 |
-| 4 | 扩展项 | 没有 X9 steer、X10 `/btw`、X11 单写者锁；`initialize` 的 `pi/capabilities` 是空对象，客户端据此关掉这些功能。锁是建议性的：同时用 Python agent 与 `pi-rust` 写同一个会话可能分叉 | M2.3 |
+| 3 | 权限模式 | 没有 Auto。`agent.toml` 的 `auto`、`_meta.autoMode`、`pi/yolo_mode_changed` 的 `auto` 都按 `ask` 处理（fail closed，与 9b 同向）；`mode` 选项与 `availableModes` 列 `ask`，当前模式不是 `ask` 时也列当前模式（Python 的 `_listed`） | M2.4 |
+| 4 | 扩展项 | 没有 X1 `pi/session/delete`（回答 `-32601`；X1 没有能力标志，客户端的删除操作会报错）、X9 steer、X10 `/btw`、X11 单写者锁；`initialize` 的 `pi/capabilities` 是空对象，客户端据此关掉 X9 与 X10。锁是建议性的：同时用 Python agent 与 `pi-rust` 写同一个会话会分叉（见第 16 项）。客户端在 `session/new` / `session/load` 给的 `mcpServers` 被忽略，没有提示 | M2.3 |
 | 5 | Provider | 有 OpenAI 格式（`openai`，以及当作网关的 `deepseek`）、Anthropic、Gemini（OpenAI 兼容层与原生 API）。还没有 DeepSeek 官方 API 的 `thinking: disabled`、`reasoning_content` 回放与降级 | M2.1 |
 | 10 | Gemini 原生 API | `pi-python` 只经 LangChain 的 `init_chat_model` 访问 `google_genai`，不发思考参数；`pi-rust` 按 Invariant 5 发 `thinkingConfig`。工具参数的 schema 只留 Gemini 接受的键；失败的工具结果发 `{"error": …}`，其他发 `{"output": …}`；密钥读 `GOOGLE_API_KEY`，再读 `GEMINI_API_KEY` | 接受 |
 | 11 | Gemini 签名 | OpenAI 兼容层上，`pi-rust` 记下 `tool_calls[].extra_content.google.thought_signature` 并原样发回（存为工具调用的 `thoughtSignature`，pi-ai 的字段名；Python 读这类会话时保留该键）。`pi-python` 不发回 | 接受 |
 | 12 | Anthropic | 关闭思考且调用方未给值时 `max_tokens` 为 8192（LangChain 按模型选值）；没有 `signature` 的思考块（来自别的 provider）不发；失败消息里的工具调用、空的文本块不发（API 会拒绝）。`pi-python` 照发，会得到 400 | 接受 |
 | 13 | TLS 根证书 | `SSL_CERT_DIR` 读文件夹里的每个文件（OpenSSL 的 `capath` 只认哈希文件名）；`SSL_CERT_FILE` / `SSL_CERT_DIR` 读不了或没有证书时，记一条警告并用内置根证书（httpx 在建客户端时报错） | 接受 |
-| 14 | 没有结果的工具调用 | 一批工具调用在中途取消后，后面的调用没有 `toolResult`；之后每次请求都会被 OpenAI 与 Anthropic 以 400 拒绝。`pi-rust` 在 `transform_messages` 里给这样的调用补一条错误结果 `No result provided`（与 pi-ai 的 `transformMessages` 相同；只在发给模型的历史里补，不写进会话文件）。`pi-python` 不补（只有 `/btw` 补） | 接受 |
-| 15 | 重试 | 证书不被信任（`invalid peer certificate`）与无法构造的请求不重试，立即失败；`pi-python` 对每个连接错误都重试（`APIConnectionError`） | 接受 |
-| 16 | 会话文件的写入 | 与 Python 相同：读时跳过写了一半的末行，末行缺换行时下一次写入先补 `"\n"`，文件末尾有别人没写完的行时拒绝追加。不同：另一个进程追加了完整的行时，`pi-rust` 照样追加（没有 X11 的锁，见第 4 项）；Python 报 `changed_elsewhere` | M2.3 |
+| 14 | 没有结果的工具调用 | 一批工具调用在中途取消后，后面的调用没有 `toolResult`；之后每次请求都会被 OpenAI 与 Anthropic 以 400 拒绝。`pi-rust` 在 `transform_messages` 里先去掉每条失败（`error` / `aborted`）消息里的工具调用（模型流式发出调用时被取消，调用从未运行；pi-ai 整条跳过失败消息，这里保留文字），再给其余没有结果的调用补一条错误结果 `No result provided`（与 pi-ai 的 `transformMessages` 相同；只在发给模型的历史里补，不写进会话文件）。三种格式结果一致。`pi-python` 不补（只有 `/btw` 补） | 接受 |
+| 15 | 重试 | 证书不被信任（`invalid peer certificate`）与无法构造的请求不重试，立即失败；`pi-python` 对每个连接错误都重试（`APIConnectionError`）。退避没有随机抖动（Python 加 0 到 25%） | 接受 |
+| 16 | 会话文件的写入 | 与 Python 相同：读时跳过写了一半的末行，末行缺换行时下一次写入先补 `"\n"`，文件末尾有别人没写完的行时拒绝追加。不同：另一个进程追加了完整的行时，`pi-rust` 照样追加，新条目的 `parentId` 是它自己内存里的叶子，所以另一个进程的条目离开当前分支（文件不丢行）；`pi-rust` 不建锁文件（没有 X11，见第 4 项）；Python 报 `changed_elsewhere`。ACP agent 只记录写入失败（`tracing::warn`），回合照样以成功结束；Python 回答 `-32603` | 待定 |
 | 6 | 会话 | 没有 compaction、`usage_update`、`available_commands_update`、`session_sync` | M2.3 |
-| 7 | `bash` | 不向命令暴露 `PI_*` 会话变量（只像 Python 一样把它们从环境里去掉）；Windows 上只杀 shell 本身 | M2.2 |
+| 7 | `bash` | 不向命令暴露 `PI_*` 会话变量（只像 Python 一样把它们从环境里去掉）；Windows 上只杀 shell 本身，查找 `bash`、`rg`、`fd` 时不加 `PATHEXT` 的扩展名（所以找不到 `bash.exe`，`grep` / `find` 用较慢的内置实现）；“取消会杀掉 `bash`” 的测试只在 Unix 上运行；契约测试只在 Linux 上运行 | M2.2 |
 | 8 | `agentInfo` | `name` 是 `pi-rust`，`version` 是 crate 版本 | 接受 |
+| 17 | panic | 工具、`before_tool_call` 或 `after_tool_call` 的 panic 变成一条错误结果（`Tool <name> panicked: …`），模型可以再试，与 Python 捕获 `Exception` 的三处相同；回合本身的 panic 回答 `-32603`，会话不会一直 `busy` | 接受 |
 | 9 | 项目信任 | 没有信任问题：`pi-rust` 现在不读任何受信任门控的项目内容（扩展、技能、`.pi/SYSTEM.md`），也不在会话开始时运行 `git`。加入这些内容时必须同时加上信任门（Invariant 9） | M2.3 |

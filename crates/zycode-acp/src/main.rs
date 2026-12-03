@@ -62,7 +62,8 @@ async fn serve(home: std::path::PathBuf) -> i32 {
     };
     let agent = Arc::new(Agent::new(conn.clone(), home, stream_fn, mock));
     let mut prompts = tokio::task::JoinSet::new();
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut input = BufReader::new(tokio::io::stdin());
+    let mut raw = Vec::new();
 
     #[cfg(unix)]
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
@@ -79,11 +80,21 @@ async fn serve(home: std::path::PathBuf) -> i32 {
         };
         #[cfg(not(unix))]
         let stop = std::future::pending::<()>();
-        let line = tokio::select! {
-            line = lines.next_line() => line,
+        raw.clear();
+        let read = tokio::select! {
+            read = input.read_until(b'\n', &mut raw) => read,
             _ = stop => break,
         };
-        let Ok(Some(line)) = line else { break };
+        match read {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(e) => {
+                tracing::error!(error = %e, "reading stdin failed");
+                break;
+            }
+        }
+        // A line that is not UTF-8 is read with U+FFFD, not taken for the end of the input.
+        let line = String::from_utf8_lossy(&raw);
         if line.trim().is_empty() {
             continue;
         }
@@ -101,11 +112,19 @@ async fn serve(home: std::path::PathBuf) -> i32 {
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         match (method, message.get("id").cloned()) {
             (Some(method), Some(id)) if method == "session/prompt" => {
-                // A prompt runs while other requests (and `session/cancel`) are read.
+                // The turn is registered before the next line is read; it runs while other
+                // requests (and `session/cancel`) are read.
+                let turn = match agent.start_prompt(params) {
+                    Ok(turn) => turn,
+                    Err(e) => {
+                        conn.respond(id, Err(e));
+                        continue;
+                    }
+                };
                 let agent = agent.clone();
                 let conn = conn.clone();
                 prompts.spawn(async move {
-                    let result = agent.handle_request(&method, params).await;
+                    let result = agent.run_turn(turn).await;
                     conn.respond(id, result);
                 });
             }
@@ -117,7 +136,11 @@ async fn serve(home: std::path::PathBuf) -> i32 {
             (None, Some(_)) => conn.take_response(&message),
             (None, None) => {}
         }
-        while prompts.try_join_next().is_some() {}
+        while let Some(joined) = prompts.try_join_next() {
+            if let Err(e) = joined {
+                tracing::error!(error = %e, "a prompt task failed");
+            }
+        }
     }
 
     // The client went away: stop the turns (their `bash` calls kill their process groups),

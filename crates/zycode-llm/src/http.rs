@@ -109,13 +109,46 @@ pub enum Outcome {
 }
 
 fn retry_after(response: &reqwest::Response) -> Option<Duration> {
-    let value = response.headers().get("retry-after")?.to_str().ok()?;
+    parse_retry_after(response.headers().get("retry-after")?.to_str().ok()?)
+}
+
+/// A `Retry-After` value in seconds. A date or a negative or broken value gives `None`.
+pub fn parse_retry_after(value: &str) -> Option<Duration> {
     value
         .trim()
         .parse::<f64>()
         .ok()
         .filter(|s| s.is_finite() && *s >= 0.0)
-        .map(Duration::from_secs_f64)
+        // `from_secs_f64` panics above about 1.8e19 s; the caller clamps to the max delay.
+        .map(|s| Duration::try_from_secs_f64(s).unwrap_or(Duration::MAX))
+}
+
+/// How much of an error body is read: the message keeps 2000 characters of it.
+const ERROR_BODY_LIMIT: usize = 8 * 1024;
+
+/// The start of an error body, at most [`ERROR_BODY_LIMIT`] bytes. `None`: a cancel came
+/// first. The client has no timeout, so the cancel is the only way out of a stalled body.
+async fn error_body(response: reqwest::Response, signal: &CancellationToken) -> Option<String> {
+    let mut bytes = response.bytes_stream();
+    let mut body = Vec::new();
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = signal.cancelled() => return None,
+            n = bytes.next() => n,
+        };
+        match next {
+            Some(Ok(chunk)) => {
+                body.extend_from_slice(&chunk);
+                if body.len() >= ERROR_BODY_LIMIT {
+                    body.truncate(ERROR_BODY_LIMIT);
+                    break;
+                }
+            }
+            Some(Err(_)) | None => break,
+        }
+    }
+    Some(String::from_utf8_lossy(&body).into_owned())
 }
 
 /// `error` and each of its sources, joined with ": ". reqwest's own text ("error sending
@@ -184,7 +217,11 @@ pub async fn post(
             Ok(response) => {
                 let status = response.status().as_u16();
                 let wait = retry_after(&response);
-                let text = response.text().await.unwrap_or_default();
+                let Some(text) = error_body(response, signal).await else {
+                    b.fail(true, ABORTED);
+                    send_all(b, tx);
+                    return Outcome::Ended;
+                };
                 let text: String = text.chars().take(2000).collect();
                 (
                     format!("HTTP {status}: {}", text.trim()),

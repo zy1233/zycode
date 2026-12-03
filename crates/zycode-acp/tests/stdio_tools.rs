@@ -610,3 +610,128 @@ async fn loading_a_session_while_its_turn_runs_waits_for_the_turn_to_end() {
     assert_eq!(tool["tool_call_id"], "call_b");
     assert_eq!(client.close().await, 0);
 }
+
+/// A model whose first answer is a `bash` call that runs for 30 s.
+async fn slow_bash_model() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let args = json!({"command": "sleep 30"}).to_string();
+    fake_model(vec![
+        sse(&[
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_b", "function": {"name": "bash", "arguments": args}}]}}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        ]),
+        text_reply("after"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn a_cancel_in_the_same_write_as_its_prompt_stops_the_turn() {
+    // The turn is registered before the next line is read, so the cancel finds it (Python
+    // registers the turn before its first `await`).
+    for run in 0..5 {
+        let (url, _) = slow_bash_model().await;
+        let home = tempfile::tempdir().unwrap();
+        agent_toml(home.path(), &url, "always-approve");
+        let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+        client
+            .call("initialize", json!({"protocolVersion": 1}))
+            .await;
+        let new = client
+            .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+            .await;
+        let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+        let both = format!(
+            "{}\n{}\n",
+            json!({"jsonrpc": "2.0", "id": 99, "method": "session/prompt",
+                "params": {"sessionId": session, "prompt": [{"type": "text", "text": "wait"}]}}),
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        );
+        client.stdin.write_all(both.as_bytes()).await.unwrap();
+        let answer = loop {
+            let line = tokio::time::timeout(Duration::from_secs(5), client.stdout.next_line())
+                .await
+                .unwrap_or_else(|_| panic!("run {run}: the cancel was lost"))
+                .unwrap()
+                .unwrap();
+            let message: Value = serde_json::from_str(&line).unwrap();
+            if message["id"] == 99 {
+                break message;
+            }
+        };
+        assert_eq!(answer["result"]["stopReason"], "cancelled", "run {run}");
+        assert_eq!(client.close().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_line_that_is_not_utf8_does_not_end_the_session() {
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), "http://127.0.0.1:9/v1", "ask");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .stdin
+        .write_all(b"\xff\xfe not utf-8\n")
+        .await
+        .unwrap();
+    let init = client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    assert!(init.get("result").is_some(), "{init}");
+    // The bad line was answered as a parse error with a null id.
+    assert!(
+        client
+            .seen
+            .iter()
+            .any(|m| m["id"].is_null() && m["error"]["code"] == -32700)
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_session_in_always_approve_lists_that_mode() {
+    // Python's `_listed`: a client builds its menu from the list, so the current mode is in it.
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), "http://127.0.0.1:9/v1", "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let result = &new["result"];
+    assert_eq!(result["modes"]["currentModeId"], "always-approve");
+    let ids: Vec<&str> = result["modes"]["availableModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["ask", "always-approve"]);
+    let option = result["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "mode")
+        .unwrap();
+    let values: Vec<&str> = option["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(values, ["ask", "always-approve"]);
+    // `session/set_mode` refuses a mode with Python's error data.
+    let session = result["sessionId"].as_str().unwrap();
+    let refused = client
+        .call(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": "bogus"}),
+        )
+        .await;
+    assert_eq!(
+        refused["error"]["data"],
+        json!({"modeId": "bogus", "reason": "unknown mode"})
+    );
+    assert_eq!(client.close().await, 0);
+}
