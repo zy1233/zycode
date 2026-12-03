@@ -131,6 +131,8 @@ async fn serve(home: std::path::PathBuf) -> i32 {
             (Some(method), Some(id)) => {
                 let result = agent.handle_request(&method, params).await;
                 conn.respond(id, result);
+                // The notices of a session that was just set up go out after its response.
+                agent.send_notices();
             }
             (Some(method), None) => agent.handle_notification(&method, params),
             (None, Some(_)) => conn.take_response(&message),

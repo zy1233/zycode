@@ -114,6 +114,18 @@ impl SessionRepo {
 
     /// Whether a session has this id; a file named the repo's way is opened only if its name
     /// carries the id.
+    /// Delete a session file and its lock file. A missing file is no error (pi deletes with
+    /// `force: true`).
+    pub fn delete(&self, metadata: &SessionMetadata) -> Result<(), SessionError> {
+        match std::fs::remove_file(&metadata.path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        crate::file_lock::discard(&metadata.path);
+        Ok(())
+    }
+
     pub fn has_session(&self, id: &str) -> bool {
         self.names().iter().any(|name| {
             if own_file_id(name).is_some_and(|own| own != id) {

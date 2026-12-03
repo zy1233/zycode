@@ -57,8 +57,16 @@ impl Default for ProviderRouter {
 }
 
 /// The text a turn fails with when no model is configured (`config.no_model_message`).
-pub fn no_model_message(agent_toml: &str) -> String {
-    format!("No model is set. Run the agent with --setup, or add a [model] table to {agent_toml}.")
+/// `setup_flag`: the agent has a `--setup` that writes the file (`pi-python` has; `pi-rust`
+/// has not, so it names only the file).
+pub fn no_model_message(agent_toml: &str, setup_flag: bool) -> String {
+    if setup_flag {
+        format!(
+            "No model is set. Run the agent with --setup, or add a [model] table to {agent_toml}."
+        )
+    } else {
+        format!("No model is set. Add a [model] table to {agent_toml}.")
+    }
 }
 
 #[async_trait]

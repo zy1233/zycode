@@ -144,7 +144,15 @@ fn read_choice(
     base: Option<&ModelChoice>,
     notes: &mut Vec<String>,
 ) -> Option<ModelChoice> {
-    let id = str_key(table, "id").or_else(|| str_key(table, "model"))?;
+    // `id`, else `model_id` (`config.py`). `model` is not a key of a model entry.
+    let Some(id) = str_key(table, "id").or_else(|| str_key(table, "model_id")) else {
+        if let Some(model) = str_key(table, "model") {
+            notes.push(format!(
+                "model = \"{model}\" in a model entry is not read: the key of the model id is \"id\""
+            ));
+        }
+        return None;
+    };
     let provider = str_key(table, "provider");
     // base_url, api_key_env and supports_images carry over only within one provider.
     let same_provider = match (&provider, base) {
@@ -220,10 +228,66 @@ pub fn load_config(home: &Path) -> AgentConfig {
         })
         .unwrap_or_default();
 
+    let permission = match table.get("permission") {
+        None => PermissionMode::Ask,
+        Some(raw) => match raw.as_str().and_then(PermissionMode::parse) {
+            Some(PermissionMode::Auto) => {
+                notes.push(
+                    "permission = \"auto\": pi-rust has no Auto mode yet. The agent uses \"ask\"."
+                        .into(),
+                );
+                PermissionMode::Auto
+            }
+            Some(mode) => mode,
+            None => {
+                notes.push(
+                    "permission in agent.toml must be \"ask\", \"auto\" or \"always-approve\". The agent uses \"ask\"."
+                        .into(),
+                );
+                PermissionMode::Ask
+            }
+        },
+    };
+    let thinking_level = match table.get("thinking_level") {
+        None => ThinkingLevel::default(),
+        Some(raw) => raw
+            .as_str()
+            .and_then(ThinkingLevel::parse)
+            .unwrap_or_else(|| {
+                let mut levels: Vec<String> = ThinkingLevel::ALL_DESC
+                    .iter()
+                    .rev()
+                    .map(|l| format!("\"{}\"", l.as_str()))
+                    .collect();
+                let last = levels.pop().unwrap_or_default();
+                notes.push(format!(
+                    "thinking_level in agent.toml must be {} or {last}. The agent uses \"off\".",
+                    levels.join(", ")
+                ));
+                ThinkingLevel::default()
+            }),
+    };
+
+    // The model: `[model]`, with the flat keys of old files (`provider`, `model_id`,
+    // `base_url`, `api_key_env` at the top) filling what it leaves out (`config.py`).
+    let mut model = match table.get("model") {
+        Some(Toml::Table(model)) => model.clone(),
+        _ => toml::Table::new(),
+    };
+    for (flat, key) in [
+        ("provider", "provider"),
+        ("model_id", "model_id"),
+        ("base_url", "base_url"),
+        ("api_key_env", "api_key_env"),
+    ] {
+        if str_key(&model, key).is_none()
+            && let Some(value) = table.get(flat).filter(|v| v.is_str())
+        {
+            model.insert(key.into(), value.clone());
+        }
+    }
     let mut models = Vec::new();
-    if let Some(Toml::Table(model)) = table.get("model")
-        && let Some(choice) = read_choice(model, None, &mut notes)
-    {
+    if let Some(choice) = read_choice(&model, None, &mut notes) {
         models.push(choice);
     }
     if models.is_empty() {
@@ -240,20 +304,6 @@ pub fn load_config(home: &Path) -> AgentConfig {
             }
         }
     }
-    let permission = match table.get("permission").and_then(Toml::as_str) {
-        None => PermissionMode::Ask,
-        Some(raw) => PermissionMode::parse(raw).unwrap_or_else(|| {
-            notes.push(format!(
-                "permission = \"{raw}\" is not a mode; using \"ask\""
-            ));
-            PermissionMode::Ask
-        }),
-    };
-    let thinking_level = table
-        .get("thinking_level")
-        .and_then(Toml::as_str)
-        .and_then(ThinkingLevel::parse)
-        .unwrap_or_default();
     let max_turns = match table.get("max_turns") {
         Some(Toml::Integer(n)) if *n > 0 => Some(*n as u32),
         _ => None,
@@ -351,6 +401,81 @@ id = "c"
         let config = load_config(dir.path());
         assert_eq!(config.default_choice().provider, MOCK_PROVIDER);
         assert_eq!(config.permission, PermissionMode::Ask);
+    }
+
+    fn config_of(text: &str) -> AgentConfig {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("agent.toml"), text).unwrap();
+        load_config(dir.path())
+    }
+
+    #[test]
+    fn model_id_is_read_as_the_id() {
+        // `config.py`: `id`, else `model_id`, in `[model]` and in `[[models]]`.
+        let config = config_of(
+            "[model]\nprovider = \"openai\"\nmodel_id = \"a\"\n[[models]]\nmodel_id = \"b\"\n",
+        );
+        let ids: Vec<_> = config.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(config.default_choice().provider, "openai");
+        assert!(config.notes.is_empty(), "{:?}", config.notes);
+    }
+
+    #[test]
+    fn the_flat_keys_of_old_files_give_the_model() {
+        let config = config_of(
+            "provider = \"openai\"\nmodel_id = \"flat\"\nbase_url = \"https://gw/v1\"\napi_key_env = \"GW_KEY\"\n",
+        );
+        let model = config.default_choice();
+        assert_eq!(model.id, "flat");
+        assert_eq!(model.provider, "openai");
+        assert_eq!(model.base_url.as_deref(), Some("https://gw/v1"));
+        assert_eq!(model.api_key_env.as_deref(), Some("GW_KEY"));
+        // `[model]` wins over a flat key; a flat key fills what it leaves out.
+        let config = config_of(
+            "provider = \"anthropic\"\nbase_url = \"https://flat/v1\"\n[model]\nprovider = \"openai\"\nid = \"a\"\n",
+        );
+        assert_eq!(config.default_choice().provider, "openai");
+        assert_eq!(
+            config.default_choice().base_url.as_deref(),
+            Some("https://flat/v1")
+        );
+    }
+
+    #[test]
+    fn a_model_key_is_not_the_id_and_says_so() {
+        let config = config_of("[model]\nprovider = \"openai\"\nmodel = \"x\"\n");
+        assert_eq!(config.default_choice().provider, MOCK_PROVIDER);
+        assert_eq!(
+            config.notes,
+            ["model = \"x\" in a model entry is not read: the key of the model id is \"id\""]
+        );
+    }
+
+    #[test]
+    fn values_that_are_not_used_are_noted() {
+        let config = config_of("permission = \"bogus\"\nthinking_level = \"bogus\"\n");
+        assert_eq!(config.permission, PermissionMode::Ask);
+        assert_eq!(config.thinking_level, ThinkingLevel::Off);
+        assert_eq!(
+            config.notes,
+            [
+                "permission in agent.toml must be \"ask\", \"auto\" or \"always-approve\". The agent uses \"ask\".",
+                "thinking_level in agent.toml must be \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\". The agent uses \"off\".",
+            ]
+        );
+        let config = config_of("permission = \"auto\"\n");
+        assert_eq!(
+            config.notes,
+            ["permission = \"auto\": pi-rust has no Auto mode yet. The agent uses \"ask\"."]
+        );
+        let config = config_of("permission = [\n");
+        assert_eq!(config.notes.len(), 1);
+        assert!(
+            config.notes[0].contains("is not valid TOML"),
+            "{:?}",
+            config.notes
+        );
     }
 
     #[test]

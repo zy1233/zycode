@@ -3,13 +3,16 @@
 Real agent processes over ACP stdio, with the mock LLM. The "other process" is the test process
 itself where it holds the session file or appends to it as another writer would, and a second
 agent process where two agents take turns on one chat. The storage side is covered in
-``packages/pi-agent-harness/tests/test_session_single_writer.py``.
+``packages/pi-agent-harness/tests/test_session_single_writer.py``. Set
+``PI_ACP_CONTRACT_COMMAND`` to run the same checks against another agent (``pi-rust``), as in
+``test_acp_stdio_contract.py``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import subprocess
 import sys
 from collections.abc import AsyncIterator
@@ -52,14 +55,21 @@ class Client:
         return out
 
 
+def _agent_command() -> list[str]:
+    override = os.environ.get("PI_ACP_CONTRACT_COMMAND")
+    if not override:
+        return [sys.executable, "-m", "pi_agent_cli"]
+    return shlex.split(override, posix=(os.name != "nt"))
+
+
 @asynccontextmanager
-async def agent(home: Path, name: str = "test-client") -> AsyncIterator[tuple[Any, Client]]:
+async def agent(
+    home: Path, name: str = "test-client", command: list[str] | None = None
+) -> AsyncIterator[tuple[Any, Client]]:
     client = Client()
     async with spawn_agent_process(
         client,
-        sys.executable,
-        "-m",
-        "pi_agent_cli",
+        *(command or _agent_command()),
         env={**os.environ, "PI_HOME": str(home), "PI_USE_MOCK": "1"},
         cwd=home,
         transport_kwargs={"stderr": subprocess.DEVNULL, "shutdown_timeout": 10.0},
@@ -171,6 +181,38 @@ async def test_two_agents_on_one_chat_take_turns_without_forking(tmp_path: Path)
         "from the chat",
         "the editor again",
         "the chat again",
+    ]
+
+
+@pytest.mark.skipif(
+    not os.environ.get("PI_ACP_CONTRACT_COMMAND"),
+    reason="needs a second agent (PI_ACP_CONTRACT_COMMAND)",
+)
+async def test_the_other_agent_and_pi_python_on_one_chat_take_turns(tmp_path: Path):
+    # The two implementations share the lock and the file: each takes in what the other wrote.
+    python = [sys.executable, "-m", "pi_agent_cli"]
+    async with agent(tmp_path, "other") as (other, other_client):
+        session = await wire(other.new_session(cwd=str(tmp_path), mcp_servers=[]))
+        sid = session.session_id
+        await prompt(other, sid, "from the other agent")
+        async with agent(tmp_path, "python", command=python) as (py, py_client):
+            await wire(py.load_session(cwd=str(tmp_path), session_id=sid, mcp_servers=[]))
+            await prompt(py, sid, "from pi-python")
+            other_client.updates.clear()
+            await prompt(other, sid, "the other agent again")
+            path = session_file(tmp_path)
+            async with held_here(path):
+                with pytest.raises(RequestError) as refused:
+                    await prompt(other, sid, "refused")
+            await prompt(py, sid, "pi-python again")
+    assert refused.value.data["reason"] == "session_in_use"
+    assert other_client.synced()[0] == ("user_message_chunk", "from pi-python")
+    assert ("user_message_chunk", "the other agent again") in py_client.synced()
+    assert await user_texts_on_the_path(session_file(tmp_path)) == [
+        "from the other agent",
+        "from pi-python",
+        "the other agent again",
+        "pi-python again",
     ]
 
 

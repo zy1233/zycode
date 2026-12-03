@@ -62,6 +62,8 @@ struct SessionInner {
     file: Session,
     /// The conversation as the model sees it.
     messages: Vec<Message>,
+    /// The first failed write of the running turn: the turn stops and answers with it.
+    write_error: Option<RpcError>,
 }
 
 impl SessionState {
@@ -83,6 +85,8 @@ pub struct Agent {
     sessions: Mutex<HashMap<String, Arc<SessionState>>>,
     /// Ids of open sessions that have no file yet: taken, though no file says so.
     reserved: Mutex<HashSet<String>>,
+    /// Notices that go out after the response that set their session up: (session id, text).
+    notices: Mutex<Vec<(String, String)>>,
     stream_fn: Arc<dyn StreamFn>,
     mock: bool,
 }
@@ -182,6 +186,7 @@ impl Agent {
             repo: SessionRepo::new(sessions_dir),
             sessions: Mutex::new(HashMap::new()),
             reserved: Mutex::new(HashSet::new()),
+            notices: Mutex::new(Vec::new()),
             stream_fn,
             mock,
         }
@@ -213,7 +218,18 @@ impl Agent {
 
     pub async fn handle_request(self: &Arc<Self>, method: &str, params: Value) -> RpcResult {
         match method {
-            "initialize" => Ok(self.initialize()),
+            "initialize" => {
+                // What the lock file of a session that this process writes says about it, for
+                // the error that another process gets (X11): `name version` of the client.
+                let info = params.get("clientInfo");
+                let label: Vec<&str> = ["name", "version"]
+                    .iter()
+                    .filter_map(|k| info.and_then(|i| i.get(*k)).and_then(Value::as_str))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                zycode_harness::file_lock::set_client(Some(&label.join(" ")));
+                Ok(self.initialize())
+            }
             "authenticate" => Ok(json!({})),
             "session/new" => self.new_session(params),
             "session/load" => self.load_session(params, true).await,
@@ -226,6 +242,8 @@ impl Agent {
             }
             "session/set_config_option" => self.set_config_option(params).await,
             "session/set_mode" => self.set_mode(params),
+            // Register item X1 (an extension method: `_` on the wire).
+            "_pi/session/delete" => self.delete_session(params).await,
             other => Err(RpcError::method_not_found(other)),
         }
     }
@@ -277,7 +295,8 @@ impl Agent {
                 "title": "pi-rust ACP agent",
                 "version": env!("CARGO_PKG_VERSION"),
             },
-            "_meta": {"pi/capabilities": {}},
+            // One writer per chat (X11): `session_in_use`, and `pi/synced` replays.
+            "_meta": {"pi/capabilities": {"singleWriter": true}},
         })
     }
 
@@ -387,6 +406,7 @@ impl Agent {
             cwd,
             inner: tokio::sync::Mutex::new(SessionInner {
                 messages: convert_to_llm(&context.messages),
+                write_error: None,
                 file,
             }),
             run: Mutex::new(None),
@@ -440,6 +460,7 @@ impl Agent {
             .map_err(|e| RpcError::internal(e.to_string()))?;
         self.reserved.lock().unwrap().insert(id.clone());
         let state = self.register(file, PathBuf::from(&cwd), &params);
+        self.queue_session_notices(&state.id, &params);
         Ok(self.session_response(&state, true))
     }
 
@@ -466,7 +487,7 @@ impl Agent {
         if let Some(open) = open {
             self.stop_run(&open).await?;
         }
-        // A config fixed while the agent runs (`--setup` in a terminal) counts from here.
+        // A config fixed while the agent runs (an edit of `agent.toml`) counts from here.
         if self.config().default_choice().provider == MOCK_PROVIDER {
             let fresh = load_config(&self.config().home);
             *self.config.lock().unwrap() = fresh;
@@ -516,6 +537,7 @@ impl Agent {
                 }
             }
         };
+        self.queue_session_notices(&state.id, &params);
         Ok(self.session_response(&state, false))
     }
 
@@ -527,6 +549,44 @@ impl Agent {
             self.stop_run(&state).await?;
         }
         Ok(json!({}))
+    }
+
+    /// `pi/session/delete` (register item X1): end the session as `session/close` does, forget
+    /// it, and delete its file. Idempotent. A chat that another process writes is not deleted
+    /// under it (X11).
+    async fn delete_session(&self, params: Value) -> RpcResult {
+        let raw = params.get("sessionId").or_else(|| params.get("session_id"));
+        let Some(id) = raw
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(RpcError::invalid_params(
+                json!({"reason": "sessionId is required", "method": "pi/session/delete"}),
+            ));
+        };
+        let id = id.to_string();
+        let metadata = self.repo.find(&id);
+        let held = match &metadata {
+            Some(meta) => Some(
+                zycode_harness::file_lock::try_hold(&meta.path)
+                    .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?,
+            ),
+            None => None,
+        };
+        let state = self.sessions.lock().unwrap().remove(&id);
+        self.reserved.lock().unwrap().remove(&id);
+        if let Some(state) = state {
+            self.stop_run(&state).await?;
+        }
+        if let Some(meta) = &metadata {
+            let deleted = self.repo.delete(meta);
+            drop(held);
+            // The lock file is removed after the lock is let go (Windows keeps an open one).
+            zycode_harness::file_lock::discard(&meta.path);
+            deleted.map_err(|e| RpcError::internal(e.to_string()))?;
+        }
+        Ok(json!({"sessionId": id, "deleted": true}))
     }
 
     fn list_sessions(&self, params: Value) -> RpcResult {
@@ -575,11 +635,13 @@ impl Agent {
                         json!({"configId": config_id, "value": value, "reason": "unknown model"}),
                     ));
                 };
-                *state.model_id.lock().unwrap() = choice.id.clone();
+                // Saved first: a refused or failed write changes nothing (Python raises too).
                 let mut inner = state.inner.lock().await;
-                if let Err(error) = inner.file.append_model_change(&choice.provider, &choice.id) {
-                    tracing::warn!(%error, session = %id, "could not save the model change");
-                }
+                inner
+                    .file
+                    .append_model_change(&choice.provider, &choice.id)
+                    .map_err(|e| write_error(&id, &e))?;
+                *state.model_id.lock().unwrap() = choice.id.clone();
             }
             "thinking_level" => {
                 let Some(level) = ThinkingLevel::parse(text) else {
@@ -587,11 +649,12 @@ impl Agent {
                         json!({"configId": config_id, "value": value, "reason": "unknown thinking level"}),
                     ));
                 };
-                *state.thinking.lock().unwrap() = level;
                 let mut inner = state.inner.lock().await;
-                if let Err(error) = inner.file.append_thinking_level_change(level.as_str()) {
-                    tracing::warn!(%error, session = %id, "could not save the thinking level");
-                }
+                inner
+                    .file
+                    .append_thinking_level_change(level.as_str())
+                    .map_err(|e| write_error(&id, &e))?;
+                *state.thinking.lock().unwrap() = level;
             }
             "mode" => {
                 self.select_mode(&state, text, json!({"configId": config_id, "value": value}))?
@@ -613,6 +676,11 @@ impl Agent {
     ) -> Result<(), RpcError> {
         // Only `ask` can be chosen here: pi-rust v1 has no Auto, and `always-approve` comes
         // from `agent.toml` or the pager's own notification (decision D6 of the Auto design).
+        // The mode the session is in already is accepted too, so that a client that sends the
+        // current value back is not refused (Python's `_select_mode`).
+        if value == state.mode().as_str() {
+            return Ok(());
+        }
         if value != "ask" {
             let mut data = detail;
             data["reason"] = "unknown mode".into();
@@ -628,6 +696,56 @@ impl Agent {
         let mode = str_param(&params, "modeId").unwrap_or("");
         self.select_mode(&state, mode, json!({"modeId": mode}))?;
         Ok(json!({}))
+    }
+
+    /// The notices of a session that is set up (`_deferred_session_setup`): the settings of
+    /// `agent.toml` that were not used, and the MCP servers of the client that are not
+    /// connected. They go out after the response ([`Agent::send_notices`]): a client knows the
+    /// session only from the response on (zed-industries/zed#60199).
+    fn queue_session_notices(&self, session_id: &str, params: &Value) {
+        let mut texts = Vec::new();
+        let notes = self.config().notes;
+        if !notes.is_empty() {
+            texts.push(config_notes_message(&notes));
+        }
+        let names: Vec<String> = params
+            .get("mcpServers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|server| {
+                server
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("(no name)")
+                    .to_string()
+            })
+            .collect();
+        if let Some(text) = ignored_mcp_servers_notice(&names) {
+            tracing::warn!(
+                count = names.len(),
+                session = session_id,
+                names = %names.join(", "),
+                "ignoring the MCP servers the client passed"
+            );
+            texts.push(text);
+        }
+        if !texts.is_empty() {
+            let mut queued = self.notices.lock().unwrap();
+            queued.extend(texts.into_iter().map(|t| (session_id.to_string(), t)));
+        }
+    }
+
+    /// Send the notices that wait for the response of `session/new`, `session/load` or
+    /// `session/resume`. Call it after that response is written.
+    pub fn send_notices(&self) {
+        let queued = std::mem::take(&mut *self.notices.lock().unwrap());
+        for (session_id, text) in queued {
+            self.update(
+                &session_id,
+                crate::projection::chunk("agent_message_chunk", &text, None),
+            );
+        }
     }
 
     fn update(&self, session_id: &str, update: Value) {
@@ -687,10 +805,23 @@ impl Agent {
 
     async fn run_turn_unguarded(self: &Arc<Self>, turn: Turn) -> RpcResult {
         let token = turn.token.clone();
+        let state = turn.state.clone();
+        // One writer per session file (X11): the turn holds the file from start to end, after it
+        // took in what another process wrote.
+        let path = turn.state.inner.lock().await.file.path().to_path_buf();
+        let _held = hold_for_turn(&path)
+            .await
+            .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?;
+        self.take_in_other_writes(&turn.state).await?;
         let result = self
             .run_prompt(&turn.state, prompt_message(&turn.blocks), token.clone())
             .await;
         drop(turn);
+        // A write that failed stopped the turn (`persist`): the client learns that the chat is
+        // not saved, as from Python (-32603, or `session_in_use`).
+        if let Some(error) = state.inner.lock().await.write_error.take() {
+            return Err(error);
+        }
         let stop_reason = match result {
             _ if token.is_cancelled() => "cancelled",
             Ok(reason) => reason,
@@ -719,6 +850,7 @@ impl Agent {
         let stream_fn: Arc<dyn StreamFn> = if !self.mock && choice.provider == MOCK_PROVIDER {
             Arc::new(NoModel(zycode_llm::no_model_message(
                 &config.agent_toml().display().to_string(),
+                false,
             )))
         } else {
             self.stream_fn.clone()
@@ -830,14 +962,59 @@ impl Agent {
         })
     }
 
+    /// Write a message of the turn. The message joins the model's history only once it is
+    /// written. A failed write stops the turn, which then answers with the error (Python's
+    /// harness raises it): the user must not see a normal answer that the chat does not keep.
     fn persist(&self, state: &SessionState, inner: &mut SessionInner, message: &Message) {
-        inner.messages.push(message.clone());
-        if let Err(error) = inner.file.append_message(message) {
-            tracing::warn!(%error, session = %state.id, "could not write the session file");
+        if inner.write_error.is_some() {
+            return;
+        }
+        match inner.file.append_message(message) {
+            Ok(_) => inner.messages.push(message.clone()),
+            Err(error) => {
+                inner.write_error = Some(write_error(&state.id, &error));
+                if let Some(token) = state.run.lock().unwrap().as_ref() {
+                    token.cancel();
+                }
+                return;
+            }
         }
         if !inner.file.is_deferred() {
             self.reserved.lock().unwrap().remove(&state.id);
         }
+    }
+
+    /// Take in what another process wrote to the chat since this one read it (X11). The client
+    /// gets those messages as history (`isReplay` and `pi/synced`) before the turn's updates,
+    /// and the model sees them.
+    async fn take_in_other_writes(&self, state: &SessionState) -> Result<(), RpcError> {
+        let mut inner = state.inner.lock().await;
+        inner.write_error = None;
+        inner.file.sync().map_err(|e| write_error(&state.id, &e))?;
+        let synced = inner.file.take_synced();
+        if synced.is_empty() {
+            return Ok(());
+        }
+        tracing::info!(session = %state.id, entries = synced.len(), "took in entries that another process wrote");
+        for entry in &synced {
+            if entry.get("type").and_then(Value::as_str) != Some("message") {
+                continue;
+            }
+            let Some(Ok(message)) = entry
+                .get("message")
+                .map(|m| serde_json::from_value::<Message>(m.clone()))
+            else {
+                continue;
+            };
+            for mut update in project_replay(&message) {
+                if let Some(meta) = update.get_mut("_meta").and_then(Value::as_object_mut) {
+                    meta.insert("pi/synced".into(), true.into());
+                }
+                self.update(&state.id, update);
+            }
+        }
+        inner.messages = convert_to_llm(&inner.file.build_context().messages);
+        Ok(())
     }
 }
 
@@ -962,4 +1139,101 @@ pub fn resolve_home() -> PathBuf {
     zycode_protocol::home::resolve_home(None)
         .map(|h| h.read_path)
         .unwrap_or_else(|| Path::new(".").join(".zycode"))
+}
+
+/// Wait up to `RUN_WAIT` for the session file's lock without blocking a thread.
+async fn hold_for_turn(
+    path: &Path,
+) -> Result<zycode_harness::file_lock::HoldGuard, zycode_harness::file_lock::Busy> {
+    use zycode_harness::file_lock::{POLL, RUN_WAIT, try_hold};
+    let deadline = std::time::Instant::now() + RUN_WAIT;
+    loop {
+        match try_hold(path) {
+            Ok(guard) => return Ok(guard),
+            Err(busy) if std::time::Instant::now() >= deadline => return Err(busy),
+            Err(_) => tokio::time::sleep(POLL).await,
+        }
+    }
+}
+
+/// The answer to a request that would write a session another process is writing (X11;
+/// `session_in_use_error` of `agent.py`).
+pub fn session_in_use_error(holder: Option<&Map<String, Value>>) -> RpcError {
+    let mut shown = Map::new();
+    if let Some(holder) = holder {
+        for key in ["client", "pid", "since"] {
+            if let Some(value) = holder.get(key) {
+                shown.insert(key.into(), value.clone());
+            }
+        }
+    }
+    let who = zycode_harness::file_lock::describe_holder(Some(&shown));
+    let message = format!(
+        "This chat is in use in another zycode process{who}: one process writes a chat at a time. Try again when its turn there has ended."
+    );
+    let mut data = json!({"reason": "session_in_use", "message": message});
+    if !shown.is_empty() {
+        data["holder"] = Value::Object(shown);
+    }
+    RpcError {
+        code: -32602,
+        message,
+        data: Some(data),
+    }
+}
+
+/// A failed write of the session file as an answer: `session_in_use` when another process holds
+/// the file, else an internal error that says the chat was not saved.
+fn write_error(session_id: &str, error: &zycode_harness::SessionError) -> RpcError {
+    if let zycode_harness::SessionError::Busy(busy) = error {
+        return session_in_use_error(busy.holder.as_ref());
+    }
+    tracing::warn!(%error, session = %session_id, "could not write the session file");
+    RpcError::internal(format!("This chat could not be saved: {error}"))
+}
+
+/// `config_notes_message` of `auto_mode.py`.
+pub fn config_notes_message(notes: &[String]) -> String {
+    let mut lines = vec!["Settings in agent.toml that are not used:".to_string()];
+    lines.extend(notes.iter().map(|n| format!("- {n}")));
+    lines.join("\n")
+}
+
+/// The notice about the MCP servers that the client passed (`mcp_notice.py`): names only (a
+/// server's `env`, `headers`, `args` and `url` can hold tokens). pi-rust has no MCP client and
+/// no extension that could take them over.
+pub fn ignored_mcp_servers_notice(names: &[String]) -> Option<String> {
+    const MAX_NAMES: usize = 8;
+    const MAX_NAME_CHARS: usize = 60;
+    if names.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = names
+        .iter()
+        .map(|name| {
+            let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if line.chars().count() > MAX_NAME_CHARS {
+                let cut: String = line.chars().take(MAX_NAME_CHARS - 3).collect();
+                format!("{}...", cut.trim_end())
+            } else {
+                line
+            }
+        })
+        .collect();
+    let mut shown = lines
+        .iter()
+        .take(MAX_NAMES)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if lines.len() > MAX_NAMES {
+        shown.push_str(&format!(", and {} more", lines.len() - MAX_NAMES));
+    }
+    let single = lines.len() == 1;
+    let noun = if single { "server" } else { "servers" };
+    let its = if single { "its" } else { "their" };
+    Some(format!(
+        "The client passed {} MCP {noun} ({shown}). This agent does not connect to MCP servers, so {its} tools are not available in this session.",
+        lines.len()
+    ))
 }

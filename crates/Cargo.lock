@@ -2186,6 +2186,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror",
+ "tracing",
  "uuid",
  "zycode-core",
 ]

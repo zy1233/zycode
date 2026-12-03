@@ -28,6 +28,9 @@ pub enum SessionError {
     },
     #[error("{0}")]
     Io(#[from] std::io::Error),
+    /// Another process holds the session file for writing (X11).
+    #[error("Session file {} is being written by another process{}", .0.path.display(), crate::file_lock::describe_holder(.0.holder.as_ref()))]
+    Busy(crate::file_lock::Busy),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -357,6 +360,8 @@ pub struct Session {
     consumed: u64,
     /// The taken-in bytes end inside a line (a whole entry with no newline): write "\n" first.
     newline_due: bool,
+    /// Entries that another process wrote, taken in by `sync` and not yet handed out.
+    synced: Vec<Entry>,
 }
 
 /// The whole lines of `data`, the bytes they take, and whether the last one has no newline
@@ -395,6 +400,7 @@ impl Session {
             deferred,
             consumed: 0,
             newline_due: false,
+            synced: Vec::new(),
         };
         if !deferred {
             session.consumed = session.write_all(None)?;
@@ -427,6 +433,7 @@ impl Session {
             deferred: false,
             consumed: used as u64,
             newline_due: open_end,
+            synced: Vec::new(),
         };
         for (n, line) in lines.enumerate() {
             let value: Value =
@@ -538,10 +545,90 @@ impl Session {
         Ok(text.len() as u64)
     }
 
-    /// Refuse to append to a file that ends inside a line this session did not take in
-    /// (`_ensure_current`): the new entry would be glued onto it, and both lines lost.
-    /// `true` when another process appended whole lines since this session read the file.
-    fn check_end(&self) -> Result<bool, SessionError> {
+    /// Hold the file for writing (`file_lock`), waiting up to `wait` for another process.
+    /// A turn holds it from start to end; the writes of the turn hold it again.
+    pub fn hold(
+        &self,
+        wait: std::time::Duration,
+    ) -> Result<crate::file_lock::HoldGuard, SessionError> {
+        crate::file_lock::hold(&self.path, wait).map_err(SessionError::Busy)
+    }
+
+    /// Take in the whole lines that another process appended since this session last read or
+    /// wrote the file (`JsonlSessionStorage.sync`); their entries back, in file order. Call it
+    /// holding the file, so no writer of this version is in the middle of a line.
+    pub fn sync(&mut self) -> Result<Vec<Entry>, SessionError> {
+        use std::io::{Read as _, Seek as _};
+        if self.deferred {
+            return Ok(Vec::new());
+        }
+        let mut file = std::fs::File::open(&self.path)?;
+        let size = file.metadata()?.len();
+        if size < self.consumed {
+            return self.reload();
+        }
+        if size == self.consumed {
+            return Ok(Vec::new());
+        }
+        file.seek(std::io::SeekFrom::Start(self.consumed))?;
+        let mut data = Vec::new();
+        file.read_to_end(&mut data)?;
+        let (raw_lines, used, open_end) = whole_lines(&data);
+        let mut new = Vec::new();
+        for raw in raw_lines {
+            let Ok(text) = std::str::from_utf8(raw) else {
+                continue;
+            };
+            let text = text.strip_suffix('\r').unwrap_or(text);
+            if text.trim().is_empty() {
+                continue;
+            }
+            let Ok(Value::Object(entry)) = serde_json::from_str::<Value>(text) else {
+                return Err(SessionError::InvalidSession {
+                    path: self.path.display().to_string(),
+                    message: "another process appended a line that is not a JSON object".into(),
+                });
+            };
+            if str_of(&entry, "id").is_some_and(|id| self.by_id.contains_key(id)) {
+                continue;
+            }
+            self.take_in(entry.clone());
+            new.push(entry);
+        }
+        if used > 0 {
+            self.consumed += used as u64;
+            self.newline_due = open_end;
+        }
+        self.synced.extend(new.iter().cloned());
+        Ok(new)
+    }
+
+    /// The file is shorter than what was taken in: it was replaced. Read all of it again.
+    fn reload(&mut self) -> Result<Vec<Entry>, SessionError> {
+        let fresh = Session::open(&self.path)?;
+        let known: std::collections::HashSet<String> = self.by_id.keys().cloned().collect();
+        let new: Vec<Entry> = fresh
+            .entries
+            .iter()
+            .filter(|e| str_of(e, "id").is_none_or(|id| !known.contains(id)))
+            .cloned()
+            .collect();
+        let synced = std::mem::take(&mut self.synced);
+        *self = fresh;
+        self.synced = synced;
+        self.synced.extend(new.iter().cloned());
+        Ok(new)
+    }
+
+    /// The entries that another process wrote and `sync` took in since the last call.
+    pub fn take_synced(&mut self) -> Vec<Entry> {
+        std::mem::take(&mut self.synced)
+    }
+
+    /// Refuse to append to a file that changed since it was taken in (`_ensure_current`). Under
+    /// the lock and after `sync`, only a line that is not finished (a cut-off write, or a writer
+    /// that takes no lock) is left: the new entry would be glued onto it.
+    fn ensure_current(&self) -> Result<(), SessionError> {
         use std::io::{Read as _, Seek as _};
         let invalid = |message: String| SessionError::InvalidSession {
             path: self.path.display().to_string(),
@@ -549,33 +636,34 @@ impl Session {
         };
         let mut file = std::fs::File::open(&self.path)?;
         let size = file.metadata()?.len();
-        if size < self.consumed {
-            return Err(invalid(
-                "changed after this process read it (it is shorter now); open it again before anything is appended".into(),
-            ));
-        }
         if size == self.consumed {
-            return Ok(false);
+            return Ok(());
         }
-        // Lines that another process appended: pi-rust takes no lock yet (plan §6, item 4),
-        // so it appends after them when they are whole.
-        file.seek(std::io::SeekFrom::Start(self.consumed))?;
-        let mut rest = Vec::new();
-        file.read_to_end(&mut rest)?;
-        if rest.last() != Some(&b'\n') {
-            return Err(invalid(format!(
-                "ends with an unfinished line ({} bytes: a write that was cut off). Nothing is appended to it until that line is removed.",
-                rest.len() - rest.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1)
-            )));
+        if size > self.consumed {
+            file.seek(std::io::SeekFrom::Start(self.consumed))?;
+            let mut rest = Vec::new();
+            file.read_to_end(&mut rest)?;
+            if !rest.contains(&b'\n') {
+                return Err(invalid(format!(
+                    "ends with an unfinished line ({} bytes: a write that was cut off). Nothing is appended to it until that line is removed.",
+                    rest.len()
+                )));
+            }
         }
-        Ok(true)
+        Err(invalid(
+            "changed after this process read it (another process wrote to it); it has to be read again before anything is appended".into(),
+        ))
     }
 
     /// Append an entry of `kind` with the given fields; returns its id.
     ///
-    /// A deferred session keeps entries in memory until one of them is a message; then the
-    /// header and all entries go to disk at once.
+    /// The write holds the file (`Session.writing`) and first takes in what another process
+    /// appended, so the entry's parent is the newest leaf of the file. A deferred session keeps
+    /// entries in memory until one of them is a message; then the header and all entries go to
+    /// disk at once.
     pub fn append(&mut self, kind: &str, fields: Entry) -> Result<String, SessionError> {
+        let _held = self.hold(crate::file_lock::WRITE_WAIT)?;
+        self.sync()?;
         let id = self.new_entry_id();
         let mut entry = Map::new();
         entry.insert("type".into(), kind.into());
@@ -604,10 +692,9 @@ impl Session {
             self.take_in(entry);
             return Ok(id);
         }
-        let grew = self.check_end()?;
+        self.ensure_current()?;
         let mut line = entry_line(&entry);
-        // After lines of another process the file ends with a newline already.
-        if self.newline_due && !grew {
+        if self.newline_due {
             line.insert(0, '\n');
         }
         let mut file = std::fs::OpenOptions::new().append(true).open(&self.path)?;

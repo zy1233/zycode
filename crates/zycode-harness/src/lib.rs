@@ -1,6 +1,7 @@
 //! `zycode-harness`: JSONL v3 sessions of `pi-rust`, compatible with pi v3 and `pi-python`
 //! (`pi_agent_harness/session/`).
 
+pub mod file_lock;
 pub mod repo;
 pub mod session;
 pub mod time;

@@ -267,10 +267,8 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
     );
 
     // The session file holds the turn: user, assistant (tool call), tool result, assistant.
-    let sessions: Vec<_> = std::fs::read_dir(home.path().join("sessions"))
-        .unwrap()
-        .collect();
-    let text = std::fs::read_to_string(sessions[0].as_ref().unwrap().path()).unwrap();
+    // (`sessions/` also holds `.locks/`, the folder of the single-writer locks.)
+    let text = std::fs::read_to_string(session_file(home.path())).unwrap();
     let roles: Vec<String> = text
         .lines()
         .skip(1)
@@ -344,7 +342,7 @@ async fn a_turn_with_no_model_says_what_to_do() {
         .unwrap()
         .to_string();
     assert!(
-        text.starts_with("Error: No model is set. Run the agent with --setup"),
+        text.starts_with("Error: No model is set. Add a [model] table to "),
         "{text}"
     );
     assert_eq!(client.close().await, 0);
@@ -732,6 +730,257 @@ async fn a_session_in_always_approve_lists_that_mode() {
     assert_eq!(
         refused["error"]["data"],
         json!({"modeId": "bogus", "reason": "unknown mode"})
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+fn session_file(home: &Path) -> std::path::PathBuf {
+    std::fs::read_dir(home.join("sessions"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .unwrap()
+}
+
+async fn prompt(client: &mut Client, session: &str, text: &str) -> Value {
+    client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_failed_session_write_ends_the_turn_with_an_error() {
+    // cursor review #16: a write that fails is not only logged; the turn answers an error, as
+    // in Python, and nothing is glued onto the file.
+    let (url, _requests) = fake_model(vec![text_reply("one"), text_reply("three")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "ask");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    assert_eq!(
+        prompt(&mut client, &session, "first").await["result"]["stopReason"],
+        "end_turn"
+    );
+    // A write that was cut off: the file ends with an unfinished line.
+    let path = session_file(home.path());
+    let before = std::fs::read(&path).unwrap();
+    let mut cut = before.clone();
+    cut.extend_from_slice(b"{\"type\": \"mess");
+    std::fs::write(&path, &cut).unwrap();
+    let failed = prompt(&mut client, &session, "second").await;
+    assert_eq!(failed["error"]["code"], -32603, "{failed}");
+    let message = failed["error"]["data"]["details"].as_str().unwrap();
+    assert!(message.contains("could not be saved"), "{message}");
+    assert!(message.contains("unfinished line"), "{message}");
+    assert_eq!(std::fs::read(&path).unwrap(), cut, "nothing is appended");
+    // With the cut-off line gone, the chat goes on from what is on disk.
+    std::fs::write(&path, &before).unwrap();
+    assert_eq!(
+        prompt(&mut client, &session, "third").await["result"]["stopReason"],
+        "end_turn"
+    );
+    let users: Vec<String> = session_entries(home.path())
+        .iter()
+        .filter(|e| e["type"] == "message" && e["message"]["role"] == "user")
+        .map(|e| {
+            e["message"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(users, ["first", "third"]);
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn pi_session_delete_ends_the_chat_and_deletes_its_file() {
+    // Register item X1.
+    let (url, _requests) = fake_model(vec![text_reply("one")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "ask");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut client, &session, "first").await;
+    let path = session_file(home.path());
+    let lock = zycode_lock_path(&path);
+    assert!(lock.exists(), "a write took the lock");
+
+    let blank = client
+        .call("_pi/session/delete", json!({"sessionId": "  "}))
+        .await;
+    assert_eq!(blank["error"]["code"], -32602);
+    assert_eq!(
+        blank["error"]["data"],
+        json!({"reason": "sessionId is required", "method": "pi/session/delete"})
+    );
+
+    let deleted = client
+        .call("_pi/session/delete", json!({"session_id": session}))
+        .await;
+    assert_eq!(
+        deleted["result"],
+        json!({"sessionId": session, "deleted": true})
+    );
+    assert!(!path.exists());
+    assert!(!lock.exists());
+    // The chat is gone: no turn, no listing; a second delete is no error.
+    let gone = prompt(&mut client, &session, "again").await;
+    assert!(gone.get("error").is_some(), "{gone}");
+    let listed = client
+        .call("session/list", json!({"cwd": home.path()}))
+        .await;
+    assert_eq!(listed["result"]["sessions"], json!([]));
+    let again = client
+        .call("_pi/session/delete", json!({"sessionId": session}))
+        .await;
+    assert_eq!(again["result"]["deleted"], true);
+    assert_eq!(client.close().await, 0);
+}
+
+fn zycode_lock_path(session_file: &Path) -> std::path::PathBuf {
+    let name = format!(
+        "{}.lock",
+        session_file.file_name().unwrap().to_string_lossy()
+    );
+    session_file.parent().unwrap().join(".locks").join(name)
+}
+
+#[tokio::test]
+async fn set_mode_accepts_the_mode_the_session_is_in() {
+    // Python's `_select_mode`: a client that sends the current value back is not refused, also
+    // for a mode that it could not choose itself.
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), "http://127.0.0.1:9/v1", "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap();
+    let same = client
+        .call(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": "always-approve"}),
+        )
+        .await;
+    assert!(same.get("result").is_some(), "{same}");
+    let same = client
+        .call(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": "mode", "value": "always-approve"}),
+        )
+        .await;
+    assert!(same.get("result").is_some(), "{same}");
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn session_setup_tells_about_unused_settings_and_mcp_servers_after_its_response() {
+    // cursor review #20: the notes of `agent.toml` and the MCP servers of the client are not
+    // dropped without a word. They come after the response, when the client knows the session.
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("agent.toml"),
+        "thinking_level = \"bogus\"\n[model]\nprovider = \"openai\"\nmodel_id = \"m\"\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+    )
+    .unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let servers = json!([
+        {"name": "files", "command": "mcp-files", "args": ["--token", "secret-token"], "env": []},
+        {"type": "http", "name": "web", "url": "https://mcp.example/?key=secret-key", "headers": []}
+    ]);
+    let new = client
+        .call(
+            "session/new",
+            json!({"cwd": home.path(), "mcpServers": servers}),
+        )
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    // `model_id` was read: the model of the session is `m`, not the mock.
+    let current = new["result"]["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "model")
+        .map(|o| o["currentValue"].clone());
+    assert_eq!(current, Some(json!("m")));
+    client.call("session/list", json!({})).await;
+    let response_at = client
+        .seen
+        .iter()
+        .position(|m| m.get("method").is_none() && m["result"]["sessionId"] == session)
+        .unwrap();
+    let texts: Vec<(usize, String)> = client
+        .seen
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m["method"] == "session/update"
+                && m["params"]["sessionId"] == session
+                && m["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+        })
+        .map(|(i, m)| {
+            (
+                i,
+                m["params"]["update"]["content"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts.iter().all(|(i, _)| *i > response_at));
+    assert!(
+        texts[0].1.starts_with(
+            "Settings in agent.toml that are not used:\n- thinking_level in agent.toml must be"
+        ),
+        "{}",
+        texts[0].1
+    );
+    assert_eq!(
+        texts[1].1,
+        "The client passed 2 MCP servers (files, web). This agent does not connect to MCP servers, so their tools are not available in this session."
+    );
+    assert!(!texts.iter().any(|(_, t)| t.contains("secret")));
+
+    // `session/resume` sets a session up too.
+    client.seen.clear();
+    client
+        .call(
+            "session/resume",
+            json!({"sessionId": session, "cwd": home.path(), "mcpServers": []}),
+        )
+        .await;
+    client.call("session/list", json!({})).await;
+    let notes = client.updates("agent_message_chunk");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Settings in agent.toml")
     );
     assert_eq!(client.close().await, 0);
 }
