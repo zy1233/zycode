@@ -176,6 +176,11 @@ pub fn convert_messages(model: &Model, context: &LlmContext) -> Vec<Value> {
                         entry
                     })
                     .collect();
+                // Nothing to send (a failed message whose cut-off calls were dropped, or an
+                // empty answer): pi-ai skips it, and some providers refuse it with HTTP 400.
+                if calls.is_empty() && text.is_empty() {
+                    continue;
+                }
                 let mut entry = Map::new();
                 entry.insert("role".into(), "assistant".into());
                 if calls.is_empty() {

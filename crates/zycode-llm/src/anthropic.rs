@@ -135,6 +135,12 @@ pub fn convert_messages(model: &Model, messages: &[Message]) -> Vec<Value> {
                         }));
                     }
                 }
+                // The API refuses an assistant message whose last block is thinking. A failed
+                // message whose cut-off call was dropped, or a `length` stop right after the
+                // thinking, leaves one: every later request would get HTTP 400.
+                while blocks.last().is_some_and(|b| b["type"] == "thinking") {
+                    blocks.pop();
+                }
                 if !blocks.is_empty() {
                     push("assistant", blocks);
                 }
