@@ -1,0 +1,20 @@
+[package]
+name = "zycode-llm"
+description = "pi-rust stream functions: mock and OpenAI-format streaming"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+zycode-core.workspace = true
+
+[dev-dependencies]
+serde.workspace = true

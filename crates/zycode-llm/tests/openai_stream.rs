@@ -1,0 +1,227 @@
+//! `OpenAiStream` against a local fake server.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures::StreamExt;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
+use zycode_core::stream::{LlmContext, StreamOptions};
+use zycode_core::{
+    AssistantEventKind, AssistantMessage, ContentBlock, Message, Model, StopReason, StreamFn,
+    UserMessage,
+};
+use zycode_llm::OpenAiStream;
+
+/// One canned answer: a status and a body (SSE text for 200).
+#[derive(Clone)]
+struct Answer {
+    status: u16,
+    body: String,
+    /// Wait this long before the body.
+    stall: Duration,
+}
+
+/// Serves the answers in order, one per connection; records each request body.
+async fn fake_server(answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let bodies = Arc::new(Mutex::new(Vec::new()));
+    let seen = bodies.clone();
+    tokio::spawn(async move {
+        for answer in answers {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = Vec::new();
+            let mut tmp = [0u8; 4096];
+            let body_start = loop {
+                let n = socket.read(&mut tmp).await.unwrap();
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..body_start]).to_lowercase();
+            let length: usize = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .map(|v| v.trim().parse().unwrap())
+                .unwrap_or(0);
+            while buf.len() < body_start + length {
+                let n = socket.read(&mut tmp).await.unwrap();
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            seen.lock()
+                .unwrap()
+                .push(serde_json::from_slice(&buf[body_start..]).unwrap());
+            let kind = if answer.status == 200 {
+                "text/event-stream"
+            } else {
+                "application/json"
+            };
+            let head = format!(
+                "HTTP/1.1 {} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                answer.status,
+                answer.body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            tokio::time::sleep(answer.stall).await;
+            let _ = socket.write_all(answer.body.as_bytes()).await;
+            let _ = socket.shutdown().await;
+        }
+    });
+    (url, bodies)
+}
+
+fn sse(chunks: &[Value]) -> String {
+    let mut out: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+    out.push_str("data: [DONE]\n\n");
+    out
+}
+
+fn ok(body: String) -> Answer {
+    Answer {
+        status: 200,
+        body,
+        stall: Duration::ZERO,
+    }
+}
+
+fn fast_stream() -> OpenAiStream {
+    let mut s = OpenAiStream::new();
+    s.retry_base_delay = Duration::from_millis(5);
+    s
+}
+
+fn context() -> LlmContext {
+    LlmContext {
+        system_prompt: Some("sys".into()),
+        messages: vec![Message::User(UserMessage::text("hi"))],
+        tools: vec![],
+    }
+}
+
+async fn run(
+    stream_fn: &OpenAiStream,
+    model: &Model,
+    options: StreamOptions,
+) -> (Vec<AssistantEventKind>, AssistantMessage) {
+    let mut stream = stream_fn.stream(model, context(), options).await;
+    let mut kinds = Vec::new();
+    let mut last = None;
+    while let Some(event) = stream.next().await {
+        kinds.push(event.kind.clone());
+        last = Some(event.partial);
+    }
+    (kinds, last.unwrap())
+}
+
+#[tokio::test]
+async fn streams_thinking_text_tool_calls_and_usage() {
+    let body = sse(&[
+        json!({"choices": [{"delta": {"reasoning_content": "let me "}}]}),
+        json!({"choices": [{"delta": {"reasoning_content": "see"}}]}),
+        json!({"choices": [{"delta": {"content": "Reading."}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_1", "function": {"name": "read", "arguments": "{\"pa"}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "th\":\"a.txt\"}"}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        json!({"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 7, "total_tokens": 19, "completion_tokens_details": {"reasoning_tokens": 3}}}),
+    ]);
+    let (url, bodies) = fake_server(vec![ok(body)]).await;
+    let mut model = Model::new("openai", "gpt-test");
+    model.base_url = Some(url);
+    let (kinds, message) = run(&fast_stream(), &model, StreamOptions::default()).await;
+
+    assert!(matches!(kinds.first(), Some(AssistantEventKind::Start)));
+    assert!(matches!(kinds.last(), Some(AssistantEventKind::Done { reason: StopReason::ToolUse })));
+    assert_eq!(message.stop_reason, StopReason::ToolUse);
+    assert_eq!(
+        message.content[0],
+        ContentBlock::Thinking {
+            thinking: "let me see".into(),
+            signature: None
+        }
+    );
+    assert_eq!(message.content[1].as_text(), Some("Reading."));
+    let call = message.tool_calls().next().unwrap();
+    assert_eq!((call.id.as_str(), call.name.as_str()), ("call_1", "read"));
+    assert_eq!(call.arguments, json!({"path": "a.txt"}));
+    assert_eq!(
+        (message.usage.input, message.usage.output, message.usage.reasoning_tokens),
+        (12, 7, 3)
+    );
+
+    let request = &bodies.lock().unwrap()[0];
+    assert_eq!(request["model"], "gpt-test");
+    assert_eq!(request["stream"], true);
+    assert_eq!(request["messages"][0], json!({"role": "system", "content": "sys"}));
+}
+
+#[tokio::test]
+async fn retries_a_server_error_before_the_first_chunk() {
+    let (url, bodies) = fake_server(vec![
+        Answer {
+            status: 503,
+            body: "{\"error\":\"busy\"}".into(),
+            stall: Duration::ZERO,
+        },
+        ok(sse(&[json!({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})])),
+    ])
+    .await;
+    let mut model = Model::new("openai", "m");
+    model.base_url = Some(url);
+    let options = StreamOptions {
+        max_retries: 2,
+        ..Default::default()
+    };
+    let (_, message) = run(&fast_stream(), &model, options).await;
+    assert_eq!(message.stop_reason, StopReason::Stop);
+    assert_eq!(message.text(), "ok");
+    assert_eq!(bodies.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_client_error_fails_at_once_and_says_why() {
+    let (url, bodies) = fake_server(vec![Answer {
+        status: 400,
+        body: "{\"error\":{\"message\":\"bad model\"}}".into(),
+        stall: Duration::ZERO,
+    }])
+    .await;
+    let mut model = Model::new("openai", "m");
+    model.base_url = Some(url);
+    let options = StreamOptions {
+        max_retries: 2,
+        ..Default::default()
+    };
+    let (kinds, message) = run(&fast_stream(), &model, options).await;
+    assert!(matches!(kinds.last(), Some(AssistantEventKind::Error { reason: StopReason::Error, .. })));
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert!(message.error_message.unwrap().starts_with("HTTP 400: "));
+    assert_eq!(bodies.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn cancel_ends_the_stream_as_aborted() {
+    let (url, _) = fake_server(vec![Answer {
+        status: 200,
+        body: sse(&[json!({"choices": [{"delta": {"content": "late"}}]})]),
+        stall: Duration::from_secs(5),
+    }])
+    .await;
+    let mut model = Model::new("openai", "m");
+    model.base_url = Some(url);
+    let signal = CancellationToken::new();
+    let options = StreamOptions {
+        signal: signal.clone(),
+        ..Default::default()
+    };
+    let canceller = signal.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        canceller.cancel();
+    });
+    let (_, message) = run(&fast_stream(), &model, options).await;
+    assert_eq!(message.stop_reason, StopReason::Aborted);
+}
