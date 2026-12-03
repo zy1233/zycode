@@ -11,6 +11,7 @@ on:
       - "crates/zycode-protocol/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
+      - "vscode/agent-assets.json"
       - ".github/workflows/desktop-app.yml"
   push:
     branches: [main]
@@ -19,6 +20,7 @@ on:
       - "crates/zycode-protocol/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
+      - "vscode/agent-assets.json"
       - ".github/workflows/desktop-app.yml"
   workflow_dispatch:
 
@@ -44,12 +46,15 @@ jobs:
           - os: ubuntu-24.04
             target: linux
             artifact_file: zycode-linux.tar.gz
+            agent_target: linux-x64
           - os: macos-latest
             target: macos
             artifact_file: zycode-macos.tar.gz
+            agent_target: darwin-arm64
           - os: windows-latest
             target: windows
             artifact_file: zycode-setup.exe
+            agent_target: win32-x64
 
     steps:
       - uses: actions/checkout@v7
@@ -119,20 +124,38 @@ jobs:
         working-directory: crates
         run: cargo build --release --bin zycode-daemon
 
-      - name: Co-locate zycode-daemon & archive packaged app (Unix)
+      - name: Fetch SHA-256 verified standalone zycode-agent (${{ matrix.target }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET="${{ matrix.agent_target }}"
+          if [ "${{ matrix.target }}" = "macos" ]; then
+            if [ "$(uname -m)" = "arm64" ]; then
+              TARGET="darwin-arm64"
+            else
+              TARGET="darwin-x64"
+            fi
+          fi
+          node -e "import('./vscode/scripts/fetch-agent.mjs').then(m => m.installAgent('${TARGET}')).then(p => console.log('Installed verified agent:', p))"
+          ls -lh vscode/bin/
+
+      - name: Co-locate zycode-daemon & zycode-agent and archive packaged app (Unix)
         if: matrix.target != 'windows'
         shell: bash
         run: |
           set -euo pipefail
           DAEMON="crates/target/release/zycode-daemon"
+          AGENT="vscode/bin/zycode-agent"
           DIST="apps/zycode-app/dist/${{ matrix.target }}"
           OUT="apps/zycode-app/dist/upload-${{ matrix.target }}"
+          test -f "$AGENT"
           rm -rf "$OUT"
           mkdir -p "$OUT"
           if [ "${{ matrix.target }}" = "linux" ]; then
             test -d "$DIST/zycode"
             cp "$DAEMON" "$DIST/zycode/zycode-daemon"
-            chmod +x "$DIST/zycode/zycode-daemon" "$DIST/zycode/zycode"
+            cp "$AGENT" "$DIST/zycode/zycode-agent"
+            chmod +x "$DIST/zycode/zycode-daemon" "$DIST/zycode/zycode-agent" "$DIST/zycode/zycode"
             tar -C "$DIST" -czf "$OUT/zycode-linux.tar.gz" zycode
           fi
           if [ "${{ matrix.target }}" = "macos" ]; then
@@ -140,8 +163,9 @@ jobs:
             for app_bundle in "$DIST"/*.app; do
               if [ -d "$app_bundle/Contents/MacOS" ]; then
                 cp "$DAEMON" "$app_bundle/Contents/MacOS/zycode-daemon"
-                chmod +x "$app_bundle/Contents/MacOS/zycode-daemon"
-                # Re-sign bundle ad-hoc after injecting zycode-daemon so Apple Silicon does not SIGKILL.
+                cp "$AGENT" "$app_bundle/Contents/MacOS/zycode-agent"
+                chmod +x "$app_bundle/Contents/MacOS/zycode-daemon" "$app_bundle/Contents/MacOS/zycode-agent"
+                # Re-sign bundle ad-hoc after injecting daemon + agent so Apple Silicon does not SIGKILL.
                 codesign --force --deep --sign - "$app_bundle"
                 codesign --verify --deep --strict "$app_bundle"
                 APP_NAMES+=("$(basename "$app_bundle")")
@@ -155,12 +179,13 @@ jobs:
           fi
           ls -lh "$OUT"
 
-      - name: Bundle zycode-daemon.exe into Windows installer & smoke-verify
+      - name: Bundle zycode-daemon.exe & zycode-agent.exe into Windows installer & smoke-verify
         if: matrix.target == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $daemon = "crates\target\release\zycode-daemon.exe"
+          $agent = "vscode\bin\zycode-agent.exe"
           $dist = "apps\zycode-app\dist\windows"
           $appDir = Join-Path $dist "zycode"
           $iss = Join-Path $dist "zycode.iss"
@@ -168,18 +193,20 @@ jobs:
           $out = "apps\zycode-app\dist\upload-windows"
 
           if (-not (Test-Path $daemon)) { throw "Missing release daemon: $daemon" }
+          if (-not (Test-Path $agent)) { throw "Missing verified standalone agent: $agent" }
           if (-not (Test-Path (Join-Path $appDir "zycode.exe"))) { throw "Missing packaged app: $appDir\zycode.exe" }
           if (-not (Test-Path $iss)) { throw "Missing Inno Setup script: $iss" }
 
-          # Inject zycode-daemon.exe beside zycode.exe before compiling the Inno Setup installer.
+          # Inject zycode-daemon.exe and zycode-agent.exe beside zycode.exe before compiling the Inno Setup installer.
           Copy-Item $daemon (Join-Path $appDir "zycode-daemon.exe") -Force
+          Copy-Item $agent (Join-Path $appDir "zycode-agent.exe") -Force
 
           # Drop the pre-daemon installer, prior ISCC Output dir, and portable zip so only the rebuilt installer ships.
           Remove-Item $setupExe -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dist "Output") -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dist "zycode.zip") -Force -ErrorAction SilentlyContinue
 
-          # Locate Inno Setup 6 compiler (ISCC.exe) and rebuild zycode-setup.exe with zycode-daemon.exe included.
+          # Locate Inno Setup 6 compiler (ISCC.exe) and rebuild zycode-setup.exe with daemon + agent included.
           $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
           $iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
           if (-not $iscc) {
@@ -200,7 +227,7 @@ jobs:
             throw "Rebuilt installer missing under $dist\Output or $dist"
           }
 
-          # Smoke-test silent installation and verify zycode.exe + zycode-daemon.exe are installed side-by-side.
+          # Smoke-test silent installation and verify zycode.exe + zycode-daemon.exe + zycode-agent.exe are installed side-by-side.
           $smokeDir = Join-Path $env:RUNNER_TEMP "zycode-install-smoke"
           if (Test-Path $smokeDir) { Remove-Item $smokeDir -Recurse -Force }
           $installProc = Start-Process -FilePath $rebuiltSetup -ArgumentList @(
@@ -215,8 +242,10 @@ jobs:
           }
           $installedApp = Join-Path $smokeDir "zycode.exe"
           $installedDaemon = Join-Path $smokeDir "zycode-daemon.exe"
+          $installedAgent = Join-Path $smokeDir "zycode-agent.exe"
           if (-not (Test-Path $installedApp)) { throw "zycode.exe missing after install in $smokeDir" }
           if (-not (Test-Path $installedDaemon)) { throw "zycode-daemon.exe missing after install in $smokeDir" }
+          if (-not (Test-Path $installedAgent)) { throw "zycode-agent.exe missing after install in $smokeDir" }
           & $installedDaemon --version
           if ($LASTEXITCODE -ne 0) { throw "Installed zycode-daemon.exe --version failed ($LASTEXITCODE)" }
           $uninst = Join-Path $smokeDir "unins000.exe"
@@ -237,7 +266,7 @@ jobs:
           set -euo pipefail
           BIN=$(find apps/zycode-app/dist/linux -maxdepth 3 -type f -executable -name 'zycode' | head -n 1)
           test -n "$BIN"
-          ls -lh "$BIN" "$(dirname "$BIN")/zycode-daemon"
+          ls -lh "$BIN" "$(dirname "$BIN")/zycode-daemon" "$(dirname "$BIN")/zycode-agent"
           ldd "$BIN" | head -n 30
           timeout 5s xvfb-run -a "$BIN" || [ $? -eq 124 ]
 
