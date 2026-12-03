@@ -729,7 +729,7 @@ async fn e2e_auto_mode_startup_notice_stays_idle_and_history_reloads() {
         .await
         .expect("create auto session");
 
-    let (_att, mut rx1) = client1
+    let (att, mut rx1) = client1
         .attach(AttachRequest {
             session_id: created.session_id.clone(),
             last_epoch: None,
@@ -738,10 +738,15 @@ async fn e2e_auto_mode_startup_notice_stays_idle_and_history_reloads() {
         .await
         .expect("attach 1");
 
-    // Wait for deferred "Auto mode is on..." startup notice to arrive.
-    let mut saw_auto_notice = false;
+    // Check initial snapshot first (deferred Auto notice may already have arrived before attach),
+    // otherwise wait for it on the live stream.
+    let mut saw_auto_notice = att.snapshot.as_ref().is_some_and(|s| {
+        s.committed_messages
+            .iter()
+            .any(|m| m.role == "system" && m.text.contains("Auto mode is on"))
+    });
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while tokio::time::Instant::now() < deadline {
+    while !saw_auto_notice && tokio::time::Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
         match tokio::time::timeout(remaining, rx1.recv()).await {
             Ok(Some(env)) => {
