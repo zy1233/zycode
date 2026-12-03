@@ -28,14 +28,20 @@ async fn fake_server(answers: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<Seen
     let record = seen.clone();
     tokio::spawn(async move {
         for (status, body) in answers {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
             let mut tmp = [0u8; 8192];
-            let start = loop {
-                let n = socket.read(&mut tmp).await.unwrap();
-                buf.extend_from_slice(&tmp[..n]);
-                if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break p + 4;
+            // A client that closes without a request (a cancelled one) gets no answer.
+            let (mut socket, mut buf, start) = 'conn: loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                loop {
+                    let n = socket.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 {
+                        continue 'conn;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break 'conn (socket, buf, p + 4);
+                    }
                 }
             };
             let head = String::from_utf8_lossy(&buf[..start]).to_string();

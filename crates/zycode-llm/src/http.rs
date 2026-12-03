@@ -160,11 +160,18 @@ pub async fn post(
 ) -> Outcome {
     let mut attempt = 0u32;
     loop {
+        // A cancelled run sends no request (the loop asks for one more answer after a cancel).
+        if signal.is_cancelled() {
+            b.fail(true, ABORTED);
+            send_all(b, tx);
+            return Outcome::Ended;
+        }
         let mut request = http.client.post(url).json(body);
         for (name, value) in headers {
             request = request.header(*name, value);
         }
         let sent = tokio::select! {
+            biased;
             _ = signal.cancelled() => {
                 b.fail(true, ABORTED);
                 send_all(b, tx);
@@ -202,6 +209,7 @@ pub async fn post(
         attempt += 1;
         tracing::debug!(%message, attempt, "retrying the model request");
         tokio::select! {
+            biased;
             _ = signal.cancelled() => {
                 b.fail(true, ABORTED);
                 send_all(b, tx);
@@ -226,6 +234,7 @@ pub async fn read_sse(
     let mut decoder = SseDecoder::default();
     loop {
         let next = tokio::select! {
+            biased;
             _ = signal.cancelled() => {
                 b.fail(true, ABORTED);
                 send_all(b, tx);

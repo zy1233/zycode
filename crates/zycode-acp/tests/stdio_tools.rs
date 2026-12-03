@@ -19,14 +19,20 @@ async fn fake_model(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let record = seen.clone();
     tokio::spawn(async move {
         for body in bodies {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = Vec::new();
             let mut tmp = [0u8; 8192];
-            let start = loop {
-                let n = socket.read(&mut tmp).await.unwrap();
-                buf.extend_from_slice(&tmp[..n]);
-                if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                    break p + 4;
+            // A client that closes without a request (a cancelled one) gets no answer.
+            let (mut socket, mut buf, start) = 'conn: loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                loop {
+                    let n = socket.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 {
+                        continue 'conn;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break 'conn (socket, buf, p + 4);
+                    }
                 }
             };
             let head = String::from_utf8_lossy(&buf[..start]).to_lowercase();
@@ -564,12 +570,19 @@ async fn loading_a_session_while_its_turn_runs_waits_for_the_turn_to_end() {
         )
         .await;
     assert!(load.get("error").is_none(), "{load}");
-    let prompt = client
-        .seen
-        .iter()
-        .find(|m| m["id"] == 99)
-        .cloned()
-        .expect("the turn ended before the load answered");
+    // The turn ended before the load answered, but its answer can come after the load's
+    // (both requests write to stdout on their own).
+    let prompt = loop {
+        if let Some(found) = client.seen.iter().find(|m| m["id"] == 99) {
+            break found.clone();
+        }
+        let line = tokio::time::timeout(Duration::from_secs(5), client.stdout.next_line())
+            .await
+            .expect("the cancelled turn answers")
+            .unwrap()
+            .unwrap();
+        client.seen.push(serde_json::from_str(&line).unwrap());
+    };
     assert_eq!(prompt["result"]["stopReason"], "cancelled");
 
     let next = client

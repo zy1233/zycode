@@ -61,12 +61,23 @@ fn find_repo_root(start: &Path) -> PathBuf {
     }
 }
 
+/// What makes two names one file (Python's `_identity`): `AGENTS.md` and `AGENTS.MD` are both
+/// candidates, and on a case-insensitive file system (the macOS and Windows default) they name
+/// the same file, which must reach the prompt once.
 fn identity(path: &Path) -> String {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if let Ok(meta) = std::fs::metadata(path) {
             return format!("{}:{}", meta.dev(), meta.ino());
+        }
+    }
+    // Windows: the final path of the open file (`GetFinalPathNameByHandleW`) has the case of
+    // the name on disk, so both spellings give one string.
+    #[cfg(not(unix))]
+    {
+        if let Ok(real) = std::fs::canonicalize(path) {
+            return real.display().to_string();
         }
     }
     path.display().to_string()
