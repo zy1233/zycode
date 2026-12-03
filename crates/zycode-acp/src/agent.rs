@@ -640,7 +640,7 @@ impl Agent {
             agent: self.clone(),
             state: state.clone(),
             projector: Mutex::new(Projector::default()),
-            last_stop: Mutex::new(StopReason::Stop),
+            last_stop: Mutex::new((StopReason::Stop, None)),
         };
         let result = run_agent_loop(
             vec![Message::User(user)],
@@ -670,12 +670,8 @@ impl Agent {
             );
             return Err(error.clone());
         }
-        let stop = *sink.last_stop.lock().unwrap();
-        Ok(match stop {
-            StopReason::Aborted => "cancelled",
-            StopReason::Length => "max_tokens",
-            _ => "end_turn",
-        })
+        let (stop, error) = sink.last_stop.lock().unwrap().clone();
+        Ok(stop_reason(stop, error.as_deref()))
     }
 
     async fn ask_permission(
@@ -808,7 +804,29 @@ struct TurnSink {
     agent: Arc<Agent>,
     state: Arc<SessionState>,
     projector: Mutex<Projector>,
-    last_stop: Mutex<StopReason>,
+    last_stop: Mutex<(StopReason, Option<String>)>,
+}
+
+/// The ACP stop reason of the last assistant message (`agent._stop_reason`).
+pub fn stop_reason(stop: StopReason, error: Option<&str>) -> &'static str {
+    match stop {
+        StopReason::Aborted => "cancelled",
+        StopReason::Length => "max_tokens",
+        StopReason::Error => {
+            let err = error.unwrap_or("").to_lowercase();
+            if err.contains(&zycode_core::MAX_TURNS_MESSAGE.to_lowercase()) {
+                "max_turn_requests"
+            } else if ["refus", "policy", "filter", "safety"]
+                .iter()
+                .any(|w| err.contains(w))
+            {
+                "refusal"
+            } else {
+                "end_turn"
+            }
+        }
+        _ => "end_turn",
+    }
 }
 
 #[async_trait]
@@ -821,7 +839,7 @@ impl EventSink for TurnSink {
         }
         if let AgentEventKind::MessageEnd { message } = &event.kind {
             if let Message::Assistant(a) = message {
-                *self.last_stop.lock().unwrap() = a.stop_reason;
+                *self.last_stop.lock().unwrap() = (a.stop_reason, a.error_message.clone());
             }
             let mut inner = self.state.inner.lock().await;
             self.agent.persist(&self.state, &mut inner, message);

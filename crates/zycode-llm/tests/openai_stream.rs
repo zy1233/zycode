@@ -90,7 +90,7 @@ fn ok(body: String) -> Answer {
 
 fn fast_stream() -> OpenAiStream {
     let mut s = OpenAiStream::new();
-    s.retry_base_delay = Duration::from_millis(5);
+    s.http.retry_base_delay = Duration::from_millis(5);
     s
 }
 

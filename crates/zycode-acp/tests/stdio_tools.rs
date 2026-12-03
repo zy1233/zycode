@@ -400,3 +400,107 @@ async fn cancel_ends_a_running_bash_call_as_cancelled() {
     assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(client.close().await, 0);
 }
+
+/// A whole tool turn with a provider other than OpenAI: what the second request carries.
+async fn two_requests(provider: &str, first: String, second: String) -> Vec<Value> {
+    let (url, requests) = fake_model(vec![first, second]).await;
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("agent.toml"),
+        format!(
+            "permission = \"always-approve\"\nthinking_level = \"high\"\n[model]\nprovider = \"{provider}\"\nid = \"m-1\"\nbase_url = \"{url}\"\napi_key_env = \"FAKE_KEY\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(home.path().join("a.txt"), "alpha\n").unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let result = client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "read a.txt"}]}),
+        )
+        .await;
+    assert_eq!(result["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        client.updates("agent_thought_chunk")[0]["content"]["text"],
+        "look"
+    );
+    assert_eq!(client.close().await, 0);
+    requests.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn anthropic_turn_replays_signed_thinking_and_pairs_the_tool_result() {
+    let events = |list: &[Value]| -> String {
+        list.iter()
+            .map(|e| format!("event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap()))
+            .collect()
+    };
+    let first = events(&[
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "look"}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "S1"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "read", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"a.txt\"}"}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let second = events(&[
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "It says alpha."}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let requests = two_requests("anthropic", first, second).await;
+    let messages = requests[1]["messages"].as_array().unwrap();
+    // thinking_level = "high" and no `reasoning` setting: the model counts as one that thinks.
+    assert_eq!(requests[1]["thinking"]["budget_tokens"], 20_000);
+    assert_eq!(
+        messages[1]["content"][0],
+        json!({"type": "thinking", "thinking": "look", "signature": "S1"})
+    );
+    assert_eq!(messages[1]["content"][1]["id"], "toolu_1");
+    let result = &messages[2]["content"][0];
+    assert_eq!(result["type"], "tool_result");
+    assert_eq!(result["tool_use_id"], "toolu_1");
+    assert_eq!(result["content"], "alpha\n");
+    // The breakpoint is the last user or tool-result message before the newest one.
+    assert_eq!(
+        messages[0]["content"][0]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
+}
+
+#[tokio::test]
+async fn gemini_turn_gives_the_signature_back_on_the_function_call() {
+    let data =
+        |list: &[Value]| -> String { list.iter().map(|e| format!("data: {e}\n\n")).collect() };
+    let first = data(&[
+        json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "look", "thought": true}]}}]}),
+        json!({"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": "read", "args": {"path": "a.txt"}}, "thoughtSignature": "G1"}]}, "finishReason": "STOP"}]}),
+    ]);
+    let second = data(&[
+        json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "It says alpha."}]}, "finishReason": "STOP"}]}),
+    ]);
+    let requests = two_requests("google_genai", first, second).await;
+    assert_eq!(
+        requests[0]["generationConfig"]["thinkingConfig"],
+        json!({"includeThoughts": true, "thinkingLevel": "HIGH"})
+    );
+    let contents = requests[1]["contents"].as_array().unwrap();
+    assert_eq!(contents[1]["role"], "model");
+    assert_eq!(contents[1]["parts"][0]["functionCall"]["name"], "read");
+    assert_eq!(contents[1]["parts"][0]["thoughtSignature"], "G1");
+    assert_eq!(
+        contents[2]["parts"][0],
+        json!({"functionResponse": {"name": "read", "response": {"output": "alpha\n"}}})
+    );
+}

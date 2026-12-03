@@ -89,16 +89,18 @@ impl ModelChoice {
 
     /// The key: the variable the entry names, else the provider's standard variable.
     pub fn api_key(&self) -> Option<String> {
-        let standard = match self.provider.to_ascii_lowercase().as_str() {
-            "openai" => Some("OPENAI_API_KEY"),
-            "anthropic" => Some("ANTHROPIC_API_KEY"),
-            "deepseek" => Some("DEEPSEEK_API_KEY"),
-            _ => None,
+        // The variables the provider's own SDK reads when it is given no key.
+        let standard: &[&str] = match self.provider.to_ascii_lowercase().as_str() {
+            "openai" => &["OPENAI_API_KEY"],
+            "anthropic" => &["ANTHROPIC_API_KEY"],
+            "deepseek" => &["DEEPSEEK_API_KEY"],
+            "google_genai" | "google" | "gemini" => &["GOOGLE_API_KEY", "GEMINI_API_KEY"],
+            _ => &[],
         };
         self.api_key_env
             .as_deref()
             .into_iter()
-            .chain(standard)
+            .chain(standard.iter().copied())
             .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
     }
 }

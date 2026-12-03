@@ -265,6 +265,7 @@ impl PartialBuilder {
             id: id.into(),
             name: name.into(),
             arguments: Value::Object(Default::default()),
+            thought_signature: None,
         }));
         self.open = Some(OpenBlock::ToolCall);
         let content_index = self.last_index();
@@ -282,6 +283,33 @@ impl PartialBuilder {
             content_index,
             delta: delta.to_string(),
         });
+    }
+
+    /// The signature of the open thinking block (Anthropic `signature_delta`).
+    pub fn thinking_signature(&mut self, signature: &str) {
+        if self.open != Some(OpenBlock::Thinking) || signature.is_empty() {
+            return;
+        }
+        let index = self.last_index();
+        if let ContentBlock::Thinking { signature: s, .. } = &mut self.message.content[index] {
+            s.get_or_insert_with(String::new).push_str(signature);
+        }
+    }
+
+    /// The signature of the open tool call (Gemini `thoughtSignature`).
+    pub fn tool_call_signature(&mut self, signature: &str) {
+        if self.open != Some(OpenBlock::ToolCall) || signature.is_empty() {
+            return;
+        }
+        let index = self.last_index();
+        if let ContentBlock::ToolCall(call) = &mut self.message.content[index] {
+            call.thought_signature = Some(signature.to_string());
+        }
+    }
+
+    /// Close the open block, if any (a provider says where a block ends).
+    pub fn end_block(&mut self) {
+        self.close_open();
     }
 
     pub fn set_usage(&mut self, usage: &Usage) {

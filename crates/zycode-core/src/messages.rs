@@ -22,6 +22,14 @@ pub struct ToolCall {
     pub name: String,
     #[serde(default = "empty_object")]
     pub arguments: Value,
+    /// Gemini's signature of the reasoning before this call (pi-ai's field name). Gemini 3
+    /// refuses a history whose first function call of a step comes back without it.
+    #[serde(
+        rename = "thoughtSignature",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub thought_signature: Option<String>,
 }
 
 fn empty_object() -> Value {

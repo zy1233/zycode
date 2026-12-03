@@ -58,11 +58,16 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 
 没有验证：Windows 与 macOS（本机不能下载 Windows target；靠 `crates-ci.yml`）、真实模型。
 
-### M2.1 配置与真实模型
+### M2.1 配置与真实模型（进行中）
 
-- `agent.toml` 的 `[model]`、`[[models]]`、`local.env`（不覆盖已有环境变量）。
-- Provider：OpenAI 格式（含 `thinking_format`、`replay_reasoning` 与 400/422 降级，Invariant 5）、DeepSeek 官方 API、Anthropic（`budget_tokens`、`signature` 往返）、Gemini。
-- `transform_messages`（跨 provider 回放：id 规范化、思考降级、去图片）。
+- [x] `agent.toml` 的 `[model]`、`[[models]]`、`local.env`（M2.0 已做）。
+- [x] `transform_messages`：工具调用 id 规范化（`call_` / `toolu_`）、思考降级、去图片；三种格式都先经过它。
+- [x] Anthropic Messages API（`provider = "anthropic"`）：`budget_tokens` 按级别，`max_tokens = budget + 8192`；`signature` 往返；系统提示词与滑动断点的 Prompt Caching；连续的工具结果合并为一条 user 消息；`refusal` 记为失败，ACP 停止原因为 `refusal`。
+- [x] Gemini：OpenAI 兼容层的 `thinking_format = "gemini"`（`extra_body.google.thinking_config`；Google 的主机自动选用，Gemini 2.5 除外；`<thought>` 标签拆分）；原生 Gemini API（`provider = "google_genai"`，也认 `google`、`gemini`）：`thinkingConfig`（Gemini 3 用 `thinkingLevel`，2.x 用 `thinkingBudget`）、函数调用的 `thoughtSignature` 往返、`SAFETY` 等结束原因记为失败。
+- [x] 重试：408、429、500、502、503、504、529 在首字节前重试，读 `Retry-After`（与 Python 的 `_RETRYABLE_STATUS` 相同）。
+- [ ] DeepSeek 官方 API：关闭时明确发 `thinking: disabled`，开启时回放 `reasoning_content`；`replay_reasoning` 与 400/422 降级（Invariant 5 的其余部分）。
+- [ ] 结构化输出（Invariant 7）。
+- [ ] 真实模型的端到端检查。
 - 验收：`tests/conformance/providers/` 的向量全过。
 
 ### M2.2 权限与工具契约
@@ -109,7 +114,10 @@ PI_ACP_CONTRACT_COMMAND="$PWD/target/release/pi-rust" \
 | 2 | 系统提示词 | 没有 pi 文档的几行（`pi-rust` 不带文档）、技能、`<git_status>`、`SYSTEM.md` / `APPEND_SYSTEM.md` 与 `agent.toml` 的提示词设置 | M2.3 |
 | 3 | 权限模式 | 没有 Auto。`agent.toml` 的 `auto`、`_meta.autoMode`、`pi/yolo_mode_changed` 的 `auto` 都按 `ask` 处理（fail closed，与 9b 同向）；`mode` 选项只有 `ask` | M2.4 |
 | 4 | 扩展项 | 没有 X9 steer、X10 `/btw`、X11 单写者锁；`initialize` 的 `pi/capabilities` 是空对象，客户端据此关掉这些功能。锁是建议性的：同时用 Python agent 与 `pi-rust` 写同一个会话可能分叉 | M2.3 |
-| 5 | Provider | 只有 OpenAI 格式（`provider = "openai"`，以及当作网关的 `"deepseek"`）；没有 Anthropic、Gemini 格式、DeepSeek 官方 API 的 `thinking: disabled`、`reasoning_content` 回放 | M2.1 |
+| 5 | Provider | 有 OpenAI 格式（`openai`，以及当作网关的 `deepseek`）、Anthropic、Gemini（OpenAI 兼容层与原生 API）。还没有 DeepSeek 官方 API 的 `thinking: disabled`、`reasoning_content` 回放与降级 | M2.1 |
+| 10 | Gemini 原生 API | `pi-python` 只经 LangChain 的 `init_chat_model` 访问 `google_genai`，不发思考参数；`pi-rust` 按 Invariant 5 发 `thinkingConfig`。工具参数的 schema 只留 Gemini 接受的键；失败的工具结果发 `{"error": …}`，其他发 `{"output": …}`；密钥读 `GOOGLE_API_KEY`，再读 `GEMINI_API_KEY` | 接受 |
+| 11 | Gemini 签名 | OpenAI 兼容层上，`pi-rust` 记下 `tool_calls[].extra_content.google.thought_signature` 并原样发回（存为工具调用的 `thoughtSignature`，pi-ai 的字段名；Python 读这类会话时保留该键）。`pi-python` 不发回 | 接受 |
+| 12 | Anthropic | 关闭思考且调用方未给值时 `max_tokens` 为 8192（LangChain 按模型选值）；没有 `signature` 的思考块（来自别的 provider）不发；失败消息里的工具调用、空的文本块不发（API 会拒绝）。`pi-python` 照发，会得到 400 | 接受 |
 | 6 | 会话 | 没有 compaction、`usage_update`、`available_commands_update`、`session_sync` | M2.3 |
 | 7 | `bash` | 不向命令暴露 `PI_*` 会话变量（只像 Python 一样把它们从环境里去掉）；Windows 上只杀 shell 本身 | M2.2 |
 | 8 | `agentInfo` | `name` 是 `pi-rust`，`version` 是 crate 版本 | 接受 |

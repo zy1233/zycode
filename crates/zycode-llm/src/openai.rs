@@ -3,28 +3,23 @@
 //! The message conversion follows `pi_agent_core/adapters/langchain_convert.py`; the thinking
 //! parameters follow `langchain_stream.py` (Invariant 5).
 
-use std::time::Duration;
-
 use async_trait::async_trait;
-use futures::StreamExt;
 use serde_json::{Map, Value, json};
-use tokio_util::sync::CancellationToken;
+use tokio::sync::mpsc::UnboundedSender;
+use zycode_core::model::ThinkingFormat;
 use zycode_core::stream::{LlmContext, PartialBuilder, StreamOptions};
 use zycode_core::{
-    AssistantStream, ContentBlock, Message, Model, StopReason, StreamFn, ThinkingLevel, Usage,
-    UserContent,
+    AssistantMessageEvent, AssistantStream, ContentBlock, Message, Model, StopReason, StreamFn,
+    ThinkingLevel, Usage, UserContent,
 };
 
-use crate::sse::SseDecoder;
+use crate::http::{self, HttpSettings, Outcome, send_all};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 const IMAGE_REMOVED: &str = "[image content removed]";
 
 pub struct OpenAiStream {
-    client: reqwest::Client,
-    /// The first wait before a retry; it doubles each time, up to `retry_max_delay`.
-    pub retry_base_delay: Duration,
-    pub retry_max_delay: Duration,
+    pub http: HttpSettings,
 }
 
 impl Default for OpenAiStream {
@@ -36,10 +31,64 @@ impl Default for OpenAiStream {
 impl OpenAiStream {
     pub fn new() -> Self {
         Self {
-            client: reqwest::Client::new(),
-            retry_base_delay: Duration::from_secs(1),
-            retry_max_delay: Duration::from_secs(30),
+            http: HttpSettings::default(),
         }
+    }
+}
+
+/// Gemini's `thinking_level` for a level (`_GEMINI_THINKING_LEVEL`): no step above `high`.
+pub fn gemini_level(level: ThinkingLevel) -> Option<&'static str> {
+    match level {
+        ThinkingLevel::Off => None,
+        ThinkingLevel::Minimal => Some("minimal"),
+        ThinkingLevel::Low => Some("low"),
+        ThinkingLevel::Medium => Some("medium"),
+        ThinkingLevel::High | ThinkingLevel::Xhigh | ThinkingLevel::Max => Some("high"),
+    }
+}
+
+/// Google's own OpenAI-compatible hosts (Gemini Developer API, Vertex AI).
+pub fn is_google_openai_api(base_url: Option<&str>) -> bool {
+    let Some(url) = base_url.map(str::trim).filter(|u| !u.is_empty()) else {
+        return false;
+    };
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let host = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    [
+        "generativelanguage.googleapis.com",
+        "aiplatform.googleapis.com",
+    ]
+    .iter()
+    .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+        || host.ends_with("-aiplatform.googleapis.com")
+}
+
+fn is_gemini_2_5(model_id: &str) -> bool {
+    let leaf = model_id.trim().to_ascii_lowercase();
+    let leaf = leaf.rsplit('/').next().unwrap_or("");
+    leaf.starts_with("gemini-2.5") || leaf.starts_with("gemini-2-5")
+}
+
+/// The thinking wire format: the model entry's, else `gemini` on Google's hosts (but not
+/// for Gemini 2.5, which takes `reasoning_effort`), else `openai`.
+pub fn thinking_format(model: &Model) -> ThinkingFormat {
+    if let Some(format) = model.thinking_format {
+        return format;
+    }
+    if is_google_openai_api(model.base_url.as_deref()) && !is_gemini_2_5(&model.model_id) {
+        ThinkingFormat::Gemini
+    } else {
+        ThinkingFormat::Openai
     }
 }
 
@@ -98,7 +147,8 @@ pub fn convert_messages(model: &Model, context: &LlmContext) -> Vec<Value> {
     let flush = |out: &mut Vec<Value>, pending: &mut Vec<Value>| {
         out.append(pending);
     };
-    for message in &context.messages {
+    let messages = crate::transform::transform_messages(context.messages.clone(), model);
+    for message in &messages {
         match message {
             Message::User(user) => {
                 flush(&mut out, &mut pending_images);
@@ -114,11 +164,16 @@ pub fn convert_messages(model: &Model, context: &LlmContext) -> Vec<Value> {
                 let calls: Vec<Value> = assistant
                     .tool_calls()
                     .map(|call| {
-                        json!({
+                        let mut entry = json!({
                             "id": call.id,
                             "type": "function",
                             "function": {"name": call.name, "arguments": call.arguments.to_string()},
-                        })
+                        });
+                        // Only Gemini gives one; it wants it back on the same call.
+                        if let Some(sig) = &call.thought_signature {
+                            entry["extra_content"] = json!({"google": {"thought_signature": sig}});
+                        }
+                        entry
                     })
                     .collect();
                 let mut entry = Map::new();
@@ -207,9 +262,22 @@ pub fn request_body(model: &Model, context: &LlmContext, options: &StreamOptions
         body.insert("tools".into(), Value::Array(tools));
     }
     if model.thinking_enabled(options.reasoning)
-        && let Some(effort) = options.reasoning.and_then(openai_effort)
+        && let Some(level) = options.reasoning
     {
-        body.insert("reasoning_effort".into(), effort.into());
+        if thinking_format(model) == ThinkingFormat::Gemini {
+            // Google's layer reads `extra_body` from the JSON root; `reasoning_effort` next to
+            // `thinking_config` is a 400 there.
+            if let Some(gemini) = gemini_level(level) {
+                body.insert(
+                    "extra_body".into(),
+                    json!({"google": {"thinking_config": {
+                        "include_thoughts": true, "thinking_level": gemini,
+                    }}}),
+                );
+            }
+        } else if let Some(effort) = openai_effort(level) {
+            body.insert("reasoning_effort".into(), effort.into());
+        }
     }
     if let Some(t) = options.temperature {
         body.insert("temperature".into(), t.into());
@@ -243,11 +311,37 @@ fn usage_of(value: &Value) -> Usage {
 }
 
 /// Applies the chunks of one response to the partial message.
-#[derive(Default)]
 struct ChunkState {
     /// Tool call indexes of the response, in the order they started.
     started: Vec<u64>,
     finish: Option<StopReason>,
+    /// `provider = "openai"` only: Gemini's thoughts inside the text (tags are parsed only
+    /// when the request asked for Gemini thinking).
+    splitter: Option<crate::thought::ThoughtTagSplitter>,
+}
+
+impl ChunkState {
+    fn new(model: &Model, options: &StreamOptions) -> Self {
+        let splitter = model.provider.eq_ignore_ascii_case("openai").then(|| {
+            crate::thought::ThoughtTagSplitter::new(
+                thinking_format(model) == ThinkingFormat::Gemini
+                    && model.thinking_enabled(options.reasoning),
+            )
+        });
+        Self {
+            started: Vec::new(),
+            finish: None,
+            splitter,
+        }
+    }
+
+    fn flush_splitter(&mut self, b: &mut PartialBuilder) {
+        if let Some(splitter) = self.splitter.as_mut() {
+            let (thinking, text) = splitter.flush();
+            b.thinking_delta(&thinking);
+            b.text_delta(&text);
+        }
+    }
 }
 
 impl ChunkState {
@@ -267,9 +361,19 @@ impl ChunkState {
                 b.thinking_delta(thinking);
             }
             if let Some(text) = delta.get("content").and_then(Value::as_str) {
-                b.text_delta(text);
+                let google_thought =
+                    delta.pointer("/extra_content/google/thought") == Some(&Value::Bool(true));
+                match self.splitter.as_mut() {
+                    Some(splitter) => {
+                        let (thinking, text) = splitter.feed(text, google_thought);
+                        b.thinking_delta(&thinking);
+                        b.text_delta(&text);
+                    }
+                    None => b.text_delta(text),
+                }
             }
             if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
+                self.flush_splitter(b);
                 for (pos, call) in calls.iter().enumerate() {
                     let index = call
                         .get("index")
@@ -288,6 +392,12 @@ impl ChunkState {
                     {
                         b.tool_call_delta(args);
                     }
+                    if let Some(sig) = call
+                        .pointer("/extra_content/google/thought_signature")
+                        .and_then(Value::as_str)
+                    {
+                        b.tool_call_signature(sig);
+                    }
                 }
             }
         }
@@ -300,139 +410,49 @@ impl ChunkState {
     }
 }
 
-enum Attempt {
-    /// The request failed before any data; it may be tried again.
-    Retry(String),
-    /// The request failed for good.
-    Fail(String),
-    Response(reqwest::Response),
-}
-
-impl OpenAiStream {
-    async fn send(&self, model: &Model, body: &Value, api_key: Option<&str>) -> Attempt {
-        let mut request = self.client.post(endpoint(model)).json(body);
-        if let Some(key) = api_key.filter(|k| !k.is_empty()) {
-            request = request.bearer_auth(key);
-        }
-        match request.send().await {
-            Err(e) => Attempt::Retry(format!("Request failed: {e}")),
-            Ok(response) if response.status().is_success() => Attempt::Response(response),
-            Ok(response) => {
-                let status = response.status();
-                let text = response.text().await.unwrap_or_default();
-                let text: String = text.chars().take(2000).collect();
-                let message = format!("HTTP {}: {}", status.as_u16(), text.trim());
-                if status.as_u16() == 429 || status.is_server_error() {
-                    Attempt::Retry(message)
-                } else {
-                    Attempt::Fail(message)
-                }
-            }
-        }
+async fn run(
+    http: HttpSettings,
+    model: Model,
+    context: LlmContext,
+    options: StreamOptions,
+    tx: UnboundedSender<AssistantMessageEvent>,
+) {
+    let mut b = PartialBuilder::new(&model);
+    b.start();
+    send_all(&mut b, &tx);
+    let body = request_body(&model, &context, &options);
+    let mut headers = Vec::new();
+    if let Some(key) = options.api_key.as_deref().filter(|k| !k.is_empty()) {
+        headers.push(("authorization", format!("Bearer {key}")));
     }
-
-    async fn run(
-        &self,
-        model: Model,
-        context: LlmContext,
-        options: StreamOptions,
-        tx: tokio::sync::mpsc::UnboundedSender<zycode_core::AssistantMessageEvent>,
-    ) {
-        let mut b = PartialBuilder::new(&model);
-        b.start();
-        let signal: CancellationToken = options.signal.clone();
-        let body = request_body(&model, &context, &options);
-        let send_all = |b: &mut PartialBuilder| {
-            for event in b.drain() {
-                let _ = tx.send(event);
-            }
-        };
-        send_all(&mut b);
-
-        let mut delay = self.retry_base_delay;
-        let mut attempts = 0;
-        let response = loop {
-            let attempt = tokio::select! {
-                _ = signal.cancelled() => {
-                    b.fail(true, "Operation aborted");
-                    send_all(&mut b);
-                    return;
-                }
-                a = self.send(&model, &body, options.api_key.as_deref()) => a,
-            };
-            match attempt {
-                Attempt::Response(r) => break r,
-                Attempt::Retry(message) if attempts < options.max_retries => {
-                    attempts += 1;
-                    tracing::debug!(%message, attempts, "retrying the model request");
-                    tokio::select! {
-                        _ = signal.cancelled() => {
-                            b.fail(true, "Operation aborted");
-                            send_all(&mut b);
-                            return;
-                        }
-                        _ = tokio::time::sleep(delay) => {}
-                    }
-                    delay = (delay * 2).min(self.retry_max_delay);
-                }
-                Attempt::Retry(message) | Attempt::Fail(message) => {
-                    b.fail(false, message);
-                    send_all(&mut b);
-                    return;
-                }
-            }
-        };
-
-        let mut bytes = response.bytes_stream();
-        let mut decoder = SseDecoder::default();
-        let mut state = ChunkState::default();
-        'read: loop {
-            let next = tokio::select! {
-                _ = signal.cancelled() => {
-                    b.fail(true, "Operation aborted");
-                    send_all(&mut b);
-                    return;
-                }
-                n = bytes.next() => n,
-            };
-            let (payloads, last) = match next {
-                Some(Ok(chunk)) => (decoder.feed(&chunk), false),
-                Some(Err(e)) => {
-                    b.fail(false, format!("Stream failed: {e}"));
-                    send_all(&mut b);
-                    return;
-                }
-                None => (decoder.finish().into_iter().collect(), true),
-            };
-            for payload in payloads {
-                if payload.trim() == "[DONE]" {
-                    break 'read;
-                }
-                match serde_json::from_str::<Value>(&payload) {
-                    Ok(chunk) => {
-                        if let Some(err) = chunk.get("error") {
-                            let message = err
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                                .unwrap_or_else(|| err.to_string());
-                            b.fail(false, message);
-                            send_all(&mut b);
-                            return;
-                        }
-                        state.apply(&mut b, &chunk);
-                        send_all(&mut b);
-                    }
-                    Err(e) => tracing::debug!(%e, "skipping a chunk that is not JSON"),
-                }
-            }
-            if last {
-                break;
-            }
-        }
-        b.done(state.finish.unwrap_or(StopReason::Stop));
-        send_all(&mut b);
+    let signal = options.signal.clone();
+    let response = match http::post(
+        &http,
+        &endpoint(&model),
+        &headers,
+        &body,
+        options.max_retries,
+        &signal,
+        &mut b,
+        &tx,
+    )
+    .await
+    {
+        Outcome::Response(r) => r,
+        Outcome::Ended => return,
+    };
+    let mut state = ChunkState::new(&model, &options);
+    let ok = http::read_sse(response, &signal, &mut b, &tx, |b, chunk| {
+        state.apply(b, chunk);
+        true
+    })
+    .await;
+    if !ok {
+        return;
     }
+    state.flush_splitter(&mut b);
+    b.done(state.finish.unwrap_or(StopReason::Stop));
+    send_all(&mut b, &tx);
 }
 
 #[async_trait]
@@ -444,21 +464,9 @@ impl StreamFn for OpenAiStream {
         options: StreamOptions,
     ) -> AssistantStream {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let this = OpenAiStream {
-            client: self.client.clone(),
-            retry_base_delay: self.retry_base_delay,
-            retry_max_delay: self.retry_max_delay,
-        };
-        let model = model.clone();
-        tokio::spawn(async move { this.run(model, context, options, tx).await });
-        Box::pin(tokio_stream_from(rx))
+        tokio::spawn(run(self.http.clone(), model.clone(), context, options, tx));
+        Box::pin(http::receiver_stream(rx))
     }
-}
-
-fn tokio_stream_from<T: Send + 'static>(
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<T>,
-) -> impl futures::Stream<Item = T> + Send {
-    futures::stream::poll_fn(move |cx| rx.poll_recv(cx))
 }
 
 #[cfg(test)]
@@ -499,9 +507,10 @@ mod tests {
         let model = Model::new("openai", "o");
         let mut assistant = AssistantMessage::empty("langchain", "openai", "o");
         assistant.content.push(ContentBlock::ToolCall(ToolCall {
-            id: "c1".into(),
+            id: "call_1".into(),
             name: "read".into(),
             arguments: json!({"path": "a"}),
+            thought_signature: None,
         }));
         let ctx = LlmContext {
             system_prompt: Some("sys".into()),
@@ -509,7 +518,7 @@ mod tests {
                 Message::User(UserMessage::text("hi")),
                 Message::Assistant(assistant),
                 Message::ToolResult(ToolResultMessage {
-                    tool_call_id: "c1".into(),
+                    tool_call_id: "call_1".into(),
                     tool_name: "read".into(),
                     content: vec![],
                     details: Value::Null,
@@ -529,7 +538,7 @@ mod tests {
         );
         assert_eq!(
             messages[3],
-            json!({"role": "tool", "tool_call_id": "c1", "content": "(empty)"})
+            json!({"role": "tool", "tool_call_id": "call_1", "content": "(empty)"})
         );
     }
 }
