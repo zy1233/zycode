@@ -68,7 +68,9 @@ pub fn read_text_output(
         let end_display = start_display + t.output_lines - 1;
         let next = end_display + 1;
         let notice = if t.truncated_by == Some(crate::truncate::TruncatedBy::Lines) {
-            format!("[Showing lines {start_display}-{end_display} of {total}. Use offset={next} to continue.]")
+            format!(
+                "[Showing lines {start_display}-{end_display} of {total}. Use offset={next} to continue.]"
+            )
         } else {
             format!(
                 "[Showing lines {start_display}-{end_display} of {total} ({} limit). Use offset={next} to continue.]",
@@ -147,8 +149,12 @@ impl AgentTool for ReadTool {
             });
         }
         let text = String::from_utf8_lossy(&data);
-        let (output, details) =
-            read_text_output(&text, path, opt_u64(&args, "offset"), opt_u64(&args, "limit"))?;
+        let (output, details) = read_text_output(
+            &text,
+            path,
+            opt_u64(&args, "offset"),
+            opt_u64(&args, "limit"),
+        )?;
         Ok(ToolResult::text(output).with_details(details))
     }
 }
@@ -258,7 +264,11 @@ impl AgentTool for LsTool {
                 let Ok(meta) = std::fs::metadata(scan_dir.join(&name)) else {
                     continue;
                 };
-                results.push(if meta.is_dir() { format!("{name}/") } else { name });
+                results.push(if meta.is_dir() {
+                    format!("{name}/")
+                } else {
+                    name
+                });
             }
             Ok::<_, String>((results, reached))
         })
@@ -317,8 +327,16 @@ mod tests {
 
     #[test]
     fn read_offset_and_limit_match_the_conformance_vector() {
-        let (out, _) = read_text_output("line1\nline2\nline3\nline4\nline5", "f", Some(2), Some(2)).unwrap();
-        assert_eq!(out, "line2\nline3\n\n[2 more lines in file. Use offset=4 to continue.]");
-        assert!(read_text_output("a", "f", Some(5), None).unwrap_err().contains("beyond end of file"));
+        let (out, _) =
+            read_text_output("line1\nline2\nline3\nline4\nline5", "f", Some(2), Some(2)).unwrap();
+        assert_eq!(
+            out,
+            "line2\nline3\n\n[2 more lines in file. Use offset=4 to continue.]"
+        );
+        assert!(
+            read_text_output("a", "f", Some(5), None)
+                .unwrap_err()
+                .contains("beyond end of file")
+        );
     }
 }

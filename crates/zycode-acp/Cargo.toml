@@ -1,0 +1,31 @@
+[package]
+name = "zycode-acp"
+description = "pi-rust: the Rust ACP agent of zycode (stdio)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "pi-rust"
+path = "src/main.rs"
+
+[dependencies]
+async-trait.workspace = true
+dunce.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+zycode-core.workspace = true
+zycode-harness.workspace = true
+zycode-llm.workspace = true
+zycode-protocol.workspace = true
+zycode-tools.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

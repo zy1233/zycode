@@ -20,11 +20,10 @@ use tokio_util::sync::CancellationToken;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ContentBlock, ToolResult};
 
-use crate::truncate::{
-    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationResult, format_size,
-    truncate_tail,
-};
 use crate::req_str;
+use crate::truncate::{
+    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationResult, format_size, truncate_tail,
+};
 
 pub const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
 const UPDATE_THROTTLE: Duration = Duration::from_millis(100);
@@ -271,7 +270,10 @@ impl OutputAccumulator {
         if self.temp_path.is_some() {
             return;
         }
-        let name = format!("pi-bash-{}.log", &uuid::Uuid::new_v4().simple().to_string()[..16]);
+        let name = format!(
+            "pi-bash-{}.log",
+            &uuid::Uuid::new_v4().simple().to_string()[..16]
+        );
         let path = std::env::temp_dir().join(name);
         if let Ok(mut f) = std::fs::File::create(&path) {
             for chunk in self.raw_chunks.drain(..) {
@@ -289,11 +291,12 @@ impl OutputAccumulator {
             self.total_lines > self.max_lines || self.total_decoded_bytes > self.max_bytes;
         t.truncated = truncated;
         t.truncated_by = if truncated {
-            t.truncated_by.or(Some(if self.total_decoded_bytes > self.max_bytes {
-                TruncatedBy::Bytes
-            } else {
-                TruncatedBy::Lines
-            }))
+            t.truncated_by
+                .or(Some(if self.total_decoded_bytes > self.max_bytes {
+                    TruncatedBy::Bytes
+                } else {
+                    TruncatedBy::Lines
+                }))
         } else {
             None
         };
@@ -314,7 +317,11 @@ impl OutputAccumulator {
     }
 }
 
-fn format_output(snapshot: &OutputSnapshot, last_line_bytes: usize, empty: &str) -> (String, Value) {
+fn format_output(
+    snapshot: &OutputSnapshot,
+    last_line_bytes: usize,
+    empty: &str,
+) -> (String, Value) {
     let t = &snapshot.truncation;
     let mut text = if snapshot.content.is_empty() {
         empty.to_string()
@@ -615,6 +622,7 @@ impl AgentTool for BashTool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn tool(dir: &Path) -> BashTool {
         BashTool {
             cwd: dir.to_path_buf(),
@@ -622,31 +630,50 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn noop() -> UpdateSink {
         Arc::new(|_| {})
     }
 
+    // The shell tests need a POSIX shell and process groups (as the Python suite does).
+    #[cfg(unix)]
     #[tokio::test]
     async fn output_exit_codes_and_order() {
         let dir = tempfile::tempdir().unwrap();
         let t = tool(dir.path());
         let r = t
-            .execute("1", json!({"command": "echo out; echo err >&2"}), CancellationToken::new(), noop())
+            .execute(
+                "1",
+                json!({"command": "echo out; echo err >&2"}),
+                CancellationToken::new(),
+                noop(),
+            )
             .await
             .unwrap();
         assert_eq!(r.content[0].as_text(), Some("out\nerr\n"));
         let e = t
-            .execute("2", json!({"command": "echo nope; exit 3"}), CancellationToken::new(), noop())
+            .execute(
+                "2",
+                json!({"command": "echo nope; exit 3"}),
+                CancellationToken::new(),
+                noop(),
+            )
             .await
             .unwrap_err();
         assert_eq!(e, "nope\n\n\nCommand exited with code 3");
         let r = t
-            .execute("3", json!({"command": "true"}), CancellationToken::new(), noop())
+            .execute(
+                "3",
+                json!({"command": "true"}),
+                CancellationToken::new(),
+                noop(),
+            )
             .await
             .unwrap();
         assert_eq!(r.content[0].as_text(), Some("(no output)"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn timeout_and_abort_kill_the_tree() {
         let dir = tempfile::tempdir().unwrap();

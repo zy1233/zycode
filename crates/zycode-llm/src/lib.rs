@@ -28,9 +28,7 @@ impl Default for ProviderRouter {
 
 /// The text a turn fails with when no model is configured (`config.no_model_message`).
 pub fn no_model_message(agent_toml: &str) -> String {
-    format!(
-        "No model is set. Run the agent with --setup, or add a [model] table to {agent_toml}."
-    )
+    format!("No model is set. Run the agent with --setup, or add a [model] table to {agent_toml}.")
 }
 
 #[async_trait]

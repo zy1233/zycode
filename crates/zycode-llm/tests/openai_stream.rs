@@ -134,7 +134,12 @@ async fn streams_thinking_text_tool_calls_and_usage() {
     let (kinds, message) = run(&fast_stream(), &model, StreamOptions::default()).await;
 
     assert!(matches!(kinds.first(), Some(AssistantEventKind::Start)));
-    assert!(matches!(kinds.last(), Some(AssistantEventKind::Done { reason: StopReason::ToolUse })));
+    assert!(matches!(
+        kinds.last(),
+        Some(AssistantEventKind::Done {
+            reason: StopReason::ToolUse
+        })
+    ));
     assert_eq!(message.stop_reason, StopReason::ToolUse);
     assert_eq!(
         message.content[0],
@@ -148,14 +153,21 @@ async fn streams_thinking_text_tool_calls_and_usage() {
     assert_eq!((call.id.as_str(), call.name.as_str()), ("call_1", "read"));
     assert_eq!(call.arguments, json!({"path": "a.txt"}));
     assert_eq!(
-        (message.usage.input, message.usage.output, message.usage.reasoning_tokens),
+        (
+            message.usage.input,
+            message.usage.output,
+            message.usage.reasoning_tokens
+        ),
         (12, 7, 3)
     );
 
     let request = &bodies.lock().unwrap()[0];
     assert_eq!(request["model"], "gpt-test");
     assert_eq!(request["stream"], true);
-    assert_eq!(request["messages"][0], json!({"role": "system", "content": "sys"}));
+    assert_eq!(
+        request["messages"][0],
+        json!({"role": "system", "content": "sys"})
+    );
 }
 
 #[tokio::test]
@@ -166,7 +178,9 @@ async fn retries_a_server_error_before_the_first_chunk() {
             body: "{\"error\":\"busy\"}".into(),
             stall: Duration::ZERO,
         },
-        ok(sse(&[json!({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})])),
+        ok(sse(&[
+            json!({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}),
+        ])),
     ])
     .await;
     let mut model = Model::new("openai", "m");
@@ -196,7 +210,13 @@ async fn a_client_error_fails_at_once_and_says_why() {
         ..Default::default()
     };
     let (kinds, message) = run(&fast_stream(), &model, options).await;
-    assert!(matches!(kinds.last(), Some(AssistantEventKind::Error { reason: StopReason::Error, .. })));
+    assert!(matches!(
+        kinds.last(),
+        Some(AssistantEventKind::Error {
+            reason: StopReason::Error,
+            ..
+        })
+    ));
     assert_eq!(message.stop_reason, StopReason::Error);
     assert!(message.error_message.unwrap().starts_with("HTTP 400: "));
     assert_eq!(bodies.lock().unwrap().len(), 1);

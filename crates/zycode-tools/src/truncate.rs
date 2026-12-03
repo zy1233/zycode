@@ -81,7 +81,13 @@ fn split_lines_for_counting(content: &str) -> Vec<&str> {
     lines
 }
 
-fn untruncated(content: &str, lines: usize, bytes: usize, max_lines: usize, max_bytes: usize) -> TruncationResult {
+fn untruncated(
+    content: &str,
+    lines: usize,
+    bytes: usize,
+    max_lines: usize,
+    max_bytes: usize,
+) -> TruncationResult {
     TruncationResult {
         content: content.to_string(),
         truncated: false,
@@ -217,7 +223,10 @@ mod tests {
         assert_eq!(r.truncated_by, Some(TruncatedBy::Lines));
         assert_eq!(r.total_lines, 3);
         let r = truncate_head("aaaa\nbb", 10, 6);
-        assert_eq!((r.content.as_str(), r.truncated_by), ("aaaa", Some(TruncatedBy::Bytes)));
+        assert_eq!(
+            (r.content.as_str(), r.truncated_by),
+            ("aaaa", Some(TruncatedBy::Bytes))
+        );
         assert!(truncate_head("toolong", 10, 3).first_line_exceeds_limit);
     }
 
@@ -234,6 +243,9 @@ mod tests {
     fn sizes() {
         assert_eq!(format_size(512), "512B");
         assert_eq!(format_size(50 * 1024), "50.0KB");
-        assert_eq!(truncate_line("abcdef", 3), ("abc... [truncated]".into(), true));
+        assert_eq!(
+            truncate_line("abcdef", 3),
+            ("abc... [truncated]".into(), true)
+        );
     }
 }

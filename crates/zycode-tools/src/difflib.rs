@@ -154,7 +154,13 @@ impl<'a> SequenceMatcher<'a> {
             && first.0 == Tag::Equal
         {
             let (t, i1, i2, j1, j2) = *first;
-            *first = (t, i1.max(i2.saturating_sub(n)), i2, j1.max(j2.saturating_sub(n)), j2);
+            *first = (
+                t,
+                i1.max(i2.saturating_sub(n)),
+                i2,
+                j1.max(j2.saturating_sub(n)),
+                j2,
+            );
         }
         if let Some(last) = codes.last_mut()
             && last.0 == Tag::Equal

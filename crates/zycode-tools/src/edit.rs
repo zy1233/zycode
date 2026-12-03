@@ -459,9 +459,21 @@ mod tests {
     #[test]
     fn exact_ambiguous_and_missing() {
         assert_eq!(edit("a\nb\nc\n", "b", "B").unwrap(), "a\nB\nc\n");
-        assert!(edit("dup\ndup\n", "dup", "x").unwrap_err().starts_with("Found 2 occurrences"));
-        assert!(edit("a", "z", "x").unwrap_err().starts_with("Could not find the exact text"));
-        assert!(edit("a", "a", "a").unwrap_err().starts_with("No changes made to f."));
+        assert!(
+            edit("dup\ndup\n", "dup", "x")
+                .unwrap_err()
+                .starts_with("Found 2 occurrences")
+        );
+        assert!(
+            edit("a", "z", "x")
+                .unwrap_err()
+                .starts_with("Could not find the exact text")
+        );
+        assert!(
+            edit("a", "a", "a")
+                .unwrap_err()
+                .starts_with("No changes made to f.")
+        );
     }
 
     #[test]
@@ -490,8 +502,16 @@ mod tests {
     fn crlf_round_trip() {
         let content = "alpha\r\nbeta\r\ngamma\r\n";
         let ending = detect_line_ending(content);
-        let (_, new) = apply_edits(&normalize_to_lf(content), &[("beta".into(), "BETA".into())], "f").unwrap();
-        assert_eq!(restore_line_endings(&new, ending), "alpha\r\nBETA\r\ngamma\r\n");
+        let (_, new) = apply_edits(
+            &normalize_to_lf(content),
+            &[("beta".into(), "BETA".into())],
+            "f",
+        )
+        .unwrap();
+        assert_eq!(
+            restore_line_endings(&new, ending),
+            "alpha\r\nBETA\r\ngamma\r\n"
+        );
     }
 
     #[test]
@@ -504,14 +524,22 @@ mod tests {
         );
         assert_eq!(first_changed_line(old, new), Some(6));
         // A one-line file: difflib writes a range of length 1 without the length.
-        assert_eq!(unified_patch("f", "a", "b", 4), "--- f\n+++ f\n@@ -1 +1 @@\n-a\n+b\n");
+        assert_eq!(
+            unified_patch("f", "a", "b", 4),
+            "--- f\n+++ f\n@@ -1 +1 @@\n-a\n+b\n"
+        );
     }
 
     #[test]
     fn prepares_legacy_arguments() {
         let args = prepare_edit_arguments(json!({"path": "p", "oldText": "a", "newText": "b"}));
-        assert_eq!(args, json!({"path": "p", "edits": [{"oldText": "a", "newText": "b"}]}));
-        let args = prepare_edit_arguments(json!({"path": "p", "edits": "[{\"oldText\":\"a\",\"newText\":\"b\"}]"}));
+        assert_eq!(
+            args,
+            json!({"path": "p", "edits": [{"oldText": "a", "newText": "b"}]})
+        );
+        let args = prepare_edit_arguments(
+            json!({"path": "p", "edits": "[{\"oldText\":\"a\",\"newText\":\"b\"}]"}),
+        );
         assert_eq!(args["edits"][0]["oldText"], "a");
     }
 }

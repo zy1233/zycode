@@ -63,8 +63,11 @@ pub(crate) fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 
 pub(crate) fn opt_u64(args: &Value, key: &str) -> Option<u64> {
     let v = args.get(key)?;
-    v.as_u64()
-        .or_else(|| v.as_f64().filter(|f| *f >= 0.0 && f.fract() == 0.0).map(|f| f as u64))
+    v.as_u64().or_else(|| {
+        v.as_f64()
+            .filter(|f| *f >= 0.0 && f.fract() == 0.0)
+            .map(|f| f as u64)
+    })
 }
 
 pub(crate) fn opt_bool(args: &Value, key: &str) -> bool {

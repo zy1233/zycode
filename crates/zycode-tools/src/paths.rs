@@ -41,11 +41,15 @@ pub fn normpath(path: &Path) -> PathBuf {
 }
 
 fn expand_user(path: &str) -> PathBuf {
-    if path == "~" || path.starts_with("~/") || path.starts_with("~\\") {
-        if let Some(home) = dirs::home_dir() {
-            let rest = path[1..].trim_start_matches(['/', '\\']);
-            return if rest.is_empty() { home } else { home.join(rest) };
-        }
+    if (path == "~" || path.starts_with("~/") || path.starts_with("~\\"))
+        && let Some(home) = dirs::home_dir()
+    {
+        let rest = path[1..].trim_start_matches(['/', '\\']);
+        return if rest.is_empty() {
+            home
+        } else {
+            home.join(rest)
+        };
     }
     PathBuf::from(path)
 }
@@ -167,7 +171,13 @@ mod tests {
     #[test]
     fn resolves_relative_and_absolute() {
         let cwd = Path::new("/work/proj");
-        assert_eq!(resolve_to_cwd("a/../b.txt", cwd), PathBuf::from("/work/proj/b.txt"));
-        assert_eq!(resolve_to_cwd("/etc/hosts", cwd), PathBuf::from("/etc/hosts"));
+        assert_eq!(
+            resolve_to_cwd("a/../b.txt", cwd),
+            PathBuf::from("/work/proj/b.txt")
+        );
+        assert_eq!(
+            resolve_to_cwd("/etc/hosts", cwd),
+            PathBuf::from("/etc/hosts")
+        );
     }
 }

@@ -1,0 +1,837 @@
+//! The ACP agent: session methods, prompts, permissions (`pi_agent_cli/agent.py`).
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
+use zycode_core::agent_loop::{BeforeToolCallContext, BeforeToolCallResult, LoopHooks};
+use zycode_core::{
+    AgentContext, AgentEvent, AgentEventKind, AgentLoopConfig, ContentBlock, EventSink,
+    ExecutionMode, LoopError, Message, StopReason, StreamFn, ThinkingLevel, ToolAnnotations,
+    UserContent, UserMessage, run_agent_loop,
+};
+use zycode_harness::{Session, SessionRepo, convert_to_llm, decode_cursor, encode_cursor};
+
+use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, load_config};
+use crate::projection::{Projector, project_replay, tool_kind};
+use crate::rpc::{Connection, RpcError, RpcResult};
+use crate::system_prompt::{build_system_prompt, discover_context_files};
+
+pub const AGENT_NAME: &str = "pi-rust";
+pub const SESSION_LIST_PAGE_SIZE: usize = 50;
+
+/// One open session.
+struct SessionState {
+    id: String,
+    cwd: PathBuf,
+    inner: tokio::sync::Mutex<SessionInner>,
+    /// The running prompt's cancel token.
+    run: Mutex<Option<CancellationToken>>,
+    mode: Mutex<PermissionMode>,
+    model_id: Mutex<String>,
+    thinking: Mutex<ThinkingLevel>,
+    /// One permission question at a time per session.
+    asking: tokio::sync::Mutex<()>,
+}
+
+struct SessionInner {
+    file: Session,
+    /// The conversation as the model sees it.
+    messages: Vec<Message>,
+}
+
+impl SessionState {
+    fn mode(&self) -> PermissionMode {
+        *self.mode.lock().unwrap()
+    }
+    fn model_id(&self) -> String {
+        self.model_id.lock().unwrap().clone()
+    }
+    fn thinking(&self) -> ThinkingLevel {
+        *self.thinking.lock().unwrap()
+    }
+}
+
+pub struct Agent {
+    conn: Arc<Connection>,
+    config: Mutex<AgentConfig>,
+    repo: SessionRepo,
+    sessions: Mutex<HashMap<String, Arc<SessionState>>>,
+    /// Ids of open sessions that have no file yet: taken, though no file says so.
+    reserved: Mutex<HashSet<String>>,
+    stream_fn: Arc<dyn StreamFn>,
+    mock: bool,
+}
+
+fn modes_json(mode: PermissionMode) -> Value {
+    json!({
+        "currentModeId": mode.as_str(),
+        "availableModes": [
+            {"id": "ask", "name": "Ask", "description": "Ask before every action that is not read-only."}
+        ]
+    })
+}
+
+/// A UUID in the form this agent gives out (lower case, hyphens).
+fn is_canonical_uuid(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == id)
+}
+
+fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
+    params.get(key).and_then(Value::as_str)
+}
+
+fn require_session_id(params: &Value) -> Result<String, RpcError> {
+    str_param(params, "sessionId")
+        .map(str::to_string)
+        .ok_or_else(|| RpcError::invalid_params(json!({"reason": "sessionId is required"})))
+}
+
+/// The prompt's text (joined with nothing between) and images.
+fn prompt_message(blocks: &[Value]) -> UserMessage {
+    let mut text = String::new();
+    let mut images = Vec::new();
+    for block in blocks {
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => text.push_str(block.get("text").and_then(Value::as_str).unwrap_or("")),
+            Some("image") => images.push(ContentBlock::Image {
+                data: block
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .into(),
+                mime_type: block
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .unwrap_or("image/png")
+                    .into(),
+            }),
+            _ => {}
+        }
+    }
+    let mut content = vec![ContentBlock::text(text)];
+    content.extend(images);
+    UserMessage {
+        content: UserContent::Blocks(content),
+        timestamp: zycode_core::messages::now_ms(),
+    }
+}
+
+impl Agent {
+    pub fn new(
+        conn: Arc<Connection>,
+        home: PathBuf,
+        stream_fn: Arc<dyn StreamFn>,
+        mock: bool,
+    ) -> Self {
+        let config = load_config(&home);
+        let sessions_dir = home.join("sessions");
+        let _ = std::fs::create_dir_all(&sessions_dir);
+        Self {
+            conn,
+            config: Mutex::new(config),
+            repo: SessionRepo::new(sessions_dir),
+            sessions: Mutex::new(HashMap::new()),
+            reserved: Mutex::new(HashSet::new()),
+            stream_fn,
+            mock,
+        }
+    }
+
+    fn config(&self) -> AgentConfig {
+        self.config.lock().unwrap().clone()
+    }
+
+    fn session(&self, id: &str) -> Result<Arc<SessionState>, RpcError> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| {
+                RpcError::invalid_params(json!({"sessionId": id, "reason": "unknown session"}))
+            })
+    }
+
+    /// Cancel every running prompt (the client went away).
+    pub fn cancel_all(&self) {
+        for state in self.sessions.lock().unwrap().values() {
+            if let Some(token) = state.run.lock().unwrap().as_ref() {
+                token.cancel();
+            }
+        }
+    }
+
+    pub async fn handle_request(self: &Arc<Self>, method: &str, params: Value) -> RpcResult {
+        match method {
+            "initialize" => Ok(self.initialize()),
+            "authenticate" => Ok(json!({})),
+            "session/new" => self.new_session(params),
+            "session/load" => self.load_session(params, true),
+            "session/resume" => self.load_session(params, false),
+            "session/close" => self.close_session(params),
+            "session/list" => self.list_sessions(params),
+            "session/prompt" => self.prompt(params).await,
+            "session/set_config_option" => self.set_config_option(params),
+            "session/set_mode" => self.set_mode(params),
+            other => Err(RpcError::method_not_found(other)),
+        }
+    }
+
+    pub fn handle_notification(&self, method: &str, params: Value) {
+        match method {
+            "session/cancel" => {
+                if let Some(id) = str_param(&params, "sessionId")
+                    && let Ok(state) = self.session(id)
+                    && let Some(token) = state.run.lock().unwrap().as_ref()
+                {
+                    token.cancel();
+                }
+            }
+            m if m.ends_with("yolo_mode_changed") || m.ends_with("permission_mode_changed") => {
+                let raw = params
+                    .get("permission_mode")
+                    .or_else(|| params.get("permissionMode"))
+                    .and_then(Value::as_str);
+                if let Some(mode) = raw.and_then(PermissionMode::parse) {
+                    // pi-rust v1 has no Auto: it asks instead (Invariant 9b, fail closed).
+                    let mode = if mode == PermissionMode::Auto {
+                        PermissionMode::Ask
+                    } else {
+                        mode
+                    };
+                    self.config.lock().unwrap().permission = mode;
+                    for state in self.sessions.lock().unwrap().values() {
+                        *state.mode.lock().unwrap() = mode;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn initialize(&self) -> Value {
+        json!({
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": true,
+                "promptCapabilities": {"image": true, "audio": false, "embeddedContext": false},
+                "mcpCapabilities": {"http": false, "sse": false},
+                "sessionCapabilities": {"list": {}, "resume": {}, "close": {}},
+            },
+            "authMethods": [],
+            "agentInfo": {
+                "name": AGENT_NAME,
+                "title": "pi-rust ACP agent",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "_meta": {"pi/capabilities": {}},
+        })
+    }
+
+    fn config_options(&self, state: &SessionState) -> Value {
+        let config = self.config();
+        let model_options: Vec<Value> = config
+            .models
+            .iter()
+            .map(|m| json!({"value": m.id, "name": m.display_name()}))
+            .collect();
+        let mut options = vec![
+            json!({
+                "currentValue": state.model_id(),
+                "options": model_options,
+                "id": "model", "name": "Model", "category": "model", "type": "select",
+            }),
+            json!({
+                "currentValue": state.mode().as_str(),
+                "options": [{"value": "ask", "name": "Ask", "description": "Ask before every action that is not read-only."}],
+                "id": "mode", "name": "Mode", "description": "Which tool calls run with no question.",
+                "category": "mode", "type": "select",
+            }),
+        ];
+        let reasoning_off = config
+            .choice(&state.model_id())
+            .is_some_and(|c| c.reasoning == Some(false));
+        if !reasoning_off {
+            let levels: Vec<Value> = ThinkingLevel::ALL_DESC
+                .iter()
+                .map(|l| json!({"value": l.as_str(), "name": l.as_str()}))
+                .collect();
+            options.push(json!({
+                "currentValue": state.thinking().as_str(),
+                "options": levels,
+                "id": "thinking_level", "name": "Thinking", "category": "thought_level", "type": "select",
+            }));
+        }
+        Value::Array(options)
+    }
+
+    fn session_response(&self, state: &SessionState, with_id: bool) -> Value {
+        let config = self.config();
+        let model_id = state.model_id();
+        let choice = config
+            .choice(&model_id)
+            .cloned()
+            .unwrap_or_else(|| config.default_choice().clone());
+        let mut response = Map::new();
+        if with_id {
+            response.insert("sessionId".into(), state.id.clone().into());
+        }
+        response.insert("modes".into(), modes_json(state.mode()));
+        response.insert("configOptions".into(), self.config_options(state));
+        response.insert(
+            "_meta".into(),
+            json!({
+                "pi/cwd": state.cwd.display().to_string(),
+                "pi/currentModelId": choice.id,
+                "pi/currentModelDisplayName": choice.display_name(),
+                "pi/provider": choice.provider,
+            }),
+        );
+        Value::Object(response)
+    }
+
+    /// The start mode: `_meta.yoloMode` / `_meta.autoMode` of the request, else the config.
+    fn start_mode(&self, params: &Value) -> PermissionMode {
+        let meta = params.get("_meta");
+        let flag = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_bool) == Some(true);
+        let mode = if flag("yoloMode") {
+            PermissionMode::AlwaysApprove
+        } else if flag("autoMode") {
+            PermissionMode::Auto
+        } else {
+            self.config().permission
+        };
+        if mode == PermissionMode::Auto {
+            PermissionMode::Ask
+        } else {
+            mode
+        }
+    }
+
+    fn register(&self, file: Session, cwd: PathBuf, params: &Value) -> Arc<SessionState> {
+        let config = self.config();
+        let context = file.build_context();
+        // A saved model and level come back if they are still offered.
+        let model_id = context
+            .model
+            .as_ref()
+            .filter(|m| config.choice(&m.model_id).is_some())
+            .map(|m| m.model_id.clone())
+            .unwrap_or_else(|| config.default_choice().id.clone());
+        let saved_level = file
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| e.get("type").and_then(Value::as_str) == Some("thinking_level_change"))
+            .and_then(|e| e.get("thinkingLevel").and_then(Value::as_str))
+            .and_then(ThinkingLevel::parse);
+        let id = file.metadata().id;
+        let state = Arc::new(SessionState {
+            id: id.clone(),
+            cwd,
+            inner: tokio::sync::Mutex::new(SessionInner {
+                messages: convert_to_llm(&context.messages),
+                file,
+            }),
+            run: Mutex::new(None),
+            mode: Mutex::new(self.start_mode(params)),
+            model_id: Mutex::new(model_id),
+            thinking: Mutex::new(saved_level.unwrap_or(config.thinking_level)),
+            asking: tokio::sync::Mutex::new(()),
+        });
+        let old = self.sessions.lock().unwrap().insert(id, state.clone());
+        if let Some(old) = old
+            && let Some(token) = old.run.lock().unwrap().as_ref()
+        {
+            token.cancel();
+        }
+        state
+    }
+
+    fn id_taken(&self, id: &str) -> bool {
+        self.sessions.lock().unwrap().contains_key(id)
+            || self.reserved.lock().unwrap().contains(id)
+            || self.repo.has_session(id)
+    }
+
+    fn new_session(&self, params: Value) -> RpcResult {
+        let cwd = str_param(&params, "cwd")
+            .ok_or_else(|| RpcError::invalid_params(json!({"reason": "cwd is required"})))?
+            .to_string();
+        let chosen = params.get("_meta").and_then(|m| m.get("sessionId"));
+        let id = match chosen {
+            None | Some(Value::Null) => uuid::Uuid::now_v7().to_string(),
+            Some(raw) => {
+                let text = raw.as_str().unwrap_or_default();
+                let Ok(parsed) = uuid::Uuid::parse_str(text) else {
+                    return Err(RpcError::invalid_params(
+                        json!({"sessionId": raw, "reason": "must be a UUID"}),
+                    ));
+                };
+                let id = parsed.hyphenated().to_string();
+                if self.id_taken(&id) {
+                    return Err(RpcError::invalid_params(
+                        json!({"sessionId": id, "reason": "a session with this id already exists"}),
+                    ));
+                }
+                id
+            }
+        };
+        let file = self
+            .repo
+            .create(&id, &cwd, true)
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        self.reserved.lock().unwrap().insert(id.clone());
+        let state = self.register(file, PathBuf::from(&cwd), &params);
+        Ok(self.session_response(&state, true))
+    }
+
+    fn load_session(&self, params: Value, replay: bool) -> RpcResult {
+        let id = require_session_id(&params)?;
+        let cwd = str_param(&params, "cwd").unwrap_or("").to_string();
+        // A config fixed while the agent runs (`--setup` in a terminal) counts from here.
+        if self.config().default_choice().provider == MOCK_PROVIDER {
+            let fresh = load_config(&self.config().home);
+            *self.config.lock().unwrap() = fresh;
+        }
+        let state = match self.repo.find(&id) {
+            Some(meta) => {
+                let file = self
+                    .repo
+                    .open(&meta)
+                    .map_err(|e| RpcError::internal(e.to_string()))?;
+                let state = self.register(file, PathBuf::from(&meta.cwd), &params);
+                if replay {
+                    let messages = {
+                        let inner = state.inner.try_lock().expect("a new state is free");
+                        inner.file.build_context().messages
+                    };
+                    for message in messages {
+                        if let zycode_harness::ContextMessage::Core(m) = message {
+                            for update in project_replay(&m) {
+                                self.update(&id, update);
+                            }
+                        }
+                    }
+                }
+                state
+            }
+            None => {
+                // No file: a session in which nobody typed opens empty; any other id is unknown.
+                if !is_canonical_uuid(&id) {
+                    return Err(RpcError {
+                        code: -32002,
+                        message: "Resource not found".into(),
+                        data: Some(json!({"uri": id})),
+                    });
+                }
+                let existing = self.sessions.lock().unwrap().get(&id).cloned();
+                match existing {
+                    Some(state) => state,
+                    None => {
+                        let file = self
+                            .repo
+                            .create(&id, &cwd, true)
+                            .map_err(|e| RpcError::internal(e.to_string()))?;
+                        self.reserved.lock().unwrap().insert(id.clone());
+                        self.register(file, PathBuf::from(&cwd), &params)
+                    }
+                }
+            }
+        };
+        Ok(self.session_response(&state, false))
+    }
+
+    fn close_session(&self, params: Value) -> RpcResult {
+        let id = require_session_id(&params)?;
+        if let Some(state) = self.sessions.lock().unwrap().remove(&id)
+            && let Some(token) = state.run.lock().unwrap().as_ref()
+        {
+            token.cancel();
+        }
+        self.reserved.lock().unwrap().remove(&id);
+        Ok(json!({}))
+    }
+
+    fn list_sessions(&self, params: Value) -> RpcResult {
+        let after = match str_param(&params, "cursor") {
+            None => None,
+            Some(cursor) => Some(decode_cursor(cursor).ok_or_else(|| {
+                RpcError::invalid_params(
+                    json!({"cursor": cursor, "reason": "not a cursor this agent issued"}),
+                )
+            })?),
+        };
+        let cwd = str_param(&params, "cwd");
+        let page = self
+            .repo
+            .list_page(SESSION_LIST_PAGE_SIZE, after.as_deref(), cwd);
+        let sessions: Vec<Value> = page
+            .sessions
+            .iter()
+            .map(|m| {
+                json!({
+                    "sessionId": m.id,
+                    "cwd": m.cwd,
+                    "title": zycode_harness::session_title(&m.path),
+                    "updatedAt": zycode_harness::updated_at(&m.path, &m.created_at),
+                })
+            })
+            .collect();
+        let mut result = json!({"sessions": sessions});
+        if let Some(after) = page.next_after {
+            result["nextCursor"] = encode_cursor(&after).into();
+        }
+        Ok(result)
+    }
+
+    fn set_config_option(&self, params: Value) -> RpcResult {
+        let id = require_session_id(&params)?;
+        let state = self.session(&id)?;
+        let config_id = str_param(&params, "configId").unwrap_or("");
+        let value = params.get("value").cloned().unwrap_or(Value::Null);
+        let text = value.as_str().unwrap_or("");
+        match config_id {
+            "model" => {
+                let config = self.config();
+                let Some(choice) = config.choice(text) else {
+                    return Err(RpcError::invalid_params(
+                        json!({"configId": config_id, "value": value, "reason": "unknown model"}),
+                    ));
+                };
+                *state.model_id.lock().unwrap() = choice.id.clone();
+                if let Ok(mut inner) = state.inner.try_lock() {
+                    let _ = inner.file.append_model_change(&choice.provider, &choice.id);
+                }
+            }
+            "thinking_level" => {
+                let Some(level) = ThinkingLevel::parse(text) else {
+                    return Err(RpcError::invalid_params(
+                        json!({"configId": config_id, "value": value, "reason": "unknown thinking level"}),
+                    ));
+                };
+                *state.thinking.lock().unwrap() = level;
+                if let Ok(mut inner) = state.inner.try_lock() {
+                    let _ = inner.file.append_thinking_level_change(level.as_str());
+                }
+            }
+            "mode" => self.select_mode(&state, text, config_id)?,
+            _ => {
+                return Err(RpcError::invalid_params(
+                    json!({"configId": config_id, "reason": "unknown config option"}),
+                ));
+            }
+        }
+        Ok(json!({"configOptions": self.config_options(&state)}))
+    }
+
+    fn select_mode(
+        &self,
+        state: &SessionState,
+        value: &str,
+        config_id: &str,
+    ) -> Result<(), RpcError> {
+        // Only `ask` can be chosen here: pi-rust v1 has no Auto, and `always-approve` comes
+        // from `agent.toml` or the pager's own notification (decision D6 of the Auto design).
+        if value != "ask" {
+            return Err(RpcError::invalid_params(
+                json!({"configId": config_id, "value": value, "reason": "unknown mode"}),
+            ));
+        }
+        *state.mode.lock().unwrap() = PermissionMode::Ask;
+        Ok(())
+    }
+
+    fn set_mode(&self, params: Value) -> RpcResult {
+        let id = require_session_id(&params)?;
+        let state = self.session(&id)?;
+        let mode = str_param(&params, "modeId").unwrap_or("");
+        self.select_mode(&state, mode, "mode")?;
+        Ok(json!({}))
+    }
+
+    fn update(&self, session_id: &str, update: Value) {
+        self.conn.notify(
+            "session/update",
+            json!({"sessionId": session_id, "update": update}),
+        );
+    }
+
+    async fn prompt(self: &Arc<Self>, params: Value) -> RpcResult {
+        let id = require_session_id(&params)?;
+        let state = self.session(&id)?;
+        let blocks = params
+            .get("prompt")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let token = CancellationToken::new();
+        {
+            let mut run = state.run.lock().unwrap();
+            if run.is_some() {
+                return Err(RpcError::invalid_params(json!({"reason": "busy"})));
+            }
+            *run = Some(token.clone());
+        }
+        let result = self
+            .run_prompt(&state, prompt_message(&blocks), token.clone())
+            .await;
+        *state.run.lock().unwrap() = None;
+        let stop_reason = match result {
+            _ if token.is_cancelled() => "cancelled",
+            Ok(reason) => reason,
+            Err(LoopError::MaxTurns(_)) => "max_turn_requests",
+            Err(_) => "end_turn",
+        };
+        Ok(json!({"stopReason": stop_reason}))
+    }
+
+    async fn run_prompt(
+        self: &Arc<Self>,
+        state: &Arc<SessionState>,
+        user: UserMessage,
+        token: CancellationToken,
+    ) -> Result<&'static str, LoopError> {
+        let config = self.config();
+        let choice = config
+            .choice(&state.model_id())
+            .cloned()
+            .unwrap_or_else(|| config.default_choice().clone());
+        let level = state.thinking();
+        let mut model = choice.to_model(level);
+        if self.mock {
+            model.provider = MOCK_PROVIDER.into();
+        }
+        let stream_fn: Arc<dyn StreamFn> = if !self.mock && choice.provider == MOCK_PROVIDER {
+            Arc::new(NoModel(zycode_llm::no_model_message(
+                &config.agent_toml().display().to_string(),
+            )))
+        } else {
+            self.stream_fn.clone()
+        };
+        let tools = zycode_tools::coding_tools(&state.cwd);
+        let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        let system_prompt = build_system_prompt(
+            &state.cwd,
+            &tool_names,
+            &discover_context_files(&state.cwd, &config.home),
+        );
+        let messages = state.inner.lock().await.messages.clone();
+        let context = AgentContext {
+            system_prompt,
+            messages,
+            tools: tools.clone(),
+        };
+        let mut loop_config = AgentLoopConfig::new(model, stream_fn);
+        loop_config.thinking_level = Some(level);
+        loop_config.api_key = choice.api_key();
+        loop_config.session_id = Some(state.id.clone());
+        loop_config.max_turns = config.max_turns;
+        loop_config.tool_execution = ExecutionMode::Parallel;
+        loop_config.hooks = Arc::new(TurnHooks {
+            agent: self.clone(),
+            state: state.clone(),
+        });
+        let sink = TurnSink {
+            agent: self.clone(),
+            state: state.clone(),
+            projector: Mutex::new(Projector::default()),
+            last_stop: Mutex::new(StopReason::Stop),
+        };
+        let result = run_agent_loop(
+            vec![Message::User(user)],
+            &context,
+            &loop_config,
+            &sink,
+            token,
+        )
+        .await;
+        if let Err(error) = &result {
+            // As the Python `Agent` does: an error message that stops the run, stored and shown.
+            let mut failure = zycode_core::AssistantMessage::empty(
+                &loop_config.model.api,
+                &loop_config.model.provider,
+                &loop_config.model.model_id,
+            );
+            failure.content.push(ContentBlock::text(""));
+            failure.stop_reason = StopReason::Error;
+            failure.error_message = Some(error.to_string());
+            {
+                let mut inner = state.inner.lock().await;
+                self.persist(state, &mut inner, &Message::Assistant(failure));
+            }
+            self.update(
+                &state.id,
+                crate::projection::chunk("agent_message_chunk", &format!("Error: {error}"), None),
+            );
+            return Err(error.clone());
+        }
+        let stop = *sink.last_stop.lock().unwrap();
+        Ok(match stop {
+            StopReason::Aborted => "cancelled",
+            StopReason::Length => "max_tokens",
+            _ => "end_turn",
+        })
+    }
+
+    async fn ask_permission(
+        &self,
+        state: &SessionState,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+        signal: &CancellationToken,
+    ) -> Option<BeforeToolCallResult> {
+        let _one_at_a_time = state.asking.lock().await;
+        let request = self.conn.request(
+            "session/request_permission",
+            json!({
+                "sessionId": state.id,
+                "toolCall": {
+                    "toolCallId": call_id,
+                    "title": name,
+                    "kind": tool_kind(name),
+                    "status": "pending",
+                    "rawInput": args,
+                },
+                "options": [
+                    {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+                ],
+            }),
+        );
+        let answer = tokio::select! {
+            _ = signal.cancelled() => return Some(BeforeToolCallResult { block: true, reason: Some("Cancelled".into()) }),
+            answer = request => answer,
+        };
+        let allowed = match answer {
+            None => {
+                return Some(BeforeToolCallResult {
+                    block: true,
+                    reason: Some("No ACP client connected".into()),
+                });
+            }
+            Some(Ok(result)) => outcome_allows(result.get("outcome")),
+            Some(Err(_)) => false,
+        };
+        (!allowed).then(|| BeforeToolCallResult {
+            block: true,
+            reason: Some("User denied permission".into()),
+        })
+    }
+
+    fn persist(&self, state: &SessionState, inner: &mut SessionInner, message: &Message) {
+        inner.messages.push(message.clone());
+        if let Err(error) = inner.file.append_message(message) {
+            tracing::warn!(%error, session = %state.id, "could not write the session file");
+        }
+        if !inner.file.is_deferred() {
+            self.reserved.lock().unwrap().remove(&state.id);
+        }
+    }
+}
+
+/// A selected option whose id does not start with `reject` (`permissions.outcome_allows`).
+pub fn outcome_allows(outcome: Option<&Value>) -> bool {
+    let Some(outcome) = outcome else { return false };
+    if outcome.get("outcome").and_then(Value::as_str) != Some("selected") {
+        return false;
+    }
+    let Some(id) = outcome
+        .get("optionId")
+        .or_else(|| outcome.get("option_id"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    let id = id.trim().to_lowercase();
+    !id.is_empty() && !id.starts_with("reject")
+}
+
+/// A turn with no model fails with the text that says what to do.
+struct NoModel(String);
+
+#[async_trait]
+impl StreamFn for NoModel {
+    async fn stream(
+        &self,
+        model: &zycode_core::Model,
+        _context: zycode_core::stream::LlmContext,
+        _options: zycode_core::stream::StreamOptions,
+    ) -> zycode_core::AssistantStream {
+        zycode_core::stream::error_stream(model, false, self.0.clone())
+    }
+}
+
+struct TurnHooks {
+    agent: Arc<Agent>,
+    state: Arc<SessionState>,
+}
+
+#[async_trait]
+impl LoopHooks for TurnHooks {
+    async fn before_tool_call(
+        &self,
+        ctx: BeforeToolCallContext<'_>,
+        signal: &CancellationToken,
+    ) -> Option<BeforeToolCallResult> {
+        if self.state.mode() == PermissionMode::AlwaysApprove {
+            return None;
+        }
+        // Invariant 8: ask unless the session's tool of that name declares itself harmless.
+        let annotations = ctx
+            .context
+            .tools
+            .iter()
+            .find(|t| t.name() == ctx.tool_call.name)
+            .and_then(|t| t.annotations());
+        if ToolAnnotations::declares_harmless(annotations.as_ref()) {
+            return None;
+        }
+        self.agent
+            .ask_permission(
+                &self.state,
+                &ctx.tool_call.id,
+                &ctx.tool_call.name,
+                ctx.args,
+                signal,
+            )
+            .await
+    }
+}
+
+struct TurnSink {
+    agent: Arc<Agent>,
+    state: Arc<SessionState>,
+    projector: Mutex<Projector>,
+    last_stop: Mutex<StopReason>,
+}
+
+#[async_trait]
+impl EventSink for TurnSink {
+    async fn emit(&self, event: AgentEvent) {
+        let cwd = self.state.cwd.display().to_string();
+        let updates = self.projector.lock().unwrap().project(&event.kind, &cwd);
+        for update in updates {
+            self.agent.update(&self.state.id, update);
+        }
+        if let AgentEventKind::MessageEnd { message } = &event.kind {
+            if let Message::Assistant(a) = message {
+                *self.last_stop.lock().unwrap() = a.stop_reason;
+            }
+            let mut inner = self.state.inner.lock().await;
+            self.agent.persist(&self.state, &mut inner, message);
+        }
+    }
+}
+
+/// Resolve the home folder as every zycode program does (RM-7).
+pub fn resolve_home() -> PathBuf {
+    zycode_protocol::home::resolve_home(None)
+        .map(|h| h.read_path)
+        .unwrap_or_else(|| Path::new(".").join(".zycode"))
+}

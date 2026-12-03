@@ -45,7 +45,12 @@ fn golden_fixtures_replay_as_expected() {
             assert_eq!(m.model_id, model["modelId"]);
         }
         if let Some(tools) = spec.get("active_tools") {
-            let want: Vec<&str> = tools.as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+            let want: Vec<&str> = tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap())
+                .collect();
             assert_eq!(ctx.active_tool_names.clone().unwrap(), want);
         }
         if let Some(chk) = spec.get("extra_field_check") {
@@ -53,7 +58,10 @@ fn golden_fixtures_replay_as_expected() {
             assert_eq!(entry[chk["key"].as_str().unwrap()], chk["value"]);
         }
         if let Some(chk) = spec.get("label_check") {
-            assert_eq!(session.label(chk["target_id"].as_str().unwrap()), chk["label"].as_str());
+            assert_eq!(
+                session.label(chk["target_id"].as_str().unwrap()),
+                chk["label"].as_str()
+            );
         }
         if let Some(summary) = spec.get("compaction_summary") {
             let ContextMessage::CompactionSummary { summary: s, .. } = &ctx.messages[0] else {
@@ -62,7 +70,8 @@ fn golden_fixtures_replay_as_expected() {
             assert_eq!(s, summary.as_str().unwrap());
         }
         if let Some(summary) = spec.get("branch_summary") {
-            let ContextMessage::BranchSummary { summary: s, .. } = ctx.messages.last().unwrap() else {
+            let ContextMessage::BranchSummary { summary: s, .. } = ctx.messages.last().unwrap()
+            else {
                 panic!("{file}: no branch summary last")
             };
             assert_eq!(s, summary.as_str().unwrap());
@@ -98,7 +107,9 @@ fn a_deferred_session_writes_its_file_with_the_first_message() {
         .unwrap();
     let mut assistant = AssistantMessage::empty("langchain", "openai", "gpt");
     assistant.content.push(ContentBlock::text("hi"));
-    session.append_message(&Message::Assistant(assistant)).unwrap();
+    session
+        .append_message(&Message::Assistant(assistant))
+        .unwrap();
     assert!(session.path().exists());
     assert_eq!(repo.find(&id).unwrap().id, id);
     assert!(repo.has_session(&id));
@@ -128,7 +139,10 @@ fn pages_go_newest_first_with_a_cursor() {
     assert_eq!(got, [ids[2].clone(), ids[1].clone()]);
     let after = page.next_after.unwrap();
     let cursor = zycode_harness::encode_cursor(&after);
-    assert_eq!(zycode_harness::decode_cursor(&cursor).as_deref(), Some(after.as_str()));
+    assert_eq!(
+        zycode_harness::decode_cursor(&cursor).as_deref(),
+        Some(after.as_str())
+    );
     let page = repo.list_page(2, Some(&after), Some("/w"));
     assert_eq!(page.sessions[0].id, ids[0]);
     assert!(page.next_after.is_none());

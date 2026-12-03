@@ -137,9 +137,7 @@ pub fn decode_cursor(cursor: &str) -> Option<String> {
         .ok()?;
     let body: Value = serde_json::from_slice(&bytes).ok()?;
     let after = body.get("after")?.as_str()?;
-    let ok = after.ends_with(".jsonl")
-        && after.len() <= 255
-        && !after.contains(['/', '\\', '\0']);
+    let ok = after.ends_with(".jsonl") && after.len() <= 255 && !after.contains(['/', '\\', '\0']);
     ok.then(|| after.to_string())
 }
 

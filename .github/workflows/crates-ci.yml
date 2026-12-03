@@ -1,8 +1,10 @@
 name: Daemon & Protocol Crates CI
 
-# Phase 1 zero-UI MIT Rust foundation under crates/ (zycode-protocol, zycode-daemon, zycode-client).
+# Phase 1 zero-UI MIT Rust foundation under crates/ (zycode-protocol, zycode-daemon, zycode-client)
+# and the Phase 2 pi-rust crates (zycode-core, -llm, -tools, -harness, -acp).
 # Enforces formatting, clippy (-D warnings), RM-1/RM-2/RM-3/RM-7 conformance & integration tests
-# across Linux, macOS, and Windows, plus real pi-python ACP worker E2E on Linux.
+# across Linux, macOS, and Windows, plus real pi-python ACP worker E2E on Linux and the shared
+# ACP stdio contract run against the pi-rust binary on Linux.
 
 on:
   pull_request:
@@ -11,6 +13,8 @@ on:
       - "packages/pi-agent-cli/pi_agent_cli/**"
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
+      - "tests/conformance/jsonl_v3/**"
+      - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - ".github/workflows/crates-ci.yml"
   push:
     branches: [main]
@@ -19,6 +23,8 @@ on:
       - "packages/pi-agent-cli/pi_agent_cli/**"
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
+      - "tests/conformance/jsonl_v3/**"
+      - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - ".github/workflows/crates-ci.yml"
   workflow_dispatch:
 
@@ -70,7 +76,7 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         shell: bash
         run: |
-          pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli"
+          pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" pytest pytest-asyncio
           echo "PI_E2E_PYTHON=$(which python)" >> "$GITHUB_ENV"
 
       - name: Check formatting
@@ -88,3 +94,11 @@ jobs:
       - name: Run workspace unit, conformance & E2E tests
         working-directory: crates
         run: cargo test --workspace
+
+      - name: ACP stdio contract against pi-rust (Linux)
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          cargo build --manifest-path crates/Cargo.toml --bin pi-rust
+          PI_ACP_CONTRACT_COMMAND="$PWD/crates/target/debug/pi-rust" \
+            python -m pytest packages/pi-agent-cli/tests/test_acp_stdio_contract.py -v -p no:cacheprovider

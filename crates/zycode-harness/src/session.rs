@@ -40,6 +40,8 @@ pub struct SessionMetadata {
 }
 
 /// A message of the session context: a core message, or one of the harness's own roles.
+// Nearly every item is `Core`, so boxing it would add an allocation per message for nothing.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContextMessage {
     Core(Message),
@@ -54,7 +56,10 @@ pub enum ContextMessage {
         timestamp: i64,
     },
     /// A `custom_message` entry: content shown to the model as a user message.
-    Custom { content: Value, timestamp: i64 },
+    Custom {
+        content: Value,
+        timestamp: i64,
+    },
     /// A message with a role this port does not know yet (kept, not sent to the model).
     Other(Value),
 }
@@ -157,7 +162,9 @@ pub fn build_session_context(path: &[&Entry]) -> SessionContext {
                 let message = entry.get("message");
                 if message.and_then(|m| m.get("role")).and_then(Value::as_str) == Some("assistant")
                     && let (Some(provider), Some(model_id)) = (
-                        message.and_then(|m| m.get("provider")).and_then(Value::as_str),
+                        message
+                            .and_then(|m| m.get("provider"))
+                            .and_then(Value::as_str),
                         message.and_then(|m| m.get("model")).and_then(Value::as_str),
                     )
                 {
@@ -168,15 +175,17 @@ pub fn build_session_context(path: &[&Entry]) -> SessionContext {
                 }
             }
             "active_tools_change" => {
-                active_tool_names = entry.get("activeToolNames").and_then(Value::as_array).map(
-                    |names| {
-                        names
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    },
-                );
+                active_tool_names =
+                    entry
+                        .get("activeToolNames")
+                        .and_then(Value::as_array)
+                        .map(|names| {
+                            names
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        });
             }
             "compaction" => compaction = Some(i),
             _ => {}
@@ -281,8 +290,8 @@ fn parse_header(line: &str, path: &Path) -> Result<Entry, SessionError> {
         path: path.display().to_string(),
         message: message.into(),
     };
-    let value: Value =
-        serde_json::from_str(line).map_err(|_| invalid("first line is not a valid session header"))?;
+    let value: Value = serde_json::from_str(line)
+        .map_err(|_| invalid("first line is not a valid session header"))?;
     let Value::Object(header) = value else {
         return Err(invalid("first line is not a valid session header"));
     };
@@ -501,7 +510,10 @@ impl Session {
         entry.insert("id".into(), id.clone().into());
         entry.insert(
             "parentId".into(),
-            self.leaf_id.clone().map(Value::String).unwrap_or(Value::Null),
+            self.leaf_id
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::Null),
         );
         entry.insert("timestamp".into(), iso_now().into());
         for (key, value) in fields {

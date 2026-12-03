@@ -53,13 +53,12 @@ fn sorted_entries(dir: &Path) -> Vec<(String, bool)> {
     entries
 }
 
+/// Called with a folder's relative prefix, its sub-folders and its files; `false` stops.
+type Visit<'a> = dyn FnMut(&str, &[String], &[String]) -> bool + 'a;
+
 /// Walk like `os.walk` (top-down, sorted, ignored folders pruned): calls `visit` with each
 /// folder's relative prefix, its sub-folders and its files.
-fn walk(
-    root: &Path,
-    signal: &CancellationToken,
-    visit: &mut dyn FnMut(&str, &[String], &[String]) -> bool,
-) -> Result<(), String> {
+fn walk(root: &Path, signal: &CancellationToken, visit: &mut Visit<'_>) -> Result<(), String> {
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = stack.pop() {
         if signal.is_cancelled() {
@@ -243,7 +242,9 @@ fn search_fallback(
         if data[..data.len().min(8192)].contains(&0) {
             continue;
         }
-        let text = String::from_utf8_lossy(&data).replace("\r\n", "\n").replace('\r', "\n");
+        let text = String::from_utf8_lossy(&data)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
         for (i, line) in text.split('\n').enumerate() {
             if regex.is_match(line) {
                 matches.push(Match {
@@ -348,14 +349,17 @@ async fn search_rg(
     Ok((matches, killed))
 }
 
-fn format_matches(matches: &[Match], root: &Path, is_dir: bool, context: usize) -> (Vec<String>, bool) {
+fn format_matches(
+    matches: &[Match],
+    root: &Path,
+    is_dir: bool,
+    context: usize,
+) -> (Vec<String>, bool) {
     let mut truncated_any = false;
     let mut out = Vec::new();
     let mut cache: HashMap<PathBuf, Vec<String>> = HashMap::new();
     let format_path = |file: &Path| -> String {
-        if is_dir
-            && let Ok(rel) = file.strip_prefix(root)
-        {
+        if is_dir && let Ok(rel) = file.strip_prefix(root) {
             let rel = rel.to_string_lossy().replace('\\', "/");
             if !rel.is_empty() && !rel.starts_with("..") {
                 return rel;
@@ -469,7 +473,11 @@ impl AgentTool for GrepTool {
             ignore_case: opt_bool(&args, "ignoreCase"),
             literal: opt_bool(&args, "literal"),
         };
-        let rg = if self.force_fallback { None } else { which("rg") };
+        let rg = if self.force_fallback {
+            None
+        } else {
+            which("rg")
+        };
         let (matches, limit_reached) = match rg {
             Some(rg) => search_rg(&rg, &params, &root, limit, &signal).await?,
             None => {
@@ -539,12 +547,22 @@ mod tests {
         };
         let noop: UpdateSink = std::sync::Arc::new(|_| {});
         let r = tool
-            .execute("x", json!({"pattern": "needle"}), CancellationToken::new(), noop.clone())
+            .execute(
+                "x",
+                json!({"pattern": "needle"}),
+                CancellationToken::new(),
+                noop.clone(),
+            )
             .await
             .unwrap();
         assert_eq!(r.content[0].as_text(), Some("a.txt:2: two needle"));
         let r = tool
-            .execute("x", json!({"pattern": "needle", "context": 1}), CancellationToken::new(), noop)
+            .execute(
+                "x",
+                json!({"pattern": "needle", "context": 1}),
+                CancellationToken::new(),
+                noop,
+            )
             .await
             .unwrap();
         assert_eq!(

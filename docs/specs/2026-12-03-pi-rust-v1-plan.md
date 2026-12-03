@@ -34,14 +34,29 @@ ACP 层手写 JSON-RPC（`serde_json`），不用 `agent-client-protocol` crate�
 
 每一步都要：`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 通过。
 
-### M2.0 第一个纵切（本分支第一批提交）
+### M2.0 第一个纵切（本分支第一批提交，已完成）
 
 - [x] `zycode-core`：消息、事件、agent loop。单测覆盖 Invariant 1（事件顺序）、2（并行工具的完成顺序与结果顺序）、3（全部 `terminate` 才停）、4（流出错不抛，记为 `error` / `aborted`）、6（usage 按字段取最大）。
 - [x] `zycode-llm`：`mock` 与 OpenAI 格式流式（文本、思考 `reasoning_content`、工具调用分片）。用本地假服务器测。
 - [x] `zycode-tools`：`read` / `write` / `edit` / `ls` / `bash` / `grep` / `find` 的基本行为。
 - [x] `zycode-harness`：JSONL v3 写入与读取，过 `tests/conformance/jsonl_v3/` 两个夹具的解析。
 - [x] `zycode-acp`：`initialize`、`session/new`（含 `_meta.sessionId`，X2）、`session/prompt`、`session/list`（标题、分页游标）、`session/load`（回放，`_meta.isReplay`）、`session/resume`、`session/close`、`session/cancel`、`session/set_config_option`（`model`）、未知方法报错、stdin EOF 退出码 0。
-- [x] 验收：`PI_ACP_CONTRACT_COMMAND=<pi-rust>` 跑 `test_acp_stdio_contract.py`，13/13 通过。
+- [x] 权限（提前做了 M2.2 的一部分）：`ask` 与 `always-approve`；`ask` 模式按 `ToolAnnotations` 决定是否发 `session/request_permission`（Invariant 8）。`tool_call` / `tool_call_update` 投影（含 `bash` 的终端 `_meta`、`edit`/`write` 的 `diff` 块）。
+- [x] 验收：`PI_ACP_CONTRACT_COMMAND=<pi-rust>` 跑 `test_acp_stdio_contract.py`，13/13 通过（0.4 s；Python agent 同一组用 21 s）。
+
+M2.0 的验证记录（2026-12-03，Linux x86_64）：
+
+| 检查 | 结果 |
+|---|---|
+| `cargo fmt --check`、`cargo clippy --workspace --all-targets -D warnings` | 通过 |
+| `cargo test --workspace`（含已有的 daemon、client crate） | 全部通过；新 crate 共 56 项 |
+| `test_acp_stdio_contract.py` 对 `pi-rust` | 13/13 |
+| `tests/conformance/jsonl_v3/` 两个夹具 | Rust 读出的结果与 `expected.json` 一致；每一行写回后与原行逐字节相同 |
+| `edit` 的 patch 与 CPython `difflib` 对比 | 随机 380 例逐字节相同（含 200 行以上、触发 `autojunk` 的文件） |
+| 会话互读 | Python 建的会话由 `pi-rust` 列出、回放、续写；反向也一样；两者写同一个文件 |
+| 工具与权限端到端（假 OpenAI 服务器） | `ask` 先问后跑、拒绝与取消不跑、`always-approve` 不问、无模型时的提示、`session/cancel` 结束正在跑的 `bash` |
+
+没有验证：Windows 与 macOS（本机不能下载 Windows target；靠 `crates-ci.yml`）、真实模型。
 
 ### M2.1 配置与真实模型
 
@@ -52,9 +67,9 @@ ACP 层手写 JSON-RPC（`serde_json`），不用 `agent-client-protocol` crate�
 
 ### M2.2 权限与工具契约
 
-- `ask` / `always-approve`：按 `ToolAnnotations` 决定是否发 `session/request_permission`（Invariant 8）。
-- `tool_call` / `tool_call_update` 投影，`edit` 的 `diff` 块（`oldText` / `newText`）。
-- 验收：`test_acp_stdio_tools.py` 的 `ask` 与 `always-approve` 部分；`tests/conformance/coding_tools/`。
+- `ask` / `always-approve` 与投影已在 M2.0 做完。还要做：让 `test_acp_stdio_tools.py` 能对 `pi-rust` 跑（它现在用 Python 的 `_tool_agent.py` 造工具调用；需要一个与语言无关的脚本模型，例如 `PI_TEST_TOOL_CALL` 也由 `pi-rust` 读）。
+- `tests/conformance/coding_tools/` 的 Rust 消费者。
+- Windows 的 `bash`：用 Job Object 杀整棵进程树（Python 的 `ProcessTreeKiller`）。
 
 ### M2.3 Harness 其余部分
 
@@ -90,4 +105,12 @@ PI_ACP_CONTRACT_COMMAND="$PWD/target/release/pi-rust" \
 
 | # | 位置 | 差异 | 状态 |
 |---|---|---|---|
-| — | — | 暂无 | — |
+| 1 | `zycode-core` 参数校验 | 只查 `required` 与各字段的 `type`；错误文字与 pydantic 不同 | 接受 |
+| 2 | 系统提示词 | 没有 pi 文档的几行（`pi-rust` 不带文档）、技能、`<git_status>`、`SYSTEM.md` / `APPEND_SYSTEM.md` 与 `agent.toml` 的提示词设置 | M2.3 |
+| 3 | 权限模式 | 没有 Auto。`agent.toml` 的 `auto`、`_meta.autoMode`、`pi/yolo_mode_changed` 的 `auto` 都按 `ask` 处理（fail closed，与 9b 同向）；`mode` 选项只有 `ask` | M2.4 |
+| 4 | 扩展项 | 没有 X9 steer、X10 `/btw`、X11 单写者锁；`initialize` 的 `pi/capabilities` 是空对象，客户端据此关掉这些功能。锁是建议性的：同时用 Python agent 与 `pi-rust` 写同一个会话可能分叉 | M2.3 |
+| 5 | Provider | 只有 OpenAI 格式（`provider = "openai"`，以及当作网关的 `"deepseek"`）；没有 Anthropic、Gemini 格式、DeepSeek 官方 API 的 `thinking: disabled`、`reasoning_content` 回放 | M2.1 |
+| 6 | 会话 | 没有 compaction、`usage_update`、`available_commands_update`、`session_sync` | M2.3 |
+| 7 | `bash` | 不向命令暴露 `PI_*` 会话变量（只像 Python 一样把它们从环境里去掉）；Windows 上只杀 shell 本身 | M2.2 |
+| 8 | `agentInfo` | `name` 是 `pi-rust`，`version` 是 crate 版本 | 接受 |
+| 9 | 项目信任 | 没有信任问题：`pi-rust` 现在不读任何受信任门控的项目内容（扩展、技能、`.pi/SYSTEM.md`），也不在会话开始时运行 `git`。加入这些内容时必须同时加上信任门（Invariant 9） | M2.3 |

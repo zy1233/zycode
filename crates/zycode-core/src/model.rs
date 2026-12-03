@@ -40,7 +40,9 @@ impl ThinkingLevel {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        Self::ALL_DESC.into_iter().find(|level| level.as_str() == value)
+        Self::ALL_DESC
+            .into_iter()
+            .find(|level| level.as_str() == value)
     }
 }
 

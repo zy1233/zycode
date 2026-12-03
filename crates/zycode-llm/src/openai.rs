@@ -482,9 +482,16 @@ mod tests {
             ..Default::default()
         };
         let ctx = LlmContext::default();
-        assert!(request_body(&model, &ctx, &options).get("reasoning_effort").is_none());
+        assert!(
+            request_body(&model, &ctx, &options)
+                .get("reasoning_effort")
+                .is_none()
+        );
         model.reasoning = true;
-        assert_eq!(request_body(&model, &ctx, &options)["reasoning_effort"], "high");
+        assert_eq!(
+            request_body(&model, &ctx, &options)["reasoning_effort"],
+            "high"
+        );
     }
 
     #[test]

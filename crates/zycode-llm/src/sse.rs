@@ -52,7 +52,10 @@ mod tests {
     fn splits_events_across_chunks() {
         let mut d = SseDecoder::default();
         assert!(d.feed(b"data: {\"a\"").is_empty());
-        assert_eq!(d.feed(b":1}\r\n\r\ndata: [DONE]\n\n"), ["{\"a\":1}", "[DONE]"]);
+        assert_eq!(
+            d.feed(b":1}\r\n\r\ndata: [DONE]\n\n"),
+            ["{\"a\":1}", "[DONE]"]
+        );
         assert_eq!(d.feed(b": comment\n\ndata: x"), Vec::<String>::new());
         assert_eq!(d.finish().as_deref(), Some("x"));
     }

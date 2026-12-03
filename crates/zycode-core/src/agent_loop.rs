@@ -507,7 +507,7 @@ async fn stream_assistant_response(
                     emitter
                         .emit(AgentEventKind::MessageUpdate {
                             message,
-                            assistant_message_event: event,
+                            assistant_message_event: Box::new(event),
                         })
                         .await;
                 }

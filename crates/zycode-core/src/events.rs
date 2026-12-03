@@ -23,7 +23,7 @@ pub enum AgentEventKind {
     },
     MessageUpdate {
         message: Message,
-        assistant_message_event: AssistantMessageEvent,
+        assistant_message_event: Box<AssistantMessageEvent>,
     },
     MessageEnd {
         message: Message,

@@ -46,7 +46,12 @@ impl StreamFn for Scripted {
         _options: StreamOptions,
     ) -> AssistantStream {
         self.seen.lock().unwrap().push(context);
-        let reply = self.replies.lock().unwrap().pop().unwrap_or(Reply::Text("end"));
+        let reply = self
+            .replies
+            .lock()
+            .unwrap()
+            .pop()
+            .unwrap_or(Reply::Text("end"));
         let mut b = PartialBuilder::new(model);
         b.start();
         match reply {
@@ -116,7 +121,8 @@ impl Recorder {
             .unwrap()
             .iter()
             .map(|e| match &e.kind {
-                AgentEventKind::MessageStart { message } | AgentEventKind::MessageEnd { message } => {
+                AgentEventKind::MessageStart { message }
+                | AgentEventKind::MessageEnd { message } => {
                     format!("{}({})", e.kind.type_name(), message.role())
                 }
                 AgentEventKind::ToolExecutionEnd { tool_call_id, .. } => {
@@ -199,7 +205,10 @@ async fn invariant_2_parallel_end_in_completion_order_results_in_source_order() 
         .into_iter()
         .filter(|n| n.starts_with("tool_execution_end"))
         .collect();
-    assert_eq!(ends, ["tool_execution_end(fast)", "tool_execution_end(slow)"]);
+    assert_eq!(
+        ends,
+        ["tool_execution_end(fast)", "tool_execution_end(slow)"]
+    );
     let result_ids: Vec<_> = new
         .iter()
         .filter_map(|m| match m {
@@ -242,7 +251,10 @@ async fn sequential_mode_runs_calls_in_source_order() {
         .into_iter()
         .filter(|n| n.starts_with("tool_execution_end"))
         .collect();
-    assert_eq!(ends, ["tool_execution_end(slow)", "tool_execution_end(fast)"]);
+    assert_eq!(
+        ends,
+        ["tool_execution_end(slow)", "tool_execution_end(fast)"]
+    );
 }
 
 #[tokio::test]
@@ -334,7 +346,12 @@ async fn unknown_tool_and_bad_arguments_are_error_results() {
         .collect();
     assert!(results.iter().all(|r| r.is_error));
     assert_eq!(results[0].content[0].as_text(), Some("Tool nope not found"));
-    assert!(results[1].content[0].as_text().unwrap().contains("ms: expected integer"));
+    assert!(
+        results[1].content[0]
+            .as_text()
+            .unwrap()
+            .contains("ms: expected integer")
+    );
 }
 
 #[tokio::test]
@@ -421,20 +438,22 @@ async fn steering_and_follow_up_messages_start_new_turns() {
     let new = {
         let rec = Recorder::default();
         let ctx = context(vec![Arc::new(Sleeper)]);
-        let run = run_agent_loop(
-            prompt("go"),
-            &ctx,
-            &config,
-            &rec,
-            CancellationToken::new(),
-        );
+        let run = run_agent_loop(prompt("go"), &ctx, &config, &rec, CancellationToken::new());
         hooks.steer.lock().unwrap().extend(prompt("steer"));
         run.await.unwrap()
     };
     let roles: Vec<_> = new.iter().map(Message::role).collect();
     assert_eq!(
         roles,
-        ["user", "user", "assistant", "toolResult", "assistant", "user", "assistant"]
+        [
+            "user",
+            "user",
+            "assistant",
+            "toolResult",
+            "assistant",
+            "user",
+            "assistant"
+        ]
     );
     assert_eq!(llm.seen.lock().unwrap().len(), 3);
 }

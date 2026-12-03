@@ -17,19 +17,48 @@ use crate::model::{Model, ThinkingLevel};
 #[derive(Debug, Clone, PartialEq)]
 pub enum AssistantEventKind {
     Start,
-    TextStart { content_index: usize },
-    TextDelta { content_index: usize, delta: String },
-    TextEnd { content_index: usize, content: String },
-    ThinkingStart { content_index: usize },
-    ThinkingDelta { content_index: usize, delta: String },
-    ThinkingEnd { content_index: usize, content: String },
-    ToolCallStart { content_index: usize },
-    ToolCallDelta { content_index: usize, delta: String },
-    ToolCallEnd { content_index: usize, tool_call: ToolCall },
+    TextStart {
+        content_index: usize,
+    },
+    TextDelta {
+        content_index: usize,
+        delta: String,
+    },
+    TextEnd {
+        content_index: usize,
+        content: String,
+    },
+    ThinkingStart {
+        content_index: usize,
+    },
+    ThinkingDelta {
+        content_index: usize,
+        delta: String,
+    },
+    ThinkingEnd {
+        content_index: usize,
+        content: String,
+    },
+    ToolCallStart {
+        content_index: usize,
+    },
+    ToolCallDelta {
+        content_index: usize,
+        delta: String,
+    },
+    ToolCallEnd {
+        content_index: usize,
+        tool_call: ToolCall,
+    },
     /// The message is complete. `reason` is `Stop`, `Length` or `ToolUse`.
-    Done { reason: StopReason },
+    Done {
+        reason: StopReason,
+    },
     /// The message failed. `reason` is `Error` or `Aborted`.
-    Error { reason: StopReason, error_message: String },
+    Error {
+        reason: StopReason,
+        error_message: String,
+    },
 }
 
 /// One event of an assistant stream, with the message as it is after the event.
@@ -81,8 +110,12 @@ pub struct StreamOptions {
 #[async_trait]
 pub trait StreamFn: Send + Sync {
     /// Start one assistant message. The stream must end with a `Done` or an `Error` event.
-    async fn stream(&self, model: &Model, context: LlmContext, options: StreamOptions)
-    -> AssistantStream;
+    async fn stream(
+        &self,
+        model: &Model,
+        context: LlmContext,
+        options: StreamOptions,
+    ) -> AssistantStream;
 }
 
 /// Builds the partial message and its events. Providers feed it deltas in arrival order.
@@ -330,7 +363,13 @@ mod tests {
         let kinds: Vec<_> = b
             .drain()
             .into_iter()
-            .map(|e| format!("{:?}", e.kind).split([' ', '{']).next().unwrap().to_string())
+            .map(|e| {
+                format!("{:?}", e.kind)
+                    .split([' ', '{'])
+                    .next()
+                    .unwrap()
+                    .to_string()
+            })
             .collect();
         assert_eq!(
             kinds,
