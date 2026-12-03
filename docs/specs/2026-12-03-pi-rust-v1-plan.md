@@ -67,7 +67,31 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 - [x] 重试：408、429、500、502、503、504、529 在首字节前重试，读 `Retry-After`（与 Python 的 `_RETRYABLE_STATUS` 相同）。
 - [ ] DeepSeek 官方 API：关闭时明确发 `thinking: disabled`，开启时回放 `reasoning_content`；`replay_reasoning` 与 400/422 降级（Invariant 5 的其余部分）。
 - [ ] 结构化输出（Invariant 7）。
-- [ ] 真实模型的端到端检查：脚本 `scripts/pi_rust_real_check.py`（经 ACP 驱动 `pi-rust` 与 Python agent，任务 `tools` / `edit` / `resume` / `cancel` / `cross`；`--self-test` 用内置假模型，2026-12-03 两个 agent 10/10 通过）。真实模型的运行交给 Code 模式会话，步骤见 `docs/handoff/2026-12-03-pi-rust-real-model-check.md`。
+- [x] 真实模型的端到端检查：脚本 `scripts/pi_rust_real_check.py`（经 ACP 驱动 `pi-rust` 与 Python agent，任务 `tools` / `edit` / `resume` / `cancel` / `cross`；`--self-test` 用内置假模型，2026-12-03 两个 agent 10/10 通过）。步骤见 `docs/handoff/2026-12-03-pi-rust-real-model-check.md`；结果见下面的"真实模型检查"。
+- [x] TLS 根证书：`SSL_CERT_FILE`，否则 `SSL_CERT_DIR`，替换内置根证书（与 httpx 的 `trust_env` 相同）；都没有设时用 `webpki-roots`（与 certifi 同为 Mozilla 根证书）。真实模型检查发现了这个错误：重签 TLS 的代理后面，`pi-rust` 的每个请求都失败（`UnknownIssuer`），Python agent 正常。请求失败的文字现在带上原因链（`zycode-llm/src/http.rs`，测试 `crates/zycode-llm/tests/tls_roots.rs`）。
+
+#### 真实模型检查（2026-12-03）
+
+环境：Claude Code 云会话（Linux），OpenRouter（`https://openrouter.ai/api/v1`，`provider = "openai"`），key 由代理的网络密钥加入（会话里 `OPENROUTER_API_KEY` 为空）。代码：`a7e5fd0` 加上本节的 TLS 修复（同一个 commit）。每格是 `PASS`/`FAIL`；思考打开时括号里是 `thought chars`（`cancel` 的模型只调用工具，所以是 0）。
+
+| 模型 | 思考 | agent | tools | edit | resume | cancel | cross（读对方的会话） |
+|---|---|---|---|---|---|---|---|
+| `openai/gpt-4.1-mini` | off | 两个 | FAIL | FAIL | FAIL | FAIL | FAIL |
+| `deepseek/deepseek-chat-v3.1` | off | `pi-rust` | PASS | PASS | PASS | PASS | PASS |
+| | | Python | PASS | PASS | PASS | PASS | PASS |
+| `deepseek/deepseek-v4.1-flash` | high | `pi-rust` | PASS (229) | PASS (78) | PASS (31) | PASS | PASS (117) |
+| | | Python | PASS (515) | PASS (87) | PASS (0) | PASS | PASS (352) |
+| `qwen/qwen3.8-27b` | high | `pi-rust` | PASS (432) | PASS (385) | PASS (63) | PASS | PASS (86) |
+| | | Python | PASS (470) | PASS (270) | PASS (73) | PASS | PASS (116) |
+| `mistralai/mistral-small-3.2-24b-instruct` | off | 两个 | FAIL | PASS | FAIL | PASS | FAIL |
+
+观察结果：
+
+- `openai/gpt-4.1-mini`：OpenRouter 对两个 agent 都回答 403 "violation of provider Terms Of Service"，`curl` 也一样。`openai/*`、`anthropic/*`、`google/gemini-3.8-flash` 对这个 key 都是 403；这是账号一侧的限制，不是移植问题。修 TLS 以前，`pi-rust` 在这一次运行里还没有到达 OpenRouter（`UnknownIssuer`）。
+- Mistral：两个 agent 的 `read` 给模型的文字逐字节相同（7 行，最后有换行），模型两次都数成 8；重跑 `--tasks tools` 结果一样。按 handoff 3.5，这是模型的行为，不改代码。`resume` 与 `cross` 只是问同一个数字，所以随之失败。
+- 思考内容：OpenRouter 在 `reasoning` 字段返回（不是 `reasoning_content`），并且流式返回：`tools` 任务里 `pi-rust` 收到 24 / 54 个 `agent_thought_chunk`，Python 收到 39 / 63 个（DeepSeek / Qwen）。两个 agent 都发 `reasoning_effort`，OpenRouter 接受。
+- 网络密钥：`pi-rust` 不发 `Authorization` 头，Python 发占位值 `key-added-by-proxy`；两者都成功，所以代理会替换已有的 `Authorization` 头。
+- 没有检查：OpenAI、Anthropic、Gemini 的模型（这个 key 不能用）；原生 Anthropic 与 Gemini API（没有这些厂商的 key）。
 - 验收：`tests/conformance/providers/` 的向量全过。
 
 ### M2.2 权限与工具契约
@@ -118,6 +142,7 @@ PI_ACP_CONTRACT_COMMAND="$PWD/target/release/pi-rust" \
 | 10 | Gemini 原生 API | `pi-python` 只经 LangChain 的 `init_chat_model` 访问 `google_genai`，不发思考参数；`pi-rust` 按 Invariant 5 发 `thinkingConfig`。工具参数的 schema 只留 Gemini 接受的键；失败的工具结果发 `{"error": …}`，其他发 `{"output": …}`；密钥读 `GOOGLE_API_KEY`，再读 `GEMINI_API_KEY` | 接受 |
 | 11 | Gemini 签名 | OpenAI 兼容层上，`pi-rust` 记下 `tool_calls[].extra_content.google.thought_signature` 并原样发回（存为工具调用的 `thoughtSignature`，pi-ai 的字段名；Python 读这类会话时保留该键）。`pi-python` 不发回 | 接受 |
 | 12 | Anthropic | 关闭思考且调用方未给值时 `max_tokens` 为 8192（LangChain 按模型选值）；没有 `signature` 的思考块（来自别的 provider）不发；失败消息里的工具调用、空的文本块不发（API 会拒绝）。`pi-python` 照发，会得到 400 | 接受 |
+| 13 | TLS 根证书 | `SSL_CERT_DIR` 读文件夹里的每个文件（OpenSSL 的 `capath` 只认哈希文件名）；`SSL_CERT_FILE` / `SSL_CERT_DIR` 读不了或没有证书时，记一条警告并用内置根证书（httpx 在建客户端时报错） | 接受 |
 | 6 | 会话 | 没有 compaction、`usage_update`、`available_commands_update`、`session_sync` | M2.3 |
 | 7 | `bash` | 不向命令暴露 `PI_*` 会话变量（只像 Python 一样把它们从环境里去掉）；Windows 上只杀 shell 本身 | M2.2 |
 | 8 | `agentInfo` | `name` 是 `pi-rust`，`version` 是 crate 版本 | 接受 |

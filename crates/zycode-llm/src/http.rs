@@ -27,11 +27,72 @@ pub struct HttpSettings {
 impl Default for HttpSettings {
     fn default() -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: client_from_env(|name| std::env::var(name).ok()),
             retry_base_delay: Duration::from_secs(1),
             retry_max_delay: Duration::from_secs(30),
         }
     }
+}
+
+/// The root certificates that `SSL_CERT_FILE`, else `SSL_CERT_DIR`, names, as httpx reads
+/// them for the Python agent (`trust_env`; an empty value counts as unset). `None`: neither is
+/// set, so the built-in roots (`webpki-roots`, the Mozilla set that certifi also ships) apply.
+///
+/// A proxy that re-signs TLS (a company proxy, a cloud sandbox) works only with this. A file
+/// that cannot be read, or holds no certificate, is skipped with a warning; httpx stops there
+/// instead (plan §6).
+pub fn ca_from_env(get: impl Fn(&str) -> Option<String>) -> Option<Vec<reqwest::Certificate>> {
+    let set = |name: &str| get(name).filter(|v| !v.is_empty());
+    let files: Vec<std::path::PathBuf> = if let Some(file) = set("SSL_CERT_FILE") {
+        vec![file.into()]
+    } else {
+        let dir = set("SSL_CERT_DIR")?;
+        let mut files: Vec<_> = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries.flatten().map(|e| e.path()).collect(),
+            Err(e) => {
+                tracing::warn!(%dir, error = %e, "SSL_CERT_DIR cannot be read; using the built-in roots");
+                return None;
+            }
+        };
+        files.sort();
+        files
+    };
+    let mut certs = Vec::new();
+    for file in &files {
+        if !file.is_file() {
+            continue;
+        }
+        let bundle = std::fs::read(file)
+            .map_err(|e| e.to_string())
+            .and_then(|pem| reqwest::Certificate::from_pem_bundle(&pem).map_err(|e| e.to_string()));
+        match bundle {
+            Ok(found) => certs.extend(found),
+            Err(e) => tracing::warn!(file = %file.display(), error = %e, "skipping a CA file"),
+        }
+    }
+    if certs.is_empty() {
+        tracing::warn!(
+            "SSL_CERT_FILE / SSL_CERT_DIR hold no certificate; using the built-in roots"
+        );
+        return None;
+    }
+    Some(certs)
+}
+
+/// An HTTP client that trusts the roots of [`ca_from_env`] (instead of the built-in ones, as
+/// httpx does) and follows `HTTPS_PROXY` / `NO_PROXY` (reqwest's default).
+pub fn client_from_env(get: impl Fn(&str) -> Option<String>) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder();
+    if let Some(certs) = ca_from_env(get) {
+        builder = builder.tls_built_in_root_certs(false);
+        for cert in certs {
+            builder = builder.add_root_certificate(cert);
+        }
+    }
+    builder.build().unwrap_or_else(|e| {
+        tracing::warn!(error = %error_chain(&e), "HTTP client setup failed; using the defaults");
+        reqwest::Client::new()
+    })
 }
 
 /// Sends the events the builder made since the last call.
@@ -55,6 +116,22 @@ fn retry_after(response: &reqwest::Response) -> Option<Duration> {
         .ok()
         .filter(|s| s.is_finite() && *s >= 0.0)
         .map(Duration::from_secs_f64)
+}
+
+/// `error` and each of its sources, joined with ": ". reqwest's own text ("error sending
+/// request for url ...") leaves out the cause (a refused connection, an unknown TLS issuer).
+pub fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        let part = cause.to_string();
+        if !text.contains(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        source = cause.source();
+    }
+    text
 }
 
 /// POST `body` with `headers`; retry a retryable failure up to `max_retries` times. On a final
@@ -97,7 +174,7 @@ pub async fn post(
                     wait,
                 )
             }
-            Err(e) => (format!("Request failed: {e}"), true, None),
+            Err(e) => (format!("Request failed: {}", error_chain(&e)), true, None),
         };
         if !retryable || attempt >= max_retries {
             b.fail(false, message);
