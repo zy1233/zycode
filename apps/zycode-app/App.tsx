@@ -4,6 +4,7 @@ import {
   createNavStack,
   NavPage,
   NavStack,
+  Scrollbar,
   SplitView,
 } from "nsh/base";
 import {
@@ -36,23 +37,23 @@ import type { AdeTab } from "./src/ade/types";
 const TAB_TITLES: Record<AdeTab, { title: string; subtitle: string }> = {
   chat: {
     title: "Agent Chat",
-    subtitle: "Streaming Markdown · X9 Mid-Turn Steer · X10 /btw Drawer",
+    subtitle: "Conversation & Side Chat",
   },
   diff: {
     title: "Diff Reviewer",
-    subtitle: "RM-3 TrustedRepoGate · Split/Unified Diff & Worktrees",
+    subtitle: "Workspace Git changes & worktrees",
   },
   approvals: {
-    title: "HITL Approval Center",
-    subtitle: "RM-1 Authoritative ApprovalBroker · Full Payload Inspection",
+    title: "Approvals",
+    subtitle: "Inspect full tool payloads before execution",
   },
   settings: {
-    title: "Settings & Project Trust",
-    subtitle: "RM-7 Home Dir · RM-3 Trust Store · RM-2 Daemon Lifecycle",
+    title: "Settings",
+    subtitle: "Appearance, model configuration, project trust & daemon",
   },
   spike: {
-    title: "Phase 1.0 Spike Lab",
-    subtitle: "NSH v0.7.2 Gate 1–4 Automated Benchmarks",
+    title: "Spike Lab",
+    subtitle: "Rendering & bridge verification benchmarks",
   },
 };
 
@@ -61,9 +62,11 @@ const detailNav = createNavStack(["detail"]);
 
 function HeaderBar(props: { title: string; subtitle?: string }) {
   return (
-    <View class="flex-row items-center justify-between border-b border-border bg-card px-4 py-3">
-      <View class="gap-0.5">
-        <Text class="text-base font-semibold text-foreground">{props.title}</Text>
+    <View class="flex-row items-center justify-between border-b border-border bg-card px-5 py-2.5">
+      <View class="flex-row items-baseline gap-2.5">
+        <Text role="header" accessibilityLevel={1} class="text-sm font-semibold text-foreground">
+          {props.title}
+        </Text>
         {props.subtitle ? (
           <Text class="text-xs text-muted-foreground">{props.subtitle}</Text>
         ) : null}
@@ -178,6 +181,21 @@ function ZycodeAdeRoot() {
     void store.connectDaemon();
   }
 
+  // Configure adaptive, uncluttered scrollbars across every scroll view and list.
+  Scrollbar.setTheme({
+    mode: "hover",
+    motion: { idle: 1200, enter: 120, exit: 240, entrance: "fade" },
+    minThumbLength: 40,
+    vertical: {
+      class: "w-2.5 p-0.5 bg-transparent",
+      thumbClass: "rounded-full bg-muted-foreground/40 hover:bg-muted-foreground/70",
+    },
+    horizontal: {
+      class: "h-2.5 p-0.5 bg-transparent",
+      thumbClass: "rounded-full bg-muted-foreground/40 hover:bg-muted-foreground/70",
+    },
+  });
+
   const handleNavigate = () => {
     if (horizontalSizeClass() === "compact") {
       visibility.set("detailOnly");
@@ -189,12 +207,14 @@ function ZycodeAdeRoot() {
   const tabMeta = () => {
     if (showingWizard()) {
       return {
-        title: "Initial Setup & Migration",
-        subtitle: "Configure Default Model (agent.toml + local.env) or Migrate ~/.pi-python",
+        title: "Initial Setup",
+        subtitle: "Configure your default model or migrate ~/.pi-python",
       };
     }
     return TAB_TITLES[store.activeTab()];
   };
+
+  const showDetailHeader = () => showingWizard() || store.activeTab() !== "chat";
 
   return (
     <Window
@@ -221,15 +241,7 @@ function ZycodeAdeRoot() {
             sidebar={
               <NavStack state={sidebarNav} class="flex-1">
                 {() => (
-                  <NavPage
-                    title="zycode"
-                    header={
-                      <HeaderBar
-                        title="zycode ADE"
-                        subtitle="Desktop · Independent zycode-daemon"
-                      />
-                    }
-                  >
+                  <NavPage title="zycode">
                     <Sidebar store={store} onNavigate={handleNavigate} />
                   </NavPage>
                 )}
@@ -240,7 +252,11 @@ function ZycodeAdeRoot() {
                 {() => (
                   <NavPage
                     title={tabMeta().title}
-                    header={<HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />}
+                    header={
+                      showDetailHeader() ? (
+                        <HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />
+                      ) : undefined
+                    }
                   >
                     <View class="flex-1 bg-background">
                       {showingWizard() ? (

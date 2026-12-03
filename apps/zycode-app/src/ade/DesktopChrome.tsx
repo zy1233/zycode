@@ -185,15 +185,36 @@ export function buildMenuSections(
           onSelect: () => actions.toggleSidebar(),
         },
         {
+          label: "Appearance",
+          submenu: (
+            [
+              { id: "system", label: "System (Follow OS)" },
+              { id: "light", label: "Light (Paper)" },
+              { id: "dark", label: "Dark (Ink)" },
+            ] as const
+          ).map((opt) => ({
+            label: opt.label,
+            checked: store.colorSchemePref() === opt.id,
+            onSelect: () => store.setAppearance(opt.id),
+          })),
+        },
+        { type: "separator" },
+        {
           label: "Settings & Trust",
           shortcut: "mod+4",
           checked: store.activeTab() === "settings",
-          onSelect: () => store.activeTab.set("settings"),
+          onSelect: () => {
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("settings");
+          },
         },
         isDev && {
-          label: "Phase 1.0 Spike Lab",
+          label: "Spike Lab",
           checked: store.activeTab() === "spike",
-          onSelect: () => store.activeTab.set("spike"),
+          onSelect: () => {
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("spike");
+          },
         },
       ],
     },
@@ -329,12 +350,15 @@ export function DesktopMenuBar(props: { store: AdeStore; actions: DesktopActions
   return (
     <View
       testID="desktop-menu-bar"
-      class="flex-row items-center justify-between border-b border-border bg-card px-2 py-1"
+      role="menubar"
+      class="flex-row items-center justify-between border-b border-sidebar-border bg-sidebar px-2.5 py-1"
     >
       <View class="flex-row items-center gap-0.5">
         {sections().map((sec) => (
           <Button
             testID={`menubar-${sec.label.toLowerCase()}`}
+            role="menuitem"
+            accessibilityLabel={`${sec.label} menu`}
             onPress={() => {
               if (desktopAvailable) {
                 void Menu.popup(sec.items);
@@ -342,9 +366,9 @@ export function DesktopMenuBar(props: { store: AdeStore; actions: DesktopActions
                 store.setupWizardOpen.set(true);
               }
             }}
-            class="rounded px-2.5 py-1 bg-transparent"
+            class="min-h-7 justify-center rounded-md bg-transparent px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Text class="text-xs font-medium text-foreground">{sec.label}</Text>
+            <Text class="text-xs font-medium text-sidebar-foreground">{sec.label}</Text>
           </Button>
         ))}
       </View>
@@ -354,9 +378,9 @@ export function DesktopMenuBar(props: { store: AdeStore; actions: DesktopActions
           <Button
             testID="menubar-migrate-btn"
             onPress={() => void store.migrateLegacyHome(false)}
-            class="rounded bg-primary px-2 py-0.5"
+            class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Text class="text-xs text-primary-foreground">Migrate ~/.pi-python</Text>
+            <Text class="text-xs font-medium text-primary-foreground">Migrate ~/.pi-python</Text>
           </Button>
         ) : null}
         {store.configSummary() && !store.configSummary()!.has_model ? (
@@ -367,9 +391,9 @@ export function DesktopMenuBar(props: { store: AdeStore; actions: DesktopActions
               store.setupWizardOpen.set(true);
               store.activeTab.set("chat");
             }}
-            class="rounded bg-secondary px-2 py-0.5"
+            class="min-h-7 justify-center rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Text class="text-xs text-secondary-foreground">Setup Model</Text>
+            <Text class="text-xs font-medium text-foreground">Setup Model</Text>
           </Button>
         ) : null}
       </View>
@@ -391,9 +415,9 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
   const homeLabel = () => {
     const h = home();
     if (!h) return "home: unresolved";
-    if (h.source === "legacy_pi_python") return "home: ~/.pi-python (legacy)";
-    if (h.dual_home_notice) return "home: ~/.zycode (dual-home)";
-    return "home: ~/.zycode";
+    if (h.source === "legacy_pi_python") return "~/.pi-python (legacy)";
+    if (h.dual_home_notice) return "~/.zycode (dual-home)";
+    return "~/.zycode";
   };
 
   const modelLabel = () => {
@@ -407,98 +431,129 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
   const modeLabel = () => {
     const m = snap()?.session_meta.permission_mode ?? cfg()?.permission ?? "ask";
     const t = snap()?.session_meta.thinking_level ?? cfg()?.thinking_level ?? "off";
-    return `mode: ${m} · think: ${t}`;
+    return `${m} · think:${t}`;
   };
 
   return (
     <View
       testID="ade-status-bar"
-      class="flex-row flex-wrap items-center justify-between gap-2 border-t border-border bg-card px-3 py-1"
+      class="flex-row flex-wrap items-center justify-between gap-2 border-t border-sidebar-border bg-sidebar px-3 py-1"
     >
-      <View class="flex-row flex-wrap items-center gap-3">
+      <View class="flex-row flex-wrap items-center gap-2">
         <Button
           testID="statusbar-daemon-btn"
+          accessibilityLabel="Daemon connection status"
           onPress={() => {
             if (!store.connected()) {
               void store.connectDaemon();
             } else {
+              store.setupWizardOpen.set(false);
               store.activeTab.set("settings");
             }
           }}
-          class="bg-transparent px-1 py-0.5"
+          class="flex-row items-center gap-1.5 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Text class="text-xs font-medium text-foreground">
+          <Text
+            class={
+              store.connected()
+                ? "text-xs font-semibold text-ok"
+                : store.connecting()
+                  ? "text-xs font-semibold text-warn"
+                  : "text-xs text-muted-foreground"
+            }
+          >
+            {store.connected() ? "●" : store.connecting() ? "◌" : "○"}
+          </Text>
+          <Text class="text-xs font-medium text-sidebar-foreground">
             {store.connected()
-              ? `● Daemon Online (PID ${status()?.pid ?? "?"})`
+              ? `Daemon Online (PID ${status()?.pid ?? "?"})`
               : store.connecting()
-                ? "◌ Connecting Daemon..."
-                : "○ Daemon Offline"}
+                ? "Connecting Daemon..."
+                : "Daemon Offline"}
           </Text>
         </Button>
 
+        <Text class="text-xs text-muted-foreground">·</Text>
+
         <Button
           testID="statusbar-home-btn"
+          accessibilityLabel="Active configuration directory"
           onPress={() => {
             if (!cfg()?.has_model || home()?.needs_migration) {
               store.setupWizardDismissed.set(false);
               store.setupWizardOpen.set(true);
               store.activeTab.set("chat");
             } else {
+              store.setupWizardOpen.set(false);
               store.activeTab.set("settings");
             }
           }}
-          class="bg-transparent px-1 py-0.5"
+          class="rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Text class="text-xs text-muted-foreground">{homeLabel()}</Text>
         </Button>
 
         {ws() ? (
-          <Button
-            testID="statusbar-trust-btn"
-            onPress={() => store.activeTab.set("diff")}
-            class="bg-transparent px-1 py-0.5"
-          >
-            <Text class="text-xs text-muted-foreground">
-              {ws()!.trusted ? "Trust: Trusted" : "Trust: Untrusted (RM-3)"}
-            </Text>
-          </Button>
+          <>
+            <Text class="text-xs text-muted-foreground">·</Text>
+            <Button
+              testID="statusbar-trust-btn"
+              accessibilityLabel="Workspace trust status"
+              onPress={() => {
+                store.setupWizardOpen.set(false);
+                store.activeTab.set("diff");
+              }}
+              class="rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Text class={ws()!.trusted ? "text-xs font-medium text-ok" : "text-xs font-medium text-warn"}>
+                {ws()!.trusted ? "✓ Trusted" : "⚠ Untrusted"}
+              </Text>
+            </Button>
+          </>
         ) : null}
       </View>
 
-      <View class="flex-row flex-wrap items-center gap-3">
+      <View class="flex-row flex-wrap items-center gap-2.5">
         <Button
           testID="statusbar-model-btn"
+          accessibilityLabel="Configure active model"
           onPress={() => {
             store.setupWizardDismissed.set(false);
             store.setupWizardOpen.set(true);
             store.activeTab.set("chat");
           }}
-          class="bg-transparent px-1 py-0.5"
+          class="rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Text class="text-xs text-muted-foreground">{modelLabel()}</Text>
+          <Text class="text-xs font-medium text-sidebar-foreground">{modelLabel()}</Text>
         </Button>
 
         <Text class="text-xs text-muted-foreground">{modeLabel()}</Text>
 
         <Button
           testID="statusbar-approvals-btn"
-          onPress={() => store.activeTab.set("approvals")}
-          class="bg-transparent px-1 py-0.5"
+          accessibilityLabel="Pending tool approvals"
+          onPress={() => {
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("approvals");
+          }}
+          class={
+            pending() > 0
+              ? "rounded bg-destructive px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              : "rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          }
         >
           <Text
             class={
               pending() > 0
-                ? "text-xs font-semibold text-destructive"
+                ? "text-xs font-semibold text-destructive-foreground"
                 : "text-xs text-muted-foreground"
             }
           >
-            {`Approvals: ${pending()}`}
+            {pending() > 0 ? `⚠ Approvals: ${pending()}` : "Approvals: 0"}
           </Text>
         </Button>
 
-        <Text class="text-xs text-muted-foreground">
-          {`zycode v${info.version ?? "0.1.0"}`}
-        </Text>
+        <Text class="text-xs text-muted-foreground">{`v${info.version ?? "0.1.0"}`}</Text>
       </View>
     </View>
   );

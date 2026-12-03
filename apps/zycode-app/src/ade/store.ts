@@ -1,7 +1,7 @@
 // Reactive ADE store backed by ext/zycode-nshm (crates/zycode-client + crates/zycode-protocol).
 // Keeps UI state synchronized with zycode-daemon using RM-1 gap:true snapshots and rAF coalescing.
 
-import { batch, signal } from "nsh";
+import { batch, setColorScheme, signal, Storage } from "nsh";
 import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
 import type {
   AdeTab,
@@ -44,6 +44,8 @@ export function isUntrustedError(err: unknown): boolean {
 function nextClientId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
 }
+
+export type ColorSchemePref = "system" | "light" | "dark";
 
 export interface ConnectParams {
   home?: string;
@@ -96,9 +98,11 @@ export function createAdeStore() {
 
   const setupWizardOpen = signal(false);
   const setupWizardDismissed = signal(false);
+  const bannerDismissed = signal(false);
   const setupMessage = signal<string | null>(null);
   const setupError = signal<string | null>(null);
   const minimizeToTray = signal(false);
+  const colorSchemePref = signal<ColorSchemePref>("system");
 
   const pushLog = (line: string) => {
     activityLog.update((prev) => [...prev.slice(-24), line]);
@@ -883,6 +887,22 @@ export function createAdeStore() {
     }
   };
 
+  const setAppearance = (pref: ColorSchemePref) => {
+    colorSchemePref.set(pref);
+    setColorScheme(pref);
+    void Storage.setItem("zycode.colorScheme", pref).catch(() => {});
+  };
+
+  // Restore saved light/dark/system preference asynchronously; defaults to OS "system".
+  void Storage.getItem("zycode.colorScheme")
+    .then((saved) => {
+      if (saved === "light" || saved === "dark" || saved === "system") {
+        colorSchemePref.set(saved);
+        setColorScheme(saved);
+      }
+    })
+    .catch(() => {});
+
   // Populate RM-7 home summary immediately on startup (read-only, zero side effects).
   refreshEnvInfo();
 
@@ -926,9 +946,12 @@ export function createAdeStore() {
     activityLog,
     setupWizardOpen,
     setupWizardDismissed,
+    bannerDismissed,
     setupMessage,
     setupError,
     minimizeToTray,
+    colorSchemePref,
+    setAppearance,
     refreshEnvInfo,
     connectDaemon,
     disconnectDaemon,

@@ -285,6 +285,62 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
     },
     30000,
   );
+
+  test(
+    "ADE E2E 5: follows OS light/dark Paper & Ink theme tokens, switches 3-state appearance, and validates Setup Wizard inputs after interaction",
+    async () => {
+      const app = await open("./App.tsx", { ...DESKTOP, colorScheme: "light" });
+
+      // 1. Default appearance follows OS light theme (Paper & Ink palette: sidebar #ebe7da, timeline #f3f0e7).
+      const lightSidebarBg = app.viewStyle("id:desktop-menu-bar")?.backgroundColor ?? "";
+      const lightCanvasBg = app.viewStyle("id:chat-timeline")?.backgroundColor ?? "";
+      expect(lightSidebarBg.toLowerCase()).toContain("#ebe7da");
+      expect(lightCanvasBg.toLowerCase()).toContain("#f3f0e7");
+
+      // 2. Switching OS colorScheme to dark updates semantic tokens live while in "system" mode.
+      await app.setColorScheme("dark");
+      await app.waitUntil(
+        () => (app.viewStyle("id:chat-timeline")?.backgroundColor ?? "").toLowerCase().includes("#12110d"),
+        { timeout: 5000 },
+      );
+
+      // 3. Explicit 3-state Appearance selector in Settings overrides OS and persists choice.
+      await app.press("id:nav-ade-settings");
+      await app.waitUntil(() => app.shows("id:settings-appearance-card"), { timeout: 5000 });
+      expect(app.texts().some((t) => t.includes("System (Dark)"))).toBe(true);
+
+      await app.press("id:settings-theme-light");
+      await app.waitUntil(
+        () => (app.viewStyle("id:desktop-menu-bar")?.backgroundColor ?? "").toLowerCase().includes("#ebe7da"),
+        { timeout: 5000 },
+      );
+      expect(app.storage()["zycode.colorScheme"]).toBe("light");
+
+      await app.press("id:settings-theme-dark");
+      await app.waitUntil(
+        () => (app.viewStyle("id:desktop-menu-bar")?.backgroundColor ?? "").toLowerCase().includes("#161410"),
+        { timeout: 5000 },
+      );
+      expect(app.storage()["zycode.colorScheme"]).toBe("dark");
+
+      // 4. Setup Wizard validates inputs only after interaction/submit (no premature error on open).
+      await app.press("id:settings-open-setup-btn");
+      await app.waitUntil(() => app.shows("id:setup-wizard-card"), { timeout: 5000 });
+      expect(app.shows("id:setup-model-id-err")).toBe(false);
+      expect(app.shows("id:setup-base-url-err")).toBe(false);
+
+      // Invalid Base URL shows inline error only after submit attempt (without closing or saving) and clears once fixed.
+      await app.clear("id:setup-base-url-input");
+      await app.type("id:setup-base-url-input", "not-a-valid-url");
+      await app.press("id:setup-save-btn");
+      await app.waitUntil(() => app.shows("id:setup-base-url-err"), { timeout: 5000 });
+      expect(app.shows("id:setup-wizard-card")).toBe(true);
+      await app.clear("id:setup-base-url-input");
+      await app.type("id:setup-base-url-input", "https://api.openai.com/v1");
+      await app.waitUntil(() => !app.shows("id:setup-base-url-err"), { timeout: 5000 });
+    },
+    20000,
+  );
 });
 
 describe("Phase 1.0 NSH Spike Gates (preserved)", () => {
