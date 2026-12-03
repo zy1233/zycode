@@ -1,0 +1,702 @@
+//! `bash` (`coding_tools/bash.py`, `output_accumulator.py`; pi `bash.ts`).
+//!
+//! stdout and stderr go into one pipe, in arrival order. The output keeps its tail; past the
+//! limits, every byte goes to a temp file. The end states use pi's words: `Command exited with
+//! code N`, `Command timed out after N seconds`, `Command aborted`. Completion is the exit of
+//! the shell, not the end of the pipe, so a detached child that keeps the pipe open cannot hang
+//! the tool.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use serde_json::{Value, json};
+#[cfg(unix)]
+use tokio::io::AsyncReadExt;
+use tokio_util::sync::CancellationToken;
+use zycode_core::tool::UpdateSink;
+use zycode_core::{AgentTool, ContentBlock, ToolResult};
+
+use crate::truncate::{
+    DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationResult, format_size,
+    truncate_tail,
+};
+use crate::req_str;
+
+pub const MAX_TIMEOUT_MS: f64 = 2_147_483_647.0;
+const UPDATE_THROTTLE: Duration = Duration::from_millis(100);
+/// After the shell exits, how long to keep reading what is left in the pipe.
+const DRAIN_GRACE: Duration = Duration::from_millis(250);
+/// Variables of the session that a command never inherits from the agent's environment.
+const SESSION_VARS: [&str; 5] = [
+    "PI_SESSION_ID",
+    "PI_SESSION_FILE",
+    "PI_PROVIDER",
+    "PI_MODEL",
+    "PI_REASONING_LEVEL",
+];
+
+pub struct BashTool {
+    pub cwd: PathBuf,
+    /// The shell to run; `None` finds one as `pi-python` does.
+    pub shell_path: Option<PathBuf>,
+}
+
+/// The shell and the arguments before the command.
+pub fn shell_config(shell_path: Option<&Path>) -> Result<(PathBuf, Vec<String>), String> {
+    if let Some(path) = shell_path {
+        if path.exists() {
+            return Ok((path.to_path_buf(), vec!["-c".into()]));
+        }
+        return Err(format!("Custom shell path not found: {}", path.display()));
+    }
+    if cfg!(windows) {
+        for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(base) = std::env::var_os(key) {
+                let candidate = Path::new(&base).join("Git").join("bin").join("bash.exe");
+                if candidate.exists() {
+                    return Ok((candidate, vec!["-c".into()]));
+                }
+            }
+        }
+        if let Some(bash) = which("bash") {
+            return Ok((bash, vec!["-c".into()]));
+        }
+        return Ok((PathBuf::from("cmd"), vec!["/c".into()]));
+    }
+    if Path::new("/bin/bash").exists() {
+        return Ok((PathBuf::from("/bin/bash"), vec!["-c".into()]));
+    }
+    if let Some(bash) = which("bash") {
+        return Ok((bash, vec!["-c".into()]));
+    }
+    Ok((PathBuf::from("sh"), vec!["-c".into()]))
+}
+
+fn which(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|d| d.join(program))
+        .find(|p| p.is_file())
+}
+
+/// Decodes UTF-8 in pieces; a broken sequence becomes U+FFFD.
+#[derive(Default)]
+struct Utf8Decoder {
+    pending: Vec<u8>,
+}
+
+impl Utf8Decoder {
+    fn decode(&mut self, data: &[u8], last: bool) -> String {
+        self.pending.extend_from_slice(data);
+        let mut out = String::new();
+        let mut rest: &[u8] = &self.pending;
+        loop {
+            match std::str::from_utf8(rest) {
+                Ok(s) => {
+                    out.push_str(s);
+                    rest = &[];
+                    break;
+                }
+                Err(e) => {
+                    let (good, bad) = rest.split_at(e.valid_up_to());
+                    out.push_str(std::str::from_utf8(good).unwrap_or_default());
+                    match e.error_len() {
+                        Some(n) => {
+                            out.push('\u{fffd}');
+                            rest = &bad[n..];
+                        }
+                        None if last => {
+                            out.push('\u{fffd}');
+                            rest = &[];
+                            break;
+                        }
+                        None => {
+                            rest = bad;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        self.pending = rest.to_vec();
+        out
+    }
+}
+
+/// Collects streamed output and keeps its tail (`OutputAccumulator`).
+pub struct OutputAccumulator {
+    max_lines: usize,
+    max_bytes: usize,
+    max_rolling_bytes: usize,
+    decoder: Utf8Decoder,
+    raw_chunks: Vec<Vec<u8>>,
+    tail_text: String,
+    tail_starts_at_line_boundary: bool,
+    total_raw_bytes: usize,
+    total_decoded_bytes: usize,
+    completed_lines: usize,
+    total_lines: usize,
+    current_line_bytes: usize,
+    finished: bool,
+    temp_path: Option<PathBuf>,
+    temp_file: Option<std::fs::File>,
+}
+
+impl Default for OutputAccumulator {
+    fn default() -> Self {
+        Self::new(DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES)
+    }
+}
+
+pub struct OutputSnapshot {
+    pub content: String,
+    pub truncation: TruncationResult,
+    pub full_output_path: Option<PathBuf>,
+}
+
+impl OutputAccumulator {
+    pub fn new(max_lines: usize, max_bytes: usize) -> Self {
+        Self {
+            max_lines,
+            max_bytes,
+            max_rolling_bytes: (max_bytes * 2).max(1),
+            decoder: Utf8Decoder::default(),
+            raw_chunks: Vec::new(),
+            tail_text: String::new(),
+            tail_starts_at_line_boundary: true,
+            total_raw_bytes: 0,
+            total_decoded_bytes: 0,
+            completed_lines: 0,
+            total_lines: 0,
+            current_line_bytes: 0,
+            finished: false,
+            temp_path: None,
+            temp_file: None,
+        }
+    }
+
+    pub fn append(&mut self, data: &[u8]) {
+        if self.finished {
+            return;
+        }
+        self.total_raw_bytes += data.len();
+        let text = self.decoder.decode(data, false);
+        self.append_text(&text);
+        if self.temp_file.is_some() || self.should_spill() {
+            self.ensure_temp_file();
+            if let Some(f) = self.temp_file.as_mut() {
+                let _ = f.write_all(data);
+            }
+        } else if !data.is_empty() {
+            self.raw_chunks.push(data.to_vec());
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        let text = self.decoder.decode(&[], true);
+        self.append_text(&text);
+        if self.should_spill() {
+            self.ensure_temp_file();
+        }
+    }
+
+    pub fn total_raw_bytes(&self) -> usize {
+        self.total_raw_bytes
+    }
+
+    pub fn last_line_bytes(&self) -> usize {
+        self.current_line_bytes
+    }
+
+    fn append_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.total_decoded_bytes += text.len();
+        self.tail_text.push_str(text);
+        if self.tail_text.len() > self.max_rolling_bytes * 2 {
+            self.trim_tail();
+        }
+        match text.rfind('\n') {
+            None => {
+                self.current_line_bytes += text.len();
+            }
+            Some(last) => {
+                self.completed_lines += text.matches('\n').count();
+                self.current_line_bytes = text.len() - last - 1;
+            }
+        }
+        self.total_lines = self.completed_lines + usize::from(self.current_line_bytes > 0);
+    }
+
+    fn trim_tail(&mut self) {
+        if self.tail_text.len() <= self.max_rolling_bytes {
+            return;
+        }
+        let mut start = self.tail_text.len() - self.max_rolling_bytes;
+        while !self.tail_text.is_char_boundary(start) {
+            start += 1;
+        }
+        if start != 0 {
+            self.tail_starts_at_line_boundary = self.tail_text.as_bytes()[start - 1] == b'\n';
+        }
+        self.tail_text = self.tail_text[start..].to_string();
+    }
+
+    fn snapshot_text(&self) -> &str {
+        if self.tail_starts_at_line_boundary {
+            return &self.tail_text;
+        }
+        match self.tail_text.find('\n') {
+            Some(i) => &self.tail_text[i + 1..],
+            None => &self.tail_text,
+        }
+    }
+
+    fn should_spill(&self) -> bool {
+        self.total_raw_bytes > self.max_bytes
+            || self.total_decoded_bytes > self.max_bytes
+            || self.total_lines > self.max_lines
+    }
+
+    fn ensure_temp_file(&mut self) {
+        if self.temp_path.is_some() {
+            return;
+        }
+        let name = format!("pi-bash-{}.log", &uuid::Uuid::new_v4().simple().to_string()[..16]);
+        let path = std::env::temp_dir().join(name);
+        if let Ok(mut f) = std::fs::File::create(&path) {
+            for chunk in self.raw_chunks.drain(..) {
+                let _ = f.write_all(&chunk);
+            }
+            self.temp_file = Some(f);
+        }
+        self.temp_path = Some(path);
+    }
+
+    pub fn snapshot(&mut self, persist_if_truncated: bool) -> OutputSnapshot {
+        let mut t = truncate_tail(self.snapshot_text(), self.max_lines, self.max_bytes);
+        // The rolling tail may have dropped earlier output, so the totals decide the flags.
+        let truncated =
+            self.total_lines > self.max_lines || self.total_decoded_bytes > self.max_bytes;
+        t.truncated = truncated;
+        t.truncated_by = if truncated {
+            t.truncated_by.or(Some(if self.total_decoded_bytes > self.max_bytes {
+                TruncatedBy::Bytes
+            } else {
+                TruncatedBy::Lines
+            }))
+        } else {
+            None
+        };
+        t.total_lines = self.total_lines;
+        t.total_bytes = self.total_decoded_bytes;
+        if persist_if_truncated && truncated {
+            self.ensure_temp_file();
+        }
+        OutputSnapshot {
+            content: t.content.clone(),
+            truncation: t,
+            full_output_path: self.temp_path.clone(),
+        }
+    }
+
+    pub fn close_temp_file(&mut self) {
+        self.temp_file = None;
+    }
+}
+
+fn format_output(snapshot: &OutputSnapshot, last_line_bytes: usize, empty: &str) -> (String, Value) {
+    let t = &snapshot.truncation;
+    let mut text = if snapshot.content.is_empty() {
+        empty.to_string()
+    } else {
+        snapshot.content.clone()
+    };
+    if !t.truncated {
+        return (text, Value::Null);
+    }
+    let path = snapshot
+        .full_output_path
+        .as_ref()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let details = json!({"truncation": t.to_json(), "fullOutputPath": path});
+    let start = t.total_lines - t.output_lines + 1;
+    let end = t.total_lines;
+    if t.last_line_partial {
+        text.push_str(&format!(
+            "\n\n[Showing last {} of line {end} (line is {}). Full output: {path}]",
+            format_size(t.output_bytes),
+            format_size(last_line_bytes)
+        ));
+    } else if t.truncated_by == Some(TruncatedBy::Lines) {
+        text.push_str(&format!(
+            "\n\n[Showing lines {start}-{end} of {}. Full output: {path}]",
+            t.total_lines
+        ));
+    } else {
+        text.push_str(&format!(
+            "\n\n[Showing lines {start}-{end} of {} ({} limit). Full output: {path}]",
+            t.total_lines,
+            format_size(DEFAULT_MAX_BYTES)
+        ));
+    }
+    (text, details)
+}
+
+fn append_status(text: &str, status: &str) -> String {
+    if text.is_empty() {
+        status.to_string()
+    } else {
+        format!("{text}\n\n{status}")
+    }
+}
+
+/// Seconds as a JS number prints them: `5`, `0.5`.
+fn format_seconds(seconds: f64) -> String {
+    let s = format!("{seconds}");
+    s.strip_suffix(".0").map(str::to_string).unwrap_or(s)
+}
+
+fn resolve_timeout(value: Option<f64>) -> Result<Option<f64>, String> {
+    let Some(t) = value else { return Ok(None) };
+    if !t.is_finite() || t <= 0.0 {
+        return Err("Invalid timeout: must be a finite number of seconds".into());
+    }
+    if t * 1000.0 > MAX_TIMEOUT_MS {
+        return Err(format!(
+            "Invalid timeout: maximum is {} seconds",
+            MAX_TIMEOUT_MS / 1000.0
+        ));
+    }
+    Ok(Some(t))
+}
+
+#[cfg(unix)]
+fn kill_tree(pid: Option<u32>) {
+    if let Some(pid) = pid {
+        // The shell leads its own process group, so the whole tree goes.
+        unsafe {
+            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn kill_tree(_pid: Option<u32>) {}
+
+type Shared = Arc<Mutex<OutputAccumulator>>;
+type Flag = Arc<std::sync::atomic::AtomicBool>;
+
+/// Read the pipe into the accumulator until it ends.
+#[cfg(unix)]
+fn spawn_pump(
+    reader: std::io::PipeReader,
+    output: Shared,
+    dirty: Flag,
+) -> Result<tokio::task::JoinHandle<()>, String> {
+    let fd: std::os::fd::OwnedFd = reader.into();
+    let mut reader =
+        tokio::net::unix::pipe::Receiver::from_owned_fd(fd).map_err(|e| e.to_string())?;
+    Ok(tokio::spawn(async move {
+        let mut buf = vec![0u8; 8192];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => {
+                    output.lock().unwrap().append(&buf[..n]);
+                    dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
+    }))
+}
+
+/// Read the pipe into the accumulator until it ends (a thread: Windows pipes do not poll).
+#[cfg(not(unix))]
+fn spawn_pump(
+    mut reader: std::io::PipeReader,
+    output: Shared,
+    dirty: Flag,
+) -> Result<tokio::task::JoinHandle<()>, String> {
+    use std::io::Read as _;
+    Ok(tokio::task::spawn_blocking(move || {
+        let mut buf = vec![0u8; 8192];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) | Err(_) => return,
+                Ok(n) => {
+                    output.lock().unwrap().append(&buf[..n]);
+                    dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
+    }))
+}
+
+enum Ending {
+    Exited(Option<i32>),
+    Aborted,
+    TimedOut,
+}
+
+#[async_trait]
+impl AgentTool for BashTool {
+    fn name(&self) -> &str {
+        "bash"
+    }
+    fn description(&self) -> &str {
+        "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds."
+    }
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "Bash command to execute"},
+                "timeout": {"type": "number", "description": "Timeout in seconds (optional, no default timeout)"}
+            },
+            "required": ["command"]
+        })
+    }
+    async fn execute(
+        &self,
+        _id: &str,
+        args: Value,
+        signal: CancellationToken,
+        on_update: UpdateSink,
+    ) -> Result<ToolResult, String> {
+        let command = req_str(&args, "command")?.to_string();
+        on_update(ToolResult {
+            content: Vec::new(),
+            details: Value::Null,
+            terminate: None,
+            event_details: None,
+        });
+        let timeout = resolve_timeout(args.get("timeout").and_then(Value::as_f64))?;
+        if signal.is_cancelled() {
+            return Err("Command aborted".into());
+        }
+        let (shell, shell_args) = shell_config(self.shell_path.as_deref())?;
+        if !self.cwd.exists() {
+            return Err(format!(
+                "Working directory does not exist: {}\nCannot execute bash commands.",
+                self.cwd.display()
+            ));
+        }
+
+        // One pipe for stdout and stderr keeps their order.
+        let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
+        let writer2 = writer.try_clone().map_err(|e| e.to_string())?;
+        let mut cmd = tokio::process::Command::new(&shell);
+        cmd.args(&shell_args)
+            .arg(&command)
+            .current_dir(&self.cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::from(writer2));
+        for var in SESSION_VARS {
+            cmd.env_remove(var);
+        }
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        // Drop the parent's copies of the write end (held by `cmd`), so the pipe ends with the
+        // children.
+        drop(cmd);
+        let pid = child.id();
+
+        let output = Arc::new(Mutex::new(OutputAccumulator::default()));
+        let dirty = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let pump = spawn_pump(reader, output.clone(), dirty.clone())?;
+
+        let flush = |output: &Arc<Mutex<OutputAccumulator>>| {
+            if !dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let snap = output.lock().unwrap().snapshot(true);
+            let details = if snap.truncation.truncated {
+                json!({
+                    "truncation": snap.truncation.to_json(),
+                    "fullOutputPath": snap.full_output_path.as_ref().map(|p| p.display().to_string()),
+                })
+            } else {
+                Value::Null
+            };
+            on_update(ToolResult {
+                content: vec![ContentBlock::text(snap.content)],
+                details,
+                terminate: None,
+                event_details: None,
+            });
+        };
+
+        let deadline = timeout.map(|t| Instant::now() + Duration::from_secs_f64(t));
+        let ending = loop {
+            let tick = tokio::time::sleep(UPDATE_THROTTLE);
+            let until_deadline = async {
+                match deadline {
+                    Some(d) => tokio::time::sleep_until(d.into()).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                status = child.wait() => break Ending::Exited(status.ok().and_then(|s| s.code())),
+                _ = signal.cancelled() => break Ending::Aborted,
+                _ = until_deadline => break Ending::TimedOut,
+                _ = tick => flush(&output),
+            }
+        };
+        let exit_code = match ending {
+            Ending::Exited(code) => code,
+            _ => {
+                kill_tree(pid);
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                None
+            }
+        };
+        // Read what the pipe still holds; a detached child may never close it.
+        let _ = tokio::time::timeout(DRAIN_GRACE, pump).await;
+
+        let (snapshot, last_line) = {
+            let mut out = output.lock().unwrap();
+            out.finish();
+            let snap = out.snapshot(true);
+            out.close_temp_file();
+            (snap, out.last_line_bytes())
+        };
+        flush(&output);
+        // pi checks abort before timeout, so abort wins when both fired.
+        let ending = if signal.is_cancelled() {
+            Ending::Aborted
+        } else {
+            ending
+        };
+        match ending {
+            Ending::Aborted => {
+                let (text, _) = format_output(&snapshot, last_line, "");
+                Err(append_status(&text, "Command aborted"))
+            }
+            Ending::TimedOut => {
+                let (text, _) = format_output(&snapshot, last_line, "");
+                Err(append_status(
+                    &text,
+                    &format!(
+                        "Command timed out after {} seconds",
+                        format_seconds(timeout.unwrap_or_default())
+                    ),
+                ))
+            }
+            Ending::Exited(_) => {
+                let (text, details) = format_output(&snapshot, last_line, "(no output)");
+                // No code means a signal ended the shell: pi treats that as success.
+                match exit_code {
+                    Some(code) if code != 0 => Err(append_status(
+                        &text,
+                        &format!("Command exited with code {code}"),
+                    )),
+                    _ => Ok(ToolResult::text(text).with_details(details)),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(dir: &Path) -> BashTool {
+        BashTool {
+            cwd: dir.to_path_buf(),
+            shell_path: None,
+        }
+    }
+
+    fn noop() -> UpdateSink {
+        Arc::new(|_| {})
+    }
+
+    #[tokio::test]
+    async fn output_exit_codes_and_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = tool(dir.path());
+        let r = t
+            .execute("1", json!({"command": "echo out; echo err >&2"}), CancellationToken::new(), noop())
+            .await
+            .unwrap();
+        assert_eq!(r.content[0].as_text(), Some("out\nerr\n"));
+        let e = t
+            .execute("2", json!({"command": "echo nope; exit 3"}), CancellationToken::new(), noop())
+            .await
+            .unwrap_err();
+        assert_eq!(e, "nope\n\n\nCommand exited with code 3");
+        let r = t
+            .execute("3", json!({"command": "true"}), CancellationToken::new(), noop())
+            .await
+            .unwrap();
+        assert_eq!(r.content[0].as_text(), Some("(no output)"));
+    }
+
+    #[tokio::test]
+    async fn timeout_and_abort_kill_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = tool(dir.path());
+        let started = Instant::now();
+        let e = t
+            .execute(
+                "1",
+                json!({"command": "echo start; sleep 30 & sleep 30", "timeout": 0.3}),
+                CancellationToken::new(),
+                noop(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e, "start\n\n\nCommand timed out after 0.3 seconds");
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let signal = CancellationToken::new();
+        let s = signal.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            s.cancel();
+        });
+        let e = t
+            .execute("2", json!({"command": "sleep 30"}), signal, noop())
+            .await
+            .unwrap_err();
+        assert_eq!(e, "Command aborted");
+    }
+
+    #[test]
+    fn accumulator_keeps_the_tail_and_spills() {
+        let mut acc = OutputAccumulator::new(3, 1000);
+        acc.append(b"1\n2\n3\n4\n5\n");
+        acc.finish();
+        let snap = acc.snapshot(true);
+        assert_eq!(snap.content, "3\n4\n5");
+        assert!(snap.truncation.truncated);
+        let path = snap.full_output_path.unwrap();
+        acc.close_temp_file();
+        assert_eq!(std::fs::read(&path).unwrap(), b"1\n2\n3\n4\n5\n");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn decoder_handles_split_and_bad_bytes() {
+        let mut d = Utf8Decoder::default();
+        let euro = "€".as_bytes();
+        assert_eq!(d.decode(&euro[..1], false), "");
+        assert_eq!(d.decode(&euro[1..], false), "€");
+        assert_eq!(d.decode(b"a\xffb", false), "a\u{fffd}b");
+    }
+}
