@@ -81,6 +81,45 @@ pub struct CreateSessionResponse {
     pub engine: String,
 }
 
+/// Summary of one saved conversation file under `<home>/sessions/*.jsonl`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistedSessionSummary {
+    pub session_id: String,
+    pub cwd: String,
+    pub title: String,
+    pub created_at: String,
+    pub updated_at_ms: u64,
+}
+
+/// `zycode/session/history` request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ListSessionHistoryRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// `zycode/session/load` request (resumes a persisted JSONL conversation or returns an already-open session).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoadSessionRequest {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+}
+
+/// `zycode/session/load` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LoadSessionResponse {
+    pub session_id: String,
+    pub daemon_epoch: String,
+    pub engine: String,
+    pub cwd: String,
+    pub already_open: bool,
+}
+
 /// `zycode/session/prompt` request.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptRequest {

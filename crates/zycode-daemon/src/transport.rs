@@ -360,6 +360,19 @@ async fn dispatch_authenticated(
             Ok(json!({ "sessions": list }))
         }
 
+        methods::SESSION_HISTORY => {
+            let parsed: zycode_protocol::ListSessionHistoryRequest =
+                serde_json::from_value(req.params).unwrap_or_default();
+            let list = state.list_session_history(parsed).await;
+            Ok(json!({ "sessions": list }))
+        }
+
+        methods::SESSION_LOAD => {
+            let parsed: zycode_protocol::LoadSessionRequest = parse_params(req.params)?;
+            let loaded = state.load_session(parsed).await?;
+            Ok(serde_json::to_value(loaded).unwrap())
+        }
+
         methods::SESSION_PROMPT => {
             let parsed: PromptRequest = parse_params(req.params)?;
             let stop_reason = state.submit_prompt(&parsed.session_id, parsed.text).await?;

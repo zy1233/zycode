@@ -308,6 +308,32 @@ impl ZycodeClient {
         Ok(serde_json::from_value(sessions)?)
     }
 
+    pub async fn list_session_history(
+        &self,
+        cwd: Option<String>,
+        limit: Option<usize>,
+    ) -> Result<Vec<zycode_protocol::PersistedSessionSummary>, ClientError> {
+        let val = self
+            .raw_call(
+                methods::SESSION_HISTORY,
+                serde_json::to_value(zycode_protocol::ListSessionHistoryRequest { cwd, limit })?,
+            )
+            .await?;
+        let sessions = val
+            .get("sessions")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        Ok(serde_json::from_value(sessions)?)
+    }
+
+    pub async fn load_session(
+        &self,
+        req: zycode_protocol::LoadSessionRequest,
+    ) -> Result<zycode_protocol::LoadSessionResponse, ClientError> {
+        self.call(methods::SESSION_LOAD, serde_json::to_value(req)?)
+            .await
+    }
+
     pub async fn prompt(&self, session_id: &str, text: &str) -> Result<String, ClientError> {
         let val = self
             .raw_call(

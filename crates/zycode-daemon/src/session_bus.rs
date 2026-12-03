@@ -69,21 +69,18 @@ impl SessionState {
                 self.meta = meta.clone();
             }
             SessionEventKind::TextDelta { delta } => {
-                self.meta.status = SessionStatus::Busy;
                 let inflight = self
                     .in_flight_assistant
                     .get_or_insert_with(Default::default);
                 inflight.text.push_str(delta);
             }
             SessionEventKind::ThinkingDelta { delta } => {
-                self.meta.status = SessionStatus::Busy;
                 let inflight = self
                     .in_flight_assistant
                     .get_or_insert_with(Default::default);
                 inflight.thinking.push_str(delta);
             }
             SessionEventKind::ToolStart { tool_call_id, name } => {
-                self.meta.status = SessionStatus::Busy;
                 self.running_tools.insert(
                     tool_call_id.clone(),
                     RunningTool {
@@ -413,6 +410,15 @@ impl SessionBus {
             return;
         }
         guard.meta.model = model;
+        self.emit_meta_updated_locked(&mut guard);
+    }
+
+    pub async fn set_cwd(&self, cwd: String) {
+        let mut guard = self.state.lock().await;
+        if guard.meta.cwd == cwd {
+            return;
+        }
+        guard.meta.cwd = cwd;
         self.emit_meta_updated_locked(&mut guard);
     }
 

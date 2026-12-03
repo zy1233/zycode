@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -203,12 +203,21 @@ impl SessionWorker {
 
 type PendingAcpMap = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, EngineError>>>>>;
 
+struct TurnGuard(Arc<AtomicBool>);
+
+impl Drop for TurnGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 pub struct PythonAcpWorker {
     session_id: String,
     bus: Arc<SessionBus>,
     stdin: Mutex<ChildStdin>,
     pending: PendingAcpMap,
     btw_buffers: Arc<Mutex<HashMap<String, String>>>,
+    in_turn: Arc<AtomicBool>,
     next_id: AtomicI64,
     _child: Mutex<Child>,
 }
@@ -221,6 +230,47 @@ impl PythonAcpWorker {
         session_id: String,
         bus: Arc<SessionBus>,
         initial_permission_mode: Option<&str>,
+    ) -> Result<Arc<Self>, EngineError> {
+        Self::start_inner(
+            cfg,
+            home,
+            cwd,
+            session_id,
+            bus,
+            initial_permission_mode,
+            false,
+        )
+        .await
+    }
+
+    pub async fn load(
+        cfg: &PythonWorkerConfig,
+        home: &Path,
+        cwd: &Path,
+        session_id: String,
+        bus: Arc<SessionBus>,
+        initial_permission_mode: Option<&str>,
+    ) -> Result<Arc<Self>, EngineError> {
+        Self::start_inner(
+            cfg,
+            home,
+            cwd,
+            session_id,
+            bus,
+            initial_permission_mode,
+            true,
+        )
+        .await
+    }
+
+    async fn start_inner(
+        cfg: &PythonWorkerConfig,
+        home: &Path,
+        cwd: &Path,
+        session_id: String,
+        bus: Arc<SessionBus>,
+        initial_permission_mode: Option<&str>,
+        load_existing: bool,
     ) -> Result<Arc<Self>, EngineError> {
         if let Some(mode) = initial_permission_mode
             && !VALID_PERMISSION_MODES.contains(&mode)
@@ -280,6 +330,8 @@ impl PythonAcpWorker {
 
         let pending: PendingAcpMap = Arc::new(Mutex::new(HashMap::new()));
         let btw_buffers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+        let in_turn = Arc::new(AtomicBool::new(false));
+        let replay_thinking: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
         let worker = Arc::new(Self {
             session_id: session_id.clone(),
@@ -287,6 +339,7 @@ impl PythonAcpWorker {
             stdin: Mutex::new(stdin),
             pending: Arc::clone(&pending),
             btw_buffers: Arc::clone(&btw_buffers),
+            in_turn: Arc::clone(&in_turn),
             next_id: AtomicI64::new(1),
             _child: Mutex::new(child),
         });
@@ -295,6 +348,8 @@ impl PythonAcpWorker {
         let reader_pending = Arc::clone(&pending);
         let reader_btw = Arc::clone(&btw_buffers);
         let reader_bus = Arc::clone(&bus);
+        let reader_in_turn = Arc::clone(&in_turn);
+        let reader_replay_thinking = Arc::clone(&replay_thinking);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -340,11 +395,20 @@ impl PythonAcpWorker {
                             });
                         }
                     } else {
-                        handle_acp_notification(method, &params, &reader_bus, &reader_btw).await;
+                        handle_acp_notification(
+                            method,
+                            &params,
+                            &reader_bus,
+                            &reader_btw,
+                            &reader_in_turn,
+                            &reader_replay_thinking,
+                        )
+                        .await;
                     }
                 }
             }
             // Clear any pending approvals and fail remaining RPC waiters when the child exits (Item 4).
+            reader_in_turn.store(false, Ordering::SeqCst);
             reader_bus.cancel_pending_approvals("cancelled").await;
             let had_pending_calls = {
                 let mut map = reader_pending.lock().await;
@@ -384,33 +448,70 @@ impl PythonAcpWorker {
             return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await);
         }
 
-        // ACP session/new bound to daemon's chosen session_id (forwarding requested mode in _meta).
+        // ACP session/new or session/load bound to daemon's chosen session_id.
         let cwd_str = dunce::canonicalize(cwd)
             .unwrap_or_else(|_| PathBuf::from(cwd))
             .to_string_lossy()
             .into_owned();
         let mut session_meta = serde_json::Map::new();
-        session_meta.insert("sessionId".to_owned(), json!(session_id));
+        if !load_existing {
+            session_meta.insert("sessionId".to_owned(), json!(session_id));
+        }
         if initial_permission_mode == Some("always-approve") {
             session_meta.insert("yoloMode".to_owned(), json!(true));
         } else if initial_permission_mode == Some("auto") {
             session_meta.insert("autoMode".to_owned(), json!(true));
         }
-        let new_resp = match worker
-            .request(
-                "session/new",
-                json!({
-                    "cwd": cwd_str,
-                    "mcpServers": [],
-                    "_meta": Value::Object(session_meta)
-                }),
-            )
-            .await
-        {
-            Ok(val) => val,
-            Err(err) => return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await),
+        let open_resp = if load_existing {
+            match worker
+                .request(
+                    "session/load",
+                    json!({
+                        "sessionId": session_id,
+                        "cwd": cwd_str,
+                        "mcpServers": [],
+                        "_meta": Value::Object(session_meta)
+                    }),
+                )
+                .await
+            {
+                Ok(val) => val,
+                Err(err) => return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await),
+            }
+        } else {
+            match worker
+                .request(
+                    "session/new",
+                    json!({
+                        "cwd": cwd_str,
+                        "mcpServers": [],
+                        "_meta": Value::Object(session_meta)
+                    }),
+                )
+                .await
+            {
+                Ok(val) => val,
+                Err(err) => return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await),
+            }
         };
-        apply_session_new_metadata(&new_resp, &bus).await;
+
+        if load_existing {
+            let leftover = std::mem::take(&mut *replay_thinking.lock().await);
+            if !leftover.is_empty() {
+                bus.emit(SessionEventKind::MessageCommitted {
+                    message: CommittedMessage {
+                        id: format!("hist-a-{}", uuid::Uuid::now_v7()),
+                        role: "assistant".to_owned(),
+                        text: String::new(),
+                        thinking: Some(leftover),
+                        timestamp_ms: now_unix_ms(),
+                    },
+                })
+                .await;
+            }
+        }
+
+        apply_session_new_metadata(&open_resp, &bus).await;
 
         // If the caller explicitly requested a permission_mode (e.g. "ask" overriding agent.toml),
         // push it to the live ACP session so agent and SessionMeta stay strictly aligned (Item 5).
@@ -509,6 +610,8 @@ impl PythonAcpWorker {
     }
 
     pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
+        self.in_turn.store(true, Ordering::SeqCst);
+        let _turn_guard = TurnGuard(Arc::clone(&self.in_turn));
         self.bus
             .emit(SessionEventKind::SessionStatusChanged {
                 status: SessionStatus::Busy,
@@ -754,6 +857,11 @@ async fn enrich_startup_error(
 }
 
 async fn apply_session_new_metadata(resp: &Value, bus: &SessionBus) {
+    if let Some(cwd) = resp.pointer("/_meta/pi~1cwd").and_then(Value::as_str)
+        && !cwd.trim().is_empty()
+    {
+        bus.set_cwd(cwd.to_owned()).await;
+    }
     if let Some(mode) = resp.pointer("/modes/currentModeId").and_then(Value::as_str) {
         bus.set_permission_mode(mode.to_owned()).await;
     }
@@ -784,6 +892,8 @@ async fn handle_acp_notification(
     params: &Value,
     bus: &SessionBus,
     btw_buffers: &Mutex<HashMap<String, String>>,
+    in_turn: &AtomicBool,
+    replay_thinking: &Mutex<String>,
 ) {
     match method {
         "session/update" => {
@@ -794,6 +904,12 @@ async fn handle_acp_notification(
                 .get("sessionUpdate")
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            let is_replay = update
+                .pointer("/_meta/isReplay")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let active_turn = in_turn.load(Ordering::SeqCst);
+
             match kind {
                 "user_message_chunk" => {
                     if update
@@ -807,25 +923,90 @@ async fn handle_acp_notification(
                             steer_id: steer_id.to_owned(),
                         })
                         .await;
+                    } else if is_replay
+                        && let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
+                        && !text.is_empty()
+                    {
+                        let leftover = std::mem::take(&mut *replay_thinking.lock().await);
+                        if !leftover.is_empty() {
+                            bus.emit(SessionEventKind::MessageCommitted {
+                                message: CommittedMessage {
+                                    id: format!("hist-a-{}", uuid::Uuid::now_v7()),
+                                    role: "assistant".to_owned(),
+                                    text: String::new(),
+                                    thinking: Some(leftover),
+                                    timestamp_ms: now_unix_ms(),
+                                },
+                            })
+                            .await;
+                        }
+                        bus.emit(SessionEventKind::MessageCommitted {
+                            message: CommittedMessage {
+                                id: format!("hist-u-{}", uuid::Uuid::now_v7()),
+                                role: "user".to_owned(),
+                                text: text.to_owned(),
+                                thinking: None,
+                                timestamp_ms: now_unix_ms(),
+                            },
+                        })
+                        .await;
                     }
                 }
                 "agent_message_chunk" => {
                     if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
-                        bus.emit(SessionEventKind::TextDelta {
-                            delta: text.to_owned(),
-                        })
-                        .await;
+                        if is_replay {
+                            let thought = std::mem::take(&mut *replay_thinking.lock().await);
+                            bus.emit(SessionEventKind::MessageCommitted {
+                                message: CommittedMessage {
+                                    id: format!("hist-a-{}", uuid::Uuid::now_v7()),
+                                    role: "assistant".to_owned(),
+                                    text: text.to_owned(),
+                                    thinking: (!thought.is_empty()).then_some(thought),
+                                    timestamp_ms: now_unix_ms(),
+                                },
+                            })
+                            .await;
+                        } else if active_turn {
+                            bus.emit(SessionEventKind::TextDelta {
+                                delta: text.to_owned(),
+                            })
+                            .await;
+                        } else if !text.trim().is_empty() {
+                            // Idle notices from deferred session setup or mode changes (e.g. "Auto mode is on...")
+                            // MUST commit directly as non-streaming notices so the session never gets stuck in Busy.
+                            bus.emit(SessionEventKind::MessageCommitted {
+                                message: CommittedMessage {
+                                    id: format!("notice-{}", uuid::Uuid::now_v7()),
+                                    role: "system".to_owned(),
+                                    text: text.to_owned(),
+                                    thinking: None,
+                                    timestamp_ms: now_unix_ms(),
+                                },
+                            })
+                            .await;
+                        }
                     }
                 }
                 "agent_thought_chunk" => {
                     if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
-                        bus.emit(SessionEventKind::ThinkingDelta {
-                            delta: text.to_owned(),
-                        })
-                        .await;
+                        if is_replay {
+                            let mut buf = replay_thinking.lock().await;
+                            if !buf.is_empty() {
+                                buf.push('\n');
+                            }
+                            buf.push_str(text);
+                        } else if active_turn {
+                            bus.emit(SessionEventKind::ThinkingDelta {
+                                delta: text.to_owned(),
+                            })
+                            .await;
+                        }
                     }
                 }
                 "tool_call" => {
+                    if is_replay || !active_turn {
+                        return;
+                    }
                     let id = update
                         .get("toolCallId")
                         .and_then(Value::as_str)
@@ -843,6 +1024,9 @@ async fn handle_acp_notification(
                     .await;
                 }
                 "tool_call_update" => {
+                    if is_replay || !active_turn {
+                        return;
+                    }
                     let id = update
                         .get("toolCallId")
                         .and_then(Value::as_str)

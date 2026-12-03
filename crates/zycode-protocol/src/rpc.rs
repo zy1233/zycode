@@ -39,6 +39,8 @@ pub mod methods {
 
     pub const SESSION_CREATE: &str = "zycode/session/create";
     pub const SESSION_LIST: &str = "zycode/session/list";
+    pub const SESSION_HISTORY: &str = "zycode/session/history";
+    pub const SESSION_LOAD: &str = "zycode/session/load";
     pub const SESSION_PROMPT: &str = "zycode/session/prompt";
     pub const SESSION_CANCEL: &str = "zycode/session/cancel";
     pub const SESSION_STEER: &str = "zycode/session/steer";

@@ -131,27 +131,18 @@ impl ClientSessionProjection {
                 self.session_meta = Some(meta.clone());
             }
             SessionEventKind::TextDelta { delta } => {
-                if let Some(meta) = &mut self.session_meta {
-                    meta.status = SessionStatus::Busy;
-                }
                 self.in_flight_assistant
                     .get_or_insert_with(Default::default)
                     .text
                     .push_str(delta);
             }
             SessionEventKind::ThinkingDelta { delta } => {
-                if let Some(meta) = &mut self.session_meta {
-                    meta.status = SessionStatus::Busy;
-                }
                 self.in_flight_assistant
                     .get_or_insert_with(Default::default)
                     .thinking
                     .push_str(delta);
             }
             SessionEventKind::ToolStart { tool_call_id, name } => {
-                if let Some(meta) = &mut self.session_meta {
-                    meta.status = SessionStatus::Busy;
-                }
                 self.running_tools.insert(
                     tool_call_id.clone(),
                     RunningTool {

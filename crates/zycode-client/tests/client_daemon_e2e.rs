@@ -670,3 +670,220 @@ for line in sys.stdin:
     drop(client);
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn e2e_auto_mode_startup_notice_stays_idle_and_history_reloads() {
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let venv_python = std::env::var("PI_E2E_PYTHON")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if cfg!(windows) {
+                repo_root.join(".venv/Scripts/python.exe")
+            } else {
+                repo_root.join(".venv/bin/python")
+            }
+        });
+    if !venv_python.is_file() {
+        eprintln!(
+            "skipping Auto-mode + history reload E2E: python not found at {}",
+            venv_python.display()
+        );
+        return;
+    }
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("auto-home");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(home.join("agent.toml"), "permission = \"auto\"\n").unwrap();
+
+    // 1. First daemon instance: create session with agent.toml permission="auto", wait for deferred Auto notice.
+    let server1 = DaemonServer::start(DaemonConfig {
+        home: Some(home.clone()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: false,
+        python_worker: PythonWorkerConfig {
+            program: venv_python.to_string_lossy().into_owned(),
+            args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
+            extra_env: vec![("PI_USE_MOCK".to_owned(), "1".to_owned())],
+        },
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon 1");
+
+    let client1 = ZycodeClient::connect_home(&home, "auto-test-1")
+        .await
+        .expect("connect 1");
+    let created = client1
+        .create_session(CreateSessionRequest {
+            cwd: work.to_string_lossy().into_owned(),
+            session_id: None,
+            engine: Some("python".to_owned()),
+            permission_mode: None,
+        })
+        .await
+        .expect("create auto session");
+
+    let (_att, mut rx1) = client1
+        .attach(AttachRequest {
+            session_id: created.session_id.clone(),
+            last_epoch: None,
+            after_seq: None,
+        })
+        .await
+        .expect("attach 1");
+
+    // Wait for deferred "Auto mode is on..." startup notice to arrive.
+    let mut saw_auto_notice = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, rx1.recv()).await {
+            Ok(Some(env)) => {
+                if let SessionEventKind::MessageCommitted { message } = &env.event
+                    && message.role == "system"
+                    && message.text.contains("Auto mode is on")
+                {
+                    saw_auto_notice = true;
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    assert!(
+        saw_auto_notice,
+        "deferred Auto mode startup notice must commit as a system message"
+    );
+
+    // Crucial regression guard: after Auto-mode notice arrives, session MUST remain Idle with no in-flight assistant!
+    let (recheck, _) = client1
+        .attach(AttachRequest {
+            session_id: created.session_id.clone(),
+            last_epoch: None,
+            after_seq: None,
+        })
+        .await
+        .expect("recheck snapshot");
+    let snap = recheck.snapshot.expect("snapshot");
+    assert_eq!(
+        snap.session_meta.status,
+        zycode_protocol::SessionStatus::Idle,
+        "deferred Auto mode notice must NEVER stick the session in Busy"
+    );
+    assert!(
+        snap.in_flight_assistant.is_none(),
+        "deferred Auto mode notice must NEVER linger in in_flight_assistant"
+    );
+
+    // Send a real prompt and confirm reply completes cleanly.
+    let stop = client1
+        .prompt(&created.session_id, "你好历史测试")
+        .await
+        .expect("prompt succeeds after Auto notice");
+    assert_eq!(stop, "end_turn");
+
+    // Verify persisted history lists our saved conversation.
+    let history1 = client1
+        .list_session_history(None, Some(20))
+        .await
+        .expect("list history 1");
+    assert!(
+        history1
+            .iter()
+            .any(|h| h.session_id == created.session_id && h.title.contains("你好历史测试")),
+        "expected saved session in history, got: {history1:?}"
+    );
+
+    drop(client1);
+    server1.shutdown().await;
+
+    // 2. Restart a fresh daemon on the same home: active sessions empty, history persists, session/load replays messages!
+    let server2 = DaemonServer::start(DaemonConfig {
+        home: Some(home.clone()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: false,
+        python_worker: PythonWorkerConfig {
+            program: venv_python.to_string_lossy().into_owned(),
+            args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
+            extra_env: vec![("PI_USE_MOCK".to_owned(), "1".to_owned())],
+        },
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon 2");
+
+    let client2 = ZycodeClient::connect_home(&home, "auto-test-2")
+        .await
+        .expect("connect 2");
+    assert!(
+        client2
+            .list_sessions()
+            .await
+            .expect("list active")
+            .is_empty()
+    );
+    let history2 = client2
+        .list_session_history(None, Some(20))
+        .await
+        .expect("list history 2");
+    assert_eq!(history2.len(), 1);
+    assert_eq!(history2[0].session_id, created.session_id);
+
+    let loaded = client2
+        .load_session(zycode_protocol::LoadSessionRequest {
+            session_id: created.session_id.clone(),
+            cwd: Some(work.to_string_lossy().into_owned()),
+            permission_mode: None,
+        })
+        .await
+        .expect("load persisted session");
+    assert!(!loaded.already_open);
+    assert_eq!(loaded.session_id, created.session_id);
+
+    let (att2, _rx2) = client2
+        .attach(AttachRequest {
+            session_id: created.session_id.clone(),
+            last_epoch: None,
+            after_seq: None,
+        })
+        .await
+        .expect("attach loaded session");
+    let snap2 = att2.snapshot.expect("loaded snapshot");
+    assert_eq!(
+        snap2.session_meta.status,
+        zycode_protocol::SessionStatus::Idle
+    );
+    assert!(
+        snap2
+            .committed_messages
+            .iter()
+            .any(|m| m.role == "user" && m.text.contains("你好历史测试")),
+        "loaded session must replay saved user message, got: {:?}",
+        snap2.committed_messages
+    );
+    assert!(
+        snap2
+            .committed_messages
+            .iter()
+            .any(|m| m.role == "assistant" && m.text.contains("Hello from mock")),
+        "loaded session must replay saved assistant reply, got: {:?}",
+        snap2.committed_messages
+    );
+
+    // Follow-up turn on the resumed session works immediately.
+    let stop2 = client2
+        .prompt(&created.session_id, "继续对话")
+        .await
+        .expect("follow-up prompt on loaded session");
+    assert_eq!(stop2, "end_turn");
+
+    drop(client2);
+    server2.shutdown().await;
+}

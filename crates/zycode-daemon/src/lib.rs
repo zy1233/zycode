@@ -240,6 +240,150 @@ impl DaemonState {
         })
     }
 
+    pub async fn list_session_history(
+        &self,
+        req: zycode_protocol::ListSessionHistoryRequest,
+    ) -> Vec<zycode_protocol::PersistedSessionSummary> {
+        let home = self.home.clone();
+        let cwd = req.cwd;
+        let limit = req.limit.unwrap_or(50).clamp(1, 200);
+        tokio::task::spawn_blocking(move || {
+            zycode_protocol::list_persisted_sessions(&home, cwd.as_deref(), limit)
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    pub async fn load_session(
+        &self,
+        req: zycode_protocol::LoadSessionRequest,
+    ) -> Result<zycode_protocol::LoadSessionResponse, RpcError> {
+        let session_id = req.session_id.trim().to_owned();
+        if session_id.is_empty() {
+            return Err(RpcError::new(
+                error_codes::INVALID_PARAMS,
+                "session_id must not be empty",
+            ));
+        }
+
+        // If already open in memory, return immediately so the client simply attaches to its live bus.
+        if let Some(bus) = self.get_session_bus(&session_id).await {
+            let meta = bus.snapshot().await.session_meta;
+            return Ok(zycode_protocol::LoadSessionResponse {
+                session_id,
+                daemon_epoch: self.daemon_epoch.clone(),
+                engine: meta.engine,
+                cwd: meta.cwd,
+                already_open: true,
+            });
+        }
+
+        let home_for_find = self.home.clone();
+        let sid_for_find = session_id.clone();
+        let persisted = tokio::task::spawn_blocking(move || {
+            zycode_protocol::find_persisted_session(&home_for_find, &sid_for_find)
+        })
+        .await
+        .ok()
+        .flatten();
+
+        let effective_cwd = persisted
+            .as_ref()
+            .map(|p| p.cwd.clone())
+            .filter(|p| Path::new(p).is_dir())
+            .or_else(|| {
+                req.cwd
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && Path::new(s).is_dir())
+                    .map(str::to_owned)
+            })
+            .or_else(|| persisted.as_ref().map(|p| p.cwd.clone()))
+            .or_else(|| req.cwd.clone())
+            .unwrap_or_else(|| {
+                std::env::current_dir()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| ".".to_owned())
+            });
+
+        let engine_choice = self.default_engine_name().to_owned();
+        let requested_permission_mode = req.permission_mode.clone();
+
+        let meta = SessionMeta {
+            session_id: session_id.clone(),
+            cwd: effective_cwd.clone(),
+            status: SessionStatus::Idle,
+            engine: engine_choice.clone(),
+            model: None,
+            thinking_level: "off".to_owned(),
+            permission_mode: req.permission_mode.unwrap_or_else(|| "ask".to_owned()),
+            worktree_path: None,
+        };
+        let bus = Arc::new(SessionBus::new(
+            self.daemon_epoch.clone(),
+            meta,
+            self.ring_config,
+        ));
+
+        let worker = if self.use_mock_engine {
+            let home_for_read = self.home.clone();
+            let sid_for_read = session_id.clone();
+            let hist_msgs = tokio::task::spawn_blocking(move || {
+                zycode_protocol::read_persisted_session_messages(&home_for_read, &sid_for_read)
+            })
+            .await
+            .unwrap_or_default();
+            for message in hist_msgs {
+                bus.emit(zycode_protocol::SessionEventKind::MessageCommitted { message })
+                    .await;
+            }
+            let mock = MockWorker::new(Arc::clone(&bus));
+            if let Some(mode) = requested_permission_mode {
+                mock.set_permission_mode(mode)
+                    .await
+                    .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
+            }
+            SessionWorker::Mock(mock)
+        } else {
+            let py = PythonAcpWorker::load(
+                &self.python_worker,
+                &self.home,
+                Path::new(&effective_cwd),
+                session_id.clone(),
+                Arc::clone(&bus),
+                requested_permission_mode.as_deref(),
+            )
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            SessionWorker::Python(py)
+        };
+
+        let mut sessions = self.sessions.lock().await;
+        match sessions.entry(session_id.clone()) {
+            Entry::Occupied(existing) => {
+                let meta = existing.get().bus.snapshot().await.session_meta;
+                Ok(zycode_protocol::LoadSessionResponse {
+                    session_id,
+                    daemon_epoch: self.daemon_epoch.clone(),
+                    engine: meta.engine,
+                    cwd: meta.cwd,
+                    already_open: true,
+                })
+            }
+            Entry::Vacant(slot) => {
+                let final_cwd = bus.snapshot().await.session_meta.cwd;
+                slot.insert(ManagedSession { bus, worker });
+                Ok(zycode_protocol::LoadSessionResponse {
+                    session_id,
+                    daemon_epoch: self.daemon_epoch.clone(),
+                    engine: engine_choice,
+                    cwd: final_cwd,
+                    already_open: false,
+                })
+            }
+        }
+    }
+
     pub async fn submit_prompt(&self, session_id: &str, text: String) -> Result<String, RpcError> {
         let worker = self.clone_worker(session_id).await?;
         worker

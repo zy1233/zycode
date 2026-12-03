@@ -802,6 +802,318 @@ pub fn save_initial_agent_config(
     })
 }
 
+const SESSION_HISTORY_NO_MESSAGES_TITLE: &str = "(no messages)";
+const SESSION_HISTORY_TITLE_MAX_CHARS: usize = 100;
+const SESSION_HISTORY_PREVIEW_MAX_LINES: usize = 200;
+
+fn extract_user_message_text(msg: &serde_json::Value) -> String {
+    match msg.get("content") {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|b| {
+                if b.get("type").and_then(serde_json::Value::as_str) == Some("text") {
+                    b.get("text").and_then(serde_json::Value::as_str)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    }
+}
+
+fn normalize_session_title(raw: &str) -> Option<String> {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let count = collapsed.chars().count();
+    if count <= SESSION_HISTORY_TITLE_MAX_CHARS {
+        return Some(collapsed);
+    }
+    let truncated: String = collapsed
+        .chars()
+        .take(SESSION_HISTORY_TITLE_MAX_CHARS - 1)
+        .collect();
+    Some(format!("{}…", truncated.trim_end()))
+}
+
+fn normalize_cwd_for_compare(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches(['/', '\\']);
+    if cfg!(windows) {
+        trimmed.replace('/', "\\").to_ascii_lowercase()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn scan_jsonl_session_file(path: &Path) -> Option<crate::PersistedSessionSummary> {
+    use std::io::{BufRead, BufReader};
+    let file = std::fs::File::open(path).ok()?;
+    let modified_ms = file
+        .metadata()
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let reader = BufReader::new(file);
+    let mut lines = reader.lines();
+    let header_line = lines.next()?.ok()?;
+    let header: serde_json::Value = serde_json::from_str(&header_line).ok()?;
+    if header.get("type").and_then(serde_json::Value::as_str) != Some("session") {
+        return None;
+    }
+    let session_id = header
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let created_at = header
+        .get("timestamp")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let cwd = header
+        .get("cwd")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+
+    let mut title: Option<String> = None;
+    for line_res in lines.take(SESSION_HISTORY_PREVIEW_MAX_LINES - 1) {
+        let Ok(line) = line_res else {
+            break;
+        };
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if entry.get("type").and_then(serde_json::Value::as_str) != Some("message") {
+            continue;
+        }
+        let Some(msg) = entry.get("message") else {
+            continue;
+        };
+        if msg.get("role").and_then(serde_json::Value::as_str) != Some("user") {
+            continue;
+        }
+        let text = extract_user_message_text(msg);
+        if let Some(t) = normalize_session_title(&text) {
+            title = Some(t);
+            break;
+        }
+    }
+
+    Some(crate::PersistedSessionSummary {
+        session_id,
+        cwd,
+        title: title.unwrap_or_else(|| SESSION_HISTORY_NO_MESSAGES_TITLE.to_owned()),
+        created_at,
+        updated_at_ms: modified_ms,
+    })
+}
+
+/// Scan `<home>/sessions/*.jsonl` for persisted conversations matching `pi-agent-cli`'s `JsonlSessionRepo` format.
+///
+/// Returns newest-first summaries; corrupt/unreadable files are silently skipped so one bad file never breaks listing.
+pub fn list_persisted_sessions(
+    home_dir: &Path,
+    cwd_filter: Option<&str>,
+    limit: usize,
+) -> Vec<crate::PersistedSessionSummary> {
+    let sessions_dir = home_dir.join("sessions");
+    let Ok(rd) = std::fs::read_dir(&sessions_dir) else {
+        return Vec::new();
+    };
+    let filter_norm = cwd_filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_cwd_for_compare);
+
+    let mut out = Vec::new();
+    for entry in rd.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(OsStr::to_str) != Some("jsonl") || !path.is_file() {
+            continue;
+        }
+        let Some(summary) = scan_jsonl_session_file(&path) else {
+            continue;
+        };
+        if let Some(ref want_cwd) = filter_norm
+            && normalize_cwd_for_compare(&summary.cwd) != *want_cwd
+        {
+            continue;
+        }
+        out.push(summary);
+    }
+
+    out.sort_by(|a, b| {
+        b.updated_at_ms
+            .cmp(&a.updated_at_ms)
+            .then_with(|| b.created_at.cmp(&a.created_at))
+    });
+    if limit > 0 && out.len() > limit {
+        out.truncate(limit);
+    }
+    out
+}
+
+/// Locate a specific persisted session summary under `<home>/sessions/*.jsonl` by its canonical `session_id`.
+pub fn find_persisted_session(
+    home_dir: &Path,
+    session_id: &str,
+) -> Option<crate::PersistedSessionSummary> {
+    let sessions_dir = home_dir.join("sessions");
+    let rd = std::fs::read_dir(&sessions_dir).ok()?;
+    let suffix = format!("-{session_id}.jsonl");
+    let mut fallback_paths = Vec::new();
+    for entry in rd.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(OsStr::to_str) != Some("jsonl") || !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(&suffix) {
+            if let Some(summary) = scan_jsonl_session_file(&path)
+                && summary.session_id == session_id
+            {
+                return Some(summary);
+            }
+        } else {
+            fallback_paths.push(path);
+        }
+    }
+    for path in fallback_paths {
+        if let Some(summary) = scan_jsonl_session_file(&path)
+            && summary.session_id == session_id
+        {
+            return Some(summary);
+        }
+    }
+    None
+}
+
+/// Read persisted user/assistant messages from a JSONL session file (used as deterministic fallback in mock/test mode).
+pub fn read_persisted_session_messages(
+    home_dir: &Path,
+    session_id: &str,
+) -> Vec<crate::CommittedMessage> {
+    use std::io::{BufRead, BufReader};
+    let sessions_dir = home_dir.join("sessions");
+    let Ok(rd) = std::fs::read_dir(&sessions_dir) else {
+        return Vec::new();
+    };
+    let mut target_path: Option<PathBuf> = None;
+    for entry in rd.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(OsStr::to_str) != Some("jsonl") || !path.is_file() {
+            continue;
+        }
+        if let Some(summary) = scan_jsonl_session_file(&path)
+            && summary.session_id == session_id
+        {
+            target_path = Some(path);
+            break;
+        }
+    }
+    let Some(path) = target_path else {
+        return Vec::new();
+    };
+    let Ok(file) = std::fs::File::open(&path) else {
+        return Vec::new();
+    };
+    let reader = BufReader::new(file);
+    let mut messages = Vec::new();
+    for (idx, line_res) in reader.lines().enumerate() {
+        if idx == 0 {
+            continue;
+        }
+        let Ok(line) = line_res else {
+            break;
+        };
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if entry.get("type").and_then(serde_json::Value::as_str) != Some("message") {
+            continue;
+        }
+        let Some(msg) = entry.get("message") else {
+            continue;
+        };
+        let role = msg
+            .get("role")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let id = entry
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("hist-{idx}"));
+        let timestamp_ms = msg
+            .get("timestamp")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        if role == "user" {
+            let text = extract_user_message_text(msg);
+            if !text.is_empty() {
+                messages.push(crate::CommittedMessage {
+                    id,
+                    role: "user".to_owned(),
+                    text,
+                    thinking: None,
+                    timestamp_ms,
+                });
+            }
+        } else if role == "assistant" {
+            let mut text_parts = Vec::new();
+            let mut thinking_parts = Vec::new();
+            if let Some(blocks) = msg.get("content").and_then(serde_json::Value::as_array) {
+                for b in blocks {
+                    match b.get("type").and_then(serde_json::Value::as_str) {
+                        Some("text") => {
+                            if let Some(t) = b.get("text").and_then(serde_json::Value::as_str)
+                                && !t.is_empty()
+                            {
+                                text_parts.push(t);
+                            }
+                        }
+                        Some("thinking") => {
+                            if let Some(t) = b.get("thinking").and_then(serde_json::Value::as_str)
+                                && !t.is_empty()
+                            {
+                                thinking_parts.push(t);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let text = text_parts.join("");
+            let thinking = if thinking_parts.is_empty() {
+                None
+            } else {
+                Some(thinking_parts.join("\n"))
+            };
+            if !text.is_empty() || thinking.is_some() {
+                messages.push(crate::CommittedMessage {
+                    id,
+                    role: "assistant".to_owned(),
+                    text,
+                    thinking,
+                    timestamp_ms,
+                });
+            }
+        }
+    }
+    messages
+}
+
 #[cfg(test)]
 mod migration_and_setup_tests {
     use super::*;
@@ -912,5 +1224,49 @@ mod migration_and_setup_tests {
         .unwrap();
         let mock_overview = inspect_agent_config(&legacy);
         assert!(!mock_overview.has_model);
+    }
+
+    #[test]
+    fn list_persisted_sessions_scans_jsonl_history_and_reads_messages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".pi-python");
+        let sessions = home.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+
+        let s1 = sessions.join("20261201T100000000Z-sess-1.jsonl");
+        std::fs::write(
+            &s1,
+            concat!(
+                "{\"type\":\"session\",\"version\":3,\"id\":\"sess-1\",\"timestamp\":\"2026-12-01T10:00:00Z\",\"cwd\":\"/proj/a\"}\n",
+                "{\"type\":\"message\",\"id\":\"m1\",\"parentId\":null,\"timestamp\":\"2026-12-01T10:00:01Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"你好   世界\\n第二行\"}],\"timestamp\":1700000001000}}\n",
+                "{\"type\":\"message\",\"id\":\"m2\",\"parentId\":\"m1\",\"timestamp\":\"2026-12-01T10:00:02Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"先思考\"},{\"type\":\"text\",\"text\":\"你好！有什么可以帮你？\"}],\"timestamp\":1700000002000}}\n"
+            ),
+        )
+        .unwrap();
+
+        // Corrupt file must be skipped cleanly without breaking valid sessions.
+        std::fs::write(sessions.join("corrupt.jsonl"), "not-json\n").unwrap();
+
+        let listed = list_persisted_sessions(&home, None, 50);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].session_id, "sess-1");
+        assert_eq!(listed[0].cwd, "/proj/a");
+        assert_eq!(listed[0].title, "你好 世界 第二行");
+
+        let filtered_hit = list_persisted_sessions(&home, Some("/proj/a"), 50);
+        assert_eq!(filtered_hit.len(), 1);
+        let filtered_miss = list_persisted_sessions(&home, Some("/proj/b"), 50);
+        assert!(filtered_miss.is_empty());
+
+        let found = find_persisted_session(&home, "sess-1").expect("find sess-1");
+        assert_eq!(found.title, "你好 世界 第二行");
+
+        let msgs = read_persisted_session_messages(&home, "sess-1");
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[0].text, "你好   世界\n第二行");
+        assert_eq!(msgs[1].role, "assistant");
+        assert_eq!(msgs[1].thinking.as_deref(), Some("先思考"));
+        assert_eq!(msgs[1].text, "你好！有什么可以帮你？");
     }
 }
