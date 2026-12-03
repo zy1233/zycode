@@ -67,7 +67,7 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 - [x] 重试：408、429、500、502、503、504、529 在首字节前重试，读 `Retry-After`（与 Python 的 `_RETRYABLE_STATUS` 相同）。
 - [ ] DeepSeek 官方 API：关闭时明确发 `thinking: disabled`，开启时回放 `reasoning_content`；`replay_reasoning` 与 400/422 降级（Invariant 5 的其余部分）。
 - [ ] 结构化输出（Invariant 7）。
-- [ ] 真实模型的端到端检查。
+- [ ] 真实模型的端到端检查：脚本 `scripts/pi_rust_real_check.py`（经 ACP 驱动 `pi-rust` 与 Python agent，任务 `tools` / `edit` / `resume` / `cancel` / `cross`；`--self-test` 用内置假模型，2026-12-03 两个 agent 10/10 通过）。真实模型的运行交给 Code 模式会话，步骤见 `docs/handoff/2026-12-03-pi-rust-real-model-check.md`。
 - 验收：`tests/conformance/providers/` 的向量全过。
 
 ### M2.2 权限与工具契约
