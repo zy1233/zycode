@@ -233,16 +233,31 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               class={
                 item().role === "user"
                   ? "rounded-md border border-border bg-secondary p-3 gap-1"
-                  : "rounded-md border border-border bg-card p-3 gap-1"
+                  : item().role === "system"
+                    ? "rounded-md border border-border bg-background p-2.5 gap-1"
+                    : "rounded-md border border-border bg-card p-3 gap-1"
               }
             >
               <Text class="text-xs font-semibold text-muted-foreground">
-                {item().role === "user" ? "You" : "zycode"}
+                {item().role === "user"
+                  ? "You"
+                  : item().role === "system"
+                    ? "Notice"
+                    : "zycode"}
               </Text>
+              {item().thinking ? (
+                <Text class="text-xs text-muted-foreground">
+                  {`Thinking: ${item().thinking}`}
+                </Text>
+              ) : null}
               <TextView
                 markdown={item().text}
                 selectable
-                class="text-sm text-foreground"
+                class={
+                  item().role === "system"
+                    ? "text-xs text-muted-foreground"
+                    : "text-sm text-foreground"
+                }
               />
             </View>
           )}
@@ -256,9 +271,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             submitBehavior="submit"
             value={draft()}
             placeholder={
-              isBusy()
-                ? "Agent is busy — type to queue X9 mid-turn steer..."
-                : "Message zycode... (or '/btw <question>' for ephemeral side chat)"
+              store.creatingSession()
+                ? "Starting agent session..."
+                : isBusy()
+                  ? "Agent is busy — type to queue X9 mid-turn steer..."
+                  : "Message zycode... (or '/btw <question>' for ephemeral side chat)"
             }
             onChange={({ value }) => draft.set(value)}
             onCompositionChange={({ composing: c }) => composing.set(c)}
@@ -267,10 +284,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           />
           <View class="flex-row items-center justify-between gap-2">
             <Text testID="chat-composer-hint" class="text-xs text-muted-foreground">
-              {store.lastSteerStatus() ??
-                (isBusy()
-                  ? "Busy turn active: Enter queues X9 steer without aborting."
-                  : "IME-safe Enter to send · /btw runs read-only side Q&A.")}
+              {store.creatingSession()
+                ? "Starting agent session..."
+                : (store.lastSteerStatus() ??
+                  (isBusy()
+                    ? "Busy turn active: Enter queues X9 steer without aborting."
+                    : "IME-safe Enter to send · /btw runs read-only side Q&A."))}
             </Text>
             <Button
               testID="chat-send-btn"
@@ -278,7 +297,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               class="rounded-md bg-primary px-3.5 py-2"
             >
               <Text class="text-xs font-medium text-primary-foreground">
-                {isBusy() ? "Steer (X9)" : "Send"}
+                {store.creatingSession()
+                  ? "Starting..."
+                  : isBusy()
+                    ? "Steer (X9)"
+                    : "Send"}
               </Text>
             </Button>
           </View>

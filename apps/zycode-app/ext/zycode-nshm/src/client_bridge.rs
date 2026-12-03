@@ -721,6 +721,46 @@ impl ZycodeNativeClient {
         serde_json::to_string(&list).map_err(|e| JsError::Error(e.to_string()))
     }
 
+    /// Lists persisted historical sessions from `<home>/sessions/*.jsonl` via `zycode/session/history` as JSON array.
+    pub async fn list_session_history(
+        this: Instance<Self>,
+        cwd: Option<String>,
+        limit: Option<u32>,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let cwd_clean = cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let limit_usize = limit.map(|v| v as usize);
+        let list =
+            run_on_rt(async move { client.list_session_history(cwd_clean, limit_usize).await })
+                .await?;
+        serde_json::to_string(&list).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Loads/resumes a persisted conversation via `zycode/session/load` (ACP `session/load` replay) as JSON.
+    pub async fn load_session(
+        this: Instance<Self>,
+        session_id: String,
+        cwd: Option<String>,
+        permission_mode: Option<String>,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let req = zycode_protocol::LoadSessionRequest {
+            session_id,
+            cwd: cwd
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            permission_mode,
+        };
+        let resp = run_on_rt(async move { client.load_session(req).await }).await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
     /// Creates a new session bound to `cwd` via `zycode/session/create`.
     pub async fn create_session(
         this: Instance<Self>,

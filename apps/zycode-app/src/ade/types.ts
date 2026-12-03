@@ -138,6 +138,22 @@ export interface CreateSessionResponse {
   engine: string;
 }
 
+export interface PersistedSessionSummary {
+  session_id: string;
+  cwd: string;
+  title: string;
+  created_at: string;
+  updated_at_ms: number;
+}
+
+export interface LoadSessionResponse {
+  session_id: string;
+  daemon_epoch: string;
+  engine: string;
+  cwd: string;
+  already_open: boolean;
+}
+
 export interface SteerResponse {
   queued: boolean;
   steer_id: string;

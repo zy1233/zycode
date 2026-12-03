@@ -19,8 +19,10 @@ import type {
   HomeSummary,
   InitialConfigRequest,
   InitialConfigResult,
+  LoadSessionResponse,
   NativeEventMessage,
   PendingApproval,
+  PersistedSessionSummary,
   ResolvedApprovalLog,
   SessionMeta,
   SessionStateSnapshot,
@@ -76,8 +78,12 @@ export function createAdeStore() {
   const diffError = signal<string | null>(null);
 
   const sessions = signal<SessionMeta[]>([]);
+  const historySessions = signal<PersistedSessionSummary[]>([]);
   const activeSessionId = signal("");
   const snapshots = signal<Record<string, SessionStateSnapshot>>({});
+  const creatingSession = signal(false);
+  const loadingSessionId = signal<string | null>(null);
+  let pendingCreateSession: Promise<string | null> | null = null;
 
   const resolvedApprovals = signal<ResolvedApprovalLog[]>([]);
   const btwOpen = signal(false);
@@ -253,6 +259,17 @@ export function createAdeStore() {
     }
   };
 
+  const refreshSessionHistory = async (cwdFilter?: string) => {
+    if (!connected()) return;
+    try {
+      const raw = await native.listSessionHistory(cwdFilter ?? null, 50);
+      const list = JSON.parse(raw) as PersistedSessionSummary[];
+      historySessions.set(list);
+    } catch (err) {
+      pushLog(`session_history error: ${errorMessage(err)}`);
+    }
+  };
+
   const refreshGitState = async (pathOverride?: string) => {
     const target = pathOverride ?? activeWorkspacePath();
     if (!connected() || !target) return;
@@ -317,7 +334,12 @@ export function createAdeStore() {
       });
       pushLog(`connected daemon epoch=${hs.daemon_epoch} engine=${hs.engine_default}`);
       refreshEnvInfo(chosenHome);
-      await Promise.all([refreshDaemonStatus(), refreshWorkspaces(), refreshSessions()]);
+      await Promise.all([
+        refreshDaemonStatus(),
+        refreshWorkspaces(),
+        refreshSessions(),
+        refreshSessionHistory(),
+      ]);
       if (activeWorkspacePath()) {
         await refreshGitState(activeWorkspacePath());
       }
@@ -338,6 +360,7 @@ export function createAdeStore() {
       daemonEpoch.set("");
       daemonEngine.set("");
       daemonStatus.set(null);
+      historySessions.set([]);
     });
     pushLog("disconnected from daemon (daemon stays alive per RM-2)");
   };
@@ -455,27 +478,71 @@ export function createAdeStore() {
       sessionError.set("Connect to zycode-daemon before creating a session.");
       return null;
     }
+    if (pendingCreateSession) {
+      return pendingCreateSession;
+    }
     sessionError.set(null);
+    creatingSession.set(true);
     const cwd = cwdOverride ?? (activeWorkspacePath() || ZycodeEnv.currentDir());
+    const task = (async () => {
+      try {
+        const raw = await native.createSession(
+          cwd,
+          null,
+          mockMode() ? "mock" : null,
+          permissionMode,
+        );
+        const created = JSON.parse(raw) as CreateSessionResponse;
+        await refreshSessions();
+        activeSessionId.set(created.session_id);
+        await reattachSession(created.session_id);
+        await refreshDaemonStatus();
+        pushLog(`created session ${created.session_id} (${created.engine})`);
+        return created.session_id;
+      } catch (err) {
+        const msg = errorMessage(err);
+        sessionError.set(msg);
+        pushLog(`create_session error: ${msg}`);
+        return null;
+      } finally {
+        creatingSession.set(false);
+        pendingCreateSession = null;
+      }
+    })();
+    pendingCreateSession = task;
+    return task;
+  };
+
+  const openHistorySession = async (item: PersistedSessionSummary) => {
+    if (!connected()) {
+      sessionError.set("Connect to zycode-daemon before opening a saved session.");
+      return null;
+    }
+    if (loadingSessionId() === item.session_id) {
+      return item.session_id;
+    }
+    sessionError.set(null);
+    loadingSessionId.set(item.session_id);
     try {
-      const raw = await native.createSession(
-        cwd,
-        null,
-        mockMode() ? "mock" : null,
-        permissionMode,
-      );
-      const created = JSON.parse(raw) as CreateSessionResponse;
+      const raw = await native.loadSession(item.session_id, item.cwd, null);
+      const loaded = JSON.parse(raw) as LoadSessionResponse;
       await refreshSessions();
-      activeSessionId.set(created.session_id);
-      await reattachSession(created.session_id);
+      activeSessionId.set(loaded.session_id);
+      await reattachSession(loaded.session_id);
       await refreshDaemonStatus();
-      pushLog(`created session ${created.session_id} (${created.engine})`);
-      return created.session_id;
+      setupWizardOpen.set(false);
+      activeTab.set("chat");
+      pushLog(
+        `loaded history session ${loaded.session_id} (already_open=${loaded.already_open})`,
+      );
+      return loaded.session_id;
     } catch (err) {
       const msg = errorMessage(err);
       sessionError.set(msg);
-      pushLog(`create_session error: ${msg}`);
+      pushLog(`load_session error (${item.session_id}): ${msg}`);
       return null;
+    } finally {
+      loadingSessionId.set(null);
     }
   };
 
@@ -552,25 +619,33 @@ export function createAdeStore() {
       try {
         const raw = await native.steer(sid, steerId, trimmed);
         const resp = JSON.parse(raw) as SteerResponse;
-        lastSteerStatus.set(
-          resp.queued
-            ? `steer queued (${resp.steer_id})`
-            : `steer rejected (${resp.reason ?? "unknown"})`,
-        );
-        pushLog(`steer ${steerId}: queued=${resp.queued} reason=${resp.reason ?? "none"}`);
+        if (resp.queued) {
+          lastSteerStatus.set(`steer queued (${resp.steer_id})`);
+          pushLog(`steer ${steerId}: queued=true`);
+          return;
+        }
+        if (resp.reason === "idle") {
+          // Turn finished between snapshot render and steer send: fall through and submit as normal prompt!
+          pushLog(`steer ${steerId}: session became idle; submitting as prompt`);
+        } else {
+          lastSteerStatus.set(`steer rejected (${resp.reason ?? "unknown"})`);
+          pushLog(`steer ${steerId}: queued=false reason=${resp.reason ?? "none"}`);
+          return;
+        }
       } catch (err) {
         lastSteerStatus.set(`steer error: ${errorMessage(err)}`);
+        return;
       }
-      return;
     }
 
     // Fire prompt asynchronously so the UI remains interactive for steer, /btw, cancel, and approvals!
+    lastSteerStatus.set(null);
     sessionError.set(null);
     void (async () => {
       try {
         const stopReason = await native.prompt(sid, trimmed);
         pushLog(`turn finished (${sid}): ${stopReason}`);
-        await refreshDaemonStatus();
+        await Promise.all([refreshDaemonStatus(), refreshSessionHistory()]);
       } catch (err) {
         const msg = errorMessage(err);
         sessionError.set(msg);
@@ -792,6 +867,7 @@ export function createAdeStore() {
         daemonEpoch.set("");
         daemonEngine.set("");
         daemonStatus.set(null);
+        historySessions.set([]);
       });
       return drained;
     } catch {
@@ -833,8 +909,11 @@ export function createAdeStore() {
     diffTrustBlocked,
     diffError,
     sessions,
+    historySessions,
     activeSessionId,
     snapshots,
+    creatingSession,
+    loadingSessionId,
     activeSnapshot,
     allPendingApprovals,
     resolvedApprovals,
@@ -870,6 +949,8 @@ export function createAdeStore() {
     createWorktree,
     removeWorktree,
     createSession,
+    refreshSessionHistory,
+    openHistorySession,
     selectSession,
     sendPromptOrSteer,
     cancelActiveTurn,

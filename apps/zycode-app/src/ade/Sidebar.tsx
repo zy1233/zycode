@@ -249,19 +249,22 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
         ) : null}
       </View>
 
-      {/* Sessions */}
+      {/* Active Sessions */}
       <View class="gap-2">
         <View class="flex-row items-center justify-between px-1">
           <Text class="text-xs font-semibold text-muted-foreground">SESSIONS</Text>
           <Button
             testID="session-new-btn"
             onPress={() => {
+              if (store.creatingSession()) return;
               void store.createSession();
               selectTab("chat");
             }}
             class="rounded bg-primary px-2 py-1"
           >
-            <Text class="text-xs text-primary-foreground">+ New</Text>
+            <Text class="text-xs text-primary-foreground">
+              {store.creatingSession() ? "Creating..." : "+ New"}
+            </Text>
           </Button>
         </View>
 
@@ -270,6 +273,15 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
         ) : (
           store.sessions().map((sess) => {
             const selected = store.activeSessionId() === sess.session_id;
+            const snap = store.snapshots()[sess.session_id];
+            const firstUser = snap?.committed_messages.find((m) => m.role === "user")?.text;
+            const histTitle = store
+              .historySessions()
+              .find((h) => h.session_id === sess.session_id)?.title;
+            const label = (firstUser?.trim() || histTitle || sess.session_id.slice(0, 18)).slice(
+              0,
+              42,
+            );
             return (
               <Button
                 testID={`session-item-${sess.session_id}`}
@@ -283,9 +295,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                     : "rounded-md border border-border bg-background px-2.5 py-2 items-start"
                 }
               >
-                <Text class="text-xs font-semibold text-foreground">
-                  {sess.session_id.slice(0, 18)}
-                </Text>
+                <Text class="text-xs font-semibold text-foreground">{label}</Text>
                 <Text class="text-xs text-muted-foreground">
                   {`${sess.status} · ${sess.engine} · ${sess.permission_mode}`}
                 </Text>
@@ -293,6 +303,58 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             );
           })
         )}
+      </View>
+
+      {/* Persisted Conversation History (<home>/sessions/*.jsonl) */}
+      <View testID="history-sessions-section" class="gap-2">
+        <View class="flex-row items-center justify-between px-1">
+          <Text class="text-xs font-semibold text-muted-foreground">
+            {`HISTORY (${store.historySessions().length})`}
+          </Text>
+          <Button
+            testID="history-refresh-btn"
+            onPress={() => void store.refreshSessionHistory()}
+            class="rounded border border-border bg-background px-2 py-0.5"
+          >
+            <Text class="text-xs text-foreground">Refresh</Text>
+          </Button>
+        </View>
+
+        {(() => {
+          const activeIds = new Set(store.sessions().map((s) => s.session_id));
+          const closedHistory = store
+            .historySessions()
+            .filter((h) => !activeIds.has(h.session_id));
+          if (closedHistory.length === 0) {
+            return (
+              <Text class="px-1 text-xs text-muted-foreground">
+                {store.historySessions().length > 0
+                  ? "All saved sessions are open above."
+                  : "No saved conversations yet."}
+              </Text>
+            );
+          }
+          return closedHistory.slice(0, 30).map((item) => {
+            const loading = store.loadingSessionId() === item.session_id;
+            return (
+              <Button
+                testID={`history-item-${item.session_id}`}
+                onPress={() => {
+                  void store.openHistorySession(item);
+                  props.onNavigate?.();
+                }}
+                class="rounded-md border border-border bg-background px-2.5 py-2 items-start"
+              >
+                <Text class="text-xs font-medium text-foreground">
+                  {loading ? `Loading: ${item.title.slice(0, 34)}` : item.title.slice(0, 44)}
+                </Text>
+                <Text class="text-xs text-muted-foreground">
+                  {`${pathTail(item.cwd)} · ${item.session_id.slice(0, 8)}`}
+                </Text>
+              </Button>
+            );
+          });
+        })()}
       </View>
     </Scroll>
   );

@@ -176,6 +176,12 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
           () => app.texts().some((t) => t.includes("Hello from mock")),
           { timeout: 15000 },
         );
+        await app.waitUntil(
+          () =>
+            app.shows("id:history-sessions-section") &&
+            app.texts().some((t) => t.includes("HISTORY (1)")),
+          { timeout: 10000 },
+        );
 
         // 2. Run X10 /btw side chat against REAL pi_agent_cli (_pi/session/btw + _pi/btw_update).
         await app.press("id:btw-toggle-btn");
