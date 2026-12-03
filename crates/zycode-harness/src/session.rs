@@ -1,0 +1,551 @@
+//! A JSONL v3 session file (pi v3, `pi_agent_harness/session/`).
+//!
+//! The first line is the header (`type: session`, `version: 3`). Every later line is an entry
+//! of a tree: `id`, `parentId`, `timestamp`, and fields of its type. The leaf is the newest
+//! entry, or the `targetId` of a `leaf` entry. Entries keep every field they were read with,
+//! in order, so a line that `pi-python` or pi wrote is written back unchanged.
+
+use std::collections::HashMap;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+use zycode_core::Message;
+
+use crate::time::{iso_now, iso_to_ms};
+
+pub type Entry = Map<String, Value>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("Invalid JSONL session file {path}: {message}")]
+    InvalidSession { path: String, message: String },
+    #[error("Invalid JSONL session file {path}: line {line} {message}")]
+    InvalidEntry {
+        path: String,
+        line: usize,
+        message: String,
+    },
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionMetadata {
+    pub id: String,
+    pub created_at: String,
+    pub cwd: String,
+    pub path: PathBuf,
+    pub parent_session_path: Option<String>,
+}
+
+/// A message of the session context: a core message, or one of the harness's own roles.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ContextMessage {
+    Core(Message),
+    CompactionSummary {
+        summary: String,
+        tokens_before: u64,
+        timestamp: i64,
+    },
+    BranchSummary {
+        summary: String,
+        from_id: String,
+        timestamp: i64,
+    },
+    /// A `custom_message` entry: content shown to the model as a user message.
+    Custom { content: Value, timestamp: i64 },
+    /// A message with a role this port does not know yet (kept, not sent to the model).
+    Other(Value),
+}
+
+impl ContextMessage {
+    pub fn role(&self) -> String {
+        match self {
+            Self::Core(m) => m.role().to_string(),
+            Self::CompactionSummary { .. } => "compactionSummary".into(),
+            Self::BranchSummary { .. } => "branchSummary".into(),
+            Self::Custom { .. } => "custom".into(),
+            Self::Other(v) => v
+                .get("role")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ModelRef {
+    pub provider: String,
+    pub model_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionContext {
+    pub messages: Vec<ContextMessage>,
+    pub thinking_level: String,
+    pub model: Option<ModelRef>,
+    pub active_tool_names: Option<Vec<String>>,
+}
+
+pub const COMPACTION_SUMMARY_PREFIX: &str =
+    "The conversation history before this point was compacted into the following summary:\n\n";
+pub const BRANCH_SUMMARY_PREFIX: &str =
+    "The following is a summary of a branch that this conversation came back from:\n\n";
+
+fn str_of<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
+    entry.get(key).and_then(Value::as_str)
+}
+
+fn entry_type(entry: &Entry) -> &str {
+    str_of(entry, "type").unwrap_or("")
+}
+
+fn message_of(raw: &Value) -> ContextMessage {
+    match serde_json::from_value::<Message>(raw.clone()) {
+        Ok(message) => ContextMessage::Core(message),
+        Err(_) => ContextMessage::Other(raw.clone()),
+    }
+}
+
+fn append_message_from_entry(out: &mut Vec<ContextMessage>, entry: &Entry) {
+    match entry_type(entry) {
+        "message" => {
+            if let Some(raw) = entry.get("message") {
+                out.push(message_of(raw));
+            }
+        }
+        "custom_message" => out.push(ContextMessage::Custom {
+            content: entry.get("content").cloned().unwrap_or(Value::Null),
+            timestamp: str_of(entry, "timestamp").map(iso_to_ms).unwrap_or(0),
+        }),
+        "branch_summary" => {
+            if let Some(summary) = str_of(entry, "summary").filter(|s| !s.is_empty()) {
+                out.push(ContextMessage::BranchSummary {
+                    summary: summary.into(),
+                    from_id: str_of(entry, "fromId").unwrap_or("").into(),
+                    timestamp: str_of(entry, "timestamp").map(iso_to_ms).unwrap_or(0),
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The context of a branch, given its entries from the root to the leaf
+/// (`build_session_context`).
+pub fn build_session_context(path: &[&Entry]) -> SessionContext {
+    let mut thinking_level = "off".to_string();
+    let mut model = None;
+    let mut active_tool_names = None;
+    let mut compaction: Option<usize> = None;
+    for (i, entry) in path.iter().enumerate() {
+        match entry_type(entry) {
+            "thinking_level_change" => {
+                if let Some(level) = str_of(entry, "thinkingLevel") {
+                    thinking_level = level.to_string();
+                }
+            }
+            "model_change" => {
+                model = Some(ModelRef {
+                    provider: str_of(entry, "provider").unwrap_or("").into(),
+                    model_id: str_of(entry, "modelId").unwrap_or("").into(),
+                });
+            }
+            "message" => {
+                let message = entry.get("message");
+                if message.and_then(|m| m.get("role")).and_then(Value::as_str) == Some("assistant")
+                    && let (Some(provider), Some(model_id)) = (
+                        message.and_then(|m| m.get("provider")).and_then(Value::as_str),
+                        message.and_then(|m| m.get("model")).and_then(Value::as_str),
+                    )
+                {
+                    model = Some(ModelRef {
+                        provider: provider.into(),
+                        model_id: model_id.into(),
+                    });
+                }
+            }
+            "active_tools_change" => {
+                active_tool_names = entry.get("activeToolNames").and_then(Value::as_array).map(
+                    |names| {
+                        names
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    },
+                );
+            }
+            "compaction" => compaction = Some(i),
+            _ => {}
+        }
+    }
+    let mut messages = Vec::new();
+    match compaction {
+        Some(idx) => {
+            let c = path[idx];
+            messages.push(ContextMessage::CompactionSummary {
+                summary: str_of(c, "summary").unwrap_or("").into(),
+                tokens_before: c.get("tokensBefore").and_then(Value::as_u64).unwrap_or(0),
+                timestamp: str_of(c, "timestamp").map(iso_to_ms).unwrap_or(0),
+            });
+            let first_kept = str_of(c, "firstKeptEntryId");
+            let mut found = false;
+            for entry in &path[..idx] {
+                if str_of(entry, "id") == first_kept && first_kept.is_some() {
+                    found = true;
+                }
+                if found {
+                    append_message_from_entry(&mut messages, entry);
+                }
+            }
+            for entry in &path[idx + 1..] {
+                append_message_from_entry(&mut messages, entry);
+            }
+        }
+        None => {
+            for entry in path {
+                append_message_from_entry(&mut messages, entry);
+            }
+        }
+    }
+    SessionContext {
+        messages,
+        thinking_level,
+        model,
+        active_tool_names,
+    }
+}
+
+fn text_user(text: String, timestamp: i64) -> Message {
+    Message::User(zycode_core::UserMessage {
+        content: zycode_core::UserContent::Blocks(vec![zycode_core::ContentBlock::text(text)]),
+        timestamp,
+    })
+}
+
+/// The harness's own roles as ordinary messages for the model (`harness_convert_to_llm`).
+pub fn convert_to_llm(messages: &[ContextMessage]) -> Vec<Message> {
+    let mut out = Vec::new();
+    for message in messages {
+        match message {
+            ContextMessage::Core(m) => out.push(m.clone()),
+            ContextMessage::CompactionSummary {
+                summary, timestamp, ..
+            } => out.push(text_user(
+                format!("{COMPACTION_SUMMARY_PREFIX}{summary}\n"),
+                *timestamp,
+            )),
+            ContextMessage::BranchSummary {
+                summary, timestamp, ..
+            } => out.push(text_user(
+                format!("{BRANCH_SUMMARY_PREFIX}{summary}\n"),
+                *timestamp,
+            )),
+            ContextMessage::Custom { content, timestamp } => {
+                let content = match content {
+                    Value::String(text) => {
+                        vec![zycode_core::ContentBlock::text(text.clone())]
+                    }
+                    other => serde_json::from_value(other.clone()).unwrap_or_default(),
+                };
+                out.push(Message::User(zycode_core::UserMessage {
+                    content: zycode_core::UserContent::Blocks(content),
+                    timestamp: *timestamp,
+                }));
+            }
+            ContextMessage::Other(_) => {}
+        }
+    }
+    out
+}
+
+/// The header line of a new session file.
+pub fn new_header(session_id: &str, cwd: &str, timestamp: &str) -> Entry {
+    let Value::Object(map) = json!({
+        "type": "session",
+        "version": 3,
+        "id": session_id,
+        "timestamp": timestamp,
+        "cwd": cwd,
+    }) else {
+        unreachable!()
+    };
+    map
+}
+
+fn parse_header(line: &str, path: &Path) -> Result<Entry, SessionError> {
+    let invalid = |message: &str| SessionError::InvalidSession {
+        path: path.display().to_string(),
+        message: message.into(),
+    };
+    let value: Value =
+        serde_json::from_str(line).map_err(|_| invalid("first line is not a valid session header"))?;
+    let Value::Object(header) = value else {
+        return Err(invalid("first line is not a valid session header"));
+    };
+    if str_of(&header, "type") != Some("session") {
+        return Err(invalid("first line is not a valid session header"));
+    }
+    if header.get("version").and_then(Value::as_u64) != Some(3) {
+        return Err(invalid("unsupported session version"));
+    }
+    for (key, what) in [("id", "id"), ("timestamp", "timestamp"), ("cwd", "cwd")] {
+        if str_of(&header, key).is_none_or(str::is_empty) {
+            return Err(invalid(&format!("session header is missing {what}")));
+        }
+    }
+    if header
+        .get("parentSession")
+        .is_some_and(|v| !v.is_null() && !v.is_string())
+    {
+        return Err(invalid("session header parentSession must be a string"));
+    }
+    Ok(header)
+}
+
+fn metadata_of(header: &Entry, path: &Path) -> SessionMetadata {
+    SessionMetadata {
+        id: str_of(header, "id").unwrap_or("").into(),
+        created_at: str_of(header, "timestamp").unwrap_or("").into(),
+        cwd: str_of(header, "cwd").unwrap_or("").into(),
+        path: path.to_path_buf(),
+        parent_session_path: str_of(header, "parentSession").map(str::to_string),
+    }
+}
+
+/// Only the header of a session file.
+pub fn read_metadata(path: &Path) -> Result<SessionMetadata, SessionError> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(path)?;
+    let mut first = String::new();
+    std::io::BufReader::new(file).read_line(&mut first)?;
+    let header = parse_header(first.trim_end_matches(['\n', '\r']), path)?;
+    Ok(metadata_of(&header, path))
+}
+
+/// An entry as pi writes it: known fields in order, `parentId` always present.
+fn entry_line(entry: &Entry) -> String {
+    let mut line = serde_json::to_string(entry).expect("an entry is JSON");
+    line.push('\n');
+    line
+}
+
+/// One session, in memory and (once it has its first message) on disk.
+#[derive(Debug)]
+pub struct Session {
+    path: PathBuf,
+    header: Entry,
+    entries: Vec<Entry>,
+    by_id: HashMap<String, usize>,
+    leaf_id: Option<String>,
+    labels: HashMap<String, String>,
+    /// No file yet: the header and the entries go to disk with the first message.
+    deferred: bool,
+}
+
+impl Session {
+    /// A new session. A deferred one writes no file until its first message.
+    pub fn create(path: PathBuf, header: Entry, deferred: bool) -> Result<Self, SessionError> {
+        let session = Self {
+            path,
+            header,
+            entries: Vec::new(),
+            by_id: HashMap::new(),
+            leaf_id: None,
+            labels: HashMap::new(),
+            deferred,
+        };
+        if !deferred {
+            session.write_all()?;
+        }
+        Ok(session)
+    }
+
+    pub fn open(path: &Path) -> Result<Self, SessionError> {
+        let text = std::fs::read_to_string(path)?;
+        // Only "\n" ends a line (a "\r" before it goes too); U+2028 and friends do not.
+        let mut lines = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l));
+        let header = parse_header(lines.next().unwrap_or(""), path)?;
+        let mut session = Self {
+            path: path.to_path_buf(),
+            header,
+            entries: Vec::new(),
+            by_id: HashMap::new(),
+            leaf_id: None,
+            labels: HashMap::new(),
+            deferred: false,
+        };
+        for (n, line) in lines.enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value =
+                serde_json::from_str(line).map_err(|e| SessionError::InvalidEntry {
+                    path: path.display().to_string(),
+                    line: n + 2,
+                    message: format!("is not valid JSON: {e}"),
+                })?;
+            let Value::Object(entry) = value else {
+                return Err(SessionError::InvalidEntry {
+                    path: path.display().to_string(),
+                    line: n + 2,
+                    message: "is not an object".into(),
+                });
+            };
+            session.take_in(entry);
+        }
+        Ok(session)
+    }
+
+    fn take_in(&mut self, entry: Entry) {
+        if entry_type(&entry) == "label"
+            && let Some(target) = str_of(&entry, "targetId")
+        {
+            let label = str_of(&entry, "label").map(str::trim).unwrap_or("");
+            if label.is_empty() {
+                self.labels.remove(target);
+            } else {
+                self.labels.insert(target.into(), label.into());
+            }
+        }
+        self.leaf_id = if entry_type(&entry) == "leaf" {
+            str_of(&entry, "targetId").map(str::to_string)
+        } else {
+            str_of(&entry, "id").map(str::to_string)
+        };
+        if let Some(id) = str_of(&entry, "id") {
+            self.by_id.insert(id.to_string(), self.entries.len());
+        }
+        self.entries.push(entry);
+    }
+
+    pub fn metadata(&self) -> SessionMetadata {
+        metadata_of(&self.header, &self.path)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn is_deferred(&self) -> bool {
+        self.deferred
+    }
+
+    pub fn leaf_id(&self) -> Option<&str> {
+        self.leaf_id.as_deref()
+    }
+
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
+        self.by_id.get(id).map(|&i| &self.entries[i])
+    }
+
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    pub fn label(&self, id: &str) -> Option<&str> {
+        self.labels.get(id).map(String::as_str)
+    }
+
+    /// The entries from the root to the leaf.
+    pub fn branch(&self) -> Vec<&Entry> {
+        let mut out = Vec::new();
+        let mut current = self.leaf_id.clone();
+        while let Some(id) = current {
+            let Some(entry) = self.entry(&id) else { break };
+            out.push(entry);
+            current = str_of(entry, "parentId").map(str::to_string);
+        }
+        out.reverse();
+        out
+    }
+
+    pub fn build_context(&self) -> SessionContext {
+        build_session_context(&self.branch())
+    }
+
+    fn new_entry_id(&self) -> String {
+        for _ in 0..100 {
+            let candidate = uuid::Uuid::now_v7().to_string();
+            let short = candidate[candidate.len() - 8..].to_string();
+            if !self.by_id.contains_key(&short) {
+                return short;
+            }
+        }
+        uuid::Uuid::now_v7().to_string()
+    }
+
+    fn write_all(&self) -> Result<(), SessionError> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut text = entry_line(&self.header);
+        for entry in &self.entries {
+            text.push_str(&entry_line(entry));
+        }
+        std::fs::write(&self.path, text)?;
+        Ok(())
+    }
+
+    /// Append an entry of `kind` with the given fields; returns its id.
+    ///
+    /// A deferred session keeps entries in memory until one of them is a message; then the
+    /// header and all entries go to disk at once.
+    pub fn append(&mut self, kind: &str, fields: Entry) -> Result<String, SessionError> {
+        let id = self.new_entry_id();
+        let mut entry = Map::new();
+        entry.insert("type".into(), kind.into());
+        entry.insert("id".into(), id.clone().into());
+        entry.insert(
+            "parentId".into(),
+            self.leaf_id.clone().map(Value::String).unwrap_or(Value::Null),
+        );
+        entry.insert("timestamp".into(), iso_now().into());
+        for (key, value) in fields {
+            if !value.is_null() {
+                entry.insert(key, value);
+            }
+        }
+        let line = entry_line(&entry);
+        self.take_in(entry);
+        if self.deferred {
+            if kind == "message" {
+                self.deferred = false;
+                self.write_all()?;
+            }
+            return Ok(id);
+        }
+        let mut file = std::fs::OpenOptions::new().append(true).open(&self.path)?;
+        file.write_all(line.as_bytes())?;
+        Ok(id)
+    }
+
+    pub fn append_message(&mut self, message: &Message) -> Result<String, SessionError> {
+        let mut fields = Map::new();
+        fields.insert(
+            "message".into(),
+            serde_json::to_value(message).expect("a message is JSON"),
+        );
+        self.append("message", fields)
+    }
+
+    pub fn append_model_change(
+        &mut self,
+        provider: &str,
+        model_id: &str,
+    ) -> Result<String, SessionError> {
+        let mut fields = Map::new();
+        fields.insert("provider".into(), provider.into());
+        fields.insert("modelId".into(), model_id.into());
+        self.append("model_change", fields)
+    }
+
+    pub fn append_thinking_level_change(&mut self, level: &str) -> Result<String, SessionError> {
+        let mut fields = Map::new();
+        fields.insert("thinkingLevel".into(), level.into());
+        self.append("thinking_level_change", fields)
+    }
+}
