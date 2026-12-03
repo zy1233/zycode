@@ -15,7 +15,10 @@ import type {
   DrainAndRestartResponse,
   GitStatusSummary,
   HandshakeResponse,
+  HomeMigrationReport,
   HomeSummary,
+  InitialConfigRequest,
+  InitialConfigResult,
   NativeEventMessage,
   PendingApproval,
   ResolvedApprovalLog,
@@ -81,8 +84,15 @@ export function createAdeStore() {
   const btwTurns = signal<BtwTurn[]>([]);
   const btwBusy = signal(false);
   const lastSteerStatus = signal<string | null>(null);
+  const sessionError = signal<string | null>(null);
   const handoffMessage = signal<string | null>(null);
   const activityLog = signal<string[]>([]);
+
+  const setupWizardOpen = signal(false);
+  const setupWizardDismissed = signal(false);
+  const setupMessage = signal<string | null>(null);
+  const setupError = signal<string | null>(null);
+  const minimizeToTray = signal(false);
 
   const pushLog = (line: string) => {
     activityLog.update((prev) => [...prev.slice(-24), line]);
@@ -440,8 +450,12 @@ export function createAdeStore() {
     }
   };
 
-  const createSession = async (cwdOverride?: string, permissionMode = "ask") => {
-    if (!connected()) return null;
+  const createSession = async (cwdOverride?: string, permissionMode: string | null = null) => {
+    if (!connected()) {
+      sessionError.set("Connect to zycode-daemon before creating a session.");
+      return null;
+    }
+    sessionError.set(null);
     const cwd = cwdOverride ?? (activeWorkspacePath() || ZycodeEnv.currentDir());
     try {
       const raw = await native.createSession(
@@ -458,7 +472,9 @@ export function createAdeStore() {
       pushLog(`created session ${created.session_id} (${created.engine})`);
       return created.session_id;
     } catch (err) {
-      pushLog(`create_session error: ${errorMessage(err)}`);
+      const msg = errorMessage(err);
+      sessionError.set(msg);
+      pushLog(`create_session error: ${msg}`);
       return null;
     }
   };
@@ -549,13 +565,16 @@ export function createAdeStore() {
     }
 
     // Fire prompt asynchronously so the UI remains interactive for steer, /btw, cancel, and approvals!
+    sessionError.set(null);
     void (async () => {
       try {
         const stopReason = await native.prompt(sid, trimmed);
         pushLog(`turn finished (${sid}): ${stopReason}`);
         await refreshDaemonStatus();
       } catch (err) {
-        pushLog(`prompt error (${sid}): ${errorMessage(err)}`);
+        const msg = errorMessage(err);
+        sessionError.set(msg);
+        pushLog(`prompt error (${sid}): ${msg}`);
       }
     })();
   };
@@ -673,6 +692,121 @@ export function createAdeStore() {
     return out;
   };
 
+  const migrateLegacyHome = async (force = false) => {
+    setupError.set(null);
+    setupMessage.set(null);
+    const wasConnected = connected();
+    try {
+      // Stop exclusive legacy daemon before switching active home to ~/.zycode so no stale daemon lingers.
+      if (wasConnected) {
+        await native.shutdownForAppExit(true);
+        batch(() => {
+          connected.set(false);
+          daemonEpoch.set("");
+          daemonEngine.set("");
+          daemonStatus.set(null);
+        });
+      }
+      const raw = ZycodeEnv.migrateLegacyHome(null, force);
+      const report = JSON.parse(raw) as HomeMigrationReport;
+      homeOverride.set("");
+      refreshEnvInfo("");
+      const summary = `Migrated ${report.copied.length} file(s) from ${report.source} to ${report.target} (skipped ${report.skipped_existing.length}).`;
+      setupMessage.set(summary);
+      pushLog(summary);
+      if (configSummary()?.has_model) {
+        setupWizardOpen.set(false);
+        setupWizardDismissed.set(false);
+      }
+      if (wasConnected) {
+        await connectDaemon({ home: "" });
+      }
+      return report;
+    } catch (err) {
+      const msg = errorMessage(err);
+      setupError.set(msg);
+      pushLog(`migrate-home error: ${msg}`);
+      return null;
+    }
+  };
+
+  const saveInitialConfig = async (req: InitialConfigRequest) => {
+    setupError.set(null);
+    setupMessage.set(null);
+    try {
+      const raw = ZycodeEnv.saveInitialConfig(JSON.stringify(req), homeOverride() || null);
+      const saved = JSON.parse(raw) as InitialConfigResult;
+      refreshEnvInfo();
+      const summary = `Saved ${saved.config_path}${saved.wrote_api_key ? " and updated local.env" : ""}.`;
+      setupMessage.set(summary);
+      setupWizardOpen.set(false);
+      setupWizardDismissed.set(false);
+      pushLog(summary);
+      if (!connected()) {
+        await connectDaemon();
+      }
+      return saved;
+    } catch (err) {
+      const msg = errorMessage(err);
+      setupError.set(msg);
+      pushLog(`save config error: ${msg}`);
+      return null;
+    }
+  };
+
+  const setActivePermissionMode = async (mode: string) => {
+    const sid = activeSessionId();
+    if (!connected() || !sid) return;
+    try {
+      const applied = await native.setPermissionMode(sid, mode);
+      await reattachSession(sid);
+      await refreshSessions();
+      pushLog(`permission mode -> ${applied}`);
+    } catch (err) {
+      const msg = errorMessage(err);
+      sessionError.set(msg);
+      pushLog(`set_permission_mode error: ${msg}`);
+    }
+  };
+
+  const setActiveThinkingLevel = async (level: string) => {
+    const sid = activeSessionId();
+    if (!connected() || !sid) return;
+    try {
+      const applied = await native.setThinkingLevel(sid, level);
+      await reattachSession(sid);
+      await refreshSessions();
+      pushLog(`thinking level -> ${applied}`);
+    } catch (err) {
+      const msg = errorMessage(err);
+      sessionError.set(msg);
+      pushLog(`set_thinking_level error: ${msg}`);
+    }
+  };
+
+  const shutdownDaemonForAppExit = async (force = true) => {
+    try {
+      const drained = await native.shutdownForAppExit(force);
+      batch(() => {
+        connected.set(false);
+        daemonEpoch.set("");
+        daemonEngine.set("");
+        daemonStatus.set(null);
+      });
+      return drained;
+    } catch {
+      return false;
+    }
+  };
+
+  const shutdownDaemonSync = () => {
+    try {
+      return native.shutdownForAppExitSync();
+    } catch {
+      return false;
+    }
+  };
+
   // Populate RM-7 home summary immediately on startup (read-only, zero side effects).
   refreshEnvInfo();
 
@@ -708,13 +842,25 @@ export function createAdeStore() {
     btwTurns,
     btwBusy,
     lastSteerStatus,
+    sessionError,
     handoffMessage,
     activityLog,
+    setupWizardOpen,
+    setupWizardDismissed,
+    setupMessage,
+    setupError,
+    minimizeToTray,
     refreshEnvInfo,
     connectDaemon,
     disconnectDaemon,
     refreshDaemonStatus,
     drainAndRestartDaemon,
+    shutdownDaemonForAppExit,
+    shutdownDaemonSync,
+    migrateLegacyHome,
+    saveInitialConfig,
+    setActivePermissionMode,
+    setActiveThinkingLevel,
     registerWorkspace,
     removeWorkspace,
     selectWorkspace,

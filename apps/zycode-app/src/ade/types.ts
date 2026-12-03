@@ -182,22 +182,61 @@ export interface HomeSummary {
   write_path: string;
   source: string;
   dual_home_notice: boolean;
+  legacy_path: string | null;
+  legacy_exists: boolean;
+  legacy_config_exists: boolean;
+  needs_migration: boolean;
   daemon_endpoint: string;
   daemon_discovery_path: string;
   trust_store_path: string;
   config_path: string;
   config_exists: boolean;
+  has_model: boolean;
   daemon_binary: string | null;
+  agent_binary: string | null;
 }
 
 export interface ConfigSummary {
   config_path: string;
   config_exists: boolean;
+  has_model: boolean;
+  provider: string | null;
+  model_id: string | null;
+  base_url: string | null;
+  api_key_env: string | null;
+  permission: string | null;
+  thinking_level: string | null;
+  has_api_key: boolean;
   trust_store_path: string;
   trusted_project_count: number;
   skills_dir: string;
   skills_count: number;
   settings: [string, string][];
+}
+
+export interface HomeMigrationReport {
+  source: string;
+  target: string;
+  copied: string[];
+  overwritten: string[];
+  skipped_existing: string[];
+}
+
+export interface InitialConfigRequest {
+  provider: string;
+  model_id: string;
+  base_url?: string | null;
+  api_key_env: string;
+  api_key?: string | null;
+  permission?: string | null;
+  thinking_level?: string | null;
+}
+
+export interface InitialConfigResult {
+  home: string;
+  config_path: string;
+  local_env_path: string;
+  wrote_api_key: boolean;
 }
 
 export interface BtwTurn {

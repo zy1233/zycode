@@ -3,6 +3,8 @@
   "id": "dev.zycode.app",
   "version": "0.1.0",
   "build": 1,
+  "icon": "assets/icon.png",
+  "singleInstance": true,
   "dependencies": {
     "zycode-nshm": {
       "path": "ext/zycode-nshm"

@@ -1,5 +1,6 @@
 import { List, Scroll, signal, Text, View } from "nsh";
 import { Button, Input, TextView } from "nsh/base";
+import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore } from "./store";
 import type { CommittedMessage } from "./types";
 
@@ -85,6 +86,25 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             </Button>
           </View>
         </View>
+
+        {/* First-run setup & legacy ~/.pi-python migration banner */}
+        <OnboardingBanner store={store} />
+
+        {/* Visible session/engine error banner */}
+        {store.sessionError() ? (
+          <View
+            testID="chat-session-error"
+            class="flex-row items-center justify-between gap-2 border-b border-border bg-card px-4 py-2"
+          >
+            <Text class="flex-1 text-xs text-destructive">{store.sessionError()}</Text>
+            <Button
+              onPress={() => store.sessionError.set(null)}
+              class="rounded border border-border px-2 py-0.5"
+            >
+              <Text class="text-xs text-foreground">Dismiss</Text>
+            </Button>
+          </View>
+        ) : null}
 
         {/* Inline HITL Approval Banner for active session */}
         {pendingApprovals().length > 0 ? (

@@ -1,4 +1,4 @@
-import { horizontalSizeClass, mount, signal, Text, View } from "nsh";
+import { appInfo, effect, horizontalSizeClass, mount, platform, signal, Text, View } from "nsh";
 import {
   type ColumnVisibility,
   createNavStack,
@@ -6,11 +6,28 @@ import {
   NavStack,
   SplitView,
 } from "nsh/base";
-import { Window } from "nsh/desktop";
+import {
+  Application,
+  isAvailable as desktopAvailable,
+  Menu,
+  Tray,
+  Window,
+  type WindowRef,
+} from "nsh/desktop";
+import trayIconPng from "./assets/tray-icon.png";
+import trayIconSvg from "./assets/tray-icon.svg";
 import { ApprovalCenter } from "./src/ade/ApprovalCenter";
 import { ChatWorkspace } from "./src/ade/ChatWorkspace";
+import {
+  buildApplicationMenu,
+  buildTrayMenu,
+  type DesktopActions,
+  DesktopMenuBar,
+  DesktopStatusBar,
+} from "./src/ade/DesktopChrome";
 import { DiffWorkbench } from "./src/ade/DiffWorkbench";
 import { SettingsPanel } from "./src/ade/SettingsPanel";
+import { SetupWizard } from "./src/ade/SetupWizard";
 import { Sidebar } from "./src/ade/Sidebar";
 import { SpikeLab } from "./src/ade/SpikeLab";
 import { createAdeStore } from "./src/ade/store";
@@ -55,9 +72,111 @@ function HeaderBar(props: { title: string; subtitle?: string }) {
   );
 }
 
-function ZycodeAdeApp() {
+function ZycodeAdeRoot() {
   const store = createAdeStore();
   const visibility = signal<ColumnVisibility>("automatic");
+  let mainWindowRef: WindowRef | null = null;
+  let quitting = false;
+
+  const showMainWindow = () => {
+    const win = mainWindowRef ?? Window.get("main");
+    if (win) {
+      win.show();
+      win.focus();
+    }
+  };
+
+  const hideMainWindow = () => {
+    const win = mainWindowRef ?? Window.get("main");
+    if (win) {
+      win.hide();
+    }
+  };
+
+  const toggleSidebar = () => {
+    visibility.update((cur) => (cur === "detailOnly" ? "all" : "detailOnly"));
+  };
+
+  const quitApp = () => {
+    if (quitting) return;
+    quitting = true;
+    void (async () => {
+      try {
+        await store.shutdownDaemonForAppExit(true);
+      } finally {
+        if (desktopAvailable) {
+          Tray.set(null);
+          Application.quit();
+        }
+      }
+    })();
+  };
+
+  const handleWindowClosePress = () => {
+    if (store.minimizeToTray()) {
+      hideMainWindow();
+      return;
+    }
+    quitApp();
+  };
+
+  const actions: DesktopActions = {
+    showMainWindow,
+    hideMainWindow,
+    toggleSidebar,
+    quitApp,
+  };
+
+  // Wire desktop menus, system tray, single-instance reopen, and clean daemon exit on quit.
+  if (desktopAvailable) {
+    Application.setQuitMode("explicit");
+
+    Application.on("quitRequest", () => {
+      quitApp();
+    });
+
+    Application.on("quit", () => {
+      store.shutdownDaemonSync();
+      Tray.set(null);
+    });
+
+    Application.on("reopen", () => {
+      showMainWindow();
+    });
+
+    Application.on("secondInstance", () => {
+      showMainWindow();
+    });
+
+    effect(() => {
+      Menu.setApplicationMenu(buildApplicationMenu(store, actions));
+    });
+
+    effect(() => {
+      const status = store.daemonStatus();
+      const tooltip = store.connected()
+        ? `zycode — Daemon Online (PID ${status?.pid ?? "?"})`
+        : "zycode — Daemon Offline";
+      Tray.set({
+        icon: platform.os === "macos" ? trayIconSvg : trayIconPng,
+        tooltip,
+        onClick: () => showMainWindow(),
+        menu: buildTrayMenu(store, actions),
+      });
+    });
+  }
+
+  // In packaged release builds, auto-connect to zycode-daemon on launch and show the first-run
+  // wizard when no model is configured (or when an unmigrated dual-home needs attention).
+  // Development/test builds keep initial boot manual so headless E2E tests can pick mock sandboxes.
+  if (!appInfo().development) {
+    const home = store.homeInfo();
+    const cfg = store.configSummary();
+    if ((cfg && !cfg.has_model) || Boolean(home?.dual_home_notice)) {
+      store.setupWizardOpen.set(true);
+    }
+    void store.connectDaemon();
+  }
 
   const handleNavigate = () => {
     if (horizontalSizeClass() === "compact") {
@@ -65,54 +184,92 @@ function ZycodeAdeApp() {
     }
   };
 
-  const tabMeta = () => TAB_TITLES[store.activeTab()];
+  const showingWizard = () => store.setupWizardOpen();
+
+  const tabMeta = () => {
+    if (showingWizard()) {
+      return {
+        title: "Initial Setup & Migration",
+        subtitle: "Configure Default Model (agent.toml + local.env) or Migrate ~/.pi-python",
+      };
+    }
+    return TAB_TITLES[store.activeTab()];
+  };
 
   return (
-    <SplitView
-      class="flex-1 bg-background"
-      columnVisibility={visibility()}
-      onColumnVisibilityChange={({ columnVisibility }) => visibility.set(columnVisibility)}
-      sidebar={
-        <NavStack state={sidebarNav} class="flex-1">
-          {() => (
-            <NavPage
-              title="zycode"
-              header={
-                <HeaderBar
-                  title="zycode ADE"
-                  subtitle="Phase 1 Desktop · Independent zycode-daemon"
-                />
-              }
-            >
-              <Sidebar store={store} onNavigate={handleNavigate} />
-            </NavPage>
-          )}
-        </NavStack>
-      }
-      detail={
-        <NavStack state={detailNav} class="flex-1">
-          {() => (
-            <NavPage
-              title={tabMeta().title}
-              header={<HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />}
-            >
-              <View class="flex-1 bg-background">
-                {store.activeTab() === "chat" ? <ChatWorkspace store={store} /> : null}
-                {store.activeTab() === "diff" ? <DiffWorkbench store={store} /> : null}
-                {store.activeTab() === "approvals" ? <ApprovalCenter store={store} /> : null}
-                {store.activeTab() === "settings" ? <SettingsPanel store={store} /> : null}
-                {store.activeTab() === "spike" ? <SpikeLab /> : null}
-              </View>
-            </NavPage>
-          )}
-        </NavStack>
-      }
-    />
+    <Window
+      id="main"
+      title="zycode — Agent Development Environment"
+      defaultSize={{ width: 1280, height: 820 }}
+      minSize={{ width: 900, height: 600 }}
+      defaultPosition="center"
+      restoreBounds
+      closeOnPress={false}
+      onClosePress={handleWindowClosePress}
+      ref={(win) => {
+        mainWindowRef = win;
+      }}
+    >
+      <View class="flex-1 flex-col bg-background">
+        <DesktopMenuBar store={store} actions={actions} />
+
+        <View class="flex-1">
+          <SplitView
+            class="flex-1 bg-background"
+            columnVisibility={visibility()}
+            onColumnVisibilityChange={({ columnVisibility }) => visibility.set(columnVisibility)}
+            sidebar={
+              <NavStack state={sidebarNav} class="flex-1">
+                {() => (
+                  <NavPage
+                    title="zycode"
+                    header={
+                      <HeaderBar
+                        title="zycode ADE"
+                        subtitle="Desktop · Independent zycode-daemon"
+                      />
+                    }
+                  >
+                    <Sidebar store={store} onNavigate={handleNavigate} />
+                  </NavPage>
+                )}
+              </NavStack>
+            }
+            detail={
+              <NavStack state={detailNav} class="flex-1">
+                {() => (
+                  <NavPage
+                    title={tabMeta().title}
+                    header={<HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />}
+                  >
+                    <View class="flex-1 bg-background">
+                      {showingWizard() ? (
+                        <SetupWizard store={store} />
+                      ) : (
+                        <>
+                          {store.activeTab() === "chat" ? <ChatWorkspace store={store} /> : null}
+                          {store.activeTab() === "diff" ? <DiffWorkbench store={store} /> : null}
+                          {store.activeTab() === "approvals" ? (
+                            <ApprovalCenter store={store} />
+                          ) : null}
+                          {store.activeTab() === "settings" ? (
+                            <SettingsPanel store={store} />
+                          ) : null}
+                          {store.activeTab() === "spike" ? <SpikeLab /> : null}
+                        </>
+                      )}
+                    </View>
+                  </NavPage>
+                )}
+              </NavStack>
+            }
+          />
+        </View>
+
+        <DesktopStatusBar store={store} />
+      </View>
+    </Window>
   );
 }
 
-mount(() => (
-  <Window id="main" title="zycode — Agent Development Environment">
-    <ZycodeAdeApp />
-  </Window>
-));
+mount(() => <ZycodeAdeRoot />);

@@ -33,11 +33,39 @@ export function SettingsPanel(props: { store: AdeStore }) {
               {`Trust store: ${home()!.trust_store_path}`}
             </Text>
             <Text class="text-xs text-muted-foreground">
-              {`Daemon binary: ${home()!.daemon_binary ?? "not found on PATH / crates/target"}`}
+              {`Daemon binary: ${home()!.daemon_binary ?? "not found on PATH / bundle"}`}
             </Text>
-            {home()!.dual_home_notice ? (
-              <Text class="text-xs text-destructive">
-                Dual-home notice: both ~/.zycode and ~/.pi-python exist. Run `zycode migrate-home` to unify.
+            <Text class="text-xs text-muted-foreground">
+              {`Agent binary: ${home()!.agent_binary ?? "fallback: python -m pi_agent_cli"}`}
+            </Text>
+            {home()!.legacy_exists ? (
+              <View class="gap-1.5 pt-1">
+                <Text class="text-xs text-foreground">
+                  {home()!.dual_home_notice
+                    ? `Dual-home notice: both ~/.zycode and ${home()!.legacy_path} exist.`
+                    : `Legacy home detected at ${home()!.legacy_path} (${home()!.legacy_config_exists ? "has agent.toml" : "no agent.toml"}).`}
+                </Text>
+                <View class="flex-row flex-wrap gap-2">
+                  <Button
+                    testID="settings-migrate-home-btn"
+                    onPress={() => void store.migrateLegacyHome(false)}
+                    class="rounded bg-primary px-3 py-1.5"
+                  >
+                    <Text class="text-xs text-primary-foreground">
+                      Migrate ~/.pi-python → ~/.zycode
+                    </Text>
+                  </Button>
+                </View>
+              </View>
+            ) : null}
+            {store.setupMessage() ? (
+              <Text testID="settings-setup-msg" class="text-xs text-foreground">
+                {store.setupMessage()}
+              </Text>
+            ) : null}
+            {store.setupError() ? (
+              <Text testID="settings-setup-err" class="text-xs text-destructive">
+                {store.setupError()}
               </Text>
             ) : null}
           </>
@@ -45,11 +73,26 @@ export function SettingsPanel(props: { store: AdeStore }) {
       </View>
 
       {/* Agent Config & Skills Summary */}
-      <View class="rounded-md border border-border bg-card p-3.5 gap-1.5">
-        <Text class="text-sm font-semibold text-foreground">Agent Config, Skills & Trust Store</Text>
+      <View class="rounded-md border border-border bg-card p-3.5 gap-2">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-sm font-semibold text-foreground">Agent Config, Skills & Trust Store</Text>
+          <Button
+            testID="settings-open-setup-btn"
+            onPress={() => {
+              store.setupWizardDismissed.set(false);
+              store.setupWizardOpen.set(true);
+              store.activeTab.set("chat");
+            }}
+            class="rounded bg-primary px-2.5 py-1"
+          >
+            <Text class="text-xs text-primary-foreground">
+              {cfg()?.has_model ? "Edit Model Setup" : "Open Setup Wizard"}
+            </Text>
+          </Button>
+        </View>
         <Text class="text-xs text-muted-foreground">
           {cfg()
-            ? `agent.toml=${cfg()!.config_exists ? "present" : "missing"} | trusted_projects=${cfg()!.trusted_project_count} | skills=${cfg()!.skills_count}`
+            ? `agent.toml=${cfg()!.config_exists ? "present" : "missing"} | model=${cfg()!.has_model ? `${cfg()!.provider}/${cfg()!.model_id}` : "not set"} | api_key=${cfg()!.has_api_key ? "configured" : "missing"} | trusted_projects=${cfg()!.trusted_project_count} | skills=${cfg()!.skills_count}`
             : "No config summary loaded."}
         </Text>
         {cfg() && cfg()!.settings.length > 0 ? (
@@ -169,6 +212,17 @@ export function SettingsPanel(props: { store: AdeStore }) {
             class="rounded bg-destructive px-3 py-1.5"
           >
             <Text class="text-xs text-white">Force Drain</Text>
+          </Button>
+          <Button
+            testID="settings-tray-toggle-btn"
+            onPress={() => store.minimizeToTray.update((v) => !v)}
+            class="rounded border border-border bg-background px-3 py-1.5"
+          >
+            <Text class="text-xs text-foreground">
+              {store.minimizeToTray()
+                ? "Window Close: Hide to Tray"
+                : "Window Close: Quit & Stop Daemon"}
+            </Text>
           </Button>
         </View>
       </View>

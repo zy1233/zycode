@@ -210,6 +210,75 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
     },
     45000,
   );
+
+  test(
+    "ADE E2E 4: renders menu bar & status bar, runs Setup Wizard into isolated home without leaking secrets, and cleans up exclusive daemon on exit",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        // 1. Verify desktop menu bar and persistent bottom status bar render immediately.
+        expect(app.shows("id:desktop-menu-bar")).toBe(true);
+        expect(app.shows("id:ade-status-bar")).toBe(true);
+        expect(app.shows("id:menubar-file")).toBe(true);
+        expect(app.shows("id:menubar-daemon")).toBe(true);
+
+        // 2. Boot isolated mock sandbox (fresh temp home with no agent.toml).
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+
+        // 3. Onboarding banner detects missing model config and opens Setup Wizard.
+        await app.waitUntil(() => app.shows("id:onboarding-banner"), { timeout: 5000 });
+        await app.press("id:banner-open-setup-btn");
+        await app.waitUntil(() => app.shows("id:setup-wizard-card"), { timeout: 5000 });
+
+        await app.press("id:setup-perm-auto");
+        await app.press("id:setup-thinking-high");
+        await app.type("id:setup-api-key-input", "sk-e2e-never-leak-999");
+        await app.press("id:setup-save-btn");
+
+        // 4. Setup Wizard closes after saving and status bar/settings reflect configured model without leaking API key.
+        await app.waitUntil(() => !app.shows("id:setup-wizard-card"), { timeout: 10000 });
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("openai/gpt-4.1")),
+          { timeout: 5000 },
+        );
+
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(
+          () =>
+            app.texts().some(
+              (t) =>
+                t.includes("agent.toml=present") &&
+                t.includes("model=openai/gpt-4.1") &&
+                t.includes("api_key=configured"),
+            ),
+          { timeout: 5000 },
+        );
+        expect(app.texts().some((t) => t.includes("sk-e2e-never-leak-999"))).toBe(false);
+
+        // 5. Verify tray-on-close setting toggles cleanly (defaults to Quit & Stop Daemon).
+        expect(app.texts().some((t) => t.includes("Window Close: Quit & Stop Daemon"))).toBe(true);
+        await app.press("id:settings-tray-toggle-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Window Close: Hide to Tray")),
+          { timeout: 5000 },
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
 });
 
 describe("Phase 1.0 NSH Spike Gates (preserved)", () => {

@@ -1,4 +1,4 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { appInfo, Scroll, signal, Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
 import type { AdeStore } from "./store";
 import type { AdeTab } from "./types";
@@ -9,21 +9,23 @@ function pathTail(p: string): string {
   return parts[parts.length - 1] || p;
 }
 
-const WORKBENCH_TABS: { id: AdeTab; label: string }[] = [
+const WORKBENCH_TABS: { id: AdeTab; label: string; devOnly?: boolean }[] = [
   { id: "chat", label: "Chat & Steer / BTW" },
   { id: "diff", label: "Diff Reviewer" },
   { id: "approvals", label: "Approvals" },
   { id: "settings", label: "Settings & Trust" },
-  { id: "spike", label: "Phase 1.0 Spike Lab" },
+  { id: "spike", label: "Phase 1.0 Spike Lab", devOnly: true },
 ];
 
 export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
   const { store } = props;
+  const isDev = appInfo().development;
   const newWsPath = signal("");
   const newWtBranch = signal("");
   const newWtDir = signal("");
 
   const selectTab = (tab: AdeTab) => {
+    store.setupWizardOpen.set(false);
     store.activeTab.set(tab);
     props.onNavigate?.();
   };
@@ -46,6 +48,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
     newWtBranch.set("");
     newWtDir.set("");
   };
+
+  const visibleTabs = WORKBENCH_TABS.filter((t) => isDev || !t.devOnly);
 
   return (
     <Scroll class="flex-1 bg-card" contentClass="p-3 gap-4">
@@ -72,7 +76,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
           </Text>
         ) : (
           <Text class="text-xs text-muted-foreground">
-            Connect to independent zycode-daemon (RM-2) or launch an isolated sandbox.
+            Connect to zycode-daemon to manage workspaces and agent sessions.
           </Text>
         )}
 
@@ -92,14 +96,16 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
               >
                 <Text class="text-xs font-medium text-primary-foreground">Connect</Text>
               </Button>
-              <Button
-                testID="ade-sandbox-btn"
-                onPress={() => void store.bootstrapSandboxDemo()}
-                class="rounded-md bg-secondary px-2.5 py-1.5"
-              >
-                <Text class="text-xs font-medium text-secondary-foreground">Mock Sandbox</Text>
-              </Button>
-              {store.pythonAvailable ? (
+              {isDev ? (
+                <Button
+                  testID="ade-sandbox-btn"
+                  onPress={() => void store.bootstrapSandboxDemo()}
+                  class="rounded-md bg-secondary px-2.5 py-1.5"
+                >
+                  <Text class="text-xs font-medium text-secondary-foreground">Mock Sandbox</Text>
+                </Button>
+              ) : null}
+              {isDev && store.pythonAvailable ? (
                 <Button
                   testID="ade-py-sandbox-btn"
                   onPress={() => void store.bootstrapPythonSandbox()}
@@ -124,7 +130,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
       {/* Primary ADE Navigation */}
       <View class="gap-1">
         <Text class="px-1 text-xs font-semibold text-muted-foreground">WORKBENCH</Text>
-        {WORKBENCH_TABS.map((item) => (
+        {visibleTabs.map((item) => (
           <Button
             testID={`nav-ade-${item.id}`}
             onPress={() => selectTab(item.id)}

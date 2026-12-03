@@ -22,8 +22,9 @@ use zycode_client::{
     ClientError, ClientSessionProjection, ConnectOptions, ZycodeClient, discover_or_spawn,
 };
 use zycode_protocol::{
-    ApprovalRespondRequest, AttachRequest, BtwRequest, CreateSessionRequest, SteerRequest,
-    daemon_discovery_path, daemon_ipc_endpoint, resolve_home, trust_store_path,
+    ApprovalRespondRequest, AttachRequest, BtwRequest, CreateSessionRequest, InitialConfigRequest,
+    SteerRequest, daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config,
+    migrate_legacy_home, resolve_home, save_initial_agent_config, trust_store_path,
 };
 
 /// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
@@ -184,21 +185,27 @@ struct HomeSummary {
     write_path: String,
     source: String,
     dual_home_notice: bool,
+    legacy_path: Option<String>,
+    legacy_exists: bool,
+    legacy_config_exists: bool,
+    needs_migration: bool,
     daemon_endpoint: String,
     daemon_discovery_path: String,
     trust_store_path: String,
     config_path: String,
     config_exists: bool,
+    has_model: bool,
     daemon_binary: Option<String>,
+    agent_binary: Option<String>,
 }
 
-/// Environment, RM-7 home-dir resolution, and external IDE handoff helpers for TSX.
+/// Environment, RM-7 home-dir resolution, legacy migration, setup config writer, and IDE handoff helpers for TSX.
 #[module]
 pub struct ZycodeEnv;
 
 #[module]
 impl ZycodeEnv {
-    /// Resolves the canonical zycode home directory (RM-7 §2.4.1) and daemon/config paths as JSON.
+    /// Resolves the canonical zycode home directory (RM-7 §2.4.1), legacy `.pi-python` status, and daemon/config paths as JSON.
     pub fn resolve_home_info(home_override: Option<String>) -> Result<String, JsError> {
         let override_path = home_override
             .as_deref()
@@ -207,12 +214,23 @@ impl ZycodeEnv {
             .map(PathBuf::from);
         let res = resolve_home(override_path.as_deref())
             .ok_or_else(|| JsError::Error("could not resolve home directory".to_owned()))?;
-        let config_path = res.read_path.join("agent.toml");
+        let overview = inspect_agent_config(&res.read_path);
+        let legacy_path = res.legacy_path.clone();
+        let legacy_exists = legacy_path.as_ref().is_some_and(|p| p.is_dir());
+        let legacy_config_exists = legacy_path
+            .as_ref()
+            .is_some_and(|p| p.join("agent.toml").is_file());
+        let needs_migration = legacy_exists
+            && (res.dual_home_notice || res.source == zycode_protocol::HomeSource::LegacyPiPython);
         let summary = HomeSummary {
             read_path: res.read_path.to_string_lossy().into_owned(),
             write_path: res.write_path.to_string_lossy().into_owned(),
             source: res.source.as_str().to_owned(),
             dual_home_notice: res.dual_home_notice,
+            legacy_path: legacy_path.map(|p| p.to_string_lossy().into_owned()),
+            legacy_exists,
+            legacy_config_exists,
+            needs_migration,
             daemon_endpoint: daemon_ipc_endpoint(&res.read_path),
             daemon_discovery_path: daemon_discovery_path(&res.read_path)
                 .to_string_lossy()
@@ -220,11 +238,46 @@ impl ZycodeEnv {
             trust_store_path: trust_store_path(&res.read_path)
                 .to_string_lossy()
                 .into_owned(),
-            config_exists: config_path.is_file(),
-            config_path: config_path.to_string_lossy().into_owned(),
+            config_exists: overview.config_exists,
+            config_path: overview.config_path,
+            has_model: overview.has_model,
             daemon_binary: locate_daemon_binary().map(|p| p.to_string_lossy().into_owned()),
+            agent_binary: locate_python_agent().map(|p| p.to_string_lossy().into_owned()),
         };
         serde_json::to_string(&summary).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Migrates legacy `~/.pi-python` into `~/.zycode` atomically (skipping `daemon/` runtime files) and returns the JSON report.
+    pub fn migrate_legacy_home(
+        user_home_override: Option<String>,
+        force: Option<bool>,
+    ) -> Result<String, JsError> {
+        let base_override = user_home_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let report = migrate_legacy_home(base_override.as_deref(), force.unwrap_or(false))
+            .map_err(|e| JsError::Error(e.to_string()))?;
+        serde_json::to_string(&report).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Writes `<home>/agent.toml` and optional `<home>/local.env` atomically from a JSON `InitialConfigRequest` payload.
+    pub fn save_initial_config(
+        config_json: String,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let req: InitialConfigRequest = serde_json::from_str(&config_json)
+            .map_err(|e| JsError::Error(format!("invalid setup payload: {e}")))?;
+        let override_path = home_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let res = resolve_home(override_path.as_deref())
+            .ok_or_else(|| JsError::Error("could not resolve home directory".to_owned()))?;
+        let saved = save_initial_agent_config(&res.write_path, &req).map_err(JsError::Error)?;
+        serde_json::to_string(&saved).map_err(|e| JsError::Error(e.to_string()))
     }
 
     /// Returns the discovered `zycode-daemon` executable path, or `null` if not yet built/installed.
@@ -244,7 +297,7 @@ impl ZycodeEnv {
             .unwrap_or_else(|_| ".".to_owned())
     }
 
-    /// Reads safe non-secret summary lines from `<home>/agent.toml` (model, permission, thinking, MCP/skills hints).
+    /// Reads safe non-secret summary and parsed `[model]` overview from `<home>/agent.toml` and `<home>/local.env`.
     pub fn read_config_summary(home_override: Option<String>) -> Result<String, JsError> {
         let override_path = home_override
             .as_deref()
@@ -253,6 +306,7 @@ impl ZycodeEnv {
             .map(PathBuf::from);
         let res = resolve_home(override_path.as_deref())
             .ok_or_else(|| JsError::Error("could not resolve home directory".to_owned()))?;
+        let overview = inspect_agent_config(&res.read_path);
         let config_path = res.read_path.join("agent.toml");
         let trust_path = trust_store_path(&res.read_path);
 
@@ -289,8 +343,16 @@ impl ZycodeEnv {
             .unwrap_or(0);
 
         let payload = json!({
-            "config_path": config_path.to_string_lossy(),
-            "config_exists": config_path.is_file(),
+            "config_path": overview.config_path,
+            "config_exists": overview.config_exists,
+            "has_model": overview.has_model,
+            "provider": overview.provider,
+            "model_id": overview.model_id,
+            "base_url": overview.base_url,
+            "api_key_env": overview.api_key_env,
+            "permission": overview.permission,
+            "thinking_level": overview.thinking_level,
+            "has_api_key": overview.has_api_key,
             "trust_store_path": trust_path.to_string_lossy(),
             "trusted_project_count": trusted_count,
             "skills_dir": skills_dir.to_string_lossy(),
@@ -558,6 +620,98 @@ impl ZycodeNativeClient {
         let f = force.unwrap_or(false);
         let resp = run_on_rt(async move { client.drain_and_restart(f).await }).await?;
         serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Cleanly stops `zycode-daemon` on desktop app exit when no other client is attached (`attached_clients <= 1`),
+    /// preventing orphaned `zycode-daemon.exe` processes while preserving shared daemons for other clients (RM-2).
+    pub async fn shutdown_for_app_exit(
+        this: Instance<Self>,
+        force: Option<bool>,
+    ) -> Result<bool, JsError> {
+        let maybe_client = this.with_mut(|state| {
+            state.daemon_epoch.clear();
+            state.engine_default.clear();
+            state.projections.clear();
+            for generation in state.pump_generations.values_mut() {
+                *generation = generation.wrapping_add(1);
+            }
+            state.client.take()
+        });
+        let Some(client) = maybe_client else {
+            return Ok(false);
+        };
+        let f = force.unwrap_or(true);
+        let drained = run_on_rt(async move {
+            let result = tokio::time::timeout(Duration::from_millis(400), async {
+                let status = client.status().await?;
+                if status.attached_clients <= 1 {
+                    let resp = client.drain_and_restart(f).await?;
+                    if resp.drained {
+                        // Allow the daemon's 50ms shutdown timer to flush cleanup_runtime_files and exit.
+                        tokio::time::sleep(Duration::from_millis(90)).await;
+                        return Ok::<bool, ClientError>(true);
+                    }
+                }
+                Ok(false)
+            })
+            .await;
+            match result {
+                Ok(inner) => inner,
+                Err(_) => Ok(false),
+            }
+        })
+        .await
+        .unwrap_or(false);
+        Ok(drained)
+    }
+
+    /// Synchronous bounded fallback used by OS `Application.on("quit")` to stop an exclusive `zycode-daemon`
+    /// within the platform's 200ms quit budget.
+    pub fn shutdown_for_app_exit_sync(&mut self) -> bool {
+        let Some(client) = self.client.take() else {
+            return false;
+        };
+        self.daemon_epoch.clear();
+        self.engine_default.clear();
+        self.projections.clear();
+        for generation in self.pump_generations.values_mut() {
+            *generation = generation.wrapping_add(1);
+        }
+        client_runtime().block_on(async move {
+            let res = tokio::time::timeout(Duration::from_millis(160), async {
+                if let Ok(status) = client.status().await
+                    && status.attached_clients <= 1
+                    && let Ok(resp) = client.drain_and_restart(true).await
+                    && resp.drained
+                {
+                    tokio::time::sleep(Duration::from_millis(75)).await;
+                    return true;
+                }
+                false
+            })
+            .await;
+            res.unwrap_or(false)
+        })
+    }
+
+    /// Updates a live session's permission mode (`ask` | `auto` | `always-approve`) via the daemon ACP worker.
+    pub async fn set_permission_mode(
+        this: Instance<Self>,
+        session_id: String,
+        mode: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.set_permission_mode(&session_id, &mode).await }).await
+    }
+
+    /// Updates a live session's thinking level (`off` | `minimal` | `low` | `medium` | `high` | `xhigh` | `max`).
+    pub async fn set_thinking_level(
+        this: Instance<Self>,
+        session_id: String,
+        level: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.set_thinking_level(&session_id, &level).await }).await
     }
 
     /// Lists all active sessions via `zycode/session/list` as JSON array.
