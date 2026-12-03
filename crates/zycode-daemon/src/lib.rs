@@ -516,6 +516,7 @@ impl DaemonServer {
         for task in self.tasks.drain(..) {
             let _ = task.await;
         }
+        self.state.sessions.lock().await.clear();
         cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
     }
 
@@ -525,6 +526,7 @@ impl DaemonServer {
         for task in self.tasks.drain(..) {
             let _ = task.await;
         }
+        self.state.sessions.lock().await.clear();
         cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
     }
 }

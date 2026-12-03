@@ -243,3 +243,674 @@ pub fn trust_store_path(home: &Path) -> PathBuf {
 pub fn workspaces_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("workspaces.json")
 }
+
+/// Summary of an explicit `~/.pi-python` → `~/.zycode` migration.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct HomeMigrationReport {
+    pub source: String,
+    pub target: String,
+    pub copied: Vec<String>,
+    pub overwritten: Vec<String>,
+    pub skipped_existing: Vec<String>,
+}
+
+/// Non-secret overview parsed from `<home>/agent.toml` and `<home>/local.env`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct AgentConfigOverview {
+    pub config_path: String,
+    pub config_exists: bool,
+    pub has_model: bool,
+    pub provider: Option<String>,
+    pub model_id: Option<String>,
+    pub base_url: Option<String>,
+    pub api_key_env: Option<String>,
+    pub permission: Option<String>,
+    pub thinking_level: Option<String>,
+    pub has_api_key: bool,
+}
+
+/// Inputs for writing `<home>/agent.toml` and `<home>/local.env` from the desktop setup wizard.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct InitialConfigRequest {
+    pub provider: String,
+    pub model_id: String,
+    pub base_url: Option<String>,
+    pub api_key_env: String,
+    pub api_key: Option<String>,
+    pub permission: Option<String>,
+    pub thinking_level: Option<String>,
+}
+
+/// Result of writing `<home>/agent.toml` and optional `<home>/local.env`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct InitialConfigResult {
+    pub home: String,
+    pub config_path: String,
+    pub local_env_path: String,
+    pub wrote_api_key: bool,
+}
+
+const VALID_PROVIDERS: &[&str] = &["openai", "deepseek", "anthropic"];
+const VALID_PERMISSIONS: &[&str] = &["ask", "auto", "always-approve"];
+const VALID_THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const SKIPPED_MIGRATE_ROOT_DIRS: &[&str] = &["daemon"];
+
+fn set_owner_only_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+fn atomic_write_file(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = if path
+        .symlink_metadata()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".zycode-tmp-")
+        .tempfile_in(parent)?;
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&target).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn atomic_copy_regular_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::metadata(src)?;
+    let bytes = std::fs::read(src)?;
+    atomic_write_file(dst, &bytes, false)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    Ok(())
+}
+
+/// Explicitly copy/merge legacy `~/.pi-python` into `~/.zycode` (matching `pi_agent_core.home.migrate_home`).
+///
+/// - Never modifies or deletes `source` (`~/.pi-python` stays intact as backup).
+/// - Skips root `daemon/` runtime directory and any sockets/FIFOs/device nodes.
+/// - Stages fresh migrations into a sibling `.zycode.migrating-*` directory and renames atomically.
+/// - Writes `.migrated-from-pi-python` marker atomically inside target.
+pub fn migrate_legacy_home(
+    user_home_override: Option<&Path>,
+    force: bool,
+) -> Result<HomeMigrationReport, std::io::Error> {
+    let base_home = match user_home_override {
+        Some(p) => canonical_base(p),
+        None => dirs::home_dir()
+            .map(|p| canonical_base(&p))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "could not determine OS home directory",
+                )
+            })?,
+    };
+    let src_root = base_home.join(LEGACY_DIR_NAME);
+    let dst_root = base_home.join(ZYCODE_DIR_NAME);
+
+    if !src_root.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!(
+                "legacy home directory does not exist: {}",
+                src_root.display()
+            ),
+        ));
+    }
+
+    let creating_fresh = !dst_root.exists();
+    let staging_dir = if creating_fresh {
+        let tmp = tempfile::Builder::new()
+            .prefix(".zycode.migrating-")
+            .tempdir_in(&base_home)?;
+        set_owner_only_dir(tmp.path())?;
+        Some(tmp)
+    } else {
+        std::fs::create_dir_all(&dst_root)?;
+        None
+    };
+    let write_root = staging_dir
+        .as_ref()
+        .map(|d| d.path().to_path_buf())
+        .unwrap_or_else(|| dst_root.clone());
+
+    struct MigrateCtx<'a> {
+        src_root: &'a Path,
+        dst_root: &'a Path,
+        write_root: &'a Path,
+        creating_fresh: bool,
+        force: bool,
+        copied: Vec<String>,
+        overwritten: Vec<String>,
+        skipped_existing: Vec<String>,
+    }
+
+    fn walk_dir(ctx: &mut MigrateCtx<'_>, cur_src: &Path) -> std::io::Result<()> {
+        let rel_dir = cur_src.strip_prefix(ctx.src_root).unwrap_or(Path::new(""));
+        let mut entries: Vec<_> = std::fs::read_dir(cur_src)?.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+
+        for entry in entries {
+            let file_name = entry.file_name();
+            let name_str = file_name.to_string_lossy();
+            let src_path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&src_path) else {
+                continue;
+            };
+            let ft = meta.file_type();
+
+            if ft.is_dir() {
+                if rel_dir.as_os_str().is_empty()
+                    && SKIPPED_MIGRATE_ROOT_DIRS.contains(&name_str.as_ref())
+                {
+                    continue;
+                }
+                let sub_write = ctx.write_root.join(rel_dir).join(&file_name);
+                std::fs::create_dir_all(&sub_write)?;
+                walk_dir(ctx, &src_path)?;
+                continue;
+            }
+
+            if rel_dir.as_os_str().is_empty() && name_str == MIGRATION_MARKER {
+                continue;
+            }
+            if !ft.is_file() && !ft.is_symlink() {
+                // Skip Unix sockets (e.g. daemon.sock), FIFOs, and device nodes.
+                continue;
+            }
+
+            let rel_file = if rel_dir.as_os_str().is_empty() {
+                PathBuf::from(&file_name)
+            } else {
+                rel_dir.join(&file_name)
+            };
+            let rel_posix = rel_file.to_string_lossy().replace('\\', "/");
+            let dst_check = ctx.dst_root.join(&rel_file);
+            let dst_write = ctx.write_root.join(&rel_file);
+            let already_exists = !ctx.creating_fresh && dst_check.symlink_metadata().is_ok();
+
+            if already_exists && !ctx.force {
+                ctx.skipped_existing.push(rel_posix);
+                continue;
+            }
+
+            if ft.is_symlink() {
+                let target = std::fs::read_link(&src_path)?;
+                if let Some(parent) = dst_write.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let _ = std::fs::remove_file(&dst_write);
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&target, &dst_write)?;
+                #[cfg(windows)]
+                {
+                    // On Windows without symlink privilege, fall back to copying regular symlink target if readable.
+                    if src_path.is_file() {
+                        atomic_copy_regular_file(&src_path, &dst_write)?;
+                    } else {
+                        let _ = target;
+                        continue;
+                    }
+                }
+            } else {
+                atomic_copy_regular_file(&src_path, &dst_write)?;
+            }
+
+            if already_exists {
+                ctx.overwritten.push(rel_posix);
+            } else {
+                ctx.copied.push(rel_posix);
+            }
+        }
+        Ok(())
+    }
+
+    let mut ctx = MigrateCtx {
+        src_root: &src_root,
+        dst_root: &dst_root,
+        write_root: &write_root,
+        creating_fresh,
+        force,
+        copied: Vec::new(),
+        overwritten: Vec::new(),
+        skipped_existing: Vec::new(),
+    };
+    walk_dir(&mut ctx, &src_root)?;
+    let MigrateCtx {
+        copied,
+        overwritten,
+        skipped_existing,
+        ..
+    } = ctx;
+
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let marker_payload = serde_json::json!({
+        "version": 1,
+        "migrated_at_unix": now_secs,
+        "source": src_root.to_string_lossy(),
+        "copied": copied.len(),
+        "overwritten": overwritten.len(),
+        "skipped_existing": skipped_existing.len(),
+    });
+    let mut marker_bytes = serde_json::to_vec_pretty(&marker_payload)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    marker_bytes.push(b'\n');
+    atomic_write_file(&write_root.join(MIGRATION_MARKER), &marker_bytes, true)?;
+
+    if let Some(staging) = staging_dir {
+        let staged_path = staging.keep();
+        if let Err(err) = std::fs::rename(&staged_path, &dst_root) {
+            let _ = std::fs::remove_dir_all(&staged_path);
+            return Err(err);
+        }
+    }
+
+    Ok(HomeMigrationReport {
+        source: src_root.to_string_lossy().into_owned(),
+        target: dst_root.to_string_lossy().into_owned(),
+        copied,
+        overwritten,
+        skipped_existing,
+    })
+}
+
+fn local_env_line_key(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let rest = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+    let (k, _) = rest.split_once('=')?;
+    let key = k.trim();
+    if key.is_empty() { None } else { Some(key) }
+}
+
+fn local_env_has_key(home_dir: &Path, key_name: &str) -> bool {
+    let Ok(raw) = std::fs::read_to_string(home_dir.join("local.env")) else {
+        return false;
+    };
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let rest = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+        if let Some((k, v)) = rest.split_once('=')
+            && k.trim() == key_name
+            && !v.trim().is_empty()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Inspect `<home>/agent.toml` and `<home>/local.env` without ever returning secret values.
+pub fn inspect_agent_config(home_dir: &Path) -> AgentConfigOverview {
+    let config_path = home_dir.join("agent.toml");
+    let config_exists = config_path.is_file();
+    let mut overview = AgentConfigOverview {
+        config_path: config_path.to_string_lossy().into_owned(),
+        config_exists,
+        ..Default::default()
+    };
+    let Ok(raw) = std::fs::read_to_string(&config_path) else {
+        return overview;
+    };
+    let Ok(table) = toml::from_str::<toml::Table>(&raw) else {
+        return overview;
+    };
+    overview.permission = table
+        .get("permission")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    overview.thinking_level = table
+        .get("thinking_level")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    let model = table.get("model").and_then(toml::Value::as_table);
+    let non_empty = |v: Option<&toml::Value>| -> Option<String> {
+        v.and_then(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    overview.provider = non_empty(model.and_then(|m| m.get("provider")))
+        .or_else(|| non_empty(table.get("provider")));
+    overview.model_id = non_empty(model.and_then(|m| m.get("id")))
+        .or_else(|| non_empty(model.and_then(|m| m.get("model_id"))))
+        .or_else(|| non_empty(table.get("model_id")));
+    overview.base_url = non_empty(model.and_then(|m| m.get("base_url")))
+        .or_else(|| non_empty(table.get("base_url")));
+    overview.api_key_env = non_empty(model.and_then(|m| m.get("api_key_env")))
+        .or_else(|| non_empty(table.get("api_key_env")));
+
+    overview.has_model =
+        overview.provider.as_deref().is_some_and(|p| p != "mock") && overview.model_id.is_some();
+
+    let effective_key_env =
+        overview
+            .api_key_env
+            .as_deref()
+            .or(match overview.provider.as_deref() {
+                Some("openai") => Some("OPENAI_API_KEY"),
+                Some("anthropic") => Some("ANTHROPIC_API_KEY"),
+                Some("deepseek") => Some("DEEPSEEK_API_KEY"),
+                _ => None,
+            });
+    if let Some(env_name) = effective_key_env {
+        let in_process = std::env::var(env_name)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        overview.has_api_key = in_process || local_env_has_key(home_dir, env_name);
+    }
+    overview
+}
+
+fn is_valid_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn has_control_or_newline(val: &str) -> bool {
+    val.chars().any(|c| c.is_control())
+}
+
+/// Write or update `<home>/agent.toml` (`[model]`, `permission`, `thinking_level`) and optional
+/// `<home>/local.env` atomically (matching `pi_agent_cli/setup_command.py`; secrets never touch `agent.toml`).
+pub fn save_initial_agent_config(
+    home_dir: &Path,
+    req: &InitialConfigRequest,
+) -> Result<InitialConfigResult, String> {
+    let provider = req.provider.trim();
+    if !VALID_PROVIDERS.contains(&provider) {
+        return Err(format!(
+            "unsupported provider '{provider}' (expected one of: openai, deepseek, anthropic)"
+        ));
+    }
+    let model_id = req.model_id.trim();
+    if model_id.is_empty() || has_control_or_newline(model_id) {
+        return Err("model id must be a non-empty single-line string".to_owned());
+    }
+    let api_key_env = req.api_key_env.trim();
+    if !is_valid_env_name(api_key_env) {
+        return Err(format!(
+            "invalid environment variable name '{api_key_env}' (use e.g. OPENAI_API_KEY)"
+        ));
+    }
+    let base_url = req
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(url) = base_url
+        && (has_control_or_newline(url) || url.chars().any(char::is_whitespace))
+    {
+        return Err("base_url must not contain spaces or control characters".to_owned());
+    }
+    let permission = req
+        .permission
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ask");
+    if !VALID_PERMISSIONS.contains(&permission) {
+        return Err(format!("invalid permission mode '{permission}'"));
+    }
+    let thinking_level = req
+        .thinking_level
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("off");
+    if !VALID_THINKING_LEVELS.contains(&thinking_level) {
+        return Err(format!("invalid thinking_level '{thinking_level}'"));
+    }
+    let api_key = req
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(key) = api_key
+        && has_control_or_newline(key)
+    {
+        return Err("API key must not contain newlines or control characters".to_owned());
+    }
+
+    std::fs::create_dir_all(home_dir).map_err(|e| format!("create home dir: {e}"))?;
+    let _ = set_owner_only_dir(home_dir);
+
+    let config_path = home_dir.join("agent.toml");
+    let mut root_table: toml::Table = if config_path.is_file() {
+        let raw = std::fs::read_to_string(&config_path)
+            .map_err(|e| format!("read {}: {e}", config_path.display()))?;
+        toml::from_str(&raw).map_err(|e| format!("parse {}: {e}", config_path.display()))?
+    } else {
+        toml::Table::new()
+    };
+
+    root_table.insert(
+        "permission".to_owned(),
+        toml::Value::String(permission.to_owned()),
+    );
+    root_table.insert(
+        "thinking_level".to_owned(),
+        toml::Value::String(thinking_level.to_owned()),
+    );
+    let mut model_table = root_table
+        .get("model")
+        .and_then(toml::Value::as_table)
+        .cloned()
+        .unwrap_or_default();
+    model_table.insert(
+        "provider".to_owned(),
+        toml::Value::String(provider.to_owned()),
+    );
+    model_table.insert("id".to_owned(), toml::Value::String(model_id.to_owned()));
+    if let Some(url) = base_url {
+        model_table.insert("base_url".to_owned(), toml::Value::String(url.to_owned()));
+    } else {
+        model_table.remove("base_url");
+    }
+    model_table.insert(
+        "api_key_env".to_owned(),
+        toml::Value::String(api_key_env.to_owned()),
+    );
+    root_table.insert("model".to_owned(), toml::Value::Table(model_table));
+
+    let serialized =
+        toml::to_string_pretty(&root_table).map_err(|e| format!("serialize agent.toml: {e}"))?;
+    let header = "# Written by zycode desktop setup.\n# The API key is NOT stored in this file: see local.env in this folder.\n\n";
+    let final_toml = format!("{header}{serialized}");
+    // Verify round-trip parse before writing.
+    toml::from_str::<toml::Table>(&final_toml)
+        .map_err(|e| format!("agent.toml round-trip failed: {e}"))?;
+    atomic_write_file(&config_path, final_toml.as_bytes(), false)
+        .map_err(|e| format!("write {}: {e}", config_path.display()))?;
+
+    let local_env_path = home_dir.join("local.env");
+    let mut wrote_api_key = false;
+    if let Some(key) = api_key {
+        let old = std::fs::read_to_string(&local_env_path).unwrap_or_default();
+        let mut lines: Vec<String> = Vec::new();
+        let mut placed = false;
+        for line in old.lines() {
+            if local_env_line_key(line) == Some(api_key_env) {
+                if !placed {
+                    lines.push(format!("{api_key_env}={key}"));
+                    placed = true;
+                }
+                continue;
+            }
+            lines.push(line.to_owned());
+        }
+        if !placed {
+            lines.push(format!("{api_key_env}={key}"));
+        }
+        let mut content = lines.join("\n");
+        content.push('\n');
+        atomic_write_file(&local_env_path, content.as_bytes(), true)
+            .map_err(|e| format!("write {}: {e}", local_env_path.display()))?;
+        wrote_api_key = true;
+    }
+
+    Ok(InitialConfigResult {
+        home: home_dir.to_string_lossy().into_owned(),
+        config_path: config_path.to_string_lossy().into_owned(),
+        local_env_path: local_env_path.to_string_lossy().into_owned(),
+        wrote_api_key,
+    })
+}
+
+#[cfg(test)]
+mod migration_and_setup_tests {
+    use super::*;
+
+    #[test]
+    fn migrate_legacy_home_stages_atomically_and_skips_daemon_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join(LEGACY_DIR_NAME);
+        std::fs::create_dir_all(legacy.join("daemon")).unwrap();
+        std::fs::create_dir_all(legacy.join("sessions")).unwrap();
+        std::fs::write(legacy.join("agent.toml"), "permission = \"auto\"\n").unwrap();
+        std::fs::write(legacy.join("local.env"), "OPENAI_API_KEY=sk-test\n").unwrap();
+        std::fs::write(legacy.join("sessions/s1.jsonl"), "{}\n").unwrap();
+        std::fs::write(legacy.join("daemon/daemon.token"), "secret-runtime-token\n").unwrap();
+
+        let report = migrate_legacy_home(Some(tmp.path()), false).unwrap();
+        assert!(report.copied.iter().any(|p| p == "agent.toml"));
+        assert!(report.copied.iter().any(|p| p == "local.env"));
+        assert!(report.copied.iter().any(|p| p == "sessions/s1.jsonl"));
+        assert!(!report.copied.iter().any(|p| p.starts_with("daemon/")));
+
+        let target = tmp.path().join(ZYCODE_DIR_NAME);
+        assert!(target.join("agent.toml").is_file());
+        assert!(target.join("local.env").is_file());
+        assert!(target.join(MIGRATION_MARKER).is_file());
+        assert!(!target.join("daemon").exists());
+        // Source remains intact as backup.
+        assert!(legacy.join("agent.toml").is_file());
+    }
+
+    #[test]
+    fn migrate_legacy_home_merges_into_existing_dual_home_without_overwriting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join(LEGACY_DIR_NAME);
+        let target = tmp.path().join(ZYCODE_DIR_NAME);
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(target.join("daemon")).unwrap();
+        std::fs::write(legacy.join("agent.toml"), "permission = \"auto\"\n").unwrap();
+        std::fs::write(legacy.join("notes.txt"), "old\n").unwrap();
+        std::fs::write(target.join("notes.txt"), "new\n").unwrap();
+
+        let report = migrate_legacy_home(Some(tmp.path()), false).unwrap();
+        assert!(report.copied.iter().any(|p| p == "agent.toml"));
+        assert!(report.skipped_existing.iter().any(|p| p == "notes.txt"));
+        assert_eq!(
+            std::fs::read_to_string(target.join("notes.txt")).unwrap(),
+            "new\n"
+        );
+        assert!(target.join(MIGRATION_MARKER).is_file());
+    }
+
+    #[test]
+    fn save_initial_agent_config_writes_valid_toml_and_private_local_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+        let res = save_initial_agent_config(
+            &home,
+            &InitialConfigRequest {
+                provider: "openai".to_owned(),
+                model_id: "gpt-4.1".to_owned(),
+                base_url: Some("https://api.openai.com/v1".to_owned()),
+                api_key_env: "OPENAI_API_KEY".to_owned(),
+                api_key: Some("sk-secret-123".to_owned()),
+                permission: Some("auto".to_owned()),
+                thinking_level: Some("medium".to_owned()),
+            },
+        )
+        .unwrap();
+        assert!(res.wrote_api_key);
+        let toml_text = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+        assert!(!toml_text.contains("sk-secret-123"));
+        let env_text = std::fs::read_to_string(home.join("local.env")).unwrap();
+        assert!(env_text.contains("OPENAI_API_KEY=sk-secret-123"));
+
+        let overview = inspect_agent_config(&home);
+        assert!(overview.config_exists);
+        assert!(overview.has_model);
+        assert!(overview.has_api_key);
+        assert_eq!(overview.provider.as_deref(), Some("openai"));
+        assert_eq!(overview.model_id.as_deref(), Some("gpt-4.1"));
+        assert_eq!(overview.permission.as_deref(), Some("auto"));
+        assert_eq!(overview.thinking_level.as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn inspect_agent_config_supports_legacy_fallbacks_and_excludes_mock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join(".pi-python");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("agent.toml"),
+            "[model]\nprovider = \"deepseek\"\nmodel_id = \"deepseek-chat\"\n",
+        )
+        .unwrap();
+        std::fs::write(legacy.join("local.env"), "DEEPSEEK_API_KEY=sk-ds-test\n").unwrap();
+
+        let overview = inspect_agent_config(&legacy);
+        assert!(overview.has_model);
+        assert!(overview.has_api_key);
+        assert_eq!(overview.provider.as_deref(), Some("deepseek"));
+        assert_eq!(overview.model_id.as_deref(), Some("deepseek-chat"));
+
+        // provider = "mock" must NOT count as a configured real model.
+        std::fs::write(
+            legacy.join("agent.toml"),
+            "[model]\nprovider = \"mock\"\nid = \"mock\"\n",
+        )
+        .unwrap();
+        let mock_overview = inspect_agent_config(&legacy);
+        assert!(!mock_overview.has_model);
+    }
+}

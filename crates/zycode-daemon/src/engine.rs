@@ -240,6 +240,11 @@ impl PythonAcpWorker {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            // CREATE_NO_WINDOW (0x08000000): avoid flashing a console window for console-subsystem zycode-agent.exe / python.exe.
+            cmd.creation_flags(0x0800_0000);
+        }
         for (k, v) in &cfg.extra_env {
             cmd.env(k, v);
         }

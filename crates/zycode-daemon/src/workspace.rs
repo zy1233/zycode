@@ -921,16 +921,21 @@ impl TrustedRepoGate {
     /// credential env vars, `kill_on_drop(true)`, and a bounded timeout so git never stalls the runtime.
     async fn run_git(&self, trusted_root: &Path, args: &[&str]) -> Result<String, WorkspaceError> {
         self.git_spawn_count.fetch_add(1, Ordering::SeqCst);
-        let child = Command::new("git")
-            .args(args)
+        let mut cmd = Command::new("git");
+        cmd.args(args)
             .current_dir(trusted_root)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            // CREATE_NO_WINDOW (0x08000000): avoid flashing a console window for git.exe calls from desktop daemon.
+            cmd.creation_flags(0x0800_0000);
+        }
+        let child = cmd.spawn()?;
 
         let output = match tokio::time::timeout(self.git_timeout, child.wait_with_output()).await {
             Ok(res) => res?,
