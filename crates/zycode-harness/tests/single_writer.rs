@@ -1,12 +1,20 @@
 //! One writer per session file (register item X11, Invariant 10; review finding 8).
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 
-use serde_json::Value;
 use zycode_core::{Message, UserMessage};
+use zycode_harness::{ContextMessage, Session, SessionRepo};
+
+// The tests with another process (a `python3` that takes the lock as `file_lock.py`) run on
+// Unix only.
+#[cfg(unix)]
+use serde_json::Value;
+#[cfg(unix)]
+use std::time::{Duration, Instant};
+#[cfg(unix)]
+use zycode_harness::SessionError;
+#[cfg(unix)]
 use zycode_harness::file_lock::{self, lock_path};
-use zycode_harness::{ContextMessage, Session, SessionError, SessionRepo};
 
 fn one_message_file(dir: &Path) -> PathBuf {
     let repo = SessionRepo::new(dir.to_path_buf());
