@@ -413,7 +413,7 @@ def grade(run_dir: Path) -> dict:
         before = _pytest(run_dir, " ".join(own), "own_before.xml", timeout=600)
         own_ok = passes["tests"] > 0 and passes["failed"] == 0 and before["failed"] > 0
         score["own_tests"] = {"after": passes, "before": before}
-        sh(["git", "checkout", "HEAD", "--", "."], cwd=repo)
+        sh(["git", "reset", "-q", "--hard", "HEAD"], cwd=repo)
         sh(["git", "clean", "-fdq", "-e", ".venv"], cwd=repo)
         sh(["git", "apply", "--index", str(run_dir / "patch.diff")], cwd=repo, check=False)
     score["own_tests_ok"] = own_ok
@@ -472,11 +472,19 @@ def audit_transcript(run_dir: Path) -> dict:
             if not path.startswith(("/work", "/tmp/pytest", "/tmp/tmp")):
                 outside.append(path)
     tools: dict[str, int] = {}
+    read: set[str] = set()
     for call in calls:
         tools[call["name"]] = tools.get(call["name"], 0) + 1
+        path = call["args"].get("path") if isinstance(call["args"], dict) else None
+        if call["name"] == "read" and isinstance(path, str):
+            read.add(path.removeprefix(str(WORK / "repo") + "/"))
     return {
         "tool_calls": len(calls),
         "tools": tools,
+        "files_read": sorted(read),
+        "text_files_read": sorted(
+            r for r in read if r.endswith((".md", ".mdc")) or r.startswith("docs/")
+        ),
         "instruction_refs": opened,
         "outside_paths": sorted(set(outside))[:20],
         "usage": usage,
@@ -541,8 +549,18 @@ def openrouter(model: str, prompt: str, max_tokens: int = 400) -> dict:
         return json.loads(response.read())
 
 
+def counted_runs() -> list[Path]:
+    """Pre-registered: replicates 1-3, complete rounds only (every task and condition)."""
+    complete = []
+    for rep in (1, 2, 3):
+        dirs = [RUNS / f"{t}-{c}-{rep}" for t in TASKS for c in CONDITIONS]
+        if all((d / "score.json").exists() for d in dirs):
+            complete.extend(dirs)
+    return sorted(complete)
+
+
 def judge(seed: int = 20261204) -> None:
-    runs = sorted(p for p in RUNS.iterdir() if (p / "score.json").exists())
+    runs = counted_runs()
     rng = random.Random(seed)
     order = runs[:]
     rng.shuffle(order)
@@ -581,9 +599,7 @@ def final_score(score: dict, verdict: dict) -> float:
 
 def report() -> dict:
     rows = []
-    for run_dir in sorted(RUNS.iterdir()):
-        if not (run_dir / "judge.json").exists():
-            continue
+    for run_dir in counted_runs():
         meta = json.loads((run_dir / "meta.json").read_text())
         score = json.loads((run_dir / "score.json").read_text())
         verdict = json.loads((run_dir / "judge.json").read_text())
@@ -595,7 +611,7 @@ def report() -> dict:
                 "probes": f"{score['probes']['passed']}/{score['probes']['tests']}",
                 "judge": verdict.get("total"),
                 "final": final_score(score, verdict),
-                "audit": score["audit"],
+                "audit": audit_transcript(run_dir),
             }
         )
     summary = {}
@@ -612,10 +628,26 @@ def report() -> dict:
                 "n": len(finals),
                 "per_task": per_task,
             }
-    out = {"rows": rows, "summary": summary}
+    out = {"rows": rows, "summary": summary, "decision": prune(summary)}
     (ROOT / "report.json").write_text(json.dumps(out, indent=2))
     (ROOT / "scorecard.md").write_text(scorecard(rows, summary))
     return out
+
+
+def prune(summary: dict) -> dict:
+    """The pre-registered rule: keep a larger set only if its median is at least 2 points
+    above the next smaller kept set, and it is not lower on either task."""
+
+    def beats(big: str, small: str) -> bool:
+        b, s = summary[big], summary[small]
+        return b["median"] >= s["median"] + 2 and all(
+            b["per_task"][t] >= s["per_task"][t] for t in s["per_task"]
+        )
+
+    keep_b = beats("B", "C")
+    floor = "B" if keep_b else "C"
+    keep_a = beats("A", floor)
+    return {"B": "keep" if keep_b else "delete", "A": "keep" if keep_a else "delete"}
 
 
 def scorecard(rows: list[dict], summary: dict) -> str:
@@ -642,7 +674,8 @@ def scorecard(rows: list[dict], summary: dict) -> str:
         f"- {c}: median {v['median']} (n={v['n']}); per task {v['per_task']}"
         for c, v in summary.items()
     )
-    return head + "\n".join(lines) + "\n\n" + medians + "\n"
+    decision = prune(summary) if set(CONDITIONS) <= set(summary) else {}
+    return head + "\n".join(lines) + "\n\n" + medians + f"\n\nRule: {decision}\n"
 
 
 def main(argv: list[str] | None = None) -> int:

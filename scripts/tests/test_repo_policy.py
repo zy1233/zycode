@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
@@ -210,6 +211,18 @@ def test_the_pre_push_hook_runs_the_ruff_commands_of_ci():
         assert command.replace("ruff ", '"$RUFF" ', 1) in hook, (
             f"the pre-push hook does not run `{command}` as CI does"
         )
+
+
+@pytest.mark.parametrize("command", ["ruff check .", "ruff format --check ."])
+def test_the_tree_passes_the_ruff_commands_of_ci(command):
+    """A plain ``pytest`` runs the lint of CI too. In the 2026-12-04 ablation, agents ran Ruff
+    on the files they changed only (or not at all), and CI's whole-tree run then failed."""
+    ruff = pytest.importorskip("ruff.__main__", reason="install the [dev] extra").find_ruff_bin()
+    assert command in _ci_lint_commands()
+    result = subprocess.run(
+        [ruff, *command.split()[1:]], cwd=REPO, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, f"`{command}` fails:\n{result.stdout[-3000:]}{result.stderr}"
 
 
 def _check_branch():
