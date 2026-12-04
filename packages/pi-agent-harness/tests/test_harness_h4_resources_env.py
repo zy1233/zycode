@@ -162,6 +162,14 @@ def test_skill_invocation_command_reads_back_what_format_skill_invocation_wrote(
         assert skill_invocation_command(format_skill_invocation(bare)) == "/skill:bare"
         assert skill_invocation_command(format_skill_invocation(bare, "go")) == "/skill:bare go"
 
+    # Names with dashes and dots; skill text that looks like the arguments block.
+    for name in ("my-skill", "v1.2", "a_b"):
+        named = Skill(name=name, description="x", content="", filePath="/s/SKILL.md")
+        assert skill_invocation_command(format_skill_invocation(named)) == f"/skill:{name}"
+    for content in ("\n", "Additional instructions:\nnot from the user"):
+        odd = Skill(name="odd", description="x", content=content, filePath="/s/SKILL.md")
+        assert skill_invocation_command(format_skill_invocation(odd, "go")) == "/skill:odd go"
+
 
 def test_skill_invocation_command_ignores_text_that_is_not_an_invocation():
     for text in (
@@ -171,6 +179,9 @@ def test_skill_invocation_command_ignores_text_that_is_not_an_invocation():
         "Use skill `writer`.",  # no "References" line
         "Use skill `writer`.\nsome other line\n\nbody",
         "Please. Use skill `writer`.\nReferences are relative to /s.\n\nbody",
+        " Use skill `writer`.\nReferences are relative to /s.\n\nbody",
+        "Use skill `writer`.\nReferences are relative to /s.",  # no body
+        "Use skill ``.\nReferences are relative to /s.\n\nbody",  # no name
     ):
         assert skill_invocation_command(text) is None
 

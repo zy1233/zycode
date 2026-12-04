@@ -224,7 +224,7 @@ cd tui && cargo check -p pi-pager-bin
 cd vscode && npm run check
 ```
 
-真实 LLM 回归测试、多提供方矩阵与冒烟脚本见 [`pi_agent_core/README.md#testing`](pi_agent_core/README.md#testing)；项目约束与贡献指南见 [`AGENTS.md`](AGENTS.md)。
+真实 LLM 回归测试、多提供方矩阵与冒烟脚本见 [`pi_agent_core/README.md#testing`](pi_agent_core/README.md#testing)；贡献约定见 [`AGENTS.md`](AGENTS.md)；不变量由测试持有（见 [agent 文本审计](docs/AUDIT/AUDIT-AGENT-TEXT-2026-12-04.md) §2.1）。
 
 ## 文档索引
 
@@ -239,7 +239,7 @@ cd vscode && npm run check
 | [Windows 使用说明](docs/WINDOWS.md) | Windows 配置、WSL2 下 TUI 构建与启动说明 |
 | [基准评估报告](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30 任务评测与 Pi 对比 |
 | [架构与设计规格](docs/DESIGN.md) | 项目整体架构；各阶段规格见 `docs/specs/`，审计记录见 `docs/AUDIT/` |
-| [AGENTS.md](AGENTS.md) | 仓库模块索引、核心不变量与开发工作流 |
+| [AGENTS.md](AGENTS.md) | 项目概览、模块表、命令，以及检查抓不到的规则（其余规则是 `scripts/tests/test_repo_policy.py` 中的测试） |
 
 ## 路线图
 

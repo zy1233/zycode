@@ -51,6 +51,11 @@ jobs:
         run: ruff check --output-format=github .
       - name: Format check
         run: ruff format --check .
+      - name: Branch name
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: python scripts/check_branch_name.py "$HEAD_REF"
 
   test:
     name: pytest (Python ${{ matrix.python-version }})

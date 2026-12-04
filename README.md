@@ -222,7 +222,7 @@ cd tui && cargo check -p pi-pager-bin
 cd vscode && npm run check
 ```
 
-For real-LLM regression tests, the weekly provider matrix, and smoke scripts, see [`pi_agent_core/README.md#testing`](pi_agent_core/README.md#testing). For contributor conventions and invariants, see [`AGENTS.md`](AGENTS.md).
+For real-LLM regression tests, the weekly provider matrix, and smoke scripts, see [`pi_agent_core/README.md#testing`](pi_agent_core/README.md#testing). For contributor conventions, see [`AGENTS.md`](AGENTS.md); the invariants are tests (see [the audit of agent text](docs/AUDIT/AUDIT-AGENT-TEXT-2026-12-04.md) §2.1).
 
 ## Documentation
 
@@ -237,7 +237,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 | [Windows notes](docs/WINDOWS.md) | Windows setup, WSL2 TUI build, spawn/config notes |
 | [Benchmark report](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30-task evaluation & Pi comparison |
 | [Architecture & specs](docs/DESIGN.md) | Project-wide architecture; detailed phase specs in `docs/specs/` and audits in `docs/AUDIT/` |
-| [AGENTS.md](AGENTS.md) | Repository map, invariants, and development workflows |
+| [AGENTS.md](AGENTS.md) | Project overview, module map, commands, and the rules that no check catches (the others are tests in `scripts/tests/test_repo_policy.py`) |
 
 ## Roadmap
 

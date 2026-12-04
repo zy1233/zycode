@@ -370,7 +370,7 @@ TUI 与 agent 之间的线上协议是标准 ACP，加上登记在册的 `pi/` �
 
 | 文档 | 内容 |
 |---|---|
-| `AGENTS.md` | 项目总览、模块表、不变量、当前状态 |
+| `AGENTS.md` | 项目概览、模块表、不变量摘要、命令，以及检查抓不到的规则 |
 | `README.md` | 公开 README、Quick start、Roadmap |
 | `docs/DESIGN.md`（本文） | 项目整体设计方案 |
 | `docs/PLAN/PLAN-PHASE1.md` | Phase 1 原始规划（历史） |

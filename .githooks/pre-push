@@ -1,0 +1,11 @@
+#!/bin/sh
+# Runs the Ruff commands of the CI lint job before a push. Turn it on once per clone:
+#   git config core.hooksPath .githooks
+# scripts/tests/test_repo_policy.py keeps these commands equal to .github/workflows/ci.yml.
+set -e
+if [ -x .venv/bin/ruff ]; then RUFF=.venv/bin/ruff
+elif [ -x .venv/Scripts/ruff.exe ]; then RUFF=.venv/Scripts/ruff.exe
+else RUFF=ruff
+fi
+"$RUFF" check .
+"$RUFF" format --check .

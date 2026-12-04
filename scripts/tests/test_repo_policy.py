@@ -1,0 +1,416 @@
+"""Rules of this repository that used to be text in ``AGENTS.md`` and ``.cursor/rules``.
+
+Each test replaces one sentence that an agent had to read and remember. When a test here
+fails, its message says what the rule is and why it exists. Change the rule here, in code,
+not in a document. The audit that moved the rules here:
+``docs/AUDIT/AUDIT-AGENT-TEXT-2026-12-04.md``.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import subprocess
+import tomllib
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+
+pytestmark = pytest.mark.skipif(
+    not (REPO / ".github" / "workflows" / "ci.yml").is_file(),
+    reason="needs the monorepo checkout",
+)
+
+CORE = REPO / "pi_agent_core"
+HARNESS = REPO / "packages" / "pi-agent-harness" / "pi_agent_harness"
+CLI = REPO / "packages" / "pi-agent-cli" / "pi_agent_cli"
+
+
+def _sources(root: Path) -> Iterator[Path]:
+    for path in sorted(root.rglob("*.py")):
+        parts = set(path.relative_to(root).parts)
+        if "tests" in parts or "__pycache__" in parts:
+            continue
+        yield path
+
+
+def _imported_modules(path: Path) -> Iterator[tuple[int, str]]:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield node.lineno, alias.name
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            yield node.lineno, node.module
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "import_module"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            yield node.lineno, node.args[0].value
+
+
+def _rel(path: Path) -> str:
+    return path.relative_to(REPO).as_posix()
+
+
+# --- architecture boundaries ------------------------------------------------------------
+
+
+def test_langchain_is_imported_only_by_the_adapters():
+    """LangChain is the ``StreamFn`` boundary only. The loop, tools and events do not know it."""
+    adapters = CORE / "adapters"
+    offenders = [
+        f"{_rel(path)}:{line} imports {name}"
+        for root in (CORE, HARNESS, CLI)
+        for path in _sources(root)
+        if adapters not in path.parents
+        for line, name in _imported_modules(path)
+        if name.split(".")[0].startswith("langchain")
+    ]
+    assert not offenders, (
+        "LangChain is boundary-only: import it in pi_agent_core/adapters/ and nowhere else in "
+        "core, harness or CLI.\n" + "\n".join(offenders)
+    )
+
+
+def test_core_harness_and_cli_have_no_mcp_client():
+    """MCP servers are data for an extension (``pi-mcp``); the agent itself opens no MCP link."""
+    offenders = [
+        f"{_rel(path)}:{line} imports {name}"
+        for root in (CORE, HARNESS, CLI)
+        for path in _sources(root)
+        for line, name in _imported_modules(path)
+        if name == "mcp" or name.startswith("mcp.")
+    ]
+    assert not offenders, (
+        "Core, harness and CLI have no MCP client. Put MCP code in packages/pi-mcp.\n"
+        + "\n".join(offenders)
+    )
+
+
+# Modules that may start a ``git`` process by themselves (not as a tool call of the model).
+# ``git status`` runs the program that ``core.fsmonitor`` of the project's own ``.git/config``
+# names, so a ``git`` that runs at session start must wait for project trust (invariant 9).
+GIT_RUNNERS = {
+    "packages/pi-agent-cli/pi_agent_cli/git_context.py",  # behind ProjectTrust
+    "packages/pi-agent-cli/pi_agent_cli/benchmarks/golden_seed.py",  # eval harness
+}
+
+
+_SPAWNERS = {"run", "Popen", "call", "check_call", "check_output", "create_subprocess_exec"}
+
+
+def _spawns_git(path: Path) -> list[int]:
+    """Lines with a ``["git", ...]`` argument list, or a process call whose program is git."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    lines = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.List | ast.Tuple) and node.elts:
+            first = node.elts[0]
+            if isinstance(first, ast.Constant) and first.value in ("git", "git.exe"):
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Call) and node.args:
+            name = getattr(node.func, "attr", getattr(node.func, "id", None))
+            first = node.args[0]
+            if name in _SPAWNERS and isinstance(first, ast.Constant) and first.value == "git":
+                lines.append(node.lineno)
+    return sorted(set(lines))
+
+
+def test_only_known_modules_start_git_by_themselves():
+    found = {
+        _rel(path): lines
+        for root in (CORE, HARNESS, CLI)
+        for path in _sources(root)
+        if (lines := _spawns_git(path))
+    }
+    new = {name: lines for name, lines in found.items() if name not in GIT_RUNNERS}
+    assert not new, (
+        "A new place starts git. If it runs at session start, it must wait for project trust "
+        "(ProjectTrust, like git_context.py), because git runs programs that the project's "
+        "own .git/config names. Then add the module to GIT_RUNNERS with the reason.\n"
+        + "\n".join(f"{name}: lines {lines}" for name, lines in new.items())
+    )
+    gone = GIT_RUNNERS - set(found)
+    assert not gone, f"Remove these from GIT_RUNNERS, they start no git now: {sorted(gone)}"
+
+
+def _inside_writing(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
+    while node in parents:
+        node = parents[node]
+        if isinstance(node, ast.AsyncWith | ast.With):
+            for item in node.items:
+                call = item.context_expr
+                if (
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "writing"
+                ):
+                    return True
+    return False
+
+
+def test_every_write_of_session_goes_through_writing():
+    """Invariant 10: one writer per session file. ``writing`` takes the file lock and syncs."""
+    path = HARNESS / "session" / "session.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+    session = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Session")
+    writes = [
+        node
+        for node in ast.walk(session)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"append_entry", "set_leaf_id", "write_file", "append_file"}
+    ]
+    assert writes, "no storage write found: update this test to the new write methods"
+    outside = [n.lineno for n in writes if not _inside_writing(n, parents)]
+    assert not outside, (
+        "Session writes to its storage outside `async with self.writing()` at lines "
+        f"{outside}. Every write must hold the file lock and take in what another process "
+        "appended first (invariant 10, register item X11)."
+    )
+
+
+# --- names that something outside the repository uses ------------------------------------
+
+
+def test_the_publish_workflow_and_its_environment_keep_their_names():
+    """Open VSX and the Marketplace trust exactly this workflow file and environment (OIDC)."""
+    workflow = REPO / ".github" / "workflows" / "vscode-extension.yml"
+    assert workflow.is_file(), (
+        "Do not rename vscode-extension.yml: the registries' Trusted Publishing names it."
+    )
+    assert re.search(r"^\s*environment:\s*vscode-publish\s*$", workflow.read_text(), re.M), (
+        "Do not rename the environment vscode-publish: the registries name it."
+    )
+
+
+# --- git workflow ---------------------------------------------------------------------------
+
+
+def _ci_lint_commands() -> list[str]:
+    text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    commands = re.findall(r"^\s*run:\s*(ruff .+)$", text, re.M)
+    return [re.sub(r"\s--output-format=\S+", "", c).strip() for c in commands]
+
+
+def test_the_pre_push_hook_runs_the_ruff_commands_of_ci():
+    """``.githooks/pre-push`` (``git config core.hooksPath .githooks``) runs what CI lint runs."""
+    hook = (REPO / ".githooks" / "pre-push").read_text(encoding="utf-8")
+    commands = _ci_lint_commands()
+    assert commands == ["ruff check .", "ruff format --check ."]
+    for command in commands:
+        assert command.replace("ruff ", '"$RUFF" ', 1) in hook, (
+            f"the pre-push hook does not run `{command}` as CI does"
+        )
+
+
+@pytest.mark.parametrize("command", ["ruff check .", "ruff format --check ."])
+def test_the_tree_passes_the_ruff_commands_of_ci(command):
+    """A plain ``pytest`` runs the lint of CI too. In the 2026-12-04 ablation, agents ran Ruff
+    on the files they changed only (or not at all), and CI's whole-tree run then failed."""
+    ruff = pytest.importorskip("ruff.__main__", reason="install the [dev] extra").find_ruff_bin()
+    assert command in _ci_lint_commands()
+    result = subprocess.run(
+        [ruff, *command.split()[1:]], cwd=REPO, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, f"`{command}` fails:\n{result.stdout[-3000:]}{result.stderr}"
+
+
+def _check_branch():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "check_branch_name", REPO / "scripts" / "check_branch_name.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("name", "ok"),
+    [
+        ("feat/session-lock", True),
+        ("docs/archive-plan-execution-log", True),
+        ("claude/nifty-faraday-fyfy70", True),
+        ("main", True),
+        ("codex/phase1-mode-a", False),
+        ("Codex/x", False),
+    ],
+)
+def test_branch_names(name, ok):
+    assert (_check_branch().problem(name) is None) is ok
+
+
+def test_ci_checks_the_branch_name_of_a_pull_request():
+    text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "scripts/check_branch_name.py" in text
+
+
+# --- docs/PLAN --------------------------------------------------------------------------
+
+PLAN = REPO / "docs" / "PLAN" / "PLAN-RUST-AGENT-RUNTIME-REMOVAL.md"
+EXECUTION_LOG = (
+    REPO / "docs" / "PLAN" / "archive" / "PLAN-RUST-AGENT-RUNTIME-REMOVAL-EXECUTION-LOG.md"
+)
+
+# The plan holds the state; what a round did goes to the execution log. The plan was trimmed
+# twice after it grew to 600-700 lines. This is a ratchet: lower it when the plan gets shorter.
+PLAN_MAX_LINES = 770
+
+
+def test_the_plan_does_not_grow():
+    lines = len(PLAN.read_text(encoding="utf-8").splitlines())
+    assert lines <= PLAN_MAX_LINES, (
+        f"{_rel(PLAN)} has {lines} lines (limit {PLAN_MAX_LINES}). The plan holds only the "
+        f"state, what is left and the decisions; put what a round did into {_rel(EXECUTION_LOG)}."
+    )
+
+
+def _text_files() -> Iterator[Path]:
+    for pattern in ("**/*.py", "**/*.rs", "**/*.md", "**/*.toml", "**/*.ts"):
+        for path in REPO.glob(pattern):
+            rel = path.relative_to(REPO).parts
+            if rel[0] in {".git", ".venv", "node_modules"} or "node_modules" in rel:
+                continue
+            if "target" in rel or rel[0].startswith(".venv"):
+                continue
+            yield path
+
+
+def test_every_cited_execution_log_section_exists():
+    """Code and docs cite "plan §10.N"; renumbering a section breaks those citations."""
+    sections = set(re.findall(r"^### (10\.\d+) ", EXECUTION_LOG.read_text(encoding="utf-8"), re.M))
+    missing = {}
+    for path in _text_files():
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for cited in set(re.findall(r"§ ?(10\.\d+)\b", text)):
+            if cited not in sections:
+                missing.setdefault(cited, []).append(_rel(path))
+    assert not missing, (
+        "These §10.N are cited but have no `### 10.N` heading in the execution log. Do not "
+        f"renumber sections; search with rg and fix every citation together: {missing}"
+    )
+
+
+def _bold_leftovers(text: str) -> list[tuple[int, str]]:
+    from markdown_it import MarkdownIt
+
+    md = MarkdownIt("commonmark").enable("table").enable("strikethrough")
+    found = []
+    for token in md.parse(text):
+        if token.type != "inline":
+            continue
+        for child in token.children or []:
+            if child.type == "text" and "**" in child.content:
+                found.append(((token.map[0] + 1) if token.map else 0, child.content.strip()[:60]))
+    return found
+
+
+def test_the_bold_lint_finds_a_closing_mark_after_chinese_punctuation():
+    pytest.importorskip("markdown_it")
+    assert _bold_leftovers("a **本地。**后面\n")
+    assert not _bold_leftovers("a **本地**。后面 and **本地。** 后面\n")
+
+
+@pytest.mark.parametrize("path", [PLAN, EXECUTION_LOG], ids=lambda p: p.name)
+def test_plan_docs_render_every_bold_mark(path):
+    """A closing ``**`` after Chinese punctuation and before a character shows as two stars.
+
+    Put the punctuation outside the bold, or a space after the closing ``**``.
+    """
+    pytest.importorskip("markdown_it")
+    leftovers = _bold_leftovers(path.read_text(encoding="utf-8"))
+    assert not leftovers, "\n".join(f"{_rel(path)}:{n}: {t}" for n, t in leftovers)
+
+
+# Strings that must never be in a committed doc of docs/PLAN (internal gateways, keys).
+SECRET_PATTERNS = [
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(
+        r"(?<![\d.])(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}(?![\d.-])"
+    ),
+    re.compile(r"https?://(?:localhost|127\.0\.0\.1):\d+/v1\b"),
+]
+
+
+def test_plan_docs_hold_no_secret_or_internal_address():
+    hits = []
+    for path in sorted((REPO / "docs" / "PLAN").rglob("*.md")):
+        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            hits.extend(f"{_rel(path)}:{n}" for p in SECRET_PATTERNS if p.search(line))
+    assert not hits, "No key, private address or local gateway in docs/PLAN:\n" + "\n".join(hits)
+
+
+# --- the agent instructions themselves ----------------------------------------------------
+
+# The root instructions keep only what no check can catch. A limit keeps them that way.
+# The project overview stays in the root file (user's decision, 2026-12-04); rules go to checks.
+AGENTS_MAX_BYTES = 6144
+
+
+def test_root_agent_instructions_stay_short():
+    size = len((REPO / "AGENTS.md").read_bytes())
+    assert size <= AGENTS_MAX_BYTES, (
+        f"AGENTS.md is {size} bytes (limit {AGENTS_MAX_BYTES}). Turn the new rule into a test, "
+        "a lint or a type in this file instead of text."
+    )
+
+
+def test_agent_instruction_files_are_only_the_known_ones():
+    names = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules"}
+    found = sorted(
+        _rel(p)
+        for p in REPO.rglob("*")
+        if (p.name in names or p.suffix == ".mdc")
+        and not ({".git", "node_modules", "target"} & set(p.relative_to(REPO).parts))
+        and not p.relative_to(REPO).parts[0].startswith(".venv")
+    )
+    # Kept by the user's decision (2026-12-04): the Cursor rules (for the Cursor agent only)
+    # and the CLI's own AGENTS.md.
+    known = [
+        ".cursor/rules/branch-naming.mdc",
+        ".cursor/rules/plan-docs.mdc",
+        ".cursor/rules/pre-push-ruff.mdc",
+        "AGENTS.md",
+        "packages/pi-agent-cli/AGENTS.md",
+    ]
+    assert found == known, (
+        "A new instruction file was added. Turn its rules into checks here; see "
+        f"docs/AUDIT/AUDIT-AGENT-TEXT-2026-12-04.md. Found: {found}"
+    )
+
+
+def test_pyproject_lists_markdown_it_for_these_tests():
+    # The bold lint needs markdown-it-py; the chat gateway installs it in CI.
+    data = tomllib.loads((REPO / "packages" / "pi-chat-gateway" / "pyproject.toml").read_text())
+    assert any(d.startswith("markdown-it-py") for d in data["project"]["dependencies"])
+
+
+def test_the_dev_extra_installs_the_ruff_that_ci_runs():
+    """A newer local Ruff can format differently from CI; one pin for both."""
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    pinned = re.search(r'pip install "ruff==([\d.]+)"', ci)
+    assert pinned, "the CI lint job no longer pins Ruff"
+    for path in [REPO / "pyproject.toml", *sorted((REPO / "packages").glob("*/pyproject.toml"))]:
+        extras = tomllib.loads(path.read_text())["project"].get("optional-dependencies", {})
+        for name, deps in extras.items():
+            for dep in deps:
+                if re.match(r"ruff\b", dep):
+                    assert dep == f"ruff=={pinned.group(1)}", (
+                        f"{_rel(path)} [{name}] has {dep!r}; "
+                        f"pin ruff=={pinned.group(1)} as ci.yml does"
+                    )
