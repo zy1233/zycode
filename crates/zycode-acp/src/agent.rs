@@ -1161,7 +1161,6 @@ pub fn resolve_home() -> PathBuf {
         .unwrap_or_else(|| Path::new(".").join(".zycode"))
 }
 
-/// Wait up to `RUN_WAIT` for the session file's lock without blocking a thread.
 /// The lock for a single write outside a turn, taken here with an async wait so that the
 /// append (which takes it again, re-entrant) does not block the thread for `WRITE_WAIT`
 /// (review finding 29). A chat that is not on disk yet writes nothing and takes no lock.

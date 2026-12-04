@@ -139,6 +139,18 @@ fn a_damaged_line_from_another_writer_refuses_the_append() {
             format!(r#"{{"type":"message","id":"nots0001","parentId":"{parent}",{message}}}"#),
             "is missing timestamp",
         ),
+        // Review finding 41 (5): the shape of a leaf's target.
+        (
+            format!(r#"{{"type":"leaf","id":"numtar01","parentId":"{parent}",{ts},"targetId":7}}"#),
+            "has invalid targetId",
+        ),
+        // Review finding 39: a leaf that moves to an id that no entry has.
+        (
+            format!(
+                r#"{{"type":"leaf","id":"leaf0001","parentId":null,{ts},"targetId":"missing0"}}"#
+            ),
+            "has a targetId (missing0) that no entry has",
+        ),
     ];
     for (line, expected) in cases {
         let (error, before, after, leaf_before, leaf_after) =
@@ -167,6 +179,59 @@ fn sync_skips_a_line_that_repeats_a_known_id() {
     assert!(mine.sync().unwrap().is_empty());
     assert!(mine.take_synced().is_empty());
     assert_eq!(texts(&mine), ["first"]);
+}
+
+/// Append whole lines to `path`, as another writer would.
+fn append_lines(path: &Path, lines: &[String]) {
+    let mut data = std::fs::read(path).unwrap();
+    for line in lines {
+        data.extend_from_slice(line.as_bytes());
+        data.push(b'\n');
+    }
+    std::fs::write(path, &data).unwrap();
+}
+
+fn message_line(id: &str, parent: &str, text: &str) -> String {
+    format!(
+        r#"{{"type":"message","id":"{id}","parentId":"{parent}","timestamp":"2026-12-04T00:00:00.000Z","message":{{"role":"user","content":"{text}","timestamp":0}}}}"#
+    )
+}
+
+#[test]
+fn sync_skips_a_line_that_repeats_an_id_of_the_same_batch() {
+    // Review finding 41 (4): Python keeps the first of two new lines with one id.
+    let dir = tempfile::tempdir().unwrap();
+    let path = one_message_file(dir.path());
+    let mut mine = Session::open(&path).unwrap();
+    let parent = mine.leaf_id().unwrap().to_string();
+    append_lines(
+        &path,
+        &[
+            message_line("twin0001", &parent, "one"),
+            message_line("twin0001", &parent, "two"),
+        ],
+    );
+    let new = mine.sync().unwrap();
+    assert_eq!(new.len(), 1);
+    assert_eq!(texts(&mine), ["first", "one"]);
+}
+
+#[test]
+fn the_line_number_of_a_damaged_line_counts_the_lines_taken_in_before() {
+    // Review finding 41 (1): the number is the line of the file, not of the last batch.
+    let dir = tempfile::tempdir().unwrap();
+    let path = one_message_file(dir.path());
+    let mut mine = Session::open(&path).unwrap();
+    let parent = mine.leaf_id().unwrap().to_string();
+    append_lines(&path, &[message_line("good0001", &parent, "one")]);
+    assert_eq!(mine.sync().unwrap().len(), 1);
+    append_lines(&path, &["{\"type\":\"message\"}".to_string()]);
+    let lines = std::fs::read_to_string(&path).unwrap().lines().count();
+    let error = mine.sync().unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("line {lines} is missing entry id")),
+        "line {lines}: {error}"
+    );
 }
 
 #[test]

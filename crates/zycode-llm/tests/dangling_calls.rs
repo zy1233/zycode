@@ -229,6 +229,24 @@ fn a_call_cut_off_after_signed_thinking_leaves_a_valid_request() {
 }
 
 #[test]
+fn every_thinking_block_at_the_end_of_an_assistant_message_is_dropped() {
+    // Review finding 41 (8): two thinking blocks and a cut-off call leave two at the end.
+    let mut a = AssistantMessage::empty("x", "x", "m");
+    for (thinking, signature) in [("plan", "sig1"), ("more", "sig2")] {
+        a.content.push(ContentBlock::Thinking {
+            thinking: thinking.into(),
+            signature: Some(signature.into()),
+        });
+    }
+    a.content.push(call("toolu_cut", "write"));
+    a.stop_reason = StopReason::Aborted;
+    let messages = vec![user("go"), Message::Assistant(a), user("again")];
+    for (format, body) in thinking_bodies(messages) {
+        assert_valid_assistant_messages(format, &body);
+    }
+}
+
+#[test]
 fn an_error_gets_the_same_body_as_a_cancel() {
     // The drop step is for both failures (review finding 32a).
     let with_stop = |stop| {

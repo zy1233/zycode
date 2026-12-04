@@ -42,7 +42,7 @@ pub struct Busy {
 
 /// Where the lock of `session_file` lives: `.locks/` beside it, so listings skip it.
 pub fn lock_path(session_file: &Path) -> PathBuf {
-    let path = std::path::absolute(session_file).unwrap_or_else(|_| session_file.to_path_buf());
+    let path = folded_absolute(session_file);
     let name = path
         .file_name()
         .map(|n| n.to_os_string())
@@ -180,22 +180,30 @@ pub fn discard(session_file: &Path) {
     let _ = std::fs::remove_file(lock_path(session_file));
 }
 
-/// The key of a session file in the registry: absolute, `.` and `..` folded, and on Windows in
-/// lower case (Python's `normcase(abspath(...))`), so that two spellings of one file are one
-/// lock in this process.
-fn registry_key(session_file: &Path) -> PathBuf {
+/// `session_file` made absolute, with `.` and `..` folded by text (Python's `abspath`). The
+/// lock path and the registry key both come from it, so that they always agree: a key that
+/// folds `..` while the lock path does not lets two files share one entry (review finding 40).
+fn folded_absolute(session_file: &Path) -> PathBuf {
     use std::path::Component;
     let absolute = std::path::absolute(session_file).unwrap_or_else(|_| session_file.to_path_buf());
-    let mut key = PathBuf::new();
+    let mut folded = PathBuf::new();
     for part in absolute.components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
-                key.pop();
+                folded.pop();
             }
-            other => key.push(other.as_os_str()),
+            other => folded.push(other.as_os_str()),
         }
     }
+    folded
+}
+
+/// The key of a session file in the registry: [`folded_absolute`], and on Windows in lower
+/// case (Python's `normcase(abspath(...))`), so that two spellings of one file are one lock in
+/// this process.
+fn registry_key(session_file: &Path) -> PathBuf {
+    let key = folded_absolute(session_file);
     if cfg!(windows) {
         PathBuf::from(key.to_string_lossy().to_lowercase())
     } else {
@@ -416,6 +424,56 @@ mod tests {
         let second = try_hold(&other).expect("re-entrant, not refused by itself");
         drop(second);
         drop(first);
+    }
+
+    #[test]
+    fn the_lock_path_and_the_key_fold_two_spellings_alike() {
+        // Review finding 40: the key folded `..` and the lock path did not.
+        let dir = tempfile::tempdir().unwrap();
+        let plain = dir.path().join("x.jsonl");
+        let other = dir.path().join("sub").join("..").join(".").join("x.jsonl");
+        assert_eq!(lock_path(&other), lock_path(&plain));
+        assert_eq!(registry_key(&other), registry_key(&plain));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_reached_through_a_link_and_dots_locks_the_lock_file_of_its_key() {
+        // Review finding 40: `D/link/../x.jsonl` (the OS goes to `D/real/x.jsonl`) and
+        // `D/x.jsonl` are one key. The entry of that key must lock `D/.locks/x.jsonl.lock`,
+        // or a second process takes `D/x.jsonl` while this one holds it.
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real").join("sub");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, dir.path().join("link")).unwrap();
+        let through_link = dir.path().join("link").join("..").join("x.jsonl");
+        let plain = dir.path().join("x.jsonl");
+        let first = try_hold(&through_link).unwrap();
+        let second = try_hold(&plain).unwrap();
+        let locked = match File::open(lock_path(&plain)) {
+            Ok(other_handle) => !os_lock::try_lock(&other_handle).unwrap(),
+            Err(_) => false,
+        };
+        assert!(locked, "the lock file of {} is locked", plain.display());
+        drop(second);
+        drop(first);
+    }
+
+    #[test]
+    fn the_holder_text_follows_the_client_name_and_leaves_no_old_tail() {
+        // Review finding 41 (2, 3): `set_client` keeps printable characters only, and a
+        // shorter holder text replaces a longer one whole.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("z.jsonl");
+        set_client(Some("long\u{202E}-client-name 1.0"));
+        drop(try_hold(&file).unwrap());
+        let holder = read_holder(&file).expect("the holder text");
+        assert_eq!(holder["client"], "long-client-name 1.0");
+        set_client(Some("b"));
+        drop(try_hold(&file).unwrap());
+        set_client(None);
+        let holder = read_holder(&file).expect("whole JSON, with no old tail");
+        assert_eq!(holder["client"], "b");
     }
 
     #[test]

@@ -639,6 +639,18 @@ impl Session {
                     "has a parentId ({parent}) that no entry has"
                 )));
             }
+            // The same for the target of a `leaf`: the leaf would move there, and the next
+            // entry of this process would hang under an id that no entry has (Python's
+            // `get_leaf_id` refuses it; review finding 39).
+            if entry_type(&entry) == "leaf"
+                && let Some(target) = str_of(&entry, "targetId")
+                && !self.by_id.contains_key(target)
+                && !batch_ids.contains(target)
+            {
+                return Err(invalid(format!(
+                    "has a targetId ({target}) that no entry has"
+                )));
+            }
             batch_ids.insert(id);
             parsed.push(entry);
         }

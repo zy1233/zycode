@@ -91,7 +91,12 @@ struct Client {
 
 impl Client {
     fn spawn(home: &Path, permission_answer: Value) -> Self {
+        Self::spawn_with_env(home, permission_answer, &[])
+    }
+
+    fn spawn_with_env(home: &Path, permission_answer: Value, env: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_pi-rust"))
+            .envs(env.iter().copied())
             .env("PI_HOME", home)
             .env_remove("ZYCODE_HOME")
             .env_remove("PI_USE_MOCK")
@@ -1033,9 +1038,19 @@ async fn chat_with_one_turn(
     bodies: Vec<String>,
     permission: &str,
 ) -> (Client, String, std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
+    chat_with_one_turn_and_env(home, bodies, permission, &[]).await
+}
+
+/// [`chat_with_one_turn`], with more environment variables for the agent.
+async fn chat_with_one_turn_and_env(
+    home: &Path,
+    bodies: Vec<String>,
+    permission: &str,
+    env: &[(&str, &str)],
+) -> (Client, String, std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
     let (url, requests) = fake_model(bodies).await;
     agent_toml(home, &url, permission);
-    let mut client = Client::spawn(home, json!({"outcome": "cancelled"}));
+    let mut client = Client::spawn_with_env(home, json!({"outcome": "cancelled"}), env);
     client
         .call("initialize", json!({"protocolVersion": 1}))
         .await;
@@ -1144,11 +1159,18 @@ async fn what_another_process_wrote_reaches_the_model_and_the_client() {
 
 #[tokio::test]
 async fn a_config_change_that_waits_for_the_chat_lock_does_not_hold_up_other_requests() {
-    // Review finding 29: the wait of the write (2 s) is async, and the reader goes on.
+    // Review finding 29: the wait of the write (2 s) is async, and the reader goes on. With one
+    // worker thread, a wait that blocks its thread would also stop the writer of the answers
+    // (review finding 41, 7).
     use zycode_harness::file_lock::try_hold;
     let home = tempfile::tempdir().unwrap();
-    let (mut client, session, path, _) =
-        chat_with_one_turn(home.path(), vec![text_reply("one")], "ask").await;
+    let (mut client, session, path, _) = chat_with_one_turn_and_env(
+        home.path(),
+        vec![text_reply("one")],
+        "ask",
+        &[("TOKIO_WORKER_THREADS", "1")],
+    )
+    .await;
     let held = try_hold(&path).unwrap();
     let both = format!(
         "{}\n{}\n",
@@ -1177,6 +1199,29 @@ async fn a_config_change_that_waits_for_the_chat_lock_does_not_hold_up_other_req
         )
         .await;
     assert!(level.get("result").is_some(), "{level}");
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_turn_waits_for_another_writer_that_lets_go_within_a_second() {
+    // Review finding 41 (6): Python's turn waits `RUN_WAIT` (1 s) for the lock.
+    use zycode_harness::file_lock::try_hold;
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, requests) = chat_with_one_turn(
+        home.path(),
+        vec![text_reply("one"), text_reply("two")],
+        "ask",
+    )
+    .await;
+    let held = try_hold(&path).unwrap();
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        drop(held);
+    });
+    let second = prompt(&mut client, &session, "second").await;
+    let_go.join().unwrap();
+    assert_eq!(second["result"]["stopReason"], "end_turn", "{second}");
+    assert_eq!(requests.lock().unwrap().len(), 2);
     assert_eq!(client.close().await, 0);
 }
 
