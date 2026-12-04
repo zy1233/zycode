@@ -109,8 +109,11 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
           () => app.texts().some((t) => t.includes("always-approve (trust required)")),
           { timeout: 5000 },
         );
-        // Close menu cleanly before continuing.
+        // Close menu cleanly and wait for exit animation before continuing.
         await app.press("id:menubar-session");
+        await app.waitUntil(() => !app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
 
         // 2. Explicitly grant Project Trust -> unlocks real git status, worktrees, and DiffView!
         await app.press("id:rm3-grant-trust-btn");
@@ -136,7 +139,11 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
           timeout: 5000,
         });
         await app.press("text:always-approve");
-        await app.waitUntil(() => app.dialogs().length >= 1, { timeout: 5000 });
+        await app.waitUntil(
+          () =>
+            app.dialogs().length >= 1 && !app.texts().some((t) => t.includes("Permission Mode")),
+          { timeout: 5000 },
+        );
         expect(app.texts().some((t) => t.includes("ask · think:"))).toBe(true);
 
         app.onDialog(() => "Enable Always-Approve");
@@ -150,7 +157,9 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
         });
         await app.press("text:always-approve");
         await app.waitUntil(
-          () => app.texts().some((t) => t.includes("always-approve · think:")),
+          () =>
+            app.texts().some((t) => t.includes("always-approve · think:")) &&
+            !app.texts().some((t) => t.includes("Permission Mode")),
           { timeout: 5000 },
         );
 
@@ -162,9 +171,12 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
         await app.press("text:Permission Mode");
         await app.waitUntil(() => app.texts().some((t) => t === "ask"), { timeout: 5000 });
         await app.press("text:ask");
-        await app.waitUntil(() => app.texts().some((t) => t.includes("ask · think:")), {
-          timeout: 5000,
-        });
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.includes("ask · think:")) &&
+            !app.texts().some((t) => t.includes("Permission Mode")),
+          { timeout: 5000 },
+        );
 
         // 3. Trigger real ApprovalBroker pause via /approve prompt and resolve from HITL Approval Center.
         await app.press("id:nav-ade-chat");

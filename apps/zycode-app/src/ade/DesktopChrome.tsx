@@ -470,13 +470,16 @@ function renderStyledMenuItems(rawItems: readonly MenuItemEntry[]): JSX.Element 
  * - On macOS, keeps the native top-of-screen system menu bar via `Menu.setApplicationMenu` while
  *   drawing the same unified 38pt Paper & Ink title bar beside the traffic lights.
  */
+const MENU_SECTION_LABELS = ["File", "Session", "Workspace", "Daemon", "View"] as const;
+
 export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopActions }) {
   const { store, actions } = props;
   const win = desktopAvailable ? currentWindow() : null;
   const activeMenu = signal<string | null>(null);
   const isMac = platform.os === "macos";
 
-  const sections = () => buildMenuSections(store, actions);
+  const sectionItems = (label: (typeof MENU_SECTION_LABELS)[number]): MenuItemEntry[] =>
+    buildMenuSections(store, actions).find((s) => s.label === label)?.items ?? [];
   const wsName = () => {
     const p = store.activeWorkspacePath();
     return p ? pathTail(p) : null;
@@ -513,8 +516,8 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
               desktop={{ windowDrag: false }}
               class="flex-row items-center gap-0.5"
             >
-              {sections().map((sec) => {
-                const isOpen = () => activeMenu() === sec.label;
+              {MENU_SECTION_LABELS.map((label) => {
+                const isOpen = () => activeMenu() === label;
                 return (
                   <BaseMenu
                     open={isOpen()}
@@ -527,19 +530,24 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
                     popupEndingClass={MENU_POPUP_ENDING}
                     onOpenChange={({ open }) => {
                       if (open) {
-                        activeMenu.set(sec.label);
-                      } else if (activeMenu() === sec.label) {
+                        activeMenu.set(label);
+                      } else if (activeMenu() === label) {
+                        activeMenu.set(null);
+                      }
+                    }}
+                    onClose={() => {
+                      if (activeMenu() === label) {
                         activeMenu.set(null);
                       }
                     }}
                     trigger={
                       <View
-                        testID={`menubar-${sec.label.toLowerCase()}`}
+                        testID={`menubar-${label.toLowerCase()}`}
                         role="menuitem"
-                        accessibilityLabel={`${sec.label} menu`}
+                        accessibilityLabel={`${label} menu`}
                         onMouseEnter={() => {
-                          if (activeMenu() !== null && activeMenu() !== sec.label) {
-                            activeMenu.set(sec.label);
+                          if (activeMenu() !== null && activeMenu() !== label) {
+                            activeMenu.set(label);
                           }
                         }}
                         class={
@@ -555,12 +563,12 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
                               : "text-xs font-medium text-sidebar-foreground"
                           }
                         >
-                          {sec.label}
+                          {label}
                         </Text>
                       </View>
                     }
                   >
-                    {renderStyledMenuItems(sec.items)}
+                    {renderStyledMenuItems(sectionItems(label))}
                   </BaseMenu>
                 );
               })}

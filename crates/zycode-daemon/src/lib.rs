@@ -193,12 +193,15 @@ impl DaemonState {
         let engine_choice = req
             .engine
             .unwrap_or_else(|| self.default_engine_name().to_owned());
+        let canonical_cwd = dunce::canonicalize(Path::new(&req.cwd))
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| req.cwd.clone());
         let requested_permission_mode = req.permission_mode.clone();
-        self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &req.cwd)?;
+        self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &canonical_cwd)?;
 
         let meta = SessionMeta {
             session_id: session_id.clone(),
-            cwd: req.cwd.clone(),
+            cwd: canonical_cwd.clone(),
             status: SessionStatus::Idle,
             engine: engine_choice.clone(),
             model: None,
@@ -224,7 +227,7 @@ impl DaemonState {
             let py = PythonAcpWorker::start(
                 &self.python_worker,
                 &self.home,
-                Path::new(&req.cwd),
+                Path::new(&canonical_cwd),
                 session_id.clone(),
                 Arc::clone(&bus),
                 requested_permission_mode.as_deref(),
@@ -321,6 +324,9 @@ impl DaemonState {
                     .map(|p| p.to_string_lossy().into_owned())
                     .unwrap_or_else(|_| ".".to_owned())
             });
+        let effective_cwd = dunce::canonicalize(Path::new(&effective_cwd))
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or(effective_cwd);
 
         let engine_choice = self.default_engine_name().to_owned();
         let requested_permission_mode = req.permission_mode.clone();
