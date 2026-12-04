@@ -2,8 +2,8 @@
  * The first-run guide (docs/specs/2026-11-04-vscode-extension-design.md, section 7). It adds no wire
  * item and no agent change: it reads what the agent already says, and it uses `--setup`.
  *
- * What the agent says, measured on the 0.9.0 binary with an empty home (packages/pi-agent-cli/AGENTS.md,
- * "First run"):
+ * What the agent says, measured on the 0.9.0 binary with an empty home (setup_command.py and
+ * auth_methods.py of the agent):
  * - no `agent.toml`: `session/new` answers `auth_required` (-32000), "No model is set. ...";
  * - a `[model]` whose key variable has no value: `auth_required`, "The variable NAME has no value. ...";
  * - a key that the provider rejects, a wrong model id, a wrong `base_url`: the session opens, and the

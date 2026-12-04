@@ -38,6 +38,6 @@ python scripts/tui_callgraph.py units --crate pi-shell
 | Topic | Document |
 |-------|----------|
 | How to install and use `zypi` | `docs/TUI-AND-CODE-AGENT.md` |
-| How `zypi` starts the agent, and the config files | `packages/pi-agent-cli/AGENTS.md` |
+| How `zypi` starts the agent, and the config files | `pi-pager/src/acp/spawn.rs`, `packages/pi-agent-cli/pi_agent_cli/config.py`, `packages/pi-agent-cli/agent.example.toml` |
 | Test counts, gates and the call-graph tools | `docs/baselines/tui.md` |
 | What was removed, and what is next | `docs/PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md` |

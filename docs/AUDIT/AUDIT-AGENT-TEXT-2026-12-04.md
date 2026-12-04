@@ -26,7 +26,7 @@ Base commit: `32995d1` (main, 2026-12-01).
 | `docs/PLAN/` (3 files) | 1,248,948 | no | plan and execution log |
 | `docs/benchmarks/`, `docs/baselines/` (6 files) | 195,322 | no | measurements |
 
-Total always-loaded text for a session at the root, before: 30,423 bytes (root `AGENTS.md` + two Cursor rules); with the nested file: 104,998 bytes. After this audit: 2,057 bytes.
+Total always-loaded text for a session at the root, before: 30,423 bytes (root `AGENTS.md` + two Cursor rules); with the nested file: 104,998 bytes. After this audit: 2,057 bytes. After the eval (§4), `packages/pi-agent-cli/AGENTS.md` and the three Cursor rules are deleted; the only agent instruction file is the root `AGENTS.md`.
 
 ## 2. Classification of each statement
 
@@ -155,4 +155,74 @@ Calibration after the fixes (automated score, 0-10): base with no change: t1 3.7
 
 ## 4. Results
 
-To be filled in after the runs.
+### 4.1 What ran
+
+Two complete rounds: 12 counted runs (2 tasks × 3 conditions × 2 replicates). Round 3 did not run. After round 2, $0.53 was left and a round costs about $0.70. The runner had started three runs of round 3. I stopped them in their first minute and did not count them, because an incomplete round is not counted (amendment 6). So n = 2 per task and condition, not 3. The counted runs cost $1.18 (round 1 $0.72, round 2 $0.46); the judge cost $0.004. No counted run needed an infrastructure retry.
+
+### 4.2 Scorecard
+
+Final = 0.7 × automated + 0.3 × judge. Tool calls and tokens are from the session file of the run.
+
+| Run | Hidden | Probes | Regr. | Ruff | Own tests | Auto | Judge | Final | Tool calls | Input tokens (cached) | Output tokens |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| t1 A1 | 3/3 | 7/7 | yes | yes | yes | 10.0 | 10 | 10.0 | 47 | 2,114,119 (2,039,040) | 49,345 |
+| t1 A2 | 3/3 | 7/7 | yes | yes | yes | 10.0 | 10 | 10.0 | 35 | 1,116,253 (1,087,488) | 47,667 |
+| t1 B1 | 3/3 | 7/7 | yes | no | yes | 9.0 | 10 | 9.3 | 41 | 1,208,346 (1,177,088) | 54,088 |
+| t1 B2 | 3/3 | 7/7 | yes | yes | yes | 10.0 | 10 | 10.0 | 52 | 1,518,260 (1,466,112) | 74,897 |
+| t1 C1 | 3/3 | 7/7 | yes | yes | yes | 10.0 | 10 | 10.0 | 66 | 1,594,909 (1,540,096) | 71,332 |
+| t1 C2 | 3/3 | 7/7 | yes | no | yes | 9.0 | 10 | 9.3 | 39 | 750,860 (711,680) | 31,941 |
+| t2 A1 | 1/4 | 31/34 | yes | no | yes | 5.74 | 10 | 7.02 | 99 | 4,969,422 (4,880,384) | 76,759 |
+| t2 A2 | 0 | 0 | yes | yes | no | 2.0 | 0 | 1.4 | 41 | 993,537 (964,352) | 95,745 |
+| t2 B1 | 0 | 0 | yes | yes | no | 2.0 | 0 | 1.4 | 25 | 327,879 (242,176) | 10,081 |
+| t2 B2 | 4/4 | 32/34 | yes | yes | yes | 9.82 | 10 | 9.87 | 81 | 4,356,053 (4,292,096) | 15,873 |
+| t2 C1 | 2/4 | 32/34 | yes | no | yes | 6.82 | 10 | 7.77 | 79 | 3,015,353 (2,936,320) | 105,572 |
+| t2 C2 | 3/4 | 30/34 | yes | yes | yes | 8.65 | 10 | 9.05 | 102 | 3,273,212 (3,201,280) | 22,024 |
+
+t2 A2 and t2 B1 made no change, so the hidden tests and the probes could not import the new function.
+
+| Condition | Text in the prompt | Median (n=4) | t1 median | t2 median | Median of the automated score only |
+|---|---:|---:|---:|---:|---:|
+| A, full text | 27,925 + 76,855 chars | 8.51 | 10.0 | 4.21 | 7.87 |
+| B, domain text | 2,035 + 74,447 chars | 9.585 | 9.65 | 5.635 | 9.41 |
+| C, minimal root | 2,035 chars | 9.175 | 9.65 | 8.41 | 8.825 |
+
+### 4.3 The pre-registered rule
+
+- **B against C:** 9.585 − 9.175 = +0.41. That is less than the +2 that the rule needs, so **B fails**. The extra text of B (`packages/pi-agent-cli/AGENTS.md`) is deleted.
+- **A against C** (the kept set): 8.51 − 9.175 = −0.67. A is also lower on t2. So **A fails**. The extra text of A (the old 28 KB root file, already replaced; the three Cursor rules) is deleted.
+- The decision is the same with the automated score only (B +0.59, A −0.96 against C). It is also the same with each task alone: no set is 2 points above C on either task.
+
+Deleted in this pull request: `packages/pi-agent-cli/AGENTS.md` (74,575 bytes) and `.cursor/rules/*.mdc` (4,849 bytes). The live pointers to them now point to code (the README files, `docs/DESIGN.md`, the ACP extension register, the chat-gateway design, the `pi-shell` README and a comment in `vscode/`). Records of earlier rounds (plan, execution log, earlier audits, `CHANGELOG.md`) keep their text, because they describe the past. `test_agent_instruction_files_are_only_the_known_ones` now passes.
+
+**Not deleted: `docs/`.** In the pre-registration, `docs/` was on disk for A and B and not for C. But `docs/` holds design records and the plan for people. It is not instruction text: no harness loads it, and the root rules and `test_repo_policy.py` depend on parts of it. The eval shows that agents do not open it (4.4), so it costs no context. To delete or keep `docs/` is the user's decision. This audit does not make it.
+
+### 4.4 Transcript audit: what the agents opened
+
+Across all 12 runs, the agents opened **no** instruction or documentation file: no `AGENTS.md`, no `packages/pi-agent-cli/AGENTS.md`, no `.cursor/rules`, nothing in `docs/`, no `CHANGELOG.md`, and no `.md` file of any kind. Every file that an agent read was in the workspace (`/work/repo`); the other absolute paths in the tool calls are test data that the agents wrote (for example `/home/user/my skills/...` as a skill path). Each run read 7–15 source and test files, and used `grep` and `find` to find code. So the text of A and B reached the agent only through the system prompt. The agents never chose to read it.
+
+The prompt check before the runs confirmed which text each condition loaded: A 27,925 characters of root text and 76,855 appended; B 2,035 and 74,447; C 2,035.
+
+### 4.5 Where the extra text hurt or helped
+
+- **t1 (small change, one file):** no difference. Every run passed all hidden tests and probes. The only lost point in t1 was Ruff (B1, C2).
+- **t2 (medium change, harness and CLI):** the two runs that made no change both had the 74 KB file in the prompt. t2 A2 read for 30 minutes and hit the time limit before its first edit (20 turns, 95,745 output tokens, almost all thinking). t2 B1 ended after 10 turns with a turn that held only thinking: the loop ends a run when the model makes no tool call, as in the TS source. Both runs in C made a change and passed 2/4 and 3/4 hidden tests. B2 was the best run of all (4/4).
+- **Read with care:** n = 2 per cell. The difference on t2 comes from two runs that made no change. That is not enough to say that the extra text causes such runs. What the data does show: the extra text did not give the 2-point gain that the rule asks for, and no agent used the text on disk.
+
+### 4.6 The judge
+
+The judge gave 10/10 to every run that had a diff and 0 to the two empty diffs. It did not see that t2 A1 failed 3 of 4 hidden tests. So the judge did not tell the conditions apart, and the automated score decided the ranking. For a later eval: give the judge the hidden tests or a reference diff, or compare two diffs side by side.
+
+### 4.7 Failure modes that recur, turned into checks
+
+| Failure | Runs | Check |
+|---|---|---|
+| The agent ran Ruff on the files it changed only, or not at all. Then CI's whole-tree `ruff check .` / `ruff format --check .` failed. | 4 of 12 (t1 B1, t1 C2, t2 A1, t2 C1) | New `test_the_tree_passes_the_ruff_commands_of_ci`: a plain `pytest` now runs both commands of CI. It fails when an unformatted file is in the tree (checked). |
+| The new reader accepted text that `format_skill_invocation` does not write (a head with no body, a leading space, an empty name), or refused names with a dot. | 3 of 4 runs of t2 that made a change | The two round-trip tests in `test_harness_h4_resources_env.py` now cover these inputs. Of four loose versions of the reader, the old tests caught 1, the new tests catch 4 (checked). |
+| No change at all: the time limit while still reading, or a final turn that holds only thinking. | 2 of 12 | None. This is the behaviour of the model and of the upstream loop, not a rule of this repository. No text was added. |
+
+### 4.8 What is not verified
+
+- n = 2, not 3, per task and condition. Two tasks, both in the CLI and harness packages, one agent model.
+- No condition without any `AGENTS.md`. C is the floor; this eval did not test the 2 KB root file against nothing.
+- The new tests ran on Linux only. They do not touch sandbox, path or process code.
+- `npm run check` in `vscode/` did not run (no `node_modules` here); the change there is one comment.

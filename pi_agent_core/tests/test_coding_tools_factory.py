@@ -65,7 +65,7 @@ def test_create_all_tools_covers_every_name(tmp_path):
     assert all(tools[name].name == name for name in tools)
 
 
-# --- agent-loop integration (event-contract invariants, AGENTS.md #1/#2) ---
+# --- agent-loop integration (the event contract and the order of parallel results) ---
 
 
 async def _read_tool_stream(model, context, options=None):

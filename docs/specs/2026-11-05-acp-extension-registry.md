@@ -87,7 +87,7 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 - **Read by.** `_chosen_session_id` in `agent.py`.
 - **Tests.** `test_session_chosen_id.py`; `test_acp_stdio_contract.py` (`test_a_client_can_choose_the_id_of_a_new_session_and_a_taken_id_is_refused`, with a live process); `python_agent_e2e.rs` (the id is used, and a taken id is refused).
 - **Status.** In use. Plan decision 3: the agent uses the id and refuses a duplicate. ACP v1 has no field for it: `NewSessionRequest` has `cwd`, `additionalDirectories`, `mcpServers` and `_meta`.
-- **More.** The checks that the agent makes, and what they cost: `packages/pi-agent-cli/AGENTS.md`, section "Extensions beyond ACP v1".
+- **More.** The checks that the agent makes, and what they cost: `_chosen_session_id` and `_create_session_with_id` in `agent.py`, and `test_session_chosen_id.py`.
 
 ### X3. `_meta["pi/cwd"]` in the response that opens a session
 
@@ -105,7 +105,7 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 - **Sent by.** `_session_response_meta` in `agent.py`.
 - **Read by.** The pager, as the last fallback: `parse_session_response_models` in `app/effects/helpers.rs` uses the keys only when the response has no `models` and no `model` config option. The agent always sends the `model` option, so the pager does not use these keys with this agent.
 - **Tests.** `test_acp_agent.py` (`test_session_responses_include_model_meta`), `test_blank_session_reopen.py`, `test_session_chosen_id.py`.
-- **Status.** Legacy, kept for clients that do not know config options (`packages/pi-agent-cli/AGENTS.md`, section "Model selection"). The plan keeps and registers them (ADR4). The standard equivalent is the `model` config option (category `model`). No decision gives a date for their removal.
+- **Status.** Legacy, kept for clients that do not know config options (the `model` config option of `new_session`, `load_session` and `resume_session` in `agent.py`). The plan keeps and registers them (ADR4). The standard equivalent is the `model` config option (category `model`). No decision gives a date for their removal.
 
 ### X5. `_meta.isReplay` on replayed updates
 
