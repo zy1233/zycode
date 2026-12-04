@@ -50,9 +50,10 @@ RUNS = ROOT / "runs"
 WORK = Path("/work")  # where a replicate's folder is mounted inside its namespace
 PYTHON = "/usr/bin/python3.12"
 CA = ROOT / "ca-bundle.crt"
+RUFF = ROOT / "bin" / "ruff"  # the version that CI pins
 ORIGINAL = "32995d1"  # the commit whose instruction text is condition A
 AGENT_MODEL = "deepseek/deepseek-v4-flash"
-JUDGE_MODEL = "openai/gpt-5.4-mini"
+JUDGE_MODEL = "qwen/qwen3-235b-a22b-2507"
 AGENT_TIMEOUT = 1800
 CONDITIONS = ("A", "B", "C")
 HIDE = ("/home/user", "/root", "/tmp")  # tmpfs over these inside a replicate's namespace
@@ -144,6 +145,12 @@ def _strip_text_tests(repo: Path) -> None:
 def build_base(task_name: str, dest: Path, *, code_only: bool = False) -> None:
     copy_tree(dest)
     TASKS[task_name].remove(dest)
+    if not code_only:
+        _strip_text_tests(dest)
+    # Taking the feature out leaves unused imports and blank lines; the tree before the
+    # feature was clean, so this tidies only what the removal touched.
+    sh([str(RUFF), "check", "-q", "--fix", "."], cwd=dest)
+    sh([str(RUFF), "format", "-q", "."], cwd=dest)
     if code_only:  # the agent program under test: code only, no text that differs by condition
         for child in dest.iterdir():
             if child.name not in {"pi_agent_core", "packages", "pyproject.toml", "LICENSE"}:
@@ -151,8 +158,6 @@ def build_base(task_name: str, dest: Path, *, code_only: bool = False) -> None:
         for md in dest.rglob("*.md"):
             if md.name != "README.md":  # the package builds need their README
                 md.unlink()
-    else:
-        _strip_text_tests(dest)
 
 
 def apply_condition(repo: Path, task_name: str, cond: str, run_dir: Path) -> Path | None:
@@ -225,6 +230,8 @@ def prepare_harness() -> None:
             ],
             cwd=dest,
         )
+        site = next((dest / ".venv/lib").glob("python3.*/site-packages"))
+        shutil.copy2(Path(__file__).resolve().parent / "sitecustomize.py", site)
 
 
 AGENT_TOML = f"""permission = "always-approve"
@@ -314,6 +321,14 @@ def run_agent(run_dir: Path) -> None:
     (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
 
 
+INFRA_ERRORS = ("Connection error", "Rate limit", "rate_limit", "502 Bad Gateway", "503 Service")
+
+
+def infrastructure_failure(run_dir: Path) -> bool:
+    log = (run_dir / "agent.log").read_text(errors="replace")[-3000:]
+    return any(marker in log for marker in INFRA_ERRORS)
+
+
 # --- grading -------------------------------------------------------------------------------
 
 
@@ -331,6 +346,7 @@ def _junit(path: Path) -> dict:
 def _pytest(run_dir: Path, args: str, xml: str, timeout: int = 1500) -> dict:
     script = (
         f"cd {WORK}/repo && .venv/bin/python -m pytest -q -p no:cacheprovider "
+        "--continue-on-collection-errors "
         f"--junitxml={WORK}/{xml} {args}"
     )
     with open(run_dir / f"{xml}.log", "w") as log:
@@ -359,7 +375,7 @@ def grade(run_dir: Path) -> dict:
     # Lint and regression first, on the tree as the agent left it.
     lint = in_namespace(
         run_dir,
-        f"cd {WORK}/repo && .venv/bin/ruff check -q . && .venv/bin/ruff format -q --check .",
+        f"cd {WORK}/repo && {RUFF} check -q . && {RUFF} format -q --check .",
         hide=True,
     )
     score["ruff_ok"] = lint.returncode == 0
@@ -398,6 +414,7 @@ def grade(run_dir: Path) -> dict:
         own_ok = passes["tests"] > 0 and passes["failed"] == 0 and before["failed"] > 0
         score["own_tests"] = {"after": passes, "before": before}
         sh(["git", "checkout", "HEAD", "--", "."], cwd=repo)
+        sh(["git", "clean", "-fdq", "-e", ".venv"], cwd=repo)
         sh(["git", "apply", "--index", str(run_dir / "patch.diff")], cwd=repo, check=False)
     score["own_tests_ok"] = own_ok
 
@@ -597,7 +614,35 @@ def report() -> dict:
             }
     out = {"rows": rows, "summary": summary}
     (ROOT / "report.json").write_text(json.dumps(out, indent=2))
+    (ROOT / "scorecard.md").write_text(scorecard(rows, summary))
     return out
+
+
+def scorecard(rows: list[dict], summary: dict) -> str:
+    head = (
+        "| Run | Hidden | Probes | Regr. | Ruff | Own tests | Auto | Judge | Final "
+        "| Tool calls | AGENTS.md | cli/AGENTS.md | .cursor | docs/ | CHANGELOG "
+        "| In / cached / out tokens |\n"
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+    )
+    lines = []
+    for r in sorted(rows, key=lambda r: (r["task"], r["cond"], r["rep"])):
+        a = r["audit"]
+        refs = a["instruction_refs"]
+        u = a["usage"]
+        lines.append(
+            f"| {r['task']} {r['cond']}{r['rep']} | {r['hidden']} | {r['probes']} "
+            f"| {'yes' if r['regression_ok'] else 'no'} | {'yes' if r['ruff_ok'] else 'no'} "
+            f"| {'yes' if r['own_tests_ok'] else 'no'} | {r['auto']} | {r['judge']} | {r['final']} "
+            f"| {a['tool_calls']} | {refs['AGENTS.md']} | {refs['cli/AGENTS.md']} "
+            f"| {refs['.cursor/rules']} | {refs['docs/']} | {refs['CHANGELOG.md']} "
+            f"| {u['input']} / {u['cacheRead']} / {u['output']} |"
+        )
+    medians = "\n".join(
+        f"- {c}: median {v['median']} (n={v['n']}); per task {v['per_task']}"
+        for c, v in summary.items()
+    )
+    return head + "\n".join(lines) + "\n\n" + medians + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -618,8 +663,16 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "prepare-harness":
         prepare_harness()
     elif args.cmd == "run":
-        run_dir = prepare_run(args.task, args.cond, args.rep)
-        run_agent(run_dir)
+        # Pre-registered: a run that the network or the provider ended is run again, fresh.
+        for attempt in range(1, 4):
+            run_dir = prepare_run(args.task, args.cond, args.rep)
+            run_agent(run_dir)
+            if not infrastructure_failure(run_dir):
+                break
+            shutil.copytree(run_dir, RUNS.parent / "infra-failures" / f"{run_dir.name}-{attempt}")
+        meta = json.loads((run_dir / "meta.json").read_text())
+        meta["attempts"] = attempt
+        (run_dir / "meta.json").write_text(json.dumps(meta, indent=2))
         print(json.dumps(grade(run_dir)["auto"]))
     elif args.cmd == "grade":
         print(json.dumps(grade(RUNS / args.run), indent=2))

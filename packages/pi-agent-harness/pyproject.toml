@@ -38,7 +38,7 @@ Repository = "https://github.com/zy1233/zycode"
 Issues = "https://github.com/zy1233/zycode/issues"
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "ruff>=0.11"]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "ruff==0.16.0"]
 
 [tool.uv.sources]
 pi-agent-core-lc = { workspace = true }

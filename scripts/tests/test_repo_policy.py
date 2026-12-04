@@ -375,3 +375,19 @@ def test_pyproject_lists_markdown_it_for_these_tests():
     # The bold lint needs markdown-it-py; the chat gateway installs it in CI.
     data = tomllib.loads((REPO / "packages" / "pi-chat-gateway" / "pyproject.toml").read_text())
     assert any(d.startswith("markdown-it-py") for d in data["project"]["dependencies"])
+
+
+def test_the_dev_extra_installs_the_ruff_that_ci_runs():
+    """A newer local Ruff can format differently from CI; one pin for both."""
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    pinned = re.search(r'pip install "ruff==([\d.]+)"', ci)
+    assert pinned, "the CI lint job no longer pins Ruff"
+    for path in [REPO / "pyproject.toml", *sorted((REPO / "packages").glob("*/pyproject.toml"))]:
+        extras = tomllib.loads(path.read_text())["project"].get("optional-dependencies", {})
+        for name, deps in extras.items():
+            for dep in deps:
+                if re.match(r"ruff\b", dep):
+                    assert dep == f"ruff=={pinned.group(1)}", (
+                        f"{_rel(path)} [{name}] has {dep!r}; "
+                        f"pin ruff=={pinned.group(1)} as ci.yml does"
+                    )

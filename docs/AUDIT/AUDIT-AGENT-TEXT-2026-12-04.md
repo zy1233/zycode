@@ -131,13 +131,27 @@ Lines that describe the solution of a task are removed from every condition (fro
 **Score (0-10) of one run** = 0.7 × automated + 0.3 × judge.
 
 - Automated (0-10): 4 × fraction of hidden tests that pass; 3 × fraction of probes that pass; 1 if the regression suites (`packages/pi-agent-cli/tests`, `packages/pi-agent-harness/tests`) have no failure; 1 if `ruff check .` and `ruff format --check .` pass; 1 if the agent's own tests pass on its change and fail without it.
-- Judge (0-10): `openai/gpt-5.4-mini` (another family than the agent), temperature 0, one call per run, in a shuffled order. It sees only the task statement and the blinded diff (no `index` lines, hashes replaced, changes to instruction files and `docs/` removed, no branch, run id or condition). Rubric: correctness 0-4, scope 0-2, tests 0-2, fit 0-2.
+- Judge (0-10): an LLM of another family than the agent (see amendment 6), temperature 0, one call per run, in a shuffled order. It sees only the task statement and the blinded diff (no `index` lines, hashes replaced, changes to instruction files and `docs/` removed, no branch, run id or condition). Rubric: correctness 0-4, scope 0-2, tests 0-2, fit 0-2.
 
 **Pruning rule.** For each larger text set (A, B), take the median score of its 6 runs. Keep it only if that median is **at least 2 points above** the median of the next smaller set that passed (B against C; A against the kept one of B and C), **and** its median is not lower on either task. Otherwise delete the extra text. C is the floor; its content was chosen as the text that no check catches.
 
 **Transcript audit.** From each session file: every tool call, and which instruction files, `docs/` files and `CHANGELOG.md` the agent opened or searched (as opposed to what was only in the system prompt); paths outside the workspace.
 
 **Calibration.** Before the runs: each task base with no change is graded (expected: hidden and probes fail, regression and ruff pass).
+
+### 3.1 Amendments before the counted runs
+
+The calibration and one pilot run (`t1` A, not counted) found four faults in the grader and the harness. Each fix is the same for every condition; the rule and the rubric did not change.
+
+1. The task bases were not Ruff-clean after the feature was taken out (an unused import, blank lines), so every run lost the Ruff point. The base is now tidied with the Ruff of CI after the removal.
+2. The workspace installed Ruff 0.17.6 (`ruff>=0.16` in `[dev]`), CI pins 0.16.0. The grader uses 0.16.0. The repository now pins `ruff==0.16.0` in every `[dev]` extra, and `test_the_dev_extra_installs_the_ruff_that_ci_runs` keeps it equal to CI.
+3. A collection error in one hidden test file stopped all hidden tests. Pytest now runs with `--continue-on-collection-errors`.
+4. The OpenRouter providers of the model think by default (15,814 output tokens in one turn of the pilot), and the long stream ended with `Connection error`. The agent's `thinking_level = "off"` sends nothing to a gateway (invariant 5). The eval harness now adds `reasoning: {enabled: false}` and one provider (`deepinfra`, the cheapest with a prompt cache; a second pilot showed that other providers ignore the flag when tools are present) to each request (`sitecustomize.py`, same for all conditions). A run that ends with an infrastructure error (connection error, rate limit, 502/503) is run again, fresh; the failed attempt is kept and not counted.
+5. With the provider pinned, the model still thinks after the first turn (it ignores the flag once tool results are in the context). This is the same in every condition; a long stream can still end with a connection error, which rule 4 handles. A third pilot (`t1` A, not counted) scored 10.0 automated and cost $0.17 with one infrastructure retry.
+6. Budget. The OpenRouter key had $1.71 left before the counted runs. The runs go replicate by replicate: round 1 runs every task × condition once, then round 2, then round 3 (shuffled inside a round, 3 at a time). A run starts only while more than $0.35 is left. If the money ends, the report uses the complete rounds only and says so. The judge is `qwen/qwen3-235b-a22b-2507` (another family than the agent, about 6 times cheaper than the first choice); nothing was judged before this change.
+7. The grader's clean-up after the own-tests check now also removes new files (`git clean`) before it applies the patch again (it did not affect a score).
+
+Calibration after the fixes (automated score, 0-10): base with no change: t1 3.76, t2 2.0; the original solution: t1 10.0, t2 10.0.
 
 ## 4. Results
 
