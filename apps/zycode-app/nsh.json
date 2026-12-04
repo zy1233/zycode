@@ -5,6 +5,21 @@
   "build": 1,
   "icon": "assets/icon.png",
   "singleInstance": true,
+  "window": {
+    "title": "zycode — Agent Development Environment",
+    "defaultSize": {
+      "width": 1280,
+      "height": 820
+    },
+    "minSize": {
+      "width": 900,
+      "height": 600
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 38
+    }
+  },
   "theme": {
     "cssVars": {
       "theme": {

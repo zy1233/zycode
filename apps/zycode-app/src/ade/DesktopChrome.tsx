@@ -1,6 +1,16 @@
-import { appInfo, platform, Text, View } from "nsh";
-import { Button } from "nsh/base";
-import { isAvailable as desktopAvailable, Menu, type MenuItem } from "nsh/desktop";
+import { appInfo, type JSX, keymap, platform, signal, Text, View } from "nsh";
+import {
+  Button,
+  Menu as BaseMenu,
+  MenuItem as BaseMenuItem,
+  MenuSeparator,
+  Submenu,
+} from "nsh/base";
+import {
+  currentWindow,
+  isAvailable as desktopAvailable,
+  type MenuItem,
+} from "nsh/desktop";
 import type { AdeStore } from "./store";
 
 export interface DesktopActions {
@@ -10,13 +20,36 @@ export interface DesktopActions {
   quitApp: () => void;
 }
 
+type MenuItemEntry = MenuItem | null | undefined | false;
+type ActionMenuItem = Exclude<MenuItem, { type: "separator" }>;
+
+function isSeparator(item: MenuItem): item is { type: "separator" } {
+  return "type" in item && item.type === "separator";
+}
+
+function formatShortcut(shortcut?: string): string | null {
+  if (!shortcut) return null;
+  try {
+    return keymap.label(shortcut);
+  } catch {
+    return shortcut;
+  }
+}
+
+function pathTail(p: string): string {
+  const clean = p.replace(/[\\/]+$/, "");
+  const parts = clean.split(/[\\/]/);
+  return parts[parts.length - 1] || p;
+}
+
 export function buildMenuSections(
   store: AdeStore,
   actions: DesktopActions,
-): { label: string; items: (MenuItem | null | undefined | false)[] }[] {
+): { label: string; items: MenuItemEntry[] }[] {
   const isDev = appInfo().development;
   const activeSnap = store.activeSnapshot();
-  const activeMode = activeSnap?.session_meta.permission_mode ?? store.configSummary()?.permission ?? "ask";
+  const activeMode =
+    activeSnap?.session_meta.permission_mode ?? store.configSummary()?.permission ?? "ask";
   const activeThinking =
     activeSnap?.session_meta.thinking_level ?? store.configSummary()?.thinking_level ?? "off";
   const home = store.homeInfo();
@@ -122,13 +155,19 @@ export function buildMenuSections(
           label: "Diff Reviewer",
           shortcut: "mod+2",
           checked: store.activeTab() === "diff",
-          onSelect: () => store.activeTab.set("diff"),
+          onSelect: () => {
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("diff");
+          },
         },
         {
           label: `HITL Approvals (${store.allPendingApprovals().length})`,
           shortcut: "mod+3",
           checked: store.activeTab() === "approvals",
-          onSelect: () => store.activeTab.set("approvals"),
+          onSelect: () => {
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("approvals");
+          },
         },
         { type: "separator" },
         {
@@ -166,6 +205,7 @@ export function buildMenuSections(
         {
           label: "Force Stop Daemon",
           disabled: !store.connected(),
+          destructive: true,
           onSelect: () => void store.drainAndRestartDaemon(true),
         },
         { type: "separator" },
@@ -224,7 +264,7 @@ export function buildMenuSections(
 export function buildApplicationMenu(
   store: AdeStore,
   actions: DesktopActions,
-): (MenuItem | null | undefined | false)[] {
+): MenuItemEntry[] {
   const sections = buildMenuSections(store, actions);
   const editMenu: MenuItem = {
     label: "Edit",
@@ -249,7 +289,10 @@ export function buildApplicationMenu(
           {
             label: "Settings...",
             shortcut: "mod+,",
-            onSelect: () => store.activeTab.set("settings"),
+            onSelect: () => {
+              store.setupWizardOpen.set(false);
+              store.activeTab.set("settings");
+            },
           },
           { type: "separator" },
           { role: "hide" },
@@ -279,7 +322,7 @@ export function buildApplicationMenu(
 export function buildTrayMenu(
   store: AdeStore,
   actions: DesktopActions,
-): (MenuItem | null | undefined | false)[] {
+): MenuItemEntry[] {
   const status = store.daemonStatus();
   const statusLabel = store.connected()
     ? `Daemon Online · PID ${status?.pid ?? "?"} (${store.sessions().length} session(s))`
@@ -335,50 +378,208 @@ export function buildTrayMenu(
   ];
 }
 
+const MENU_POPUP_CLASS =
+  "min-w-56 rounded-xl border border-border bg-popover p-1.5 gap-0.5 shadow-lg transition-all duration-150";
+const MENU_POPUP_STARTING = "opacity-0 scale-95 -translate-y-1";
+const MENU_POPUP_ENDING = "opacity-0 scale-95";
+const MENU_ROW_CLASS =
+  "min-h-7 flex-row items-center justify-between gap-5 rounded-md px-2.5 py-1 hover:bg-accent focus:bg-accent active:opacity-80 disabled:opacity-45";
+
+function renderStyledMenuItems(rawItems: readonly MenuItemEntry[]): JSX.Element {
+  const items = rawItems.filter((x): x is MenuItem => Boolean(x));
+  const hasChecks = items.some(
+    (it) => !isSeparator(it) && (it as ActionMenuItem).checked !== undefined,
+  );
+
+  return (
+    <>
+      {items.map((item) => {
+        if (isSeparator(item)) {
+          return <MenuSeparator class="my-1 h-px bg-border" />;
+        }
+
+        if (item.submenu && item.submenu.length > 0) {
+          return (
+            <Submenu
+              offset={6}
+              disabled={item.disabled}
+              trigger={
+                <View class={MENU_ROW_CLASS}>
+                  <View class="flex-row items-center gap-2">
+                    {hasChecks ? <View class="w-3.5" /> : null}
+                    <Text class="text-xs text-popover-foreground">{item.label ?? ""}</Text>
+                  </View>
+                  <Text class="text-xs text-muted-foreground">›</Text>
+                </View>
+              }
+            >
+              {renderStyledMenuItems(item.submenu)}
+            </Submenu>
+          );
+        }
+
+        const shortcutText = formatShortcut(item.shortcut);
+        return (
+          <BaseMenuItem
+            disabled={item.disabled}
+            checked={item.checked}
+            onSelect={item.onSelect}
+            class={MENU_ROW_CLASS}
+          >
+            <View class="flex-row items-center gap-2">
+              {hasChecks ? (
+                <View class="w-3.5 items-center justify-center">
+                  {item.checked ? (
+                    <Text class="text-xs font-semibold text-primary">✓</Text>
+                  ) : null}
+                </View>
+              ) : null}
+              <Text
+                class={
+                  item.destructive
+                    ? "text-xs font-medium text-destructive"
+                    : "text-xs text-popover-foreground"
+                }
+              >
+                {item.label ?? ""}
+              </Text>
+            </View>
+            {shortcutText ? (
+              <Text class="text-xs text-muted-foreground">{shortcutText}</Text>
+            ) : null}
+          </BaseMenuItem>
+        );
+      })}
+    </>
+  );
+}
+
 /**
- * In-window desktop menu bar shown on Windows and Linux (on macOS, the native system menu bar
- * at the top of the display is populated by `Menu.setApplicationMenu`).
+ * Unified custom-drawn title bar & Paper & Ink styled menu bar shared across Windows, macOS, and Linux.
+ * - Uses NSH's hidden title bar (`titleBar={{ style: "hidden", height: 38 }}`) so native window
+ *   behaviors stay intact on every OS: macOS traffic lights & full-screen/tile menu, Windows 11
+ *   caption buttons & Snap Layouts, GTK window buttons, edge resize, Aero Snap, and drag/double-click.
+ * - On Windows and Linux, renders Paper & Ink styled `nsh/base` dropdown menus (with hover-to-switch,
+ *   keyboard navigation, cascading submenus, checkmarks, and formatted shortcuts) right in the title bar.
+ * - On macOS, keeps the native top-of-screen system menu bar via `Menu.setApplicationMenu` while
+ *   drawing the same unified 38pt Paper & Ink title bar beside the traffic lights.
  */
-export function DesktopMenuBar(props: { store: AdeStore; actions: DesktopActions }) {
+export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopActions }) {
   const { store, actions } = props;
-  if (platform.os === "macos") {
-    return null;
-  }
+  const win = desktopAvailable ? currentWindow() : null;
+  const activeMenu = signal<string | null>(null);
+  const isMac = platform.os === "macos";
 
   const sections = () => buildMenuSections(store, actions);
+  const wsName = () => {
+    const p = store.activeWorkspacePath();
+    return p ? pathTail(p) : null;
+  };
+
+  const titleArea = () => win?.titleBar() ?? { height: 38, left: 0, right: 0 };
+  const barHeight = () => Math.max(38, titleArea().height || 38);
+  const leftInset = () => titleArea().left + 12;
+  const rightInset = () => titleArea().right + 10;
 
   return (
     <View
       testID="desktop-menu-bar"
-      role="menubar"
-      class="flex-row items-center justify-between border-b border-sidebar-border bg-sidebar px-2.5 py-1"
+      desktop={{ windowDrag: true }}
+      style={{
+        height: barHeight(),
+        paddingLeft: leftInset(),
+        paddingRight: rightInset(),
+      }}
+      class="flex-row items-center justify-between border-b border-sidebar-border bg-sidebar"
     >
-      <View class="flex-row items-center gap-0.5">
-        {sections().map((sec) => (
-          <Button
-            testID={`menubar-${sec.label.toLowerCase()}`}
-            role="menuitem"
-            accessibilityLabel={`${sec.label} menu`}
-            onPress={() => {
-              if (desktopAvailable) {
-                void Menu.popup(sec.items);
-              } else if (sec.label === "File") {
-                store.setupWizardOpen.set(true);
-              }
-            }}
-            class="min-h-7 justify-center rounded-md bg-transparent px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Text class="text-xs font-medium text-sidebar-foreground">{sec.label}</Text>
-          </Button>
-        ))}
+      {/* Left: Brand emblem + styled dropdown menubar (Windows/Linux) or sidebar toggle (macOS) */}
+      <View class="flex-row items-center gap-2">
+        <View class="flex-row items-center gap-1.5 pr-0.5">
+          <View class="h-2.5 w-2.5 rounded-full bg-primary" />
+          <Text class="text-xs font-semibold text-sidebar-foreground">zycode</Text>
+        </View>
+
+        {!isMac ? (
+          <>
+            <View class="h-3.5 w-px bg-sidebar-border" />
+            <View
+              role="menubar"
+              desktop={{ windowDrag: false }}
+              class="flex-row items-center gap-0.5"
+            >
+              {sections().map((sec) => {
+                const isOpen = () => activeMenu() === sec.label;
+                return (
+                  <BaseMenu
+                    open={isOpen()}
+                    placement="bottom"
+                    align="start"
+                    offset={4}
+                    margin={8}
+                    popupClass={MENU_POPUP_CLASS}
+                    popupStartingClass={MENU_POPUP_STARTING}
+                    popupEndingClass={MENU_POPUP_ENDING}
+                    onOpenChange={({ open }) => {
+                      if (open) {
+                        activeMenu.set(sec.label);
+                      } else if (activeMenu() === sec.label) {
+                        activeMenu.set(null);
+                      }
+                    }}
+                    trigger={
+                      <View
+                        testID={`menubar-${sec.label.toLowerCase()}`}
+                        role="menuitem"
+                        accessibilityLabel={`${sec.label} menu`}
+                        onMouseEnter={() => {
+                          if (activeMenu() !== null && activeMenu() !== sec.label) {
+                            activeMenu.set(sec.label);
+                          }
+                        }}
+                        class={
+                          isOpen()
+                            ? "min-h-7 justify-center rounded-md bg-sidebar-accent px-2.5 py-1 focus-visible:ring-2 focus-visible:ring-ring"
+                            : "min-h-7 justify-center rounded-md bg-transparent px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        }
+                      >
+                        <Text
+                          class={
+                            isOpen()
+                              ? "text-xs font-semibold text-sidebar-accent-foreground"
+                              : "text-xs font-medium text-sidebar-foreground"
+                          }
+                        >
+                          {sec.label}
+                        </Text>
+                      </View>
+                    }
+                  >
+                    {renderStyledMenuItems(sec.items)}
+                  </BaseMenu>
+                );
+              })}
+            </View>
+          </>
+        ) : null}
       </View>
 
-      <View class="flex-row items-center gap-2 pr-1">
+      {/* Center: Draggable window title & workspace context (double-click to maximize) */}
+      <View
+        desktop={{ windowDrag: true }}
+        class="flex-1 flex-row items-center justify-center px-3"
+      >
+        <Text class="line-clamp-1 text-xs text-muted-foreground">
+          {wsName() ? wsName()! : isMac ? "Agent Development Environment" : ""}
+        </Text>
+      </View>
+
+      {/* Right: Contextual setup pills & sidebar toggle (padded clear of native window controls) */}
+      <View desktop={{ windowDrag: false }} class="flex-row items-center gap-1.5">
         {store.homeInfo()?.needs_migration ? (
           <Button
             testID="menubar-migrate-btn"
             onPress={() => void store.migrateLegacyHome(false)}
-            class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-6 justify-center rounded-md bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Text class="text-xs font-medium text-primary-foreground">Migrate ~/.pi-python</Text>
           </Button>
@@ -391,15 +592,26 @@ export function DesktopMenuBar(props: { store: AdeStore; actions: DesktopActions
               store.setupWizardOpen.set(true);
               store.activeTab.set("chat");
             }}
-            class="min-h-7 justify-center rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-6 justify-center rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Text class="text-xs font-medium text-foreground">Setup Model</Text>
           </Button>
         ) : null}
+        <Button
+          testID="titlebar-sidebar-btn"
+          accessibilityLabel="Toggle sidebar"
+          onPress={() => actions.toggleSidebar()}
+          class="min-h-6 min-w-7 items-center justify-center rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Text class="text-xs text-muted-foreground">◧</Text>
+        </Button>
       </View>
     </View>
   );
 }
+
+/** Backwards-compatible alias for `DesktopTitleBar`. */
+export const DesktopMenuBar = DesktopTitleBar;
 
 /** Persistent bottom IDE status bar displaying daemon, home/config, trust, model, and approvals. */
 export function DesktopStatusBar(props: { store: AdeStore }) {
@@ -505,7 +717,11 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
               }}
               class="rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Text class={ws()!.trusted ? "text-xs font-medium text-ok" : "text-xs font-medium text-warn"}>
+              <Text
+                class={
+                  ws()!.trusted ? "text-xs font-medium text-ok" : "text-xs font-medium text-warn"
+                }
+              >
                 {ws()!.trusted ? "✓ Trusted" : "⚠ Untrusted"}
               </Text>
             </Button>

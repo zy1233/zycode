@@ -23,8 +23,8 @@ import {
   buildApplicationMenu,
   buildTrayMenu,
   type DesktopActions,
-  DesktopMenuBar,
   DesktopStatusBar,
+  DesktopTitleBar,
 } from "./src/ade/DesktopChrome";
 import { DiffWorkbench } from "./src/ade/DiffWorkbench";
 import { SettingsPanel } from "./src/ade/SettingsPanel";
@@ -220,6 +220,7 @@ function ZycodeAdeRoot() {
     <Window
       id="main"
       title="zycode — Agent Development Environment"
+      titleBar={{ style: "hidden", height: 38 }}
       defaultSize={{ width: 1280, height: 820 }}
       minSize={{ width: 900, height: 600 }}
       defaultPosition="center"
@@ -231,7 +232,7 @@ function ZycodeAdeRoot() {
       }}
     >
       <View class="flex-1 flex-col bg-background">
-        <DesktopMenuBar store={store} actions={actions} />
+        <DesktopTitleBar store={store} actions={actions} />
 
         <View class="flex-1">
           <SplitView

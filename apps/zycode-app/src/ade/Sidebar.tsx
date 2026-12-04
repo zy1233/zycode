@@ -57,16 +57,32 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
 
   return (
     <View class="flex-1 flex-col border-r border-sidebar-border bg-sidebar">
-      {/* Compact Brand & Daemon Strip */}
+      {/* Compact Daemon Status Strip */}
       <View class="border-b border-sidebar-border px-3.5 py-2.5 gap-2">
-        <View class="flex-row items-center justify-between gap-2">
-          <View class="flex-row items-center gap-2">
-            <View class="h-2.5 w-2.5 rounded-full bg-primary" />
-            <Text role="header" accessibilityLevel={1} class="text-sm font-semibold text-sidebar-foreground">
-              zycode
+        <View class="flex-row items-center justify-between gap-1.5">
+          <View class="flex-1 flex-row items-center gap-1.5">
+            <Text
+              class={
+                store.connected()
+                  ? "text-xs font-semibold text-ok"
+                  : store.connecting()
+                    ? "text-xs font-semibold text-warn"
+                    : "text-xs text-muted-foreground"
+              }
+            >
+              {store.connected() ? "●" : store.connecting() ? "◌" : "○"}
+            </Text>
+            <Text
+              testID="daemon-conn-label"
+              class="flex-1 line-clamp-1 text-xs font-medium text-sidebar-foreground"
+            >
+              {store.connected()
+                ? `Daemon Online (${store.daemonEngine() || "ready"})`
+                : store.connecting()
+                  ? "Connecting Daemon..."
+                  : "Daemon Offline"}
             </Text>
           </View>
-
           {store.connected() ? (
             <Button
               testID="ade-disconnect-btn"
@@ -79,33 +95,11 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
           ) : null}
         </View>
 
-        <View class="flex-row items-center justify-between gap-1.5">
-          <View class="flex-row items-center gap-1.5">
-            <Text
-              class={
-                store.connected()
-                  ? "text-xs font-semibold text-ok"
-                  : store.connecting()
-                    ? "text-xs font-semibold text-warn"
-                    : "text-xs text-muted-foreground"
-              }
-            >
-              {store.connected() ? "●" : store.connecting() ? "◌" : "○"}
-            </Text>
-            <Text testID="daemon-conn-label" class="text-xs font-medium text-sidebar-foreground">
-              {store.connected()
-                ? `Daemon Online (${store.daemonEngine() || "ready"})`
-                : store.connecting()
-                  ? "Connecting Daemon..."
-                  : "Daemon Offline"}
-            </Text>
-          </View>
-          {store.daemonStatus() ? (
-            <Text class="text-xs text-muted-foreground">
-              {`PID ${store.daemonStatus()!.pid}`}
-            </Text>
-          ) : null}
-        </View>
+        {store.daemonStatus() ? (
+          <Text class="pl-3.5 text-xs text-muted-foreground">
+            {`PID ${store.daemonStatus()!.pid} · ${store.sessions().length} active session(s)`}
+          </Text>
+        ) : null}
 
         {store.connectionError() ? (
           <View class="rounded-md border border-destructive/40 bg-card px-2 py-1.5">

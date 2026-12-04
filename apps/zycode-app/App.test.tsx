@@ -323,9 +323,18 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
       );
       expect(app.storage()["zycode.colorScheme"]).toBe("dark");
 
-      // 4. Setup Wizard validates inputs only after interaction/submit (no premature error on open).
-      await app.press("id:settings-open-setup-btn");
+      // 4. Custom Paper & Ink styled dropdown menus open inside the app tree and execute actions.
+      await app.press("id:menubar-file");
+      await app.waitUntil(
+        () =>
+          app.texts().some((t) => t.includes("Settings & Project Trust")) &&
+          app.texts().some((t) => t.includes("Quit zycode")),
+        { timeout: 5000 },
+      );
+      await app.press("text:Setup Wizard / Configure Model...");
       await app.waitUntil(() => app.shows("id:setup-wizard-card"), { timeout: 5000 });
+
+      // 5. Setup Wizard validates inputs only after interaction/submit (no premature error on open).
       expect(app.shows("id:setup-model-id-err")).toBe(false);
       expect(app.shows("id:setup-base-url-err")).toBe(false);
 
