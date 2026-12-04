@@ -99,6 +99,19 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
         await app.waitUntil(() => app.shows("id:rm3-trust-guard"), { timeout: 10000 });
         expect(app.shows("id:ade-diff-view")).toBe(false);
 
+        // While untrusted, Session -> Permission Mode must block always-approve (disabled + trust required).
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("always-approve (trust required)")),
+          { timeout: 5000 },
+        );
+        // Close menu cleanly before continuing.
+        await app.press("id:menubar-session");
+
         // 2. Explicitly grant Project Trust -> unlocks real git status, worktrees, and DiffView!
         await app.press("id:rm3-grant-trust-btn");
         await app.waitUntil(() => app.shows("id:ade-diff-view"), { timeout: 10000 });
@@ -107,6 +120,51 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
           { timeout: 10000 },
         );
         expect(app.shows("id:rm3-trust-guard")).toBe(false);
+
+        // Once trusted, selecting always-approve MUST require explicit modal confirmation:
+        // cancelling the dialog leaves mode at `ask`, confirming switches to `always-approve`.
+        app.onDialog((dlg) => {
+          expect(dlg.title ?? "").toContain("Always-Approve");
+          return "Cancel";
+        });
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(() => app.texts().some((t) => t === "always-approve"), {
+          timeout: 5000,
+        });
+        await app.press("text:always-approve");
+        await app.waitUntil(() => app.dialogs().length >= 1, { timeout: 5000 });
+        expect(app.texts().some((t) => t.includes("ask · think:"))).toBe(true);
+
+        app.onDialog(() => "Enable Always-Approve");
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(() => app.texts().some((t) => t === "always-approve"), {
+          timeout: 5000,
+        });
+        await app.press("text:always-approve");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("always-approve · think:")),
+          { timeout: 5000 },
+        );
+
+        // Switch back to ask before exercising HITL approval flow.
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(() => app.texts().some((t) => t === "ask"), { timeout: 5000 });
+        await app.press("text:ask");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("ask · think:")), {
+          timeout: 5000,
+        });
 
         // 3. Trigger real ApprovalBroker pause via /approve prompt and resolve from HITL Approval Center.
         await app.press("id:nav-ade-chat");

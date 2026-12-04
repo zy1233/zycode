@@ -294,6 +294,11 @@ const VALID_PROVIDERS: &[&str] = &["openai", "deepseek", "anthropic"];
 const VALID_PERMISSIONS: &[&str] = &["ask", "auto", "always-approve"];
 const VALID_THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const SKIPPED_MIGRATE_ROOT_DIRS: &[&str] = &["daemon"];
+const SESSION_LOCK_DIR: &str = ".locks";
+const SESSION_LOCK_WAIT_MS: u64 = 500;
+const SESSION_LOCK_POLL_MS: u64 = 25;
+#[cfg(windows)]
+const WINDOWS_SESSION_LOCK_OFFSET: u32 = 1 << 30;
 
 fn set_owner_only_dir(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
@@ -343,6 +348,180 @@ fn atomic_write_file(path: &Path, bytes: &[u8], private: bool) -> std::io::Resul
 fn atomic_copy_regular_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     let meta = std::fs::metadata(src)?;
     let bytes = std::fs::read(src)?;
+    atomic_write_file(dst, &bytes, false)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    Ok(())
+}
+
+struct SessionLockGuard {
+    file: std::fs::File,
+    locked: bool,
+}
+
+impl SessionLockGuard {
+    fn try_acquire(lock_file: &Path) -> Option<Self> {
+        let file = {
+            #[cfg(windows)]
+            {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(lock_file)
+                    .ok()?
+            }
+            #[cfg(not(windows))]
+            {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .open(lock_file)
+                    .ok()?
+            }
+        };
+
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_millis(SESSION_LOCK_WAIT_MS);
+        let mut locked = false;
+        loop {
+            if try_os_lock_file(&file) {
+                locked = true;
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(SESSION_LOCK_POLL_MS));
+        }
+        Some(Self { file, locked })
+    }
+}
+
+impl Drop for SessionLockGuard {
+    fn drop(&mut self) {
+        if self.locked {
+            os_unlock_file(&self.file);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn try_os_lock_file(file: &std::fs::File) -> bool {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: `file.as_raw_fd()` is a valid open file descriptor owned by `file`.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+#[cfg(unix)]
+fn os_unlock_file(file: &std::fs::File) {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: `file.as_raw_fd()` is a valid open file descriptor owned by `file`.
+    unsafe {
+        let _ = libc::flock(file.as_raw_fd(), libc::LOCK_UN);
+    }
+}
+
+#[cfg(windows)]
+fn try_os_lock_file(file: &std::fs::File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+    };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    // SAFETY: `OVERLAPPED` is zero-initialized with the matching 1<<30 offset used by `file_lock.py`.
+    unsafe {
+        let mut overlapped: OVERLAPPED = std::mem::zeroed();
+        overlapped.Anonymous.Anonymous.Offset = WINDOWS_SESSION_LOCK_OFFSET;
+        LockFileEx(
+            file.as_raw_handle() as _,
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut overlapped,
+        ) != 0
+    }
+}
+
+#[cfg(windows)]
+fn os_unlock_file(file: &std::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    // SAFETY: `OVERLAPPED` matches the exact locked byte range from `try_os_lock_file`.
+    unsafe {
+        let mut overlapped: OVERLAPPED = std::mem::zeroed();
+        overlapped.Anonymous.Anonymous.Offset = WINDOWS_SESSION_LOCK_OFFSET;
+        let _ = UnlockFileEx(file.as_raw_handle() as _, 0, 1, 0, &mut overlapped);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn try_os_lock_file(_file: &std::fs::File) -> bool {
+    true
+}
+
+#[cfg(not(any(unix, windows)))]
+fn os_unlock_file(_file: &std::fs::File) {}
+
+fn trim_to_complete_jsonl_lines(data: &[u8]) -> Vec<u8> {
+    if data.is_empty() || data.ends_with(b"\n") {
+        return data.to_vec();
+    }
+    if let Some(last_nl) = data.iter().rposition(|&b| b == b'\n') {
+        return data[..=last_nl].to_vec();
+    }
+    if serde_json::from_slice::<serde_json::Value>(data).is_ok() {
+        let mut out = data.to_vec();
+        out.push(b'\n');
+        return out;
+    }
+    Vec::new()
+}
+
+fn is_under_sessions_dir(rel_dir: &Path) -> bool {
+    rel_dir
+        .components()
+        .next()
+        .and_then(|c| c.as_os_str().to_str())
+        == Some("sessions")
+}
+
+fn is_session_jsonl(rel_dir: &Path, name: &str) -> bool {
+    is_under_sessions_dir(rel_dir) && name.ends_with(".jsonl")
+}
+
+/// Copy a `sessions/**/*.jsonl` file while respecting Invariant 10's existing OS lock
+/// (`<dir>/.locks/<file>.lock`) and trimming any partial trailing JSONL line as defense-in-depth.
+fn atomic_copy_session_jsonl(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::metadata(src)?;
+    let lock_file = src.parent().and_then(|p| {
+        src.file_name().map(|n| {
+            p.join(SESSION_LOCK_DIR)
+                .join(format!("{}.lock", n.to_string_lossy()))
+        })
+    });
+
+    let guard = lock_file
+        .as_deref()
+        .filter(|p| p.exists())
+        .and_then(SessionLockGuard::try_acquire);
+    let locked = guard.as_ref().map(|g| g.locked).unwrap_or(true);
+    let raw = std::fs::read(src)?;
+    drop(guard);
+
+    let bytes = if locked && (raw.is_empty() || raw.ends_with(b"\n")) {
+        raw
+    } else {
+        trim_to_complete_jsonl_lines(&raw)
+    };
     atomic_write_file(dst, &bytes, false)?;
     #[cfg(unix)]
     {
@@ -436,6 +615,9 @@ pub fn migrate_legacy_home(
                 {
                     continue;
                 }
+                if is_under_sessions_dir(rel_dir) && name_str == SESSION_LOCK_DIR {
+                    continue;
+                }
                 let sub_write = ctx.write_root.join(rel_dir).join(&file_name);
                 std::fs::create_dir_all(&sub_write)?;
                 walk_dir(ctx, &src_path)?;
@@ -483,6 +665,8 @@ pub fn migrate_legacy_home(
                         continue;
                     }
                 }
+            } else if is_session_jsonl(rel_dir, &name_str) {
+                atomic_copy_session_jsonl(&src_path, &dst_write)?;
             } else {
                 atomic_copy_regular_file(&src_path, &dst_write)?;
             }
@@ -697,14 +881,15 @@ pub fn save_initial_agent_config(
     if !VALID_PERMISSIONS.contains(&permission) {
         return Err(format!("invalid permission mode '{permission}'"));
     }
-    let thinking_level = req
+    let requested_thinking = req
         .thinking_level
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("off");
-    if !VALID_THINKING_LEVELS.contains(&thinking_level) {
-        return Err(format!("invalid thinking_level '{thinking_level}'"));
+        .filter(|s| !s.is_empty());
+    if let Some(level) = requested_thinking
+        && !VALID_THINKING_LEVELS.contains(&level)
+    {
+        return Err(format!("invalid thinking_level '{level}'"));
     }
     let api_key = req
         .api_key
@@ -721,47 +906,40 @@ pub fn save_initial_agent_config(
     let _ = set_owner_only_dir(home_dir);
 
     let config_path = home_dir.join("agent.toml");
-    let mut root_table: toml::Table = if config_path.is_file() {
+    let existed = config_path.is_file();
+    let mut doc: toml_edit::DocumentMut = if existed {
         let raw = std::fs::read_to_string(&config_path)
             .map_err(|e| format!("read {}: {e}", config_path.display()))?;
-        toml::from_str(&raw).map_err(|e| format!("parse {}: {e}", config_path.display()))?
+        raw.parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("parse {}: {e}", config_path.display()))?
     } else {
-        toml::Table::new()
+        "# Written by zycode desktop setup.\n# The API key is NOT stored in this file: see local.env in this folder.\n\n"
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("init agent.toml: {e}"))?
     };
 
-    root_table.insert(
-        "permission".to_owned(),
-        toml::Value::String(permission.to_owned()),
-    );
-    root_table.insert(
-        "thinking_level".to_owned(),
-        toml::Value::String(thinking_level.to_owned()),
-    );
-    let mut model_table = root_table
-        .get("model")
-        .and_then(toml::Value::as_table)
-        .cloned()
-        .unwrap_or_default();
-    model_table.insert(
-        "provider".to_owned(),
-        toml::Value::String(provider.to_owned()),
-    );
-    model_table.insert("id".to_owned(), toml::Value::String(model_id.to_owned()));
-    if let Some(url) = base_url {
-        model_table.insert("base_url".to_owned(), toml::Value::String(url.to_owned()));
-    } else {
-        model_table.remove("base_url");
+    doc["permission"] = toml_edit::value(permission);
+    if let Some(level) = requested_thinking {
+        doc["thinking_level"] = toml_edit::value(level);
+    } else if doc.get("thinking_level").is_none() {
+        doc["thinking_level"] = toml_edit::value("off");
     }
-    model_table.insert(
-        "api_key_env".to_owned(),
-        toml::Value::String(api_key_env.to_owned()),
-    );
-    root_table.insert("model".to_owned(), toml::Value::Table(model_table));
 
-    let serialized =
-        toml::to_string_pretty(&root_table).map_err(|e| format!("serialize agent.toml: {e}"))?;
-    let header = "# Written by zycode desktop setup.\n# The API key is NOT stored in this file: see local.env in this folder.\n\n";
-    let final_toml = format!("{header}{serialized}");
+    if !doc.get("model").is_some_and(toml_edit::Item::is_table) {
+        doc["model"] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    if let Some(model_table) = doc["model"].as_table_mut() {
+        model_table["provider"] = toml_edit::value(provider);
+        model_table["id"] = toml_edit::value(model_id);
+        if let Some(url) = base_url {
+            model_table["base_url"] = toml_edit::value(url);
+        } else {
+            model_table.remove("base_url");
+        }
+        model_table["api_key_env"] = toml_edit::value(api_key_env);
+    }
+
+    let final_toml = doc.to_string();
     // Verify round-trip parse before writing.
     toml::from_str::<toml::Table>(&final_toml)
         .map_err(|e| format!("agent.toml round-trip failed: {e}"))?;
@@ -1268,5 +1446,85 @@ mod migration_and_setup_tests {
         assert_eq!(msgs[1].role, "assistant");
         assert_eq!(msgs[1].thinking.as_deref(), Some("先思考"));
         assert_eq!(msgs[1].text, "你好！有什么可以帮你？");
+    }
+
+    #[test]
+    fn save_initial_agent_config_preserves_comments_and_existing_thinking_level() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+        std::fs::create_dir_all(&home).unwrap();
+        let initial = concat!(
+            "# Top user comment\n",
+            "thinking_level = \"xhigh\" # keep my level\n",
+            "permission = \"ask\"\n",
+            "\n",
+            "[custom]\n",
+            "flag = true\n",
+            "\n",
+            "[model]\n",
+            "# Model comment\n",
+            "provider = \"openai\"\n",
+            "id = \"gpt-4o\"\n",
+            "api_key_env = \"OPENAI_API_KEY\"\n",
+        );
+        std::fs::write(home.join("agent.toml"), initial).unwrap();
+
+        let res = save_initial_agent_config(
+            &home,
+            &InitialConfigRequest {
+                provider: "openai".to_owned(),
+                model_id: "gpt-4.1".to_owned(),
+                base_url: Some("https://api.openai.com/v1".to_owned()),
+                api_key_env: "OPENAI_API_KEY".to_owned(),
+                api_key: None,
+                permission: Some("auto".to_owned()),
+                thinking_level: None,
+            },
+        )
+        .expect("save config");
+        assert!(res.config_path.ends_with("agent.toml"));
+
+        let updated = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+        assert!(updated.contains("# Top user comment"));
+        assert!(updated.contains("# Model comment"));
+        assert!(updated.contains("thinking_level = \"xhigh\""));
+        assert!(updated.contains("permission = \"auto\""));
+        assert!(updated.contains("id = \"gpt-4.1\""));
+        assert!(updated.contains("[custom]"));
+        assert!(updated.find("[custom]").unwrap() < updated.find("[model]").unwrap());
+    }
+
+    #[test]
+    fn migrate_legacy_home_respects_session_lock_and_trims_partial_jsonl() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join(LEGACY_DIR_NAME);
+        let sessions = legacy.join("sessions");
+        let locks = sessions.join(SESSION_LOCK_DIR);
+        std::fs::create_dir_all(&locks).unwrap();
+        std::fs::write(
+            sessions.join("s1.jsonl"),
+            "{\"type\":\"session\",\"id\":\"s1\"}\n{\"type\":\"message\",\"partial\":",
+        )
+        .unwrap();
+        let lock_file_path = locks.join("s1.jsonl.lock");
+        std::fs::write(&lock_file_path, "{\"pid\":99999}\n").unwrap();
+
+        let holder = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_file_path)
+            .unwrap();
+        assert!(try_os_lock_file(&holder));
+        let report = migrate_legacy_home(Some(tmp.path()), false).expect("migrate");
+        os_unlock_file(&holder);
+        drop(holder);
+
+        let target = tmp.path().join(ZYCODE_DIR_NAME);
+        assert!(report.copied.contains(&"sessions/s1.jsonl".to_owned()));
+        assert!(!target.join("sessions").join(SESSION_LOCK_DIR).exists());
+        assert_eq!(
+            std::fs::read_to_string(target.join("sessions").join("s1.jsonl")).unwrap(),
+            "{\"type\":\"session\",\"id\":\"s1\"}\n"
+        );
     }
 }

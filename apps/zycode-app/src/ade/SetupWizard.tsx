@@ -161,13 +161,9 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
   const permission = signal<"ask" | "auto">(
     existingCfg?.permission === "auto" ? "auto" : "ask",
   );
-  const thinkingLevel = signal<"off" | "medium" | "high" | "max">(
-    existingCfg?.thinking_level === "medium" ||
-      existingCfg?.thinking_level === "high" ||
-      existingCfg?.thinking_level === "max"
-      ? existingCfg.thinking_level
-      : "off",
-  );
+  const initialThinking = existingCfg?.thinking_level?.trim() || "";
+  const thinkingLevel = signal<string>(initialThinking || "off");
+  const thinkingLevelTouched = signal(false);
   const saving = signal(false);
 
   // Validate fields only after interaction (blur) or submit attempt; clear immediately on fix.
@@ -218,7 +214,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
         api_key_env: apiKeyEnv().trim(),
         api_key: apiKey().trim() || null,
         permission: permission(),
-        thinking_level: thinkingLevel(),
+        thinking_level:
+          thinkingLevelTouched() || !initialThinking ? thinkingLevel() : null,
       });
       if (saved) {
         apiKey.set("");
@@ -449,29 +446,34 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
 
             <View class="gap-1.5">
               <Text class="text-xs font-medium text-foreground">Thinking Level</Text>
-              <View class="flex-row gap-1.5">
-                {(["off", "medium", "high", "max"] as const).map((lvl) => (
-                  <Button
-                    testID={`setup-thinking-${lvl}`}
-                    selected={thinkingLevel() === lvl}
-                    onPress={() => thinkingLevel.set(lvl)}
-                    class={
-                      thinkingLevel() === lvl
-                        ? "min-h-8 justify-center rounded-lg bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                        : "min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    }
-                  >
-                    <Text
+              <View class="flex-row flex-wrap gap-1.5">
+                {(["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const).map(
+                  (lvl) => (
+                    <Button
+                      testID={`setup-thinking-${lvl}`}
+                      selected={thinkingLevel() === lvl}
+                      onPress={() => {
+                        thinkingLevel.set(lvl);
+                        thinkingLevelTouched.set(true);
+                      }}
                       class={
                         thinkingLevel() === lvl
-                          ? "text-xs font-medium text-primary-foreground"
-                          : "text-xs text-foreground"
+                          ? "min-h-8 justify-center rounded-lg bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          : "min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                       }
                     >
-                      {lvl}
-                    </Text>
-                  </Button>
-                ))}
+                      <Text
+                        class={
+                          thinkingLevel() === lvl
+                            ? "text-xs font-medium text-primary-foreground"
+                            : "text-xs text-foreground"
+                        }
+                      >
+                        {lvl}
+                      </Text>
+                    </Button>
+                  ),
+                )}
               </View>
             </View>
           </View>

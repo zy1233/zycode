@@ -33,6 +33,10 @@ concurrency:
 
 env:
   NSH_VERSION: v0.7.2
+  NSH_SHA256_LINUX_X86_64: cb087e1e6afeb4ce4c2e70d8f803ccffe376b0a73d48605e492ec50fbbd45bec
+  NSH_SHA256_MACOS_ARM64: cac434767b137f0ba98e4bf609bcffa3daaa87f858c0036235a4be4a36986a42
+  NSH_SHA256_MACOS_X86_64: b90c0d60e28cf48576b0bd39f0273755288ab3b30dde7373bfa373247534796b
+  NSH_SHA256_WINDOWS_X86_64: f22684757c75e744a3ede334ee0f3c395970f81e975349f33295d61734b7d640
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -69,22 +73,97 @@ jobs:
           sudo apt-get install -y -qq libgtk-4-dev clang xvfb pkg-config
           pkg-config --modversion gtk4
 
-      - name: Install NSH ${{ env.NSH_VERSION }} (Unix)
+      - name: Install SHA-256 verified NSH ${{ env.NSH_VERSION }} (Unix)
         if: matrix.target != 'windows'
         shell: bash
         run: |
-          curl -fsSL https://nsh.dev/install.sh | NSH_VERSION="${NSH_VERSION}" sh
+          set -euo pipefail
+          ARCH="$(uname -m)"
+          if [ "${{ matrix.target }}" = "linux" ]; then
+            if [ "$ARCH" != "x86_64" ]; then
+              echo "Unsupported Linux architecture for pinned NSH: $ARCH" >&2
+              exit 1
+            fi
+            ASSET="nsh-linux-x86_64.tar.gz"
+            EXPECTED_SHA="${NSH_SHA256_LINUX_X86_64}"
+          else
+            if [ "$ARCH" = "arm64" ]; then
+              ASSET="nsh-macos-arm64.tar.gz"
+              EXPECTED_SHA="${NSH_SHA256_MACOS_ARM64}"
+            elif [ "$ARCH" = "x86_64" ]; then
+              ASSET="nsh-macos-x86_64.tar.gz"
+              EXPECTED_SHA="${NSH_SHA256_MACOS_X86_64}"
+            else
+              echo "Unsupported macOS architecture for pinned NSH: $ARCH" >&2
+              exit 1
+            fi
+          fi
+          URL="https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/${ASSET}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          curl -fsSL --retry 3 -o "$TMP_DIR/$ASSET" "$URL"
+          if command -v sha256sum >/dev/null 2>&1; then
+            ACTUAL_SHA="$(sha256sum "$TMP_DIR/$ASSET" | awk '{print $1}')"
+          else
+            ACTUAL_SHA="$(shasum -a 256 "$TMP_DIR/$ASSET" | awk '{print $1}')"
+          fi
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "SHA-256 mismatch for $ASSET: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
+            exit 1
+          fi
+          mkdir -p "$TMP_DIR/extract"
+          tar -xzf "$TMP_DIR/$ASSET" -C "$TMP_DIR/extract"
+          if [ -d "$TMP_DIR/extract/nsh/bin" ]; then
+            SRC_DIR="$TMP_DIR/extract/nsh"
+          elif [ -d "$TMP_DIR/extract/bin" ]; then
+            SRC_DIR="$TMP_DIR/extract"
+          else
+            echo "Unexpected archive layout in $ASSET" >&2
+            ls -la "$TMP_DIR/extract" >&2
+            exit 1
+          fi
+          DEST="$HOME/.nsh/dist"
+          rm -rf "$DEST"
+          mkdir -p "$(dirname "$DEST")" "$HOME/.local/bin"
+          mv "$SRC_DIR" "$DEST"
+          chmod +x "$DEST/bin/nsh"
+          ln -sf "$DEST/bin/nsh" "$HOME/.local/bin/nsh"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
 
-      - name: Install NSH ${{ env.NSH_VERSION }} (Windows)
+      - name: Install SHA-256 verified NSH ${{ env.NSH_VERSION }} (Windows)
         if: matrix.target == 'windows'
         shell: pwsh
         run: |
-          $env:NSH_VERSION = "${{ env.NSH_VERSION }}"
-          irm https://nsh.dev/install.ps1 | iex
-          "$env:LOCALAPPDATA\nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-          & "$env:LOCALAPPDATA\nsh\bin\nsh.exe" --version
+          $ErrorActionPreference = "Stop"
+          $asset = "nsh-windows-x86_64.zip"
+          $expectedSha = $env:NSH_SHA256_WINDOWS_X86_64.ToLowerInvariant()
+          $url = "https://github.com/longbridge/nsh/releases/download/$($env:NSH_VERSION)/$asset"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "nsh-download"
+          if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $tmpDir | Out-Null
+          $archive = Join-Path $tmpDir $asset
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualSha = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha -ne $expectedSha) {
+            throw "SHA-256 mismatch for ${asset}: expected $expectedSha, got $actualSha"
+          }
+          $extractDir = Join-Path $tmpDir "extract"
+          Expand-Archive -Path $archive -DestinationPath $extractDir -Force
+          if (Test-Path (Join-Path $extractDir "nsh\bin\nsh.exe")) {
+            $srcDir = Join-Path $extractDir "nsh"
+          } elseif (Test-Path (Join-Path $extractDir "bin\nsh.exe")) {
+            $srcDir = $extractDir
+          } else {
+            Get-ChildItem $extractDir | Format-Table | Out-String | Write-Error
+            throw "Unexpected archive layout in $asset"
+          }
+          $dest = Join-Path $env:LOCALAPPDATA "nsh"
+          if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+          Move-Item -Path $srcDir -Destination $dest
+          Remove-Item $tmpDir -Recurse -Force
+          "$dest\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$dest\bin\nsh.exe" --version
 
       - name: Configure Windows build environment
         if: matrix.target == 'windows'

@@ -1917,7 +1917,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home = crate::TestEnvGuard::set("HOME", home.path());
-        let _unset_grok = crate::TestEnvGuard::unset("GROK_HOME");
+        let _unset_zycode = crate::TestEnvGuard::unset("ZYCODE_HOME");
+        let _unset_pi = crate::TestEnvGuard::unset("PI_HOME");
         let dirs = repos_manifest_search_dirs(std::path::Path::new("/workspace/app"));
         assert_eq!(
             dirs,
@@ -1933,7 +1934,8 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let _home = crate::TestEnvGuard::unset("HOME");
-        let _unset_grok = crate::TestEnvGuard::unset("GROK_HOME");
+        let _unset_zycode = crate::TestEnvGuard::unset("ZYCODE_HOME");
+        let _unset_pi = crate::TestEnvGuard::unset("PI_HOME");
         let dirs = repos_manifest_search_dirs(std::path::Path::new("/workspace/app"));
         assert!(
             dirs.contains(&std::path::PathBuf::from("/workspace/app")),
@@ -1951,7 +1953,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home = crate::TestEnvGuard::set("HOME", home.path());
-        let _unset_grok = crate::TestEnvGuard::unset("GROK_HOME");
+        let _unset_zycode = crate::TestEnvGuard::unset("ZYCODE_HOME");
+        let _unset_pi = crate::TestEnvGuard::unset("PI_HOME");
         let start = home.path().join("src").join("org").join("app");
         let dirs = repos_manifest_search_dirs(&start);
         assert!(dirs.contains(&start));
@@ -1971,7 +1974,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home = crate::TestEnvGuard::set("HOME", home.path());
-        let _unset_grok = crate::TestEnvGuard::unset("GROK_HOME");
+        let _unset_zycode = crate::TestEnvGuard::unset("ZYCODE_HOME");
+        let _unset_pi = crate::TestEnvGuard::unset("PI_HOME");
         let global = RepoManifest::new(vec![ProvisionedRepo {
             name: "global".into(),
             repository: "acme/global".into(),

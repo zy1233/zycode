@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - "crates/**"
+      - "packages/pi-agent-cli/pi_agent_cli/**"
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
       - ".github/workflows/crates-ci.yml"
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - "crates/**"
+      - "packages/pi-agent-cli/pi_agent_cli/**"
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
       - ".github/workflows/crates-ci.yml"

@@ -48,6 +48,7 @@ export function buildMenuSections(
 ): { label: string; items: MenuItemEntry[] }[] {
   const isDev = appInfo().development;
   const activeSnap = store.activeSnapshot();
+  const activeSessionTrusted = store.activeSessionWorkspaceTrusted();
   const activeMode =
     activeSnap?.session_meta.permission_mode ?? store.configSummary()?.permission ?? "ask";
   const activeThinking =
@@ -130,8 +131,13 @@ export function buildMenuSections(
           label: "Permission Mode",
           disabled: !activeSnap,
           submenu: (["ask", "auto", "always-approve"] as const).map((mode) => ({
-            label: mode,
+            label:
+              mode === "always-approve" && !activeSessionTrusted
+                ? "always-approve (trust required)"
+                : mode,
             checked: activeMode === mode,
+            disabled: mode === "always-approve" && !activeSessionTrusted,
+            destructive: mode === "always-approve",
             onSelect: () => void store.setActivePermissionMode(mode),
           })),
         },

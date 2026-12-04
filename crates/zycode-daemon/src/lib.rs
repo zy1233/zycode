@@ -20,7 +20,8 @@ use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
     BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, PROTOCOL_VERSION,
-    RpcError, SessionMeta, SessionStatus, SteerResponse, error_codes, resolve_home,
+    RpcError, SessionMeta, SessionStatus, SteerResponse, UNTRUSTED_PROJECT_REASON, error_codes,
+    resolve_home,
 };
 
 use crate::engine::{MockWorker, PythonAcpWorker, PythonWorkerConfig, SessionWorker};
@@ -158,6 +159,20 @@ impl DaemonState {
         (active_turns, pending_approvals, buses.len())
     }
 
+    fn check_permission_mode_allowed(&self, mode: Option<&str>, cwd: &str) -> Result<(), RpcError> {
+        if let Some(m) = mode
+            && m.trim().eq_ignore_ascii_case("always-approve")
+            && !self.workspace_gate.is_trusted(Path::new(cwd))
+        {
+            return Err(RpcError::with_reason(
+                error_codes::UNTRUSTED_PROJECT,
+                UNTRUSTED_PROJECT_REASON,
+                "cannot enable always-approve in an untrusted workspace",
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn create_session(
         &self,
         req: CreateSessionRequest,
@@ -179,6 +194,7 @@ impl DaemonState {
             .engine
             .unwrap_or_else(|| self.default_engine_name().to_owned());
         let requested_permission_mode = req.permission_mode.clone();
+        self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &req.cwd)?;
 
         let meta = SessionMeta {
             session_id: session_id.clone(),
@@ -308,6 +324,7 @@ impl DaemonState {
 
         let engine_choice = self.default_engine_name().to_owned();
         let requested_permission_mode = req.permission_mode.clone();
+        self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &effective_cwd)?;
 
         let meta = SessionMeta {
             session_id: session_id.clone(),
@@ -432,7 +449,9 @@ impl DaemonState {
         session_id: &str,
         mode: String,
     ) -> Result<String, RpcError> {
-        let worker = self.clone_worker(session_id).await?;
+        let (bus, worker) = self.clone_session(session_id).await?;
+        let cwd = bus.snapshot().await.session_meta.cwd;
+        self.check_permission_mode_allowed(Some(&mode), &cwd)?;
         worker.set_permission_mode(mode).await.map_err(|e| match e {
             crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
             other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
@@ -451,7 +470,10 @@ impl DaemonState {
         })
     }
 
-    async fn clone_worker(&self, session_id: &str) -> Result<SessionWorker, RpcError> {
+    async fn clone_session(
+        &self,
+        session_id: &str,
+    ) -> Result<(Arc<SessionBus>, SessionWorker), RpcError> {
         let guard = self.sessions.lock().await;
         let managed = guard.get(session_id).ok_or_else(|| {
             RpcError::new(
@@ -459,10 +481,15 @@ impl DaemonState {
                 format!("unknown session: {session_id}"),
             )
         })?;
-        Ok(match &managed.worker {
+        let worker = match &managed.worker {
             SessionWorker::Python(w) => SessionWorker::Python(Arc::clone(w)),
             SessionWorker::Mock(w) => SessionWorker::Mock(Arc::clone(w)),
-        })
+        };
+        Ok((Arc::clone(&managed.bus), worker))
+    }
+
+    async fn clone_worker(&self, session_id: &str) -> Result<SessionWorker, RpcError> {
+        Ok(self.clone_session(session_id).await?.1)
     }
 }
 

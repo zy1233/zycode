@@ -265,3 +265,92 @@ def test_a_pi_home_exported_by_the_shell_does_not_reach_the_tests():
     )
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_resolve_home_and_migrate_home_skip_path_home_when_explicit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Containers without HOME / passwd must still work with explicit PI_HOME / ZYCODE_HOME."""
+
+    def _boom() -> Path:
+        raise RuntimeError("Could not determine home directory")
+
+    monkeypatch.setattr(Path, "home", staticmethod(_boom))
+
+    res_env = resolve_home(env={"PI_HOME": "/data/pi"})
+    assert res_env.read_path == Path("/data/pi")
+    assert res_env.source == "PI_HOME"
+
+    res_ov = resolve_home(override="/data/custom")
+    assert res_ov.read_path == Path("/data/custom")
+    assert res_ov.source == "override"
+
+    src = tmp_path / "src"
+    dst = tmp_path / "dst"
+    src.mkdir()
+    (src / "agent.toml").write_text("permission = 'ask'\n", encoding="utf-8")
+    mig = migrate_home(source=src, target=dst)
+    assert mig.copied == ("agent.toml",)
+    assert (dst / "agent.toml").read_text(encoding="utf-8") == "permission = 'ask'\n"
+
+
+def test_migrate_home_preserves_directory_symlinks(tmp_path: Path) -> None:
+    if os.name != "posix":
+        pytest.skip("directory symlink test requires POSIX")
+
+    user_home = tmp_path / "u"
+    legacy = user_home / LEGACY_DIR_NAME
+    legacy.mkdir(parents=True)
+    ext_real = tmp_path / "dotfiles" / "pi-ext"
+    ext_real.mkdir(parents=True)
+    (ext_real / "plugin.py").write_text("# plugin\n", encoding="utf-8")
+    os.symlink(ext_real, legacy / "extensions")
+
+    res = migrate_home(user_home=user_home)
+    target = user_home / ZYCODE_DIR_NAME
+    assert "extensions" in res.copied
+    assert (target / "extensions").is_symlink()
+    assert Path(os.readlink(target / "extensions")) == ext_real
+    assert (target / "extensions" / "plugin.py").read_text(encoding="utf-8") == "# plugin\n"
+
+    # Re-running without force skips the existing directory symlink cleanly.
+    res2 = migrate_home(user_home=user_home)
+    assert "extensions" in res2.skipped_existing
+
+
+def test_migrate_home_respects_session_lock_and_trims_partial_jsonl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pi_agent_core.home as home_mod
+
+    monkeypatch.setattr(home_mod, "_SESSION_LOCK_WAIT_SECONDS", 0.05)
+
+    user_home = tmp_path / "u"
+    legacy = user_home / LEGACY_DIR_NAME
+    sessions = legacy / "sessions"
+    locks = sessions / ".locks"
+    locks.mkdir(parents=True)
+    session_file = sessions / "s1.jsonl"
+    session_file.write_text(
+        '{"type":"session","id":"s1"}\n{"type":"message","partial":',
+        encoding="utf-8",
+    )
+    lock_file = locks / "s1.jsonl.lock"
+    lock_file.write_text('{"pid":99999}\n', encoding="utf-8")
+
+    # Simulate another process holding the OS lock on s1.jsonl.lock during migration.
+    fd = os.open(lock_file, os.O_RDWR)
+    try:
+        assert home_mod._try_os_lock(fd) is True
+        res = migrate_home(user_home=user_home)
+    finally:
+        home_mod._os_unlock(fd)
+        os.close(fd)
+
+    target = user_home / ZYCODE_DIR_NAME
+    assert "sessions/s1.jsonl" in res.copied
+    assert not (target / "sessions" / ".locks").exists()
+    # The half-written trailing JSON line must never corrupt the migrated session file.
+    assert (target / "sessions" / "s1.jsonl").read_text(encoding="utf-8") == (
+        '{"type":"session","id":"s1"}\n'
+    )

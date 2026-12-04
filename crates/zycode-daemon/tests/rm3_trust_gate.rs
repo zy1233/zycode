@@ -389,3 +389,88 @@ async fn rm3_async_git_timeout_kills_stuck_subprocess() {
         "timed-out git subprocess must be killed promptly"
     );
 }
+
+#[tokio::test]
+async fn rm3_always_approve_requires_trusted_workspace() {
+    use zycode_daemon::{DaemonConfig, DaemonServer};
+    use zycode_protocol::{CreateSessionRequest, LoadSessionRequest, error_codes};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("untrusted-yolo-repo");
+    init_clean_repo(&repo);
+    let cwd = repo.to_string_lossy().into_owned();
+
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(home),
+        use_mock_engine: true,
+        idle_timeout: None,
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon");
+    let state = server.state();
+
+    // 1. create_session with permission_mode="always-approve" fails closed when untrusted.
+    let err = state
+        .create_session(CreateSessionRequest {
+            cwd: cwd.clone(),
+            session_id: None,
+            engine: Some("mock".to_owned()),
+            permission_mode: Some("always-approve".to_owned()),
+        })
+        .await
+        .expect_err("untrusted create_session(always-approve) must fail");
+    assert_eq!(err.code, error_codes::UNTRUSTED_PROJECT);
+
+    // 2. load_session with permission_mode="always-approve" fails closed when untrusted.
+    let err = state
+        .load_session(LoadSessionRequest {
+            session_id: "nonexistent-session".to_owned(),
+            cwd: Some(cwd.clone()),
+            permission_mode: Some("always-approve".to_owned()),
+        })
+        .await
+        .expect_err("untrusted load_session(always-approve) must fail");
+    assert_eq!(err.code, error_codes::UNTRUSTED_PROJECT);
+
+    // 3. Normal ask session succeeds, but switching it to always-approve fails closed while untrusted.
+    let created = state
+        .create_session(CreateSessionRequest {
+            cwd: cwd.clone(),
+            session_id: None,
+            engine: Some("mock".to_owned()),
+            permission_mode: Some("ask".to_owned()),
+        })
+        .await
+        .expect("create ask session");
+    let err = state
+        .set_permission_mode(&created.session_id, "always-approve".to_owned())
+        .await
+        .expect_err("untrusted set_permission_mode(always-approve) must fail");
+    assert_eq!(err.code, error_codes::UNTRUSTED_PROJECT);
+    let bus = state
+        .get_session_bus(&created.session_id)
+        .await
+        .expect("session bus");
+    assert_eq!(bus.snapshot().await.session_meta.permission_mode, "ask");
+
+    // 4. After explicit trust, switching to always-approve succeeds.
+    assert!(
+        state
+            .workspace_gate
+            .set_trusted(&repo, true)
+            .expect("trust repo")
+    );
+    let applied = state
+        .set_permission_mode(&created.session_id, "always-approve".to_owned())
+        .await
+        .expect("trusted set_permission_mode(always-approve) should succeed");
+    assert_eq!(applied, "always-approve");
+    assert_eq!(
+        bus.snapshot().await.session_meta.permission_mode,
+        "always-approve"
+    );
+
+    server.shutdown().await;
+}

@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
@@ -27,6 +27,58 @@ use zycode_protocol::{
 use crate::DaemonState;
 use crate::lifecycle::constant_time_token_eq;
 use crate::workspace::WorkspaceError;
+
+/// Maximum IPC JSON-RPC line size allowed before `zycode/daemon/handshake` succeeds (64 KiB).
+const MAX_PRE_AUTH_LINE_BYTES: usize = 64 * 1024;
+/// Maximum IPC JSON-RPC line size allowed after authentication (16 MiB).
+const MAX_AUTH_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Debug)]
+enum LineReadError {
+    TooLong,
+    InvalidUtf8,
+    Io,
+}
+
+async fn read_bounded_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> Result<Option<String>, LineReadError> {
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf().await.map_err(|_| LineReadError::Io)?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            break;
+        }
+        if let Some(pos) = available.iter().position(|&b| b == b'\n') {
+            let take = &available[..pos];
+            if buf.len().saturating_add(take.len()) > max_bytes {
+                reader.consume(pos + 1);
+                return Err(LineReadError::TooLong);
+            }
+            buf.extend_from_slice(take);
+            reader.consume(pos + 1);
+            break;
+        }
+        if buf.len().saturating_add(available.len()) > max_bytes {
+            let n = available.len();
+            reader.consume(n);
+            return Err(LineReadError::TooLong);
+        }
+        buf.extend_from_slice(available);
+        let n = available.len();
+        reader.consume(n);
+    }
+    if buf.last() == Some(&b'\r') {
+        buf.pop();
+    }
+    String::from_utf8(buf)
+        .map(Some)
+        .map_err(|_| LineReadError::InvalidUtf8)
+}
 
 /// Per-connection session state (tracks authentication and active `attach` forwarder tasks).
 struct ConnectionState {
@@ -75,8 +127,20 @@ where
     });
 
     let conn = Arc::new(Mutex::new(ConnectionState::new(false)));
-    let mut lines = BufReader::new(read_half).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+    let mut reader = BufReader::new(read_half);
+    loop {
+        let max_bytes = if conn.lock().await.authenticated {
+            MAX_AUTH_LINE_BYTES
+        } else {
+            MAX_PRE_AUTH_LINE_BYTES
+        };
+        let line = match read_bounded_line(&mut reader, max_bytes).await {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(LineReadError::TooLong | LineReadError::InvalidUtf8 | LineReadError::Io) => {
+                break;
+            }
+        };
         if line.trim().is_empty() {
             continue;
         }
@@ -648,5 +712,76 @@ fn map_ws_err(err: WorkspaceError) -> RpcError {
             format!("git command timed out after {d:?}"),
         ),
         other => RpcError::new(error_codes::INTERNAL_ERROR, other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DaemonConfig, DaemonServer};
+
+    #[tokio::test]
+    async fn read_bounded_line_enforces_limit_and_handles_crlf_and_eof() {
+        let data = b"hello\r\nworld\ntail";
+        let mut reader = BufReader::new(&data[..]);
+        assert_eq!(
+            read_bounded_line(&mut reader, 16).await.unwrap(),
+            Some("hello".to_owned())
+        );
+        assert_eq!(
+            read_bounded_line(&mut reader, 16).await.unwrap(),
+            Some("world".to_owned())
+        );
+        assert_eq!(
+            read_bounded_line(&mut reader, 16).await.unwrap(),
+            Some("tail".to_owned())
+        );
+        assert_eq!(read_bounded_line(&mut reader, 16).await.unwrap(), None);
+
+        let too_long = [b'a'; 64];
+        let mut reader = BufReader::new(&too_long[..]);
+        assert!(matches!(
+            read_bounded_line(&mut reader, 32).await,
+            Err(LineReadError::TooLong)
+        ));
+    }
+
+    #[tokio::test]
+    async fn serve_ipc_stream_disconnects_oversized_pre_auth_frame() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let server = DaemonServer::start(DaemonConfig {
+            home: Some(tmp.path().join("home")),
+            use_mock_engine: true,
+            idle_timeout: None,
+            ..DaemonConfig::default()
+        })
+        .await
+        .expect("start daemon");
+        let state = server.state();
+
+        let (mut client, daemon_side) = tokio::io::duplex(4096);
+        let serve_task = tokio::spawn(serve_ipc_stream(daemon_side, Arc::clone(&state)));
+
+        // Stream > MAX_PRE_AUTH_LINE_BYTES without a newline; daemon must disconnect cleanly.
+        let chunk = vec![b'x'; 8192];
+        let mut disconnected = false;
+        for _ in 0..32 {
+            if client.write_all(&chunk).await.is_err() {
+                disconnected = true;
+                break;
+            }
+        }
+        drop(client);
+        tokio::time::timeout(std::time::Duration::from_secs(5), serve_task)
+            .await
+            .expect("serve_ipc_stream should exit promptly")
+            .expect("serve_ipc_stream join");
+        assert!(
+            disconnected || state.attached_clients.load(Ordering::SeqCst) == 0,
+            "oversized pre-auth stream must disconnect cleanly"
+        );
+        assert_eq!(state.attached_clients.load(Ordering::SeqCst), 0);
+
+        server.shutdown().await;
     }
 }

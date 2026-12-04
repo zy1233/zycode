@@ -18,13 +18,17 @@ and TypeScript `vscode/src/core/first-run.ts` via `tests/conformance/home-dir-ve
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import re
 import shutil
 import stat
+import sys
 import tempfile
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +40,10 @@ ZYCODE_DIR_NAME = ".zycode"
 LEGACY_DIR_NAME = ".pi-python"
 MIGRATION_MARKER = ".migrated-from-pi-python"
 _SKIPPED_MIGRATE_ROOT_DIRS = frozenset({"daemon"})
+_SESSION_LOCK_DIR = ".locks"
+_SESSION_LOCK_WAIT_SECONDS = 0.5
+_SESSION_LOCK_POLL_SECONDS = 0.025
+_WINDOWS_LOCK_OFFSET = 1 << 30
 
 HomeSource = Literal[
     "override",
@@ -79,14 +87,21 @@ class HomeMigrationResult:
     dry_run: bool
 
 
-def _expand_tilde(raw: str, user_home: Path) -> Path:
+def _resolve_base_home(user_home: Path | None) -> Path:
+    return Path(user_home) if user_home is not None else Path.home()
+
+
+def _expand_tilde(raw: str, user_home: Path | None) -> Path:
     if raw == "~":
-        return user_home
+        return _resolve_base_home(user_home)
     if raw.startswith(("~/", "~\\")):
+        base = _resolve_base_home(user_home)
         rest = raw[2:]
         parts = [part for part in _SEP_RE.split(rest) if part]
-        return user_home.joinpath(*parts) if parts else user_home
-    return Path(raw).expanduser()
+        return base.joinpath(*parts) if parts else base
+    if raw.startswith("~"):
+        return Path(raw).expanduser()
+    return Path(raw)
 
 
 def resolve_home(
@@ -96,11 +111,9 @@ def resolve_home(
     user_home: Path | None = None,
 ) -> HomeResolution:
     """Resolve the zycode/pi-python home directory according to RM-7 §2.4.1."""
-    base_home = Path(user_home) if user_home is not None else Path.home()
-
     if override is not None:
         raw_override = str(override).strip()
-        resolved = _expand_tilde(raw_override, base_home)
+        resolved = _expand_tilde(raw_override, user_home)
         return HomeResolution(
             read_path=resolved,
             write_path=resolved,
@@ -115,7 +128,7 @@ def resolve_home(
         if raw is not None:
             trimmed = raw.strip()
             if trimmed:
-                resolved = _expand_tilde(trimmed, base_home)
+                resolved = _expand_tilde(trimmed, user_home)
                 source: HomeSource = "ZYCODE_HOME" if env_name == ZYCODE_HOME_ENV else "PI_HOME"
                 return HomeResolution(
                     read_path=resolved,
@@ -124,6 +137,7 @@ def resolve_home(
                     dual_home_notice=False,
                 )
 
+    base_home = _resolve_base_home(user_home)
     zycode_dir = base_home / ZYCODE_DIR_NAME
     legacy_dir = base_home / LEGACY_DIR_NAME
     zycode_exists = zycode_dir.exists()
@@ -217,6 +231,140 @@ def _atomic_copy_file(src: Path, dest: Path) -> None:
         raise
 
 
+def _try_os_lock(fd: int) -> bool:
+    if sys.platform == "win32":
+        import msvcrt
+
+        try:
+            os.lseek(fd, _WINDOWS_LOCK_OFFSET, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                return False
+            raise
+    else:
+        import fcntl
+
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError as exc:
+            if exc.errno in (errno.EACCES, errno.EAGAIN):
+                return False
+            raise
+
+
+def _os_unlock(fd: int) -> None:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, _WINDOWS_LOCK_OFFSET, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def _try_hold_session_lock(
+    session_file: Path, *, wait: float = _SESSION_LOCK_WAIT_SECONDS
+) -> Iterator[bool]:
+    """Acquire the existing Invariant 10 session lock (``<dir>/.locks/<name>.lock``) if present.
+
+    Does not create new files under ``source`` so the legacy home stays untouched as backup.
+    Yields ``True`` when the lock was held or no lock file exists; yields ``False`` if another
+    process still holds the lock after ``wait`` seconds.
+    """
+    lock_file = session_file.parent / _SESSION_LOCK_DIR / f"{session_file.name}.lock"
+    if not lock_file.exists():
+        yield True
+        return
+
+    fd: int | None = None
+    locked = False
+    try:
+        flags = os.O_RDWR if sys.platform == "win32" else os.O_RDONLY
+        try:
+            fd = os.open(lock_file, flags)
+        except OSError:
+            yield False
+            return
+
+        deadline = time.monotonic() + max(0.0, wait)
+        while True:
+            try:
+                if _try_os_lock(fd):
+                    locked = True
+                    break
+            except OSError:
+                break
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(_SESSION_LOCK_POLL_SECONDS)
+
+        yield locked
+    finally:
+        if fd is not None:
+            if locked:
+                _os_unlock(fd)
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def _trim_to_complete_jsonl_lines(data: bytes) -> bytes:
+    """Keep only complete newline-terminated JSONL lines so a live partial write never corrupts."""
+    if not data or data.endswith(b"\n"):
+        return data
+    last_nl = data.rfind(b"\n")
+    if last_nl >= 0:
+        return data[: last_nl + 1]
+    # Single line without trailing newline: only keep if it is valid complete JSON.
+    try:
+        json.loads(data.decode("utf-8"))
+        return data + b"\n"
+    except (UnicodeDecodeError, ValueError):
+        return b""
+
+
+def _atomic_copy_session_jsonl(src: Path, dest: Path) -> None:
+    """Copy a session JSONL file while respecting Invariant 10's OS lock and line boundaries."""
+    src_stat = src.stat()
+    mode = stat.S_IMODE(src_stat.st_mode) if os.name == "posix" else None
+    with _try_hold_session_lock(src) as locked:
+        raw = src.read_bytes()
+    # Defense-in-depth: even if another process held a long turn lock past our wait window,
+    # only complete newline-terminated lines are written to the migrated destination.
+    if locked and (not raw or raw.endswith(b"\n")):
+        safe_bytes = raw
+    else:
+        safe_bytes = _trim_to_complete_jsonl_lines(raw)
+    _atomic_write_bytes(dest, safe_bytes, mode=mode)
+
+
+def _is_session_jsonl(rel_dir: Path, filename: str) -> bool:
+    return bool(rel_dir.parts) and rel_dir.parts[0] == "sessions" and filename.endswith(".jsonl")
+
+
+def _atomic_replace_symlink(src_link: Path, dest_link: Path, *, target_is_dir: bool) -> None:
+    link_target = os.readlink(src_link)
+    dest_link.parent.mkdir(parents=True, exist_ok=True)
+    tmp_link = dest_link.parent / f".migrate-link-{os.getpid()}-{dest_link.name}"
+    tmp_link.unlink(missing_ok=True)
+    try:
+        os.symlink(link_target, tmp_link, target_is_directory=target_is_dir)
+        if dest_link.is_dir() and not dest_link.is_symlink():
+            shutil.rmtree(dest_link)
+        os.replace(tmp_link, dest_link)
+    except BaseException:
+        tmp_link.unlink(missing_ok=True)
+        raise
+
+
 def migrate_home(
     *,
     user_home: Path | None = None,
@@ -229,11 +377,20 @@ def migrate_home(
 
     - Never deletes or modifies ``source`` (kept intact as backup).
     - Existing files in ``target`` are skipped unless ``force=True``.
+    - Preserves both file symlinks and directory symlinks.
+    - Respects Invariant 10 session locks and complete JSONL line boundaries under ``sessions/``.
     - Writes ``.migrated-from-pi-python`` marker atomically inside ``target`` when not ``dry_run``.
     """
-    base_home = Path(user_home) if user_home is not None else Path.home()
-    src_root = Path(source).expanduser() if source is not None else base_home / LEGACY_DIR_NAME
-    dst_root = Path(target).expanduser() if target is not None else base_home / ZYCODE_DIR_NAME
+    src_root = (
+        _expand_tilde(str(source), user_home)
+        if source is not None
+        else _resolve_base_home(user_home) / LEGACY_DIR_NAME
+    )
+    dst_root = (
+        _expand_tilde(str(target), user_home)
+        if target is not None
+        else _resolve_base_home(user_home) / ZYCODE_DIR_NAME
+    )
 
     if not src_root.exists() or not src_root.is_dir():
         raise FileNotFoundError(f"Legacy home directory does not exist: {src_root}")
@@ -265,13 +422,28 @@ def migrate_home(
             rel_dir = current.relative_to(src_root)
             if rel_dir == Path("."):
                 dirnames[:] = [d for d in dirnames if d not in _SKIPPED_MIGRATE_ROOT_DIRS]
-            dirnames.sort()
-            filenames.sort()
+            elif rel_dir.parts and rel_dir.parts[0] == "sessions":
+                dirnames[:] = [d for d in dirnames if d != _SESSION_LOCK_DIR]
+
+            # `os.walk(..., followlinks=False)` places symlinks pointing to directories into
+            # `dirnames`. Pull them out so they are recreated as symlinks (matching Rust).
+            dir_symlinks: list[str] = []
+            real_dirs: list[str] = []
+            for d in dirnames:
+                if (current / d).is_symlink():
+                    dir_symlinks.append(d)
+                else:
+                    real_dirs.append(d)
+            real_dirs.sort()
+            dirnames[:] = real_dirs
+
+            entries = sorted([*filenames, *dir_symlinks])
+            dir_symlink_set = set(dir_symlinks)
 
             if not dry_run and rel_dir != Path("."):
                 (write_root / rel_dir).mkdir(parents=True, exist_ok=True)
 
-            for filename in filenames:
+            for filename in entries:
                 if rel_dir == Path(".") and filename == MIGRATION_MARKER:
                     continue
                 src_file = current / filename
@@ -297,12 +469,13 @@ def migrate_home(
 
                 if not dry_run:
                     if is_symlink:
-                        link_target = os.readlink(src_file)
-                        dst_file.parent.mkdir(parents=True, exist_ok=True)
-                        tmp_link = dst_file.parent / f".migrate-link-{os.getpid()}-{filename}"
-                        tmp_link.unlink(missing_ok=True)
-                        os.symlink(link_target, tmp_link)
-                        os.replace(tmp_link, dst_file)
+                        _atomic_replace_symlink(
+                            src_file,
+                            dst_file,
+                            target_is_dir=filename in dir_symlink_set,
+                        )
+                    elif _is_session_jsonl(rel_dir, filename):
+                        _atomic_copy_session_jsonl(src_file, dst_file)
                     else:
                         _atomic_copy_file(src_file, dst_file)
 

@@ -1,7 +1,8 @@
 // Reactive ADE store backed by ext/zycode-nshm (crates/zycode-client + crates/zycode-protocol).
 // Keeps UI state synchronized with zycode-daemon using RM-1 gap:true snapshots and rAF coalescing.
 
-import { batch, setColorScheme, signal, Storage } from "nsh";
+import { batch, platform, setColorScheme, signal, Storage } from "nsh";
+import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
 import type {
   AdeTab,
@@ -754,6 +755,22 @@ export function createAdeStore() {
     return sid ? (snapshots()[sid] ?? null) : null;
   };
 
+  const normalizePathForCompare = (p: string): string => {
+    const trimmed = p.replace(/[\\/]+$/, "");
+    if (platform.os === "windows") {
+      return trimmed.replace(/\//g, "\\").toLowerCase();
+    }
+    return trimmed;
+  };
+
+  const activeSessionWorkspaceTrusted = (): boolean => {
+    const cwd = activeSnapshot()?.session_meta.cwd || activeWorkspacePath();
+    if (!cwd) return false;
+    const target = normalizePathForCompare(cwd);
+    const matched = workspaces().find((w) => normalizePathForCompare(w.path) === target);
+    return matched?.trusted === true;
+  };
+
   const activeWorkspace = (): WorkspaceRecord | null => {
     const target = activeWorkspacePath();
     return workspaces().find((w) => w.path === target) ?? null;
@@ -836,6 +853,35 @@ export function createAdeStore() {
   const setActivePermissionMode = async (mode: string) => {
     const sid = activeSessionId();
     if (!connected() || !sid) return;
+    if (activeSnapshot()?.session_meta.permission_mode === mode) return;
+    if (mode === "always-approve") {
+      if (!activeSessionWorkspaceTrusted()) {
+        const msg =
+          "Cannot enable always-approve in an untrusted workspace. Grant Project Trust first.";
+        sessionError.set(msg);
+        pushLog(`set_permission_mode blocked: ${msg}`);
+        return;
+      }
+      const confirm = await AlertDialog.show({
+        title: "Enable Always-Approve Mode?",
+        description:
+          "In always-approve mode, shell commands, file writes, and file edits execute automatically without asking for confirmation in this session. Only enable this in a trusted workspace.",
+        actions: [
+          { id: "cancel", label: "Cancel", role: "cancel" },
+          { id: "enable", label: "Enable Always-Approve", role: "destructive" },
+        ],
+        closeOnEscape: true,
+        closeOnBackdropPress: false,
+      });
+      if (confirm.action !== "enable") {
+        pushLog("always-approve confirmation cancelled");
+        return;
+      }
+      if (!connected() || activeSessionId() !== sid || !activeSessionWorkspaceTrusted()) {
+        return;
+      }
+    }
+    sessionError.set(null);
     try {
       const applied = await native.setPermissionMode(sid, mode);
       await reattachSession(sid);
@@ -922,6 +968,7 @@ export function createAdeStore() {
     workspaces,
     activeWorkspacePath,
     activeWorkspace,
+    activeSessionWorkspaceTrusted,
     worktrees,
     gitStatus,
     gitDiff,
