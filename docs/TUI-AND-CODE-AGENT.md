@@ -1,6 +1,6 @@
 # TUI & Code-Agent Guide
 
-> **Status: Stable (1.2.0)** — The TUI (`zypi`) and coding agent (`pi_agent_cli` / `zycode-agent`) are production ready.
+> **Status: Stable (1.3.0)** — The TUI (`zypi`) and coding agent (`pi_agent_cli` / `zycode-agent`) are production ready.
 
 This document covers how to install, configure, and use the pi-python coding agent — both the headless Python CLI and the full-screen Rust TUI.
 
@@ -54,7 +54,7 @@ Download the complete bundle `zycode-<target>-<version>.tar.gz` from [GitHub Rel
 
 ```bash
 # Linux x86_64
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.2.0/zycode-linux-x86_64-1.2.0.tar.gz
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.3.0/zycode-linux-x86_64-1.3.0.tar.gz
 tar -xzf zycode.tar.gz
 sudo mv zypi zycode-agent /usr/local/bin/
 
@@ -125,15 +125,24 @@ cargo build --profile release-dist -p pi-pager-bin
 
 ## Configuration
 
-All configuration lives under `~/.pi-python/` (override with `PI_HOME`).
+All configuration lives in one home directory. The agent, `zypi` and the VS Code extension find it with the same rule:
+
+1. `$ZYCODE_HOME`, else `$PI_HOME` (a leading `~` is expanded; an empty value is ignored).
+2. Else `~/.zycode` if it exists.
+3. Else `~/.pi-python` if it exists. An existing install keeps its folder; nothing creates `~/.zycode` for you.
+4. Else (a new install) `~/.zycode`.
+
+`zycode migrate-home` (also `pi-agent-cli migrate-home`) copies `~/.pi-python` into `~/.zycode`. It keeps the old folder as a backup and writes the marker `~/.zycode/.migrated-from-pi-python`. Use `--dry-run` to see the list first, and `--force` to overwrite files that are already in `~/.zycode`. When both folders exist and the marker is not there, the agent uses `~/.zycode` and shows a notice one time.
+
+The examples below use `~/.zycode`. If your home is `~/.pi-python` or a folder that `ZYCODE_HOME` or `PI_HOME` names, use that folder.
 
 ### `agent.toml` — Python agent config
 
 Copy the example and edit:
 
 ```bash
-mkdir -p ~/.pi-python
-cp packages/pi-agent-cli/agent.example.toml ~/.pi-python/agent.toml
+mkdir -p ~/.zycode
+cp packages/pi-agent-cli/agent.example.toml ~/.zycode/agent.toml
 ```
 
 Key settings:
@@ -152,7 +161,7 @@ context_window = 128000                            # tokens; the agent then tell
 # Built-in skills (e.g. `skill-creator`) load by default; configured `paths` override by name.
 # include_builtin = true
 # ".pi/skills" is relative to the project, so it loads only for a trusted project (see [extensions]).
-paths = ["~/.pi-python/skills", ".pi/skills"]
+paths = ["~/.zycode/skills", ".pi/skills"]
 
 [agent]
 # Override how the TUI spawns the ACP agent (optional).
@@ -175,7 +184,7 @@ default_project_trust = "ask"
 
 A project's own extensions, saved workflows (`.pi-python/workflows/*.py`, which become slash commands), `.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md` and project-relative skills (such as `.pi/skills`) are not used until the project is trusted. When you open a project that ships any of them, the agent tells you in the session which files they are and what each does, then asks "Allow loading this project's …?" (naming what it ships, for example "extensions, saved workflows and prompt files") with two answers: **Don't trust** (the session goes on without them) and **Trust and remember**. The session's first prompt waits for your answer. "Trust and remember" is saved in `~/.pi-python/agent/trust.json` together with a fingerprint of those files, so you are asked again when one of them changes (after a `git pull`, say) and the agent says that they changed; refusing is never remembered. To take a trust back, delete the project's entry from that file. The TUI's YOLO mode does not answer this question for you: it has no "allow once" answer, so it always waits for you. The TUI does, however, pre-highlight the kind of answer you confirmed last time, so if that was an "always" answer, "Trust and remember" is the highlighted row: read the message above the question before pressing Enter.
 
-The question is skipped, and the project's files used or left out, when the decision is already made: the project is under `trusted_projects` (subdirectories count), you start with `PI_TRUST_PROJECT_EXTENSIONS=1` / `--trust-project-extensions`, `default_project_trust` is `always` (trusted) or `never` (not), or you answered before and the files have not changed. A project whose files are too many, too large or unreadable to fingerprint is never asked about; list it under `trusted_projects`. When files are left out, the agent says so in the session. Headless `-p` runs never ask, but honour an answer given earlier. Extension packages installed with `pip`, `~/.pi-python/extensions`, your own saved workflows in `~/.pi-python/workflows`, `AGENTS.md`, and skills paths that are absolute or start with `~` always load. The TUI's own folder trust (`/hooks trust`) does not apply here.
+The question is skipped, and the project's files used or left out, when the decision is already made: the project is under `trusted_projects` (subdirectories count), you start with `PI_TRUST_PROJECT_EXTENSIONS=1` / `--trust-project-extensions`, `default_project_trust` is `always` (trusted) or `never` (not), or you answered before and the files have not changed. A project whose files are too many, too large or unreadable to fingerprint is never asked about; list it under `trusted_projects`. When files are left out, the agent says so in the session. Headless `-p` runs never ask, but honour an answer given earlier. Extension packages installed with `pip`, `~/.zycode/extensions`, your own saved workflows in `~/.zycode/workflows`, `AGENTS.md`, and skills paths that are absolute or start with `~` always load. The TUI's own folder trust (`/hooks trust`) does not apply here.
 
 ### `config.toml` — TUI-only config (optional)
 
@@ -185,7 +194,7 @@ Do not put the agent's settings here. `zypi` ignores a table or key that it does
 
 ### `local.env` — API keys (recommended for TUI)
 
-When running the TUI from WSL, environment variables from the Windows host are not forwarded. Place secrets in `~/.pi-python/local.env`:
+When running the TUI from WSL, environment variables from the Windows host are not forwarded. Place secrets in `~/.zycode/local.env`:
 
 ```bash
 REAL_LLM_API_KEY=sk-...
@@ -226,7 +235,7 @@ zypi
 #   @         — browse local directory listing
 ```
 
-The TUI owns the screen, so what the agent writes to stderr (a Python traceback, a warning) is not shown there. It is appended to `~/.pi-python/logs/agent.stderr.log` (owner-only, one `--- agent started ... ---` line per run, moved to `agent.stderr.log.1` once it passes 1 MiB); look there when the agent dies or misbehaves. With `zypi -p` the agent's stderr is your terminal as usual.
+The TUI owns the screen, so what the agent writes to stderr (a Python traceback, a warning) is not shown there. It is appended to `~/.zycode/logs/agent.stderr.log` (owner-only, one `--- agent started ... ---` line per run, moved to `agent.stderr.log.1` once it passes 1 MiB); look there when the agent dies or misbehaves. With `zypi -p` the agent's stderr is your terminal as usual.
 
 `zypi --sandbox <profile>` confines zypi and the agent it starts with Landlock on Linux (kernel 5.13 or newer; Seatbelt on macOS). On a kernel without Landlock zypi still starts, but the profile's file and network limits do not apply: it warns on stderr and shows `sandbox:<profile> (not enforced)` in red at the top of the screen.
 
@@ -307,7 +316,7 @@ The TUI is a vendored fork of [xai-org/grok-build](https://github.com/xai-org/gr
 - Most of grok's slash commands, screens and modals (agents, tasks, workflows, goals, MCP, plugins, rewind, fork). Only `/settings`, `/new`, `/model`, `/resume`, `/theme`, `/multiline`, `/home`, `/help` and `/exit` stay
 - Auto-update from grok servers
 - Marketplace integration
-- `~/.grok` home directory (replaced by `~/.pi-python`)
+- `~/.grok` home directory and `GROK_HOME` (replaced by the home directory above: `~/.zycode`, or an existing `~/.pi-python`)
 
 ---
 

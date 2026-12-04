@@ -8,7 +8,7 @@ This document covers running **pi-python** on Windows: Python ACP agent, headles
 |---|---|
 | `python -m pi_agent_cli` | ACP agent (stdio) and headless `-p` |
 | `zypi` (Rust TUI) | Full-screen client; spawns the Python agent |
-| `~/.pi-python` | Config and sessions (`%USERPROFILE%\.pi-python` when `PI_HOME` is unset) |
+| `~/.zycode` | Config and sessions (`%USERPROFILE%\.zycode`; an install that has only `%USERPROFILE%\.pi-python` keeps it; `ZYCODE_HOME` or `PI_HOME` overrides) |
 
 Python packages ship on PyPI / editable install. The TUI lives under `tui/` and is **not** included in Python wheels.
 
@@ -42,14 +42,14 @@ $env:PI_USE_MOCK = '1'   # omit for real LLM
 .venv\Scripts\python.exe -m pi_agent_cli -p "hello" --cwd .
 ```
 
-### Config (`%USERPROFILE%\.pi-python\`)
+### Config (`%USERPROFILE%\.zycode\`)
 
 - **`agent.toml`** — Python ACP agent (`[model]`, `permission`, `[skills]`, `[agent].command`). Copy from `packages/pi-agent-cli/agent.example.toml`.
 - **`config.toml`** — Rust TUI only. Keep empty or use `packages/pi-agent-cli/config.toml.example`. Do **not** put the agent's settings here: a top-level `permission = "ask"` stops the TUI at start (it expects a `[permission]` table).
 
-Override home directory with `PI_HOME`.
+Override the home directory with `ZYCODE_HOME` (or `PI_HOME`). An existing `%USERPROFILE%\.pi-python` stays in use until you run `zycode migrate-home`, which copies it to `%USERPROFILE%\.zycode` and keeps the old folder.
 
-**Secrets (WSL + TUI):** put API keys in `%USERPROFILE%\.pi-python\local.env` (see `packages/pi-agent-cli/local.env.example`). The Rust TUI spawns Windows `python.exe`; WSL shell env vars are **not** forwarded — `local.env` is loaded by `pi_agent_cli` on startup.
+**Secrets (WSL + TUI):** put API keys in `%USERPROFILE%\.zycode\local.env` (see `packages/pi-agent-cli/local.env.example`). The Rust TUI spawns Windows `python.exe`; WSL shell env vars are **not** forwarded — `local.env` is loaded by `pi_agent_cli` on startup.
 
 **Paths (WSL + TUI):** the TUI passes session `cwd` as `/mnt/d/work/...`. The Python agent (Windows) converts these to `D:\work\...` before running tools. Without this, files land under `D:\mnt\d\...` and bash/ls fail with "Working directory does not exist".
 
@@ -72,7 +72,7 @@ The `bash` coding tool runs **Git Bash** (`bash.exe` on `PATH`). Install [Git fo
 
 ### Native Windows
 
-From the release after 1.2.0, each release has `zypi-windows-x86_64.exe` and the bundle `zycode-windows-x86_64-<version>.zip` (`zypi.exe` and `zycode-agent.exe`). Unpack the bundle into one folder and run `zypi.exe --setup`, then `zypi.exe` in your project; `zypi.exe` starts the `zycode-agent.exe` next to it (or the agent that `PI_AGENT_COMMAND` or `PI_PYTHON` names, see above). Neither file is code-signed, so SmartScreen may ask before the first start.
+From 1.3.0, each release has `zypi-windows-x86_64.exe` and the bundle `zycode-windows-x86_64-<version>.zip` (`zypi.exe` and `zycode-agent.exe`). Unpack the bundle into one folder and run `zypi.exe --setup`, then `zypi.exe` in your project; `zypi.exe` starts the `zycode-agent.exe` next to it (or the agent that `PI_AGENT_COMMAND` or `PI_PYTHON` names, see above). Neither file is code-signed, so SmartScreen may ask before the first start.
 
 What is checked (audit RM-15, 2026-12-01): the workspace builds with `cargo build` on native Windows (`windows-2025` runner, MSVC); `TUI CI` builds `zypi.exe` on every pull request that touches `tui/`, runs `zypi.exe --version`, and runs the 6,291 unit tests of `pi-pager-render` and `pi-pager`; 60 of them are skipped on Windows only, each with its reason in the code (most use Unix path fixtures, nine test the bash-mode Tab completion, which is off on Windows). What is **not** checked: nobody has run `zypi.exe` in a real Windows terminal yet, link and path handling with Windows paths has no unit test, and the integration tests of `pi-pager` do not run on Windows. The tests assume a modern console (Windows Terminal, the default on Windows 11); in the old console host, `zypi` replaces some symbols with ASCII (`GROK_FORCE_LEGACY_CONSOLE=0` or `1` overrides the detection).
 
@@ -127,13 +127,13 @@ Zed / Neovim / other ACP clients can spawn the agent directly:
 }
 ```
 
-Set `PI_HOME` or place config under `%USERPROFILE%\.pi-python`.
+Set `ZYCODE_HOME` (or `PI_HOME`), or place config under `%USERPROFILE%\.zycode`.
 
 ## What is not supported on Windows (Phase 4)
 
 - No xAI login / `x.ai/*` RPCs
 - No grok auto-update or marketplace from the forked TUI
-- Release 1.2.0 and earlier have no Windows `zypi`; it ships from the release after 1.2.0 (see [Native Windows](#native-windows))
+- Release 1.2.0 and earlier have no Windows `zypi`; it ships from 1.3.0 (see [Native Windows](#native-windows))
 
 ## Foundation benchmark (pelican on a bicycle)
 

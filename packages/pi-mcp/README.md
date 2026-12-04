@@ -16,7 +16,7 @@ The package is on PyPI from the 0.6.0 release of pi-python. In a checkout of the
 `pip install -e ./packages/pi-mcp`.
 
 Nothing else to set up. The servers come from the editor (Zed: `context_servers` in the settings).
-It needs `pi-agent-core-lc` 1.2.0 or later: the extensions are released with the core, so the
+It needs `pi-agent-core-lc` 1.3.0 or later: the extensions are released with the core, so the
 floor of the package is the release it ships with. A core older than 0.6.0 does not hand over
 the servers of the client, and then the package logs a warning and does nothing.
 
@@ -47,8 +47,8 @@ the servers of the client, and then the package logs a warning and does nothing.
   get the other variables of the agent, the LLM keys among them. `${VAR}` in a value is not expanded.
 - **Secrets.** The `env`, `headers`, `args` and `url` of a server are not written to a log, a notice, the
   `/mcp` output or an error text.
-- **Logs.** The stderr of a stdio server goes to `<PI_HOME>/logs/mcp/<name>.log` (`PI_HOME` is
-  `~/.pi-python` when it is not set). The file is appended to, and started over when it is larger than
+- **Logs.** The stderr of a stdio server goes to `<home>/logs/mcp/<name>.log` (the agent's home: `ZYCODE_HOME`,
+  else `PI_HOME`, else `~/.zycode`, or `~/.pi-python` for an install that has only that folder). The file is appended to, and started over when it is larger than
   512 KB. The text of the file is what the server wrote: it may hold what the server was given.
 - **Servers on this machine.** An `http` or `sse` server at `localhost`, `127.0.0.1` or `::1` is
   reached directly, not through the proxy of the system (`httpx` would send it there).

@@ -46,7 +46,7 @@
 
 | 组件 | 状态 | 发布渠道 |
 |------|------|----------|
-| `zypi`（Rust 终端界面） | **稳定** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（Linux x86_64 与 aarch64、macOS arm64；Windows x86_64 从 1.2.0 之后的版本起：CI 已构建并跑过单元测试，尚未在真实 Windows 终端中运行） |
+| `zypi`（Rust 终端界面） | **稳定** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（Linux x86_64 与 aarch64、macOS arm64；Windows x86_64 从 1.3.0 起：CI 已构建并跑过单元测试，尚未在真实 Windows 终端中运行） |
 | `zycode.zycode`（VS Code 扩展） | **稳定** | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=zycode.zycode) 与 [Open VSX](https://open-vsx.org/extension/zycode/zycode)（五个平台；项目所有者已在 Windows 上测试 1.0.0 安装与 0.1.0→1.0.0 更新（2026-11-12），并于 2026-11-17 在 Windows 上用真实模型实测 1.4.0 的 `max` 思考等级与 Context 行；Windows 其余流程、macOS 与 Linux 真实 VS Code 环境尚未验证） |
 | `pi-agent-cli-lc` | **稳定** | [PyPI](https://pypi.org/project/pi-agent-cli-lc/) |
 | `pi-agent-core-lc` | **稳定** | [PyPI](https://pypi.org/project/pi-agent-core-lc/) |
@@ -62,7 +62,8 @@
 - **标准 ACP 编程智能体与无界面 CLI（`pi-agent-cli-lc`）**
   - 通过 stdio 提供标准 ACP 协议接口，可直接接入 `zypi`、VS Code、Zed 及其他 ACP 客户端，无厂商私有扩展。
   - 无界面单次运行模式（`python -m pi_agent_cli -p "提示词"`），适用于脚本与 CI；模型调用失败时向 stderr 输出 `error: <原因>` 并以状态码 1 退出。
-  - 首次运行交互式向导（`--setup` 或 `zypi --setup`），将模型配置写入 `~/.pi-python/agent.toml`，API 密钥独立保存于 `~/.pi-python/local.env`（不写入 TOML）。可通过 `PI_HOME` 迁移整个主目录。
+  - 首次运行交互式向导（`--setup` 或 `zypi --setup`），将模型配置写入 `~/.zycode/agent.toml`，API 密钥独立保存于 `~/.zycode/local.env`（不写入 TOML）。
+  - 主目录（配置、会话、扩展、工作流）：先看 `$ZYCODE_HOME`，再看 `$PI_HOME`；两者都未设置时，`~/.zycode` 存在就用它，否则 `~/.pi-python` 存在就用它（已有安装保留原目录），否则用 `~/.zycode`。`zycode migrate-home`（可先加 `--dry-run` 查看清单）把 `~/.pi-python` 复制到 `~/.zycode`，旧目录保留作备份。本 README 中的 `~/.zycode` 均指主目录。
   - 支持 `/new`、`/resume`、`/quit` 会话管理、`@` 目录浏览、上下文压缩以及 `/model` 模型切换。
   - 与 pi 对齐的系统提示词引擎：支持工具说明注入、`AGENTS.md` / `CLAUDE.md` 项目上下文文件、`<available_skills>`，以及可选的 `<git_status>` 快照（仅在受信任项目中启用；可通过 `--no-git-context` 或 `[git] enabled = false` 关闭）。
 - **全屏终端界面（`zypi`）**
@@ -84,7 +85,7 @@
   - **Auto 不是沙箱。** Auto 只约束调用写入或执行的内容，不约束调用读取或外发的内容（`read`、`grep`、`find`、`ls`、`fetch_url`、`web_search` 以及 `bash` 中的递归读取均不询问）。如需隔离边界，请使用沙箱（`zypi --sandbox`、容器或虚拟机）。
 - **项目信任机制**
   - 项目自带的扩展（`<project>/.pi-python/extensions`）、保存的工作流（`<project>/.pi-python/workflows`）、`.pi/SYSTEM.md`、`.pi/APPEND_SYSTEM.md`、项目相对路径技能、`<git_status>` 快照（会在仓库中执行 `git`）以及 `workflow` 的 `isolation` worktree 仅在项目受信任后启用。
-  - 交互式 ACP 客户端会按目录询问一次，并将受控文件的 SHA-256 指纹保存至 `~/.pi-python/agent/trust.json`，文件变动时会重新询问。也可在 `~/.pi-python/agent.toml` 中配置 `[extensions] trusted_projects`、`default_project_trust`（`ask` / `never` / `always`），或通过 `--trust-project-extensions` / `PI_TRUST_PROJECT_EXTENSIONS=1` 指定。无界面 `-p` 运行从不弹窗询问，但会遵循已保存的信任记录。
+  - 交互式 ACP 客户端会按目录询问一次，并将受控文件的 SHA-256 指纹保存至 `~/.zycode/agent/trust.json`，文件变动时会重新询问。也可在 `~/.zycode/agent.toml` 中配置 `[extensions] trusted_projects`、`default_project_trust`（`ask` / `never` / `always`），或通过 `--trust-project-extensions` / `PI_TRUST_PROJECT_EXTENSIONS=1` 指定。无界面 `-p` 运行从不弹窗询问，但会遵循已保存的信任记录。
 
 ## 安装与使用
 
@@ -94,8 +95,8 @@
 
 ```bash
 # 方式一：完整独立包（内置 zypi 与 zycode-agent，无需安装 Python）
-# 以下为 Linux x86_64 示例；其他平台为 zycode-linux-aarch64-1.2.0.tar.gz 与 zycode-darwin-aarch64-1.2.0.tar.gz。
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.2.0/zycode-linux-x86_64-1.2.0.tar.gz
+# 以下为 Linux x86_64 示例；其他平台为 zycode-linux-aarch64-1.3.0.tar.gz 与 zycode-darwin-aarch64-1.3.0.tar.gz。
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.3.0/zycode-linux-x86_64-1.3.0.tar.gz
 tar -xzf zycode.tar.gz
 sudo mv zypi zycode-agent /usr/local/bin/
 
@@ -104,7 +105,7 @@ zypi --setup
 zypi
 ```
 
-独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.2.0`），而非 `latest`。
+独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.3.0`），而非 `latest`。
 
 ```bash
 # 方式二：单独使用 zypi 二进制 + pip 安装的 Python 智能体
@@ -117,7 +118,7 @@ export PI_PYTHON=python3
 zypi --setup
 ```
 
-Windows x86_64（1.2.0 之后的版本起）：从 [GitHub Releases](https://github.com/zy1233/zycode/releases) 下载 `zycode-windows-x86_64-<版本>.zip`，把 `zypi.exe` 与 `zycode-agent.exe` 解压到同一个文件夹，先运行 `zypi.exe --setup`，再运行 `zypi.exe`。CI 会在 Windows 上构建它并跑单元测试；还没有人在真实的 Windows 终端里用过它，遇到问题请反馈。1.2.0 没有 Windows 版 `zypi`：请从源码构建，或使用 WSL2。
+Windows x86_64（从 1.3.0 起）：从 [GitHub Releases](https://github.com/zy1233/zycode/releases) 下载 `zycode-windows-x86_64-<版本>.zip`，把 `zypi.exe` 与 `zycode-agent.exe` 解压到同一个文件夹，先运行 `zypi.exe --setup`，再运行 `zypi.exe`。CI 会在 Windows 上构建它并跑单元测试；还没有人在真实的 Windows 终端里用过它，遇到问题请反馈。1.2.0 没有 Windows 版 `zypi`：请从源码构建，或使用 WSL2。
 
 也可从源码构建 `zypi`（需 Rust 工具链；Linux、macOS 与原生 Windows 上都能构建）：
 
@@ -159,8 +160,8 @@ cd tui && cargo build --profile release-dist -p pi-pager-bin
 ```
 
 - `--with` 用于安装对应的 LangChain 模型提供方包（使用 OpenAI 或 Anthropic 时替换为 `[openai]` 或 `[anthropic]`）。
-- 首次运行时，Zed 会提供“Set up model and API key”终端登录入口（执行 `--setup` 写入 `~/.pi-python/agent.toml` 与 `~/.pi-python/local.env`），也可在终端手动运行 `uvx --from pi-agent-cli-lc --with "pi-agent-core-lc[deepseek]" pi-agent-cli --setup`。（该终端登录流程已通过模拟 ACP 客户端验证，尚未在 Zed 本体中实测。）
-- 手动配置可参考 [`packages/pi-agent-cli/agent.example.toml`](packages/pi-agent-cli/agent.example.toml)，API 密钥通过环境变量或 `~/.pi-python/local.env` 提供，切勿写入 `agent.toml`。
+- 首次运行时，Zed 会提供“Set up model and API key”终端登录入口（执行 `--setup` 写入 `~/.zycode/agent.toml` 与 `~/.zycode/local.env`），也可在终端手动运行 `uvx --from pi-agent-cli-lc --with "pi-agent-core-lc[deepseek]" pi-agent-cli --setup`。（该终端登录流程已通过模拟 ACP 客户端验证，尚未在 Zed 本体中实测。）
+- 手动配置可参考 [`packages/pi-agent-cli/agent.example.toml`](packages/pi-agent-cli/agent.example.toml)，API 密钥通过环境变量或 `~/.zycode/local.env` 提供，切勿写入 `agent.toml`。
 - 如需运行本地仓库代码，可将 `command` 指向虚拟环境的 Python，并将 `args` 设为 `["-m", "pi_agent_cli"]`。
 
 ### 无界面 CLI 与 Python 包（PyPI）
@@ -243,7 +244,7 @@ cd vscode && npm run check
 
 ## 路线图
 
-核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.2.0` 稳定版，VS Code 扩展 `1.14.0` 已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
+核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.3.0` 稳定版，VS Code 扩展 `1.14.0` 已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
 
 完整计划见 [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md)。所有步骤都没有时间表。在第 2 阶段的对比结论出来之前，Python 版 agent 持续维护。
 
@@ -251,10 +252,11 @@ cd vscode && npm run check
 |------|------|------|
 | Pre-Refactor | 对话中途**引导**（`steer`：回合运行时再发一条消息）与 **`/btw`** 侧边聊天（问一个不写入主对话的临时问题） | **已发布**（2026-11-27）：agent 与 `zypi` `1.2.0`，VS Code 扩展 `1.14.0` |
 | 第 0 阶段 | 仓库已改名为 `zy1233/zycode`。改名后，发布到 PyPI、Open VSX、Marketplace 与官网均正常 | **已完成**（2026-11-27） |
-| 第 0 阶段 | 8 个 PyPI 包改用 Trusted Publishing、配置目录 `~/.zycode`（回退到 `~/.pi-python`）、`tests/conformance/` 黄金测试集 | 计划中 |
+| 第 0 阶段 | 配置目录 `~/.zycode`（回退到 `~/.pi-python`）与 `zycode migrate-home` 命令（审计 RM-7）、`tests/conformance/` 黄金测试集 | 1.3.0 **已发布** |
+| 第 0 阶段 | 8 个 PyPI 包改用 Trusted Publishing | 计划中 |
 | 第 1 阶段 | 共享守护进程与桌面应用，底层运行 Python 版 agent | 提案 |
 | 第 2 阶段 | Rust 引擎（`pi-rust`），并发布与 Python 版 agent 的对比；结论决定 Rust 引擎是否成为默认引擎 | 提案 |
-| 第 0 阶段 | Windows x86_64 的 `zypi` 预编译版（审计 RM-15）：原生 Windows 能构建，CI 在 Windows 上跑单元测试，Release 流程会构建它 | 仓库内**已完成**（2026-12-01）；从 1.2.0 之后的版本起发布 |
+| 第 0 阶段 | Windows x86_64 的 `zypi` 预编译版（审计 RM-15）：原生 Windows 能构建，CI 在 Windows 上跑单元测试，Release 流程会构建它 | 仓库内**已完成**（2026-12-01）；从 1.3.0 起发布 |
 | 第 3 阶段 | `zypi` 改用 Rust 引擎 | 提案；仅当第 2 阶段的结论为“是”时开始 |
 | 第 4 阶段 | 远程中继与移动端应用 | 提案 |
 

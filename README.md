@@ -44,7 +44,7 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 
 | Component | Status | Distribution |
 |-----------|--------|--------------|
-| `zypi` (Rust TUI) | **Stable** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (Linux x86_64 and aarch64, macOS arm64; Windows x86_64 from the release after 1.2.0: built and unit-tested in CI, not yet run in a real Windows terminal) |
+| `zypi` (Rust TUI) | **Stable** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (Linux x86_64 and aarch64, macOS arm64; Windows x86_64 from 1.3.0: built and unit-tested in CI, not yet run in a real Windows terminal) |
 | `zycode.zycode` (VS Code extension) | **Stable** | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=zycode.zycode) and [Open VSX](https://open-vsx.org/extension/zycode/zycode) (five platforms; the project owner tested the install of 1.0.0 and the update from 0.1.0 to 1.0.0 on Windows on 2026-11-12, and 1.4.0 with a real model on Windows on 2026-11-17 (the `max` level and the Context row); the rest of the Windows flow, macOS and Linux in a real VS Code are not verified) |
 | `pi-agent-cli-lc` | **Stable** | [PyPI](https://pypi.org/project/pi-agent-cli-lc/) |
 | `pi-agent-core-lc` | **Stable** | [PyPI](https://pypi.org/project/pi-agent-core-lc/) |
@@ -60,7 +60,8 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 - **Standard ACP coding agent & headless CLI (`pi-agent-cli-lc`)**
   - Runs as a stdio ACP server for `zypi`, VS Code, Zed, and other ACP clients — no vendor-specific RPCs.
   - Headless one-shot mode (`python -m pi_agent_cli -p "prompt"`) for scripting and CI; exits with status 1 and prints `error: <reason>` to stderr when a model call fails.
-  - First-run interactive setup (`--setup` or `zypi --setup`) writes model settings to `~/.pi-python/agent.toml` and stores API keys in `~/.pi-python/local.env` (never in TOML). `PI_HOME` relocates the whole home directory.
+  - First-run interactive setup (`--setup` or `zypi --setup`) writes model settings to `~/.zycode/agent.toml` and stores API keys in `~/.zycode/local.env` (never in TOML).
+  - Home directory (config, sessions, extensions, workflows): `$ZYCODE_HOME`, else `$PI_HOME`; with neither set, `~/.zycode` if it exists, else `~/.pi-python` if it exists (an existing install keeps its folder), else `~/.zycode`. `zycode migrate-home` (`--dry-run` to see the list first) copies `~/.pi-python` into `~/.zycode` and keeps the old folder as a backup. In this README, `~/.zycode` names the home directory.
   - Session commands (`/new`, `/resume`, `/quit`), `@` directory listing, context compaction, and model switching (`/model`).
   - pi-aligned system prompt engine with tool contributions, `AGENTS.md` / `CLAUDE.md` context files, `<available_skills>`, and optional `<git_status>` snapshot (trusted projects only; `--no-git-context` or `[git] enabled = false` turns it off).
 - **Full-screen Terminal UI (`zypi`)**
@@ -82,7 +83,7 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
   - **Auto is not a sandbox.** Auto guards what a call writes or runs; it does not guard what a call reads or sends (`read`, `grep`, `find`, `ls`, `fetch_url`, `web_search`, and recursive reads in `bash` run without asking). Use a sandbox (`zypi --sandbox`, a container, or a VM) if you need an isolation boundary.
 - **Project trust**
   - Project-supplied extensions (`<project>/.pi-python/extensions`), saved workflows (`<project>/.pi-python/workflows`), `.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md`, project-relative skills, the `<git_status>` snapshot (which runs `git` in the repository), and `workflow` `isolation` worktrees load only for trusted projects.
-  - Interactive ACP clients prompt once per directory and store a SHA-256 fingerprint of gated files in `~/.pi-python/agent/trust.json`, asking again if any gated file changes. Configure statically via `[extensions] trusted_projects` or `default_project_trust` (`ask` / `never` / `always`) in `~/.pi-python/agent.toml`, or `--trust-project-extensions` / `PI_TRUST_PROJECT_EXTENSIONS=1`. Headless `-p` runs never ask but honour saved trust.
+  - Interactive ACP clients prompt once per directory and store a SHA-256 fingerprint of gated files in `~/.zycode/agent/trust.json`, asking again if any gated file changes. Configure statically via `[extensions] trusted_projects` or `default_project_trust` (`ask` / `never` / `always`) in `~/.zycode/agent.toml`, or `--trust-project-extensions` / `PI_TRUST_PROJECT_EXTENSIONS=1`. Headless `-p` runs never ask but honour saved trust.
 
 ## Install
 
@@ -92,8 +93,8 @@ Download the standalone bundle (contains both `zypi` and `zycode-agent`; no Pyth
 
 ```bash
 # Option 1: Standalone bundle (zypi + zycode-agent; no Python required)
-# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.2.0.tar.gz, zycode-darwin-aarch64-1.2.0.tar.gz.
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.2.0/zycode-linux-x86_64-1.2.0.tar.gz
+# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.3.0.tar.gz, zycode-darwin-aarch64-1.3.0.tar.gz.
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.3.0/zycode-linux-x86_64-1.3.0.tar.gz
 tar -xzf zycode.tar.gz
 sudo mv zypi zycode-agent /usr/local/bin/
 
@@ -102,7 +103,7 @@ zypi --setup
 zypi
 ```
 
-The bundle file name holds the version, so the URL names the tag (`v1.2.0`), not `latest`.
+The bundle file name holds the version, so the URL names the tag (`v1.3.0`), not `latest`.
 
 ```bash
 # Option 2: zypi binary alone with the Python pip package
@@ -115,7 +116,7 @@ export PI_PYTHON=python3
 zypi --setup
 ```
 
-On Windows x86_64, from the release after 1.2.0: download `zycode-windows-x86_64-<version>.zip` from [GitHub Releases](https://github.com/zy1233/zycode/releases), unpack `zypi.exe` and `zycode-agent.exe` into one folder, and run `zypi.exe --setup`, then `zypi.exe`. CI builds it and runs its unit tests on Windows; nobody has run it in a real Windows terminal yet, so report what you find. Release 1.2.0 has no Windows `zypi`: build it from source or use WSL2.
+On Windows x86_64, from 1.3.0: download `zycode-windows-x86_64-<version>.zip` from [GitHub Releases](https://github.com/zy1233/zycode/releases), unpack `zypi.exe` and `zycode-agent.exe` into one folder, and run `zypi.exe --setup`, then `zypi.exe`. CI builds it and runs its unit tests on Windows; nobody has run it in a real Windows terminal yet, so report what you find. Release 1.2.0 has no Windows `zypi`: build it from source or use WSL2.
 
 Or build `zypi` from source (requires Rust toolchain; it builds on Linux, macOS and native Windows):
 
@@ -157,8 +158,8 @@ Because the agent speaks ACP over stdio, [Zed](https://zed.dev) can run it as a 
 ```
 
 - `--with` installs the LangChain provider package (`[openai]` or `[anthropic]` for those providers).
-- First run: Zed offers the terminal login "Set up model and API key" (runs `--setup` in a terminal to write `~/.pi-python/agent.toml` and `~/.pi-python/local.env`), or run `uvx --from pi-agent-cli-lc --with "pi-agent-core-lc[deepseek]" pi-agent-cli --setup` directly in a shell. (The Zed login dialog was verified with a scripted ACP client, not yet inside Zed itself.)
-- To configure manually, start from [`packages/pi-agent-cli/agent.example.toml`](packages/pi-agent-cli/agent.example.toml) and supply the API key via environment variables or `~/.pi-python/local.env` (never inside `agent.toml`).
+- First run: Zed offers the terminal login "Set up model and API key" (runs `--setup` in a terminal to write `~/.zycode/agent.toml` and `~/.zycode/local.env`), or run `uvx --from pi-agent-cli-lc --with "pi-agent-core-lc[deepseek]" pi-agent-cli --setup` directly in a shell. (The Zed login dialog was verified with a scripted ACP client, not yet inside Zed itself.)
+- To configure manually, start from [`packages/pi-agent-cli/agent.example.toml`](packages/pi-agent-cli/agent.example.toml) and supply the API key via environment variables or `~/.zycode/local.env` (never inside `agent.toml`).
 - To run from a local checkout, set `command` to your venv Python and `args` to `["-m", "pi_agent_cli"]`.
 
 ### Headless CLI & Python packages (PyPI)
@@ -241,7 +242,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 
 ## Roadmap
 
-Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.2.0`, and the VS Code extension `1.14.0` is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
+Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.3.0`, and the VS Code extension `1.14.0` is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
 
 The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md) (in Chinese). No step has a date. The Python agent stays maintained until the Phase 2 comparison decides what comes next.
 
@@ -249,10 +250,11 @@ The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/spe
 |------|------|-------|
 | Pre-Refactor | Mid-turn **steer** (send one more message while a turn runs) and the **`/btw`** side chat (ask a side question that the chat does not save) | **Released** (2026-11-27): agent and `zypi` `1.2.0`, VS Code extension `1.14.0` |
 | Phase 0 | The repository is now `zy1233/zycode`. Publishing to PyPI, Open VSX, the Marketplace, and the site worked after the rename | **Done** (2026-11-27) |
-| Phase 0 | PyPI Trusted Publishing for the eight packages, the config directory `~/.zycode` with a fallback to `~/.pi-python`, and golden tests in `tests/conformance/` | Planned |
+| Phase 0 | The config directory `~/.zycode` with a fallback to `~/.pi-python` and the command `zycode migrate-home` (audit RM-7), and golden tests in `tests/conformance/` | **Released** in 1.3.0 |
+| Phase 0 | PyPI Trusted Publishing for the eight packages | Planned |
 | Phase 1 | A shared daemon and a desktop app that run the Python agent | Proposed |
 | Phase 2 | A Rust engine (`pi-rust`) and a published comparison with the Python agent. The result decides if the Rust engine becomes the default | Proposed |
-| Phase 0 | A prebuilt `zypi` for Windows x86_64 (audit RM-15): it builds on native Windows, CI runs its unit tests there, and the Release workflow builds it | **Done** in the repository (2026-12-01); first shipped in the release after 1.2.0 |
+| Phase 0 | A prebuilt `zypi` for Windows x86_64 (audit RM-15): it builds on native Windows, CI runs its unit tests there, and the Release workflow builds it | **Done** in the repository (2026-12-01); first shipped in 1.3.0 |
 | Phase 3 | `zypi` on the Rust engine | Proposed. It starts only if Phase 2 says yes |
 | Phase 4 | A remote relay and a mobile app | Proposed |
 

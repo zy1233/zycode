@@ -28,7 +28,7 @@ WeCom have not met a live workspace or tenant yet; what that leaves open is unde
   written from the chat: the gateway says which program holds it. What they wrote meanwhile is
   in the context of the next turn, and the next turn card opens with one line that says so
   (register item X11).
-  This needs an agent that takes the lock (after 1.2.0); an older agent in VS Code does not.
+  This needs an agent that takes the lock (1.3.0 or later); an older agent in VS Code does not.
 - **Approvals on your phone.** When the agent asks before a tool call, a card shows the whole
   command, path, code or script, with **Allow once** and **Reject**. A text too long for one card
   follows in full in more cards; nothing is cut silently. Only the owner (and, in a bound group,
@@ -113,14 +113,16 @@ does not guard what a call reads.
    The agent must be 1.2.0 or later (steer and `/btw`). The gateway uses `zycode-agent` if it
    finds one next to itself or on `PATH`, else `python -m pi_agent_cli` of its own environment;
    `agent_command` in `chat.toml` overrides both. The agent needs a model in
-   `~/.pi-python/agent.toml` as usual (`zycode-agent --setup`).
+   `agent.toml` of its home as usual (`zycode-agent --setup`). The home is `~/.zycode`, or
+   `~/.pi-python` for an install that has only that folder; `ZYCODE_HOME` or `PI_HOME` overrides it.
+   Below, `~/.zycode` names the home.
 
 2. Make the bot on the platform's side ([Feishu / Lark](#feishu--lark), [Slack](#slack),
    [WeCom](#wecom-企业微信) below).
 
 3. Run `zycode-chat setup`. It asks for the project and the platform, writes
-   `~/.pi-python/chat.toml` (the first time), stores the credentials in the system's credential
-   manager (or, on a machine without one, in `~/.pi-python/chat/credentials.toml`), then tests
+   `~/.zycode/chat.toml` (the first time), stores the credentials in the system's credential
+   manager (or, on a machine without one, in `~/.zycode/chat/credentials.toml`), then tests
    the credentials (Feishu and Slack: it reads the bot's identity; WeCom: not until `run`, because
    connecting would take the bot's one long connection from a gateway that runs). It prints the
    platform's steps again.
@@ -258,7 +260,7 @@ users = []                       # besides the owner, who may talk to the agent 
 approvers = []                   # besides the owner, who may approve there
 ```
 
-The gateway keeps its own state in `~/.pi-python/chat/`: `state.sqlite` (the owner, the pairing
+The gateway keeps its own state in `~/.zycode/chat/`: `state.sqlite` (the owner, the pairing
 codes as hashes, which chat maps to which session, the ids of handled events, and the ids of the
 cards that still change; no message text), `audit.log` (pairings, approvals, refusals) and
 `logs/` (the gateway's log and each agent's stderr, all mode 600). The conversations stay in the
