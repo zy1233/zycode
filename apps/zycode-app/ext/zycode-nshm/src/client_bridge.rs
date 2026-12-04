@@ -22,9 +22,10 @@ use zycode_client::{
     ClientError, ClientSessionProjection, ConnectOptions, ZycodeClient, discover_or_spawn,
 };
 use zycode_protocol::{
-    ApprovalRespondRequest, AttachRequest, BtwRequest, CreateSessionRequest, InitialConfigRequest,
-    SteerRequest, daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config,
-    migrate_legacy_home, resolve_home, save_initial_agent_config, trust_store_path,
+    ApprovalRespondRequest, AttachRequest, BtwRequest, ComputerUseConfigRequest,
+    CreateSessionRequest, InitialConfigRequest, SteerRequest, daemon_discovery_path,
+    daemon_ipc_endpoint, inspect_agent_config, migrate_legacy_home, resolve_home,
+    save_computer_use_config, save_initial_agent_config, trust_store_path,
 };
 
 /// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
@@ -179,6 +180,69 @@ fn locate_python_agent() -> Option<PathBuf> {
     None
 }
 
+fn expand_tilde_simple(raw: &str) -> PathBuf {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if let Some(base) = home {
+        if raw == "~" {
+            return PathBuf::from(base);
+        }
+        if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix(r"~\")) {
+            let mut out = PathBuf::from(base);
+            for part in rest.split(['/', '\\']).filter(|p| !p.is_empty()) {
+                out.push(part);
+            }
+            return out;
+        }
+    }
+    PathBuf::from(raw)
+}
+
+fn resolve_executable_candidate(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let expanded = expand_tilde_simple(trimmed);
+    if trimmed.contains('/') || trimmed.contains('\\') || expanded.is_absolute() {
+        return expanded.is_file().then_some(expanded);
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let direct = dir.join(trimmed);
+            if direct.is_file() {
+                return Some(direct);
+            }
+            #[cfg(windows)]
+            if !trimmed.to_ascii_lowercase().ends_with(".exe") {
+                let with_exe = dir.join(format!("{trimmed}.exe"));
+                if with_exe.is_file() {
+                    return Some(with_exe);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn locate_cua_driver_binary(configured: &str) -> Option<PathBuf> {
+    if !configured.trim().is_empty() {
+        return resolve_executable_candidate(configured);
+    }
+    for var in ["PI_CUA_DRIVER_CMD", "CUA_DRIVER_BIN"] {
+        if let Ok(val) = std::env::var(var)
+            && !val.trim().is_empty()
+        {
+            return resolve_executable_candidate(&val);
+        }
+    }
+    let bin_name = if cfg!(windows) {
+        "cua-driver.exe"
+    } else {
+        "cua-driver"
+    };
+    resolve_executable_candidate(bin_name)
+}
+
 #[derive(Serialize)]
 struct HomeSummary {
     read_path: String,
@@ -280,6 +344,24 @@ impl ZycodeEnv {
         serde_json::to_string(&saved).map_err(|e| JsError::Error(e.to_string()))
     }
 
+    /// Writes `[computer_use]` in `<home>/agent.toml` atomically from a JSON `ComputerUseConfigRequest` payload.
+    pub fn save_computer_use_config(
+        config_json: String,
+        home_override: Option<String>,
+    ) -> Result<String, JsError> {
+        let req: ComputerUseConfigRequest = serde_json::from_str(&config_json)
+            .map_err(|e| JsError::Error(format!("invalid computer_use payload: {e}")))?;
+        let override_path = home_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let res = resolve_home(override_path.as_deref())
+            .ok_or_else(|| JsError::Error("could not resolve home directory".to_owned()))?;
+        let saved = save_computer_use_config(&res.write_path, &req).map_err(JsError::Error)?;
+        serde_json::to_string(&saved).map_err(|e| JsError::Error(e.to_string()))
+    }
+
     /// Returns the discovered `zycode-daemon` executable path, or `null` if not yet built/installed.
     pub fn discover_daemon_binary() -> Option<String> {
         locate_daemon_binary().map(|p| p.to_string_lossy().into_owned())
@@ -357,6 +439,9 @@ impl ZycodeEnv {
             "trusted_project_count": trusted_count,
             "skills_dir": skills_dir.to_string_lossy(),
             "skills_count": skills_count,
+            "computer_use": overview.computer_use,
+            "cua_driver_binary": locate_cua_driver_binary(&overview.computer_use.command)
+                .map(|p| p.to_string_lossy().into_owned()),
             "settings": safe_keys,
         });
         serde_json::to_string(&payload).map_err(|e| JsError::Error(e.to_string()))

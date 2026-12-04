@@ -104,8 +104,9 @@ Each message has an avatar. Click an avatar to change it. The Command Palette ha
 | `zycode.userAvatar` | empty | An image of your own for you. It takes the same forms. A machine setting. |
 | `zycode.accountAvatar` | `off` | `off`, `github` or `microsoft`: the account whose picture shows as your avatar. Use the command **zycode: Use account picture as avatar** to turn it on (see Avatars). A machine setting. |
 | `zycode.mcpServers` | `[]` | Application-scoped MCP server definitions forwarded in `session/new` and `session/load` (trusted workspaces only). Supports stdio servers and HTTP/SSE servers when the agent advertises support (`mcpCapabilities`). Note: `env` and `headers` values are stored as plain text in `settings.json`. |
+| `zycode.computerUse.*` | `inherit` / defaults | Override `[computer_use]` settings in `agent.toml` for `cua-driver` desktop automation (`enabled`, `permissionMode`, `exposure`, `textOnly`, `overlay`, timeouts, screenshots, and machine-scoped `command`, `socket`, `direct`, `capabilityManifest`, `approveCapabilityManifest`, `nativeWayland`). Disabled by default. |
 
-`zycode.agentPath`, `zycode.agentArgs` and `zycode.mcpServers` do not read the settings of a folder (`.vscode/settings.json`): a folder must not choose the program or MCP servers that run on your machine. The same is true for `zycode.permissionMode`. The three avatar settings that name a file or an account are machine settings: a folder cannot set them either.
+`zycode.agentPath`, `zycode.agentArgs` and `zycode.mcpServers` do not read the settings of a folder (`.vscode/settings.json`): a folder must not choose the program or MCP servers that run on your machine. The same is true for `zycode.permissionMode` and all `zycode.computerUse.*` settings (application/machine scoped only). The three avatar settings that name a file or an account are machine settings: a folder cannot set them either.
 
 ## Privacy
 

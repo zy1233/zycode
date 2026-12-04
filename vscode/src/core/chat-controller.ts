@@ -22,7 +22,7 @@ import {
 } from "./composer.js";
 import { DiffTracker, type DiffInfo } from "./diff-tracker.js";
 import { classifyAuthRequired, classifyTurnFailure, failureNotice, setupText } from "./first-run.js";
-import type { Host, McpServerConfig } from "./host.js";
+import type { Host, McpServerConfig, Settings } from "./host.js";
 import {
   prepareBundledBinary,
   resolveAgentCommand,
@@ -585,7 +585,8 @@ export class ChatController {
         const problem = await prepareBundledBinary(resolved.command.command, this.host.platform);
         if (problem) this.host.log.warn(problem);
       }
-      const proc = await AgentProcess.start(resolved.command, { cwd: folder, log: this.host.log });
+      const env = this.agentEnv(settings);
+      const proc = await AgentProcess.start(resolved.command, { cwd: folder, ...(env ? { env } : {}), log: this.host.log });
       if (generation !== this.generation) {
         void proc.stop(this.options.stopTimings);
         return;
@@ -672,6 +673,12 @@ export class ChatController {
       return;
     }
     await this.loadSessionInto(id);
+  }
+
+  private agentEnv(settings: Settings): NodeJS.ProcessEnv | undefined {
+    const cu = settings.computerUse;
+    if (!cu || Object.keys(cu).length === 0) return undefined;
+    return { ...process.env, PI_COMPUTER_USE_CONFIG_JSON: JSON.stringify(cu) };
   }
 
   private mcpServers(): McpServerConfig[] {

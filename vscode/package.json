@@ -292,6 +292,192 @@
           "default": [],
           "scope": "application",
           "markdownDescription": "MCP servers forwarded to the agent in `session/new` and `session/load`. Each entry is either a stdio server (`{ \"name\": \"...\", \"command\": \"...\", \"args\": [], \"env\": [{ \"name\": \"...\", \"value\": \"...\" }] }`) or an HTTP/SSE server (`{ \"type\": \"http\" | \"sse\", \"name\": \"...\", \"url\": \"...\", \"headers\": [{ \"name\": \"...\", \"value\": \"...\" }] }`). Application-scoped so workspace settings cannot inject executables."
+        },
+        "zycode.computerUse.enabled": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "on",
+            "off"
+          ],
+          "enumItemLabels": [
+            "Follow agent.toml",
+            "On",
+            "Off"
+          ],
+          "enumDescriptions": [
+            "Use the enabled value configured in [computer_use] inside agent.toml (off by default).",
+            "Enable desktop computer use via cua-driver (pi-computer-use-py) when the agent starts.",
+            "Disable desktop computer use even if enabled in agent.toml."
+          ],
+          "default": "inherit",
+          "scope": "application",
+          "markdownDescription": "Override `[computer_use].enabled` for desktop automation via `cua-driver` (`pi-computer-use-py`). Disabled by default. Restart the agent to apply changes, or inspect [agent.toml](command:zycode.openAgentConfig)."
+        },
+        "zycode.computerUse.permissionMode": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "standard",
+            "bounded"
+          ],
+          "enumItemLabels": [
+            "Follow agent.toml",
+            "Standard",
+            "Bounded"
+          ],
+          "enumDescriptions": [
+            "Use permission_mode from [computer_use] inside agent.toml (defaults to standard).",
+            "Standard driver mode without requiring a capability manifest.",
+            "Bounded driver mode: requires an approved absolute #zycode.computerUse.capabilityManifest# path."
+          ],
+          "default": "inherit",
+          "scope": "application",
+          "markdownDescription": "Permission ceiling passed to `cua-driver` (`CUA_DRIVER_PERMISSION_MODE`). Application-scoped so workspace settings cannot widen desktop permissions."
+        },
+        "zycode.computerUse.exposure": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "curated",
+            "deferred",
+            "all"
+          ],
+          "enumItemLabels": [
+            "Follow agent.toml",
+            "Curated",
+            "Deferred",
+            "All"
+          ],
+          "enumDescriptions": [
+            "Use exposure from [computer_use] inside agent.toml (defaults to curated).",
+            "Expose core cua_* tools directly and defer secondary tools when codemode/tool_search is active.",
+            "Defer all cua_* tools behind tool_search/codemode discovery (when available).",
+            "Expose every cua_* tool directly in the active tool list."
+          ],
+          "default": "inherit",
+          "scope": "application",
+          "markdownDescription": "How `cua_*` tools are exposed to the model."
+        },
+        "zycode.computerUse.textOnly": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "auto",
+            "on",
+            "off"
+          ],
+          "enumItemLabels": [
+            "Follow agent.toml",
+            "Auto (from model)",
+            "On (--text-only)",
+            "Off (allow images)"
+          ],
+          "enumDescriptions": [
+            "Use text_only from [computer_use] inside agent.toml.",
+            "Automatically pass --text-only when the active model does not support images.",
+            "Always pass --text-only to cua-driver (accessibility tree only, no screenshots).",
+            "Never force --text-only; allow image screenshots."
+          ],
+          "default": "inherit",
+          "scope": "application",
+          "markdownDescription": "Whether `cua-driver mcp` runs in accessibility-only `--text-only` mode."
+        },
+        "zycode.computerUse.overlay": {
+          "type": "string",
+          "enum": [
+            "inherit",
+            "auto",
+            "on",
+            "off"
+          ],
+          "enumItemLabels": [
+            "Follow agent.toml",
+            "Auto",
+            "On",
+            "Off (--no-overlay)"
+          ],
+          "enumDescriptions": [
+            "Use overlay from [computer_use] inside agent.toml.",
+            "Automatically disable cursor overlay on X11, headless Linux, and macOS --direct.",
+            "Always enable the cursor overlay unless suppressed by driver constraints.",
+            "Pass --no-overlay to cua-driver."
+          ],
+          "default": "inherit",
+          "scope": "application",
+          "markdownDescription": "Control `cua-driver` visual cursor overlay (`--no-overlay`)."
+        },
+        "zycode.computerUse.maxScreenshotsInContext": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50,
+          "default": 4,
+          "scope": "application",
+          "markdownDescription": "Maximum number of newest `cua_*` screenshots retained in LLM context (0 to 50); older screenshots are evicted to placeholders."
+        },
+        "zycode.computerUse.saveScreenshots": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Save up to 20 recent `cua_*` screenshots per session into the agent cache folder (mode `0600`)."
+        },
+        "zycode.computerUse.telemetry": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Allow upstream `cua-driver` PostHog telemetry (`CUA_DRIVER_RS_TELEMETRY_ENABLED`). Off (`false`) by default."
+        },
+        "zycode.computerUse.startupTimeoutSeconds": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 30,
+          "scope": "application",
+          "markdownDescription": "Startup timeout in seconds when initializing `cua-driver mcp` (1 to 300)."
+        },
+        "zycode.computerUse.callTimeoutSeconds": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 600,
+          "default": 60,
+          "scope": "application",
+          "markdownDescription": "Per-tool-call timeout in seconds for `cua_*` calls (1 to 600)."
+        },
+        "zycode.computerUse.command": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Explicit path to the `cua-driver` executable (overrides `PI_CUA_DRIVER_CMD` and `PATH`). Machine-scoped so local paths are not synced or set by workspace folders."
+        },
+        "zycode.computerUse.socket": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Unix socket or endpoint of an existing `cua-driver serve --socket ...` daemon (`--socket`). Cannot be combined with `#zycode.computerUse.direct#`. Machine-scoped."
+        },
+        "zycode.computerUse.direct": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "On macOS, run `cua-driver mcp --direct` instead of proxying through `CuaDriver.app`. Cannot be combined with `#zycode.computerUse.socket#`. Machine-scoped."
+        },
+        "zycode.computerUse.capabilityManifest": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Absolute or `~/` path to a `cua-driver` capability manifest YAML (`CUA_DRIVER_CAPABILITY_MANIFEST_FILE`). Required when `#zycode.computerUse.permissionMode#` is `bounded`. Machine-scoped."
+        },
+        "zycode.computerUse.approveCapabilityManifest": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Explicit approval flag (`CUA_DRIVER_CAPABILITY_MANIFEST_APPROVED`) required when using `bounded` mode with `#zycode.computerUse.capabilityManifest#`. Machine-scoped."
+        },
+        "zycode.computerUse.nativeWayland": {
+          "type": "boolean",
+          "default": false,
+          "scope": "machine",
+          "markdownDescription": "Opt-in to native Wayland support on Linux sessions (`CUA_DRIVER_RS_ENABLE_WAYLAND=1`). Machine-scoped."
         }
       }
     },

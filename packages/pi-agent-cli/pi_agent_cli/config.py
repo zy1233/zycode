@@ -6,6 +6,7 @@ file with its own typed schema and stops on keys like ``permission = \"ask\"``.
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from collections.abc import Callable, Mapping
@@ -446,18 +447,76 @@ class CliConfig:
         return bool(wanted) and all(choice.id != wanted for choice in self.model_choices())
 
 
-def load_config(home: Path | str | None = None) -> CliConfig:
+COMPUTER_USE_OVERRIDE_ENV = "PI_COMPUTER_USE_CONFIG_JSON"
+
+
+def _computer_use_override(
+    environ: Mapping[str, str] | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    raw = (os.environ if environ is None else environ).get(COMPUTER_USE_OVERRIDE_ENV)
+    if raw is None or not raw.strip():
+        return None, None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None, f"{COMPUTER_USE_OVERRIDE_ENV} is not a valid JSON object, and it is ignored."
+    if not isinstance(parsed, dict):
+        return None, f"{COMPUTER_USE_OVERRIDE_ENV} is not a valid JSON object, and it is ignored."
+    return parsed, None
+
+
+def _merge_computer_use_override(
+    data: dict[str, Any], override: dict[str, Any] | None
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    if override is None:
+        return data, ()
+    merged_data = dict(data)
+    extra_notes: list[str] = []
+    existing = merged_data.get("computer_use")
+    if existing is None:
+        cu_table: dict[str, Any] = {}
+    elif isinstance(existing, dict):
+        cu_table = dict(existing)
+    else:
+        extra_notes.append("computer_use in agent.toml is not a table, and it is ignored.")
+        cu_table = {}
+    for key, val in override.items():
+        if not isinstance(key, str):
+            continue
+        if key in ("text_only", "overlay") and val is None:
+            cu_table.pop(key, None)
+        else:
+            cu_table[key] = val
+    merged_data["computer_use"] = cu_table
+    return merged_data, tuple(extra_notes)
+
+
+def load_config(
+    home: Path | str | None = None, *, environ: Mapping[str, str] | None = None
+) -> CliConfig:
     import tomllib
 
     agent_path = agent_config_path(home)
     if agent_path.is_file():
-        data = tomllib.loads(agent_path.read_text(encoding="utf-8"))
-        return _from_toml(data)
-    legacy = legacy_config_path(home)
-    if legacy.is_file():
-        data = tomllib.loads(legacy.read_text(encoding="utf-8"))
-        return _from_toml(data)
-    return CliConfig()
+        data: dict[str, Any] = tomllib.loads(agent_path.read_text(encoding="utf-8"))
+    else:
+        legacy = legacy_config_path(home)
+        data = tomllib.loads(legacy.read_text(encoding="utf-8")) if legacy.is_file() else {}
+
+    override, override_note = _computer_use_override(environ)
+    if not data and override is None and override_note is None:
+        return CliConfig()
+
+    merged_data, merge_notes = _merge_computer_use_override(data, override)
+    cfg = _from_toml(merged_data)
+    extra_notes = tuple(n for n in (*merge_notes, override_note) if n is not None)
+    if extra_notes:
+        cfg = replace(
+            cfg,
+            computer_use=replace(cfg.computer_use, notes=(*extra_notes, *cfg.computer_use.notes)),
+            auto=replace(cfg.auto, notes=(*cfg.auto.notes, *extra_notes)),
+        )
+    return cfg
 
 
 def api_key_getter(env_name: str | None, provider: str) -> Callable[[str], str | None] | None:

@@ -193,6 +193,105 @@ approve_capability_manifest = false
     assert any('permission_mode = "bounded"' in n for n in bounded.auto.notes)
 
 
+def test_load_config_merges_pi_computer_use_config_json_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    home = tmp_path / "home"
+    home.mkdir()
+    manifest = tmp_path / "manifest.yaml"
+    manifest.write_text("version: 3\n", encoding="utf-8")
+
+    # Works even before agent.toml exists.
+    monkeypatch.setenv(
+        "PI_COMPUTER_USE_CONFIG_JSON",
+        json.dumps({"enabled": True, "exposure": "all"}),
+    )
+    no_file_cfg = load_config(home)
+    assert no_file_cfg.computer_use.enabled is True
+    assert no_file_cfg.computer_use.exposure == "all"
+    assert no_file_cfg.computer_use.notes == ()
+
+    # Merges over [computer_use] in agent.toml while preserving unspecified keys, and allows
+    # explicit null on text_only / overlay to reset back to None ("auto").
+    (home / "agent.toml").write_text(
+        """
+[computer_use]
+enabled = false
+command = "/opt/bin/cua-driver"
+text_only = true
+overlay = false
+max_screenshots_in_context = 6
+""".strip(),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(
+        "PI_COMPUTER_USE_CONFIG_JSON",
+        json.dumps(
+            {
+                "enabled": True,
+                "text_only": None,
+                "overlay": None,
+                "save_screenshots": True,
+            }
+        ),
+    )
+    merged = load_config(home)
+    assert merged.computer_use.enabled is True
+    assert merged.computer_use.command == "/opt/bin/cua-driver"
+    assert merged.computer_use.text_only is None
+    assert merged.computer_use.overlay is None
+    assert merged.computer_use.max_screenshots_in_context == 6
+    assert merged.computer_use.save_screenshots is True
+    assert merged.computer_use.notes == ()
+
+    # Invalid JSON / non-object JSON fails closed and records a note.
+    for bad_payload in ("{not json", '["list"]', "123"):
+        monkeypatch.setenv("PI_COMPUTER_USE_CONFIG_JSON", bad_payload)
+        bad_cfg = load_config(home)
+        assert bad_cfg.computer_use.enabled is False
+        assert bad_cfg.computer_use.command == "/opt/bin/cua-driver"
+        assert any("PI_COMPUTER_USE_CONFIG_JSON" in n for n in bad_cfg.computer_use.notes)
+        assert any("PI_COMPUTER_USE_CONFIG_JSON" in n for n in bad_cfg.auto.notes)
+
+    # Validation checks still run after merging overrides.
+    monkeypatch.setenv(
+        "PI_COMPUTER_USE_CONFIG_JSON",
+        json.dumps(
+            {
+                "permission_mode": "bounded",
+                "capability_manifest": ".pi/manifest.yaml",
+                "approve_capability_manifest": False,
+                "socket": "/tmp/cua.sock",
+                "direct": True,
+            }
+        ),
+    )
+    policy_bad = load_config(home)
+    assert any("absolute" in n for n in policy_bad.computer_use.notes)
+    assert any("mutually exclusive" in n for n in policy_bad.computer_use.notes)
+    assert any('permission_mode = "bounded"' in n for n in policy_bad.computer_use.notes)
+
+    # Non-table computer_use in agent.toml + valid bounded override records table note + works.
+    (home / "agent.toml").write_text('computer_use = "oops"\n', encoding="utf-8")
+    monkeypatch.setenv(
+        "PI_COMPUTER_USE_CONFIG_JSON",
+        json.dumps(
+            {
+                "enabled": True,
+                "permission_mode": "bounded",
+                "capability_manifest": manifest.as_posix(),
+                "approve_capability_manifest": True,
+            }
+        ),
+    )
+    non_table_merged = load_config(home)
+    assert non_table_merged.computer_use.enabled is True
+    assert non_table_merged.computer_use.permission_mode == "bounded"
+    assert any("not a table" in n for n in non_table_merged.computer_use.notes)
+
+
 @pytest.mark.asyncio
 async def test_factory_passes_computer_use_settings_and_model_supports_images(
     tmp_path: Path,

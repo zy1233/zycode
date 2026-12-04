@@ -50,7 +50,7 @@ const TAB_TITLES: Record<AdeTab, { title: string; subtitle: string }> = {
   },
   settings: {
     title: "Settings",
-    subtitle: "Appearance, model configuration, project trust & daemon",
+    subtitle: "Appearance, model, computer use, project trust & daemon",
   },
   spike: {
     title: "Spike Lab",

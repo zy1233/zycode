@@ -10,6 +10,8 @@ import type {
   AttachPayload,
   BtwResponse,
   BtwTurn,
+  ComputerUseConfig,
+  ComputerUseConfigResult,
   ConfigSummary,
   CreateSessionResponse,
   DaemonStatusResponse,
@@ -102,6 +104,8 @@ export function createAdeStore() {
   const bannerDismissed = signal(false);
   const setupMessage = signal<string | null>(null);
   const setupError = signal<string | null>(null);
+  const computerUseMessage = signal<string | null>(null);
+  const computerUseError = signal<string | null>(null);
   const minimizeToTray = signal(false);
   const colorSchemePref = signal<ColorSchemePref>("system");
 
@@ -862,6 +866,25 @@ export function createAdeStore() {
     }
   };
 
+  const saveComputerUseConfig = async (req: ComputerUseConfig) => {
+    computerUseError.set(null);
+    computerUseMessage.set(null);
+    try {
+      const raw = ZycodeEnv.saveComputerUseConfig(JSON.stringify(req), homeOverride() || null);
+      const saved = JSON.parse(raw) as ComputerUseConfigResult;
+      refreshEnvInfo();
+      const summary = `Saved Computer Use settings to ${saved.config_path} (restart active sessions to apply).`;
+      computerUseMessage.set(summary);
+      pushLog(summary);
+      return saved;
+    } catch (err) {
+      const msg = errorMessage(err);
+      computerUseError.set(msg);
+      pushLog(`save computer_use config error: ${msg}`);
+      return null;
+    }
+  };
+
   const setActivePermissionMode = async (mode: string) => {
     const sid = activeSessionId();
     if (!connected() || !sid) return;
@@ -1008,6 +1031,8 @@ export function createAdeStore() {
     bannerDismissed,
     setupMessage,
     setupError,
+    computerUseMessage,
+    computerUseError,
     minimizeToTray,
     colorSchemePref,
     setAppearance,
@@ -1020,6 +1045,7 @@ export function createAdeStore() {
     shutdownDaemonSync,
     migrateLegacyHome,
     saveInitialConfig,
+    saveComputerUseConfig,
     setActivePermissionMode,
     setActiveThinkingLevel,
     registerWorkspace,

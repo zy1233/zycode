@@ -9,6 +9,9 @@ const registered = vi.hoisted(() => ({
   executedCommands: [] as unknown[][],
   openDialogResult: undefined as { fsPath: string }[] | undefined,
   configUpdates: [] as { key: string; value: unknown; target: unknown }[],
+  configChangeHandlers: [] as ((ev: { affectsConfiguration(section: string): boolean }) => void)[],
+  infoMessages: [] as { message: string; items: unknown[] }[],
+  infoChoice: undefined as string | undefined,
 }));
 
 vi.mock("vscode", () => {
@@ -43,6 +46,10 @@ vi.mock("vscode", () => {
         return { dispose() {} };
       },
       showOpenDialog: async () => registered.openDialogResult,
+      showInformationMessage: async (message: string, ...items: unknown[]) => {
+        registered.infoMessages.push({ message, items });
+        return registered.infoChoice;
+      },
       onDidChangeActiveTextEditor: event,
       onDidChangeTextEditorSelection: event,
       onDidChangeWindowState: event,
@@ -51,7 +58,10 @@ vi.mock("vscode", () => {
       workspaceFolders: undefined,
       isTrusted: true,
       onDidChangeWorkspaceFolders: event,
-      onDidChangeConfiguration: event,
+      onDidChangeConfiguration: (cb: (ev: { affectsConfiguration(section: string): boolean }) => void) => {
+        registered.configChangeHandlers.push(cb);
+        return { dispose() {} };
+      },
       onDidGrantWorkspaceTrust: event,
       getConfiguration: () => ({
         get: (_key: string, fallback?: unknown) => fallback,
@@ -122,6 +132,19 @@ describe("extension wiring", () => {
 
       await registered.commands.get("zycode.resetUserAvatar")?.();
       expect(registered.configUpdates.at(-1)).toEqual({ key: "userAvatar", value: "", target: 1 });
+
+      registered.infoMessages.length = 0;
+      registered.infoChoice = undefined;
+      for (const handler of registered.configChangeHandlers) {
+        handler({
+          affectsConfiguration: (section: string) => section === "zycode.computerUse",
+        });
+      }
+      expect(
+        registered.infoMessages.some(
+          (item) => item.message.includes("Computer Use") && item.items.includes("Restart agent"),
+        ),
+      ).toBe(true);
     } finally {
       await deactivate?.();
       rmSync(tmp, { recursive: true, force: true });
