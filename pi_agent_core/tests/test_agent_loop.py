@@ -838,3 +838,72 @@ async def test_after_tool_call_that_replaces_details_drops_the_event_texts(tmp_p
     assert end.result.event_details is None
     assert end.result.details == {"diff": "replaced", "patch": "replaced"}
     assert message.details == {"diff": "replaced", "patch": "replaced"}
+
+
+# --- invariant 3: terminate ------------------------------------------------------------------
+
+
+def _two_tool_call_stream(calls: list[str]):
+    """The first assistant message calls each tool in ``calls``; later ones only answer."""
+    from pi_agent_core.event_stream import AssistantMessageEventStream
+    from pi_agent_core.tests.mock_stream import _base_partial
+    from pi_agent_core.types import DoneEvent, StartEvent
+
+    llm_calls: list[int] = []
+
+    async def stream_fn(model, context, options=None):
+        llm_calls.append(1)
+        if any(getattr(m, "role", None) == "toolResult" for m in context.messages):
+            return await mock_text_stream(model, context, options)
+        stream = AssistantMessageEventStream()
+        partial = _base_partial(
+            model,
+            [{"type": "toolCall", "id": f"c_{n}", "name": n, "arguments": {}} for n in calls],
+        )
+        partial.stopReason = "toolUse"
+        stream.push(StartEvent(partial=partial.model_copy(deep=True)))
+        stream.push(DoneEvent(partial=partial.model_copy(deep=True), reason="toolUse"))
+        stream.set_final_message(partial)
+        stream.end()
+        return stream
+
+    return stream_fn, llm_calls
+
+
+def _tool(name: str, terminate: bool | None) -> SimpleTool:
+    async def run(_id, params, signal, on_update) -> AgentToolResult:
+        return AgentToolResult(content=[{"type": "text", "text": name}], terminate=terminate)
+
+    return SimpleTool(name=name, description="", label=name, parameters={}, execute_fn=run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sequential", "parallel"])
+@pytest.mark.parametrize(
+    ("flags", "next_turn"),
+    [
+        ((True,), False),
+        ((True, True), False),
+        ((True, False), True),
+        ((True, None), True),
+        ((None,), True),
+    ],
+    ids=["one-terminates", "all-terminate", "one-of-two", "one-says-nothing", "none"],
+)
+async def test_the_next_llm_turn_is_skipped_only_when_every_result_terminates(
+    mode, flags, next_turn
+):
+    """Invariant 3: skip the next LLM turn only when ALL finalized tool results terminate."""
+    names = [f"t{i}" for i in range(len(flags))]
+    tools = [_tool(n, f) for n, f in zip(names, flags, strict=True)]
+    stream_fn, llm_calls = _two_tool_call_stream(names)
+    prompt = UserMessage(content="go", timestamp=int(time.time() * 1000))
+    ctx = AgentContext(system_prompt="", messages=[], tools=tools)
+    config = AgentLoopConfig(
+        model=_model(), convert_to_llm=default_convert_to_llm, tool_execution=mode
+    )
+
+    events = await _collect([prompt], ctx, config, stream_fn)
+
+    assert len(llm_calls) == (2 if next_turn else 1)
+    assert _event_types(events)[-1] == "agent_end"

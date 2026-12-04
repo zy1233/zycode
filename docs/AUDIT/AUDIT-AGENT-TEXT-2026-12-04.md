@@ -1,0 +1,144 @@
+# Audit: agent-facing text, 2026-12-04
+
+Goal: replace instruction text with code (tests, lints, types, CI) where a mechanism can hold the rule. Then measure, with a blind ablation, which remaining text earns its place in the context window. Delete the text that does not pass the pre-registered rule.
+
+Base commit: `32995d1` (main, 2026-12-01).
+
+## 1. Inventory
+
+"Loaded" means: a harness puts the file into the context without a tool call.
+
+| File | Bytes | Loaded | Kind |
+|------|------:|--------|------|
+| `AGENTS.md` | 28,023 | always (Codex, Claude Code, Cursor, zycode) | instructions |
+| `packages/pi-agent-cli/AGENTS.md` | 74,575 | when the agent works in that folder (Claude Code); never by zycode or Codex from the root | instructions |
+| `.cursor/rules/branch-naming.mdc` | 587 | always (Cursor, `alwaysApply`) | rule |
+| `.cursor/rules/pre-push-ruff.mdc` | 1,813 | always (Cursor, `alwaysApply`) | rule |
+| `.cursor/rules/plan-docs.mdc` | 2,449 | Cursor, when a `docs/PLAN/**` file is in the context | rule |
+| `.cursor/hooks.json`, `.cursor/hooks/*.ps1` | 23,825 | no (code: a hook that watches CI after a push) | mechanism, kept |
+| `.claude/settings.json` | 31 | settings, not text | kept |
+| `.cursorindexingignore` | 110 | settings | kept |
+| Skills for the developer agent | 0 | — | none in the repository |
+| `packages/pi-agent-cli/pi_agent_cli/builtin_skills/skill-creator/` (`SKILL.md` 9,733 + references 17,904) | 27,637 | product asset that the agent ships to its users; `tests/test_builtin_skills.py` covers it | out of scope (not instructions for work on this repository) |
+| `docs/DESIGN.md`, `docs/*.md` (4 files) | 67,633 | no | architecture |
+| `docs/specs/` (22 files) | 858,129 | no | design records |
+| `docs/AUDIT/` (14 files before this one) | 379,178 | no | audit records |
+| `docs/PLAN/` (3 files) | 1,248,948 | no | plan and execution log |
+| `docs/benchmarks/`, `docs/baselines/` (6 files) | 195,322 | no | measurements |
+
+Total always-loaded text for a session at the root, before: 30,423 bytes (root `AGENTS.md` + two Cursor rules); with the nested file: 104,998 bytes. After this audit: 2,057 bytes.
+
+## 2. Classification of each statement
+
+Classes: **R** restates code, types or another document (delete); **E** a mechanism can enforce it (move to a check, then delete the text); **J** judgement that no check can hold (keep only if short).
+
+### 2.1 Root `AGENTS.md` (28,023 bytes)
+
+| Statement | Bytes | Class | Disposition |
+|-----------|------:|-------|-------------|
+| Faithful port; the TS sources are the reference | ~250 | J | kept (one line) |
+| LangChain is boundary-only | ~150 | E | `test_langchain_is_imported_only_by_the_adapters` |
+| Pointers to `docs/` | ~250 | J | kept (one line) |
+| Architecture diagram | 418 | R | deleted (the module names say it) |
+| Module map: 10 rows of `pi_agent_core` | 1,174 | R | deleted (the package tree and docstrings) |
+| Module map: harness row (invariant 10 file names) | 364 | R | deleted; invariant 10 is a test |
+| Module map: workflows row (Windows and WSL sandbox runs; macOS decision) | 620 | R + J | the decision is in the package README; "run on Linux and Windows" kept as one line |
+| Module map: codemode row (`require_approval` default) | 987 | R | deleted (`CodemodeConfig`, `packages/pi-codemode/tests`) |
+| Module map: pi-mcp row ("core, harness and CLI have no MCP client") | 649 | R + E | `test_core_harness_and_cli_have_no_mcp_client` |
+| Module map: chat gateway row | 2,804 | R | deleted (package README and its tests, `conftest.py`) |
+| Module map: packaging row | 542 | R | deleted (`packaging/agent/*.py`, spec) |
+| Module map: CLI row | 903 | R | deleted (the nested file and the code) |
+| Module map: vscode row (release history, menu rules, avatar opt-in) | 5,673 | R + E + J | history: `vscode/RELEASING.md`, `vscode/CHANGELOG.md`; "do not rename the workflow or the environment": `test_the_publish_workflow_and_its_environment_keep_their_names`; `MAX_LEVEL_SINCE`: `vscode/PACKAGING.md` |
+| Module map: web row | 729 | R + E + J | `en.ts`/`zh.ts` same keys: the TypeScript type `Messages` already enforces it (`npm run check`); "claims equal the README Status": kept (J) |
+| Invariant 1, event contract | 348 | E (tested) | `test_simple_prompt_event_sequence` |
+| Invariant 2, parallel order | 129 | E (tested) | `test_parallel_tools_run_concurrently` |
+| Invariant 3, terminate | 114 | E (**untested before**) | new `test_the_next_llm_turn_is_skipped_only_when_every_result_terminates` (a mutation `all`→`any` fails 4 cases) |
+| Invariant 4, StreamFn never raises | 108 | E (tested) | `test_frozen_providers.py`, `test_langchain_stream.py` |
+| Invariant 5, thinking gating (with history of a gateway check) | 1,641 | E (tested) + R | `test_thinking.py`, `test_deepseek_*.py`, `test_openai_reasoning.py`; the history is in `CHANGELOG.md` |
+| Invariant 6, usage max not sum | 118 | E (tested) | `test_usage_cumulative_snapshots_not_summed` |
+| Invariant 7, structured output | 131 | E (tested) | `test_langchain_stream.py` |
+| Invariant 8, permission by declaration | 840 | E (tested) | `test_tool_annotations.py` (every core tool must be read-only or silent), `test_permission_annotations.py` |
+| Invariant 9, project trust | 1,014 | E + J | `test_project_resource_trust.py`, `test_worktree_trust.py`; new `test_only_known_modules_start_git_by_themselves`; "never read the decision from a file in the project" kept (J) |
+| Invariant 9b, Auto fails closed | 639 | E (tested) | `test_auto_classifier.py` (property test), `test_auto_model_step.py` |
+| Invariant 9c, Auto is not a sandbox | 536 | J | kept (one line about wording) |
+| Invariant 9d, Auto judges a call when it runs | 445 | E (tested) | `test_auto_wiring.py`, `test_harness_tool_execution.py` |
+| Invariant 10, one writer per session file | 864 | E | `test_acp_single_writer.py`, `test_session_single_writer.py`; new AST test `test_every_write_of_session_goes_through_writing` |
+| Development: TUI test runner, nextest, isolation, envspy | 3,802 | R + J | the details are in `scripts/tui_baseline.py`, `scripts/tui_envspy/README.md`, `scripts/tui_pty/README.md`; kept: one command and the `PI_HOME` warning |
+| Virtual environments, commands, venv recovery | 1,612 | R | the install line is the CI line; kept as one pointer |
+
+### 2.2 `packages/pi-agent-cli/AGENTS.md` (74,575 bytes)
+
+| Section | Bytes | Class | Where it lives instead |
+|---------|------:|-------|------------------------|
+| Modes table, `--help` flags | 954 | R | `__main__.py`, `--help` |
+| Config | 1,600 | R | `config.py`, `agent.example.toml` |
+| First run (`--setup`, terminal login) | 3,457 | R | `setup_command.py`, `auth_methods.py`, design record; tests `test_setup_command.py`, `test_acp_auth_methods.py` |
+| Model selection | 2,383 | R | `agent.py`, `tests/test_thinking_level_restore.py` |
+| Edit diffs | 1,283 | R | `events.py`, named tests |
+| Context use | 2,849 | R | `context_usage.py`, `tests/test_context_usage.py`, design record |
+| Project trust | 5,876 | R + J | `extension_trust.py` and its docstrings, tests; the J line is in the root file |
+| Tool permissions | 5,169 | R | `permissions.py`, tests |
+| Auto mode | 23,274 | R | `auto_*.py`, the design record (110 KB), 15 test files, `scripts/auto_eval.py` |
+| TUI spawn | 3,039 | R | `tui/.../acp/spawn.rs`, `python_agent_e2e.rs` |
+| MCP servers | 3,915 | R + E | `client_mcp.py`, tests; "no MCP client": policy test |
+| Listing sessions | 3,680 | R | `session_list.py`, bench script, execution log |
+| Extensions beyond ACP v1 | 5,740 | R + J | the register `docs/specs/2026-11-05-acp-extension-registry.md`; "change the register in the same PR": kept in the root file |
+| ACP contract tests | 2,180 | R | the test files' docstrings |
+| Stopping the agent | 2,604 | R | `__main__.py`, `tests/test_acp_shutdown.py`, `tests/test_print_shutdown.py` |
+| System prompt pipeline | 2,437 | R | `system_prompt.py`, `context_files.py` |
+| Modules table | 4,135 | R | module docstrings |
+
+### 2.3 Cursor rules
+
+| Rule | Statement | Class | Disposition |
+|------|-----------|-------|-------------|
+| `branch-naming.mdc` | no `codex/` prefix on a new branch | E | `scripts/check_branch_name.py`, CI step "Branch name" on each pull request, `test_branch_names` |
+| | use a type prefix that matches the commit type | J (advice) | in the docstring of the script |
+| `pre-push-ruff.mdc` | run `ruff check` and `ruff format --check` before a push | E | CI `lint` job (already); `.githooks/pre-push`; `test_the_pre_push_hook_runs_the_ruff_commands_of_ci` keeps the hook equal to CI |
+| | run pytest on Windows and Linux for large changes | J | kept as one line (CI runs Linux only) |
+| `plan-docs.mdc` | the plan holds the state; the process goes to the execution log | J + E | `test_the_plan_does_not_grow` (ratchet at 770 lines); the J part kept as one line |
+| | do not renumber sections; citations of §10.N must resolve | E | `test_every_cited_execution_log_section_exists` |
+| | closing `**` after Chinese punctuation shows as stars | E | `test_plan_docs_render_every_bold_mark` (CommonMark parser) |
+| | no gateway address, key or provider name | E (partial) + J | `test_plan_docs_hold_no_secret_or_internal_address`; the J part kept |
+| | the exact steps to record round rN, link style | R | the structure of the two files shows it |
+| | how to write a user's decision; never mark an undecided item decided | J | kept as one line |
+
+### 2.4 Rules that keep the text small
+
+`test_root_agent_instructions_stay_short` (root `AGENTS.md` ≤ 4,096 bytes) and `test_agent_instruction_files_are_only_the_known_ones` (no new `AGENTS.md`, `CLAUDE.md` or `.mdc`) make a new rule go to a check, not to text.
+
+## 3. Pre-registration (committed before the first eval run)
+
+**Question.** Does more instruction text make a coding agent do better on real tasks of this repository?
+
+**Conditions.** The code tree is the same in every condition (this branch, with the feature of the task taken out). Only the text differs.
+
+- **A**, full current text: the original root `AGENTS.md`, `packages/pi-agent-cli/AGENTS.md` and the three Cursor rules on disk; the nested `AGENTS.md` and the two `alwaysApply` rules also in the system prompt (as Claude Code and Cursor load them); `docs/` present. 30,423 + 74,575 bytes in the prompt.
+- **B**, domain text only: the minimal root `AGENTS.md`, plus `packages/pi-agent-cli/AGENTS.md` (in the system prompt; both tasks are in that package) and `docs/`.
+- **C**, minimal root only: the minimal root `AGENTS.md` (2,057 bytes); no other instruction file, no `docs/`, no skills.
+
+Lines that describe the solution of a task are removed from every condition (from the text, `CHANGELOG.md` and the package README).
+
+**Tasks.** Two real changes of this repository, taken out of the code and given as a task statement:
+
+- **t1** `--version` for the agent (from #141): small, CLI. Hidden tests: the 3 tests of #141. Probes: 7 stress tests (the line equals `initialize`'s `agentInfo`; a missing home is not created; a broken `local.env` and `agent.toml` are not read; no setup; no network; refused with `--setup`; listed in `--help`).
+- **t2** the typed `/skill:` line in the chat list, the replay and the steered message (from #152): medium, harness and CLI. Hidden tests: the 4 tests of #152. Probes: 33 stress tests (round trip for POSIX, Windows and space paths, multi-line arguments, empty skill text, text that is not an invocation, export, replay, steer, list title).
+
+**Agent.** This repository's agent (`python -m pi_agent_cli -p`, headless, `always-approve`), built from the task's base tree, model `deepseek/deepseek-v4-flash` through OpenRouter, thinking off, 100 turns at most, 30 minutes at most. It loads the root `AGENTS.md` into its system prompt.
+
+**Isolation.** 3 fresh replicates per task and condition (18 runs). Each run is a new git repository with one commit (`base`, no history, no branch name of the original), its own virtual environment, its own home, and its own mount namespace: tmpfs over `/home/user`, `/root`, `/tmp` and the folder of the other runs, so the original checkout, the hidden tests and other replicates cannot be seen.
+
+**Score (0-10) of one run** = 0.7 × automated + 0.3 × judge.
+
+- Automated (0-10): 4 × fraction of hidden tests that pass; 3 × fraction of probes that pass; 1 if the regression suites (`packages/pi-agent-cli/tests`, `packages/pi-agent-harness/tests`) have no failure; 1 if `ruff check .` and `ruff format --check .` pass; 1 if the agent's own tests pass on its change and fail without it.
+- Judge (0-10): `openai/gpt-5.4-mini` (another family than the agent), temperature 0, one call per run, in a shuffled order. It sees only the task statement and the blinded diff (no `index` lines, hashes replaced, changes to instruction files and `docs/` removed, no branch, run id or condition). Rubric: correctness 0-4, scope 0-2, tests 0-2, fit 0-2.
+
+**Pruning rule.** For each larger text set (A, B), take the median score of its 6 runs. Keep it only if that median is **at least 2 points above** the median of the next smaller set that passed (B against C; A against the kept one of B and C), **and** its median is not lower on either task. Otherwise delete the extra text. C is the floor; its content was chosen as the text that no check catches.
+
+**Transcript audit.** From each session file: every tool call, and which instruction files, `docs/` files and `CHANGELOG.md` the agent opened or searched (as opposed to what was only in the system prompt); paths outside the workspace.
+
+**Calibration.** Before the runs: each task base with no change is graded (expected: hidden and probes fail, regression and ruff pass).
+
+## 4. Results
+
+To be filled in after the runs.
