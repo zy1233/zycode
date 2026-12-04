@@ -68,6 +68,9 @@ jobs:
       - name: Build pi-codemode
         run: python -m build --outdir dist/ packages/pi-codemode
 
+      - name: Build pi-chat-gateway
+        run: python -m build --outdir dist/ packages/pi-chat-gateway
+
       - uses: actions/upload-artifact@v6
         with:
           name: dist
@@ -271,6 +274,56 @@ jobs:
           name: tui-binary-windows-x86_64
           path: zypi-windows-x86_64.exe
 
+  # The Rust programs of crates/: the daemon (`zycode-daemon`) and the Rust agent (`pi-rust`).
+  # The desktop app is packaged by desktop-app.yml, which the Agent binaries workflow calls after
+  # this release exists, because the app holds the agent program of the same release.
+  build-rust:
+    name: Build zycode-daemon and pi-rust (${{ matrix.target }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          # The Linux jobs use the image of the zypi jobs, for the same glibc floor.
+          - { os: ubuntu-24.04, target: linux-x86_64, exe: "" }
+          - { os: ubuntu-24.04-arm, target: linux-aarch64, exe: "" }
+          - { os: macos-15, target: macos-arm64, exe: "" }
+          - { os: windows-2025, target: windows-x86_64, exe: ".exe" }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build (release)
+        working-directory: crates
+        run: cargo build --locked --release --bin zycode-daemon --bin pi-rust
+
+      - name: Prepare binary artifacts
+        env:
+          TARGET: ${{ matrix.target }}
+          EXE: ${{ matrix.exe }}
+        run: |
+          mkdir -p rust-bin
+          for prog in zycode-daemon pi-rust; do
+            out="rust-bin/$prog-$TARGET$EXE"
+            cp "crates/target/release/$prog$EXE" "$out"
+            case "$TARGET" in linux-*) strip "$out" ;; esac
+            chmod +x "$out"
+            "./$out" --version
+          done
+          ls -l rust-bin
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: rust-bin-${{ matrix.target }}
+          path: rust-bin/
+
   publish-pypi:
     name: Publish to PyPI
     needs: build
@@ -292,7 +345,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [build, build-tui, build-tui-linux-arm, build-tui-macos-arm, build-tui-windows]
+    needs: [build, build-tui, build-tui-linux-arm, build-tui-macos-arm, build-tui-windows, build-rust]
     # Same rule as publish-pypi.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -326,6 +379,12 @@ jobs:
           name: tui-binary-windows-x86_64
           path: tui-bin/
 
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: rust-bin-*
+          path: rust-bin/
+          merge-multiple: true
+
       - name: Extract version from tag
         id: version
         run: echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
@@ -353,4 +412,4 @@ jobs:
           gh release create "${{ github.ref_name }}" \
             --title "zycode ${{ github.ref_name }}" \
             --notes-file /tmp/release-body.md \
-            dist/* tui-bin/*
+            dist/* tui-bin/* rust-bin/*

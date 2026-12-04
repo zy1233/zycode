@@ -3,6 +3,11 @@ name: Desktop App (NSH)
 # Phase 1.0 Spike & Desktop ADE CI for apps/zycode-app (longbridge/nsh TSX + Rust ext/zycode-nshm).
 # Runs nsh check, nsh test (Rust + headless TSX), and nsh package across Linux, macOS, and Windows,
 # uploading packaged artifacts for physical desktop verification (including Gate 3 CJK IME sign-off).
+#
+# Release: the Agent binaries workflow calls this one (`workflow_call`) with the tag of a release,
+# after it has attached the agent archives to that release. Then each app holds the agent program
+# of the same release (not the pin in vscode/agent-assets.json), and the `attach` job adds the
+# packaged apps to the GitHub Release.
 
 on:
   pull_request:
@@ -23,12 +28,26 @@ on:
       - "vscode/agent-assets.json"
       - ".github/workflows/desktop-app.yml"
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag of the release that gets the packaged apps"
+        required: true
+        type: string
+      ref:
+        description: "Commit or ref to build (the commit of the tag)"
+        required: true
+        type: string
+      version:
+        description: "Version of the release (the tag without the v)"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: desktop-app-${{ inputs.tag || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -62,6 +81,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Empty except in a call for a release: then the commit of the tag.
+          ref: ${{ inputs.ref }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -204,6 +226,7 @@ jobs:
         run: cargo build --release --bin zycode-daemon
 
       - name: Fetch SHA-256 verified standalone zycode-agent (${{ matrix.target }})
+        if: inputs.tag == ''
         shell: bash
         run: |
           set -euo pipefail
@@ -216,6 +239,40 @@ jobs:
             fi
           fi
           node -e "import('./vscode/scripts/fetch-agent.mjs').then(m => m.installAgent('${TARGET}')).then(p => console.log('Installed verified agent:', p))"
+          ls -lh vscode/bin/
+
+      # A release build takes the agent archive of its own release, which the Agent binaries
+      # workflow attached just before it called this workflow.
+      - name: Fetch the zycode-agent of the release ${{ inputs.tag }} (${{ matrix.target }})
+        if: inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            linux) target=linux-x86_64; ext=tar.gz ;;
+            macos) target=darwin-aarch64; ext=tar.gz ;;
+            windows) target=windows-x86_64; ext=zip ;;
+          esac
+          if [ "${{ matrix.target }}" = macos ] && [ "$(uname -m)" != arm64 ]; then
+            echo "::error::The release has a macOS agent for arm64 only." >&2
+            exit 1
+          fi
+          asset="zycode-agent-$target-$VERSION.$ext"
+          rm -rf agent-download && mkdir -p agent-download vscode/bin
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$asset" -D agent-download
+          if [ "$ext" = zip ]; then
+            # 7-Zip is on the Windows images; Git Bash has no unzip.
+            7z x -y -oagent-download "agent-download/$asset"
+            cp agent-download/zycode-agent.exe vscode/bin/zycode-agent.exe
+          else
+            tar -xzf "agent-download/$asset" -C agent-download
+            cp agent-download/zycode-agent vscode/bin/zycode-agent
+            chmod +x vscode/bin/zycode-agent
+          fi
           ls -lh vscode/bin/
 
       - name: Co-locate zycode-daemon & zycode-agent and archive packaged app (Unix)
@@ -356,3 +413,56 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+
+      # For a release: the same file under the name it has in the GitHub Release.
+      - name: Name the packaged app for the release ${{ inputs.tag }}
+        if: inputs.tag != ''
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          src="apps/zycode-app/dist/upload-${{ matrix.target }}/${{ matrix.artifact_file }}"
+          case "${{ matrix.target }}" in
+            linux) name="zycode-desktop-linux-x86_64-$VERSION.tar.gz" ;;
+            macos) name="zycode-desktop-macos-arm64-$VERSION.tar.gz" ;;
+            windows) name="zycode-desktop-windows-x86_64-$VERSION-setup.exe" ;;
+          esac
+          mkdir -p release-upload
+          cp "$src" "release-upload/$name"
+          ls -l release-upload
+
+      - name: Keep the packaged app for the release job
+        if: inputs.tag != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: desktop-release-${{ matrix.target }}
+          path: release-upload/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Only in a call for a release: attach the packaged apps to the GitHub Release of the tag.
+  attach:
+    name: Attach the desktop apps to ${{ inputs.tag }}
+    needs: desktop-spike
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: desktop-release-*
+          path: release-upload/
+          merge-multiple: true
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          ls -l release-upload
+          test "$(ls release-upload | wc -l)" -eq 3 \
+            || { echo "::error::Expected 3 packaged apps (Linux, macOS, Windows)." >&2; exit 1; }
+          gh release upload "$TAG" release-upload/* --clobber --repo "$GITHUB_REPOSITORY"

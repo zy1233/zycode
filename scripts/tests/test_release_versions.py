@@ -14,6 +14,7 @@ own decision. The version number comes from ``Cargo.toml`` instead.
 
 from __future__ import annotations
 
+import json
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,52 @@ def test_cargo_lock_carries_the_release_version_of_those_crates():
     }
 
     assert locked == {crate: _release_version() for crate in TUI_CRATES}
+
+
+# From 1.3.0 the Release workflow also ships the programs of crates/ (`zycode-daemon`, `pi-rust`),
+# the desktop app (apps/zycode-app, which holds zycode-nshm) and the chat gateway on PyPI. Each of
+# them shows or publishes a version, so each one carries the version of the release too.
+CRATES_MANIFEST = REPO_ROOT / "crates" / "Cargo.toml"
+CRATES_LOCK = REPO_ROOT / "crates" / "Cargo.lock"
+DESKTOP_APP = REPO_ROOT / "apps" / "zycode-app"
+NSHM_MANIFEST = DESKTOP_APP / "ext" / "zycode-nshm" / "Cargo.toml"
+NSHM_LOCK = DESKTOP_APP / "ext" / "zycode-nshm" / "Cargo.lock"
+CHAT_GATEWAY = REPO_ROOT / "packages" / "pi-chat-gateway" / "pyproject.toml"
+
+
+def test_crates_workspace_carries_the_release_version():
+    version = _toml(CRATES_MANIFEST)["workspace"]["package"]["version"]
+    assert version == _release_version(), (
+        f"crates/ is {version} but pi-agent-cli-lc is {_release_version()}: "
+        "`zycode-daemon --version` and `pi-rust --version` would show the wrong release. "
+        "Set [workspace.package] version in crates/Cargo.toml and the zycode-* entries of "
+        "crates/Cargo.lock."
+    )
+    locked = {
+        entry["name"]: entry["version"]
+        for entry in _toml(CRATES_LOCK)["package"]
+        if entry["name"].startswith("zycode-")
+    }
+    assert locked
+    assert set(locked.values()) == {_release_version()}, locked
+
+
+def test_desktop_app_carries_the_release_version():
+    app = json.loads((DESKTOP_APP / "nsh.json").read_text(encoding="utf-8"))
+    assert app["version"] == _release_version()
+    assert _toml(NSHM_MANIFEST)["package"]["version"] == _release_version()
+    locked = {
+        entry["name"]: entry["version"]
+        for entry in _toml(NSHM_LOCK)["package"]
+        if entry["name"].startswith("zycode-")
+    }
+    assert set(locked.values()) == {_release_version()}, locked
+
+
+def test_chat_gateway_carries_the_release_version():
+    project = _toml(CHAT_GATEWAY)["project"]
+    assert project["version"] == _release_version()
+    assert f"pi-agent-cli-lc>={_release_version()},<2" in project["dependencies"]
 
 
 def test_no_workflow_sets_grok_version():

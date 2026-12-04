@@ -66,6 +66,10 @@ export const packages: PackageInfo[] = [
   { id: 'workflows', name: 'pi-dynamic-workflows-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-dynamic-workflows-py/' }] },
   { id: 'mcp', name: 'pi-mcp-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-mcp-py/' }] },
   { id: 'codemode', name: 'pi-codemode-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-codemode-py/' }] },
+  { id: 'chatGateway', name: 'pi-chat-gateway-py', level: 'alpha', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-chat-gateway-py/' }] },
+  { id: 'desktop', name: 'zycode (desktop app)', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
+  { id: 'daemon', name: 'zycode-daemon', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
+  { id: 'piRust', name: 'pi-rust', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
 ];
 
 /** Code that is the same in every language. */

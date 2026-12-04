@@ -289,3 +289,17 @@ jobs:
           fi
 
           gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size) \(.digest)"'
+
+  # The desktop app holds the agent program, so it is packaged after the agent archives are on
+  # the release. desktop-app.yml takes the agent archive of this release and attaches the apps.
+  desktop:
+    name: Desktop app
+    needs: [plan, publish]
+    if: needs.plan.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-app.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      ref: ${{ needs.plan.outputs.ref }}
+      version: ${{ needs.plan.outputs.version }}

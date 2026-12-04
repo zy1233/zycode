@@ -11,7 +11,7 @@ project on your machine. The agent does the work there; the chat shows it and as
 
 Design: [docs/specs/2026-11-28-chat-gateway-design.md](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-11-28-chat-gateway-design.md).
 
-Status: alpha, not published on PyPI yet. It is tested against the real agent with a fake chat
+Status: alpha, on PyPI from 1.3.0 (`pi-chat-gateway-py`, released with the agent). It is tested against the real agent with a fake chat
 platform, and each adapter is tested with hand-built events and a fake SDK client. Feishu was run
 against a live tenant on macOS on 2026-11-29 (see [Live check](#live-check-2026-11-29)). Slack and
 WeCom have not met a live workspace or tenant yet; what that leaves open is under
@@ -101,10 +101,12 @@ does not guard what a call reads.
 
 ## Set up
 
-1. Install it next to the agent (Python 3.11+). In a checkout of the repository:
+1. Install it next to the agent (Python 3.11+):
 
    ```bash
-   pip install -e "./packages/pi-chat-gateway[feishu]"   # or [slack], [wecom], or several
+   pip install "pi-chat-gateway-py[feishu]"   # or [slack], [wecom], or several
+   # In a checkout of the repository:
+   pip install -e "./packages/pi-chat-gateway[feishu]"
    ```
 
    Each platform's SDK is an extra: `lark-oapi` (Feishu), `slack-sdk` and `aiohttp` (Slack),
