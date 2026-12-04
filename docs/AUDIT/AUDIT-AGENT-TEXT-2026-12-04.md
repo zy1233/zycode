@@ -26,7 +26,7 @@ Base commit: `32995d1` (main, 2026-12-01).
 | `docs/PLAN/` (3 files) | 1,248,948 | no | plan and execution log |
 | `docs/benchmarks/`, `docs/baselines/` (6 files) | 195,322 | no | measurements |
 
-Total always-loaded text for a session at the root, before: 30,423 bytes (root `AGENTS.md` + two Cursor rules); with the nested file: 104,998 bytes. After this audit: 2,057 bytes. After the eval (§4), `packages/pi-agent-cli/AGENTS.md` is deleted. After the report, the user restored the Cursor rules and a short project overview in the root file (§4.9): the root file is 5,863 bytes.
+Total always-loaded text for a session at the root, before: 30,423 bytes (root `AGENTS.md` + two Cursor rules); with the nested file: 104,998 bytes. After this audit: 2,057 bytes. After the report, the user kept `packages/pi-agent-cli/AGENTS.md` and the Cursor rules, and restored a short project overview in the root file (§4.9).
 
 ## 2. Classification of each statement
 
@@ -188,11 +188,11 @@ t2 A2 and t2 B1 made no change, so the hidden tests and the probes could not imp
 
 ### 4.3 The pre-registered rule
 
-- **B against C:** 9.585 − 9.175 = +0.41. That is less than the +2 that the rule needs, so **B fails**. The extra text of B (`packages/pi-agent-cli/AGENTS.md`) is deleted.
-- **A against C** (the kept set): 8.51 − 9.175 = −0.67. A is also lower on t2. So **A fails**. The extra text of A (the old 28 KB root file, already replaced; the three Cursor rules) is deleted.
+- **B against C:** 9.585 − 9.175 = +0.41. That is less than the +2 that the rule needs, so **B fails**. By the rule, the extra text of B (`packages/pi-agent-cli/AGENTS.md`) is to be deleted.
+- **A against C** (the kept set): 8.51 − 9.175 = −0.67. A is also lower on t2. So **A fails**. By the rule, the extra text of A (the old 28 KB root file, already replaced; the three Cursor rules) is to be deleted.
 - The decision is the same with the automated score only (B +0.59, A −0.96 against C). It is also the same with each task alone: no set is 2 points above C on either task.
 
-Deleted in this pull request: `packages/pi-agent-cli/AGENTS.md` (74,575 bytes). The rule also failed the Cursor rules (`.cursor/rules/*.mdc`, 4,849 bytes); the user kept them (§4.9). The live pointers to them now point to code (the README files, `docs/DESIGN.md`, the ACP extension register, the chat-gateway design, the `pi-shell` README and a comment in `vscode/`). Records of earlier rounds (plan, execution log, earlier audits, `CHANGELOG.md`) keep their text, because they describe the past. `test_agent_instruction_files_are_only_the_known_ones` lists the files that remain.
+By the rule, `packages/pi-agent-cli/AGENTS.md` (74,575 bytes) and the Cursor rules (`.cursor/rules/*.mdc`, 4,849 bytes) are to be deleted. The user decided to keep both (§4.9), so this pull request deletes neither. `test_agent_instruction_files_are_only_the_known_ones` lists the files that remain.
 
 **Not deleted: `docs/`.** In the pre-registration, `docs/` was on disk for A and B and not for C. But `docs/` holds design records and the plan for people. It is not instruction text: no harness loads it, and the root rules and `test_repo_policy.py` depend on parts of it. The eval shows that agents do not open it (4.4), so it costs no context. To delete or keep `docs/` is the user's decision. This audit does not make it.
 
@@ -230,4 +230,5 @@ The judge gave 10/10 to every run that had a diff and 0 to the two empty diffs. 
 ### 4.9 Changes after the report (user's decisions, 2026-12-04)
 
 - **Cursor rules kept.** The `.mdc` files are for the Cursor agent only. This eval ran this repository's own agent, which does not load them, so it says nothing about Cursor. The three rules are back as they were at `32995d1`. `test_agent_instruction_files_are_only_the_known_ones` lists them.
+- **`packages/pi-agent-cli/AGENTS.md` kept.** The file is back as it was at `32995d1`, and so are the pointers to it. The root module map points to it. With n = 2 the eval found no gain from it (B +0.41 against C) and no proof of harm; it is not in the system prompt of an agent that starts at the root.
 - **Project overview kept in the root file.** Deleting the whole overview was too aggressive. The root `AGENTS.md` has a short overview again: purpose, architecture diagram, module map (one line per module), and the invariants as one line each (each one has tests, §2.1). The long details of the old module map and invariants stay deleted (they restate code, or they are tests). The size limit in `test_root_agent_instructions_stay_short` is now 6,144 bytes. The eval did not test this overview: condition C did not have it.

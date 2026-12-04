@@ -379,12 +379,14 @@ def test_agent_instruction_files_are_only_the_known_ones():
         and not ({".git", "node_modules", "target"} & set(p.relative_to(REPO).parts))
         and not p.relative_to(REPO).parts[0].startswith(".venv")
     )
-    # The Cursor rules are for the Cursor agent only (user's decision, 2026-12-04).
+    # Kept by the user's decision (2026-12-04): the Cursor rules (for the Cursor agent only)
+    # and the CLI's own AGENTS.md.
     known = [
         ".cursor/rules/branch-naming.mdc",
         ".cursor/rules/plan-docs.mdc",
         ".cursor/rules/pre-push-ruff.mdc",
         "AGENTS.md",
+        "packages/pi-agent-cli/AGENTS.md",
     ]
     assert found == known, (
         "A new instruction file was added. Turn its rules into checks here; see "

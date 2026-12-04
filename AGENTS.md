@@ -32,7 +32,7 @@ AgentMessage[] → transform_context() → convert_to_llm() → LangChain BaseMe
 | `pi_agent_core/coding_tools/` | Built-in tools `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls` | pi coding tools |
 | `pi_agent_core/sandbox/` | Process sandbox (`host.py` ⇄ stdlib-only `child.py`) for `workflow` and `codemode` | — |
 | `packages/pi-agent-harness/` | Sessions, `AgentHarness`, compaction, skills, `LocalExecutionEnv` | `harness/` |
-| `packages/pi-agent-cli/` | Standard-ACP agent (`python -m pi_agent_cli`, `zycode-agent`); modes `ask`, `auto`, `always-approve`; config `agent.example.toml`, home `~/.pi-python` | — |
+| `packages/pi-agent-cli/` | Standard-ACP agent (`python -m pi_agent_cli`, `zycode-agent`); modes `ask`, `auto`, `always-approve`; config `agent.example.toml`, home `~/.pi-python`. Details: [`packages/pi-agent-cli/AGENTS.md`](packages/pi-agent-cli/AGENTS.md) | — |
 | `packages/pi-dynamic-workflows/` | `workflow` tool and runtime | `@quintinshaw/pi-dynamic-workflows` |
 | `packages/pi-codemode/` | `codemode` and `tool_search` extension | `@earendil-works/pi-codemode` |
 | `packages/pi-mcp/` | Optional MCP client extension (core, harness and CLI have none) | — |
