@@ -538,7 +538,7 @@ struct GrokHomeGuard {
 /// caller must be `#[serial_test::serial(GROK_HOME)]` (the key of the other tests that override it).
 fn setup_grok_home_in_tempdir() -> GrokHomeGuard {
     let dir = tempfile::tempdir().expect("tempdir creation");
-    let env = crate::test_util::EnvVarGuard::set("GROK_HOME", dir.path());
+    let env = crate::test_util::EnvVarGuard::set("ZYCODE_HOME", dir.path());
     GrokHomeGuard {
         _env: env,
         _dir: dir,

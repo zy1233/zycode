@@ -1,0 +1,183 @@
+//! JSON-RPC 2.0 wire types, method names, and error codes for `zycode/*` control plane.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Semver string for the `zycode/*` daemon control-plane protocol.
+pub const PROTOCOL_VERSION: &str = "0.1.0";
+
+/// JSON-RPC 2.0 version literal.
+pub const JSONRPC_VERSION: &str = "2.0";
+
+/// Standard & zycode domain JSON-RPC error codes.
+pub mod error_codes {
+    pub const PARSE_ERROR: i32 = -32700;
+    pub const INVALID_REQUEST: i32 = -32600;
+    pub const METHOD_NOT_FOUND: i32 = -32601;
+    pub const INVALID_PARAMS: i32 = -32602;
+    pub const INTERNAL_ERROR: i32 = -32603;
+
+    pub const UNAUTHORIZED: i32 = -32001;
+    pub const UNTRUSTED_PROJECT: i32 = -32010;
+    pub const SESSION_NOT_FOUND: i32 = -32020;
+    pub const APPROVAL_ALREADY_RESOLVED: i32 = -32030;
+    pub const VERSION_MISMATCH: i32 = -32040;
+    pub const ENGINE_ERROR: i32 = -32050;
+}
+
+/// Canonical machine-readable error reason string for RM-3 Project Trust rejection.
+pub const UNTRUSTED_PROJECT_REASON: &str = "untrusted_project";
+
+/// `zycode/*` JSON-RPC method names (roadmap §3.2.1 & §3.2.4).
+pub mod methods {
+    pub const DAEMON_HANDSHAKE: &str = "zycode/daemon/handshake";
+    pub const DAEMON_STATUS: &str = "zycode/daemon/status";
+    pub const DAEMON_DRAIN_AND_RESTART: &str = "zycode/daemon/drain_and_restart";
+    pub const DAEMON_ATTACH: &str = "zycode/daemon/attach";
+    pub const DAEMON_DETACH: &str = "zycode/daemon/detach";
+    pub const DAEMON_EVENT: &str = "zycode/daemon/event";
+
+    pub const SESSION_CREATE: &str = "zycode/session/create";
+    pub const SESSION_LIST: &str = "zycode/session/list";
+    pub const SESSION_HISTORY: &str = "zycode/session/history";
+    pub const SESSION_LOAD: &str = "zycode/session/load";
+    pub const SESSION_PROMPT: &str = "zycode/session/prompt";
+    pub const SESSION_CANCEL: &str = "zycode/session/cancel";
+    pub const SESSION_STEER: &str = "zycode/session/steer";
+    pub const SESSION_BTW: &str = "zycode/session/btw";
+    pub const SESSION_SET_PERMISSION_MODE: &str = "zycode/session/set_permission_mode";
+    pub const SESSION_SET_THINKING_LEVEL: &str = "zycode/session/set_thinking_level";
+
+    pub const APPROVAL_RESPOND: &str = "zycode/approval/respond";
+
+    pub const WORKSPACE_REGISTER: &str = "zycode/workspace/register";
+    pub const WORKSPACE_LIST: &str = "zycode/workspace/list";
+    pub const WORKSPACE_REMOVE: &str = "zycode/workspace/remove";
+    pub const WORKSPACE_TRUST_STATUS: &str = "zycode/workspace/trust_status";
+    pub const WORKSPACE_TRUST_SET: &str = "zycode/workspace/trust_set";
+    pub const WORKSPACE_WORKTREE_CREATE: &str = "zycode/workspace/worktree_create";
+    pub const WORKSPACE_WORKTREE_LIST: &str = "zycode/workspace/worktree_list";
+    pub const WORKSPACE_WORKTREE_MERGE: &str = "zycode/workspace/worktree_merge";
+    pub const WORKSPACE_WORKTREE_REMOVE: &str = "zycode/workspace/worktree_remove";
+    pub const WORKSPACE_GIT_STATUS: &str = "zycode/workspace/git_status";
+    pub const WORKSPACE_GIT_DIFF: &str = "zycode/workspace/git_diff";
+    pub const WORKSPACE_STAGE: &str = "zycode/workspace/stage";
+    pub const WORKSPACE_COMMIT: &str = "zycode/workspace/commit";
+    pub const WORKSPACE_PUSH: &str = "zycode/workspace/push";
+
+    pub const CONFIG_GET: &str = "zycode/config/get";
+    pub const HANDOFF_OPEN: &str = "zycode/handoff/open";
+}
+
+/// JSON-RPC 2.0 request frame.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RpcRequest {
+    pub jsonrpc: String,
+    pub id: Value,
+    pub method: String,
+    #[serde(default = "default_null")]
+    pub params: Value,
+}
+
+impl RpcRequest {
+    pub fn new(id: impl Into<Value>, method: impl Into<String>, params: Value) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_owned(),
+            id: id.into(),
+            method: method.into(),
+            params,
+        }
+    }
+}
+
+/// JSON-RPC 2.0 error object.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RpcError {
+    pub code: i32,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+impl RpcError {
+    pub fn new(code: i32, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            data: None,
+        }
+    }
+
+    pub fn with_reason(code: i32, reason: &str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: detail.into(),
+            data: Some(serde_json::json!({ "reason": reason })),
+        }
+    }
+
+    pub fn untrusted_project(path: &str) -> Self {
+        Self::with_reason(
+            error_codes::UNTRUSTED_PROJECT,
+            UNTRUSTED_PROJECT_REASON,
+            format!("Project is not trusted for git/worktree operations: {path}"),
+        )
+    }
+
+    pub fn unauthorized(detail: impl Into<String>) -> Self {
+        Self::with_reason(error_codes::UNAUTHORIZED, "unauthorized", detail)
+    }
+}
+
+/// JSON-RPC 2.0 response frame.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RpcResponse {
+    pub jsonrpc: String,
+    pub id: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<RpcError>,
+}
+
+impl RpcResponse {
+    pub fn ok(id: Value, result: Value) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_owned(),
+            id,
+            result: Some(result),
+            error: None,
+        }
+    }
+
+    pub fn err(id: Value, error: RpcError) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_owned(),
+            id,
+            result: None,
+            error: Some(error),
+        }
+    }
+}
+
+/// JSON-RPC 2.0 one-way notification frame (no `id`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RpcNotification {
+    pub jsonrpc: String,
+    pub method: String,
+    pub params: Value,
+}
+
+impl RpcNotification {
+    pub fn new(method: impl Into<String>, params: Value) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_owned(),
+            method: method.into(),
+            params,
+        }
+    }
+}
+
+fn default_null() -> Value {
+    Value::Null
+}

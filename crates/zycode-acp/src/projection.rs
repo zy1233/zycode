@@ -1,0 +1,445 @@
+//! Agent events → ACP `session/update` objects (`pi_agent_cli/events.py`).
+
+use std::collections::HashMap;
+
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use zycode_core::{AgentEventKind, AssistantEventKind, ContentBlock, Message, ToolResult};
+
+pub fn tool_kind(name: &str) -> &'static str {
+    match name {
+        "read" => "read",
+        "edit" | "write" => "edit",
+        "bash" | "codemode" => "execute",
+        "grep" | "find" | "ls" | "tool_search" => "search",
+        _ => "other",
+    }
+}
+
+/// A short title for a tool call (`tool_title`).
+pub fn tool_title(name: &str, args: &Value) -> String {
+    let s = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    match name {
+        "bash" => s("command").map(str::to_string),
+        "write" | "edit" | "read" => s("path").map(|p| format!("{name} {p}")),
+        "grep" | "find" => match (s("pattern"), s("path")) {
+            (Some(pattern), Some(path)) => Some(format!("{name} {pattern} {path}")),
+            (Some(pattern), None) => Some(format!("{name} {pattern}")),
+            _ => None,
+        },
+        "ls" if args.is_object() => Some(format!(
+            "ls {}",
+            args.get("path").and_then(Value::as_str).unwrap_or(".")
+        )),
+        _ => None,
+    }
+    .unwrap_or_else(|| name.to_string())
+}
+
+fn text_block(text: &str) -> Value {
+    json!({"text": text, "type": "text"})
+}
+
+fn tool_content(text: &str) -> Value {
+    json!({"content": text_block(text), "type": "content"})
+}
+
+fn terminal_ref(id: &str) -> Value {
+    json!({"terminalId": id, "type": "terminal"})
+}
+
+fn diff_content(path: &str, new_text: &str, old_text: Option<&str>) -> Value {
+    let mut diff = Map::new();
+    diff.insert("path".into(), path.into());
+    if let Some(old) = old_text {
+        diff.insert("oldText".into(), old.into());
+    }
+    diff.insert("newText".into(), new_text.into());
+    diff.insert("type".into(), "diff".into());
+    Value::Object(diff)
+}
+
+pub fn chunk(kind: &str, text: &str, meta: Option<Value>) -> Value {
+    let mut update = Map::new();
+    update.insert("content".into(), text_block(text));
+    if let Some(meta) = meta {
+        update.insert("_meta".into(), meta);
+    }
+    update.insert("sessionUpdate".into(), kind.into());
+    Value::Object(update)
+}
+
+fn result_text(content: &[ContentBlock]) -> String {
+    content.iter().filter_map(ContentBlock::as_text).collect()
+}
+
+fn exit_code(details: &Value, text: &str, is_error: bool) -> i64 {
+    if !is_error {
+        return 0;
+    }
+    if let Some(code) = details.get("exit_code").and_then(Value::as_i64) {
+        return code;
+    }
+    static EXIT: std::sync::LazyLock<Regex> =
+        std::sync::LazyLock::new(|| Regex::new(r"Command exited with code (\d+)").unwrap());
+    EXIT.captures(text)
+        .and_then(|c| c[1].parse().ok())
+        .unwrap_or(1)
+}
+
+fn tool_call_start(
+    id: &str,
+    title: &str,
+    name: &str,
+    status: &str,
+    raw_input: &Value,
+    content: Option<Vec<Value>>,
+    meta: Option<Value>,
+) -> Value {
+    let mut update = Map::new();
+    update.insert("toolCallId".into(), id.into());
+    update.insert("title".into(), title.into());
+    update.insert("kind".into(), tool_kind(name).into());
+    update.insert("status".into(), status.into());
+    if let Some(content) = content {
+        update.insert("content".into(), Value::Array(content));
+    }
+    if !raw_input.is_null() {
+        update.insert("rawInput".into(), raw_input.clone());
+    }
+    if let Some(meta) = meta {
+        update.insert("_meta".into(), meta);
+    }
+    update.insert("sessionUpdate".into(), "tool_call".into());
+    Value::Object(update)
+}
+
+fn tool_call_update(
+    id: &str,
+    status: &str,
+    content: Option<Vec<Value>>,
+    raw_output: Option<Value>,
+    meta: Option<Value>,
+) -> Value {
+    let mut update = Map::new();
+    update.insert("toolCallId".into(), id.into());
+    update.insert("status".into(), status.into());
+    if let Some(content) = content {
+        update.insert("content".into(), Value::Array(content));
+    }
+    if let Some(raw) = raw_output.filter(|v| !v.is_null()) {
+        update.insert("rawOutput".into(), raw);
+    }
+    if let Some(meta) = meta {
+        update.insert("_meta".into(), meta);
+    }
+    update.insert("sessionUpdate".into(), "tool_call_update".into());
+    Value::Object(update)
+}
+
+/// The content of a finished `edit` / `write` (a diff when there is one) or of another tool.
+fn result_content(name: &str, args: &Value, result: &ToolResult) -> Option<Vec<Value>> {
+    let path = args
+        .get("path")
+        .and_then(Value::as_str)
+        .or_else(|| result.details.get("path").and_then(Value::as_str));
+    let text = result_text(&result.content);
+    if matches!(name, "edit" | "write")
+        && let Some(path) = path
+    {
+        for source in [result.event_details.as_ref(), Some(&result.details)]
+            .into_iter()
+            .flatten()
+        {
+            let old = source.get("old_text").or_else(|| source.get("oldText"));
+            let new = source.get("new_text").or_else(|| source.get("newText"));
+            if let Some(new) = new.and_then(Value::as_str)
+                && old.is_none_or(Value::is_string)
+            {
+                return Some(vec![diff_content(path, new, old.and_then(Value::as_str))]);
+            }
+        }
+        let patch = result
+            .details
+            .get("diff")
+            .or_else(|| result.details.get("patch"))
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty());
+        if let Some(patch) = patch {
+            return Some(vec![diff_content(path, patch, None)]);
+        }
+        if !text.is_empty() {
+            return Some(vec![diff_content(path, &text, None)]);
+        }
+    }
+    (!text.is_empty()).then(|| vec![tool_content(&text)])
+}
+
+/// `rawOutput` of a result: the result as JSON, without unset fields.
+fn raw_output(result: &ToolResult) -> Value {
+    let mut out = Map::new();
+    out.insert(
+        "content".into(),
+        serde_json::to_value(&result.content).unwrap_or(Value::Null),
+    );
+    if !result.details.is_null() {
+        out.insert("details".into(), result.details.clone());
+    }
+    if let Some(t) = result.terminate {
+        out.insert("terminate".into(), t.into());
+    }
+    Value::Object(out)
+}
+
+/// Per session: how much of each running `bash` call's output the client has.
+#[derive(Default)]
+pub struct Projector {
+    terminal_offsets: HashMap<String, usize>,
+    /// Arguments of running `edit` and `write` calls: their end shows a diff of the path.
+    file_args: HashMap<String, Value>,
+}
+
+impl Projector {
+    pub fn project(&mut self, event: &AgentEventKind, cwd: &str) -> Vec<Value> {
+        match event {
+            AgentEventKind::MessageEnd {
+                message: Message::Assistant(m),
+            } if m.stop_reason.is_failure() => match &m.error_message {
+                Some(err) if !err.is_empty() => {
+                    vec![chunk("agent_message_chunk", &format!("Error: {err}"), None)]
+                }
+                _ => Vec::new(),
+            },
+            AgentEventKind::MessageUpdate {
+                assistant_message_event,
+                ..
+            } => match &assistant_message_event.kind {
+                AssistantEventKind::TextDelta { delta, .. } if !delta.is_empty() => {
+                    vec![chunk("agent_message_chunk", delta, None)]
+                }
+                AssistantEventKind::ThinkingDelta { delta, .. } if !delta.is_empty() => {
+                    vec![chunk("agent_thought_chunk", delta, None)]
+                }
+                _ => Vec::new(),
+            },
+            AgentEventKind::ToolExecutionStart {
+                tool_call_id,
+                tool_name,
+                args,
+            } => {
+                let title = tool_title(tool_name, args);
+                if matches!(tool_name.as_str(), "edit" | "write") {
+                    self.file_args.insert(tool_call_id.clone(), args.clone());
+                }
+                let (content, meta) = if tool_name == "bash" {
+                    self.terminal_offsets.insert(tool_call_id.clone(), 0);
+                    (
+                        Some(vec![terminal_ref(tool_call_id)]),
+                        Some(json!({"terminal_info": {"terminal_id": tool_call_id, "cwd": cwd}})),
+                    )
+                } else {
+                    (None, None)
+                };
+                vec![tool_call_start(
+                    tool_call_id,
+                    &title,
+                    tool_name,
+                    "pending",
+                    args,
+                    content,
+                    meta,
+                )]
+            }
+            AgentEventKind::ToolExecutionUpdate {
+                tool_call_id,
+                tool_name,
+                partial_result,
+                ..
+            } => {
+                let text = result_text(&partial_result.content);
+                if tool_name == "bash" {
+                    let offset = self
+                        .terminal_offsets
+                        .get(tool_call_id)
+                        .copied()
+                        .unwrap_or(0);
+                    let delta = text.get(offset..).unwrap_or("");
+                    let mut meta = None;
+                    if !delta.is_empty() {
+                        meta = Some(
+                            json!({"terminal_output": {"terminal_id": tool_call_id, "data": delta}}),
+                        );
+                        self.terminal_offsets
+                            .insert(tool_call_id.clone(), text.len());
+                    }
+                    let mut content = vec![terminal_ref(tool_call_id)];
+                    if !text.is_empty() {
+                        content.push(tool_content(&text));
+                    }
+                    vec![tool_call_update(
+                        tool_call_id,
+                        "in_progress",
+                        Some(content),
+                        None,
+                        meta,
+                    )]
+                } else {
+                    let content = (!text.is_empty()).then(|| vec![tool_content(&text)]);
+                    vec![tool_call_update(
+                        tool_call_id,
+                        "in_progress",
+                        content,
+                        None,
+                        None,
+                    )]
+                }
+            }
+            AgentEventKind::ToolExecutionEnd {
+                tool_call_id,
+                tool_name,
+                result,
+                is_error,
+            } => {
+                let status = if *is_error { "failed" } else { "completed" };
+                if tool_name == "bash" {
+                    let text = result_text(&result.content);
+                    let offset = self.terminal_offsets.remove(tool_call_id).unwrap_or(0);
+                    let delta = text.get(offset..).unwrap_or("");
+                    let mut meta = json!({"terminal_exit": {
+                        "terminal_id": tool_call_id,
+                        "exit_code": exit_code(&result.details, &text, *is_error),
+                    }});
+                    if !delta.is_empty() {
+                        meta["terminal_output"] =
+                            json!({"terminal_id": tool_call_id, "data": delta});
+                    }
+                    let mut content = vec![terminal_ref(tool_call_id)];
+                    if !text.is_empty() {
+                        content.push(tool_content(&text));
+                    }
+                    vec![tool_call_update(
+                        tool_call_id,
+                        status,
+                        Some(content),
+                        Some(raw_output(result)),
+                        Some(meta),
+                    )]
+                } else {
+                    // The end event has no arguments: those of the start event name the path.
+                    let args = self.file_args.remove(tool_call_id).unwrap_or(Value::Null);
+                    vec![tool_call_update(
+                        tool_call_id,
+                        status,
+                        result_content(tool_name, &args, result),
+                        Some(raw_output(result)),
+                        None,
+                    )]
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// A stored message as replay updates (`project_message_replay`), each with `isReplay`.
+pub fn project_replay(message: &Message) -> Vec<Value> {
+    let replay = || json!({"isReplay": true});
+    match message {
+        Message::User(user) => {
+            let text = user.content.joined_text();
+            if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![chunk("user_message_chunk", &text, Some(replay()))]
+            }
+        }
+        Message::Assistant(assistant) => {
+            let mut out = Vec::new();
+            for block in &assistant.content {
+                match block {
+                    ContentBlock::Thinking { thinking, .. } if !thinking.is_empty() => {
+                        out.push(chunk("agent_thought_chunk", thinking, Some(replay())));
+                    }
+                    ContentBlock::Text { text } if !text.is_empty() => {
+                        out.push(chunk("agent_message_chunk", text, Some(replay())));
+                    }
+                    ContentBlock::ToolCall(call) => {
+                        let title = tool_title(&call.name, &call.arguments);
+                        let mut meta = replay();
+                        let content = if call.name == "bash" {
+                            meta["terminal_info"] = json!({"terminal_id": call.id});
+                            Some(vec![terminal_ref(&call.id)])
+                        } else {
+                            None
+                        };
+                        out.push(tool_call_start(
+                            &call.id,
+                            &title,
+                            &call.name,
+                            "completed",
+                            &call.arguments,
+                            content,
+                            Some(meta),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            out
+        }
+        Message::ToolResult(result) => {
+            let text = result_text(&result.content);
+            let mut meta = replay();
+            let mut content = None;
+            if result.tool_name == "bash" {
+                if !text.is_empty() {
+                    meta["terminal_output"] =
+                        json!({"terminal_id": result.tool_call_id, "data": text});
+                }
+                meta["terminal_exit"] = json!({
+                    "terminal_id": result.tool_call_id,
+                    "exit_code": exit_code(&result.details, &text, result.is_error),
+                });
+                let mut list = vec![terminal_ref(&result.tool_call_id)];
+                if !text.is_empty() {
+                    list.push(tool_content(&text));
+                }
+                content = Some(list);
+            }
+            if content.is_none() && !text.is_empty() {
+                content = Some(vec![tool_content(&text)]);
+            }
+            let status = if result.is_error {
+                "failed"
+            } else {
+                "completed"
+            };
+            let raw = (!text.is_empty()).then(|| Value::String(text.clone()));
+            vec![tool_call_update(
+                &result.tool_call_id,
+                status,
+                content,
+                raw,
+                Some(meta),
+            )]
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles() {
+        assert_eq!(tool_title("bash", &json!({"command": "ls -la"})), "ls -la");
+        assert_eq!(tool_title("read", &json!({"path": "a.rs"})), "read a.rs");
+        assert_eq!(tool_title("grep", &json!({"pattern": "x"})), "grep x");
+        assert_eq!(tool_title("ls", &json!({})), "ls .");
+        assert_eq!(tool_title("mystery", &json!({})), "mystery");
+    }
+}

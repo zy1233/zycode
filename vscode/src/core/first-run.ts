@@ -10,6 +10,7 @@
  *   turn answers an agent message `Error: <text of the provider>` (`events.py`, `project_event`).
  */
 
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -86,15 +87,104 @@ export function failureNotice(kind: TurnFailure): { text: string; actions: Notic
   }
 }
 
-/** `agent.toml` of the agent: `PI_HOME` if set, else `~/.pi-python` (`pi_agent_core.home.pi_home`). */
-export function agentConfigPath(env: NodeJS.ProcessEnv = process.env, homeDir: string = os.homedir()): string {
-  const raw = env.PI_HOME;
-  const home = raw !== undefined && raw !== "" ? expandHome(raw, homeDir) : path.join(homeDir, ".pi-python");
-  return path.join(home, "agent.toml");
+export const ZYCODE_HOME_ENV = "ZYCODE_HOME";
+export const PI_HOME_ENV = "PI_HOME";
+export const ZYCODE_DIR_NAME = ".zycode";
+export const LEGACY_DIR_NAME = ".pi-python";
+export const MIGRATION_MARKER = ".migrated-from-pi-python";
+
+export type HomeSource =
+  | "override"
+  | "ZYCODE_HOME"
+  | "PI_HOME"
+  | "default_zycode"
+  | "legacy_pi_python";
+
+export interface HomeResolution {
+  readPath: string;
+  writePath: string;
+  source: HomeSource;
+  dualHomeNotice: boolean;
+  legacyPath?: string;
+}
+
+/**
+ * Single source of truth for the zycode / pi-python home directory (RM-7 §2.4.1;
+ * matches Python `pi_agent_core.home.resolve_home` and Rust `pi_home::resolve_home`).
+ */
+export function resolveAgentHome(
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = os.homedir(),
+  exists: (p: string) => boolean = fs.existsSync,
+  override?: string,
+): HomeResolution {
+  if (override !== undefined) {
+    const resolved = expandHome(override.trim(), homeDir);
+    return { readPath: resolved, writePath: resolved, source: "override", dualHomeNotice: false };
+  }
+
+  for (const envName of [ZYCODE_HOME_ENV, PI_HOME_ENV] as const) {
+    const raw = env[envName];
+    if (raw !== undefined) {
+      const trimmed = raw.trim();
+      if (trimmed !== "") {
+        const resolved = expandHome(trimmed, homeDir);
+        return { readPath: resolved, writePath: resolved, source: envName, dualHomeNotice: false };
+      }
+    }
+  }
+
+  const zycodeDir = path.join(homeDir, ZYCODE_DIR_NAME);
+  const legacyDir = path.join(homeDir, LEGACY_DIR_NAME);
+  const zycodeExists = exists(zycodeDir);
+  const legacyExists = exists(legacyDir);
+
+  if (zycodeExists) {
+    const migrated = exists(path.join(zycodeDir, MIGRATION_MARKER));
+    return {
+      readPath: zycodeDir,
+      writePath: zycodeDir,
+      source: "default_zycode",
+      dualHomeNotice: legacyExists && !migrated,
+      legacyPath: legacyExists ? legacyDir : undefined,
+    };
+  }
+
+  if (legacyExists) {
+    return {
+      readPath: legacyDir,
+      writePath: legacyDir,
+      source: "legacy_pi_python",
+      dualHomeNotice: false,
+      legacyPath: legacyDir,
+    };
+  }
+
+  return {
+    readPath: zycodeDir,
+    writePath: zycodeDir,
+    source: "default_zycode",
+    dualHomeNotice: false,
+  };
+}
+
+/** `agent.toml` of the agent: resolved via `resolveAgentHome` (RM-7). */
+export function agentConfigPath(
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = os.homedir(),
+  exists: (p: string) => boolean = fs.existsSync,
+): string {
+  return path.join(resolveAgentHome(env, homeDir, exists).readPath, "agent.toml");
 }
 
 function expandHome(value: string, homeDir: string): string {
   if (value === "~") return homeDir;
-  if (value.startsWith("~/") || value.startsWith("~\\")) return path.join(homeDir, value.slice(2));
+  if (value.startsWith("~/") || value.startsWith("~\\")) {
+    const parts = value
+      .slice(2)
+      .split(/[/\\]+/)
+      .filter((part) => part.length > 0);
+    return parts.length > 0 ? path.join(homeDir, ...parts) : homeDir;
+  }
   return value;
 }

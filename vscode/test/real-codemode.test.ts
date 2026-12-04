@@ -74,6 +74,7 @@ describe.skipIf(!enabled)("permission cards of codemode and workflow with the re
       `[model]\nprovider = "openai"\nid = "smoke-model"\nbase_url = "http://127.0.0.1:${port}/v1"\napi_key_env = "ZYCODE_TEST_KEY"\n`,
     );
     setEnv({
+      ZYCODE_HOME: home,
       PI_HOME: home,
       ZYCODE_TEST_KEY: "sk-codemode-0123456789",
       PI_USE_MOCK: undefined,

@@ -715,6 +715,7 @@ async fn spawn_python_stdio_bridge(
                     .stdin(std::process::Stdio::piped())
                     .stdout(std::process::Stdio::piped())
                     .stderr(agent_stderr(&home))
+                    .env("ZYCODE_HOME", &home)
                     .env("PI_HOME", &home)
                     .kill_on_drop(true)
                     .spawn()

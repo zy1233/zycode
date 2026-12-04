@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "description": "Standard ACP + X9 steer + X10 /btw wire contract specification (shared by pi-python and pi-rust).",
+  "registry_ref": "docs/specs/2026-11-05-acp-extension-registry.md",
+  "extensions": {
+    "X9_steer": {
+      "capability_key": "pi/capabilities",
+      "capability_flag": "steer",
+      "request_method": "pi/session/steer",
+      "wire_request_method": "_pi/session/steer",
+      "notification_method": "pi/queue_update",
+      "wire_notification_method": "_pi/queue_update",
+      "idle_reason": "idle",
+      "aborting_reason": "aborting",
+      "auto_note_timing": "on_message_start_only"
+    },
+    "X10_btw": {
+      "capability_key": "pi/capabilities",
+      "capability_flag": "btw",
+      "request_method": "pi/session/btw",
+      "wire_request_method": "_pi/session/btw",
+      "notification_method": "pi/btw_update",
+      "wire_notification_method": "_pi/btw_update",
+      "cancel_method": "pi/session/btw_cancel",
+      "wire_cancel_method": "_pi/session/btw_cancel",
+      "max_history_turns": 20,
+      "max_history_utf8_bytes": 32768,
+      "must_not_mutate_main_jsonl": true,
+      "opt_in_command_broadcast_only": true
+    }
+  }
+}

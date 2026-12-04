@@ -1,0 +1,1249 @@
+//! `pi-rust` over stdio with a fake OpenAI-format server that asks for one tool call:
+//! the permission question (Invariant 8), the tool's run, the updates, and the session file.
+
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+
+/// Answers each request with the next SSE body; records the request bodies.
+async fn fake_model(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    tokio::spawn(async move {
+        for body in bodies {
+            let mut tmp = [0u8; 8192];
+            // A client that closes without a request (a cancelled one) gets no answer.
+            let (mut socket, mut buf, start) = 'conn: loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                loop {
+                    let n = socket.read(&mut tmp).await.unwrap_or(0);
+                    if n == 0 {
+                        continue 'conn;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break 'conn (socket, buf, p + 4);
+                    }
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..start]).to_lowercase();
+            let len: usize = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .map(|v| v.trim().parse().unwrap())
+                .unwrap_or(0);
+            while buf.len() < start + len {
+                let n = socket.read(&mut tmp).await.unwrap();
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            record
+                .lock()
+                .unwrap()
+                .push(serde_json::from_slice(&buf[start..start + len]).unwrap());
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(reply.as_bytes()).await.unwrap();
+            let _ = socket.shutdown().await;
+        }
+    });
+    (url, seen)
+}
+
+fn sse(chunks: &[Value]) -> String {
+    let mut out: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
+    out.push_str("data: [DONE]\n\n");
+    out
+}
+
+fn write_call(path: &str, content: &str) -> String {
+    let args = json!({"path": path, "content": content}).to_string();
+    sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_w", "function": {"name": "write", "arguments": args}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ])
+}
+
+fn text_reply(text: &str) -> String {
+    sse(&[json!({"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]})])
+}
+
+struct Client {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: tokio::io::Lines<BufReader<ChildStdout>>,
+    next_id: i64,
+    /// Everything the agent sent, in order.
+    seen: Vec<Value>,
+    /// The answer to `session/request_permission`.
+    permission_answer: Value,
+}
+
+impl Client {
+    fn spawn(home: &Path, permission_answer: Value) -> Self {
+        Self::spawn_with_env(home, permission_answer, &[])
+    }
+
+    fn spawn_with_env(home: &Path, permission_answer: Value, env: &[(&str, &str)]) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-rust"))
+            .envs(env.iter().copied())
+            .env("PI_HOME", home)
+            .env_remove("ZYCODE_HOME")
+            .env_remove("PI_USE_MOCK")
+            .env("FAKE_KEY", "sk-test")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap()).lines();
+        Self {
+            child,
+            stdin,
+            stdout,
+            next_id: 0,
+            seen: Vec::new(),
+            permission_answer,
+        }
+    }
+
+    async fn send(&mut self, message: Value) {
+        let line = format!("{message}\n");
+        self.stdin.write_all(line.as_bytes()).await.unwrap();
+    }
+
+    /// Send a request; answer the agent's own requests until our response comes.
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await;
+        loop {
+            let line = tokio::time::timeout(Duration::from_secs(20), self.stdout.next_line())
+                .await
+                .expect("the agent answers in time")
+                .unwrap()
+                .expect("the agent is still there");
+            let message: Value = serde_json::from_str(&line).unwrap();
+            self.seen.push(message.clone());
+            if message["method"] == "session/request_permission" {
+                let answer = json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self.permission_answer}});
+                self.send(answer).await;
+                continue;
+            }
+            if message.get("method").is_none() && message["id"] == id {
+                return message;
+            }
+        }
+    }
+
+    fn updates(&self, kind: &str) -> Vec<Value> {
+        self.seen
+            .iter()
+            .filter(|m| {
+                m["method"] == "session/update" && m["params"]["update"]["sessionUpdate"] == kind
+            })
+            .map(|m| m["params"]["update"].clone())
+            .collect()
+    }
+
+    async fn close(mut self) -> i32 {
+        drop(self.stdin);
+        tokio::time::timeout(Duration::from_secs(10), self.child.wait())
+            .await
+            .unwrap()
+            .unwrap()
+            .code()
+            .unwrap_or(-1)
+    }
+}
+
+fn agent_toml(home: &Path, url: &str, permission: &str) {
+    std::fs::write(
+        home.join("agent.toml"),
+        format!(
+            "permission = \"{permission}\"\n[model]\nprovider = \"openai\"\nid = \"fake-model\"\nbase_url = \"{url}\"\napi_key_env = \"FAKE_KEY\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+async fn run_one_write(
+    permission: &str,
+    answer: Value,
+) -> (Client, tempfile::TempDir, Arc<Mutex<Vec<Value>>>) {
+    let (url, requests) =
+        fake_model(vec![write_call("out.txt", "hello\n"), text_reply("done")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, permission);
+    let work = home.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let mut client = Client::spawn(home.path(), answer);
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let result = client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "write it"}]}),
+        )
+        .await;
+    assert_eq!(result["result"]["stopReason"], "end_turn");
+    (client, home, requests)
+}
+
+#[tokio::test]
+async fn ask_mode_asks_then_runs_the_allowed_write() {
+    let (client, home, requests) = run_one_write(
+        "ask",
+        json!({"outcome": "selected", "optionId": "allow-once"}),
+    )
+    .await;
+    let work = home.path().join("work");
+    assert_eq!(
+        std::fs::read_to_string(work.join("out.txt")).unwrap(),
+        "hello\n"
+    );
+
+    // The question came before the tool ran, with the call's input and the two options.
+    let asked: Vec<&Value> = client
+        .seen
+        .iter()
+        .filter(|m| m["method"] == "session/request_permission")
+        .collect();
+    assert_eq!(asked.len(), 1);
+    let params = &asked[0]["params"];
+    assert_eq!(params["toolCall"]["title"], "write");
+    assert_eq!(params["toolCall"]["kind"], "edit");
+    assert_eq!(params["toolCall"]["rawInput"]["path"], "out.txt");
+    assert_eq!(params["options"][0]["optionId"], "allow-once");
+    assert_eq!(params["options"][1]["optionId"], "reject-once");
+
+    let starts = client.updates("tool_call");
+    assert_eq!(starts[0]["title"], "write out.txt");
+    assert_eq!(starts[0]["status"], "pending");
+    let ends = client.updates("tool_call_update");
+    let last = ends.last().unwrap();
+    assert_eq!(last["status"], "completed");
+    assert_eq!(
+        client.updates("agent_message_chunk").last().unwrap()["content"]["text"],
+        "done"
+    );
+
+    // The second model request carried the tool result, and the tools were offered.
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let tools: Vec<&str> = requests[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tools,
+        ["read", "bash", "edit", "write", "grep", "find", "ls"]
+    );
+    let last_message = requests[1]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(last_message["role"], "tool");
+    assert_eq!(
+        last_message["content"],
+        "Successfully wrote 6 bytes to out.txt"
+    );
+
+    // The session file holds the turn: user, assistant (tool call), tool result, assistant.
+    // (`sessions/` also holds `.locks/`, the folder of the single-writer locks.)
+    let text = std::fs::read_to_string(session_file(home.path())).unwrap();
+    let roles: Vec<String> = text
+        .lines()
+        .skip(1)
+        .map(|l| {
+            serde_json::from_str::<Value>(l).unwrap()["message"]["role"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(roles, ["user", "assistant", "toolResult", "assistant"]);
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_rejected_call_does_not_run() {
+    let (client, home, _) = run_one_write(
+        "ask",
+        json!({"outcome": "selected", "optionId": "reject-once"}),
+    )
+    .await;
+    assert!(!home.path().join("work/out.txt").exists());
+    let last = client.updates("tool_call_update").last().unwrap().clone();
+    assert_eq!(last["status"], "failed");
+    // As in pi-python, an edit or write result shows as a diff of its path, even an error.
+    assert_eq!(last["content"][0]["type"], "diff");
+    assert_eq!(last["content"][0]["newText"], "User denied permission");
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_cancelled_question_does_not_run_the_call() {
+    let (client, home, _) = run_one_write("ask", json!({"outcome": "cancelled"})).await;
+    assert!(!home.path().join("work/out.txt").exists());
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn always_approve_never_asks() {
+    let (client, home, _) = run_one_write("always-approve", json!({"outcome": "cancelled"})).await;
+    assert!(home.path().join("work/out.txt").exists());
+    assert!(
+        !client
+            .seen
+            .iter()
+            .any(|m| m["method"] == "session/request_permission")
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_turn_with_no_model_says_what_to_do() {
+    let home = tempfile::tempdir().unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let result = client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "hi"}]}),
+        )
+        .await;
+    assert_eq!(result["result"]["stopReason"], "end_turn");
+    let text = client.updates("agent_message_chunk")[0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        text.starts_with("Error: No model is set. Add a [model] table to "),
+        "{text}"
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+// `sleep` and process groups: POSIX only, as in the Python suite.
+#[cfg(unix)]
+#[tokio::test]
+async fn cancel_ends_a_running_bash_call_as_cancelled() {
+    let args = json!({"command": "sleep 30"}).to_string();
+    let (url, _) = fake_model(vec![sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_b", "function": {"name": "bash", "arguments": args}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ])])
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "id": 99, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": [{"type": "text", "text": "wait"}]}}),
+        )
+        .await;
+    // Wait until the bash call has started, then cancel.
+    loop {
+        let line = client.stdout.next_line().await.unwrap().unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["params"]["update"]["sessionUpdate"] == "tool_call" {
+            break;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let started = std::time::Instant::now();
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        )
+        .await;
+    let response = loop {
+        let line = tokio::time::timeout(Duration::from_secs(10), client.stdout.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["id"] == 99 {
+            break message;
+        }
+    };
+    assert_eq!(response["result"]["stopReason"], "cancelled");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(client.close().await, 0);
+}
+
+/// A whole tool turn with a provider other than OpenAI: what the second request carries.
+async fn two_requests(provider: &str, first: String, second: String) -> Vec<Value> {
+    let (url, requests) = fake_model(vec![first, second]).await;
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("agent.toml"),
+        format!(
+            "permission = \"always-approve\"\nthinking_level = \"high\"\n[model]\nprovider = \"{provider}\"\nid = \"m-1\"\nbase_url = \"{url}\"\napi_key_env = \"FAKE_KEY\"\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(home.path().join("a.txt"), "alpha\n").unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let result = client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "read a.txt"}]}),
+        )
+        .await;
+    assert_eq!(result["result"]["stopReason"], "end_turn");
+    assert_eq!(
+        client.updates("agent_thought_chunk")[0]["content"]["text"],
+        "look"
+    );
+    assert_eq!(client.close().await, 0);
+    requests.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn anthropic_turn_replays_signed_thinking_and_pairs_the_tool_result() {
+    let events = |list: &[Value]| -> String {
+        list.iter()
+            .map(|e| format!("event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap()))
+            .collect()
+    };
+    let first = events(&[
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "look"}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "signature_delta", "signature": "S1"}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_1", "name": "read", "input": {}}}),
+        json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": "{\"path\":\"a.txt\"}"}}),
+        json!({"type": "content_block_stop", "index": 1}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let second = events(&[
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "It says alpha."}}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        json!({"type": "message_stop"}),
+    ]);
+    let requests = two_requests("anthropic", first, second).await;
+    let messages = requests[1]["messages"].as_array().unwrap();
+    // thinking_level = "high" and no `reasoning` setting: the model counts as one that thinks.
+    assert_eq!(requests[1]["thinking"]["budget_tokens"], 20_000);
+    assert_eq!(
+        messages[1]["content"][0],
+        json!({"type": "thinking", "thinking": "look", "signature": "S1"})
+    );
+    assert_eq!(messages[1]["content"][1]["id"], "toolu_1");
+    let result = &messages[2]["content"][0];
+    assert_eq!(result["type"], "tool_result");
+    assert_eq!(result["tool_use_id"], "toolu_1");
+    assert_eq!(result["content"], "alpha\n");
+    // The breakpoint is the last user or tool-result message before the newest one.
+    assert_eq!(
+        messages[0]["content"][0]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
+}
+
+#[tokio::test]
+async fn gemini_turn_gives_the_signature_back_on_the_function_call() {
+    let data =
+        |list: &[Value]| -> String { list.iter().map(|e| format!("data: {e}\n\n")).collect() };
+    let first = data(&[
+        json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "look", "thought": true}]}}]}),
+        json!({"candidates": [{"content": {"role": "model", "parts": [{"functionCall": {"name": "read", "args": {"path": "a.txt"}}, "thoughtSignature": "G1"}]}, "finishReason": "STOP"}]}),
+    ]);
+    let second = data(&[
+        json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "It says alpha."}]}, "finishReason": "STOP"}]}),
+    ]);
+    let requests = two_requests("google_genai", first, second).await;
+    assert_eq!(
+        requests[0]["generationConfig"]["thinkingConfig"],
+        json!({"includeThoughts": true, "thinkingLevel": "HIGH"})
+    );
+    let contents = requests[1]["contents"].as_array().unwrap();
+    assert_eq!(contents[1]["role"], "model");
+    assert_eq!(contents[1]["parts"][0]["functionCall"]["name"], "read");
+    assert_eq!(contents[1]["parts"][0]["thoughtSignature"], "G1");
+    assert_eq!(
+        contents[2]["parts"][0],
+        json!({"functionResponse": {"name": "read", "response": {"output": "alpha\n"}}})
+    );
+}
+
+/// The entries of the one session file under `home`, after the header.
+fn session_entries(home: &Path) -> Vec<Value> {
+    let dir = home.join("sessions");
+    let file = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .unwrap();
+    std::fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn loading_a_session_while_its_turn_runs_waits_for_the_turn_to_end() {
+    let args = json!({"command": "sleep 30"}).to_string();
+    let (url, requests) = fake_model(vec![
+        sse(&[
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_b", "function": {"name": "bash", "arguments": args}}]}}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        ]),
+        text_reply("after"),
+    ])
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "id": 99, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": [{"type": "text", "text": "wait"}]}}),
+        )
+        .await;
+    loop {
+        let line = client.stdout.next_line().await.unwrap().unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["params"]["update"]["sessionUpdate"] == "tool_call" {
+            break;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // The client opens the chat again while the bash call runs (VS Code does this on reload).
+    let load = client
+        .call(
+            "session/load",
+            json!({"sessionId": session, "cwd": home.path(), "mcpServers": []}),
+        )
+        .await;
+    assert!(load.get("error").is_none(), "{load}");
+    // The turn ended before the load answered, but its answer can come after the load's
+    // (both requests write to stdout on their own).
+    let prompt = loop {
+        if let Some(found) = client.seen.iter().find(|m| m["id"] == 99) {
+            break found.clone();
+        }
+        let line = tokio::time::timeout(Duration::from_secs(5), client.stdout.next_line())
+            .await
+            .expect("the cancelled turn answers")
+            .unwrap()
+            .unwrap();
+        client.seen.push(serde_json::from_str(&line).unwrap());
+    };
+    assert_eq!(prompt["result"]["stopReason"], "cancelled");
+
+    let next = client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "go on"}]}),
+        )
+        .await;
+    assert_eq!(next["result"]["stopReason"], "end_turn");
+
+    // One chain: each entry's parent is the entry before it.
+    let entries = session_entries(home.path());
+    for pair in entries.windows(2) {
+        assert_eq!(pair[1]["parentId"], pair[0]["id"], "{entries:#?}");
+    }
+    // The model sees the result of the cancelled call.
+    let last = requests.lock().unwrap().last().cloned().unwrap();
+    let tool = last["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["role"] == "tool")
+        .cloned()
+        .expect("the cancelled call's result is in the history");
+    assert_eq!(tool["tool_call_id"], "call_b");
+    assert_eq!(client.close().await, 0);
+}
+
+/// A model whose first answer is a `bash` call that runs for 30 s.
+async fn slow_bash_model() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let args = json!({"command": "sleep 30"}).to_string();
+    fake_model(vec![
+        sse(&[
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_b", "function": {"name": "bash", "arguments": args}}]}}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        ]),
+        text_reply("after"),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn a_cancel_in_the_same_write_as_its_prompt_stops_the_turn() {
+    // The turn is registered before the next line is read, so the cancel finds it (Python
+    // registers the turn before its first `await`).
+    for run in 0..5 {
+        let (url, _) = slow_bash_model().await;
+        let home = tempfile::tempdir().unwrap();
+        agent_toml(home.path(), &url, "always-approve");
+        let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+        client
+            .call("initialize", json!({"protocolVersion": 1}))
+            .await;
+        let new = client
+            .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+            .await;
+        let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+        let both = format!(
+            "{}\n{}\n",
+            json!({"jsonrpc": "2.0", "id": 99, "method": "session/prompt",
+                "params": {"sessionId": session, "prompt": [{"type": "text", "text": "wait"}]}}),
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        );
+        client.stdin.write_all(both.as_bytes()).await.unwrap();
+        let answer = loop {
+            let line = tokio::time::timeout(Duration::from_secs(5), client.stdout.next_line())
+                .await
+                .unwrap_or_else(|_| panic!("run {run}: the cancel was lost"))
+                .unwrap()
+                .unwrap();
+            let message: Value = serde_json::from_str(&line).unwrap();
+            if message["id"] == 99 {
+                break message;
+            }
+        };
+        assert_eq!(answer["result"]["stopReason"], "cancelled", "run {run}");
+        assert_eq!(client.close().await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_line_that_is_not_utf8_does_not_end_the_session() {
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), "http://127.0.0.1:9/v1", "ask");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .stdin
+        .write_all(b"\xff\xfe not utf-8\n")
+        .await
+        .unwrap();
+    let init = client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    assert!(init.get("result").is_some(), "{init}");
+    // The bad line was answered as a parse error with a null id.
+    assert!(
+        client
+            .seen
+            .iter()
+            .any(|m| m["id"].is_null() && m["error"]["code"] == -32700)
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_session_in_always_approve_lists_that_mode() {
+    // Python's `_listed`: a client builds its menu from the list, so the current mode is in it.
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), "http://127.0.0.1:9/v1", "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let result = &new["result"];
+    assert_eq!(result["modes"]["currentModeId"], "always-approve");
+    let ids: Vec<&str> = result["modes"]["availableModes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["ask", "always-approve"]);
+    let option = result["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "mode")
+        .unwrap();
+    let values: Vec<&str> = option["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["value"].as_str().unwrap())
+        .collect();
+    assert_eq!(values, ["ask", "always-approve"]);
+    // `session/set_mode` refuses a mode with Python's error data.
+    let session = result["sessionId"].as_str().unwrap();
+    let refused = client
+        .call(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": "bogus"}),
+        )
+        .await;
+    assert_eq!(
+        refused["error"]["data"],
+        json!({"modeId": "bogus", "reason": "unknown mode"})
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+fn session_file(home: &Path) -> std::path::PathBuf {
+    std::fs::read_dir(home.join("sessions"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .unwrap()
+}
+
+async fn prompt(client: &mut Client, session: &str, text: &str) -> Value {
+    client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": text}]}),
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_failed_session_write_ends_the_turn_with_an_error() {
+    // cursor review #16: a write that fails is not only logged; the turn answers an error, as
+    // in Python, and nothing is glued onto the file.
+    let (url, requests) = fake_model(vec![text_reply("one"), text_reply("three")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "ask");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    assert_eq!(
+        prompt(&mut client, &session, "first").await["result"]["stopReason"],
+        "end_turn"
+    );
+    // A write that was cut off: the file ends with an unfinished line.
+    let path = session_file(home.path());
+    let before = std::fs::read(&path).unwrap();
+    let mut cut = before.clone();
+    cut.extend_from_slice(b"{\"type\": \"mess");
+    std::fs::write(&path, &cut).unwrap();
+    let failed = prompt(&mut client, &session, "second").await;
+    assert_eq!(failed["error"]["code"], -32603, "{failed}");
+    let message = failed["error"]["data"]["details"].as_str().unwrap();
+    assert!(message.contains("could not be saved"), "{message}");
+    assert!(message.contains("unfinished line"), "{message}");
+    assert_eq!(std::fs::read(&path).unwrap(), cut, "nothing is appended");
+    // The error is the answer; no "Error: Operation aborted" chunk comes before it (finding 35b).
+    let errors: Vec<Value> = client
+        .updates("agent_message_chunk")
+        .into_iter()
+        .filter(|u| {
+            u["content"]["text"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("Error:")
+        })
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    // With the cut-off line gone, the chat goes on from what is on disk.
+    std::fs::write(&path, &before).unwrap();
+    assert_eq!(
+        prompt(&mut client, &session, "third").await["result"]["stopReason"],
+        "end_turn"
+    );
+    let users: Vec<String> = session_entries(home.path())
+        .iter()
+        .filter(|e| e["type"] == "message" && e["message"]["role"] == "user")
+        .map(|e| {
+            e["message"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    assert_eq!(users, ["first", "third"]);
+    // The model never sees the message that was not saved (review finding 31, 5).
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let said = user_texts_of(&requests[1]);
+    assert_eq!(said, ["first", "third"]);
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn pi_session_delete_ends_the_chat_and_deletes_its_file() {
+    // Register item X1.
+    let (url, _requests) = fake_model(vec![text_reply("one")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "ask");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut client, &session, "first").await;
+    let path = session_file(home.path());
+    let lock = zycode_lock_path(&path);
+    assert!(lock.exists(), "a write took the lock");
+
+    let blank = client
+        .call("_pi/session/delete", json!({"sessionId": "  "}))
+        .await;
+    assert_eq!(blank["error"]["code"], -32602);
+    assert_eq!(
+        blank["error"]["data"],
+        json!({"reason": "sessionId is required", "method": "pi/session/delete"})
+    );
+
+    let deleted = client
+        .call("_pi/session/delete", json!({"session_id": session}))
+        .await;
+    assert_eq!(
+        deleted["result"],
+        json!({"sessionId": session, "deleted": true})
+    );
+    assert!(!path.exists());
+    assert!(!lock.exists());
+    // The chat is gone: no turn, no listing; a second delete is no error.
+    let gone = prompt(&mut client, &session, "again").await;
+    assert!(gone.get("error").is_some(), "{gone}");
+    let listed = client
+        .call("session/list", json!({"cwd": home.path()}))
+        .await;
+    assert_eq!(listed["result"]["sessions"], json!([]));
+    let again = client
+        .call("_pi/session/delete", json!({"sessionId": session}))
+        .await;
+    assert_eq!(again["result"]["deleted"], true);
+    assert_eq!(client.close().await, 0);
+}
+
+fn zycode_lock_path(session_file: &Path) -> std::path::PathBuf {
+    let name = format!(
+        "{}.lock",
+        session_file.file_name().unwrap().to_string_lossy()
+    );
+    session_file.parent().unwrap().join(".locks").join(name)
+}
+
+#[tokio::test]
+async fn set_mode_accepts_the_mode_the_session_is_in() {
+    // Python's `_select_mode`: a client that sends the current value back is not refused, also
+    // for a mode that it could not choose itself.
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), "http://127.0.0.1:9/v1", "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home.path(), "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap();
+    let same = client
+        .call(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": "always-approve"}),
+        )
+        .await;
+    assert!(same.get("result").is_some(), "{same}");
+    let same = client
+        .call(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": "mode", "value": "always-approve"}),
+        )
+        .await;
+    assert!(same.get("result").is_some(), "{same}");
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn session_setup_tells_about_unused_settings_and_mcp_servers_after_its_response() {
+    // cursor review #20: the notes of `agent.toml` and the MCP servers of the client are not
+    // dropped without a word. They come after the response, when the client knows the session.
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("agent.toml"),
+        "thinking_level = \"bogus\"\n[model]\nprovider = \"openai\"\nmodel_id = \"m\"\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+    )
+    .unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let servers = json!([
+        {"name": "files", "command": "mcp-files", "args": ["--token", "secret-token"], "env": []},
+        {"type": "http", "name": "web", "url": "https://mcp.example/?key=secret-key", "headers": []}
+    ]);
+    let new = client
+        .call(
+            "session/new",
+            json!({"cwd": home.path(), "mcpServers": servers}),
+        )
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    // `model_id` was read: the model of the session is `m`, not the mock.
+    let current = new["result"]["configOptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["id"] == "model")
+        .map(|o| o["currentValue"].clone());
+    assert_eq!(current, Some(json!("m")));
+    client.call("session/list", json!({})).await;
+    let response_at = client
+        .seen
+        .iter()
+        .position(|m| m.get("method").is_none() && m["result"]["sessionId"] == session)
+        .unwrap();
+    let texts: Vec<(usize, String)> = client
+        .seen
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m["method"] == "session/update"
+                && m["params"]["sessionId"] == session
+                && m["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+        })
+        .map(|(i, m)| {
+            (
+                i,
+                m["params"]["update"]["content"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert!(texts.iter().all(|(i, _)| *i > response_at));
+    assert!(
+        texts[0].1.starts_with(
+            "Settings in agent.toml that are not used:\n- thinking_level in agent.toml must be"
+        ),
+        "{}",
+        texts[0].1
+    );
+    assert_eq!(
+        texts[1].1,
+        "The client passed 2 MCP servers (files, web). This agent does not connect to MCP servers, so their tools are not available in this session."
+    );
+    assert!(!texts.iter().any(|(_, t)| t.contains("secret")));
+
+    // Once per session in this process, as Python: a `session/resume` of the same chat
+    // (review finding 35a) sends no notice again.
+    client.seen.clear();
+    client
+        .call(
+            "session/resume",
+            json!({"sessionId": session, "cwd": home.path(), "mcpServers": servers}),
+        )
+        .await;
+    client.call("session/list", json!({})).await;
+    let notes = client.updates("agent_message_chunk");
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(client.close().await, 0);
+}
+
+/// The user texts of an OpenAI-format request body.
+fn user_texts_of(request: &Value) -> Vec<String> {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .map(|m| match &m["content"] {
+            Value::String(text) => text.clone(),
+            other => other[0]["text"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect()
+}
+
+/// Read lines until the answer with `id` comes; answer permission questions with `cancelled`.
+async fn answer_of(client: &mut Client, id: i64, within: Duration) -> Value {
+    loop {
+        let line = tokio::time::timeout(within, client.stdout.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("no answer to {id} in {within:?}"))
+            .unwrap()
+            .unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        client.seen.push(message.clone());
+        if message.get("method").is_none() && message["id"] == id {
+            return message;
+        }
+    }
+}
+
+/// A chat with one finished turn; its file, and the client.
+async fn chat_with_one_turn(
+    home: &Path,
+    bodies: Vec<String>,
+    permission: &str,
+) -> (Client, String, std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
+    chat_with_one_turn_and_env(home, bodies, permission, &[]).await
+}
+
+/// [`chat_with_one_turn`], with more environment variables for the agent.
+async fn chat_with_one_turn_and_env(
+    home: &Path,
+    bodies: Vec<String>,
+    permission: &str,
+    env: &[(&str, &str)],
+) -> (Client, String, std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
+    let (url, requests) = fake_model(bodies).await;
+    agent_toml(home, &url, permission);
+    let mut client = Client::spawn_with_env(home, json!({"outcome": "cancelled"}), env);
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let first = prompt(&mut client, &session, "first").await;
+    assert_eq!(first["result"]["stopReason"], "end_turn", "{first}");
+    let path = session_file(home);
+    (client, session, path, requests)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_turn_holds_the_chat_lock_from_its_start_to_its_end() {
+    // Review finding 31 (1). The test process is "another process" for the agent.
+    use zycode_harness::file_lock::try_hold;
+    let args = json!({"command": "sleep 30"}).to_string();
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, _) = chat_with_one_turn(
+        home.path(),
+        vec![
+            text_reply("one"),
+            sse(&[
+                json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_b", "function": {"name": "bash", "arguments": args}}]}}]}),
+                json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+            ]),
+        ],
+        "always-approve",
+    )
+    .await;
+    assert!(try_hold(&path).is_ok(), "free between turns");
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "id": 50, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": [{"type": "text", "text": "wait"}]}}),
+        )
+        .await;
+    // Wait until the `bash` call runs: the turn is in its middle.
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(10), client.stdout.next_line())
+            .await
+            .expect("the call starts")
+            .unwrap()
+            .unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["params"]["update"]["sessionUpdate"] == "tool_call" {
+            break;
+        }
+    }
+    let busy = try_hold(&path).expect_err("the turn holds the chat");
+    assert_eq!(
+        busy.holder.as_ref().and_then(|h| h["pid"].as_u64()),
+        client.child.id().map(u64::from)
+    );
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        )
+        .await;
+    let answer = answer_of(&mut client, 50, Duration::from_secs(10)).await;
+    assert_eq!(answer["result"]["stopReason"], "cancelled");
+    assert!(try_hold(&path).is_ok(), "free after the turn");
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn what_another_process_wrote_reaches_the_model_and_the_client() {
+    // Review finding 31 (2): the take-in rebuilds the model context and replays to the client.
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, requests) = chat_with_one_turn(
+        home.path(),
+        vec![text_reply("one"), text_reply("two")],
+        "ask",
+    )
+    .await;
+    let mut elsewhere = zycode_harness::Session::open(&path).unwrap();
+    elsewhere
+        .append_message(&zycode_core::Message::User(zycode_core::UserMessage::text(
+            "from the editor",
+        )))
+        .unwrap();
+    drop(elsewhere);
+    client.seen.clear();
+    let second = prompt(&mut client, &session, "second").await;
+    assert_eq!(second["result"]["stopReason"], "end_turn");
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(
+        user_texts_of(&requests[1]),
+        ["first", "from the editor", "second"]
+    );
+    let synced: Vec<&Value> = client
+        .seen
+        .iter()
+        .filter(|m| m["params"]["update"]["_meta"]["pi/synced"] == true)
+        .collect();
+    assert_eq!(synced.len(), 1, "{:?}", client.seen);
+    assert_eq!(synced[0]["params"]["update"]["_meta"]["isReplay"], true);
+    assert_eq!(
+        synced[0]["params"]["update"]["content"]["text"],
+        "from the editor"
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_config_change_that_waits_for_the_chat_lock_does_not_hold_up_other_requests() {
+    // Review finding 29: the wait of the write (2 s) is async, and the reader goes on. With one
+    // worker thread, a wait that blocks its thread would also stop the writer of the answers
+    // (review finding 41, 7).
+    use zycode_harness::file_lock::try_hold;
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, _) = chat_with_one_turn_and_env(
+        home.path(),
+        vec![text_reply("one")],
+        "ask",
+        &[("TOKIO_WORKER_THREADS", "1")],
+    )
+    .await;
+    let held = try_hold(&path).unwrap();
+    let both = format!(
+        "{}\n{}\n",
+        json!({"jsonrpc": "2.0", "id": 60, "method": "session/set_config_option",
+            "params": {"sessionId": session, "configId": "thinking_level", "value": "high"}}),
+        json!({"jsonrpc": "2.0", "id": 61, "method": "session/list", "params": {}}),
+    );
+    let started = std::time::Instant::now();
+    client.stdin.write_all(both.as_bytes()).await.unwrap();
+    answer_of(&mut client, 61, Duration::from_secs(10)).await;
+    let listed = started.elapsed();
+    assert!(
+        listed < Duration::from_millis(1000),
+        "session/list waited {listed:?}"
+    );
+    let refused = answer_of(&mut client, 60, Duration::from_secs(10)).await;
+    assert_eq!(
+        refused["error"]["data"]["reason"], "session_in_use",
+        "{refused}"
+    );
+    drop(held);
+    let level = client
+        .call(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": "thinking_level", "value": "high"}),
+        )
+        .await;
+    assert!(level.get("result").is_some(), "{level}");
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_turn_waits_for_another_writer_that_lets_go_within_a_second() {
+    // Review finding 41 (6): Python's turn waits `RUN_WAIT` (1 s) for the lock.
+    use zycode_harness::file_lock::try_hold;
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, requests) = chat_with_one_turn(
+        home.path(),
+        vec![text_reply("one"), text_reply("two")],
+        "ask",
+    )
+    .await;
+    let held = try_hold(&path).unwrap();
+    let let_go = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        drop(held);
+    });
+    let second = prompt(&mut client, &session, "second").await;
+    let_go.join().unwrap();
+    assert_eq!(second["result"]["stopReason"], "end_turn", "{second}");
+    assert_eq!(requests.lock().unwrap().len(), 2);
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_damaged_line_from_another_writer_stops_the_next_turn() {
+    // Review findings 28 and 35c: the take-in checks each line; the answer says "read".
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, requests) =
+        chat_with_one_turn(home.path(), vec![text_reply("one")], "ask").await;
+    let mut data = std::fs::read(&path).unwrap();
+    data.extend_from_slice(b"{\"type\":\"message\",\"timestamp\":\"2026-12-04T00:00:00.000Z\"}\n");
+    std::fs::write(&path, &data).unwrap();
+    let failed = prompt(&mut client, &session, "second").await;
+    let details = failed["error"]["data"]["details"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        details.starts_with("This chat could not be read: "),
+        "{failed}"
+    );
+    assert!(details.contains("is missing entry id"), "{failed}");
+    assert_eq!(std::fs::read(&path).unwrap(), data, "nothing is appended");
+    assert_eq!(requests.lock().unwrap().len(), 1, "no model request");
+    assert_eq!(client.close().await, 0);
+}

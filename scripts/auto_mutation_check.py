@@ -235,7 +235,11 @@ MUTATIONS: list[Mutation] = [
     m("protected: .env files", 'if base.startswith(".env"):', "if False:"),
     m("protected: secret file names", "if _SECRET_NAME.match(base):", "if False:"),
     m("protected: .git folder", 'if ".git" in parts:', "if False:"),
-    m("protected: .pi folders", 'if ".pi" in parts or ".pi-python" in parts:', "if False:"),
+    m(
+        "protected: .pi folders",
+        'if ".pi" in parts or ".pi-python" in parts or ".zycode" in parts:',
+        "if False:",
+    ),
     m("protected: .gitmodules", 'if base == ".gitmodules":', "if False:"),
     m("protected: shell start files", "if base in _SHELL_START:", "if False:"),
     m(

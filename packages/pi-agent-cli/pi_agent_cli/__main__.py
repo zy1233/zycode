@@ -283,10 +283,76 @@ def _has_prompt_cli_flags(args: argparse.Namespace) -> bool:
     return any(getattr(args, name) for name in _PROMPT_CLI_FLAG_NAMES)
 
 
-def main() -> None:
+def _run_migrate_home(argv: list[str]) -> int:
+    """Handle ``zycode migrate-home`` / ``pi-agent-cli migrate-home`` explicitly."""
+    from pi_agent_core.home import migrate_home
+
+    sub = argparse.ArgumentParser(
+        prog="zycode migrate-home",
+        description=(
+            "Copy/merge legacy ~/.pi-python files into ~/.zycode and write the "
+            ".migrated-from-pi-python marker. Leaves the legacy directory intact as a backup."
+        ),
+    )
+    sub.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Show what would be copied or skipped without modifying the filesystem.",
+    )
+    sub.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite files that already exist in the target directory.",
+    )
+    sub.add_argument(
+        "--source",
+        type=Path,
+        default=None,
+        help="Override source directory (default: ~/.pi-python).",
+    )
+    sub.add_argument(
+        "--target",
+        type=Path,
+        default=None,
+        help="Override target directory (default: ~/.zycode).",
+    )
+    sub_args = sub.parse_args(argv)
+    try:
+        result = migrate_home(
+            source=sub_args.source,
+            target=sub_args.target,
+            force=sub_args.force,
+            dry_run=sub_args.dry_run,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    prefix = "[dry-run] " if result.dry_run else ""
+    print(f"{prefix}Migrating {result.source} -> {result.target}")
+    print(
+        f"{prefix}copied={len(result.copied)} "
+        f"overwritten={len(result.overwritten)} "
+        f"skipped_existing={len(result.skipped_existing)}"
+    )
+    if result.dry_run:
+        print(f"[dry-run] Would write migration marker: {result.marker_path}")
+    else:
+        print(f"Wrote migration marker: {result.marker_path}")
+        print(
+            f"Legacy directory {result.source} was left untouched as a backup. "
+            "You may remove it manually once you verify ~/.zycode."
+        )
+    return 0
+
+
+def main(argv: list[str] | None = None) -> None:
     parent_pid = _take_parent_pid()  # first: nothing started from here may inherit the variable
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] in ("migrate-home", "--migrate-home"):
+        raise SystemExit(_run_migrate_home(raw_argv[1:]))
     parser = _build_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(raw_argv)
     if args.version:
         # Before anything reads the home: no config, no `local.env`, no setup, no network.
         print(f"{_AGENT_INFO.name} {_AGENT_INFO.version}")

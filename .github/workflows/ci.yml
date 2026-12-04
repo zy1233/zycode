@@ -12,15 +12,23 @@ on:
     branches: [main]
     paths:
       - "**"
+      - "!apps/**"
+      - "!crates/**"
       - "!vscode/**"
       - "!docs/**"
+      - "!.github/workflows/crates-ci.yml"
+      - "!.github/workflows/desktop-app.yml"
       - "!.github/workflows/vscode-extension.yml"
       - "**/*.py"
   pull_request:
     paths:
       - "**"
+      - "!apps/**"
+      - "!crates/**"
       - "!vscode/**"
       - "!docs/**"
+      - "!.github/workflows/crates-ci.yml"
+      - "!.github/workflows/desktop-app.yml"
       - "!.github/workflows/vscode-extension.yml"
       - "**/*.py"
 

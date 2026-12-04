@@ -1,0 +1,36 @@
+# zycode App (`apps/zycode-app`)
+
+Cross-platform desktop & mobile Agent Development Environment (ADE) built with [`longbridge/nsh`](https://github.com/longbridge/nsh) (`v0.7.2`, TSX UI + thin Rust `ext/zycode-nshm` bridge over zero-UI `crates/zycode-client` and `crates/zycode-protocol`).
+
+## Architecture & Phase 1 Desktop ADE Views
+
+- **Thin Rust Bridge (`ext/zycode-nshm/src/client_bridge.rs`)**: delegates 100% of Local IPC transport, RM-2 single-instance detached daemon discovery (`discover_or_spawn`), RM-1 `gap: true` `SessionStateSnapshot` projection, RM-3 `TrustedRepoGate` RPCs, and RM-7 home-dir resolution to `crates/zycode-client` and `crates/zycode-protocol`.
+- **Multi-Workspace & Worktree Sidebar (`src/ade/Sidebar.tsx`)**: independent `zycode-daemon` status/connect/sandbox controls, workspace registration, RM-3 trust indicators, git worktree list/create/remove, and session switcher.
+- **Streaming Chat + X9 `steer` + X10 `/btw` (`src/ade/ChatWorkspace.tsx`)**: virtualized `<List>` timeline with rAF-coalesced `TextView` streaming, IME-safe composer (`composing()` guard), automatic X9 mid-turn `steer` queueing while busy, inline approval banner, and ephemeral X10 `/btw` side drawer.
+- **HITL Approval Center (`src/ade/ApprovalCenter.tsx`)**: centralized authoritative `ApprovalBroker` queue displaying full unclipped JSON payloads with Allow Once / Allow Always / Reject and single-winner `claimed` audit trail.
+- **Diff Reviewer (`src/ade/DiffWorkbench.tsx`)**: RM-3 fail-closed `untrusted_project` guard (0 `git` subprocesses until explicit trust) unlocking real `git_status` + `<DiffView>` (split/unified, staged/unstaged, hunk nav, review notes).
+- **Settings, Trust & IDE Handoff (`src/ade/SettingsPanel.tsx`)**: RM-7 home-dir inspection, safe `agent.toml` / skills summary, Project Trust manager, detached external IDE handoff (`code` / `cursor` / `zed`), and RM-2 `drain_and_restart` lifecycle controls.
+- **Phase 1.0 Spike Lab (`src/ade/SpikeLab.tsx`)**: preserves all 4 Phase 1.0 Spike Gate benches (`MarkdownSpike`, `DiffSpike`, `ImeSpike`, `BridgeSpike`).
+
+## Commands
+
+Requires `nsh 0.7.2`, Rust, and platform SDKs (on Ubuntu 24.04+: `libgtk-4-dev clang`).
+
+```bash
+# Build standalone zycode-daemon first (required for live ADE E2E tests and desktop connection)
+(cd crates && cargo build --bin zycode-daemon)
+
+# Type-check Rust nshm + TSX (regenerates .nsh/types/zycode-nshm.d.ts)
+nsh check apps/zycode-app
+
+# Run Rust unit tests + headless TSX ADE E2E & Spike Gate tests
+nsh test apps/zycode-app -v
+
+# Run interactively on the local desktop host
+nsh run apps/zycode-app --fps
+
+# Package a standalone native app for the current desktop OS
+nsh package apps/zycode-app --target linux   # or --target macos / --target windows
+```
+
+See [`docs/specs/2026-11-29-phase1-nsh-spike-report.md`](../../docs/specs/2026-11-29-phase1-nsh-spike-report.md) for Phase 1.0 Spike measurements and platform sign-off status.

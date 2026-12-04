@@ -22,19 +22,31 @@ pub fn pager_toml_path() -> PathBuf {
     grok_home().join("pager.toml")
 }
 
-/// `~/.pi-python` or `$PI_HOME`, decided by the resolved home rather than by
-/// whether `PI_HOME` is set in the environment.
+/// `~/.zycode`, `~/.pi-python`, `$ZYCODE_HOME`, or `$PI_HOME`, decided by the resolved home.
 pub fn display_grok_home_prefix() -> String {
     display_grok_home_prefix_for(&grok_home())
 }
 
-/// The label the zypi home goes by in messages. It must name the directory
-/// that is really used (`<home>/.pi-python`, see `pi_home`), because users
+/// The label the zycode / zypi home goes by in messages. It must name the directory
+/// that is really used (`~/.zycode` or `~/.pi-python`, see `pi_home`), because users
 /// are told to open files under it.
 pub fn display_grok_home_prefix_for(home: &Path) -> String {
-    let default = pi_config::default_grok_home();
-    if home == default || home == dunce::canonicalize(&default).unwrap_or(default) {
-        "~/.pi-python".to_string()
+    if let Some(os_home) = dirs::home_dir() {
+        let base = dunce::canonicalize(&os_home).unwrap_or(os_home);
+        let zycode = base.join(".zycode");
+        if home == zycode || home == dunce::canonicalize(&zycode).unwrap_or(zycode) {
+            return "~/.zycode".to_string();
+        }
+        let legacy = base.join(".pi-python");
+        if home == legacy || home == dunce::canonicalize(&legacy).unwrap_or(legacy) {
+            return "~/.pi-python".to_string();
+        }
+    }
+    if std::env::var("ZYCODE_HOME")
+        .map(|v| !v.trim().is_empty())
+        .unwrap_or(false)
+    {
+        "$ZYCODE_HOME".to_string()
     } else {
         "$PI_HOME".to_string()
     }
@@ -429,29 +441,47 @@ mod tests {
 
     #[test]
     fn display_grok_home_prefix_default_install() {
-        if std::env::var("PI_HOME").is_ok() || std::env::var("GROK_HOME").is_ok() {
+        if std::env::var("ZYCODE_HOME").is_ok() || std::env::var("PI_HOME").is_ok() {
             return;
         }
-        assert_eq!(display_grok_home_prefix(), "~/.pi-python");
+        let prefix = display_grok_home_prefix();
+        assert!(
+            prefix == "~/.zycode" || prefix == "~/.pi-python",
+            "got {prefix}"
+        );
     }
 
     #[test]
     fn display_user_grok_path_joins_relative() {
         let path = display_user_grok_path("config.toml");
         assert!(path.ends_with("/config.toml") || path.ends_with("\\config.toml"));
-        assert!(path.contains(".pi-python") || path.contains("$PI_HOME"));
+        assert!(
+            path.contains(".zycode")
+                || path.contains(".pi-python")
+                || path.contains("$ZYCODE_HOME")
+                || path.contains("$PI_HOME"),
+            "got {path}"
+        );
     }
 
     #[test]
     fn display_user_grok_path_for_custom_home_uses_override_label() {
         let custom = std::env::temp_dir().join("pi-home-display-regression");
+        let expected_prefix = if std::env::var("ZYCODE_HOME")
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false)
+        {
+            "$ZYCODE_HOME"
+        } else {
+            "$PI_HOME"
+        };
         assert_eq!(
             display_user_grok_path_for(&custom, "config.toml"),
-            "$PI_HOME/config.toml"
+            format!("{expected_prefix}/config.toml")
         );
         assert_eq!(
             display_user_grok_path_for(&custom, "sandbox.toml"),
-            "$PI_HOME/sandbox.toml"
+            format!("{expected_prefix}/sandbox.toml")
         );
     }
 
@@ -460,11 +490,16 @@ mod tests {
     #[test]
     fn home_labels_name_the_real_home_directory() {
         let default = pi_config::default_grok_home();
-        assert!(default.ends_with(".pi-python"));
-        assert_eq!(display_grok_home_prefix_for(&default), "~/.pi-python");
+        assert!(default.ends_with(".zycode") || default.ends_with(".pi-python"));
+        let expected = if default.ends_with(".zycode") {
+            "~/.zycode"
+        } else {
+            "~/.pi-python"
+        };
+        assert_eq!(display_grok_home_prefix_for(&default), expected);
         assert_eq!(
             display_user_grok_path_for(&default, "config.toml"),
-            "~/.pi-python/config.toml"
+            format!("{expected}/config.toml")
         );
         for label in [
             display_grok_home_prefix_for(&default),
