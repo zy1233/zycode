@@ -39,9 +39,71 @@ _KIND: dict[str, str] = {
     "tool_search": "search",
 }
 
+_CUA_READ_TOOLS: frozenset[str] = frozenset(
+    {
+        "cua_list_apps",
+        "cua_list_windows",
+        "cua_get_window_state",
+        "cua_get_desktop_state",
+        "cua_get_screen_size",
+        "cua_get_cursor_position",
+        "cua_verify_state",
+        "cua_zoom",
+        "cua_parse_visual_regions",
+        "cua_get_browser_state",
+        "cua_page",
+        "cua_get_guide",
+        "cua_health_report",
+        "cua_check_permissions",
+        "cua_check_for_update",
+        "cua_get_session",
+        "cua_list_sessions",
+        "cua_get_agent_cursor_state",
+        "cua_get_recording_state",
+        "cua_get_config",
+        "cua_debug_window_info",
+    }
+)
+
 _terminal_stream_offsets: dict[str, int] = {}
 _tool_call_args: dict[str, Any] = {}
 _MAX_TRACKED_TOOL_CALL_ARGS = 512
+
+
+def _cua_tool_title(name: str, args: dict[str, Any]) -> str:
+    target = args.get("target")
+    pid = target.get("pid") if isinstance(target, dict) else args.get("pid")
+    window_id = target.get("window_id") if isinstance(target, dict) else args.get("window_id")
+
+    if name == "cua_launch_app":
+        app_name = args.get("app") or args.get("name") or args.get("bundle_id")
+        if app_name:
+            return f"cua_launch_app {app_name}"
+    elif name == "cua_run_steps":
+        steps = args.get("steps")
+        if isinstance(steps, list):
+            unit = "step" if len(steps) == 1 else "steps"
+            return f"cua_run_steps ({len(steps)} {unit})"
+    elif name == "cua_get_guide":
+        topic = args.get("topic")
+        if topic:
+            return f"cua_get_guide {topic}"
+    elif name == "cua_verify_state":
+        preds = args.get("predicates")
+        if isinstance(preds, list):
+            unit = "predicate" if len(preds) == 1 else "predicates"
+            if pid is not None:
+                return f"cua_verify_state (pid={pid}, {len(preds)} {unit})"
+            return f"cua_verify_state ({len(preds)} {unit})"
+
+    if isinstance(target, dict) and target.get("kind") == "desktop":
+        display_id = target.get("display_id") or "primary"
+        return f"{name} (desktop={display_id})"
+    if pid is not None and window_id is not None:
+        return f"{name} (pid={pid}, window={window_id})"
+    if pid is not None:
+        return f"{name} (pid={pid})"
+    return name
 
 
 def tool_title(name: str, args: Any = None) -> str:
@@ -77,6 +139,8 @@ def tool_title(name: str, args: Any = None) -> str:
             if query:
                 return f"tool_search {query}"
             return "tool_search"
+        elif name.startswith("cua_"):
+            return _cua_tool_title(name, args)
     return name
 
 
@@ -105,7 +169,13 @@ SessionUpdate = (
 
 
 def tool_kind(name: str) -> str:
-    return _KIND.get(name, "other")
+    if name in _KIND:
+        return _KIND[name]
+    if name in _CUA_READ_TOOLS:
+        return "read"
+    if name.startswith("cua_"):
+        return "execute"
+    return "other"
 
 
 def project_event(event: AgentEvent, cwd: str | None = None) -> Iterator[SessionUpdate]:

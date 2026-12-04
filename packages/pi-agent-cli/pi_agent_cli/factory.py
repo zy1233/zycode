@@ -377,6 +377,13 @@ async def create_session_harness(
         "pi-mcp",
         {"defer_mcp": config.codemode.enabled and config.codemode.defer_mcp},
     )
+    harness.set_extension_settings(
+        "pi-computer-use",
+        {
+            **config.computer_use.to_dict(),
+            "model_supports_images": model.supports_images,
+        },
+    )
     if on_tool_call is not None:
         harness.on("tool_call", on_tool_call)
     return harness
