@@ -1,4 +1,5 @@
-# Copy to ~/.pi-python/agent.toml (or set PI_HOME).
+# Copy to agent.toml in the agent's home: ~/.zycode (an install that has only ~/.pi-python
+# keeps that folder; ZYCODE_HOME or PI_HOME names another one).
 # Python ACP agent settings ONLY — do not duplicate these keys in config.toml
 # (the Rust TUI reads config.toml with its own typed schema: a key it knows, such as a top-level
 # `permission = "ask"`, stops it at start).
@@ -88,7 +89,7 @@ api_key_env = "REAL_LLM_API_KEY" # key for `provider` only; other providers use 
 # `paths` override a built-in skill of the same name. Set `false` to disable built-in skills.
 # include_builtin = true
 # ".pi/skills" is relative to the project, so it loads only for a trusted project (see [extensions]).
-paths = ["~/.pi-python/skills", ".pi/skills"]
+paths = ["~/.zycode/skills", ".pi/skills"]
 
 [agent]
 # Used by the Rust TUI when PI_AGENT_COMMAND is unset (Windows: prefer a venv python.exe).
@@ -97,9 +98,9 @@ command = "python -m pi_agent_cli"
 [prompt]
 # no_context_files = false
 # custom_system_prompt = "You are a helpful assistant."
-# custom_system_prompt_file = "~/.pi-python/agent/SYSTEM.md"
+# custom_system_prompt_file = "~/.zycode/agent/SYSTEM.md"
 # append_system_prompt = "Always run tests after edits."
-# append_system_prompt_file = "~/.pi-python/agent/APPEND_SYSTEM.md"
+# append_system_prompt_file = "~/.zycode/agent/APPEND_SYSTEM.md"
 
 [git]
 # A `git status` snapshot (branch name and the paths of changed and untracked files) is added to
@@ -117,12 +118,12 @@ command = "python -m pi_agent_cli"
 # have the model run their scripts, and the project's .pi/SYSTEM.md, .pi/APPEND_SYSTEM.md and
 # project-relative [skills] paths decide what the model is told, so none of them is used until
 # the project is trusted. Only this file, the command line and your own answers decide that
-# (never a config inside the project). Installed extension packages, ~/.pi-python/extensions,
-# your own saved workflows (~/.pi-python/workflows), AGENTS.md and absolute or ~ skills paths
+# (never a config inside the project). Installed extension packages, ~/.zycode/extensions,
+# your own saved workflows (~/.zycode/workflows), AGENTS.md and absolute or ~ skills paths
 # are not affected.
 #
 # An ACP client (the TUI) asks about a project that ships such files, once per directory.
-# "Trust and remember" is saved in ~/.pi-python/agent/trust.json with a fingerprint of those
+# "Trust and remember" is saved in ~/.zycode/agent/trust.json with a fingerprint of those
 # files, so you are asked again when one of them changes (after a git pull, say). Delete the
 # project's entry from that file to take the trust back. Headless (-p) runs never ask, but
 # honour an answer given earlier for the same files.

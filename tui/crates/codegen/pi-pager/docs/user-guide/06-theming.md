@@ -31,7 +31,7 @@ To choose a theme by name, type the name after the command:
 
 You can also use the settings. Press `F2` or run `/settings`.
 
-To set the theme in a file, write it in `~/.pi-python/config.toml`:
+To set the theme in a file, write it in `~/.zycode/config.toml`:
 
 ```toml
 [ui]
@@ -69,7 +69,7 @@ To force a theme for one run, set `GROK_THEME` (or `LC_GROK_THEME`) to a theme n
 
 Minimal mode (`zypi --minimal`) uses the colors of your terminal. It ignores the theme. `/theme` and the theme settings are not available in this mode.
 
-To make minimal mode the default, write this in `~/.pi-python/config.toml`:
+To make minimal mode the default, write this in `~/.zycode/config.toml`:
 
 ```toml
 [ui]
@@ -78,7 +78,7 @@ screen_mode = "minimal"
 
 ## Alternate screen
 
-By default, `zypi` uses the full screen of the terminal (the alternate screen) where this works. It runs inline in tmux control mode and in Zellij. To change this, set the policy in `~/.pi-python/pager.toml`:
+By default, `zypi` uses the full screen of the terminal (the alternate screen) where this works. It runs inline in tmux control mode and in Zellij. To change this, set the policy in `~/.zycode/pager.toml`:
 
 ```toml
 [terminal]

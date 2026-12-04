@@ -4,7 +4,7 @@ A session is one conversation with the agent. The agent saves each session in a 
 
 ## Where sessions are stored
 
-The agent writes one JSON Lines file for each session. The files are in the `sessions` directory of the `zypi` home directory (`~/.pi-python/sessions`). Each file name starts with the creation time. Each file name ends with the session id.
+The agent writes one JSON Lines file for each session. The files are in the `sessions` directory of the `zypi` home directory (`~/.zycode/sessions`). Each file name starts with the creation time. Each file name ends with the session id.
 
 To see how much disk space the home directory uses, run `zypi du`.
 

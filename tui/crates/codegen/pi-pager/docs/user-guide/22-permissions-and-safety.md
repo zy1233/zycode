@@ -43,7 +43,7 @@ A project can carry files that change what the agent does. The agent uses these 
 - The prompt files `<project>/.pi/SYSTEM.md` and `<project>/.pi/APPEND_SYSTEM.md`.
 - Skills in a project path, for example `.pi/skills`.
 
-If a project has such files, the agent asks you once for each directory. The choices are **Don't trust** and **Trust and remember**. A saved answer is in `~/.pi-python/agent/trust.json`. The agent asks again when one of the files changes. To take the trust back, delete the entry of the project from `trust.json`.
+If a project has such files, the agent asks you once for each directory. The choices are **Don't trust** and **Trust and remember**. A saved answer is in `~/.zycode/agent/trust.json`. The agent asks again when one of the files changes. To take the trust back, delete the entry of the project from `trust.json`.
 
 You can also set the trust in the `agent.toml` file of your home directory:
 
@@ -64,6 +64,6 @@ The agent always reads `AGENTS.md` and `CLAUDE.md` in your project. These files 
 
 ## Keys and secrets
 
-Keep API keys in environment variables. `agent.toml` has only the name of the variable (`api_key_env`). To avoid a shell profile, write `KEY=VALUE` lines in `~/.pi-python/local.env`.
+Keep API keys in environment variables. `agent.toml` has only the name of the variable (`api_key_env`). To avoid a shell profile, write `KEY=VALUE` lines in `~/.zycode/local.env`.
 
-The agent writes error output to `~/.pi-python/logs/agent.stderr.log`. A traceback in this file can quote prompts, paths, and keys. Do not share the file without a check.
+The agent writes error output to `~/.zycode/logs/agent.stderr.log`. A traceback in this file can quote prompts, paths, and keys. Do not share the file without a check.

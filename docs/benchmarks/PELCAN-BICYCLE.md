@@ -32,10 +32,10 @@ Open the saved file in a browser for qualitative review.
 Successful runs save to:
 
 ```text
-~/.pi-python/benchmarks/pelican/pelican-<UTC-timestamp>.svg
+~/.zycode/benchmarks/pelican/pelican-<UTC-timestamp>.svg
 ```
 
-(`PI_HOME` overrides `~/.pi-python`.)
+(`~/.zycode` is the agent's home: `ZYCODE_HOME` or `PI_HOME` overrides it, and an install that has only `~/.pi-python` keeps that folder.)
 
 ## Run
 
@@ -63,7 +63,7 @@ Mock/unit tests for extract/validate only:
 
 1. Start `pi` in WSL (see `docs/WINDOWS.md`).
 2. Paste the prompt above at the input.
-3. Confirm streaming assistant output contains SVG (or open the latest file under `~/.pi-python/benchmarks/pelican/` if you ran headless first).
+3. Confirm streaming assistant output contains SVG (or open the latest file under `~/.zycode/benchmarks/pelican/` if you ran headless first).
 
 Structural PASS in headless strongly suggests the TUI path is wired; TUI-specific rendering is still worth a quick visual check.
 

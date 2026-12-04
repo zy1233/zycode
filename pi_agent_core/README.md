@@ -251,7 +251,7 @@ Real-API validation (key via env only). A plain `pytest` leaves the `real_llm` t
 | Automated regression | `pytest -m real_llm -v` | `REAL_LLM_API_KEY`, optional `REAL_LLM_BASE_URL` / `REAL_LLM_MODEL` |
 | Provider matrix (OpenAI, Anthropic, DeepSeek, SiliconFlow) | `pytest -m real_llm pi_agent_core/tests/test_provider_matrix.py -v` | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `DEEPSEEK_API_KEY`, `REAL_LLM_API_KEY`; CI runs it weekly (`provider-matrix.yml`) |
 | Manual pre-release smoke | `python scripts/smoke_real_api.py` | `SMOKE_API_KEY` (or `REAL_LLM_API_KEY`), `SMOKE_BASE_URL`, `SMOKE_MODEL` |
-| **pi TUI foundation case** | `python scripts/smoke_pelican.py` | `REAL_LLM_API_KEY`; saves SVG to `~/.pi-python/benchmarks/pelican/` — see [PELCAN-BICYCLE.md](https://github.com/zy1233/zycode/blob/main/docs/benchmarks/PELCAN-BICYCLE.md) |
+| **pi TUI foundation case** | `python scripts/smoke_pelican.py` | `REAL_LLM_API_KEY`; saves SVG to `<home>/benchmarks/pelican/` (`~/.zycode` or `~/.pi-python`) — see [PELCAN-BICYCLE.md](https://github.com/zy1233/zycode/blob/main/docs/benchmarks/PELCAN-BICYCLE.md) |
 
 Use `.venv-test-real` for pytest real-LLM tests; the smoke script can run from the main `.venv`.
 

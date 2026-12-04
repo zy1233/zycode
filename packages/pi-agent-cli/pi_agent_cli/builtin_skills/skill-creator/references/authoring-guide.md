@@ -66,8 +66,8 @@ Match instruction specificity to how fragile the task is:
 - **Assume model intelligence**: Do not explain standard git, JSON, HTTP, or basic language syntax. Spend tokens only on project-specific workflows, invariants, gotchas, and tool usage.
 - **Explain the *why***: When adding a strict rule (*"Never modify `config.toml` for `[skills]`"*), add a short reason (*"because the Rust TUI `zypi` parses `config.toml` with a strict schema and may fail to start"*). Models follow motivated rules far better than bare `ALWAYS`/`NEVER` shouts.
 - **Prefer imperative steps and concrete examples**: One short realistic example clarifies edge cases better than three paragraphs of prose.
-- **Keep paths portable**: Never hardcode `/Users/alice/...` or `C:\Users\alice\...`. Refer to `$PI_HOME` (default `~/.pi-python`), `<project>`, or paths relative to the skill directory.
-- **Respect `pi-python` security boundaries**: Never instruct a skill to bypass project trust, silently edit `~/.pi-python/agent.toml` without user intent, or read secrets (`local.env`, `.env`) unnecessarily.
+- **Keep paths portable**: Never hardcode `/Users/alice/...` or `C:\Users\alice\...`. Refer to the home directory (`$ZYCODE_HOME`, else `$PI_HOME`, else `~/.zycode`, or `~/.pi-python` for an install that has only that folder), `<project>`, or paths relative to the skill directory.
+- **Respect `pi-python` security boundaries**: Never instruct a skill to bypass project trust, silently edit `<home>/agent.toml` without user intent, or read secrets (`local.env`, `.env`) unnecessarily.
 
 ## 6. Suggested `SKILL.md` Skeleton
 

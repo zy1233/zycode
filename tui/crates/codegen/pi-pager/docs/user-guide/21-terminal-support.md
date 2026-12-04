@@ -116,7 +116,7 @@ iTerm2 can ask for permission before it lets a program use the clipboard through
 
 ### The full screen does not start
 
-Zellij and tmux control mode limit the alternate screen. In these cases `zypi` runs inline. To see which condition `zypi` found, run `zypi doctor`. To test inline mode, run `zypi --no-alt-screen`. To set the policy, use `[terminal] alt_screen` in `~/.pi-python/pager.toml`. See [Theming and Appearance](06-theming.md).
+Zellij and tmux control mode limit the alternate screen. In these cases `zypi` runs inline. To see which condition `zypi` found, run `zypi doctor`. To test inline mode, run `zypi --no-alt-screen`. To set the policy, use `[terminal] alt_screen` in `~/.zycode/pager.toml`. See [Theming and Appearance](06-theming.md).
 
 ### Zellij keys interfere with `zypi`
 

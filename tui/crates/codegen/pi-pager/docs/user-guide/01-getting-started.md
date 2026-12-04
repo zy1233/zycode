@@ -13,7 +13,7 @@ You need:
 
 ## Set up the model
 
-The agent reads `agent.toml` in the `zypi` home directory. The home directory is `~/.pi-python`. To use a different directory, set the `PI_HOME` environment variable.
+The agent reads `agent.toml` in the `zypi` home directory. The home directory is `~/.zycode`. If you have only `~/.pi-python` from an earlier release, `zypi` keeps using it. To move it, run `zycode migrate-home`: it copies `~/.pi-python` to `~/.zycode` and keeps the old folder. To use a different directory, set the `ZYCODE_HOME` environment variable (`PI_HOME` also works). This guide writes `~/.zycode` for the home directory.
 
 This is a minimum `agent.toml`:
 
@@ -25,7 +25,7 @@ base_url = "https://api.openai.com/v1"
 api_key_env = "OPENAI_API_KEY"
 ```
 
-`api_key_env` is the name of an environment variable. Do not write the key in `agent.toml`. To keep the key out of your shell profile, write `KEY=VALUE` lines in `~/.pi-python/local.env`. The agent loads them when it starts. It does not replace a variable that is already set.
+`api_key_env` is the name of an environment variable. Do not write the key in `agent.toml`. To keep the key out of your shell profile, write `KEY=VALUE` lines in `~/.zycode/local.env`. The agent loads them when it starts. It does not replace a variable that is already set.
 
 The file `agent.example.toml` in the `pi-agent-cli` package lists every key.
 
@@ -86,7 +86,7 @@ The command palette lists every key and every command. Press `Ctrl+P` when you d
 
 There is no fall-back to `python`. If you installed the agent with `pip` and you use a `zypi` that is not in the bundle, set `PI_PYTHON` to the Python that has `pi-agent-cli-lc`.
 
-The agent writes its error output to `~/.pi-python/logs/agent.stderr.log`. Read this file when the agent stops or does not answer.
+The agent writes its error output to `~/.zycode/logs/agent.stderr.log`. Read this file when the agent stops or does not answer.
 
 ## Next
 

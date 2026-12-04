@@ -2,7 +2,7 @@
 
 > **Status.** The row works with the Python agent, with limits. The Python agent sends no status update, so `zypi` builds the row from what it knows itself: the directory, the session id, the model, the session name, how long it has held the session, and when the turn began. The agent does not tell `zypi` the size of the context window, the tokens in use, or a cost. The `context` and `cost` items therefore stay empty, and a script does not get those fields. An agent that does send a status update is read first (see [Available data](#available-data)).
 
-An optional row at the bottom of the pager — above the shortcuts bar in the full screen, under the prompt's info row in minimal mode — and disabled by default. It shows live session context, such as the model and directory (and, from an agent that reports them, context-window usage, cost, and git worktree), or the output of any script you configure. Opt in with `[ui.status_line]` in `~/.pi-python/config.toml`.
+An optional row at the bottom of the pager — above the shortcuts bar in the full screen, under the prompt's info row in minimal mode — and disabled by default. It shows live session context, such as the model and directory (and, from an agent that reports them, context-window usage, cost, and git worktree), or the output of any script you configure. Opt in with `[ui.status_line]` in `~/.zycode/config.toml`.
 
 ## Set up
 
@@ -32,7 +32,7 @@ Point `command` at a script. `zypi` pipes [JSON](#available-data) to it on stdin
 ```toml
 [ui.status_line]
 type = "command"
-command = "~/.pi-python/statusline.sh"
+command = "~/.zycode/statusline.sh"
 ```
 
 Field names and nesting follow the common status line convention, so a ported script usually needs a small edit rather than a rewrite. Anything the table below does not list is not sent.
@@ -68,7 +68,7 @@ Set `refresh_interval` on a `command` row and the script also re-runs on a timer
 ```toml
 [ui.status_line]
 type = "command"
-command = "~/.pi-python/statusline.sh"
+command = "~/.zycode/statusline.sh"
 refresh_interval = 300   # seconds
 ```
 
@@ -117,7 +117,7 @@ Fields `zypi` cannot source are omitted rather than sent as placeholders, so the
 
 ## Example
 
-Save a script (for example `~/.pi-python/statusline.sh`), make it executable with `chmod +x`, and set it as `command`. This one uses [`jq`](https://jqlang.org/); Python and Node.js parse JSON natively. The payload from the Python agent carries no branch and no dirty-file count, so the script calls `git` for both. The script runs in the working directory of the session (see [How it works](#how-it-works)), so `git` reads the right repository.
+Save a script (for example `~/.zycode/statusline.sh`), make it executable with `chmod +x`, and set it as `command`. This one uses [`jq`](https://jqlang.org/); Python and Node.js parse JSON natively. The payload from the Python agent carries no branch and no dirty-file count, so the script calls `git` for both. The script runs in the working directory of the session (see [How it works](#how-it-works)), so `git` reads the right repository.
 
 ```bash
 #!/bin/bash
@@ -140,5 +140,5 @@ printf '%b\n' "${DIR##*/} │ $MODEL │ \033[32m${BRANCH:-detached}\033[0m ~$DI
 - **Nothing shows.** `zypi` reads `[ui.status_line]` at startup, so restart it after editing `config.toml`. The row only renders once the agent view is active, so not on the welcome screen. Check that `type` is not `disabled`, and that a command script is executable and writes to stdout. A built-in row that lists only `context` and `cost` is empty with the Python agent (see the note at the top of this page).
 - **A message in the row.** A row beginning `[ui.status_line]` means `zypi` could not use that section as written: it either names the key it could not read, or names what the mode you chose still needs. Everything it could read still applies, and `zypi` leaves the section as you wrote it rather than rewriting one it cannot read. Setting `type = "disabled"` removes the row and the message.
 - **A built-in row that shows less than you listed.** An item with no data is left out. The Python agent sends no status update, so `context` and `cost` never have data with it. List `cwd`, `model`, `turn-timer`, and `session-name` instead.
-- **Only your own config can set this.** A `command` row runs a program, so `zypi` reads it from your own `~/.pi-python/config.toml`. A repository cannot set one, so cloning a repository cannot make `zypi` run its script.
+- **Only your own config can set this.** A `command` row runs a program, so `zypi` reads it from your own `~/.zycode/config.toml`. A repository cannot set one, so cloning a repository cannot make `zypi` run its script.
 - **Errors.** Anything your script prints is shown, even when it exits non-zero, so `printf …; [[ -n $dirty ]]` behaves as you would expect. A script that prints nothing and fails shows `[status line: exit N]`, and that stays until the next run succeeds — for a run triggered by session state, which reports its failure at once; a timer run's failure keeps the last output instead (see [Refresh runs](#refresh-runs)). Your script's stderr is never painted, so a debugging `echo` will not disturb the row; run `zypi` with `--debug` to read it. A script `zypi` could not start at all shows `[status line: could not start the script: …]`, which is what a file without the execute bit produces, and one the system kills shows `[status line: killed by signal]`. A `#!` line naming a missing interpreter is retried under `sh` instead, so it shows an exit code.

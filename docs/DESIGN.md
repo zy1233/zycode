@@ -303,11 +303,11 @@ pi (Rust TUI)  --stdio 标准 ACP-->  python -m pi_agent_cli  -->  AgentHarness
 
 ### 8.3 TUI 改造要点
 
-spawn 默认为 `zycode-agent`（先找 `zypi` 旁边，再找 `PATH`；`PI_AGENT_COMMAND`、`[agent].command` 与 `PI_PYTHON` 可覆盖。只有设了 `PI_PYTHON`，才会运行 `python -m pi_agent_cli`；没有 Python 回退）。`acp_send` 丢弃 `x.ai/*` 扩展 RPC；空 `auth_methods` 跳过 xAI 登录；auto-update 关闭；交互路径不装 otel。家目录 `PI_HOME` / `~/.pi-python`。斜杠菜单只有 `/new` `/resume` `/model` `/exit`（别名 `/quit`）与本地命令（`/help` `/theme` `/settings` `/multiline` `/home`）；`/resume` 走标准 `session/list` + `session/load`，`/model` 走 ACP Session Config Options（`session/set_config_option`）。`pi -p` 转发到同一个 agent 命令的 `-p`，不复用 grok headless。
+spawn 默认为 `zycode-agent`（先找 `zypi` 旁边，再找 `PATH`；`PI_AGENT_COMMAND`、`[agent].command` 与 `PI_PYTHON` 可覆盖。只有设了 `PI_PYTHON`，才会运行 `python -m pi_agent_cli`；没有 Python 回退）。`acp_send` 丢弃 `x.ai/*` 扩展 RPC；空 `auth_methods` 跳过 xAI 登录；auto-update 关闭；交互路径不装 otel。家目录由 `pi-home` 定（与 Python `pi_agent_core/home.py` 同一规则）：`ZYCODE_HOME` > `PI_HOME` > 已有的 `~/.zycode` > 已有的 `~/.pi-python` > 新建 `~/.zycode`。斜杠菜单只有 `/new` `/resume` `/model` `/exit`（别名 `/quit`）与本地命令（`/help` `/theme` `/settings` `/multiline` `/home`）；`/resume` 走标准 `session/list` + `session/load`，`/model` 走 ACP Session Config Options（`session/set_config_option`）。`pi -p` 转发到同一个 agent 命令的 `-p`，不复用 grok headless。
 
 ### 8.4 权限与配置
 
-`before_tool_call` 在 `ask` 模式下对每个工具调用发 ACP `session/request_permission`，除非该工具自己声明无害（MCP 风格的 `annotations`：`readOnlyHint`，或 `destructiveHint` 与 `openWorldHint` 都为 false；没声明就问，所以 bash/edit/write/workflow 与不带 annotations 的扩展工具都会问）。`workflow` 子代理的每次工具调用经桥接的 `tool_call_gate` 走同一权限层，按父会话里同名工具的 annotations 判定（见 Phase 7 spec §12「权限模型」）。Python agent：`~/.pi-python/agent.toml`（model、permission、skills、`[agent].command`）。Rust TUI：`config.toml` 由 TUI 自己的类型化 schema 解析——认识的键写错类型会让 `zypi` 以退出码 1 退出（顶层 `permission = "ask"`、`[[models]]`、不合法的 TOML），不认识的键被忽略；勿写 Python 的配置。示例见 `packages/pi-agent-cli/agent.example.toml`；Windows 见 `docs/WINDOWS.md`。
+`before_tool_call` 在 `ask` 模式下对每个工具调用发 ACP `session/request_permission`，除非该工具自己声明无害（MCP 风格的 `annotations`：`readOnlyHint`，或 `destructiveHint` 与 `openWorldHint` 都为 false；没声明就问，所以 bash/edit/write/workflow 与不带 annotations 的扩展工具都会问）。`workflow` 子代理的每次工具调用经桥接的 `tool_call_gate` 走同一权限层，按父会话里同名工具的 annotations 判定（见 Phase 7 spec §12「权限模型」）。Python agent：`<home>/agent.toml`（`~/.zycode`，或已有的 `~/.pi-python`）（model、permission、skills、`[agent].command`）。Rust TUI：`config.toml` 由 TUI 自己的类型化 schema 解析——认识的键写错类型会让 `zypi` 以退出码 1 退出（顶层 `permission = "ask"`、`[[models]]`、不合法的 TOML），不认识的键被忽略；勿写 Python 的配置。示例见 `packages/pi-agent-cli/agent.example.toml`；Windows 见 `docs/WINDOWS.md`。
 
 ### 8.5 线上协议准入（P2）
 

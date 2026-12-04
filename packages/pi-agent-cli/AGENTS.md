@@ -13,7 +13,7 @@ Headless flags: `--system-prompt`, `--append-system-prompt`, `--no-context-files
 
 ## Config
 
-Home: `~/.pi-python/` (override with `PI_HOME`). One resolver, `pi_agent_core.home.pi_home` (re-exported as `config.pi_home`), serves the CLI, the extension loader (`<home>/extensions`, exposed to extensions as `pi.home`) and the workflow extension (saved workflows, journals); `create_session_harness` hands the session's home to the harness so they cannot disagree. Two config files with distinct owners:
+Home: `$ZYCODE_HOME`, else `$PI_HOME`; with neither set, `~/.zycode` if it exists, else `~/.pi-python` if it exists (sticky: nothing creates `~/.zycode` behind the user's back), else `~/.zycode`. `zycode migrate-home` (`--dry-run`, `--force`) copies `~/.pi-python` into `~/.zycode`, keeps the old folder, and writes the marker `.migrated-from-pi-python`; with both folders and no marker the agent sends a one-time notice. Rust (`crates/zycode-protocol`, `tui/crates/codegen/pi-home`) and TypeScript (`vscode/src/core/first-run.ts`) use the same rule; `tests/conformance/home-dir-vectors.json` holds the cases. One resolver, `pi_agent_core.home.pi_home` (re-exported as `config.pi_home`), serves the CLI, the extension loader (`<home>/extensions`, exposed to extensions as `pi.home`) and the workflow extension (saved workflows, journals); `create_session_harness` hands the session's home to the harness so they cannot disagree. Two config files with distinct owners:
 
 | File | Owner | Scope |
 |------|-------|-------|

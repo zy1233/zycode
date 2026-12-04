@@ -1,4 +1,4 @@
-# Rust TUI config for ~/.pi-python/config.toml
+# Rust TUI config for config.toml in the home: ~/.zycode (or an existing ~/.pi-python)
 #
 # Leave this file empty, or write only keys that the TUI knows.
 # Python agent settings belong in agent.toml — NOT here.

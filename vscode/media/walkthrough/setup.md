@@ -7,7 +7,7 @@ zycode needs a model and an API key. The setup asks for them in a terminal.
 3. Type the model id, as the provider names it.
 4. Type the API key. The terminal hides it.
 
-Where the key goes: the key is saved in the agent's own folder, in `local.env` (`~/.pi-python/local.env`, or the folder in `PI_HOME`). Only your user can read that file. zycode does not read, log or store the key. Type the key in the terminal only. Never type it in the chat or in the VS Code settings.
+Where the key goes: the key is saved in the agent's own folder, in `local.env` (`~/.zycode/local.env`, or `~/.pi-python/local.env` for an install that has only that folder, or the folder in `ZYCODE_HOME` or `PI_HOME`). Only your user can read that file. zycode does not read, log or store the key. Type the key in the terminal only. Never type it in the chat or in the VS Code settings.
 
 When the terminal closes, zycode restarts the agent.
 

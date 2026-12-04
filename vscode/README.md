@@ -30,7 +30,7 @@ zycode is a coding agent. This extension puts it in a chat view in VS Code. The 
 
 Open the guide again at any time: Command Palette, **zycode: Open the getting-started guide** (or *Welcome: Open Walkthrough*, then *Get started with zycode*).
 
-The agent keeps its settings in `~/.pi-python` (`agent.toml` and `local.env`), or in the folder that `PI_HOME` names. **zycode: Open agent.toml** opens `agent.toml`. The **…** menu in the title of the chat view has the same item, and so has Alt+click (Option+click on macOS) on the gear button. `agent.toml` has the model and the *name* of the key variable, and no key. The key is in `local.env`, a file that only your user can read.
+The agent keeps its settings (`agent.toml` and `local.env`) in its home: `~/.zycode`, or `~/.pi-python` for an install that has only that folder, or the folder that `ZYCODE_HOME` or `PI_HOME` names. **zycode: Open agent.toml** opens `agent.toml`. The **…** menu in the title of the chat view has the same item, and so has Alt+click (Option+click on macOS) on the gear button. `agent.toml` has the model and the *name* of the key variable, and no key. The key is in `local.env`, a file that only your user can read.
 
 **The extension never sees your key.** You type it in the terminal, and the agent saves it in `local.env`. The extension does not read, log or store it. Never type a key in the chat or in the VS Code settings.
 

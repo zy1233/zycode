@@ -32,7 +32,7 @@ AgentMessage[] → transform_context() → convert_to_llm() → LangChain BaseMe
 | `pi_agent_core/coding_tools/` | Built-in tools `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls` | pi coding tools |
 | `pi_agent_core/sandbox/` | Process sandbox (`host.py` ⇄ stdlib-only `child.py`) for `workflow` and `codemode` | — |
 | `packages/pi-agent-harness/` | Sessions, `AgentHarness`, compaction, skills, `LocalExecutionEnv` | `harness/` |
-| `packages/pi-agent-cli/` | Standard-ACP agent (`python -m pi_agent_cli`, `zycode-agent`); modes `ask`, `auto`, `always-approve`; config `agent.example.toml`, home `~/.pi-python`. Details: [`packages/pi-agent-cli/AGENTS.md`](packages/pi-agent-cli/AGENTS.md) | — |
+| `packages/pi-agent-cli/` | Standard-ACP agent (`python -m pi_agent_cli`, `zycode-agent`); modes `ask`, `auto`, `always-approve`; config `agent.example.toml`, home `~/.zycode` or `~/.pi-python`. See [`packages/pi-agent-cli/AGENTS.md`](packages/pi-agent-cli/AGENTS.md) | — |
 | `packages/pi-dynamic-workflows/` | `workflow` tool and runtime | `@quintinshaw/pi-dynamic-workflows` |
 | `packages/pi-codemode/` | `codemode` and `tool_search` extension | `@earendil-works/pi-codemode` |
 | `packages/pi-mcp/` | Optional MCP client extension (core, harness and CLI have none) | — |
@@ -64,7 +64,7 @@ ACP items beyond standard ACP: `docs/specs/2026-11-05-acp-extension-registry.md`
 - Install: the `pip install -e ...` line of the `test` job in `.github/workflows/ci.yml`, into `.venv` (`uv pip install --python .venv ...` works).
 - Test: `.venv/bin/python -m pytest` (Windows: `.venv\Scripts\python.exe`). Live-API tests: `-m real_llm`.
 - Lint: `ruff check .` and `ruff format --check .`. `git config core.hooksPath .githooks` runs both before a push.
-- Rust TUI (`tui/`): `python scripts/tui_baseline.py test`. Do not run its test binaries or `zypi` by hand while `PI_HOME` is set: they write to the real home.
+- Rust TUI (`tui/`): `python scripts/tui_baseline.py test`. Do not run its test binaries or `zypi` by hand while `ZYCODE_HOME`/`PI_HOME` is set: they write to the real home.
 - `vscode/`, `web/`: `npm run check` in that folder.
 
 ## Rules that no check catches

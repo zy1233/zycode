@@ -48,7 +48,7 @@ python scripts/tui_pty/settings_probe.py --zypi tui/target/debug/zypi --python .
 python scripts/tui_pty/net_audit.py --mock --zypi tui/target/debug/zypi --python .venv/bin/python
 python scripts/tui_pty/net_audit.py --mock --no-network --zypi tui/target/debug/zypi --python .venv/bin/python
 # One real turn. The key comes from the environment, never from the command line:
-REAL_LLM_API_KEY=... python scripts/tui_pty/net_audit.py --model-from ~/.pi-python/agent.toml \
+REAL_LLM_API_KEY=... python scripts/tui_pty/net_audit.py --model-from ~/.zycode/agent.toml \
     --zypi tui/target/debug/zypi --python .venv/bin/python
 ```
 
@@ -65,7 +65,7 @@ REAL_LLM_API_KEY=... python scripts/tui_pty/net_audit.py --model-from ~/.pi-pyth
 
 Every run uses a fresh temporary `PI_HOME`, `HOME` and working directory, and the environment is built
 from scratch: what your shell exports (`PI_HOME`, `PI_AGENT_COMMAND`, ...) is not passed on, so the
-scripts never touch a real `~/.pi-python`. A run that is interrupted may leave processes behind; they
+scripts never touch a real `~/.zycode` or `~/.pi-python`. A run that is interrupted may leave processes behind; they
 are found by their `PI_HOME=/tmp/pi-...` environment entry.
 
 `net_audit.py --model-from FILE` is the one exception. It copies only the `[model]` table of FILE into the
