@@ -640,7 +640,18 @@ pub fn migrate_legacy_home(
             let rel_posix = rel_file.to_string_lossy().replace('\\', "/");
             let dst_check = ctx.dst_root.join(&rel_file);
             let dst_write = ctx.write_root.join(&rel_file);
-            let already_exists = !ctx.creating_fresh && dst_check.symlink_metadata().is_ok();
+            let dst_meta = if ctx.creating_fresh {
+                None
+            } else {
+                dst_check.symlink_metadata().ok()
+            };
+            if dst_meta.as_ref().is_some_and(|m| m.is_dir()) {
+                // Never delete or fail on an existing real directory tree even under --force
+                // (matches Python `migrate_home`).
+                ctx.skipped_existing.push(rel_posix);
+                continue;
+            }
+            let already_exists = dst_meta.is_some();
 
             if already_exists && !ctx.force {
                 ctx.skipped_existing.push(rel_posix);
@@ -925,18 +936,25 @@ pub fn save_initial_agent_config(
         doc["thinking_level"] = toml_edit::value("off");
     }
 
-    if !doc.get("model").is_some_and(toml_edit::Item::is_table) {
+    if !doc.get("model").is_some_and(toml_edit::Item::is_table_like) {
         doc["model"] = toml_edit::Item::Table(toml_edit::Table::new());
     }
-    if let Some(model_table) = doc["model"].as_table_mut() {
-        model_table["provider"] = toml_edit::value(provider);
-        model_table["id"] = toml_edit::value(model_id);
+    if let Some(model_table) = doc["model"].as_table_like_mut() {
+        let set_str = |table: &mut dyn toml_edit::TableLike, key: &str, val: &str| {
+            if let Some(existing) = table.get_mut(key) {
+                *existing = toml_edit::value(val);
+            } else {
+                table.insert(key, toml_edit::value(val));
+            }
+        };
+        set_str(model_table, "provider", provider);
+        set_str(model_table, "id", model_id);
         if let Some(url) = base_url {
-            model_table["base_url"] = toml_edit::value(url);
+            set_str(model_table, "base_url", url);
         } else {
             model_table.remove("base_url");
         }
-        model_table["api_key_env"] = toml_edit::value(api_key_env);
+        set_str(model_table, "api_key_env", api_key_env);
     }
 
     let final_toml = doc.to_string();
@@ -1525,6 +1543,69 @@ mod migration_and_setup_tests {
         assert_eq!(
             std::fs::read_to_string(target.join("sessions").join("s1.jsonl")).unwrap(),
             "{\"type\":\"session\",\"id\":\"s1\"}\n"
+        );
+    }
+
+    #[test]
+    fn save_initial_agent_config_preserves_inline_model_table_extra_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("agent.toml"),
+            "model = { provider = \"openai\", id = \"a\", api_key_env = \"K\", context_window = 128000 }\n",
+        )
+        .unwrap();
+
+        save_initial_agent_config(
+            &home,
+            &InitialConfigRequest {
+                provider: "openai".to_owned(),
+                model_id: "gpt-4.1".to_owned(),
+                base_url: None,
+                api_key_env: "OPENAI_API_KEY".to_owned(),
+                api_key: None,
+                permission: Some("ask".to_owned()),
+                thinking_level: None,
+            },
+        )
+        .expect("save inline model");
+
+        let updated = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+        let parsed: toml::Table = toml::from_str(&updated).unwrap();
+        let model = parsed["model"].as_table().unwrap();
+        assert_eq!(model["id"].as_str(), Some("gpt-4.1"));
+        assert_eq!(model["api_key_env"].as_str(), Some("OPENAI_API_KEY"));
+        assert_eq!(model["context_window"].as_integer(), Some(128000));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn migrate_legacy_home_force_preserves_existing_real_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ext_real = tmp.path().join("dotfiles").join("pi-ext");
+        std::fs::create_dir_all(&ext_real).unwrap();
+        let legacy = tmp.path().join(LEGACY_DIR_NAME);
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::os::unix::fs::symlink(&ext_real, legacy.join("extensions")).unwrap();
+
+        let target = tmp.path().join(ZYCODE_DIR_NAME);
+        std::fs::create_dir_all(target.join("extensions")).unwrap();
+        std::fs::write(
+            target.join("extensions").join("only_in_zycode.py"),
+            "# keep me\n",
+        )
+        .unwrap();
+
+        let report = migrate_legacy_home(Some(tmp.path()), true).expect("force migrate");
+        assert!(report.skipped_existing.contains(&"extensions".to_owned()));
+        assert!(!report.overwritten.contains(&"extensions".to_owned()));
+        let dst_meta = std::fs::symlink_metadata(target.join("extensions")).unwrap();
+        assert!(dst_meta.is_dir());
+        assert!(!dst_meta.file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(target.join("extensions").join("only_in_zycode.py")).unwrap(),
+            "# keep me\n"
         );
     }
 }

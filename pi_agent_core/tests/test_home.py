@@ -317,6 +317,24 @@ def test_migrate_home_preserves_directory_symlinks(tmp_path: Path) -> None:
     res2 = migrate_home(user_home=user_home)
     assert "extensions" in res2.skipped_existing
 
+    # Even with force=True, a source symlink must NEVER delete an existing real directory tree.
+    user_home2 = tmp_path / "u2"
+    legacy2 = user_home2 / LEGACY_DIR_NAME
+    legacy2.mkdir(parents=True)
+    os.symlink(ext_real, legacy2 / "extensions")
+    target2 = user_home2 / ZYCODE_DIR_NAME
+    (target2 / "extensions").mkdir(parents=True)
+    (target2 / "extensions" / "only_in_zycode.py").write_text("# keep me\n", encoding="utf-8")
+
+    res3 = migrate_home(user_home=user_home2, force=True)
+    assert "extensions" in res3.skipped_existing
+    assert "extensions" not in res3.overwritten
+    assert (target2 / "extensions").is_dir()
+    assert not (target2 / "extensions").is_symlink()
+    assert (target2 / "extensions" / "only_in_zycode.py").read_text(encoding="utf-8") == (
+        "# keep me\n"
+    )
+
 
 def test_migrate_home_respects_session_lock_and_trims_partial_jsonl(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

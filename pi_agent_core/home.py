@@ -357,8 +357,6 @@ def _atomic_replace_symlink(src_link: Path, dest_link: Path, *, target_is_dir: b
     tmp_link.unlink(missing_ok=True)
     try:
         os.symlink(link_target, tmp_link, target_is_directory=target_is_dir)
-        if dest_link.is_dir() and not dest_link.is_symlink():
-            shutil.rmtree(dest_link)
         os.replace(tmp_link, dest_link)
     except BaseException:
         tmp_link.unlink(missing_ok=True)
@@ -377,6 +375,7 @@ def migrate_home(
 
     - Never deletes or modifies ``source`` (kept intact as backup).
     - Existing files in ``target`` are skipped unless ``force=True``.
+    - Existing real directories in ``target`` are never deleted or replaced by a file/symlink.
     - Preserves both file symlinks and directory symlinks.
     - Respects Invariant 10 session locks and complete JSONL line boundaries under ``sessions/``.
     - Writes ``.migrated-from-pi-python`` marker atomically inside ``target`` when not ``dry_run``.
@@ -459,6 +458,14 @@ def migrate_home(
                 rel_path = (rel_dir / filename).as_posix() if rel_dir != Path(".") else filename
                 dst_check = dst_root / rel_dir / filename
                 dst_file = write_root / rel_dir / filename
+                dst_is_real_dir = (
+                    not creating_fresh and dst_check.is_dir() and not dst_check.is_symlink()
+                )
+                if dst_is_real_dir:
+                    # Never delete an existing real directory tree even under --force.
+                    skipped_existing.append(rel_path)
+                    continue
+
                 already_exists = not creating_fresh and (
                     dst_check.exists() or dst_check.is_symlink()
                 )
