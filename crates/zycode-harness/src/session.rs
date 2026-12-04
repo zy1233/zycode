@@ -362,6 +362,49 @@ pub struct Session {
     newline_due: bool,
     /// Entries that another process wrote, taken in by `sync` and not yet handed out.
     synced: Vec<Entry>,
+    /// Lines read from the file so far (the header included), for the line number of an
+    /// error of `sync`.
+    lines_read: usize,
+}
+
+/// One entry line, checked as pi checks it (`JsonlSessionStorage.parse_entry_line`): a JSON
+/// object with a string `type`, a non-empty string `id`, a `parentId` that is null or a string,
+/// a non-empty string `timestamp`, and for a `leaf` entry a `targetId` that is null or a string.
+fn parse_entry_line(text: &str, path: &Path, line: usize) -> Result<Entry, SessionError> {
+    let invalid = |message: String| SessionError::InvalidEntry {
+        path: path.display().to_string(),
+        line,
+        message,
+    };
+    let value: Value =
+        serde_json::from_str(text).map_err(|e| invalid(format!("is not valid JSON: {e}")))?;
+    let Value::Object(entry) = value else {
+        return Err(invalid("is not a valid session entry".into()));
+    };
+    let nonempty = |key: &str| {
+        entry
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|v| !v.is_empty())
+    };
+    let null_or_str =
+        |key: &str| matches!(entry.get(key), None | Some(Value::Null | Value::String(_)));
+    if !entry.get("type").is_some_and(Value::is_string) {
+        return Err(invalid("is missing entry type".into()));
+    }
+    if !nonempty("id") {
+        return Err(invalid("is missing entry id".into()));
+    }
+    if !null_or_str("parentId") {
+        return Err(invalid("has invalid parentId".into()));
+    }
+    if !nonempty("timestamp") {
+        return Err(invalid("is missing timestamp".into()));
+    }
+    if entry_type(&entry) == "leaf" && !null_or_str("targetId") {
+        return Err(invalid("has invalid targetId".into()));
+    }
+    Ok(entry)
 }
 
 /// The whole lines of `data`, the bytes they take, and whether the last one has no newline
@@ -401,6 +444,7 @@ impl Session {
             consumed: 0,
             newline_due: false,
             synced: Vec::new(),
+            lines_read: 0,
         };
         if !deferred {
             session.consumed = session.write_all(None)?;
@@ -411,6 +455,7 @@ impl Session {
     pub fn open(path: &Path) -> Result<Self, SessionError> {
         let data = std::fs::read(path)?;
         let (raw_lines, used, open_end) = whole_lines(&data);
+        let lines_read = raw_lines.len();
         let mut lines = Vec::new();
         for raw in raw_lines {
             let text = std::str::from_utf8(raw)
@@ -434,22 +479,10 @@ impl Session {
             consumed: used as u64,
             newline_due: open_end,
             synced: Vec::new(),
+            lines_read,
         };
         for (n, line) in lines.enumerate() {
-            let value: Value =
-                serde_json::from_str(line).map_err(|e| SessionError::InvalidEntry {
-                    path: path.display().to_string(),
-                    line: n + 2,
-                    message: format!("is not valid JSON: {e}"),
-                })?;
-            let Value::Object(entry) = value else {
-                return Err(SessionError::InvalidEntry {
-                    path: path.display().to_string(),
-                    line: n + 2,
-                    message: "is not an object".into(),
-                });
-            };
-            session.take_in(entry);
+            session.take_in(parse_entry_line(line, path, n + 2)?);
         }
         Ok(session)
     }
@@ -574,27 +607,47 @@ impl Session {
         let mut data = Vec::new();
         file.read_to_end(&mut data)?;
         let (raw_lines, used, open_end) = whole_lines(&data);
-        let mut new = Vec::new();
-        for raw in raw_lines {
-            let Ok(text) = std::str::from_utf8(raw) else {
-                continue;
+        // Check every line before anything is taken in (`parse_entry_line`), so that a damaged
+        // line from another writer leaves this session as it was and the append is refused.
+        let mut parsed: Vec<Entry> = Vec::new();
+        let mut batch_ids = std::collections::HashSet::new();
+        for (n, raw) in raw_lines.iter().enumerate() {
+            let line = self.lines_read + n + 1;
+            let invalid = |message: String| SessionError::InvalidEntry {
+                path: self.path.display().to_string(),
+                line,
+                message,
             };
+            let text = std::str::from_utf8(raw)
+                .map_err(|e| invalid(format!("is not valid UTF-8: {e}")))?;
             let text = text.strip_suffix('\r').unwrap_or(text);
             if text.trim().is_empty() {
                 continue;
             }
-            let Ok(Value::Object(entry)) = serde_json::from_str::<Value>(text) else {
-                return Err(SessionError::InvalidSession {
-                    path: self.path.display().to_string(),
-                    message: "another process appended a line that is not a JSON object".into(),
-                });
-            };
-            if str_of(&entry, "id").is_some_and(|id| self.by_id.contains_key(id)) {
+            let entry = parse_entry_line(text, &self.path, line)?;
+            let id = str_of(&entry, "id").unwrap_or_default().to_string();
+            if self.by_id.contains_key(&id) || batch_ids.contains(&id) {
                 continue;
             }
+            // A parent that no entry has would cut the branch there (Python fails when it
+            // builds the context).
+            if let Some(parent) = str_of(&entry, "parentId")
+                && !self.by_id.contains_key(parent)
+                && !batch_ids.contains(parent)
+            {
+                return Err(invalid(format!(
+                    "has a parentId ({parent}) that no entry has"
+                )));
+            }
+            batch_ids.insert(id);
+            parsed.push(entry);
+        }
+        let mut new = Vec::new();
+        for entry in parsed {
             self.take_in(entry.clone());
             new.push(entry);
         }
+        self.lines_read += raw_lines.len();
         if used > 0 {
             self.consumed += used as u64;
             self.newline_due = open_end;
@@ -662,7 +715,13 @@ impl Session {
     /// entries in memory until one of them is a message; then the header and all entries go to
     /// disk at once.
     pub fn append(&mut self, kind: &str, fields: Entry) -> Result<String, SessionError> {
-        let _held = self.hold(crate::file_lock::WRITE_WAIT)?;
+        // A chat that is not on disk yet keeps a change in memory and takes no lock (Python
+        // leaves no lock file for a blank chat); its first message writes all of it.
+        let _held = if self.deferred && kind != "message" {
+            None
+        } else {
+            Some(self.hold(crate::file_lock::WRITE_WAIT)?)
+        };
         self.sync()?;
         let id = self.new_entry_id();
         let mut entry = Map::new();

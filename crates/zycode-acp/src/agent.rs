@@ -87,6 +87,8 @@ pub struct Agent {
     reserved: Mutex<HashSet<String>>,
     /// Notices that go out after the response that set their session up: (session id, text).
     notices: Mutex<Vec<(String, String)>>,
+    /// The sessions that got their notices in this process: once per session, as Python.
+    noticed: Mutex<HashSet<String>>,
     stream_fn: Arc<dyn StreamFn>,
     mock: bool,
 }
@@ -187,6 +189,7 @@ impl Agent {
             sessions: Mutex::new(HashMap::new()),
             reserved: Mutex::new(HashSet::new()),
             notices: Mutex::new(Vec::new()),
+            noticed: Mutex::new(HashSet::new()),
             stream_fn,
             mock,
         }
@@ -637,6 +640,7 @@ impl Agent {
                 };
                 // Saved first: a refused or failed write changes nothing (Python raises too).
                 let mut inner = state.inner.lock().await;
+                let _held = hold_for_write(&inner.file).await?;
                 inner
                     .file
                     .append_model_change(&choice.provider, &choice.id)
@@ -650,6 +654,7 @@ impl Agent {
                     ));
                 };
                 let mut inner = state.inner.lock().await;
+                let _held = hold_for_write(&inner.file).await?;
                 inner
                     .file
                     .append_thinking_level_change(level.as_str())
@@ -703,6 +708,9 @@ impl Agent {
     /// connected. They go out after the response ([`Agent::send_notices`]): a client knows the
     /// session only from the response on (zed-industries/zed#60199).
     fn queue_session_notices(&self, session_id: &str, params: &Value) {
+        if !self.noticed.lock().unwrap().insert(session_id.to_string()) {
+            return;
+        }
         let mut texts = Vec::new();
         let notes = self.config().notes;
         if !notes.is_empty() {
@@ -809,7 +817,7 @@ impl Agent {
         // One writer per session file (X11): the turn holds the file from start to end, after it
         // took in what another process wrote.
         let path = turn.state.inner.lock().await.file.path().to_path_buf();
-        let _held = hold_for_turn(&path)
+        let _held = hold_async(&path, zycode_harness::file_lock::RUN_WAIT)
             .await
             .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?;
         self.take_in_other_writes(&turn.state).await?;
@@ -990,7 +998,7 @@ impl Agent {
     async fn take_in_other_writes(&self, state: &SessionState) -> Result<(), RpcError> {
         let mut inner = state.inner.lock().await;
         inner.write_error = None;
-        inner.file.sync().map_err(|e| write_error(&state.id, &e))?;
+        inner.file.sync().map_err(|e| read_error(&state.id, &e))?;
         let synced = inner.file.take_synced();
         if synced.is_empty() {
             return Ok(());
@@ -1120,7 +1128,19 @@ pub fn stop_reason(stop: StopReason, error: Option<&str>) -> &'static str {
 impl EventSink for TurnSink {
     async fn emit(&self, event: AgentEvent) {
         let cwd = self.state.cwd.display().to_string();
-        let updates = self.projector.lock().unwrap().project(&event.kind, &cwd);
+        // A turn that a failed write stopped answers with that error; the aborted message it
+        // leaves is not shown as one more error (Python sends no chunk for it).
+        let stopped_by_write = match &event.kind {
+            AgentEventKind::MessageEnd {
+                message: Message::Assistant(a),
+            } if a.stop_reason.is_failure() => self.state.inner.lock().await.write_error.is_some(),
+            _ => false,
+        };
+        let updates = if stopped_by_write {
+            Vec::new()
+        } else {
+            self.projector.lock().unwrap().project(&event.kind, &cwd)
+        };
         for update in updates {
             self.agent.update(&self.state.id, update);
         }
@@ -1142,11 +1162,29 @@ pub fn resolve_home() -> PathBuf {
 }
 
 /// Wait up to `RUN_WAIT` for the session file's lock without blocking a thread.
-async fn hold_for_turn(
+/// The lock for a single write outside a turn, taken here with an async wait so that the
+/// append (which takes it again, re-entrant) does not block the thread for `WRITE_WAIT`
+/// (review finding 29). A chat that is not on disk yet writes nothing and takes no lock.
+async fn hold_for_write(
+    file: &Session,
+) -> Result<Option<zycode_harness::file_lock::HoldGuard>, RpcError> {
+    if file.is_deferred() {
+        return Ok(None);
+    }
+    hold_async(file.path(), zycode_harness::file_lock::WRITE_WAIT)
+        .await
+        .map(Some)
+        .map_err(|busy| session_in_use_error(busy.holder.as_ref()))
+}
+
+/// Take the chat lock, waiting up to `wait` without blocking the thread (`file_lock.hold` of
+/// Python awaits too): a turn waits `RUN_WAIT`, a single write `WRITE_WAIT`.
+async fn hold_async(
     path: &Path,
+    wait: std::time::Duration,
 ) -> Result<zycode_harness::file_lock::HoldGuard, zycode_harness::file_lock::Busy> {
-    use zycode_harness::file_lock::{POLL, RUN_WAIT, try_hold};
-    let deadline = std::time::Instant::now() + RUN_WAIT;
+    use zycode_harness::file_lock::{POLL, try_hold};
+    let deadline = std::time::Instant::now() + wait;
     loop {
         match try_hold(path) {
             Ok(guard) => return Ok(guard),
@@ -1190,6 +1228,12 @@ fn write_error(session_id: &str, error: &zycode_harness::SessionError) -> RpcErr
     }
     tracing::warn!(%error, session = %session_id, "could not write the session file");
     RpcError::internal(format!("This chat could not be saved: {error}"))
+}
+
+/// The answer when the lines that another process wrote cannot be taken in (a damaged line).
+fn read_error(session_id: &str, error: &zycode_harness::SessionError) -> RpcError {
+    tracing::warn!(%error, session = %session_id, "could not read what another process wrote");
+    RpcError::internal(format!("This chat could not be read: {error}"))
 }
 
 /// `config_notes_message` of `auto_mode.py`.

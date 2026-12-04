@@ -2188,6 +2188,7 @@ dependencies = [
  "thiserror",
  "tracing",
  "uuid",
+ "windows-sys 0.61.2",
  "zycode-core",
 ]
 

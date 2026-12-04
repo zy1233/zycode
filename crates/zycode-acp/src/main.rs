@@ -128,6 +128,16 @@ async fn serve(home: std::path::PathBuf) -> i32 {
                     conn.respond(id, result);
                 });
             }
+            (Some(method), Some(id)) if method == "session/set_config_option" => {
+                // It can wait for the chat lock (2 s at most); the reader goes on meanwhile, as
+                // each request is a task of its own in Python (review finding 29).
+                let agent = agent.clone();
+                let conn = conn.clone();
+                prompts.spawn(async move {
+                    let result = agent.handle_request(&method, params).await;
+                    conn.respond(id, result);
+                });
+            }
             (Some(method), Some(id)) => {
                 let result = agent.handle_request(&method, params).await;
                 conn.respond(id, result);

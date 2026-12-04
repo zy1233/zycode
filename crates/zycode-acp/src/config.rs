@@ -209,6 +209,22 @@ fn read_choice(
     })
 }
 
+/// Where a TOML error is and what it is, without the text of the line: the `Display` of the
+/// error quotes the line, and a line of `agent.toml` can hold a key (review finding 33). The
+/// note goes to the chat.
+fn toml_error_text(text: &str, error: &toml::de::Error) -> String {
+    let message = error.message().trim_end_matches('\n');
+    match error.span() {
+        Some(span) => {
+            let before = &text[..span.start.min(text.len())];
+            let line = before.matches('\n').count() + 1;
+            let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+            format!("line {line}, column {column}: {message}")
+        }
+        None => message.to_string(),
+    }
+}
+
 /// Read `agent.toml` (or, when it is missing, the old `config.toml`).
 pub fn load_config(home: &Path) -> AgentConfig {
     let mut notes = Vec::new();
@@ -222,7 +238,11 @@ pub fn load_config(home: &Path) -> AgentConfig {
         .and_then(|text| match text.parse::<toml::Table>() {
             Ok(t) => Some(t),
             Err(e) => {
-                notes.push(format!("{} is not valid TOML: {e}", path.display()));
+                notes.push(format!(
+                    "{} is not valid TOML: {}",
+                    path.display(),
+                    toml_error_text(&text, &e)
+                ));
                 None
             }
         })
@@ -472,7 +492,20 @@ id = "c"
         let config = config_of("permission = [\n");
         assert_eq!(config.notes.len(), 1);
         assert!(
-            config.notes[0].contains("is not valid TOML"),
+            config.notes[0].contains("is not valid TOML: line 2, column 1: "),
+            "{:?}",
+            config.notes
+        );
+        // The text of the broken line does not reach the note (a key without quotes).
+        let config = config_of("[model]\nid = \"m\"\napi_key = sk-SECRETMARKER\n");
+        assert_eq!(config.notes.len(), 1);
+        assert!(
+            config.notes[0].contains("line 3, column "),
+            "{:?}",
+            config.notes
+        );
+        assert!(
+            !config.notes[0].contains("SECRETMARKER"),
             "{:?}",
             config.notes
         );

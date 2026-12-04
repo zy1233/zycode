@@ -17,6 +17,8 @@ on:
       - "tests/conformance/jsonl_v3/**"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
+      - "packages/pi-agent-harness/pi_agent_harness/session/file_lock.py"
+      - "packages/pi-agent-harness/pi_agent_harness/session/jsonl_storage.py"
       - ".github/workflows/crates-ci.yml"
   push:
     branches: [main]
@@ -28,6 +30,8 @@ on:
       - "tests/conformance/jsonl_v3/**"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
+      - "packages/pi-agent-harness/pi_agent_harness/session/file_lock.py"
+      - "packages/pi-agent-harness/pi_agent_harness/session/jsonl_storage.py"
       - ".github/workflows/crates-ci.yml"
   workflow_dispatch:
 

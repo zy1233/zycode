@@ -7,15 +7,16 @@
 //! entries continue the newest leaf. A second process that wants to write while the first holds
 //! the lock waits a moment and is then refused ([`Busy`]). Reading needs no lock.
 //!
-//! The lock is the operating system's (`flock` on Unix, as Python's `fcntl.flock`; `LockFileEx`
-//! over the whole file on Windows, which overlaps the one byte that Python locks there), so it
-//! goes with its process, also one that is killed. It is advisory. The lock file holds who has
+//! The lock is the operating system's (`flock` on Unix, as Python's `fcntl.flock`; on Windows
+//! `LockFileEx` on the one byte at `1 << 30`, the byte that Python's `msvcrt.locking` locks, far
+//! past the holder text, so that the text stays readable while the lock is held), so it goes
+//! with its process, also one that is killed. It is advisory. The lock file holds who has
 //! it (pid, since when, the client) as JSON, for the error of a second writer. A lock that
 //! cannot be taken for another reason than another holder (a file system without locks, no
 //! permission to write the folder) is skipped with one warning, as in Python.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -60,17 +61,38 @@ static WARNED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
 static REGISTRY: Mutex<Option<HashMap<PathBuf, Arc<Mutex<ProcessLock>>>>> = Mutex::new(None);
 
 /// What a lock file says about this process besides its pid: the name and version of the
-/// client (`clientInfo`), printable characters, 64 at most.
+/// client (`clientInfo`), printable characters, 64 at most (`agent.py`: the peer names itself,
+/// and the text reaches the next client's error).
 pub fn set_client(client: Option<&str>) {
     let shown = client
         .map(|c| {
             c.chars()
-                .filter(|ch| !ch.is_control())
+                .filter(|&ch| printable(ch))
                 .take(64)
                 .collect::<String>()
         })
         .filter(|c| !c.is_empty());
     *HOLDER.lock().unwrap_or_else(|e| e.into_inner()) = shown;
+}
+
+/// Python's `str.isprintable`, close enough: no control or format character (bidi overrides,
+/// zero width ones), no private use, and no separator except the plain space. Unassigned code
+/// points are kept (std has no table of them).
+fn printable(ch: char) -> bool {
+    if ch == ' ' {
+        return true;
+    }
+    if ch.is_control() || ch.is_whitespace() {
+        return false;
+    }
+    let c = ch as u32;
+    let format = matches!(c,
+        0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2
+        | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x206F
+        | 0xFEFF | 0xFFF9..=0xFFFB | 0x110BD | 0x110CD | 0x13430..=0x1343F
+        | 0x1BCA0..=0x1BCA3 | 0x1D173..=0x1D17A | 0xE0001 | 0xE0020..=0xE007F);
+    let private = matches!(c, 0xE000..=0xF8FF | 0xF0000..=0xFFFFD | 0x100000..=0x10FFFD);
+    !format && !private
 }
 
 /// Who holds the lock of `session_file`, as its lock file says; `None` if it says nothing.
@@ -158,12 +180,35 @@ pub fn discard(session_file: &Path) {
     let _ = std::fs::remove_file(lock_path(session_file));
 }
 
+/// The key of a session file in the registry: absolute, `.` and `..` folded, and on Windows in
+/// lower case (Python's `normcase(abspath(...))`), so that two spellings of one file are one
+/// lock in this process.
+fn registry_key(session_file: &Path) -> PathBuf {
+    use std::path::Component;
+    let absolute = std::path::absolute(session_file).unwrap_or_else(|_| session_file.to_path_buf());
+    let mut key = PathBuf::new();
+    for part in absolute.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                key.pop();
+            }
+            other => key.push(other.as_os_str()),
+        }
+    }
+    if cfg!(windows) {
+        PathBuf::from(key.to_string_lossy().to_lowercase())
+    } else {
+        key
+    }
+}
+
 fn process_lock(session_file: &Path) -> Arc<Mutex<ProcessLock>> {
     let path = lock_path(session_file);
     let mut registry = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     registry
         .get_or_insert_with(HashMap::new)
-        .entry(path.clone())
+        .entry(registry_key(session_file))
         .or_insert_with(|| {
             Arc::new(Mutex::new(ProcessLock {
                 path,
@@ -197,10 +242,10 @@ impl ProcessLock {
             Ok(file) => file,
             Err(e) => return self.without_lock(&e),
         };
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return false,
-            Err(TryLockError::Error(e)) => return self.without_lock(&e),
+        match os_lock::try_lock(&file) {
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(e) => return self.without_lock(&e),
         }
         write_holder(&file);
         self.file = Some(file);
@@ -217,7 +262,7 @@ impl ProcessLock {
             && let Some(file) = self.file.take()
         {
             // Closing the file unlocks it too.
-            let _ = file.unlock();
+            os_lock::unlock(&file);
         }
     }
 
@@ -244,6 +289,79 @@ impl ProcessLock {
     }
 }
 
+/// The operating system's lock: `Ok(false)` when another process holds it.
+#[cfg(not(windows))]
+mod os_lock {
+    use std::fs::{File, TryLockError};
+
+    pub fn try_lock(file: &File) -> std::io::Result<bool> {
+        match file.try_lock() {
+            Ok(()) => Ok(true),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(e)) => Err(e),
+        }
+    }
+
+    pub fn unlock(file: &File) {
+        let _ = file.unlock();
+    }
+}
+
+/// On Windows the one byte at `1 << 30`, as `msvcrt.locking` of Python locks it (review finding
+/// 30): a lock on the whole file would also keep others from reading the holder text.
+#[cfg(windows)]
+mod os_lock {
+    use std::fs::File;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx, UnlockFileEx,
+    };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    const OFFSET: u32 = 1 << 30;
+
+    fn at_offset() -> OVERLAPPED {
+        // SAFETY: OVERLAPPED is plain data; all zero is a valid value.
+        let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+        overlapped.Anonymous.Anonymous.Offset = OFFSET;
+        overlapped
+    }
+
+    pub fn try_lock(file: &File) -> std::io::Result<bool> {
+        let mut overlapped = at_offset();
+        // SAFETY: the handle is open for the call; `overlapped` lives through it. The file is
+        // not opened for overlapped I/O, so the call ends before it returns.
+        let ok = unsafe {
+            LockFileEx(
+                file.as_raw_handle() as _,
+                LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                0,
+                1,
+                0,
+                &mut overlapped,
+            )
+        };
+        if ok != 0 {
+            return Ok(true);
+        }
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
+            Ok(false)
+        } else {
+            Err(error)
+        }
+    }
+
+    pub fn unlock(file: &File) {
+        let mut overlapped = at_offset();
+        // SAFETY: as above.
+        unsafe {
+            UnlockFileEx(file.as_raw_handle() as _, 0, 1, 0, &mut overlapped);
+        }
+    }
+}
+
 fn open_lock_file(path: &Path) -> std::io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -258,13 +376,7 @@ fn open_lock_file(path: &Path) -> std::io::Result<File> {
 fn write_holder(mut file: &File) {
     let mut holder = Map::new();
     holder.insert("pid".into(), std::process::id().into());
-    holder.insert(
-        "since".into(),
-        chrono::Utc::now()
-            .format("%Y-%m-%dT%H:%M:%SZ")
-            .to_string()
-            .into(),
-    );
+    holder.insert("since".into(), crate::time::iso_now_seconds().into());
     if let Some(client) = HOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone() {
         holder.insert("client".into(), client.into());
     }
@@ -276,5 +388,44 @@ fn write_holder(mut file: &File) {
         .and_then(|()| file.write_all(&data));
     if let Err(e) = written {
         tracing::debug!(error = %e, "writing the holder of a session lock failed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_client_name_keeps_printable_characters_only() {
+        // Review finding 36: what Python's `isprintable` drops (a bidi override, a zero width
+        // space, a line separator, a no-break space, a bell).
+        let name = "zy\u{202E}gpj.exe \u{200B}\u{2028}x\u{00A0}y\u{7} 1.0";
+        let kept: String = name.chars().filter(|&c| printable(c)).collect();
+        assert_eq!(kept, "zygpj.exe xy 1.0");
+        assert!("名前 é ✓".chars().all(printable));
+    }
+
+    #[test]
+    fn two_spellings_of_one_file_are_one_lock_in_this_process() {
+        // Review finding 38 (a): Python keys the registry by `normcase(abspath(...))`.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("x.jsonl");
+        let name = dir.path().file_name().unwrap();
+        let other = dir.path().join("..").join(name).join(".").join("x.jsonl");
+        let first = try_hold(&file).unwrap();
+        let second = try_hold(&other).expect("re-entrant, not refused by itself");
+        drop(second);
+        drop(first);
+    }
+
+    #[test]
+    fn the_holder_text_stays_readable_while_the_lock_is_held() {
+        // Review finding 30: on Windows a lock on the whole file hid the text from a reader.
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("y.jsonl");
+        let held = try_hold(&file).unwrap();
+        let holder = read_holder(&file).expect("the holder text can be read");
+        assert_eq!(holder["pid"], std::process::id());
+        drop(held);
     }
 }

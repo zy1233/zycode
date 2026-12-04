@@ -112,8 +112,6 @@ impl SessionRepo {
             .find(|m| m.id == id)
     }
 
-    /// Whether a session has this id; a file named the repo's way is opened only if its name
-    /// carries the id.
     /// Delete a session file and its lock file. A missing file is no error (pi deletes with
     /// `force: true`).
     pub fn delete(&self, metadata: &SessionMetadata) -> Result<(), SessionError> {
@@ -126,6 +124,8 @@ impl SessionRepo {
         Ok(())
     }
 
+    /// Whether a session has this id; a file named the repo's way is opened only if its name
+    /// carries the id.
     pub fn has_session(&self, id: &str) -> bool {
         self.names().iter().any(|name| {
             if own_file_id(name).is_some_and(|own| own != id) {

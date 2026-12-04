@@ -736,7 +736,7 @@ async fn finalize(
         signal,
     ))
     .await
-    .unwrap_or_else(|text| Err(format!("after_tool_call panicked: {text}")));
+    .unwrap_or_else(|text| Err(format!("Tool {} panicked: {text}", tool_call.name)));
     match after {
         Ok(None) => Finalized {
             tool_call,

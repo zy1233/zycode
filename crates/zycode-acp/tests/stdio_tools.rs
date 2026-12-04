@@ -755,7 +755,7 @@ async fn prompt(client: &mut Client, session: &str, text: &str) -> Value {
 async fn a_failed_session_write_ends_the_turn_with_an_error() {
     // cursor review #16: a write that fails is not only logged; the turn answers an error, as
     // in Python, and nothing is glued onto the file.
-    let (url, _requests) = fake_model(vec![text_reply("one"), text_reply("three")]).await;
+    let (url, requests) = fake_model(vec![text_reply("one"), text_reply("three")]).await;
     let home = tempfile::tempdir().unwrap();
     agent_toml(home.path(), &url, "ask");
     let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
@@ -782,6 +782,18 @@ async fn a_failed_session_write_ends_the_turn_with_an_error() {
     assert!(message.contains("could not be saved"), "{message}");
     assert!(message.contains("unfinished line"), "{message}");
     assert_eq!(std::fs::read(&path).unwrap(), cut, "nothing is appended");
+    // The error is the answer; no "Error: Operation aborted" chunk comes before it (finding 35b).
+    let errors: Vec<Value> = client
+        .updates("agent_message_chunk")
+        .into_iter()
+        .filter(|u| {
+            u["content"]["text"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("Error:")
+        })
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
     // With the cut-off line gone, the chat goes on from what is on disk.
     std::fs::write(&path, &before).unwrap();
     assert_eq!(
@@ -799,6 +811,11 @@ async fn a_failed_session_write_ends_the_turn_with_an_error() {
         })
         .collect();
     assert_eq!(users, ["first", "third"]);
+    // The model never sees the message that was not saved (review finding 31, 5).
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let said = user_texts_of(&requests[1]);
+    assert_eq!(said, ["first", "third"]);
     assert_eq!(client.close().await, 0);
 }
 
@@ -965,22 +982,223 @@ async fn session_setup_tells_about_unused_settings_and_mcp_servers_after_its_res
     );
     assert!(!texts.iter().any(|(_, t)| t.contains("secret")));
 
-    // `session/resume` sets a session up too.
+    // Once per session in this process, as Python: a `session/resume` of the same chat
+    // (review finding 35a) sends no notice again.
     client.seen.clear();
     client
         .call(
             "session/resume",
-            json!({"sessionId": session, "cwd": home.path(), "mcpServers": []}),
+            json!({"sessionId": session, "cwd": home.path(), "mcpServers": servers}),
         )
         .await;
     client.call("session/list", json!({})).await;
     let notes = client.updates("agent_message_chunk");
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    assert!(
-        notes[0]["content"]["text"]
-            .as_str()
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(client.close().await, 0);
+}
+
+/// The user texts of an OpenAI-format request body.
+fn user_texts_of(request: &Value) -> Vec<String> {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .map(|m| match &m["content"] {
+            Value::String(text) => text.clone(),
+            other => other[0]["text"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect()
+}
+
+/// Read lines until the answer with `id` comes; answer permission questions with `cancelled`.
+async fn answer_of(client: &mut Client, id: i64, within: Duration) -> Value {
+    loop {
+        let line = tokio::time::timeout(within, client.stdout.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("no answer to {id} in {within:?}"))
             .unwrap()
-            .starts_with("Settings in agent.toml")
+            .unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        client.seen.push(message.clone());
+        if message.get("method").is_none() && message["id"] == id {
+            return message;
+        }
+    }
+}
+
+/// A chat with one finished turn; its file, and the client.
+async fn chat_with_one_turn(
+    home: &Path,
+    bodies: Vec<String>,
+    permission: &str,
+) -> (Client, String, std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
+    let (url, requests) = fake_model(bodies).await;
+    agent_toml(home, &url, permission);
+    let mut client = Client::spawn(home, json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": home, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let first = prompt(&mut client, &session, "first").await;
+    assert_eq!(first["result"]["stopReason"], "end_turn", "{first}");
+    let path = session_file(home);
+    (client, session, path, requests)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_turn_holds_the_chat_lock_from_its_start_to_its_end() {
+    // Review finding 31 (1). The test process is "another process" for the agent.
+    use zycode_harness::file_lock::try_hold;
+    let args = json!({"command": "sleep 30"}).to_string();
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, _) = chat_with_one_turn(
+        home.path(),
+        vec![
+            text_reply("one"),
+            sse(&[
+                json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_b", "function": {"name": "bash", "arguments": args}}]}}]}),
+                json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+            ]),
+        ],
+        "always-approve",
+    )
+    .await;
+    assert!(try_hold(&path).is_ok(), "free between turns");
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "id": 50, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": [{"type": "text", "text": "wait"}]}}),
+        )
+        .await;
+    // Wait until the `bash` call runs: the turn is in its middle.
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(10), client.stdout.next_line())
+            .await
+            .expect("the call starts")
+            .unwrap()
+            .unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["params"]["update"]["sessionUpdate"] == "tool_call" {
+            break;
+        }
+    }
+    let busy = try_hold(&path).expect_err("the turn holds the chat");
+    assert_eq!(
+        busy.holder.as_ref().and_then(|h| h["pid"].as_u64()),
+        client.child.id().map(u64::from)
     );
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        )
+        .await;
+    let answer = answer_of(&mut client, 50, Duration::from_secs(10)).await;
+    assert_eq!(answer["result"]["stopReason"], "cancelled");
+    assert!(try_hold(&path).is_ok(), "free after the turn");
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn what_another_process_wrote_reaches_the_model_and_the_client() {
+    // Review finding 31 (2): the take-in rebuilds the model context and replays to the client.
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, requests) = chat_with_one_turn(
+        home.path(),
+        vec![text_reply("one"), text_reply("two")],
+        "ask",
+    )
+    .await;
+    let mut elsewhere = zycode_harness::Session::open(&path).unwrap();
+    elsewhere
+        .append_message(&zycode_core::Message::User(zycode_core::UserMessage::text(
+            "from the editor",
+        )))
+        .unwrap();
+    drop(elsewhere);
+    client.seen.clear();
+    let second = prompt(&mut client, &session, "second").await;
+    assert_eq!(second["result"]["stopReason"], "end_turn");
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(
+        user_texts_of(&requests[1]),
+        ["first", "from the editor", "second"]
+    );
+    let synced: Vec<&Value> = client
+        .seen
+        .iter()
+        .filter(|m| m["params"]["update"]["_meta"]["pi/synced"] == true)
+        .collect();
+    assert_eq!(synced.len(), 1, "{:?}", client.seen);
+    assert_eq!(synced[0]["params"]["update"]["_meta"]["isReplay"], true);
+    assert_eq!(
+        synced[0]["params"]["update"]["content"]["text"],
+        "from the editor"
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_config_change_that_waits_for_the_chat_lock_does_not_hold_up_other_requests() {
+    // Review finding 29: the wait of the write (2 s) is async, and the reader goes on.
+    use zycode_harness::file_lock::try_hold;
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, _) =
+        chat_with_one_turn(home.path(), vec![text_reply("one")], "ask").await;
+    let held = try_hold(&path).unwrap();
+    let both = format!(
+        "{}\n{}\n",
+        json!({"jsonrpc": "2.0", "id": 60, "method": "session/set_config_option",
+            "params": {"sessionId": session, "configId": "thinking_level", "value": "high"}}),
+        json!({"jsonrpc": "2.0", "id": 61, "method": "session/list", "params": {}}),
+    );
+    let started = std::time::Instant::now();
+    client.stdin.write_all(both.as_bytes()).await.unwrap();
+    answer_of(&mut client, 61, Duration::from_secs(10)).await;
+    let listed = started.elapsed();
+    assert!(
+        listed < Duration::from_millis(1000),
+        "session/list waited {listed:?}"
+    );
+    let refused = answer_of(&mut client, 60, Duration::from_secs(10)).await;
+    assert_eq!(
+        refused["error"]["data"]["reason"], "session_in_use",
+        "{refused}"
+    );
+    drop(held);
+    let level = client
+        .call(
+            "session/set_config_option",
+            json!({"sessionId": session, "configId": "thinking_level", "value": "high"}),
+        )
+        .await;
+    assert!(level.get("result").is_some(), "{level}");
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_damaged_line_from_another_writer_stops_the_next_turn() {
+    // Review findings 28 and 35c: the take-in checks each line; the answer says "read".
+    let home = tempfile::tempdir().unwrap();
+    let (mut client, session, path, requests) =
+        chat_with_one_turn(home.path(), vec![text_reply("one")], "ask").await;
+    let mut data = std::fs::read(&path).unwrap();
+    data.extend_from_slice(b"{\"type\":\"message\",\"timestamp\":\"2026-12-04T00:00:00.000Z\"}\n");
+    std::fs::write(&path, &data).unwrap();
+    let failed = prompt(&mut client, &session, "second").await;
+    let details = failed["error"]["data"]["details"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        details.starts_with("This chat could not be read: "),
+        "{failed}"
+    );
+    assert!(details.contains("is missing entry id"), "{failed}");
+    assert_eq!(std::fs::read(&path).unwrap(), data, "nothing is appended");
+    assert_eq!(requests.lock().unwrap().len(), 1, "no model request");
     assert_eq!(client.close().await, 0);
 }

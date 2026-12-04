@@ -81,6 +81,184 @@ fn sync_takes_in_whole_lines_only() {
     assert_eq!(new[0]["id"], "half");
 }
 
+/// A line that another writer (one that takes no lock, a tool, a hand edit) appended, then an
+/// append here. The append is refused, and nothing changes in memory or on disk (review
+/// finding 28; Python's `sync` checks each line with `parse_entry_line`).
+fn append_after_a_foreign_line(
+    line: &[u8],
+) -> (String, Vec<u8>, Vec<u8>, Option<String>, Option<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = one_message_file(dir.path());
+    let mut mine = Session::open(&path).unwrap();
+    let leaf_before = mine.leaf_id().map(str::to_string);
+    let mut data = std::fs::read(&path).unwrap();
+    data.extend_from_slice(line);
+    data.push(b'\n');
+    std::fs::write(&path, &data).unwrap();
+    let error = mine
+        .append_message(&Message::User(UserMessage::text("mine")))
+        .unwrap_err()
+        .to_string();
+    let after = std::fs::read(&path).unwrap();
+    (
+        error,
+        data,
+        after,
+        leaf_before,
+        mine.leaf_id().map(str::to_string),
+    )
+}
+
+#[test]
+fn a_damaged_line_from_another_writer_refuses_the_append() {
+    let parent = {
+        let dir = tempfile::tempdir().unwrap();
+        let path = one_message_file(dir.path());
+        Session::open(&path).unwrap().leaf_id().unwrap().to_string()
+    };
+    let message = r#""message":{"role":"user","content":"bad","timestamp":0}"#;
+    let ts = r#""timestamp":"2026-12-03T00:00:00.000Z""#;
+    let cases: Vec<(String, &str)> = vec![
+        (
+            format!(r#"{{"type":"message","parentId":"{parent}",{ts},{message}}}"#),
+            "is missing entry id",
+        ),
+        (
+            format!(r#"{{"type":"message","id":"orphan01","parentId":"nobody00",{ts},{message}}}"#),
+            "that no entry has",
+        ),
+        (
+            format!(r#"{{"type":"message","id":"numpar01","parentId":7,{ts},{message}}}"#),
+            "has invalid parentId",
+        ),
+        (
+            format!(r#"{{"id":"notype01","parentId":"{parent}",{ts},{message}}}"#),
+            "is missing entry type",
+        ),
+        (
+            format!(r#"{{"type":"message","id":"nots0001","parentId":"{parent}",{message}}}"#),
+            "is missing timestamp",
+        ),
+    ];
+    for (line, expected) in cases {
+        let (error, before, after, leaf_before, leaf_after) =
+            append_after_a_foreign_line(line.as_bytes());
+        assert!(error.contains(expected), "{line}: {error}");
+        assert_eq!(before, after, "{line}: nothing is appended");
+        assert_eq!(leaf_before, leaf_after, "{line}: the leaf stays");
+    }
+    // A whole line whose bytes are not UTF-8.
+    let (error, before, after, leaf_before, leaf_after) =
+        append_after_a_foreign_line(b"{\"type\":\"message\",\"id\":\"\xff\xfe\"}");
+    assert!(error.contains("is not valid UTF-8"), "{error}");
+    assert_eq!(before, after);
+    assert_eq!(leaf_before, leaf_after);
+}
+
+#[test]
+fn sync_skips_a_line_that_repeats_a_known_id() {
+    // Review finding 31 (4): an id that is known already is not taken in (or replayed) again.
+    let dir = tempfile::tempdir().unwrap();
+    let path = one_message_file(dir.path());
+    let mut mine = Session::open(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    let last = text.lines().last().unwrap().to_string();
+    std::fs::write(&path, format!("{text}{last}\n")).unwrap();
+    assert!(mine.sync().unwrap().is_empty());
+    assert!(mine.take_synced().is_empty());
+    assert_eq!(texts(&mine), ["first"]);
+}
+
+#[test]
+fn a_blank_new_chat_leaves_no_lock_file() {
+    // Review finding 35 (e); Python's test of the same name. A model or level change of a chat
+    // with no message stays in memory, and nothing is on disk, no lock file either.
+    let dir = tempfile::tempdir().unwrap();
+    let repo = SessionRepo::new(dir.path().to_path_buf());
+    let mut session = repo
+        .create("0193a7c2-6c1e-7a00-8000-000000000002", "/work", true)
+        .unwrap();
+    session.append_model_change("openai", "m").unwrap();
+    session.append_thinking_level_change("high").unwrap();
+    let on_disk: Vec<_> = walk(dir.path());
+    assert!(on_disk.is_empty(), "{on_disk:?}");
+    session
+        .append_message(&Message::User(UserMessage::text("first")))
+        .unwrap();
+    assert!(session.path().exists());
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+const WRITER: &str = "PI_RUST_SINGLE_WRITER_TEST";
+
+/// Not a test of its own: the body of one writer process of
+/// `four_writer_processes_keep_one_chain`, which starts this binary with `WRITER` set to
+/// `<file>|<name>|<count>`.
+#[test]
+fn writer_process() {
+    let Ok(spec) = std::env::var(WRITER) else {
+        return;
+    };
+    let mut parts = spec.split('|');
+    let path = PathBuf::from(parts.next().unwrap());
+    let name = parts.next().unwrap().to_string();
+    let count: usize = parts.next().unwrap().parse().unwrap();
+    let mut session = Session::open(&path).unwrap();
+    for i in 0..count {
+        session
+            .append_message(&Message::User(UserMessage::text(format!("{name}-{i}"))))
+            .unwrap_or_else(|e| panic!("{name}-{i}: {e}"));
+    }
+}
+
+#[test]
+fn four_writer_processes_keep_one_chain() {
+    // Review finding 31 (3): each append holds the file and first takes in the lines of the
+    // others, so no append is refused and every entry's parent is the entry before it. The
+    // writers are this test binary, so the test needs no other program and runs everywhere.
+    const COUNT: usize = 500;
+    let dir = tempfile::tempdir().unwrap();
+    let path = one_message_file(dir.path());
+    let exe = std::env::current_exe().unwrap();
+    let writers: Vec<_> = (0..4)
+        .map(|n| {
+            std::process::Command::new(&exe)
+                .args([
+                    "--exact",
+                    "writer_process",
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
+                .env(WRITER, format!("{}|w{n}|{COUNT}", path.display()))
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for mut writer in writers {
+        assert!(writer.wait().unwrap().success(), "a writer failed");
+    }
+    let session = Session::open(&path).unwrap();
+    let entries = session.entries();
+    assert_eq!(entries.len(), 1 + 4 * COUNT);
+    for pair in entries.windows(2) {
+        assert_eq!(pair[1]["parentId"], pair[0]["id"], "one chain");
+    }
+    assert_eq!(texts(&session).len(), 1 + 4 * COUNT);
+}
+
 /// A process that holds the lock of `session` the way Python's `file_lock` does (`fcntl.flock`
 /// and the holder as JSON); it prints `held` and keeps it until its stdin closes.
 #[cfg(unix)]

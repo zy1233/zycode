@@ -576,6 +576,9 @@ async fn a_hook_that_panics_gives_an_error_result() {
             .unwrap();
         assert!(result.is_error);
         let text = result.content[0].as_text().unwrap();
+        // One text for the three places (plan row 17; review finding 37).
+        assert!(text.starts_with("Tool "), "{text}");
+        assert!(text.contains(" panicked: "), "{text}");
         assert!(
             text.contains(if before {
                 "before hook broke"

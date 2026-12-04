@@ -348,3 +348,39 @@ async fn a_cancel_stops_the_read_of_a_stalled_error_body() {
             .expect("the cancel ends the stream");
     assert_eq!(message.stop_reason, StopReason::Aborted);
 }
+
+#[tokio::test]
+async fn an_error_body_is_read_only_up_to_the_cap() {
+    // Review finding 32 (b): the server sends 1 MB of a longer error body and stalls. The
+    // stream reads 8 KB, ends with the error at once, and keeps only the start of the text.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut tmp = [0u8; 4096];
+        let mut buf = Vec::new();
+        while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = socket.read(&mut tmp).await.unwrap();
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        let sent = 1024 * 1024;
+        let head = format!(
+            "HTTP/1.1 400 X\r\ncontent-type: text/plain\r\ncontent-length: {}\r\n\r\n",
+            sent * 2
+        );
+        socket.write_all(head.as_bytes()).await.unwrap();
+        let _ = socket.write_all(&vec![b'x'; sent]).await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    });
+    let mut model = Model::new("openai", "m");
+    model.base_url = Some(url);
+    let (_, message) = tokio::time::timeout(
+        Duration::from_secs(5),
+        run(&fast_stream(), &model, StreamOptions::default()),
+    )
+    .await
+    .expect("the stream ends without the rest of the body");
+    assert_eq!(message.stop_reason, StopReason::Error);
+    let error = message.error_message.unwrap_or_default();
+    assert!(error.len() < 16 * 1024, "{} bytes", error.len());
+}
