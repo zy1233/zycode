@@ -4,6 +4,11 @@ members = [
     "zycode-protocol",
     "zycode-daemon",
     "zycode-client",
+    "zycode-core",
+    "zycode-llm",
+    "zycode-tools",
+    "zycode-harness",
+    "zycode-acp",
 ]
 
 [workspace.package]
@@ -15,6 +20,21 @@ repository = "https://github.com/zy1233/zycode"
 [workspace.dependencies]
 zycode-protocol = { path = "zycode-protocol" }
 zycode-daemon = { path = "zycode-daemon" }
+zycode-core = { path = "zycode-core" }
+zycode-llm = { path = "zycode-llm" }
+zycode-tools = { path = "zycode-tools" }
+zycode-harness = { path = "zycode-harness" }
+async-trait = "0.1"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+futures = "0.3"
+globset = "0.4"
+ignore = "0.4"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+tokio-util = "0.7"
+# Tests only: a TLS fake server (ring, as reqwest uses; not the aws-lc default).
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 dirs = "6"
 dunce = "1"
 futures-util = "0.3"
@@ -22,7 +42,7 @@ getrandom = "0.3"
 hex = "0.4"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 subtle = "2.6"
 tempfile = "3"

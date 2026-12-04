@@ -1,0 +1,155 @@
+# `pi-rust` v1 开发计划（Phase 2）
+
+- 分支：`feat/pi-rust-v1`，从 PR #159 的 head（`feat/zycode-refactor`，`03913fd`）切出。PR #159 合并后，本分支变基到 `main`。
+- 上位规划：`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md` §4、§5.2 Phase 2。
+- 审计依据：`docs/AUDIT/AUDIT-ROADMAP-2026-11-28.md`（RM-4、RM-5、RM-9）。
+
+## 1. 目标
+
+`pi-rust` v1 是 `pi-python` 的忠实 Rust 移植。参考实现是 `pi_agent_core/agent_loop.py`、`pi-agent-harness` 与 `pi-agent-cli`。行为以 Python 为准；Python 与 TS 上游不一致时，以 Python 为准，并在本文 §6 记一条。
+
+v1 的交付形态：一个独立的 stdio ACP agent，二进制名 `pi-rust`（暂定）。
+
+理由：
+
+1. 现有契约测试 `packages/pi-agent-cli/tests/test_acp_stdio_contract.py` 只测线协议。设 `PI_ACP_CONTRACT_COMMAND` 就能对 `pi-rust` 跑同一组断言。
+2. `zycode-daemon` 的 `PythonAcpWorker` 用 ACP 驱动 agent。`pi-rust` 作为 ACP agent，daemon 的双引擎开关（M2.4）不用改协议。
+3. 审计 RM-9 建议 D6 保留 ACP 作为唯一接缝。D6 还没有定。独立 ACP agent 与两种结果都相容：将来若选进程内直连，TUI 直接调用 `zycode-harness`，不影响本计划的 crate 分层。
+
+## 2. Crate 分层（`crates/`，MIT）
+
+| Crate | 职责 | 对应 Python |
+|---|---|---|
+| `zycode-core` | 规范消息、`AssistantMessageEvent`、`AgentEvent`、`Model`、`Tool` trait、双层 agent loop（steer / follow-up、顺序与并行工具执行、terminate、`max_turns`、`tool_timeout`、取消） | `messages.py`、`types.py`、`agent_loop.py` |
+| `zycode-llm` | `StreamFn` 的实现：`mock`（固定回复 `Hello from mock`）、OpenAI 格式流式（`reqwest` + SSE）。之后加 Anthropic、DeepSeek 官方、Gemini | `adapters/`、`transform.py` |
+| `zycode-tools` | 7 个编码工具 `read` / `write` / `edit` / `bash` / `grep` / `find` / `ls`，带 `ToolAnnotations` | `coding_tools/` |
+| `zycode-harness` | JSONL v3 会话（与 pi v3 互读）、会话仓库（`<home>/sessions/<时间>-<id>.jsonl`）、延迟写（首条消息才建文件）、标题 | `pi-agent-harness` |
+| `zycode-acp` | stdio JSON-RPC、ACP 1.0 方法、`session/update` 投影、二进制 `pi-rust` | `pi-agent-cli` |
+
+依赖方向：`zycode-protocol` ← `zycode-core` ← `zycode-llm` / `zycode-tools` ← `zycode-harness` ← `zycode-acp`。`zycode-core` 不依赖 HTTP 库。
+
+ACP 层手写 JSON-RPC（`serde_json`），不用 `agent-client-protocol` crate。原因：`_meta` 字段、`pi/*` 扩展方法（X1–X11）与错误的 `data` 要逐字节对齐 Python 的输出，手写更容易控制。以后若要换，只改 `zycode-acp`。
+
+## 3. 里程碑
+
+每一步都要：`cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 通过。
+
+### M2.0 第一个纵切（本分支第一批提交，已完成）
+
+- [x] `zycode-core`：消息、事件、agent loop。单测覆盖 Invariant 1（事件顺序）、2（并行工具的完成顺序与结果顺序）、3（全部 `terminate` 才停）、4（流出错不抛，记为 `error` / `aborted`）、6（usage 按字段取最大）。
+- [x] `zycode-llm`：`mock` 与 OpenAI 格式流式（文本、思考 `reasoning_content`、工具调用分片）。用本地假服务器测。
+- [x] `zycode-tools`：`read` / `write` / `edit` / `ls` / `bash` / `grep` / `find` 的基本行为。
+- [x] `zycode-harness`：JSONL v3 写入与读取，过 `tests/conformance/jsonl_v3/` 两个夹具的解析。
+- [x] `zycode-acp`：`initialize`、`session/new`（含 `_meta.sessionId`，X2）、`session/prompt`、`session/list`（标题、分页游标）、`session/load`（回放，`_meta.isReplay`）、`session/resume`、`session/close`、`session/cancel`、`session/set_config_option`（`model`）、未知方法报错、stdin EOF 退出码 0。
+- [x] 权限（提前做了 M2.2 的一部分）：`ask` 与 `always-approve`；`ask` 模式按 `ToolAnnotations` 决定是否发 `session/request_permission`（Invariant 8）。`tool_call` / `tool_call_update` 投影（含 `bash` 的终端 `_meta`、`edit`/`write` 的 `diff` 块）。
+- [x] 验收：`PI_ACP_CONTRACT_COMMAND=<pi-rust>` 跑 `test_acp_stdio_contract.py`，13/13 通过（0.4 s；Python agent 同一组用 21 s）。
+
+M2.0 的验证记录（2026-12-03，Linux x86_64）：
+
+| 检查 | 结果 |
+|---|---|
+| `cargo fmt --check`、`cargo clippy --workspace --all-targets -D warnings` | 通过 |
+| `cargo test --workspace`（含已有的 daemon、client crate） | 全部通过；新 crate 共 56 项 |
+| `test_acp_stdio_contract.py` 对 `pi-rust` | 13/13 |
+| `tests/conformance/jsonl_v3/` 两个夹具 | Rust 读出的结果与 `expected.json` 一致；每一行写回后与原行逐字节相同 |
+| `edit` 的 patch 与 CPython `difflib` 对比 | 随机 380 例逐字节相同（含 200 行以上、触发 `autojunk` 的文件） |
+| 会话互读 | Python 建的会话由 `pi-rust` 列出、回放、续写；反向也一样；两者写同一个文件 |
+| 工具与权限端到端（假 OpenAI 服务器） | `ask` 先问后跑、拒绝与取消不跑、`always-approve` 不问、无模型时的提示、`session/cancel` 结束正在跑的 `bash` |
+
+没有验证：Windows 与 macOS（本机不能下载 Windows target；靠 `crates-ci.yml`）、真实模型。
+
+### M2.1 配置与真实模型（进行中）
+
+- [x] `agent.toml` 的 `[model]`、`[[models]]`、`local.env`（M2.0 已做）。
+- [x] `transform_messages`：工具调用 id 规范化（`call_` / `toolu_`）、思考降级、去图片；三种格式都先经过它。
+- [x] Anthropic Messages API（`provider = "anthropic"`）：`budget_tokens` 按级别，`max_tokens = budget + 8192`；`signature` 往返；系统提示词与滑动断点的 Prompt Caching；连续的工具结果合并为一条 user 消息；`refusal` 记为失败，ACP 停止原因为 `refusal`。
+- [x] Gemini：OpenAI 兼容层的 `thinking_format = "gemini"`（`extra_body.google.thinking_config`；Google 的主机自动选用，Gemini 2.5 除外；`<thought>` 标签拆分）；原生 Gemini API（`provider = "google_genai"`，也认 `google`、`gemini`）：`thinkingConfig`（Gemini 3 用 `thinkingLevel`，2.x 用 `thinkingBudget`）、函数调用的 `thoughtSignature` 往返、`SAFETY` 等结束原因记为失败。
+- [x] 重试：408、429、500、502、503、504、529 在首字节前重试，读 `Retry-After`（与 Python 的 `_RETRYABLE_STATUS` 相同）。
+- [ ] DeepSeek 官方 API：关闭时明确发 `thinking: disabled`，开启时回放 `reasoning_content`；`replay_reasoning` 与 400/422 降级（Invariant 5 的其余部分）。
+- [ ] 结构化输出（Invariant 7）。
+- [x] 真实模型的端到端检查：脚本 `scripts/pi_rust_real_check.py`（经 ACP 驱动 `pi-rust` 与 Python agent，任务 `tools` / `edit` / `resume` / `cancel` / `cross`；`--self-test` 用内置假模型，2026-12-03 两个 agent 10/10 通过）。步骤见 `docs/handoff/2026-12-03-pi-rust-real-model-check.md`；结果见下面的"真实模型检查"。
+- [x] TLS 根证书：`SSL_CERT_FILE`，否则 `SSL_CERT_DIR`，替换内置根证书（与 httpx 的 `trust_env` 相同）；都没有设时用 `webpki-roots`（与 certifi 同为 Mozilla 根证书）。真实模型检查发现了这个错误：重签 TLS 的代理后面，`pi-rust` 的每个请求都失败（`UnknownIssuer`），Python agent 正常。请求失败的文字现在带上原因链（`zycode-llm/src/http.rs`，测试 `crates/zycode-llm/tests/tls_roots.rs`）。
+
+#### 真实模型检查（2026-12-03）
+
+环境：Claude Code 云会话（Linux），OpenRouter（`https://openrouter.ai/api/v1`，`provider = "openai"`），key 由代理的网络密钥加入（会话里 `OPENROUTER_API_KEY` 为空）。代码：`a7e5fd0` 加上本节的 TLS 修复（同一个 commit）。每格是 `PASS`/`FAIL`；思考打开时括号里是 `thought chars`（`cancel` 的模型只调用工具，所以是 0）。
+
+| 模型 | 思考 | agent | tools | edit | resume | cancel | cross（读对方的会话） |
+|---|---|---|---|---|---|---|---|
+| `openai/gpt-4.1-mini` | off | 两个 | FAIL | FAIL | FAIL | FAIL | FAIL |
+| `deepseek/deepseek-chat-v3.1` | off | `pi-rust` | PASS | PASS | PASS | PASS | PASS |
+| | | Python | PASS | PASS | PASS | PASS | PASS |
+| `deepseek/deepseek-v4.1-flash` | high | `pi-rust` | PASS (229) | PASS (78) | PASS (31) | PASS | PASS (117) |
+| | | Python | PASS (515) | PASS (87) | PASS (0) | PASS | PASS (352) |
+| `qwen/qwen3.8-27b` | high | `pi-rust` | PASS (432) | PASS (385) | PASS (63) | PASS | PASS (86) |
+| | | Python | PASS (470) | PASS (270) | PASS (73) | PASS | PASS (116) |
+| `mistralai/mistral-small-3.2-24b-instruct` | off | 两个 | FAIL | PASS | FAIL | PASS | FAIL |
+
+观察结果：
+
+- `openai/gpt-4.1-mini`：OpenRouter 对两个 agent 都回答 403 "violation of provider Terms Of Service"，`curl` 也一样。`openai/*`、`anthropic/*`、`google/gemini-3.8-flash` 对这个 key 都是 403；这是账号一侧的限制，不是移植问题。修 TLS 以前，`pi-rust` 在这一次运行里还没有到达 OpenRouter（`UnknownIssuer`）。
+- Mistral：两个 agent 的 `read` 给模型的文字逐字节相同（7 行，最后有换行），模型两次都数成 8；重跑 `--tasks tools` 结果一样。按 handoff 3.5，这是模型的行为，不改代码。`resume` 与 `cross` 只是问同一个数字，所以随之失败。
+- 思考内容：OpenRouter 在 `reasoning` 字段返回（不是 `reasoning_content`），并且流式返回：`tools` 任务里 `pi-rust` 收到 24 / 54 个 `agent_thought_chunk`，Python 收到 39 / 63 个（DeepSeek / Qwen）。两个 agent 都发 `reasoning_effort`，OpenRouter 接受。
+- 网络密钥：`pi-rust` 不发 `Authorization` 头，Python 发占位值 `key-added-by-proxy`；两者都成功，所以代理会替换已有的 `Authorization` 头。
+- 没有检查：OpenAI、Anthropic、Gemini 的模型（这个 key 不能用）；原生 Anthropic 与 Gemini API（没有这些厂商的 key）。
+- 验收：`tests/conformance/providers/` 的向量全过。还没有 Rust 的消费者：现在只有 Python 的测试读这个目录。
+
+### M2.2 权限与工具契约
+
+- `ask` / `always-approve` 与投影已在 M2.0 做完。还要做：让 `test_acp_stdio_tools.py` 能对 `pi-rust` 跑（它现在用 Python 的 `_tool_agent.py` 造工具调用；需要一个与语言无关的脚本模型，例如 `PI_TEST_TOOL_CALL` 也由 `pi-rust` 读）。
+- `tests/conformance/coding_tools/` 的 Rust 消费者。
+- Windows 的 `bash`：用 Job Object 杀整棵进程树（Python 的 `ProcessTreeKiller`）。
+
+### M2.3 Harness 其余部分
+
+- Compaction、X1 `pi/session/delete`、X9 steer、X10 `/btw`、X11 单写者锁（Invariant 10）、Project Trust（Invariant 9）、Skills。
+- 已做：`thinking_level_change` / `model_change` 的保存与恢复（`set_config_option` 写入，`session/load` 恢复）；系统提示词里的 `AGENTS.md` / `CLAUDE.md`（`system_prompt.rs`）。
+
+### M2.4 Auto 与 MCP
+
+- `zycode-safety`：Auto 规则与 fail-closed 模型步骤（Invariants 9b–9d），过 `tests/conformance/auto_mode/` 的语料。
+- `zycode-mcp`：stdio / HTTP / SSE 客户端，延迟暴露。
+
+### M2.5 Daemon 接入与对比门禁
+
+- `zycode-daemon` 加 `engine = "python" | "rust"`。
+- 按 §4.1 预锁定阈值产出对比报告（RM-5）。`workflow` 与 Python `codemode` 不在 v1 范围，在报告里单列（RM-4）。
+
+## 4. 不在 v1 的范围
+
+- `workflow`（`pi-dynamic-workflows`）：留在 `pi-python`（RM-4）。
+- `codemode`：D4 没有定（QuickJS / Starlark / Python Sidecar），M2.4 之前不做。
+- TUI 进程内直连：等 D6。
+
+## 5. 运行
+
+```bash
+cd crates && cargo build -p zycode-acp --release
+PI_ACP_CONTRACT_COMMAND="$PWD/target/release/pi-rust" \
+  ../.venv/bin/python -m pytest ../packages/pi-agent-cli/tests/test_acp_stdio_contract.py -q
+```
+
+`pi-rust` 读 `PI_USE_MOCK=1`：此时所有模型都用 `mock`，不联网。
+
+## 6. 与 Python 的差异记录
+
+| # | 位置 | 差异 | 状态 |
+|---|---|---|---|
+| 1 | `zycode-core` 参数校验 | 只查 `required` 与各字段的 `type`；错误文字与 pydantic 不同。pydantic 的宽松模式接受 `"limit": "5"` 与 `"limit": true` 并转换；`pi-rust` 拒绝，模型要多调用一次 | 待定 |
+| 2 | 系统提示词 | 没有 pi 文档的几行（`pi-rust` 不带文档）、技能、`<git_status>`、`SYSTEM.md` / `APPEND_SYSTEM.md` 与 `agent.toml` 的提示词设置 | M2.3 |
+| 3 | 权限模式 | 没有 Auto。`agent.toml` 的 `auto`、`_meta.autoMode`、`pi/yolo_mode_changed` 的 `auto` 都按 `ask` 处理（fail closed，与 9b 同向）；`mode` 选项与 `availableModes` 列 `ask`，当前模式不是 `ask` 时也列当前模式（Python 的 `_listed`） | M2.4 |
+| 4 | 扩展项 | 没有 X9 steer、X10 `/btw`；`initialize` 的 `pi/capabilities` 只有 `singleWriter`，客户端据此关掉 X9 与 X10。有 X1 `pi/session/delete` 与 X11 单写者锁（见第 16 项）。客户端在 `session/new` / `session/load` / `session/resume` 给的 `mcpServers` 不连接；会话建好后（回答之后）发一条提示，只列名字（`mcp_notice.py` 的文字，去掉安装 `pi-mcp-py` 的建议：`pi-rust` 不能装 Python 扩展） | M2.3 |
+| 5 | Provider | 有 OpenAI 格式（`openai`，以及当作网关的 `deepseek`）、Anthropic、Gemini（OpenAI 兼容层与原生 API）。还没有 DeepSeek 官方 API 的 `thinking: disabled`、`reasoning_content` 回放与降级 | M2.1 |
+| 10 | Gemini 原生 API | `pi-python` 只经 LangChain 的 `init_chat_model` 访问 `google_genai`，不发思考参数；`pi-rust` 按 Invariant 5 发 `thinkingConfig`。工具参数的 schema 只留 Gemini 接受的键；失败的工具结果发 `{"error": …}`，其他发 `{"output": …}`；密钥读 `GOOGLE_API_KEY`，再读 `GEMINI_API_KEY` | 接受 |
+| 11 | Gemini 签名 | OpenAI 兼容层上，`pi-rust` 记下 `tool_calls[].extra_content.google.thought_signature` 并原样发回（存为工具调用的 `thoughtSignature`，pi-ai 的字段名；Python 读这类会话时保留该键）。`pi-python` 不发回 | 接受 |
+| 12 | Anthropic | 关闭思考且调用方未给值时 `max_tokens` 为 8192（LangChain 按模型选值）；没有 `signature` 的思考块（来自别的 provider）不发；失败消息里的工具调用、空的文本块不发（API 会拒绝）。`pi-python` 照发，会得到 400 | 接受 |
+| 13 | TLS 根证书 | `SSL_CERT_DIR` 读文件夹里的每个文件（OpenSSL 的 `capath` 只认哈希文件名）；`SSL_CERT_FILE` / `SSL_CERT_DIR` 读不了或没有证书时，记一条警告并用内置根证书（httpx 在建客户端时报错） | 接受 |
+| 14 | 没有结果的工具调用 | 一批工具调用在中途取消后，后面的调用没有 `toolResult`；之后每次请求都会被 OpenAI 与 Anthropic 以 400 拒绝。`pi-rust` 在 `transform_messages` 里先去掉每条失败（`error` / `aborted`）消息里的工具调用（模型流式发出调用时被取消，调用从未运行；pi-ai 整条跳过失败消息，这里保留文字），再给其余没有结果的调用补一条错误结果 `No result provided`（与 pi-ai 的 `transformMessages` 相同；只在发给模型的历史里补，不写进会话文件）。去掉调用后什么都不剩的消息不发：OpenAI 格式跳过既没有文字也没有调用的 assistant 消息（与 pi-ai 相同；Mistral 等会以 400 拒绝），Anthropic 格式先去掉 assistant 消息末尾的 thinking 块（API 拒绝以 thinking 结尾的 assistant 消息；`length` 停在 thinking 之后也是这样），三种格式都不发空的 assistant 消息。`pi-python` 不补（只有 `/btw` 补） | 接受 |
+| 15 | 重试 | 证书不被信任（`invalid peer certificate`）与无法构造的请求不重试，立即失败；`pi-python` 对每个连接错误都重试（`APIConnectionError`）。退避没有随机抖动（Python 加 0 到 25%） | 接受 |
+| 16 | 会话文件的写入 | 与 Python 相同（X11，Invariant 10）：锁文件 `<sessions>/.locks/<file>.lock`，内容是持有者 JSON `{pid, since, client}`；Unix 上是 `flock`，Windows 上是 `LockFileEx` 锁 1<<30 那一个字节（与 Python 的 `msvcrt.locking` 相同，所以持锁时别的进程仍能读持有者 JSON），所以两种 agent 互斥。锁文件的路径和进程内的锁登记用同一个规范化路径（绝对路径，按文本折叠 `.` 与 `..`，与 Python 的 `abspath` 相同；Windows 上登记再转小写），所以同一个文件的两种写法是同一把锁。持有者 JSON 里的客户端名只留可打印字符（Python 的 `isprintable`；`pi-rust` 用一张短表，未分配的码位不去掉）。一个回合持锁（等 1 秒），回合外的单次写入持锁（等 2 秒）；写之前先读入别的进程追加的完整的行，每行像 `parse_entry_line` 一样检查（`type`、`id`、`parentId`、`timestamp`；`parentId` 还必须是已有的条目，Python 到建上下文时才报错；`leaf` 的 `targetId` 也必须是已有的条目，Python 的 `get_leaf_id` 同样拒绝），有坏行时拒绝追加，内存与文件都不变；新条目的 `parentId` 是文件里最新的叶子；回合开始前把读入的消息以 `_meta {"isReplay": true, "pi/synced": true}` 重放给客户端。别的进程持锁时，回合与删除回答 `session_in_use`（`-32602`，带持有者）。读时跳过写了一半的末行，末行缺换行时下一次写入先补 `"\n"`，文件末尾有没写完的行时拒绝追加。写入失败时回合停止并回答 `-32603`，与 Python 相同；不同的是错误文字：`data.details` 是 “This chat could not be saved: …”（读入失败是 “could not be read”），Python 是 “AgentHarness run failed and failure synthesis also failed”。回合外的写入在等锁时不挡住其他请求（`session/set_config_option` 作为单独的任务运行，与 Python 每个请求一个任务相同）。没有消息的新会话改模型或级别时只记在内存里，不建锁文件（与 Python 相同）。`test_acp_single_writer.py` 对 `pi-rust` 运行，并让 `pi-rust` 与 `pi-python` 轮流写同一个会话；`file_lock.py` 或 `jsonl_storage.py` 改动时 `crates-ci.yml` 也运行它（只在 Linux 上）。会话里改模型、改思考级别时先写文件，写失败时回答错误，设置不变（与 Python 的 `set_model` 相同） | 接受 |
+| 6 | 会话 | 没有 compaction、`usage_update`、`available_commands_update`、`session_sync` | M2.3 |
+| 7 | `bash` | 不向命令暴露 `PI_*` 会话变量（只像 Python 一样把它们从环境里去掉）；Windows 上只杀 shell 本身，查找 `bash`、`rg`、`fd` 时不加 `PATHEXT` 的扩展名（所以找不到 `bash.exe`，`grep` / `find` 用较慢的内置实现）；“取消会杀掉 `bash`” 的测试只在 Unix 上运行；契约测试只在 Linux 上运行 | M2.2 |
+| 8 | `agentInfo` | `name` 是 `pi-rust`，`version` 是 crate 版本 | 接受 |
+| 17 | panic | 工具、`before_tool_call` 或 `after_tool_call` 的 panic 变成一条错误结果（`Tool <name> panicked: …`），模型可以再试，与 Python 捕获 `Exception` 的三处相同；回合本身的 panic 回答 `-32603`，会话不会一直 `busy` | 接受 |
+| 18 | `agent.toml` | 读法与 `config.py` 相同：模型 id 是 `id`，否则 `model_id`；`[model]` 没给的 `provider`、`model_id`、`base_url`、`api_key_env` 取顶层的同名键（旧文件的平铺写法）。没用上的值在每个会话建好后提示一次（`config_notes_message` 的文字；同一进程里再次 `load` 或 `resume` 同一个会话不再提示，与 Python 相同）。TOML 写错的提示只给行号、列号和原因，不带那一行的原文（那一行可能有 key）。不同：TOML 写错时 Python 在启动时退出（traceback），`pi-rust` 用 mock 模型启动并提示；模型条目里的 `model = "…"` 两边都不读，`pi-rust` 多提示一句；`permission = "auto"` 提示 `pi-rust` 没有 Auto、用 `ask`；只有 Python 有的设置（`[auto]`、`[codemode]`、`[btw]`、`[prompt]` 等）不提示。没有模型时的文字不提 `--setup`（`pi-rust` 没有这个参数） | 接受 |
+| 9 | 项目信任 | 没有信任问题：`pi-rust` 现在不读任何受信任门控的项目内容（扩展、技能、`.pi/SYSTEM.md`），也不在会话开始时运行 `git`。加入这些内容时必须同时加上信任门（Invariant 9） | M2.3 |

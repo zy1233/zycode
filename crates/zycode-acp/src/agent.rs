@@ -1,0 +1,1282 @@
+//! The ACP agent: session methods, prompts, permissions (`pi_agent_cli/agent.py`).
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
+use zycode_core::agent_loop::{BeforeToolCallContext, BeforeToolCallResult, LoopHooks};
+use zycode_core::{
+    AgentContext, AgentEvent, AgentEventKind, AgentLoopConfig, ContentBlock, EventSink,
+    ExecutionMode, LoopError, Message, StopReason, StreamFn, ThinkingLevel, ToolAnnotations,
+    UserContent, UserMessage, run_agent_loop,
+};
+use zycode_harness::{Session, SessionRepo, convert_to_llm, decode_cursor, encode_cursor};
+
+use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, load_config};
+use crate::projection::{Projector, project_replay, tool_kind};
+use crate::rpc::{Connection, RpcError, RpcResult};
+use crate::system_prompt::{build_system_prompt, discover_context_files};
+
+pub const AGENT_NAME: &str = "pi-rust";
+pub const SESSION_LIST_PAGE_SIZE: usize = 50;
+/// How long `session/load`, `session/resume` and `session/close` wait for a cancelled turn of
+/// the same session to end before they answer with an error.
+pub const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// One open session.
+struct SessionState {
+    id: String,
+    cwd: PathBuf,
+    inner: tokio::sync::Mutex<SessionInner>,
+    /// The running prompt's cancel token.
+    run: Mutex<Option<CancellationToken>>,
+    /// Held for the whole of a prompt, until its last write to the session file.
+    running: Arc<tokio::sync::Mutex<()>>,
+    mode: Mutex<PermissionMode>,
+    model_id: Mutex<String>,
+    thinking: Mutex<ThinkingLevel>,
+    /// One permission question at a time per session.
+    asking: tokio::sync::Mutex<()>,
+}
+
+/// A registered turn of `session/prompt`. Dropping it frees the session for the next prompt:
+/// first the cancel token, then the run lock (`stop_run` waits for that lock).
+pub struct Turn {
+    state: Arc<SessionState>,
+    token: CancellationToken,
+    blocks: Vec<Value>,
+    _running: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // Only this turn can be registered while its guard lives (`start_prompt`).
+        *self.state.run.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+struct SessionInner {
+    file: Session,
+    /// The conversation as the model sees it.
+    messages: Vec<Message>,
+    /// The first failed write of the running turn: the turn stops and answers with it.
+    write_error: Option<RpcError>,
+}
+
+impl SessionState {
+    fn mode(&self) -> PermissionMode {
+        *self.mode.lock().unwrap()
+    }
+    fn model_id(&self) -> String {
+        self.model_id.lock().unwrap().clone()
+    }
+    fn thinking(&self) -> ThinkingLevel {
+        *self.thinking.lock().unwrap()
+    }
+}
+
+pub struct Agent {
+    conn: Arc<Connection>,
+    config: Mutex<AgentConfig>,
+    repo: SessionRepo,
+    sessions: Mutex<HashMap<String, Arc<SessionState>>>,
+    /// Ids of open sessions that have no file yet: taken, though no file says so.
+    reserved: Mutex<HashSet<String>>,
+    /// Notices that go out after the response that set their session up: (session id, text).
+    notices: Mutex<Vec<(String, String)>>,
+    /// The sessions that got their notices in this process: once per session, as Python.
+    noticed: Mutex<HashSet<String>>,
+    stream_fn: Arc<dyn StreamFn>,
+    mock: bool,
+}
+
+/// The modes a session lists: `ask`, and the current mode when it is another one, so that a
+/// client can show it (Python's `_listed`; pi-rust v1 has no Auto to choose).
+fn listed_modes(current: PermissionMode) -> Vec<(&'static str, &'static str, &'static str)> {
+    let describe = |mode: PermissionMode| match mode {
+        PermissionMode::Ask => (
+            "ask",
+            "Ask",
+            "Ask before every action that is not read-only.",
+        ),
+        PermissionMode::Auto => ("auto", "Auto", "Run safe actions. Ask about the rest."),
+        PermissionMode::AlwaysApprove => (
+            "always-approve",
+            "Always approve",
+            "Run every action with no question. Set in agent.toml.",
+        ),
+    };
+    let mut modes = vec![describe(PermissionMode::Ask)];
+    if current != PermissionMode::Ask {
+        modes.push(describe(current));
+    }
+    modes
+}
+
+fn modes_json(mode: PermissionMode) -> Value {
+    let available: Vec<Value> = listed_modes(mode)
+        .into_iter()
+        .map(|(id, name, description)| json!({"id": id, "name": name, "description": description}))
+        .collect();
+    json!({
+        "currentModeId": mode.as_str(),
+        "availableModes": available,
+    })
+}
+
+/// A UUID in the form this agent gives out (lower case, hyphens).
+fn is_canonical_uuid(id: &str) -> bool {
+    uuid::Uuid::parse_str(id).is_ok_and(|u| u.hyphenated().to_string() == id)
+}
+
+fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
+    params.get(key).and_then(Value::as_str)
+}
+
+fn require_session_id(params: &Value) -> Result<String, RpcError> {
+    str_param(params, "sessionId")
+        .map(str::to_string)
+        .ok_or_else(|| RpcError::invalid_params(json!({"reason": "sessionId is required"})))
+}
+
+/// The prompt's text (joined with nothing between) and images.
+fn prompt_message(blocks: &[Value]) -> UserMessage {
+    let mut text = String::new();
+    let mut images = Vec::new();
+    for block in blocks {
+        match block.get("type").and_then(Value::as_str) {
+            Some("text") => text.push_str(block.get("text").and_then(Value::as_str).unwrap_or("")),
+            Some("image") => images.push(ContentBlock::Image {
+                data: block
+                    .get("data")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .into(),
+                mime_type: block
+                    .get("mimeType")
+                    .and_then(Value::as_str)
+                    .unwrap_or("image/png")
+                    .into(),
+            }),
+            _ => {}
+        }
+    }
+    let mut content = vec![ContentBlock::text(text)];
+    content.extend(images);
+    UserMessage {
+        content: UserContent::Blocks(content),
+        timestamp: zycode_core::messages::now_ms(),
+    }
+}
+
+impl Agent {
+    pub fn new(
+        conn: Arc<Connection>,
+        home: PathBuf,
+        stream_fn: Arc<dyn StreamFn>,
+        mock: bool,
+    ) -> Self {
+        let config = load_config(&home);
+        let sessions_dir = home.join("sessions");
+        let _ = std::fs::create_dir_all(&sessions_dir);
+        Self {
+            conn,
+            config: Mutex::new(config),
+            repo: SessionRepo::new(sessions_dir),
+            sessions: Mutex::new(HashMap::new()),
+            reserved: Mutex::new(HashSet::new()),
+            notices: Mutex::new(Vec::new()),
+            noticed: Mutex::new(HashSet::new()),
+            stream_fn,
+            mock,
+        }
+    }
+
+    fn config(&self) -> AgentConfig {
+        self.config.lock().unwrap().clone()
+    }
+
+    fn session(&self, id: &str) -> Result<Arc<SessionState>, RpcError> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| {
+                RpcError::invalid_params(json!({"sessionId": id, "reason": "unknown session"}))
+            })
+    }
+
+    /// Cancel every running prompt (the client went away).
+    pub fn cancel_all(&self) {
+        for state in self.sessions.lock().unwrap().values() {
+            if let Some(token) = state.run.lock().unwrap().as_ref() {
+                token.cancel();
+            }
+        }
+    }
+
+    pub async fn handle_request(self: &Arc<Self>, method: &str, params: Value) -> RpcResult {
+        match method {
+            "initialize" => {
+                // What the lock file of a session that this process writes says about it, for
+                // the error that another process gets (X11): `name version` of the client.
+                let info = params.get("clientInfo");
+                let label: Vec<&str> = ["name", "version"]
+                    .iter()
+                    .filter_map(|k| info.and_then(|i| i.get(*k)).and_then(Value::as_str))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                zycode_harness::file_lock::set_client(Some(&label.join(" ")));
+                Ok(self.initialize())
+            }
+            "authenticate" => Ok(json!({})),
+            "session/new" => self.new_session(params),
+            "session/load" => self.load_session(params, true).await,
+            "session/resume" => self.load_session(params, false).await,
+            "session/close" => self.close_session(params).await,
+            "session/list" => self.list_sessions(params),
+            "session/prompt" => {
+                let turn = self.start_prompt(params)?;
+                self.run_turn(turn).await
+            }
+            "session/set_config_option" => self.set_config_option(params).await,
+            "session/set_mode" => self.set_mode(params),
+            // Register item X1 (an extension method: `_` on the wire).
+            "_pi/session/delete" => self.delete_session(params).await,
+            other => Err(RpcError::method_not_found(other)),
+        }
+    }
+
+    pub fn handle_notification(&self, method: &str, params: Value) {
+        match method {
+            "session/cancel" => {
+                if let Some(id) = str_param(&params, "sessionId")
+                    && let Ok(state) = self.session(id)
+                    && let Some(token) = state.run.lock().unwrap().as_ref()
+                {
+                    token.cancel();
+                }
+            }
+            m if m.ends_with("yolo_mode_changed") || m.ends_with("permission_mode_changed") => {
+                let raw = params
+                    .get("permission_mode")
+                    .or_else(|| params.get("permissionMode"))
+                    .and_then(Value::as_str);
+                if let Some(mode) = raw.and_then(PermissionMode::parse) {
+                    // pi-rust v1 has no Auto: it asks instead (Invariant 9b, fail closed).
+                    let mode = if mode == PermissionMode::Auto {
+                        PermissionMode::Ask
+                    } else {
+                        mode
+                    };
+                    self.config.lock().unwrap().permission = mode;
+                    for state in self.sessions.lock().unwrap().values() {
+                        *state.mode.lock().unwrap() = mode;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn initialize(&self) -> Value {
+        json!({
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": true,
+                "promptCapabilities": {"image": true, "audio": false, "embeddedContext": false},
+                "mcpCapabilities": {"http": false, "sse": false},
+                "sessionCapabilities": {"list": {}, "resume": {}, "close": {}},
+            },
+            "authMethods": [],
+            "agentInfo": {
+                "name": AGENT_NAME,
+                "title": "pi-rust ACP agent",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            // One writer per chat (X11): `session_in_use`, and `pi/synced` replays.
+            "_meta": {"pi/capabilities": {"singleWriter": true}},
+        })
+    }
+
+    fn config_options(&self, state: &SessionState) -> Value {
+        let config = self.config();
+        let model_options: Vec<Value> = config
+            .models
+            .iter()
+            .map(|m| json!({"value": m.id, "name": m.display_name()}))
+            .collect();
+        let mut options = vec![
+            json!({
+                "currentValue": state.model_id(),
+                "options": model_options,
+                "id": "model", "name": "Model", "category": "model", "type": "select",
+            }),
+            json!({
+                "currentValue": state.mode().as_str(),
+                "options": listed_modes(state.mode())
+                    .into_iter()
+                    .map(|(value, name, description)| json!({"value": value, "name": name, "description": description}))
+                    .collect::<Vec<_>>(),
+                "id": "mode", "name": "Mode", "description": "Which tool calls run with no question.",
+                "category": "mode", "type": "select",
+            }),
+        ];
+        let reasoning_off = config
+            .choice(&state.model_id())
+            .is_some_and(|c| c.reasoning == Some(false));
+        if !reasoning_off {
+            let levels: Vec<Value> = ThinkingLevel::ALL_DESC
+                .iter()
+                .map(|l| json!({"value": l.as_str(), "name": l.as_str()}))
+                .collect();
+            options.push(json!({
+                "currentValue": state.thinking().as_str(),
+                "options": levels,
+                "id": "thinking_level", "name": "Thinking", "category": "thought_level", "type": "select",
+            }));
+        }
+        Value::Array(options)
+    }
+
+    fn session_response(&self, state: &SessionState, with_id: bool) -> Value {
+        let config = self.config();
+        let model_id = state.model_id();
+        let choice = config
+            .choice(&model_id)
+            .cloned()
+            .unwrap_or_else(|| config.default_choice().clone());
+        let mut response = Map::new();
+        if with_id {
+            response.insert("sessionId".into(), state.id.clone().into());
+        }
+        response.insert("modes".into(), modes_json(state.mode()));
+        response.insert("configOptions".into(), self.config_options(state));
+        response.insert(
+            "_meta".into(),
+            json!({
+                "pi/cwd": state.cwd.display().to_string(),
+                "pi/currentModelId": choice.id,
+                "pi/currentModelDisplayName": choice.display_name(),
+                "pi/provider": choice.provider,
+            }),
+        );
+        Value::Object(response)
+    }
+
+    /// The start mode: `_meta.yoloMode` / `_meta.autoMode` of the request, else the config.
+    fn start_mode(&self, params: &Value) -> PermissionMode {
+        let meta = params.get("_meta");
+        let flag = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_bool) == Some(true);
+        let mode = if flag("yoloMode") {
+            PermissionMode::AlwaysApprove
+        } else if flag("autoMode") {
+            PermissionMode::Auto
+        } else {
+            self.config().permission
+        };
+        if mode == PermissionMode::Auto {
+            PermissionMode::Ask
+        } else {
+            mode
+        }
+    }
+
+    fn register(&self, file: Session, cwd: PathBuf, params: &Value) -> Arc<SessionState> {
+        let config = self.config();
+        let context = file.build_context();
+        // A saved model and level come back if they are still offered.
+        let model_id = context
+            .model
+            .as_ref()
+            .filter(|m| config.choice(&m.model_id).is_some())
+            .map(|m| m.model_id.clone())
+            .unwrap_or_else(|| config.default_choice().id.clone());
+        let saved_level = file
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| e.get("type").and_then(Value::as_str) == Some("thinking_level_change"))
+            .and_then(|e| e.get("thinkingLevel").and_then(Value::as_str))
+            .and_then(ThinkingLevel::parse);
+        let id = file.metadata().id;
+        let state = Arc::new(SessionState {
+            id: id.clone(),
+            cwd,
+            inner: tokio::sync::Mutex::new(SessionInner {
+                messages: convert_to_llm(&context.messages),
+                write_error: None,
+                file,
+            }),
+            run: Mutex::new(None),
+            running: Arc::new(tokio::sync::Mutex::new(())),
+            mode: Mutex::new(self.start_mode(params)),
+            model_id: Mutex::new(model_id),
+            thinking: Mutex::new(saved_level.unwrap_or(config.thinking_level)),
+            asking: tokio::sync::Mutex::new(()),
+        });
+        let old = self.sessions.lock().unwrap().insert(id, state.clone());
+        if let Some(old) = old
+            && let Some(token) = old.run.lock().unwrap().as_ref()
+        {
+            token.cancel();
+        }
+        state
+    }
+
+    fn id_taken(&self, id: &str) -> bool {
+        self.sessions.lock().unwrap().contains_key(id)
+            || self.reserved.lock().unwrap().contains(id)
+            || self.repo.has_session(id)
+    }
+
+    fn new_session(&self, params: Value) -> RpcResult {
+        let cwd = str_param(&params, "cwd")
+            .ok_or_else(|| RpcError::invalid_params(json!({"reason": "cwd is required"})))?
+            .to_string();
+        let chosen = params.get("_meta").and_then(|m| m.get("sessionId"));
+        let id = match chosen {
+            None | Some(Value::Null) => uuid::Uuid::now_v7().to_string(),
+            Some(raw) => {
+                let text = raw.as_str().unwrap_or_default();
+                let Ok(parsed) = uuid::Uuid::parse_str(text) else {
+                    return Err(RpcError::invalid_params(
+                        json!({"sessionId": raw, "reason": "must be a UUID"}),
+                    ));
+                };
+                let id = parsed.hyphenated().to_string();
+                if self.id_taken(&id) {
+                    return Err(RpcError::invalid_params(
+                        json!({"sessionId": id, "reason": "a session with this id already exists"}),
+                    ));
+                }
+                id
+            }
+        };
+        let file = self
+            .repo
+            .create(&id, &cwd, true)
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        self.reserved.lock().unwrap().insert(id.clone());
+        let state = self.register(file, PathBuf::from(&cwd), &params);
+        self.queue_session_notices(&state.id, &params);
+        Ok(self.session_response(&state, true))
+    }
+
+    /// Cancel the session's running turn and wait until it wrote its last entry, so that no
+    /// second `Session` of the same file is opened while the first one still writes.
+    async fn stop_run(&self, state: &SessionState) -> Result<(), RpcError> {
+        if let Some(token) = state.run.lock().unwrap().as_ref() {
+            token.cancel();
+        }
+        match tokio::time::timeout(STOP_WAIT, state.running.lock()).await {
+            Ok(_ended) => Ok(()),
+            Err(_) => Err(RpcError::internal(format!(
+                "the running turn of session {} did not stop within {} seconds",
+                state.id,
+                STOP_WAIT.as_secs()
+            ))),
+        }
+    }
+
+    async fn load_session(&self, params: Value, replay: bool) -> RpcResult {
+        let id = require_session_id(&params)?;
+        let cwd = str_param(&params, "cwd").unwrap_or("").to_string();
+        let open = self.sessions.lock().unwrap().get(&id).cloned();
+        if let Some(open) = open {
+            self.stop_run(&open).await?;
+        }
+        // A config fixed while the agent runs (an edit of `agent.toml`) counts from here.
+        if self.config().default_choice().provider == MOCK_PROVIDER {
+            let fresh = load_config(&self.config().home);
+            *self.config.lock().unwrap() = fresh;
+        }
+        let state = match self.repo.find(&id) {
+            Some(meta) => {
+                let file = self
+                    .repo
+                    .open(&meta)
+                    .map_err(|e| RpcError::internal(e.to_string()))?;
+                let state = self.register(file, PathBuf::from(&meta.cwd), &params);
+                if replay {
+                    let messages = {
+                        let inner = state.inner.try_lock().expect("a new state is free");
+                        inner.file.build_context().messages
+                    };
+                    for message in messages {
+                        if let zycode_harness::ContextMessage::Core(m) = message {
+                            for update in project_replay(&m) {
+                                self.update(&id, update);
+                            }
+                        }
+                    }
+                }
+                state
+            }
+            None => {
+                // No file: a session in which nobody typed opens empty; any other id is unknown.
+                if !is_canonical_uuid(&id) {
+                    return Err(RpcError {
+                        code: -32002,
+                        message: "Resource not found".into(),
+                        data: Some(json!({"uri": id})),
+                    });
+                }
+                let existing = self.sessions.lock().unwrap().get(&id).cloned();
+                match existing {
+                    Some(state) => state,
+                    None => {
+                        let file = self
+                            .repo
+                            .create(&id, &cwd, true)
+                            .map_err(|e| RpcError::internal(e.to_string()))?;
+                        self.reserved.lock().unwrap().insert(id.clone());
+                        self.register(file, PathBuf::from(&cwd), &params)
+                    }
+                }
+            }
+        };
+        self.queue_session_notices(&state.id, &params);
+        Ok(self.session_response(&state, false))
+    }
+
+    async fn close_session(&self, params: Value) -> RpcResult {
+        let id = require_session_id(&params)?;
+        let state = self.sessions.lock().unwrap().remove(&id);
+        self.reserved.lock().unwrap().remove(&id);
+        if let Some(state) = state {
+            self.stop_run(&state).await?;
+        }
+        Ok(json!({}))
+    }
+
+    /// `pi/session/delete` (register item X1): end the session as `session/close` does, forget
+    /// it, and delete its file. Idempotent. A chat that another process writes is not deleted
+    /// under it (X11).
+    async fn delete_session(&self, params: Value) -> RpcResult {
+        let raw = params.get("sessionId").or_else(|| params.get("session_id"));
+        let Some(id) = raw
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(RpcError::invalid_params(
+                json!({"reason": "sessionId is required", "method": "pi/session/delete"}),
+            ));
+        };
+        let id = id.to_string();
+        let metadata = self.repo.find(&id);
+        let held = match &metadata {
+            Some(meta) => Some(
+                zycode_harness::file_lock::try_hold(&meta.path)
+                    .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?,
+            ),
+            None => None,
+        };
+        let state = self.sessions.lock().unwrap().remove(&id);
+        self.reserved.lock().unwrap().remove(&id);
+        if let Some(state) = state {
+            self.stop_run(&state).await?;
+        }
+        if let Some(meta) = &metadata {
+            let deleted = self.repo.delete(meta);
+            drop(held);
+            // The lock file is removed after the lock is let go (Windows keeps an open one).
+            zycode_harness::file_lock::discard(&meta.path);
+            deleted.map_err(|e| RpcError::internal(e.to_string()))?;
+        }
+        Ok(json!({"sessionId": id, "deleted": true}))
+    }
+
+    fn list_sessions(&self, params: Value) -> RpcResult {
+        let after = match str_param(&params, "cursor") {
+            None => None,
+            Some(cursor) => Some(decode_cursor(cursor).ok_or_else(|| {
+                RpcError::invalid_params(
+                    json!({"cursor": cursor, "reason": "not a cursor this agent issued"}),
+                )
+            })?),
+        };
+        let cwd = str_param(&params, "cwd");
+        let page = self
+            .repo
+            .list_page(SESSION_LIST_PAGE_SIZE, after.as_deref(), cwd);
+        let sessions: Vec<Value> = page
+            .sessions
+            .iter()
+            .map(|m| {
+                json!({
+                    "sessionId": m.id,
+                    "cwd": m.cwd,
+                    "title": zycode_harness::session_title(&m.path),
+                    "updatedAt": zycode_harness::updated_at(&m.path, &m.created_at),
+                })
+            })
+            .collect();
+        let mut result = json!({"sessions": sessions});
+        if let Some(after) = page.next_after {
+            result["nextCursor"] = encode_cursor(&after).into();
+        }
+        Ok(result)
+    }
+
+    async fn set_config_option(&self, params: Value) -> RpcResult {
+        let id = require_session_id(&params)?;
+        let state = self.session(&id)?;
+        let config_id = str_param(&params, "configId").unwrap_or("");
+        let value = params.get("value").cloned().unwrap_or(Value::Null);
+        let text = value.as_str().unwrap_or("");
+        match config_id {
+            "model" => {
+                let config = self.config();
+                let Some(choice) = config.choice(text) else {
+                    return Err(RpcError::invalid_params(
+                        json!({"configId": config_id, "value": value, "reason": "unknown model"}),
+                    ));
+                };
+                // Saved first: a refused or failed write changes nothing (Python raises too).
+                let mut inner = state.inner.lock().await;
+                let _held = hold_for_write(&inner.file).await?;
+                inner
+                    .file
+                    .append_model_change(&choice.provider, &choice.id)
+                    .map_err(|e| write_error(&id, &e))?;
+                *state.model_id.lock().unwrap() = choice.id.clone();
+            }
+            "thinking_level" => {
+                let Some(level) = ThinkingLevel::parse(text) else {
+                    return Err(RpcError::invalid_params(
+                        json!({"configId": config_id, "value": value, "reason": "unknown thinking level"}),
+                    ));
+                };
+                let mut inner = state.inner.lock().await;
+                let _held = hold_for_write(&inner.file).await?;
+                inner
+                    .file
+                    .append_thinking_level_change(level.as_str())
+                    .map_err(|e| write_error(&id, &e))?;
+                *state.thinking.lock().unwrap() = level;
+            }
+            "mode" => {
+                self.select_mode(&state, text, json!({"configId": config_id, "value": value}))?
+            }
+            _ => {
+                return Err(RpcError::invalid_params(
+                    json!({"configId": config_id, "reason": "unknown config option"}),
+                ));
+            }
+        }
+        Ok(json!({"configOptions": self.config_options(&state)}))
+    }
+
+    fn select_mode(
+        &self,
+        state: &SessionState,
+        value: &str,
+        detail: Value,
+    ) -> Result<(), RpcError> {
+        // Only `ask` can be chosen here: pi-rust v1 has no Auto, and `always-approve` comes
+        // from `agent.toml` or the pager's own notification (decision D6 of the Auto design).
+        // The mode the session is in already is accepted too, so that a client that sends the
+        // current value back is not refused (Python's `_select_mode`).
+        if value == state.mode().as_str() {
+            return Ok(());
+        }
+        if value != "ask" {
+            let mut data = detail;
+            data["reason"] = "unknown mode".into();
+            return Err(RpcError::invalid_params(data));
+        }
+        *state.mode.lock().unwrap() = PermissionMode::Ask;
+        Ok(())
+    }
+
+    fn set_mode(&self, params: Value) -> RpcResult {
+        let id = require_session_id(&params)?;
+        let state = self.session(&id)?;
+        let mode = str_param(&params, "modeId").unwrap_or("");
+        self.select_mode(&state, mode, json!({"modeId": mode}))?;
+        Ok(json!({}))
+    }
+
+    /// The notices of a session that is set up (`_deferred_session_setup`): the settings of
+    /// `agent.toml` that were not used, and the MCP servers of the client that are not
+    /// connected. They go out after the response ([`Agent::send_notices`]): a client knows the
+    /// session only from the response on (zed-industries/zed#60199).
+    fn queue_session_notices(&self, session_id: &str, params: &Value) {
+        if !self.noticed.lock().unwrap().insert(session_id.to_string()) {
+            return;
+        }
+        let mut texts = Vec::new();
+        let notes = self.config().notes;
+        if !notes.is_empty() {
+            texts.push(config_notes_message(&notes));
+        }
+        let names: Vec<String> = params
+            .get("mcpServers")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|server| {
+                server
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("(no name)")
+                    .to_string()
+            })
+            .collect();
+        if let Some(text) = ignored_mcp_servers_notice(&names) {
+            tracing::warn!(
+                count = names.len(),
+                session = session_id,
+                names = %names.join(", "),
+                "ignoring the MCP servers the client passed"
+            );
+            texts.push(text);
+        }
+        if !texts.is_empty() {
+            let mut queued = self.notices.lock().unwrap();
+            queued.extend(texts.into_iter().map(|t| (session_id.to_string(), t)));
+        }
+    }
+
+    /// Send the notices that wait for the response of `session/new`, `session/load` or
+    /// `session/resume`. Call it after that response is written.
+    pub fn send_notices(&self) {
+        let queued = std::mem::take(&mut *self.notices.lock().unwrap());
+        for (session_id, text) in queued {
+            self.update(
+                &session_id,
+                crate::projection::chunk("agent_message_chunk", &text, None),
+            );
+        }
+    }
+
+    fn update(&self, session_id: &str, update: Value) {
+        self.conn.notify(
+            "session/update",
+            json!({"sessionId": session_id, "update": update}),
+        );
+    }
+
+    /// Register a turn of `session/prompt` before anything awaits, so that a `session/cancel`,
+    /// `session/load` or `session/close` that comes right after it (in the same write) finds it,
+    /// as in Python, where the turn is registered before its first `await`.
+    pub fn start_prompt(&self, params: Value) -> Result<Turn, RpcError> {
+        let id = require_session_id(&params)?;
+        let state = self.session(&id)?;
+        let blocks = params
+            .get("prompt")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let busy = || RpcError::invalid_params(json!({"reason": "busy"}));
+        let mut run = state.run.lock().unwrap();
+        if run.is_some() {
+            return Err(busy());
+        }
+        // Free while no turn is registered, except in the moment a turn's guard drops.
+        let running = state.running.clone().try_lock_owned().map_err(|_| busy())?;
+        let token = CancellationToken::new();
+        *run = Some(token.clone());
+        drop(run);
+        Ok(Turn {
+            state: state.clone(),
+            token,
+            blocks,
+            _running: running,
+        })
+    }
+
+    /// Run a turn that [`Agent::start_prompt`] registered. Every prompt gets an answer: a
+    /// panic in the turn is answered with -32603, as Python answers an uncaught error. The
+    /// turn's slot is free again when this returns, and also when its future is dropped.
+    pub async fn run_turn(self: &Arc<Self>, turn: Turn) -> RpcResult {
+        use futures::FutureExt;
+        std::panic::AssertUnwindSafe(self.run_turn_unguarded(turn))
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|payload| {
+                let text = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "unknown panic".into());
+                tracing::error!(%text, "a turn panicked");
+                Err(RpcError::internal(format!("the turn failed: {text}")))
+            })
+    }
+
+    async fn run_turn_unguarded(self: &Arc<Self>, turn: Turn) -> RpcResult {
+        let token = turn.token.clone();
+        let state = turn.state.clone();
+        // One writer per session file (X11): the turn holds the file from start to end, after it
+        // took in what another process wrote.
+        let path = turn.state.inner.lock().await.file.path().to_path_buf();
+        let _held = hold_async(&path, zycode_harness::file_lock::RUN_WAIT)
+            .await
+            .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?;
+        self.take_in_other_writes(&turn.state).await?;
+        let result = self
+            .run_prompt(&turn.state, prompt_message(&turn.blocks), token.clone())
+            .await;
+        drop(turn);
+        // A write that failed stopped the turn (`persist`): the client learns that the chat is
+        // not saved, as from Python (-32603, or `session_in_use`).
+        if let Some(error) = state.inner.lock().await.write_error.take() {
+            return Err(error);
+        }
+        let stop_reason = match result {
+            _ if token.is_cancelled() => "cancelled",
+            Ok(reason) => reason,
+            Err(LoopError::MaxTurns(_)) => "max_turn_requests",
+            Err(_) => "end_turn",
+        };
+        Ok(json!({"stopReason": stop_reason}))
+    }
+
+    async fn run_prompt(
+        self: &Arc<Self>,
+        state: &Arc<SessionState>,
+        user: UserMessage,
+        token: CancellationToken,
+    ) -> Result<&'static str, LoopError> {
+        let config = self.config();
+        let choice = config
+            .choice(&state.model_id())
+            .cloned()
+            .unwrap_or_else(|| config.default_choice().clone());
+        let level = state.thinking();
+        let mut model = choice.to_model(level);
+        if self.mock {
+            model.provider = MOCK_PROVIDER.into();
+        }
+        let stream_fn: Arc<dyn StreamFn> = if !self.mock && choice.provider == MOCK_PROVIDER {
+            Arc::new(NoModel(zycode_llm::no_model_message(
+                &config.agent_toml().display().to_string(),
+                false,
+            )))
+        } else {
+            self.stream_fn.clone()
+        };
+        let tools = zycode_tools::coding_tools(&state.cwd);
+        let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        let system_prompt = build_system_prompt(
+            &state.cwd,
+            &tool_names,
+            &discover_context_files(&state.cwd, &config.home),
+        );
+        let messages = state.inner.lock().await.messages.clone();
+        let context = AgentContext {
+            system_prompt,
+            messages,
+            tools: tools.clone(),
+        };
+        let mut loop_config = AgentLoopConfig::new(model, stream_fn);
+        loop_config.thinking_level = Some(level);
+        loop_config.api_key = choice.api_key();
+        loop_config.session_id = Some(state.id.clone());
+        loop_config.max_turns = config.max_turns;
+        loop_config.tool_execution = ExecutionMode::Parallel;
+        loop_config.hooks = Arc::new(TurnHooks {
+            agent: self.clone(),
+            state: state.clone(),
+        });
+        let sink = TurnSink {
+            agent: self.clone(),
+            state: state.clone(),
+            projector: Mutex::new(Projector::default()),
+            last_stop: Mutex::new((StopReason::Stop, None)),
+        };
+        let result = run_agent_loop(
+            vec![Message::User(user)],
+            &context,
+            &loop_config,
+            &sink,
+            token,
+        )
+        .await;
+        if let Err(error) = &result {
+            // As the Python `Agent` does: an error message that stops the run, stored and shown.
+            let mut failure = zycode_core::AssistantMessage::empty(
+                &loop_config.model.api,
+                &loop_config.model.provider,
+                &loop_config.model.model_id,
+            );
+            failure.content.push(ContentBlock::text(""));
+            failure.stop_reason = StopReason::Error;
+            failure.error_message = Some(error.to_string());
+            {
+                let mut inner = state.inner.lock().await;
+                self.persist(state, &mut inner, &Message::Assistant(failure));
+            }
+            self.update(
+                &state.id,
+                crate::projection::chunk("agent_message_chunk", &format!("Error: {error}"), None),
+            );
+            return Err(error.clone());
+        }
+        let (stop, error) = sink.last_stop.lock().unwrap().clone();
+        Ok(stop_reason(stop, error.as_deref()))
+    }
+
+    async fn ask_permission(
+        &self,
+        state: &SessionState,
+        call_id: &str,
+        name: &str,
+        args: &Value,
+        signal: &CancellationToken,
+    ) -> Option<BeforeToolCallResult> {
+        let _one_at_a_time = state.asking.lock().await;
+        let request = self.conn.request(
+            "session/request_permission",
+            json!({
+                "sessionId": state.id,
+                "toolCall": {
+                    "toolCallId": call_id,
+                    "title": name,
+                    "kind": tool_kind(name),
+                    "status": "pending",
+                    "rawInput": args,
+                },
+                "options": [
+                    {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+                    {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+                ],
+            }),
+        );
+        let answer = tokio::select! {
+            _ = signal.cancelled() => return Some(BeforeToolCallResult { block: true, reason: Some("Cancelled".into()) }),
+            answer = request => answer,
+        };
+        let allowed = match answer {
+            None => {
+                return Some(BeforeToolCallResult {
+                    block: true,
+                    reason: Some("No ACP client connected".into()),
+                });
+            }
+            Some(Ok(result)) => outcome_allows(result.get("outcome")),
+            Some(Err(_)) => false,
+        };
+        (!allowed).then(|| BeforeToolCallResult {
+            block: true,
+            reason: Some("User denied permission".into()),
+        })
+    }
+
+    /// Write a message of the turn. The message joins the model's history only once it is
+    /// written. A failed write stops the turn, which then answers with the error (Python's
+    /// harness raises it): the user must not see a normal answer that the chat does not keep.
+    fn persist(&self, state: &SessionState, inner: &mut SessionInner, message: &Message) {
+        if inner.write_error.is_some() {
+            return;
+        }
+        match inner.file.append_message(message) {
+            Ok(_) => inner.messages.push(message.clone()),
+            Err(error) => {
+                inner.write_error = Some(write_error(&state.id, &error));
+                if let Some(token) = state.run.lock().unwrap().as_ref() {
+                    token.cancel();
+                }
+                return;
+            }
+        }
+        if !inner.file.is_deferred() {
+            self.reserved.lock().unwrap().remove(&state.id);
+        }
+    }
+
+    /// Take in what another process wrote to the chat since this one read it (X11). The client
+    /// gets those messages as history (`isReplay` and `pi/synced`) before the turn's updates,
+    /// and the model sees them.
+    async fn take_in_other_writes(&self, state: &SessionState) -> Result<(), RpcError> {
+        let mut inner = state.inner.lock().await;
+        inner.write_error = None;
+        inner.file.sync().map_err(|e| read_error(&state.id, &e))?;
+        let synced = inner.file.take_synced();
+        if synced.is_empty() {
+            return Ok(());
+        }
+        tracing::info!(session = %state.id, entries = synced.len(), "took in entries that another process wrote");
+        for entry in &synced {
+            if entry.get("type").and_then(Value::as_str) != Some("message") {
+                continue;
+            }
+            let Some(Ok(message)) = entry
+                .get("message")
+                .map(|m| serde_json::from_value::<Message>(m.clone()))
+            else {
+                continue;
+            };
+            for mut update in project_replay(&message) {
+                if let Some(meta) = update.get_mut("_meta").and_then(Value::as_object_mut) {
+                    meta.insert("pi/synced".into(), true.into());
+                }
+                self.update(&state.id, update);
+            }
+        }
+        inner.messages = convert_to_llm(&inner.file.build_context().messages);
+        Ok(())
+    }
+}
+
+/// A selected option whose id does not start with `reject` (`permissions.outcome_allows`).
+pub fn outcome_allows(outcome: Option<&Value>) -> bool {
+    let Some(outcome) = outcome else { return false };
+    if outcome.get("outcome").and_then(Value::as_str) != Some("selected") {
+        return false;
+    }
+    let Some(id) = outcome
+        .get("optionId")
+        .or_else(|| outcome.get("option_id"))
+        .and_then(Value::as_str)
+    else {
+        return false;
+    };
+    let id = id.trim().to_lowercase();
+    !id.is_empty() && !id.starts_with("reject")
+}
+
+/// A turn with no model fails with the text that says what to do.
+struct NoModel(String);
+
+#[async_trait]
+impl StreamFn for NoModel {
+    async fn stream(
+        &self,
+        model: &zycode_core::Model,
+        _context: zycode_core::stream::LlmContext,
+        _options: zycode_core::stream::StreamOptions,
+    ) -> zycode_core::AssistantStream {
+        zycode_core::stream::error_stream(model, false, self.0.clone())
+    }
+}
+
+struct TurnHooks {
+    agent: Arc<Agent>,
+    state: Arc<SessionState>,
+}
+
+#[async_trait]
+impl LoopHooks for TurnHooks {
+    async fn before_tool_call(
+        &self,
+        ctx: BeforeToolCallContext<'_>,
+        signal: &CancellationToken,
+    ) -> Option<BeforeToolCallResult> {
+        if self.state.mode() == PermissionMode::AlwaysApprove {
+            return None;
+        }
+        // Invariant 8: ask unless the session's tool of that name declares itself harmless.
+        let annotations = ctx
+            .context
+            .tools
+            .iter()
+            .find(|t| t.name() == ctx.tool_call.name)
+            .and_then(|t| t.annotations());
+        if ToolAnnotations::declares_harmless(annotations.as_ref()) {
+            return None;
+        }
+        self.agent
+            .ask_permission(
+                &self.state,
+                &ctx.tool_call.id,
+                &ctx.tool_call.name,
+                ctx.args,
+                signal,
+            )
+            .await
+    }
+}
+
+struct TurnSink {
+    agent: Arc<Agent>,
+    state: Arc<SessionState>,
+    projector: Mutex<Projector>,
+    last_stop: Mutex<(StopReason, Option<String>)>,
+}
+
+/// The ACP stop reason of the last assistant message (`agent._stop_reason`).
+pub fn stop_reason(stop: StopReason, error: Option<&str>) -> &'static str {
+    match stop {
+        StopReason::Aborted => "cancelled",
+        StopReason::Length => "max_tokens",
+        StopReason::Error => {
+            let err = error.unwrap_or("").to_lowercase();
+            if err.contains(&zycode_core::MAX_TURNS_MESSAGE.to_lowercase()) {
+                "max_turn_requests"
+            } else if ["refus", "policy", "filter", "safety"]
+                .iter()
+                .any(|w| err.contains(w))
+            {
+                "refusal"
+            } else {
+                "end_turn"
+            }
+        }
+        _ => "end_turn",
+    }
+}
+
+#[async_trait]
+impl EventSink for TurnSink {
+    async fn emit(&self, event: AgentEvent) {
+        let cwd = self.state.cwd.display().to_string();
+        // A turn that a failed write stopped answers with that error; the aborted message it
+        // leaves is not shown as one more error (Python sends no chunk for it).
+        let stopped_by_write = match &event.kind {
+            AgentEventKind::MessageEnd {
+                message: Message::Assistant(a),
+            } if a.stop_reason.is_failure() => self.state.inner.lock().await.write_error.is_some(),
+            _ => false,
+        };
+        let updates = if stopped_by_write {
+            Vec::new()
+        } else {
+            self.projector.lock().unwrap().project(&event.kind, &cwd)
+        };
+        for update in updates {
+            self.agent.update(&self.state.id, update);
+        }
+        if let AgentEventKind::MessageEnd { message } = &event.kind {
+            if let Message::Assistant(a) = message {
+                *self.last_stop.lock().unwrap() = (a.stop_reason, a.error_message.clone());
+            }
+            let mut inner = self.state.inner.lock().await;
+            self.agent.persist(&self.state, &mut inner, message);
+        }
+    }
+}
+
+/// Resolve the home folder as every zycode program does (RM-7).
+pub fn resolve_home() -> PathBuf {
+    zycode_protocol::home::resolve_home(None)
+        .map(|h| h.read_path)
+        .unwrap_or_else(|| Path::new(".").join(".zycode"))
+}
+
+/// The lock for a single write outside a turn, taken here with an async wait so that the
+/// append (which takes it again, re-entrant) does not block the thread for `WRITE_WAIT`
+/// (review finding 29). A chat that is not on disk yet writes nothing and takes no lock.
+async fn hold_for_write(
+    file: &Session,
+) -> Result<Option<zycode_harness::file_lock::HoldGuard>, RpcError> {
+    if file.is_deferred() {
+        return Ok(None);
+    }
+    hold_async(file.path(), zycode_harness::file_lock::WRITE_WAIT)
+        .await
+        .map(Some)
+        .map_err(|busy| session_in_use_error(busy.holder.as_ref()))
+}
+
+/// Take the chat lock, waiting up to `wait` without blocking the thread (`file_lock.hold` of
+/// Python awaits too): a turn waits `RUN_WAIT`, a single write `WRITE_WAIT`.
+async fn hold_async(
+    path: &Path,
+    wait: std::time::Duration,
+) -> Result<zycode_harness::file_lock::HoldGuard, zycode_harness::file_lock::Busy> {
+    use zycode_harness::file_lock::{POLL, try_hold};
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match try_hold(path) {
+            Ok(guard) => return Ok(guard),
+            Err(busy) if std::time::Instant::now() >= deadline => return Err(busy),
+            Err(_) => tokio::time::sleep(POLL).await,
+        }
+    }
+}
+
+/// The answer to a request that would write a session another process is writing (X11;
+/// `session_in_use_error` of `agent.py`).
+pub fn session_in_use_error(holder: Option<&Map<String, Value>>) -> RpcError {
+    let mut shown = Map::new();
+    if let Some(holder) = holder {
+        for key in ["client", "pid", "since"] {
+            if let Some(value) = holder.get(key) {
+                shown.insert(key.into(), value.clone());
+            }
+        }
+    }
+    let who = zycode_harness::file_lock::describe_holder(Some(&shown));
+    let message = format!(
+        "This chat is in use in another zycode process{who}: one process writes a chat at a time. Try again when its turn there has ended."
+    );
+    let mut data = json!({"reason": "session_in_use", "message": message});
+    if !shown.is_empty() {
+        data["holder"] = Value::Object(shown);
+    }
+    RpcError {
+        code: -32602,
+        message,
+        data: Some(data),
+    }
+}
+
+/// A failed write of the session file as an answer: `session_in_use` when another process holds
+/// the file, else an internal error that says the chat was not saved.
+fn write_error(session_id: &str, error: &zycode_harness::SessionError) -> RpcError {
+    if let zycode_harness::SessionError::Busy(busy) = error {
+        return session_in_use_error(busy.holder.as_ref());
+    }
+    tracing::warn!(%error, session = %session_id, "could not write the session file");
+    RpcError::internal(format!("This chat could not be saved: {error}"))
+}
+
+/// The answer when the lines that another process wrote cannot be taken in (a damaged line).
+fn read_error(session_id: &str, error: &zycode_harness::SessionError) -> RpcError {
+    tracing::warn!(%error, session = %session_id, "could not read what another process wrote");
+    RpcError::internal(format!("This chat could not be read: {error}"))
+}
+
+/// `config_notes_message` of `auto_mode.py`.
+pub fn config_notes_message(notes: &[String]) -> String {
+    let mut lines = vec!["Settings in agent.toml that are not used:".to_string()];
+    lines.extend(notes.iter().map(|n| format!("- {n}")));
+    lines.join("\n")
+}
+
+/// The notice about the MCP servers that the client passed (`mcp_notice.py`): names only (a
+/// server's `env`, `headers`, `args` and `url` can hold tokens). pi-rust has no MCP client and
+/// no extension that could take them over.
+pub fn ignored_mcp_servers_notice(names: &[String]) -> Option<String> {
+    const MAX_NAMES: usize = 8;
+    const MAX_NAME_CHARS: usize = 60;
+    if names.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = names
+        .iter()
+        .map(|name| {
+            let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
+            if line.chars().count() > MAX_NAME_CHARS {
+                let cut: String = line.chars().take(MAX_NAME_CHARS - 3).collect();
+                format!("{}...", cut.trim_end())
+            } else {
+                line
+            }
+        })
+        .collect();
+    let mut shown = lines
+        .iter()
+        .take(MAX_NAMES)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if lines.len() > MAX_NAMES {
+        shown.push_str(&format!(", and {} more", lines.len() - MAX_NAMES));
+    }
+    let single = lines.len() == 1;
+    let noun = if single { "server" } else { "servers" };
+    let its = if single { "its" } else { "their" };
+    Some(format!(
+        "The client passed {} MCP {noun} ({shown}). This agent does not connect to MCP servers, so {its} tools are not available in this session.",
+        lines.len()
+    ))
+}
