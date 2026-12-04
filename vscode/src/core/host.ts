@@ -4,7 +4,7 @@
  */
 
 import type { RankedMention } from "./mentions.js";
-import type { StartModeName } from "./protocol.js";
+import type { ChatFontName, PermissionModeName } from "./protocol.js";
 
 export interface Logger {
   info(message: string): void;
@@ -76,9 +76,14 @@ export function parseMcpServers(raw: unknown): McpServerConfig[] {
 export interface Settings {
   agentPath: string;
   agentArgs: string[];
-  /** The mode of a start. It is never `always-approve`: that is chosen in the chat and is not kept. */
-  permissionMode: StartModeName;
+  /**
+   * The mode of a start. `always-approve` only from the user's own settings (the setting has the
+   * scope `application`, so a folder cannot set it), and only where Always approve is offered.
+   */
+  permissionMode: PermissionModeName;
   showThinking: boolean;
+  /** `zycode` (the bundled Inter and OpenMono) or `editor` (the fonts of VS Code). Absent means `zycode`. */
+  chatFont?: ChatFontName;
   mcpServers?: McpServerConfig[];
 }
 

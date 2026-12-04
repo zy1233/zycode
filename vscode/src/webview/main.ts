@@ -610,6 +610,7 @@ function renderHeader(): void {
   if (clock) title.append(clock);
   const alwaysApprove = state.mode?.current === "always-approve";
   root.classList.toggle("always-approve", alwaysApprove);
+  document.body.classList.toggle("editor-fonts", state.chatFont === "editor");
   if (alwaysApprove) {
     title.append(
       el("span", {

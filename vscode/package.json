@@ -183,21 +183,37 @@
           "type": "string",
           "enum": [
             "ask",
-            "auto"
+            "auto",
+            "always-approve"
           ],
           "enumDescriptions": [
             "Ask before every action that is not read-only.",
-            "Run actions that are clearly in scope. Ask about the rest. Auto is not a sandbox: it guards what a call writes or runs, not what it reads or sends."
+            "Run actions that are clearly in scope. Ask about the rest. Auto is not a sandbox: it guards what a call writes or runs, not what it reads or sends.",
+            "Ask about nothing: every tool call runs with no question, bash too. Only in a trusted workspace; otherwise a chat starts in Ask."
           ],
           "default": "ask",
           "scope": "application",
-          "markdownDescription": "The mode of a start: which tool calls the agent runs without asking. The extension sets it for each session through the `mode` option of the agent. It overrides `permission` in `agent.toml`, including `always-approve`. This setting offers `ask` and `auto` only: **Always approve** is chosen in the mode menu of the chat, after a warning, and it is never restored for a new chat or after a restart. An agent without a `mode` option keeps the mode of `agent.toml`. `auto` can send your messages and some `bash` commands to a model (see the README)."
+          "markdownDescription": "The mode of a start: which tool calls the agent runs without asking. The extension sets it for each session through the `mode` option of the agent. It overrides `permission` in `agent.toml`. With `always-approve`, every chat starts in **Always approve** with no modal (this setting is your consent; the chat says that it is on): every tool call, `bash` included, runs with no question. It applies only in a trusted workspace (not in Restricted Mode), not after you refuse the agent's project-trust question, and not with an agent without a `mode` option; then a chat starts in Ask and says why. Only your user settings can set it, not a folder. **Always approve** chosen in the mode menu of the chat (after a warning) is for the open chat only. An agent without a `mode` option keeps the mode of `agent.toml`. `auto` can send your messages and some `bash` commands to a model (see the README)."
         },
         "zycode.showThinking": {
           "type": "boolean",
           "default": true,
           "scope": "window",
           "description": "Show the thinking blocks of the model in the chat (expanded while thinking, collapsed when done)."
+        },
+        "zycode.chatFont": {
+          "type": "string",
+          "enum": [
+            "zycode",
+            "editor"
+          ],
+          "enumDescriptions": [
+            "Inter for text and OpenMono for code, the fonts that the extension ships (SIL Open Font License 1.1).",
+            "The fonts of VS Code: the window font for text and `editor.fontFamily` for code."
+          ],
+          "default": "zycode",
+          "scope": "window",
+          "markdownDescription": "The fonts of the chat. Characters that Inter or OpenMono do not have (CJK, for example) come from the fonts of VS Code."
         },
         "zycode.userAvatar": {
           "type": "string",
@@ -416,7 +432,7 @@
           {
             "id": "modes",
             "title": "Choose how much zycode asks",
-            "description": "Ask, Auto or Always approve. A new chat starts in Ask or Auto.\n[Open the setting](command:workbench.action.openSettings?%5B%22zycode.permissionMode%22%5D)",
+            "description": "Ask, Auto or Always approve. A new chat starts in the mode of the setting.\n[Open the setting](command:workbench.action.openSettings?%5B%22zycode.permissionMode%22%5D)",
             "media": {
               "markdown": "media/walkthrough/modes.md"
             }

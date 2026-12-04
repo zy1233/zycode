@@ -23,7 +23,9 @@
   "theme": {
     "cssVars": {
       "theme": {
-        "radius": "8px"
+        "radius": "8px",
+        "font-sans": "Inter, system-ui, sans-serif",
+        "font-mono": "OpenMono, ui-monospace, monospace"
       },
       "light": {
         "background": "#f3f0e7",

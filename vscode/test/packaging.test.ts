@@ -321,10 +321,27 @@ describe("manifest contributions", () => {
     expect(manifest.activationEvents).toContain("onView:zycode.sessions");
   });
 
-  it("offers ask and auto in the setting, never always-approve", () => {
+  it("offers ask, auto and always-approve in the setting, with ask as the default", () => {
+    // always-approve is in the setting by the user's decision (2026-12-04). The scope test above
+    // keeps it out of folder settings, so a repository cannot turn it on.
     const setting = manifest.contributes.configuration.properties["zycode.permissionMode"];
-    expect(setting.enum).toEqual(["ask", "auto"]);
+    expect(setting.enum).toEqual(["ask", "auto", "always-approve"]);
     expect(setting.default).toBe("ask");
+    expect(setting.scope).toBe("application");
+  });
+
+  it("ships the fonts of the chat, with their licenses, and names each file that chat.css loads", () => {
+    expect(ignore).toContain("!media/fonts/**");
+    const css = readFileSync(path.join(root, "media", "chat.css"), "utf8");
+    const files = [...css.matchAll(/url\("fonts\/([^"]+)"\)/g)].map((m) => m[1]!);
+    expect(files.length).toBe(8);
+    for (const file of files) expect(existsSync(path.join(root, "media", "fonts", file)), file).toBe(true);
+    for (const license of ["Inter-OFL.txt", "OpenMono-OFL.txt"]) {
+      expect(readFileSync(path.join(root, "media", "fonts", license), "utf8")).toMatch(/SIL Open Font License, Version 1\.1/);
+    }
+    const setting = manifest.contributes.configuration.properties["zycode.chatFont"];
+    expect(setting.enum).toEqual(["zycode", "editor"]);
+    expect(setting.default).toBe("zycode");
   });
 
   it("does not use any walkthrough text that asks for a key in the chat", () => {

@@ -57,6 +57,8 @@ export class TestHost implements Host {
   readonly openedFiles: { folder: string; relPath: string; line?: number }[] = [];
   savedAllCount = 0;
   trusted: boolean;
+  /** Settings a test changes while it runs (the user edits the settings). */
+  settingsPatch: Partial<Settings> = {};
   private readonly folder: string | undefined;
   private readonly tempDirs: string[] = [];
 
@@ -68,7 +70,7 @@ export class TestHost implements Host {
   }
 
   settings(): Settings {
-    return { agentPath: process.execPath, agentArgs: [FAKE_AGENT], permissionMode: "ask", showThinking: true, ...this.options.settings };
+    return { agentPath: process.execPath, agentArgs: [FAKE_AGENT], permissionMode: "ask", showThinking: true, ...this.options.settings, ...this.settingsPatch };
   }
   isTrusted(): boolean {
     return this.trusted;

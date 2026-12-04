@@ -281,6 +281,7 @@ export class ChatController {
       status: this.status,
       canRestart: this.status !== "starting",
       showThinking: this.host.settings().showThinking,
+      chatFont: this.host.settings().chatFont ?? "zycode",
     };
     if (this.detail !== undefined) message.detail = this.detail;
     if (this.initResult && this.command) {
@@ -518,7 +519,7 @@ export class ChatController {
     return this.diffs.store;
   }
 
-  /** A setting that the view shows changed (`zycode.showThinking`). */
+  /** A setting that the view shows changed (`zycode.showThinking`, `zycode.chatFont`). */
   refreshSettings(): void {
     this.emit(this.stateMessage());
   }
@@ -795,9 +796,52 @@ export class ChatController {
     });
   }
 
-  private async applyPermissionSetting(): Promise<void> {
+  private async applyPermissionSetting(announce = false): Promise<void> {
     const wanted = this.host.settings().permissionMode;
-    await this.setSessionMode(wanted, false);
+    if (wanted === ALWAYS_APPROVE) await this.enterAlwaysApproveFromSetting();
+    else await this.setSessionMode(wanted, announce);
+  }
+
+  /** The setting `zycode.permissionMode` changed: the open chat takes the new mode. */
+  async applyPermissionSettingNow(): Promise<void> {
+    await this.applyPermissionSetting(true);
+    this.emit(this.stateMessage());
+  }
+
+  /**
+   * The setting says `always-approve`. The user chose it in their own settings, so there is no
+   * modal here; the chat says that it is on. The rules of the menu still apply: a trusted
+   * workspace, no refused project trust, an agent with the `mode` option. Otherwise the chat
+   * starts in Ask and says why.
+   */
+  private async enterAlwaysApproveFromSetting(): Promise<void> {
+    const conn = this.conn;
+    const sessionId = this.sessionId;
+    if (!conn || !sessionId || this.mode?.current === ALWAYS_APPROVE) return;
+    const offered = this.alwaysApproveOffered();
+    if (!offered.ok) {
+      this.pushNotice(
+        "warning",
+        `The setting zycode.permissionMode is Always approve, but Always approve is not available: ${offered.reason} This chat uses Ask.`,
+      );
+      await this.setSessionMode("ask", false);
+      return;
+    }
+    const confirmed = this.waitForMode(ALWAYS_APPROVE, MODE_CONFIRM_MS);
+    try {
+      await conn.notifyPermissionMode(ALWAYS_APPROVE);
+    } catch (error) {
+      this.pushNotice("warning", `Could not set the permission mode: ${messageOf(error)}`);
+      return;
+    }
+    if (await confirmed) {
+      this.pushNotice(
+        "warning",
+        "Always approve is on (setting zycode.permissionMode): every tool call runs with no question, bash too.",
+      );
+    } else {
+      this.pushNotice("warning", "The agent did not confirm Always approve. zycode shows the mode that the agent reports.");
+    }
   }
 
   /**
@@ -914,9 +958,12 @@ export class ChatController {
     }
   }
 
-  /** Before a new session: a session that starts must not inherit `always-approve`. */
+  /** Before a new session: a session that starts must not inherit `always-approve` (the setting can turn it on again). */
   private async leaveAlwaysApprove(): Promise<void> {
-    if (this.mode?.current === ALWAYS_APPROVE) await this.setSessionMode(this.host.settings().permissionMode, false);
+    if (this.mode?.current !== ALWAYS_APPROVE) return;
+    const setting = this.host.settings().permissionMode;
+    // With the setting at always-approve, the next session turns it on again (applyPermissionSetting).
+    await this.setSessionMode(setting === ALWAYS_APPROVE ? "ask" : setting, false);
   }
 
   /** Stops the turn, the process and the connection. */

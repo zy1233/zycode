@@ -228,6 +228,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       `style-src ${webview.cspSource}`,
       `script-src 'nonce-${token}'`,
       `img-src ${webview.cspSource} data:`,
+      `font-src ${webview.cspSource}`,
     ].join("; ");
     return `<!DOCTYPE html>
 <html lang="en">

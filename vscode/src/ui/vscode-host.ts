@@ -6,7 +6,7 @@ import * as vscode from "vscode";
 import { agentConfigPath } from "../core/first-run.js";
 import { parseMcpServers, type ConfirmRequest, type Host, type Logger, type Settings, type SetupTerminalRequest } from "../core/host.js";
 import { normalizeRelativePath, type RankedMention } from "../core/mentions.js";
-import type { StartModeName } from "../core/protocol.js";
+import type { ChatFontName, PermissionModeName } from "../core/protocol.js";
 import { WorkspaceMentions } from "./workspace-mentions.js";
 
 export interface HostInfo {
@@ -58,12 +58,13 @@ export class VsCodeHost implements Host, vscode.Disposable {
   settings(): Settings {
     const config = vscode.workspace.getConfiguration("zycode");
     const mode = config.get<string>("permissionMode", "ask");
-    const permissionMode: StartModeName = mode === "auto" ? "auto" : "ask";
+    const permissionMode: PermissionModeName = mode === "auto" || mode === "always-approve" ? mode : "ask";
     return {
       agentPath: config.get<string>("agentPath", ""),
       agentArgs: config.get<string[]>("agentArgs", []).filter((arg) => typeof arg === "string"),
       permissionMode,
       showThinking: config.get<boolean>("showThinking", true),
+      chatFont: (config.get<string>("chatFont", "zycode") === "editor" ? "editor" : "zycode") as ChatFontName,
       mcpServers: parseMcpServers(config.get<unknown>("mcpServers", [])),
     };
   }

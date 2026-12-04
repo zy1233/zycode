@@ -103,6 +103,12 @@ function section(entry) {
   return lines.join("\n");
 }
 
+/** The fonts that media/fonts holds, with their license files there. */
+const FONTS = [
+  { name: "Inter 4.1", source: "https://github.com/rsms/inter", license: "Inter-OFL.txt" },
+  { name: "OpenMono 1.001", source: "https://github.com/anomalyco/openmono", license: "OpenMono-OFL.txt" },
+];
+
 export function buildNotices() {
   const assets = loadAssets();
   const python = pythonDistributions(assets);
@@ -134,6 +140,17 @@ export function buildNotices() {
     "PART 2. npm packages bundled into dist/extension.js and dist/webview.js",
     rule,
     ...npm.flatMap((d) => ["", "-".repeat(78), section(d)]),
+    "",
+    rule,
+    "PART 3. Fonts in media/fonts (the fonts of the chat)",
+    rule,
+    ...FONTS.flatMap((font) => [
+      "",
+      "-".repeat(78),
+      `${font.name} (${font.source}), SIL Open Font License 1.1`,
+      "",
+      readFileSync(path.join(ROOT, "media", "fonts", font.license), "utf8").trimEnd(),
+    ]),
     "",
   ];
   return { text: parts.join("\n"), python: python.length, npm: npm.length };

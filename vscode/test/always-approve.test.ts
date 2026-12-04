@@ -188,6 +188,54 @@ describe("always approve in the mode menu", () => {
     expect(notices(messages).some((t) => /trust/i.test(t))).toBe(true);
   });
 
+  it("starts in always-approve with no modal when the setting says so, and tells the user", async () => {
+    const log = path.join(tempDir(dirs, "log-"), "agent.log");
+    withEnv({ FAKE_LOG: log, FAKE_ONLY_ASK_AUTO: "1" });
+    const { controller, host, messages } = setup({ confirm: false, settings: { permissionMode: "always-approve" } });
+    await controller.start();
+    expect(host.confirmations).toHaveLength(0);
+    expect(modeOf(controller)?.current).toBe("always-approve");
+    expect(readLog(log)).toContain("pi/yolo_mode_changed always-approve");
+    expect(readLog(log).some((l) => l === "session/set_config_option mode=always-approve")).toBe(false);
+    expect(notices(messages).some((t) => t.includes("setting zycode.permissionMode") && t.includes("bash"))).toBe(true);
+  });
+
+  it("keeps always-approve for a new chat when the setting says so", async () => {
+    withEnv({ FAKE_ONLY_ASK_AUTO: "1" });
+    const { controller } = setup({ settings: { permissionMode: "always-approve" } });
+    await controller.start();
+    await controller.newChat();
+    expect(modeOf(controller)?.current).toBe("always-approve");
+  });
+
+  it("starts in ask with the setting after the user refused the trust question, and says why", async () => {
+    withEnv({ FAKE_ONLY_ASK_AUTO: "1" });
+    const { controller, messages } = setup({ settings: { permissionMode: "always-approve" } });
+    await controller.start();
+    const sent = controller.send("trust");
+    await waitFor(() => ofType(messages, "permission").length > 0, "the trust question");
+    const request = ofType(messages, "permission")[0]!;
+    controller.answerPermission(request.requestId, "dont-trust-project");
+    await sent;
+    expect(modeOf(controller)?.current).toBe("ask");
+    await controller.newChat();
+    expect(modeOf(controller)?.current).toBe("ask");
+    expect(notices(messages).some((t) => t.includes("not available") && t.includes("This chat uses Ask"))).toBe(true);
+  });
+
+  it("follows a change of the setting in the open chat, without a modal", async () => {
+    withEnv({ FAKE_ONLY_ASK_AUTO: "1" });
+    const { controller, host } = setup({ confirm: false });
+    await controller.start();
+    host.settingsPatch = { permissionMode: "always-approve" };
+    await controller.applyPermissionSettingNow();
+    expect(modeOf(controller)?.current).toBe("always-approve");
+    expect(host.confirmations).toHaveLength(0);
+    host.settingsPatch = { permissionMode: "ask" };
+    await controller.applyPermissionSettingNow();
+    expect(modeOf(controller)?.current).toBe("ask");
+  });
+
   it("has no always-approve for an agent without a mode option", async () => {
     withEnv({ FAKE_NO_MODE: "1" });
     const { controller } = setup({ confirm: true });

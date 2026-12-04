@@ -1,5 +1,5 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { AlertDialog, Button, Input } from "nsh/base";
 import type { AdeStore } from "./store";
 
 type ProviderId = "openai" | "deepseek" | "anthropic";
@@ -158,9 +158,12 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
     existingCfg?.api_key_env ?? PROVIDER_DEFAULTS[initialProvider].apiKeyEnv,
   );
   const apiKey = signal("");
-  const permission = signal<"ask" | "auto">(
-    existingCfg?.permission === "auto" ? "auto" : "ask",
-  );
+  type PermissionChoice = "ask" | "auto" | "always-approve";
+  const initialPermission: PermissionChoice =
+    existingCfg?.permission === "auto" || existingCfg?.permission === "always-approve"
+      ? existingCfg.permission
+      : "ask";
+  const permission = signal<PermissionChoice>(initialPermission);
   const initialThinking = existingCfg?.thinking_level?.trim() || "";
   const thinkingLevel = signal<string>(initialThinking || "off");
   const thinkingLevelTouched = signal(false);
@@ -203,6 +206,23 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
       validateEnvVar(apiKeyEnv())
     ) {
       return;
+    }
+
+    // Always approve as the default of every new session: say what it does once more before it
+    // is written to agent.toml (the menu asks for each session in the same words).
+    if (permission() === "always-approve" && initialPermission !== "always-approve") {
+      const confirm = await AlertDialog.show({
+        title: "Make Always-Approve the default?",
+        description:
+          "New sessions in a trusted workspace start in always-approve: shell commands, file writes, and file edits run without asking. Sessions in a workspace without Project Trust start in ask.",
+        actions: [
+          { id: "cancel", label: "Cancel", role: "cancel" },
+          { id: "enable", label: "Make Always-Approve the Default", role: "destructive" },
+        ],
+        closeOnEscape: true,
+        closeOnBackdropPress: false,
+      });
+      if (confirm.action !== "enable") return;
     }
 
     saving.set(true);
@@ -419,7 +439,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             <View class="gap-1.5">
               <Text class="text-xs font-medium text-foreground">Default Permission Mode</Text>
               <View class="flex-row gap-1.5">
-                {(["ask", "auto"] as const).map((m) => (
+                {(["ask", "auto", "always-approve"] as const).map((m) => (
                   <Button
                     testID={`setup-perm-${m}`}
                     selected={permission() === m}
@@ -442,6 +462,12 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
                   </Button>
                 ))}
               </View>
+              {permission() === "always-approve" ? (
+                <Text testID="setup-perm-always-approve-note" class="max-w-xs text-xs text-destructive">
+                  Every tool call runs with no question, bash too. Only in a workspace with Project
+                  Trust; other sessions start in ask.
+                </Text>
+              ) : null}
             </View>
 
             <View class="gap-1.5">

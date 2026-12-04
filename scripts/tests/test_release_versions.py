@@ -109,6 +109,8 @@ def test_desktop_app_carries_the_release_version():
         if entry["name"].startswith("zycode-")
     }
     assert set(locked.values()) == {_release_version()}, locked
+    packages = json.loads((DESKTOP_APP / "nsh.lock").read_text(encoding="utf-8"))["packages"]
+    assert {p["name"]: p["version"] for p in packages} == {"zycode-nshm": _release_version()}
 
 
 def test_chat_gateway_carries_the_release_version():

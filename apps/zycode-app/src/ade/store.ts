@@ -489,6 +489,16 @@ export function createAdeStore() {
     sessionError.set(null);
     creatingSession.set(true);
     const cwd = cwdOverride ?? (activeWorkspacePath() || ZycodeEnv.currentDir());
+    // agent.toml can make always-approve the default (the setup wizard offers it). A workspace
+    // without Project Trust still starts in ask, as the Permission Mode menu requires.
+    if (
+      permissionMode === null &&
+      configSummary()?.permission === "always-approve" &&
+      !workspaceTrustedAt(cwd)
+    ) {
+      permissionMode = "ask";
+      pushLog("default always-approve not used: the workspace has no Project Trust; session starts in ask");
+    }
     const task = (async () => {
       try {
         const raw = await native.createSession(
@@ -763,13 +773,15 @@ export function createAdeStore() {
     return trimmed;
   };
 
-  const activeSessionWorkspaceTrusted = (): boolean => {
-    const cwd = activeSnapshot()?.session_meta.cwd || activeWorkspacePath();
+  const workspaceTrustedAt = (cwd: string): boolean => {
     if (!cwd) return false;
     const target = normalizePathForCompare(cwd);
     const matched = workspaces().find((w) => normalizePathForCompare(w.path) === target);
     return matched?.trusted === true;
   };
+
+  const activeSessionWorkspaceTrusted = (): boolean =>
+    workspaceTrustedAt(activeSnapshot()?.session_meta.cwd || activeWorkspacePath());
 
   const activeWorkspace = (): WorkspaceRecord | null => {
     const target = activeWorkspacePath();

@@ -171,6 +171,11 @@ describe("diff view: edit", () => {
 });
 
 describe("diff view: settings", () => {
+  it("sends the chatFont setting with the state, zycode by default", async () => {
+    expect(setup().controller.stateMessage().chatFont).toBe("zycode");
+    expect(setup({ settings: { chatFont: "editor" } }).controller.stateMessage().chatFont).toBe("editor");
+  });
+
   it("sends the showThinking setting with the state", async () => {
     const { controller } = setup({ settings: { showThinking: false } });
     expect(controller.stateMessage().showThinking).toBe(false);

@@ -27,6 +27,7 @@ import {
   DesktopTitleBar,
 } from "./src/ade/DesktopChrome";
 import { DiffWorkbench } from "./src/ade/DiffWorkbench";
+import { APP_FONT_FAMILIES } from "./src/ade/fonts";
 import { SettingsPanel } from "./src/ade/SettingsPanel";
 import { SetupWizard } from "./src/ade/SetupWizard";
 import { Sidebar } from "./src/ade/Sidebar";
@@ -288,5 +289,8 @@ function ZycodeAdeRoot() {
     </Window>
   );
 }
+
+// Importing the fonts registers them; nsh.json's theme names their families (font-sans, font-mono).
+void APP_FONT_FAMILIES;
 
 mount(() => <ZycodeAdeRoot />);

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **`always-approve` in the setting `zycode.permissionMode`.** With it, each chat starts in **Always approve**, with no modal: the setting is the consent, and the chat says that it is on. The rules of the menu still apply: only in a trusted workspace, not after you refuse the project-trust question of the agent, and only with an agent that has the `mode` option; otherwise the chat starts in Ask and says why. The setting keeps the scope `application`, so a folder cannot set it. A change of the setting applies to the open chat at once.
+- **Inter and OpenMono are the fonts of the chat.** The extension ships Inter (text) and OpenMono (code), both under the SIL Open Font License 1.1. The setting `zycode.chatFont` (`zycode`, the default, or `editor`) goes back to the fonts of VS Code.
+
 ## 1.14.0 (2026-11-27)
 
 Stable release. It follows 1.12.0 and bundles agent 1.2.0 (1.12.0 had agent 1.1.0). A user of 1.12.0 gets it as an update.

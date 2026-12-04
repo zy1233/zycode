@@ -409,6 +409,17 @@ describe.skipIf(!chrome || !built)("webview in headless Chrome", () => {
     });
   });
 
+  it("puts the fonts of VS Code first when chatFont is editor, and the bundled fonts back after", () => {
+    const out = run(`${state}
+      state({});
+      const byDefault = document.body.classList.contains("editor-fonts");
+      state({ chatFont: "editor" });
+      const editor = document.body.classList.contains("editor-fonts");
+      state({ chatFont: "zycode" });
+      window.__result = { byDefault, editor, back: document.body.classList.contains("editor-fonts") };`);
+    expect(out).toMatchObject({ ok: true, byDefault: false, editor: true, back: false });
+  });
+
   it("hides the thinking block when showThinking is false, and shows it again", () => {
     const out = run(`${state}
       state({ showThinking: true });

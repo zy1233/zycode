@@ -12,6 +12,11 @@ Cross-platform desktop & mobile Agent Development Environment (ADE) built with [
 - **Settings, Trust & IDE Handoff (`src/ade/SettingsPanel.tsx`)**: RM-7 home-dir inspection, safe `agent.toml` / skills summary, Project Trust manager, detached external IDE handoff (`code` / `cursor` / `zed`), and RM-2 `drain_and_restart` lifecycle controls.
 - **Phase 1.0 Spike Lab (`src/ade/SpikeLab.tsx`)**: preserves all 4 Phase 1.0 Spike Gate benches (`MarkdownSpike`, `DiffSpike`, `ImeSpike`, `BridgeSpike`).
 
+## Fonts and default permission mode
+
+- **Fonts**: Inter (text) and OpenMono (code, the monospace font of [OpenCode](https://openmono.com)) ship in `assets/fonts/`, both under the SIL Open Font License 1.1 (`assets/fonts/*-OFL.txt`; the packaged apps carry them in `licenses/`). `src/ade/fonts.ts` imports them, and `nsh.json`'s theme names them in `font-sans` and `font-mono`. Only Regular, Italic, Bold and Bold Italic ship; other weights take the nearest face. Characters they lack (CJK) come from the system fonts.
+- **Default permission mode**: the setup wizard writes `permission` in `agent.toml`: `ask`, `auto` or `always-approve`. Choosing `always-approve` asks once more before it is saved. A new session in a workspace without Project Trust still starts in `ask`.
+
 ## Commands
 
 Requires `nsh 0.7.2`, Rust, and platform SDKs (on Ubuntu 24.04+: `libgtk-4-dev clang`).

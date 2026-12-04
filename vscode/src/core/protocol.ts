@@ -29,13 +29,16 @@ export type Status =
   | "untrusted"
   | "unavailable";
 
-/** The modes of the mode menu. `zycode.permissionMode` offers `ask` and `auto` only. */
+/** The modes of the mode menu, and the values of `zycode.permissionMode`. */
 export type PermissionModeName = "ask" | "auto" | "always-approve";
 
-/** The modes that a start can have: the setting never holds `always-approve`. */
+/** The modes that the standard `mode` option sets. `always-approve` goes through `pi/yolo_mode_changed`. */
 export type StartModeName = "ask" | "auto";
 
 export const ALWAYS_APPROVE = "always-approve" as const;
+
+/** The values of `zycode.chatFont`. */
+export type ChatFontName = "zycode" | "editor";
 
 export interface ModeState {
   /** The mode the session is in. It can be `always-approve`, also when `agent.toml` sets it. */
@@ -148,6 +151,8 @@ export interface StateMessage {
   canRestart: boolean;
   /** `zycode.showThinking`: show the thinking blocks (collapsed). */
   showThinking?: boolean;
+  /** `zycode.chatFont`: `zycode` (Inter and OpenMono, the default) or `editor` (the fonts of VS Code). */
+  chatFont?: ChatFontName;
   /** Whether the agent advertised `promptCapabilities.image`. Absent before `initialize`. */
   supportsImages?: boolean;
   /** Whether the agent advertised `pi/capabilities.steer`. */

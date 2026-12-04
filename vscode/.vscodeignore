@@ -3,6 +3,7 @@
 !dist/webview.js
 !bin/**
 !media/chat.css
+!media/fonts/**
 !media/walkthrough/**
 !media/icon.png
 !media/zycode.svg

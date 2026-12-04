@@ -1,9 +1,28 @@
+/* Inter (text) and OpenMono (code), SIL Open Font License 1.1: media/fonts/*-OFL.txt.
+   Characters they lack (CJK and others) come from the fonts of VS Code after them.
+   zycode.chatFont = "editor" puts the fonts of VS Code first (the class editor-fonts). */
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Inter"; src: url("fonts/Inter-BoldItalic.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("fonts/OpenMono-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("fonts/OpenMono-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("fonts/OpenMono-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "OpenMono"; src: url("fonts/OpenMono-BoldItalic.woff2") format("woff2"); font-weight: 700; font-style: italic; font-display: swap; }
+:root {
+  --zy-font: "Inter", var(--vscode-font-family, system-ui, sans-serif);
+  --zy-mono: "OpenMono", var(--vscode-editor-font-family, ui-monospace, monospace);
+}
+body.editor-fonts {
+  --zy-font: var(--vscode-font-family, system-ui, sans-serif);
+  --zy-mono: var(--vscode-editor-font-family, ui-monospace, monospace);
+}
 :root { color-scheme: light dark; }
 html, body, #root { height: 100%; }
 body {
   margin: 0;
   padding: 0;
-  font-family: var(--vscode-font-family);
+  font-family: var(--zy-font);
   font-size: var(--vscode-font-size);
   color: var(--vscode-foreground);
   background: var(--vscode-sideBar-background, var(--vscode-editor-background));
@@ -122,7 +141,7 @@ select:disabled { opacity: 0.6; }
   white-space: pre-wrap;
   word-break: break-word;
   margin: 0 0 8px;
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-size: 0.9em;
   max-height: 14em;
   overflow: auto;
@@ -285,7 +304,7 @@ img.avatar {
 .msg a:hover { text-decoration: underline; }
 
 code {
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-size: 0.9em;
   background: var(--vscode-textCodeBlock-background);
   padding: 1px 5px;
@@ -325,7 +344,7 @@ a code.inline-code {
   border-bottom: 1px solid color-mix(in srgb, var(--vscode-widget-border, #888) 45%, transparent);
 }
 .code-lang {
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-size: 0.8em;
   text-transform: lowercase;
   color: var(--vscode-descriptionForeground);
@@ -558,7 +577,7 @@ pre.code code {
 
 .tool-head { display: flex; gap: 8px; align-items: center; }
 .tool-title {
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-size: 0.92em;
   flex: 1 1 auto;
   min-width: 0;
@@ -603,7 +622,7 @@ pre.code code {
   background: var(--vscode-textCodeBlock-background);
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-size: 0.88em;
   max-height: 16em;
   overflow: auto;
@@ -618,7 +637,7 @@ pre.code code {
   border: 1px solid color-mix(in srgb, var(--vscode-widget-border, #888) 50%, transparent);
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-size: 0.9em;
   max-height: 16em;
   overflow: auto;
@@ -639,7 +658,7 @@ pre.code code {
   position: absolute;
   right: 8px;
   bottom: 4px;
-  font-family: var(--vscode-font-family);
+  font-family: var(--zy-font);
   font-size: 0.78em;
   color: var(--vscode-descriptionForeground);
 }
@@ -736,7 +755,7 @@ pre.code code {
 .popover-title {
   flex: 0 1 auto;
   min-width: 0;
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-size: 0.92em;
   font-weight: 500;
   white-space: nowrap;
@@ -746,7 +765,7 @@ pre.code code {
 .popover-hint {
   flex: 1 1 0;
   min-width: 0;
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-size: 0.82em;
   color: var(--vscode-descriptionForeground);
   white-space: nowrap;
@@ -813,7 +832,7 @@ mark.match {
   font-size: 0.86em;
 }
 .chip-label {
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -867,7 +886,7 @@ mark.match {
   min-inline-size: 26px;
   min-block-size: 24px;
   padding: 2px 7px;
-  font-family: var(--vscode-editor-font-family);
+  font-family: var(--zy-mono);
   font-weight: 600;
 }
 .mention-icon {

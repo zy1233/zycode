@@ -6,6 +6,7 @@
 //    - RM-3 untrusted_project fail-closed guard -> explicit Project Trust -> real Git diff & status.
 //    - RM-1 authoritative HITL Approval Center (full payload inspection + allow_once single-winner).
 import { describe, expect, open, test } from "nsh/test";
+import { APP_FONT_FAMILIES } from "./src/ade/fonts";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 
@@ -417,9 +418,25 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
       await app.clear("id:setup-base-url-input");
       await app.type("id:setup-base-url-input", "https://api.openai.com/v1");
       await app.waitUntil(() => !app.shows("id:setup-base-url-err"), { timeout: 5000 });
+
+      // 6. Always-approve can be the default mode; choosing it shows what it does.
+      expect(app.shows("id:setup-perm-always-approve-note")).toBe(false);
+      await app.press("id:setup-perm-always-approve");
+      await app.waitUntil(() => app.shows("id:setup-perm-always-approve-note"), { timeout: 5000 });
+      await app.press("id:setup-perm-ask");
+      await app.waitUntil(() => !app.shows("id:setup-perm-always-approve-note"), { timeout: 5000 });
     },
     20000,
   );
+});
+
+describe("Fonts", () => {
+  test("the bundled fonts register the families that nsh.json's theme names", () => {
+    // nsh.json: "font-sans": "Inter, ...", "font-mono": "OpenMono, ...". A font file whose family
+    // name differs would leave the theme on the system font without an error.
+    expect([...APP_FONT_FAMILIES.sans]).toEqual(["Inter", "Inter", "Inter", "Inter"]);
+    expect([...APP_FONT_FAMILIES.mono]).toEqual(["OpenMono", "OpenMono", "OpenMono", "OpenMono"]);
+  });
 });
 
 describe("Phase 1.0 NSH Spike Gates (preserved)", () => {

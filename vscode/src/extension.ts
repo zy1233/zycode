@@ -177,9 +177,9 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("zycode.permissionMode")) {
-        void chat.applyPermissionMode(host.settings().permissionMode);
+        void chat.applyPermissionSettingNow();
       }
-      if (event.affectsConfiguration("zycode.showThinking")) chat.refreshSettings();
+      if (event.affectsConfiguration("zycode.showThinking") || event.affectsConfiguration("zycode.chatFont")) chat.refreshSettings();
       if (
         event.affectsConfiguration("zycode.userAvatar") ||
         event.affectsConfiguration("zycode.assistantAvatar") ||
