@@ -31,6 +31,10 @@ def test_the_old_script_name_stays() -> None:
     assert _project()["scripts"].get("pi-agent-cli") == ENTRY_POINT
 
 
+def test_the_zycode_script_name_is_registered() -> None:
+    assert _project()["scripts"].get("zycode") == ENTRY_POINT
+
+
 def test_the_entry_point_can_be_imported() -> None:
     module_name, _, function_name = ENTRY_POINT.partition(":")
     module = importlib.import_module(module_name)

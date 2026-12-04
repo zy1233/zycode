@@ -15,12 +15,14 @@ on:
     branches: [main]
     paths:
       - "tui/**"
+      - "tests/conformance/home-dir-vectors.json"
       - "scripts/tui_baseline.py"
       - "scripts/tui_baseline.toml"
       - ".github/workflows/tui-ci.yml"
   pull_request:
     paths:
       - "tui/**"
+      - "tests/conformance/home-dir-vectors.json"
       - "scripts/tui_baseline.py"
       - "scripts/tui_baseline.toml"
       - ".github/workflows/tui-ci.yml"

@@ -28,7 +28,7 @@ function startAgent(program, home, project) {
   const child = spawn(program, [], {
     cwd: project,
     stdio: ["pipe", "pipe", "pipe"],
-    env: { ...process.env, PI_HOME: home, HOME: home, USERPROFILE: home, SMOKE_API_KEY: "not-a-key" },
+    env: { ...process.env, ZYCODE_HOME: home, PI_HOME: home, HOME: home, USERPROFILE: home, SMOKE_API_KEY: "not-a-key" },
   });
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += chunk));

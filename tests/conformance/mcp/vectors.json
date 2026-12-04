@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "description": "Cross-language MCP client hand-over, tool naming, and deferred exposure contract vectors.",
+  "handover_vectors": [
+    {
+      "id": "stdio_http_sse_and_dedup",
+      "input": [
+        {"name": "fs", "command": "npx", "args": ["-y", "server-fs"], "env": [{"name": "TOKEN", "value": "redacted"}]},
+        {"name": "fs", "type": "http", "url": "https://mcp.example.test/http", "headers": [{"name": "Authorization", "value": "Bearer x"}]},
+        {"name": "", "type": "sse", "url": "https://mcp.example.test/sse"},
+        {"name": "broken-stdio"},
+        {"name": "broken-http", "type": "http", "url": "   "},
+        {"name": "unknown-kind", "type": "grpc", "url": "https://grpc.example.test"}
+      ],
+      "expected": [
+        {"name": "fs", "transport": "stdio", "command": "npx", "args": ["-y", "server-fs"]},
+        {"name": "fs-2", "transport": "http", "url": "https://mcp.example.test/http"},
+        {"name": "server-3", "transport": "sse", "url": "https://mcp.example.test/sse"}
+      ]
+    }
+  ],
+  "tool_naming_vectors": [
+    {"server": "github", "tool": "list_issues", "expected": "mcp__github__list_issues"},
+    {"server": "my.srv", "tool": "run/cmd", "expected": "mcp__my_srv__run_cmd"},
+    {"server": "srv", "tool": "bash", "expected": "mcp__srv__bash"}
+  ],
+  "exposure_env_vectors": [
+    {"env": {}, "expected": "auto"},
+    {"env": {"PI_MCP_EXPOSURE": "direct"}, "expected": "direct"},
+    {"env": {"PI_MCP_EXPOSURE": "deferred"}, "expected": "deferred"},
+    {"env": {"PI_MCP_EXPOSURE": "invalid-mode"}, "expected": "auto"}
+  ]
+}

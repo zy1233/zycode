@@ -1,0 +1,555 @@
+// Phase 1 Desktop ADE & Phase 1.0 Spike automated headless test suite (longbridge/nsh).
+// Covers:
+// 1. Phase 1.0 Spike Gates 1–4 (2k+ Markdown streaming, 2k+ multi-file DiffView, CJK IME, Bridge RM-1).
+// 2. Phase 1 Desktop ADE E2E over real Local IPC against standalone zycode-daemon:
+//    - RM-2 detached discover_or_spawn + chat prompt + X9 mid-turn steer + X10 /btw drawer isolation.
+//    - RM-3 untrusted_project fail-closed guard -> explicit Project Trust -> real Git diff & status.
+//    - RM-1 authoritative HITL Approval Center (full payload inspection + allow_once single-winner).
+import { describe, expect, open, test } from "nsh/test";
+
+const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
+
+describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
+  test(
+    "ADE E2E 1: connects to standalone zycode-daemon, streams chat, queues X9 mid-turn steer, and isolates X10 /btw side chat",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        // Launch isolated sandbox (spawns standalone zycode-daemon with --mock-engine + temp git repo).
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+
+        // 1. Send normal prompt through IME-safe composer and verify reply in virtualized <List>.
+        await app.type("id:chat-composer", "hello ADE");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("mock-echo: hello ADE")),
+          { timeout: 10000 },
+        );
+
+        // 2. Trigger slow turn and send X9 mid-turn steer while status=busy.
+        await app.type("id:chat-composer", "/slow build");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=busy |")),
+          { timeout: 5000 },
+        );
+        await app.type("id:chat-composer", "check docs too");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("[steered: check docs too]")),
+          { timeout: 10000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 5000 },
+        );
+
+        // 3. Open X10 /btw side drawer and run ephemeral side Q&A.
+        await app.press("id:btw-toggle-btn");
+        await app.waitUntil(() => app.shows("id:btw-drawer"), { timeout: 5000 });
+        await app.type("id:btw-input", "what is RM-1?");
+        await app.press("id:btw-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("mock-btw: what is RM-1?")),
+          { timeout: 10000 },
+        );
+      } finally {
+        // Cleanly drain & stop the test sandbox daemon so no background process remains.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
+
+  test(
+    "ADE E2E 2: enforces RM-3 untrusted_project guard -> unlocks real git diff -> resolves HITL Approval Center",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.startsWith("status=idle |")) &&
+            app.texts().some((t) => t.includes("Untrusted · 0 git spawns")),
+          { timeout: 10000 },
+        );
+
+        // 1. Open Diff Reviewer: newly registered repo MUST be fail-closed untrusted (RM-3).
+        await app.press("id:nav-ade-diff");
+        await app.waitUntil(() => app.shows("id:rm3-trust-guard"), { timeout: 10000 });
+        expect(app.shows("id:ade-diff-view")).toBe(false);
+
+        // While untrusted, Session -> Permission Mode must block always-approve (disabled + trust required).
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("always-approve (trust required)")),
+          { timeout: 5000 },
+        );
+        // Close menu cleanly and wait for exit animation before continuing.
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => !app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+
+        // 2. Explicitly grant Project Trust -> unlocks real git status, worktrees, and DiffView!
+        await app.press("id:rm3-grant-trust-btn");
+        await app.waitUntil(() => app.shows("id:ade-diff-view"), { timeout: 10000 });
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("branch=main") && t.includes("modified=1")),
+          { timeout: 10000 },
+        );
+        expect(app.shows("id:rm3-trust-guard")).toBe(false);
+
+        // Once trusted, selecting always-approve MUST require explicit modal confirmation:
+        // cancelling the dialog leaves mode at `ask`, confirming switches to `always-approve`.
+        app.onDialog((dlg) => {
+          expect(dlg.title ?? "").toContain("Always-Approve");
+          return "Cancel";
+        });
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(() => app.texts().some((t) => t === "always-approve"), {
+          timeout: 5000,
+        });
+        await app.press("text:always-approve");
+        await app.waitUntil(
+          () =>
+            app.dialogs().length >= 1 && !app.texts().some((t) => t.includes("Permission Mode")),
+          { timeout: 5000 },
+        );
+        expect(app.texts().some((t) => t.includes("ask · think:"))).toBe(true);
+
+        app.onDialog(() => "Enable Always-Approve");
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(() => app.texts().some((t) => t === "always-approve"), {
+          timeout: 5000,
+        });
+        await app.press("text:always-approve");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.includes("always-approve · think:")) &&
+            !app.texts().some((t) => t.includes("Permission Mode")),
+          { timeout: 5000 },
+        );
+
+        // Switch back to ask before exercising HITL approval flow.
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => app.texts().some((t) => t.includes("Permission Mode")), {
+          timeout: 5000,
+        });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(() => app.texts().some((t) => t === "ask"), { timeout: 5000 });
+        await app.press("text:ask");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.includes("ask · think:")) &&
+            !app.texts().some((t) => t.includes("Permission Mode")),
+          { timeout: 5000 },
+        );
+
+        // 3. Trigger real ApprovalBroker pause via /approve prompt and resolve from HITL Approval Center.
+        await app.press("id:nav-ade-chat");
+        await app.waitUntil(() => app.shows("id:chat-composer"), { timeout: 5000 });
+        await app.type("id:chat-composer", "/approve cargo test");
+        await app.press("id:chat-send-btn");
+
+        await app.waitUntil(() => app.shows("id:chat-approval-banner"), { timeout: 10000 });
+        await app.press("id:chat-open-approvals-btn");
+        await app.waitUntil(() => app.shows("id:approve-first-once-btn"), { timeout: 5000 });
+        expect(app.texts().some((t) => t.includes("pending=1"))).toBe(true);
+        expect(app.texts().some((t) => t.includes("cargo test"))).toBe(true);
+
+        await app.press("id:approve-first-once-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("pending=0") && t.includes("resolved=1")),
+          { timeout: 10000 },
+        );
+        expect(app.texts().some((t) => t.includes("claimed=true"))).toBe(true);
+
+        // Verify assistant resumed and completed the turn after approval (Markdown code span strips backticks).
+        await app.press("id:nav-ade-chat");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Approved (allow_once) and ran cargo test.")),
+          { timeout: 10000 },
+        );
+      } finally {
+        // Cleanly drain & stop the test sandbox daemon.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
+
+  test(
+    "ADE E2E 3: drives real pi-python ACP worker (pi_agent_cli) through standalone zycode-daemon (prompt + X10 /btw + RM-3 diff)",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      if (!app.shows("id:ade-py-sandbox-btn")) {
+        console.log("[ADE E2E 3] skipping real pi-python Desktop E2E: Python agent not present on runner");
+        return;
+      }
+
+      try {
+        await app.press("id:ade-py-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (python)")),
+          { timeout: 20000 },
+        );
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.startsWith("status=idle |") && t.includes("engine=python")) &&
+            app.texts().some((t) => t.includes("Untrusted · 0 git spawns")),
+          { timeout: 15000 },
+        );
+
+        // 1. Send prompt to REAL pi_agent_cli over ACP stdio and verify live streamed reply in <List>.
+        await app.type("id:chat-composer", "hello real pi-python ADE");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Hello from mock")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () =>
+            app.shows("id:history-sessions-section") &&
+            app.texts().some((t) => t.includes("HISTORY (1)")),
+          { timeout: 10000 },
+        );
+
+        // 2. Run X10 /btw side chat against REAL pi_agent_cli (_pi/session/btw + _pi/btw_update).
+        await app.press("id:btw-toggle-btn");
+        await app.waitUntil(() => app.shows("id:btw-drawer"), { timeout: 5000 });
+        await app.type("id:btw-input", "side check via real pi-python");
+        await app.press("id:btw-send-btn");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.includes("Q: side check via real pi-python")) &&
+            app.texts().filter((t) => t.includes("Hello from mock")).length >= 2,
+          { timeout: 15000 },
+        );
+
+        // 3. Verify RM-3 untrusted guard -> explicit trust -> real DiffView under python engine.
+        await app.press("id:nav-ade-diff");
+        await app.waitUntil(() => app.shows("id:rm3-trust-guard"), { timeout: 10000 });
+        await app.press("id:rm3-grant-trust-btn");
+        await app.waitUntil(() => app.shows("id:ade-diff-view"), { timeout: 10000 });
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("branch=main") && t.includes("modified=1")),
+          { timeout: 10000 },
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    45000,
+  );
+
+  test(
+    "ADE E2E 4: renders menu bar & status bar, runs Setup Wizard into isolated home without leaking secrets, and cleans up exclusive daemon on exit",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        // 1. Verify desktop menu bar and persistent bottom status bar render immediately.
+        expect(app.shows("id:desktop-menu-bar")).toBe(true);
+        expect(app.shows("id:ade-status-bar")).toBe(true);
+        expect(app.shows("id:menubar-file")).toBe(true);
+        expect(app.shows("id:menubar-daemon")).toBe(true);
+
+        // 2. Boot isolated mock sandbox (fresh temp home with no agent.toml).
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+
+        // 3. Onboarding banner detects missing model config and opens Setup Wizard.
+        await app.waitUntil(() => app.shows("id:onboarding-banner"), { timeout: 5000 });
+        await app.press("id:banner-open-setup-btn");
+        await app.waitUntil(() => app.shows("id:setup-wizard-card"), { timeout: 5000 });
+
+        await app.press("id:setup-perm-auto");
+        await app.press("id:setup-thinking-high");
+        await app.type("id:setup-api-key-input", "sk-e2e-never-leak-999");
+        await app.press("id:setup-save-btn");
+
+        // 4. Setup Wizard closes after saving and status bar/settings reflect configured model without leaking API key.
+        await app.waitUntil(() => !app.shows("id:setup-wizard-card"), { timeout: 10000 });
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("openai/gpt-4.1")),
+          { timeout: 5000 },
+        );
+
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(
+          () =>
+            app.texts().some(
+              (t) =>
+                t.includes("agent.toml=present") &&
+                t.includes("model=openai/gpt-4.1") &&
+                t.includes("api_key=configured"),
+            ),
+          { timeout: 5000 },
+        );
+        expect(app.texts().some((t) => t.includes("sk-e2e-never-leak-999"))).toBe(false);
+
+        // 5. Verify tray-on-close setting toggles cleanly (defaults to Quit & Stop Daemon).
+        expect(app.texts().some((t) => t.includes("Window Close: Quit & Stop Daemon"))).toBe(true);
+        await app.press("id:settings-tray-toggle-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Window Close: Hide to Tray")),
+          { timeout: 5000 },
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
+
+  test(
+    "ADE E2E 5: follows OS light/dark Paper & Ink theme tokens, switches 3-state appearance, and validates Setup Wizard inputs after interaction",
+    async () => {
+      const app = await open("./App.tsx", { ...DESKTOP, colorScheme: "light" });
+
+      // 1. Default appearance follows OS light theme (Paper & Ink palette: sidebar #ebe7da, timeline #f3f0e7).
+      const lightSidebarBg = app.viewStyle("id:desktop-menu-bar")?.backgroundColor ?? "";
+      const lightCanvasBg = app.viewStyle("id:chat-timeline")?.backgroundColor ?? "";
+      expect(lightSidebarBg.toLowerCase()).toContain("#ebe7da");
+      expect(lightCanvasBg.toLowerCase()).toContain("#f3f0e7");
+
+      // 2. Switching OS colorScheme to dark updates semantic tokens live while in "system" mode.
+      await app.setColorScheme("dark");
+      await app.waitUntil(
+        () => (app.viewStyle("id:chat-timeline")?.backgroundColor ?? "").toLowerCase().includes("#12110d"),
+        { timeout: 5000 },
+      );
+
+      // 3. Explicit 3-state Appearance selector in Settings overrides OS and persists choice.
+      await app.press("id:nav-ade-settings");
+      await app.waitUntil(() => app.shows("id:settings-appearance-card"), { timeout: 5000 });
+      expect(app.texts().some((t) => t.includes("System (Dark)"))).toBe(true);
+
+      await app.press("id:settings-theme-light");
+      await app.waitUntil(
+        () => (app.viewStyle("id:desktop-menu-bar")?.backgroundColor ?? "").toLowerCase().includes("#ebe7da"),
+        { timeout: 5000 },
+      );
+      expect(app.storage()["zycode.colorScheme"]).toBe("light");
+
+      await app.press("id:settings-theme-dark");
+      await app.waitUntil(
+        () => (app.viewStyle("id:desktop-menu-bar")?.backgroundColor ?? "").toLowerCase().includes("#161410"),
+        { timeout: 5000 },
+      );
+      expect(app.storage()["zycode.colorScheme"]).toBe("dark");
+
+      // 4. Custom Paper & Ink styled dropdown menus open inside the app tree and execute actions.
+      await app.press("id:menubar-file");
+      await app.waitUntil(
+        () =>
+          app.texts().some((t) => t.includes("Settings & Project Trust")) &&
+          app.texts().some((t) => t.includes("Quit zycode")),
+        { timeout: 5000 },
+      );
+      await app.press("text:Setup Wizard / Configure Model...");
+      await app.waitUntil(() => app.shows("id:setup-wizard-card"), { timeout: 5000 });
+
+      // 5. Setup Wizard validates inputs only after interaction/submit (no premature error on open).
+      expect(app.shows("id:setup-model-id-err")).toBe(false);
+      expect(app.shows("id:setup-base-url-err")).toBe(false);
+
+      // Invalid Base URL shows inline error only after submit attempt (without closing or saving) and clears once fixed.
+      await app.clear("id:setup-base-url-input");
+      await app.type("id:setup-base-url-input", "not-a-valid-url");
+      await app.press("id:setup-save-btn");
+      await app.waitUntil(() => app.shows("id:setup-base-url-err"), { timeout: 5000 });
+      expect(app.shows("id:setup-wizard-card")).toBe(true);
+      await app.clear("id:setup-base-url-input");
+      await app.type("id:setup-base-url-input", "https://api.openai.com/v1");
+      await app.waitUntil(() => !app.shows("id:setup-base-url-err"), { timeout: 5000 });
+    },
+    20000,
+  );
+});
+
+describe("Phase 1.0 NSH Spike Gates (preserved)", () => {
+  test(
+    "Gate 1: streams >=2,000 lines of Markdown with fenced code blocks at >=60 chunks/s",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      await app.press("id:nav-ade-spike");
+      await app.press("id:md-stream-btn");
+      await app.waitUntil(
+        () => app.texts().some((t) => t.startsWith("done: lines=")),
+        { timeout: 25000 },
+      );
+
+      const status = app.texts().find((t) => t.startsWith("done: lines=")) ?? "";
+      const received = app.texts().find((t) => t.startsWith("JS chunks received:")) ?? "";
+      const linesMatch = /lines=(\d+)/.exec(status);
+      const chunksMatch = /chunks=(\d+)/.exec(status);
+      const rateMatch = /rate=([\d.]+)\/s/.exec(status);
+      expect(Number(linesMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(2000);
+      expect(Number(chunksMatch?.[1] ?? 0)).toBe(200);
+      expect(Number(rateMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(60);
+      expect(received).toBe("JS chunks received: 200");
+      expect(app.shows("id:md-caret")).toBe(false);
+    },
+    30000,
+  );
+
+  test(
+    "Gate 2: loads >=2,000-line multi-file DiffView inside SplitView with collapse, hunk nav, layout toggle, and annotations",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      await app.press("id:nav-ade-spike");
+      await app.press("id:nav-diff");
+      await app.press("id:diff-load-btn");
+
+      await app.waitUntil(
+        () => app.texts().some((t) => t.includes("(96 hunks)")),
+        { timeout: 10000 },
+      );
+
+      const initialStats = app.texts().find((t) => t.startsWith("stats=")) ?? "";
+      expect(initialStats).toContain("+672 -480 (96 hunks)");
+      expect(initialStats).toContain("layout=split");
+
+      await app.press("id:diff-collapse-first-btn");
+      await app.waitUntil(
+        () => app.texts().some((t) => t.includes("collapsed=1")),
+        { timeout: 5000 },
+      );
+
+      await app.press("id:diff-next-hunk-btn");
+      await app.waitUntil(
+        () => app.texts().some((t) => t.includes("hunk=0")),
+        { timeout: 5000 },
+      );
+
+      await app.press("id:diff-layout-btn");
+      await app.waitUntil(
+        () => app.texts().some((t) => t.includes("layout=unified")),
+        { timeout: 5000 },
+      );
+
+      await app.press("id:diff-add-note-btn");
+      await app.waitUntil(
+        () => app.texts().some((t) => t.includes("annotations=1")),
+        { timeout: 5000 },
+      );
+    },
+    20000,
+  );
+
+  test(
+    "Gate 3: CJK IME composition suppresses submit while composing and commits cleanly after composition ends",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      await app.press("id:nav-ade-spike");
+      await app.press("id:nav-ime");
+
+      await app.compose("id:ime-composer", "nihao");
+      const midState = app.texts().find((t) => t.startsWith("composing=")) ?? "";
+      expect(midState).toContain("composing=true");
+      expect(midState).toContain("preedit=nihao");
+      expect(midState).toContain("submitted=0");
+
+      await app.compose("id:ime-composer", "");
+      await app.type("id:ime-composer", "你好世界 日本語 한국어");
+      await app.submit("id:ime-composer");
+
+      await app.waitUntil(
+        () => app.texts().some((t) => t.includes("submitted=1")),
+        { timeout: 5000 },
+      );
+      const afterState = app.texts().find((t) => t.startsWith("composing=")) ?? "";
+      const lastSub = app.texts().find((t) => t.startsWith("last_submitted=")) ?? "";
+      expect(afterState).toContain("composing=false");
+      expect(lastSub).toBe("last_submitted=你好世界 日本語 한국어");
+    },
+    15000,
+  );
+
+  test(
+    "Gate 4: TSX <-> ext/zycode-nshm Callback::post & RM-1 >2,500-event overflow gap:true snapshot resync",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      await app.press("id:nav-ade-spike");
+      await app.press("id:nav-bridge");
+
+      await app.press("id:bridge-resync-btn");
+      await app.waitUntil(
+        () => app.texts().some((t) => t.startsWith("gap=true")),
+        { timeout: 5000 },
+      );
+
+      const resync = app.texts().find((t) => t.startsWith("gap=true")) ?? "";
+      expect(resync).toContain("gap=true");
+      expect(resync).toContain("seq=2508");
+      expect(resync).toContain("text_len=2511");
+      expect(resync).toContain("approvals=req-rm1-42");
+      expect(resync).toContain("steers=steer-rm1-9");
+      expect(resync).toContain("ring=2048");
+
+      await app.press("id:bridge-bench-btn");
+      await app.waitUntil(
+        () => app.texts().some((t) => t.startsWith("bench: iters=100")),
+        { timeout: 10000 },
+      );
+      const bench = app.texts().find((t) => t.startsWith("bench: iters=100")) ?? "";
+      expect(bench).toContain("iters=100");
+    },
+    20000,
+  );
+});

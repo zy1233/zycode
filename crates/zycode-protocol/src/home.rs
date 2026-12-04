@@ -1,0 +1,1611 @@
+//! Single source of truth for the zycode / pi-python home directory (RM-7 §2.4.1).
+//!
+//! Identical across Python (`pi_agent_core.home`), Rust (`pi-home` and `zycode-protocol`),
+//! and TypeScript (`vscode/src/core/first-run.ts`), verified by
+//! `tests/conformance/home-dir-vectors.json`.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+pub const ZYCODE_HOME_ENV: &str = "ZYCODE_HOME";
+pub const PI_HOME_ENV: &str = "PI_HOME";
+pub const ZYCODE_DIR_NAME: &str = ".zycode";
+pub const LEGACY_DIR_NAME: &str = ".pi-python";
+pub const MIGRATION_MARKER: &str = ".migrated-from-pi-python";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeSource {
+    Override,
+    ZycodeHome,
+    PiHome,
+    DefaultZycode,
+    LegacyPiPython,
+}
+
+impl HomeSource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Override => "override",
+            Self::ZycodeHome => "ZYCODE_HOME",
+            Self::PiHome => "PI_HOME",
+            Self::DefaultZycode => "default_zycode",
+            Self::LegacyPiPython => "legacy_pi_python",
+        }
+    }
+}
+
+/// Resolved home directory and metadata (`read_path == write_path` always).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeResolution {
+    pub read_path: PathBuf,
+    pub write_path: PathBuf,
+    pub source: HomeSource,
+    pub dual_home_notice: bool,
+    pub legacy_path: Option<PathBuf>,
+}
+
+fn canonical_base(home: &Path) -> PathBuf {
+    dunce::canonicalize(home).unwrap_or_else(|_| home.to_path_buf())
+}
+
+fn expand_tilde_str(raw: &str, os_home: Option<&Path>) -> PathBuf {
+    if let Some(home) = os_home {
+        if raw == "~" {
+            return home.to_path_buf();
+        }
+        if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix(r"~\")) {
+            let mut out = home.to_path_buf();
+            for part in rest.split(['/', '\\']).filter(|p| !p.is_empty()) {
+                out.push(part);
+            }
+            return out;
+        }
+    }
+    PathBuf::from(raw)
+}
+
+fn parse_env_value(raw: Option<&OsStr>, os_home: Option<&Path>) -> Option<PathBuf> {
+    let val = raw?;
+    if val.is_empty() {
+        return None;
+    }
+    if let Some(s) = val.to_str() {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        return Some(expand_tilde_str(trimmed, os_home));
+    }
+    Some(PathBuf::from(val))
+}
+
+fn resolve_default_in(home: &Path) -> HomeResolution {
+    let base = canonical_base(home);
+    let zycode_dir = base.join(ZYCODE_DIR_NAME);
+    let legacy_dir = base.join(LEGACY_DIR_NAME);
+    let zycode_exists = zycode_dir.exists();
+    let legacy_exists = legacy_dir.exists();
+
+    if zycode_exists {
+        let migrated = zycode_dir.join(MIGRATION_MARKER).exists();
+        return HomeResolution {
+            read_path: zycode_dir.clone(),
+            write_path: zycode_dir,
+            source: HomeSource::DefaultZycode,
+            dual_home_notice: legacy_exists && !migrated,
+            legacy_path: legacy_exists.then_some(legacy_dir),
+        };
+    }
+
+    if legacy_exists {
+        return HomeResolution {
+            read_path: legacy_dir.clone(),
+            write_path: legacy_dir.clone(),
+            source: HomeSource::LegacyPiPython,
+            dual_home_notice: false,
+            legacy_path: Some(legacy_dir),
+        };
+    }
+
+    HomeResolution {
+        read_path: zycode_dir.clone(),
+        write_path: zycode_dir,
+        source: HomeSource::DefaultZycode,
+        dual_home_notice: false,
+        legacy_path: None,
+    }
+}
+
+/// Resolve the home directory per RM-7 §2.4.1 without touching process environment.
+pub fn resolve_home_from(
+    override_path: Option<&OsStr>,
+    zycode_home_env: Option<&OsStr>,
+    pi_home_env: Option<&OsStr>,
+    os_home: Option<&Path>,
+) -> Option<HomeResolution> {
+    if let Some(path) = parse_env_value(override_path, os_home) {
+        return Some(HomeResolution {
+            read_path: path.clone(),
+            write_path: path,
+            source: HomeSource::Override,
+            dual_home_notice: false,
+            legacy_path: None,
+        });
+    }
+    if let Some(path) = parse_env_value(zycode_home_env, os_home) {
+        return Some(HomeResolution {
+            read_path: path.clone(),
+            write_path: path,
+            source: HomeSource::ZycodeHome,
+            dual_home_notice: false,
+            legacy_path: None,
+        });
+    }
+    if let Some(path) = parse_env_value(pi_home_env, os_home) {
+        return Some(HomeResolution {
+            read_path: path.clone(),
+            write_path: path,
+            source: HomeSource::PiHome,
+            dual_home_notice: false,
+            legacy_path: None,
+        });
+    }
+    os_home.map(resolve_default_in)
+}
+
+/// Resolve the home directory from the live process environment (fresh, no cache).
+pub fn resolve_home(override_path: Option<&Path>) -> Option<HomeResolution> {
+    let zycode_env: Option<OsString> = std::env::var_os(ZYCODE_HOME_ENV);
+    let pi_env: Option<OsString> = std::env::var_os(PI_HOME_ENV);
+    resolve_home_from(
+        override_path.map(Path::as_os_str),
+        zycode_env.as_deref(),
+        pi_env.as_deref(),
+        dirs::home_dir().as_deref(),
+    )
+}
+
+/// Directory storing daemon lock, discovery file, token, and Unix socket (`<home>/daemon`).
+pub fn daemon_dir(home: &Path) -> PathBuf {
+    home.join("daemon")
+}
+
+/// Single-instance OS file lock path (`<home>/daemon/daemon.lock`).
+pub fn daemon_lock_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("daemon.lock")
+}
+
+/// Atomic discovery metadata path (`<home>/daemon/daemon.json`).
+pub fn daemon_discovery_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("daemon.json")
+}
+
+/// 256-bit hex auth token path (`<home>/daemon/daemon.token`).
+pub fn daemon_token_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("daemon.token")
+}
+
+/// Safe byte ceiling for Unix Domain Socket paths (`sockaddr_un.sun_path` is 104 bytes on
+/// macOS — 103 chars + NUL — and 108 bytes on Linux).
+pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 96;
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// Local IPC endpoint string for `home` (UDS path on Unix; deterministic Named Pipe on Windows).
+///
+/// Note: `zycode-daemon` itself allocates an unpredictable private `0700` fallback directory on
+/// Unix (when `daemon.sock` exceeds `MAX_UNIX_SOCKET_PATH_BYTES`) and a random per-epoch Named Pipe
+/// on Windows, publishing the concrete endpoint in `<home>/daemon/daemon.json`. Clients MUST
+/// always connect to `discovery.ipc_endpoint`.
+pub fn daemon_ipc_endpoint(home: &Path) -> String {
+    #[cfg(unix)]
+    {
+        let default_sock = daemon_dir(home).join("daemon.sock");
+        if default_sock.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES {
+            default_sock.to_string_lossy().into_owned()
+        } else {
+            let canonical = canonical_base(home);
+            let hash = fnv1a64(canonical.as_os_str().as_encoded_bytes());
+            let uid = unsafe { libc::geteuid() };
+            if let Some(runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+                let candidate = PathBuf::from(runtime_dir).join(format!("zc-{hash:016x}.sock"));
+                if candidate.is_absolute()
+                    && candidate.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES
+                {
+                    return candidate.to_string_lossy().into_owned();
+                }
+            }
+            format!("/tmp/zc-{uid}/d-{hash:016x}.sock")
+        }
+    }
+    #[cfg(windows)]
+    {
+        // Deterministic 64-bit FNV-1a hash of canonical home path (preview only; daemon uses random pipe).
+        let canonical = canonical_base(home).to_string_lossy().to_ascii_lowercase();
+        let hash = fnv1a64(canonical.as_bytes());
+        format!(r"\\.\pipe\zycode-daemon-{hash:016x}")
+    }
+}
+
+/// Saved project-trust decisions compatible with `pi-agent-cli` (`<home>/agent/trust.json`).
+pub fn trust_store_path(home: &Path) -> PathBuf {
+    home.join("agent").join("trust.json")
+}
+
+/// Registered workspace list (`<home>/daemon/workspaces.json`).
+pub fn workspaces_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("workspaces.json")
+}
+
+/// Summary of an explicit `~/.pi-python` → `~/.zycode` migration.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct HomeMigrationReport {
+    pub source: String,
+    pub target: String,
+    pub copied: Vec<String>,
+    pub overwritten: Vec<String>,
+    pub skipped_existing: Vec<String>,
+}
+
+/// Non-secret overview parsed from `<home>/agent.toml` and `<home>/local.env`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct AgentConfigOverview {
+    pub config_path: String,
+    pub config_exists: bool,
+    pub has_model: bool,
+    pub provider: Option<String>,
+    pub model_id: Option<String>,
+    pub base_url: Option<String>,
+    pub api_key_env: Option<String>,
+    pub permission: Option<String>,
+    pub thinking_level: Option<String>,
+    pub has_api_key: bool,
+}
+
+/// Inputs for writing `<home>/agent.toml` and `<home>/local.env` from the desktop setup wizard.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct InitialConfigRequest {
+    pub provider: String,
+    pub model_id: String,
+    pub base_url: Option<String>,
+    pub api_key_env: String,
+    pub api_key: Option<String>,
+    pub permission: Option<String>,
+    pub thinking_level: Option<String>,
+}
+
+/// Result of writing `<home>/agent.toml` and optional `<home>/local.env`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct InitialConfigResult {
+    pub home: String,
+    pub config_path: String,
+    pub local_env_path: String,
+    pub wrote_api_key: bool,
+}
+
+const VALID_PROVIDERS: &[&str] = &["openai", "deepseek", "anthropic"];
+const VALID_PERMISSIONS: &[&str] = &["ask", "auto", "always-approve"];
+const VALID_THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const SKIPPED_MIGRATE_ROOT_DIRS: &[&str] = &["daemon"];
+const SESSION_LOCK_DIR: &str = ".locks";
+const SESSION_LOCK_WAIT_MS: u64 = 500;
+const SESSION_LOCK_POLL_MS: u64 = 25;
+#[cfg(windows)]
+const WINDOWS_SESSION_LOCK_OFFSET: u32 = 1 << 30;
+
+fn set_owner_only_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+fn atomic_write_file(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let target = if path
+        .symlink_metadata()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    } else {
+        path.to_path_buf()
+    };
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".zycode-tmp-")
+        .tempfile_in(parent)?;
+    #[cfg(unix)]
+    if private {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&target).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn atomic_copy_regular_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::metadata(src)?;
+    let bytes = std::fs::read(src)?;
+    atomic_write_file(dst, &bytes, false)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    Ok(())
+}
+
+struct SessionLockGuard {
+    file: std::fs::File,
+    locked: bool,
+}
+
+impl SessionLockGuard {
+    fn try_acquire(lock_file: &Path) -> Option<Self> {
+        let file = {
+            #[cfg(windows)]
+            {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(lock_file)
+                    .ok()?
+            }
+            #[cfg(not(windows))]
+            {
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .open(lock_file)
+                    .ok()?
+            }
+        };
+
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_millis(SESSION_LOCK_WAIT_MS);
+        let mut locked = false;
+        loop {
+            if try_os_lock_file(&file) {
+                locked = true;
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(SESSION_LOCK_POLL_MS));
+        }
+        Some(Self { file, locked })
+    }
+}
+
+impl Drop for SessionLockGuard {
+    fn drop(&mut self) {
+        if self.locked {
+            os_unlock_file(&self.file);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn try_os_lock_file(file: &std::fs::File) -> bool {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: `file.as_raw_fd()` is a valid open file descriptor owned by `file`.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+#[cfg(unix)]
+fn os_unlock_file(file: &std::fs::File) {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: `file.as_raw_fd()` is a valid open file descriptor owned by `file`.
+    unsafe {
+        let _ = libc::flock(file.as_raw_fd(), libc::LOCK_UN);
+    }
+}
+
+#[cfg(windows)]
+fn try_os_lock_file(file: &std::fs::File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY, LockFileEx,
+    };
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    // SAFETY: `OVERLAPPED` is zero-initialized with the matching 1<<30 offset used by `file_lock.py`.
+    unsafe {
+        let mut overlapped: OVERLAPPED = std::mem::zeroed();
+        overlapped.Anonymous.Anonymous.Offset = WINDOWS_SESSION_LOCK_OFFSET;
+        LockFileEx(
+            file.as_raw_handle() as _,
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            1,
+            0,
+            &mut overlapped,
+        ) != 0
+    }
+}
+
+#[cfg(windows)]
+fn os_unlock_file(file: &std::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    // SAFETY: `OVERLAPPED` matches the exact locked byte range from `try_os_lock_file`.
+    unsafe {
+        let mut overlapped: OVERLAPPED = std::mem::zeroed();
+        overlapped.Anonymous.Anonymous.Offset = WINDOWS_SESSION_LOCK_OFFSET;
+        let _ = UnlockFileEx(file.as_raw_handle() as _, 0, 1, 0, &mut overlapped);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn try_os_lock_file(_file: &std::fs::File) -> bool {
+    true
+}
+
+#[cfg(not(any(unix, windows)))]
+fn os_unlock_file(_file: &std::fs::File) {}
+
+fn trim_to_complete_jsonl_lines(data: &[u8]) -> Vec<u8> {
+    if data.is_empty() || data.ends_with(b"\n") {
+        return data.to_vec();
+    }
+    if let Some(last_nl) = data.iter().rposition(|&b| b == b'\n') {
+        return data[..=last_nl].to_vec();
+    }
+    if serde_json::from_slice::<serde_json::Value>(data).is_ok() {
+        let mut out = data.to_vec();
+        out.push(b'\n');
+        return out;
+    }
+    Vec::new()
+}
+
+fn is_under_sessions_dir(rel_dir: &Path) -> bool {
+    rel_dir
+        .components()
+        .next()
+        .and_then(|c| c.as_os_str().to_str())
+        == Some("sessions")
+}
+
+fn is_session_jsonl(rel_dir: &Path, name: &str) -> bool {
+    is_under_sessions_dir(rel_dir) && name.ends_with(".jsonl")
+}
+
+/// Copy a `sessions/**/*.jsonl` file while respecting Invariant 10's existing OS lock
+/// (`<dir>/.locks/<file>.lock`) and trimming any partial trailing JSONL line as defense-in-depth.
+fn atomic_copy_session_jsonl(src: &Path, dst: &Path) -> std::io::Result<()> {
+    let meta = std::fs::metadata(src)?;
+    let lock_file = src.parent().and_then(|p| {
+        src.file_name().map(|n| {
+            p.join(SESSION_LOCK_DIR)
+                .join(format!("{}.lock", n.to_string_lossy()))
+        })
+    });
+
+    let guard = lock_file
+        .as_deref()
+        .filter(|p| p.exists())
+        .and_then(SessionLockGuard::try_acquire);
+    let locked = guard.as_ref().map(|g| g.locked).unwrap_or(true);
+    let raw = std::fs::read(src)?;
+    drop(guard);
+
+    let bytes = if locked && (raw.is_empty() || raw.ends_with(b"\n")) {
+        raw
+    } else {
+        trim_to_complete_jsonl_lines(&raw)
+    };
+    atomic_write_file(dst, &bytes, false)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        let _ = std::fs::set_permissions(dst, std::fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    Ok(())
+}
+
+/// Explicitly copy/merge legacy `~/.pi-python` into `~/.zycode` (matching `pi_agent_core.home.migrate_home`).
+///
+/// - Never modifies or deletes `source` (`~/.pi-python` stays intact as backup).
+/// - Skips root `daemon/` runtime directory and any sockets/FIFOs/device nodes.
+/// - Stages fresh migrations into a sibling `.zycode.migrating-*` directory and renames atomically.
+/// - Writes `.migrated-from-pi-python` marker atomically inside target.
+pub fn migrate_legacy_home(
+    user_home_override: Option<&Path>,
+    force: bool,
+) -> Result<HomeMigrationReport, std::io::Error> {
+    let base_home = match user_home_override {
+        Some(p) => canonical_base(p),
+        None => dirs::home_dir()
+            .map(|p| canonical_base(&p))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "could not determine OS home directory",
+                )
+            })?,
+    };
+    let src_root = base_home.join(LEGACY_DIR_NAME);
+    let dst_root = base_home.join(ZYCODE_DIR_NAME);
+
+    if !src_root.is_dir() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            format!(
+                "legacy home directory does not exist: {}",
+                src_root.display()
+            ),
+        ));
+    }
+
+    let creating_fresh = !dst_root.exists();
+    let staging_dir = if creating_fresh {
+        let tmp = tempfile::Builder::new()
+            .prefix(".zycode.migrating-")
+            .tempdir_in(&base_home)?;
+        set_owner_only_dir(tmp.path())?;
+        Some(tmp)
+    } else {
+        std::fs::create_dir_all(&dst_root)?;
+        None
+    };
+    let write_root = staging_dir
+        .as_ref()
+        .map(|d| d.path().to_path_buf())
+        .unwrap_or_else(|| dst_root.clone());
+
+    struct MigrateCtx<'a> {
+        src_root: &'a Path,
+        dst_root: &'a Path,
+        write_root: &'a Path,
+        creating_fresh: bool,
+        force: bool,
+        copied: Vec<String>,
+        overwritten: Vec<String>,
+        skipped_existing: Vec<String>,
+    }
+
+    fn walk_dir(ctx: &mut MigrateCtx<'_>, cur_src: &Path) -> std::io::Result<()> {
+        let rel_dir = cur_src.strip_prefix(ctx.src_root).unwrap_or(Path::new(""));
+        let mut entries: Vec<_> = std::fs::read_dir(cur_src)?.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+
+        for entry in entries {
+            let file_name = entry.file_name();
+            let name_str = file_name.to_string_lossy();
+            let src_path = entry.path();
+            let Ok(meta) = std::fs::symlink_metadata(&src_path) else {
+                continue;
+            };
+            let ft = meta.file_type();
+
+            if ft.is_dir() {
+                if rel_dir.as_os_str().is_empty()
+                    && SKIPPED_MIGRATE_ROOT_DIRS.contains(&name_str.as_ref())
+                {
+                    continue;
+                }
+                if is_under_sessions_dir(rel_dir) && name_str == SESSION_LOCK_DIR {
+                    continue;
+                }
+                let sub_write = ctx.write_root.join(rel_dir).join(&file_name);
+                std::fs::create_dir_all(&sub_write)?;
+                walk_dir(ctx, &src_path)?;
+                continue;
+            }
+
+            if rel_dir.as_os_str().is_empty() && name_str == MIGRATION_MARKER {
+                continue;
+            }
+            if !ft.is_file() && !ft.is_symlink() {
+                // Skip Unix sockets (e.g. daemon.sock), FIFOs, and device nodes.
+                continue;
+            }
+
+            let rel_file = if rel_dir.as_os_str().is_empty() {
+                PathBuf::from(&file_name)
+            } else {
+                rel_dir.join(&file_name)
+            };
+            let rel_posix = rel_file.to_string_lossy().replace('\\', "/");
+            let dst_check = ctx.dst_root.join(&rel_file);
+            let dst_write = ctx.write_root.join(&rel_file);
+            let dst_meta = if ctx.creating_fresh {
+                None
+            } else {
+                dst_check.symlink_metadata().ok()
+            };
+            if dst_meta.as_ref().is_some_and(|m| m.is_dir()) {
+                // Never delete or fail on an existing real directory tree even under --force
+                // (matches Python `migrate_home`).
+                ctx.skipped_existing.push(rel_posix);
+                continue;
+            }
+            let already_exists = dst_meta.is_some();
+
+            if already_exists && !ctx.force {
+                ctx.skipped_existing.push(rel_posix);
+                continue;
+            }
+
+            if ft.is_symlink() {
+                let target = std::fs::read_link(&src_path)?;
+                if let Some(parent) = dst_write.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let _ = std::fs::remove_file(&dst_write);
+                #[cfg(unix)]
+                std::os::unix::fs::symlink(&target, &dst_write)?;
+                #[cfg(windows)]
+                {
+                    // On Windows without symlink privilege, fall back to copying regular symlink target if readable.
+                    if src_path.is_file() {
+                        atomic_copy_regular_file(&src_path, &dst_write)?;
+                    } else {
+                        let _ = target;
+                        continue;
+                    }
+                }
+            } else if is_session_jsonl(rel_dir, &name_str) {
+                atomic_copy_session_jsonl(&src_path, &dst_write)?;
+            } else {
+                atomic_copy_regular_file(&src_path, &dst_write)?;
+            }
+
+            if already_exists {
+                ctx.overwritten.push(rel_posix);
+            } else {
+                ctx.copied.push(rel_posix);
+            }
+        }
+        Ok(())
+    }
+
+    let mut ctx = MigrateCtx {
+        src_root: &src_root,
+        dst_root: &dst_root,
+        write_root: &write_root,
+        creating_fresh,
+        force,
+        copied: Vec::new(),
+        overwritten: Vec::new(),
+        skipped_existing: Vec::new(),
+    };
+    walk_dir(&mut ctx, &src_root)?;
+    let MigrateCtx {
+        copied,
+        overwritten,
+        skipped_existing,
+        ..
+    } = ctx;
+
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let marker_payload = serde_json::json!({
+        "version": 1,
+        "migrated_at_unix": now_secs,
+        "source": src_root.to_string_lossy(),
+        "copied": copied.len(),
+        "overwritten": overwritten.len(),
+        "skipped_existing": skipped_existing.len(),
+    });
+    let mut marker_bytes = serde_json::to_vec_pretty(&marker_payload)
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    marker_bytes.push(b'\n');
+    atomic_write_file(&write_root.join(MIGRATION_MARKER), &marker_bytes, true)?;
+
+    if let Some(staging) = staging_dir {
+        let staged_path = staging.keep();
+        if let Err(err) = std::fs::rename(&staged_path, &dst_root) {
+            let _ = std::fs::remove_dir_all(&staged_path);
+            return Err(err);
+        }
+    }
+
+    Ok(HomeMigrationReport {
+        source: src_root.to_string_lossy().into_owned(),
+        target: dst_root.to_string_lossy().into_owned(),
+        copied,
+        overwritten,
+        skipped_existing,
+    })
+}
+
+fn local_env_line_key(line: &str) -> Option<&str> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let rest = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+    let (k, _) = rest.split_once('=')?;
+    let key = k.trim();
+    if key.is_empty() { None } else { Some(key) }
+}
+
+fn local_env_has_key(home_dir: &Path, key_name: &str) -> bool {
+    let Ok(raw) = std::fs::read_to_string(home_dir.join("local.env")) else {
+        return false;
+    };
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let rest = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+        if let Some((k, v)) = rest.split_once('=')
+            && k.trim() == key_name
+            && !v.trim().is_empty()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Inspect `<home>/agent.toml` and `<home>/local.env` without ever returning secret values.
+pub fn inspect_agent_config(home_dir: &Path) -> AgentConfigOverview {
+    let config_path = home_dir.join("agent.toml");
+    let config_exists = config_path.is_file();
+    let mut overview = AgentConfigOverview {
+        config_path: config_path.to_string_lossy().into_owned(),
+        config_exists,
+        ..Default::default()
+    };
+    let Ok(raw) = std::fs::read_to_string(&config_path) else {
+        return overview;
+    };
+    let Ok(table) = toml::from_str::<toml::Table>(&raw) else {
+        return overview;
+    };
+    overview.permission = table
+        .get("permission")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    overview.thinking_level = table
+        .get("thinking_level")
+        .and_then(toml::Value::as_str)
+        .map(str::to_owned);
+    let model = table.get("model").and_then(toml::Value::as_table);
+    let non_empty = |v: Option<&toml::Value>| -> Option<String> {
+        v.and_then(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    overview.provider = non_empty(model.and_then(|m| m.get("provider")))
+        .or_else(|| non_empty(table.get("provider")));
+    overview.model_id = non_empty(model.and_then(|m| m.get("id")))
+        .or_else(|| non_empty(model.and_then(|m| m.get("model_id"))))
+        .or_else(|| non_empty(table.get("model_id")));
+    overview.base_url = non_empty(model.and_then(|m| m.get("base_url")))
+        .or_else(|| non_empty(table.get("base_url")));
+    overview.api_key_env = non_empty(model.and_then(|m| m.get("api_key_env")))
+        .or_else(|| non_empty(table.get("api_key_env")));
+
+    overview.has_model =
+        overview.provider.as_deref().is_some_and(|p| p != "mock") && overview.model_id.is_some();
+
+    let effective_key_env =
+        overview
+            .api_key_env
+            .as_deref()
+            .or(match overview.provider.as_deref() {
+                Some("openai") => Some("OPENAI_API_KEY"),
+                Some("anthropic") => Some("ANTHROPIC_API_KEY"),
+                Some("deepseek") => Some("DEEPSEEK_API_KEY"),
+                _ => None,
+            });
+    if let Some(env_name) = effective_key_env {
+        let in_process = std::env::var(env_name)
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+        overview.has_api_key = in_process || local_env_has_key(home_dir, env_name);
+    }
+    overview
+}
+
+fn is_valid_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn has_control_or_newline(val: &str) -> bool {
+    val.chars().any(|c| c.is_control())
+}
+
+/// Write or update `<home>/agent.toml` (`[model]`, `permission`, `thinking_level`) and optional
+/// `<home>/local.env` atomically (matching `pi_agent_cli/setup_command.py`; secrets never touch `agent.toml`).
+pub fn save_initial_agent_config(
+    home_dir: &Path,
+    req: &InitialConfigRequest,
+) -> Result<InitialConfigResult, String> {
+    let provider = req.provider.trim();
+    if !VALID_PROVIDERS.contains(&provider) {
+        return Err(format!(
+            "unsupported provider '{provider}' (expected one of: openai, deepseek, anthropic)"
+        ));
+    }
+    let model_id = req.model_id.trim();
+    if model_id.is_empty() || has_control_or_newline(model_id) {
+        return Err("model id must be a non-empty single-line string".to_owned());
+    }
+    let api_key_env = req.api_key_env.trim();
+    if !is_valid_env_name(api_key_env) {
+        return Err(format!(
+            "invalid environment variable name '{api_key_env}' (use e.g. OPENAI_API_KEY)"
+        ));
+    }
+    let base_url = req
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(url) = base_url
+        && (has_control_or_newline(url) || url.chars().any(char::is_whitespace))
+    {
+        return Err("base_url must not contain spaces or control characters".to_owned());
+    }
+    let permission = req
+        .permission
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ask");
+    if !VALID_PERMISSIONS.contains(&permission) {
+        return Err(format!("invalid permission mode '{permission}'"));
+    }
+    let requested_thinking = req
+        .thinking_level
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(level) = requested_thinking
+        && !VALID_THINKING_LEVELS.contains(&level)
+    {
+        return Err(format!("invalid thinking_level '{level}'"));
+    }
+    let api_key = req
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(key) = api_key
+        && has_control_or_newline(key)
+    {
+        return Err("API key must not contain newlines or control characters".to_owned());
+    }
+
+    std::fs::create_dir_all(home_dir).map_err(|e| format!("create home dir: {e}"))?;
+    let _ = set_owner_only_dir(home_dir);
+
+    let config_path = home_dir.join("agent.toml");
+    let existed = config_path.is_file();
+    let mut doc: toml_edit::DocumentMut = if existed {
+        let raw = std::fs::read_to_string(&config_path)
+            .map_err(|e| format!("read {}: {e}", config_path.display()))?;
+        raw.parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("parse {}: {e}", config_path.display()))?
+    } else {
+        "# Written by zycode desktop setup.\n# The API key is NOT stored in this file: see local.env in this folder.\n\n"
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("init agent.toml: {e}"))?
+    };
+
+    doc["permission"] = toml_edit::value(permission);
+    if let Some(level) = requested_thinking {
+        doc["thinking_level"] = toml_edit::value(level);
+    } else if doc.get("thinking_level").is_none() {
+        doc["thinking_level"] = toml_edit::value("off");
+    }
+
+    if !doc.get("model").is_some_and(toml_edit::Item::is_table_like) {
+        doc["model"] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    if let Some(model_table) = doc["model"].as_table_like_mut() {
+        let set_str = |table: &mut dyn toml_edit::TableLike, key: &str, val: &str| {
+            if let Some(existing) = table.get_mut(key) {
+                *existing = toml_edit::value(val);
+            } else {
+                table.insert(key, toml_edit::value(val));
+            }
+        };
+        set_str(model_table, "provider", provider);
+        set_str(model_table, "id", model_id);
+        if let Some(url) = base_url {
+            set_str(model_table, "base_url", url);
+        } else {
+            model_table.remove("base_url");
+        }
+        set_str(model_table, "api_key_env", api_key_env);
+    }
+
+    let final_toml = doc.to_string();
+    // Verify round-trip parse before writing.
+    toml::from_str::<toml::Table>(&final_toml)
+        .map_err(|e| format!("agent.toml round-trip failed: {e}"))?;
+    atomic_write_file(&config_path, final_toml.as_bytes(), false)
+        .map_err(|e| format!("write {}: {e}", config_path.display()))?;
+
+    let local_env_path = home_dir.join("local.env");
+    let mut wrote_api_key = false;
+    if let Some(key) = api_key {
+        let old = std::fs::read_to_string(&local_env_path).unwrap_or_default();
+        let mut lines: Vec<String> = Vec::new();
+        let mut placed = false;
+        for line in old.lines() {
+            if local_env_line_key(line) == Some(api_key_env) {
+                if !placed {
+                    lines.push(format!("{api_key_env}={key}"));
+                    placed = true;
+                }
+                continue;
+            }
+            lines.push(line.to_owned());
+        }
+        if !placed {
+            lines.push(format!("{api_key_env}={key}"));
+        }
+        let mut content = lines.join("\n");
+        content.push('\n');
+        atomic_write_file(&local_env_path, content.as_bytes(), true)
+            .map_err(|e| format!("write {}: {e}", local_env_path.display()))?;
+        wrote_api_key = true;
+    }
+
+    Ok(InitialConfigResult {
+        home: home_dir.to_string_lossy().into_owned(),
+        config_path: config_path.to_string_lossy().into_owned(),
+        local_env_path: local_env_path.to_string_lossy().into_owned(),
+        wrote_api_key,
+    })
+}
+
+const SESSION_HISTORY_NO_MESSAGES_TITLE: &str = "(no messages)";
+const SESSION_HISTORY_TITLE_MAX_CHARS: usize = 100;
+const SESSION_HISTORY_PREVIEW_MAX_LINES: usize = 200;
+
+fn extract_user_message_text(msg: &serde_json::Value) -> String {
+    match msg.get("content") {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Array(blocks)) => blocks
+            .iter()
+            .filter_map(|b| {
+                if b.get("type").and_then(serde_json::Value::as_str) == Some("text") {
+                    b.get("text").and_then(serde_json::Value::as_str)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    }
+}
+
+fn normalize_session_title(raw: &str) -> Option<String> {
+    let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.is_empty() {
+        return None;
+    }
+    let count = collapsed.chars().count();
+    if count <= SESSION_HISTORY_TITLE_MAX_CHARS {
+        return Some(collapsed);
+    }
+    let truncated: String = collapsed
+        .chars()
+        .take(SESSION_HISTORY_TITLE_MAX_CHARS - 1)
+        .collect();
+    Some(format!("{}…", truncated.trim_end()))
+}
+
+fn normalize_cwd_for_compare(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches(['/', '\\']);
+    if cfg!(windows) {
+        trimmed.replace('/', "\\").to_ascii_lowercase()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn scan_jsonl_session_file(path: &Path) -> Option<crate::PersistedSessionSummary> {
+    use std::io::{BufRead, BufReader};
+    let file = std::fs::File::open(path).ok()?;
+    let modified_ms = file
+        .metadata()
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let reader = BufReader::new(file);
+    let mut lines = reader.lines();
+    let header_line = lines.next()?.ok()?;
+    let header: serde_json::Value = serde_json::from_str(&header_line).ok()?;
+    if header.get("type").and_then(serde_json::Value::as_str) != Some("session") {
+        return None;
+    }
+    let session_id = header
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let created_at = header
+        .get("timestamp")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let cwd = header
+        .get("cwd")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+
+    let mut title: Option<String> = None;
+    for line_res in lines.take(SESSION_HISTORY_PREVIEW_MAX_LINES - 1) {
+        let Ok(line) = line_res else {
+            break;
+        };
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if entry.get("type").and_then(serde_json::Value::as_str) != Some("message") {
+            continue;
+        }
+        let Some(msg) = entry.get("message") else {
+            continue;
+        };
+        if msg.get("role").and_then(serde_json::Value::as_str) != Some("user") {
+            continue;
+        }
+        let text = extract_user_message_text(msg);
+        if let Some(t) = normalize_session_title(&text) {
+            title = Some(t);
+            break;
+        }
+    }
+
+    Some(crate::PersistedSessionSummary {
+        session_id,
+        cwd,
+        title: title.unwrap_or_else(|| SESSION_HISTORY_NO_MESSAGES_TITLE.to_owned()),
+        created_at,
+        updated_at_ms: modified_ms,
+    })
+}
+
+/// Scan `<home>/sessions/*.jsonl` for persisted conversations matching `pi-agent-cli`'s `JsonlSessionRepo` format.
+///
+/// Returns newest-first summaries; corrupt/unreadable files are silently skipped so one bad file never breaks listing.
+pub fn list_persisted_sessions(
+    home_dir: &Path,
+    cwd_filter: Option<&str>,
+    limit: usize,
+) -> Vec<crate::PersistedSessionSummary> {
+    let sessions_dir = home_dir.join("sessions");
+    let Ok(rd) = std::fs::read_dir(&sessions_dir) else {
+        return Vec::new();
+    };
+    let filter_norm = cwd_filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(normalize_cwd_for_compare);
+
+    let mut out = Vec::new();
+    for entry in rd.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(OsStr::to_str) != Some("jsonl") || !path.is_file() {
+            continue;
+        }
+        let Some(summary) = scan_jsonl_session_file(&path) else {
+            continue;
+        };
+        if let Some(ref want_cwd) = filter_norm
+            && normalize_cwd_for_compare(&summary.cwd) != *want_cwd
+        {
+            continue;
+        }
+        out.push(summary);
+    }
+
+    out.sort_by(|a, b| {
+        b.updated_at_ms
+            .cmp(&a.updated_at_ms)
+            .then_with(|| b.created_at.cmp(&a.created_at))
+    });
+    if limit > 0 && out.len() > limit {
+        out.truncate(limit);
+    }
+    out
+}
+
+/// Locate a specific persisted session summary under `<home>/sessions/*.jsonl` by its canonical `session_id`.
+pub fn find_persisted_session(
+    home_dir: &Path,
+    session_id: &str,
+) -> Option<crate::PersistedSessionSummary> {
+    let sessions_dir = home_dir.join("sessions");
+    let rd = std::fs::read_dir(&sessions_dir).ok()?;
+    let suffix = format!("-{session_id}.jsonl");
+    let mut fallback_paths = Vec::new();
+    for entry in rd.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(OsStr::to_str) != Some("jsonl") || !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        if name.to_string_lossy().ends_with(&suffix) {
+            if let Some(summary) = scan_jsonl_session_file(&path)
+                && summary.session_id == session_id
+            {
+                return Some(summary);
+            }
+        } else {
+            fallback_paths.push(path);
+        }
+    }
+    for path in fallback_paths {
+        if let Some(summary) = scan_jsonl_session_file(&path)
+            && summary.session_id == session_id
+        {
+            return Some(summary);
+        }
+    }
+    None
+}
+
+/// Read persisted user/assistant messages from a JSONL session file (used as deterministic fallback in mock/test mode).
+pub fn read_persisted_session_messages(
+    home_dir: &Path,
+    session_id: &str,
+) -> Vec<crate::CommittedMessage> {
+    use std::io::{BufRead, BufReader};
+    let sessions_dir = home_dir.join("sessions");
+    let Ok(rd) = std::fs::read_dir(&sessions_dir) else {
+        return Vec::new();
+    };
+    let mut target_path: Option<PathBuf> = None;
+    for entry in rd.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(OsStr::to_str) != Some("jsonl") || !path.is_file() {
+            continue;
+        }
+        if let Some(summary) = scan_jsonl_session_file(&path)
+            && summary.session_id == session_id
+        {
+            target_path = Some(path);
+            break;
+        }
+    }
+    let Some(path) = target_path else {
+        return Vec::new();
+    };
+    let Ok(file) = std::fs::File::open(&path) else {
+        return Vec::new();
+    };
+    let reader = BufReader::new(file);
+    let mut messages = Vec::new();
+    for (idx, line_res) in reader.lines().enumerate() {
+        if idx == 0 {
+            continue;
+        }
+        let Ok(line) = line_res else {
+            break;
+        };
+        let Ok(entry) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if entry.get("type").and_then(serde_json::Value::as_str) != Some("message") {
+            continue;
+        }
+        let Some(msg) = entry.get("message") else {
+            continue;
+        };
+        let role = msg
+            .get("role")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let id = entry
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("hist-{idx}"));
+        let timestamp_ms = msg
+            .get("timestamp")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        if role == "user" {
+            let text = extract_user_message_text(msg);
+            if !text.is_empty() {
+                messages.push(crate::CommittedMessage {
+                    id,
+                    role: "user".to_owned(),
+                    text,
+                    thinking: None,
+                    timestamp_ms,
+                });
+            }
+        } else if role == "assistant" {
+            let mut text_parts = Vec::new();
+            let mut thinking_parts = Vec::new();
+            if let Some(blocks) = msg.get("content").and_then(serde_json::Value::as_array) {
+                for b in blocks {
+                    match b.get("type").and_then(serde_json::Value::as_str) {
+                        Some("text") => {
+                            if let Some(t) = b.get("text").and_then(serde_json::Value::as_str)
+                                && !t.is_empty()
+                            {
+                                text_parts.push(t);
+                            }
+                        }
+                        Some("thinking") => {
+                            if let Some(t) = b.get("thinking").and_then(serde_json::Value::as_str)
+                                && !t.is_empty()
+                            {
+                                thinking_parts.push(t);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let text = text_parts.join("");
+            let thinking = if thinking_parts.is_empty() {
+                None
+            } else {
+                Some(thinking_parts.join("\n"))
+            };
+            if !text.is_empty() || thinking.is_some() {
+                messages.push(crate::CommittedMessage {
+                    id,
+                    role: "assistant".to_owned(),
+                    text,
+                    thinking,
+                    timestamp_ms,
+                });
+            }
+        }
+    }
+    messages
+}
+
+#[cfg(test)]
+mod migration_and_setup_tests {
+    use super::*;
+
+    #[test]
+    fn migrate_legacy_home_stages_atomically_and_skips_daemon_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join(LEGACY_DIR_NAME);
+        std::fs::create_dir_all(legacy.join("daemon")).unwrap();
+        std::fs::create_dir_all(legacy.join("sessions")).unwrap();
+        std::fs::write(legacy.join("agent.toml"), "permission = \"auto\"\n").unwrap();
+        std::fs::write(legacy.join("local.env"), "OPENAI_API_KEY=sk-test\n").unwrap();
+        std::fs::write(legacy.join("sessions/s1.jsonl"), "{}\n").unwrap();
+        std::fs::write(legacy.join("daemon/daemon.token"), "secret-runtime-token\n").unwrap();
+
+        let report = migrate_legacy_home(Some(tmp.path()), false).unwrap();
+        assert!(report.copied.iter().any(|p| p == "agent.toml"));
+        assert!(report.copied.iter().any(|p| p == "local.env"));
+        assert!(report.copied.iter().any(|p| p == "sessions/s1.jsonl"));
+        assert!(!report.copied.iter().any(|p| p.starts_with("daemon/")));
+
+        let target = tmp.path().join(ZYCODE_DIR_NAME);
+        assert!(target.join("agent.toml").is_file());
+        assert!(target.join("local.env").is_file());
+        assert!(target.join(MIGRATION_MARKER).is_file());
+        assert!(!target.join("daemon").exists());
+        // Source remains intact as backup.
+        assert!(legacy.join("agent.toml").is_file());
+    }
+
+    #[test]
+    fn migrate_legacy_home_merges_into_existing_dual_home_without_overwriting() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join(LEGACY_DIR_NAME);
+        let target = tmp.path().join(ZYCODE_DIR_NAME);
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(target.join("daemon")).unwrap();
+        std::fs::write(legacy.join("agent.toml"), "permission = \"auto\"\n").unwrap();
+        std::fs::write(legacy.join("notes.txt"), "old\n").unwrap();
+        std::fs::write(target.join("notes.txt"), "new\n").unwrap();
+
+        let report = migrate_legacy_home(Some(tmp.path()), false).unwrap();
+        assert!(report.copied.iter().any(|p| p == "agent.toml"));
+        assert!(report.skipped_existing.iter().any(|p| p == "notes.txt"));
+        assert_eq!(
+            std::fs::read_to_string(target.join("notes.txt")).unwrap(),
+            "new\n"
+        );
+        assert!(target.join(MIGRATION_MARKER).is_file());
+    }
+
+    #[test]
+    fn save_initial_agent_config_writes_valid_toml_and_private_local_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+        let res = save_initial_agent_config(
+            &home,
+            &InitialConfigRequest {
+                provider: "openai".to_owned(),
+                model_id: "gpt-4.1".to_owned(),
+                base_url: Some("https://api.openai.com/v1".to_owned()),
+                api_key_env: "OPENAI_API_KEY".to_owned(),
+                api_key: Some("sk-secret-123".to_owned()),
+                permission: Some("auto".to_owned()),
+                thinking_level: Some("medium".to_owned()),
+            },
+        )
+        .unwrap();
+        assert!(res.wrote_api_key);
+        let toml_text = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+        assert!(!toml_text.contains("sk-secret-123"));
+        let env_text = std::fs::read_to_string(home.join("local.env")).unwrap();
+        assert!(env_text.contains("OPENAI_API_KEY=sk-secret-123"));
+
+        let overview = inspect_agent_config(&home);
+        assert!(overview.config_exists);
+        assert!(overview.has_model);
+        assert!(overview.has_api_key);
+        assert_eq!(overview.provider.as_deref(), Some("openai"));
+        assert_eq!(overview.model_id.as_deref(), Some("gpt-4.1"));
+        assert_eq!(overview.permission.as_deref(), Some("auto"));
+        assert_eq!(overview.thinking_level.as_deref(), Some("medium"));
+    }
+
+    #[test]
+    fn inspect_agent_config_supports_legacy_fallbacks_and_excludes_mock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join(".pi-python");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(
+            legacy.join("agent.toml"),
+            "[model]\nprovider = \"deepseek\"\nmodel_id = \"deepseek-chat\"\n",
+        )
+        .unwrap();
+        std::fs::write(legacy.join("local.env"), "DEEPSEEK_API_KEY=sk-ds-test\n").unwrap();
+
+        let overview = inspect_agent_config(&legacy);
+        assert!(overview.has_model);
+        assert!(overview.has_api_key);
+        assert_eq!(overview.provider.as_deref(), Some("deepseek"));
+        assert_eq!(overview.model_id.as_deref(), Some("deepseek-chat"));
+
+        // provider = "mock" must NOT count as a configured real model.
+        std::fs::write(
+            legacy.join("agent.toml"),
+            "[model]\nprovider = \"mock\"\nid = \"mock\"\n",
+        )
+        .unwrap();
+        let mock_overview = inspect_agent_config(&legacy);
+        assert!(!mock_overview.has_model);
+    }
+
+    #[test]
+    fn list_persisted_sessions_scans_jsonl_history_and_reads_messages() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".pi-python");
+        let sessions = home.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+
+        let s1 = sessions.join("20261201T100000000Z-sess-1.jsonl");
+        std::fs::write(
+            &s1,
+            concat!(
+                "{\"type\":\"session\",\"version\":3,\"id\":\"sess-1\",\"timestamp\":\"2026-12-01T10:00:00Z\",\"cwd\":\"/proj/a\"}\n",
+                "{\"type\":\"message\",\"id\":\"m1\",\"parentId\":null,\"timestamp\":\"2026-12-01T10:00:01Z\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"你好   世界\\n第二行\"}],\"timestamp\":1700000001000}}\n",
+                "{\"type\":\"message\",\"id\":\"m2\",\"parentId\":\"m1\",\"timestamp\":\"2026-12-01T10:00:02Z\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"先思考\"},{\"type\":\"text\",\"text\":\"你好！有什么可以帮你？\"}],\"timestamp\":1700000002000}}\n"
+            ),
+        )
+        .unwrap();
+
+        // Corrupt file must be skipped cleanly without breaking valid sessions.
+        std::fs::write(sessions.join("corrupt.jsonl"), "not-json\n").unwrap();
+
+        let listed = list_persisted_sessions(&home, None, 50);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].session_id, "sess-1");
+        assert_eq!(listed[0].cwd, "/proj/a");
+        assert_eq!(listed[0].title, "你好 世界 第二行");
+
+        let filtered_hit = list_persisted_sessions(&home, Some("/proj/a"), 50);
+        assert_eq!(filtered_hit.len(), 1);
+        let filtered_miss = list_persisted_sessions(&home, Some("/proj/b"), 50);
+        assert!(filtered_miss.is_empty());
+
+        let found = find_persisted_session(&home, "sess-1").expect("find sess-1");
+        assert_eq!(found.title, "你好 世界 第二行");
+
+        let msgs = read_persisted_session_messages(&home, "sess-1");
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[0].text, "你好   世界\n第二行");
+        assert_eq!(msgs[1].role, "assistant");
+        assert_eq!(msgs[1].thinking.as_deref(), Some("先思考"));
+        assert_eq!(msgs[1].text, "你好！有什么可以帮你？");
+    }
+
+    #[test]
+    fn save_initial_agent_config_preserves_comments_and_existing_thinking_level() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+        std::fs::create_dir_all(&home).unwrap();
+        let initial = concat!(
+            "# Top user comment\n",
+            "thinking_level = \"xhigh\" # keep my level\n",
+            "permission = \"ask\"\n",
+            "\n",
+            "[custom]\n",
+            "flag = true\n",
+            "\n",
+            "[model]\n",
+            "# Model comment\n",
+            "provider = \"openai\"\n",
+            "id = \"gpt-4o\"\n",
+            "api_key_env = \"OPENAI_API_KEY\"\n",
+        );
+        std::fs::write(home.join("agent.toml"), initial).unwrap();
+
+        let res = save_initial_agent_config(
+            &home,
+            &InitialConfigRequest {
+                provider: "openai".to_owned(),
+                model_id: "gpt-4.1".to_owned(),
+                base_url: Some("https://api.openai.com/v1".to_owned()),
+                api_key_env: "OPENAI_API_KEY".to_owned(),
+                api_key: None,
+                permission: Some("auto".to_owned()),
+                thinking_level: None,
+            },
+        )
+        .expect("save config");
+        assert!(res.config_path.ends_with("agent.toml"));
+
+        let updated = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+        assert!(updated.contains("# Top user comment"));
+        assert!(updated.contains("# Model comment"));
+        assert!(updated.contains("thinking_level = \"xhigh\""));
+        assert!(updated.contains("permission = \"auto\""));
+        assert!(updated.contains("id = \"gpt-4.1\""));
+        assert!(updated.contains("[custom]"));
+        assert!(updated.find("[custom]").unwrap() < updated.find("[model]").unwrap());
+    }
+
+    #[test]
+    fn migrate_legacy_home_respects_session_lock_and_trims_partial_jsonl() {
+        let tmp = tempfile::tempdir().unwrap();
+        let legacy = tmp.path().join(LEGACY_DIR_NAME);
+        let sessions = legacy.join("sessions");
+        let locks = sessions.join(SESSION_LOCK_DIR);
+        std::fs::create_dir_all(&locks).unwrap();
+        std::fs::write(
+            sessions.join("s1.jsonl"),
+            "{\"type\":\"session\",\"id\":\"s1\"}\n{\"type\":\"message\",\"partial\":",
+        )
+        .unwrap();
+        let lock_file_path = locks.join("s1.jsonl.lock");
+        std::fs::write(&lock_file_path, "{\"pid\":99999}\n").unwrap();
+
+        let holder = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_file_path)
+            .unwrap();
+        assert!(try_os_lock_file(&holder));
+        let report = migrate_legacy_home(Some(tmp.path()), false).expect("migrate");
+        os_unlock_file(&holder);
+        drop(holder);
+
+        let target = tmp.path().join(ZYCODE_DIR_NAME);
+        assert!(report.copied.contains(&"sessions/s1.jsonl".to_owned()));
+        assert!(!target.join("sessions").join(SESSION_LOCK_DIR).exists());
+        assert_eq!(
+            std::fs::read_to_string(target.join("sessions").join("s1.jsonl")).unwrap(),
+            "{\"type\":\"session\",\"id\":\"s1\"}\n"
+        );
+    }
+
+    #[test]
+    fn save_initial_agent_config_preserves_inline_model_table_extra_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("agent.toml"),
+            "model = { provider = \"openai\", id = \"a\", api_key_env = \"K\", context_window = 128000 }\n",
+        )
+        .unwrap();
+
+        save_initial_agent_config(
+            &home,
+            &InitialConfigRequest {
+                provider: "openai".to_owned(),
+                model_id: "gpt-4.1".to_owned(),
+                base_url: None,
+                api_key_env: "OPENAI_API_KEY".to_owned(),
+                api_key: None,
+                permission: Some("ask".to_owned()),
+                thinking_level: None,
+            },
+        )
+        .expect("save inline model");
+
+        let updated = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+        let parsed: toml::Table = toml::from_str(&updated).unwrap();
+        let model = parsed["model"].as_table().unwrap();
+        assert_eq!(model["id"].as_str(), Some("gpt-4.1"));
+        assert_eq!(model["api_key_env"].as_str(), Some("OPENAI_API_KEY"));
+        assert_eq!(model["context_window"].as_integer(), Some(128000));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn migrate_legacy_home_force_preserves_existing_real_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ext_real = tmp.path().join("dotfiles").join("pi-ext");
+        std::fs::create_dir_all(&ext_real).unwrap();
+        let legacy = tmp.path().join(LEGACY_DIR_NAME);
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::os::unix::fs::symlink(&ext_real, legacy.join("extensions")).unwrap();
+
+        let target = tmp.path().join(ZYCODE_DIR_NAME);
+        std::fs::create_dir_all(target.join("extensions")).unwrap();
+        std::fs::write(
+            target.join("extensions").join("only_in_zycode.py"),
+            "# keep me\n",
+        )
+        .unwrap();
+
+        let report = migrate_legacy_home(Some(tmp.path()), true).expect("force migrate");
+        assert!(report.skipped_existing.contains(&"extensions".to_owned()));
+        assert!(!report.overwritten.contains(&"extensions".to_owned()));
+        let dst_meta = std::fs::symlink_metadata(target.join("extensions")).unwrap();
+        assert!(dst_meta.is_dir());
+        assert!(!dst_meta.file_type().is_symlink());
+        assert_eq!(
+            std::fs::read_to_string(target.join("extensions").join("only_in_zycode.py")).unwrap(),
+            "# keep me\n"
+        );
+    }
+}

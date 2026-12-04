@@ -24,7 +24,7 @@ fn apply_fixture_env(cmd: &mut Command, home: &Path, grok_home: &Path, workspace
         .env(HOME_ENV, home.as_os_str())
         .env(GROK_HOME_ENV, grok_home.as_os_str())
         .env("HOME", home.as_os_str())
-        .env("GROK_HOME", grok_home.as_os_str());
+        .env("ZYCODE_HOME", grok_home.as_os_str());
 }
 
 /// Re-invoke this test binary as a subprocess driving `profile` over `targets`
@@ -265,7 +265,7 @@ fn subprocess_entry() {
     // SAFETY: isolated subprocess; set before sandbox/config first use.
     unsafe {
         std::env::set_var("HOME", &home);
-        std::env::set_var("GROK_HOME", &grok_home);
+        std::env::set_var("ZYCODE_HOME", &grok_home);
     }
 
     match scenario.as_str() {

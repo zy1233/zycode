@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "zycode-nshm",
+      "version": "0.1.0",
+      "path": "ext/zycode-nshm",
+      "module": "zycode-nshm"
+    }
+  ]
+}

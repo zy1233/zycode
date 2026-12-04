@@ -168,7 +168,12 @@ async def play(
     )
     work = home / "project"
     work.mkdir()
-    env = {**os.environ, "PI_HOME": str(home), "SMOKE_API_KEY": "not-a-key"}
+    env = {
+        **os.environ,
+        "ZYCODE_HOME": str(home),
+        "PI_HOME": str(home),
+        "SMOKE_API_KEY": "not-a-key",
+    }
     env.pop("PI_USE_MOCK", None)
     client = Client()
     program, *args = command

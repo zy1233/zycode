@@ -1,0 +1,358 @@
+name: Desktop App (NSH)
+
+# Phase 1.0 Spike & Desktop ADE CI for apps/zycode-app (longbridge/nsh TSX + Rust ext/zycode-nshm).
+# Runs nsh check, nsh test (Rust + headless TSX), and nsh package across Linux, macOS, and Windows,
+# uploading packaged artifacts for physical desktop verification (including Gate 3 CJK IME sign-off).
+
+on:
+  pull_request:
+    paths:
+      - "apps/zycode-app/**"
+      - "crates/zycode-protocol/**"
+      - "crates/zycode-client/**"
+      - "crates/zycode-daemon/**"
+      - "vscode/agent-assets.json"
+      - ".github/workflows/desktop-app.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/zycode-app/**"
+      - "crates/zycode-protocol/**"
+      - "crates/zycode-client/**"
+      - "crates/zycode-daemon/**"
+      - "vscode/agent-assets.json"
+      - ".github/workflows/desktop-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NSH_VERSION: v0.7.2
+  NSH_SHA256_LINUX_X86_64: cb087e1e6afeb4ce4c2e70d8f803ccffe376b0a73d48605e492ec50fbbd45bec
+  NSH_SHA256_MACOS_ARM64: cac434767b137f0ba98e4bf609bcffa3daaa87f858c0036235a4be4a36986a42
+  NSH_SHA256_MACOS_X86_64: b90c0d60e28cf48576b0bd39f0273755288ab3b30dde7373bfa373247534796b
+  NSH_SHA256_WINDOWS_X86_64: f22684757c75e744a3ede334ee0f3c395970f81e975349f33295d61734b7d640
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  desktop-spike:
+    name: ${{ matrix.os }} (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+            artifact_file: zycode-linux.tar.gz
+            agent_target: linux-x64
+          - os: macos-latest
+            target: macos
+            artifact_file: zycode-macos.tar.gz
+            agent_target: darwin-arm64
+          - os: windows-latest
+            target: windows
+            artifact_file: zycode-setup.exe
+            agent_target: win32-x64
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux GTK 4.14+ dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libgtk-4-dev clang xvfb pkg-config
+          pkg-config --modversion gtk4
+
+      - name: Install SHA-256 verified NSH ${{ env.NSH_VERSION }} (Unix)
+        if: matrix.target != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCH="$(uname -m)"
+          if [ "${{ matrix.target }}" = "linux" ]; then
+            if [ "$ARCH" != "x86_64" ]; then
+              echo "Unsupported Linux architecture for pinned NSH: $ARCH" >&2
+              exit 1
+            fi
+            ASSET="nsh-linux-x86_64.tar.gz"
+            EXPECTED_SHA="${NSH_SHA256_LINUX_X86_64}"
+          else
+            if [ "$ARCH" = "arm64" ]; then
+              ASSET="nsh-macos-arm64.tar.gz"
+              EXPECTED_SHA="${NSH_SHA256_MACOS_ARM64}"
+            elif [ "$ARCH" = "x86_64" ]; then
+              ASSET="nsh-macos-x86_64.tar.gz"
+              EXPECTED_SHA="${NSH_SHA256_MACOS_X86_64}"
+            else
+              echo "Unsupported macOS architecture for pinned NSH: $ARCH" >&2
+              exit 1
+            fi
+          fi
+          URL="https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/${ASSET}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          curl -fsSL --retry 3 -o "$TMP_DIR/$ASSET" "$URL"
+          if command -v sha256sum >/dev/null 2>&1; then
+            ACTUAL_SHA="$(sha256sum "$TMP_DIR/$ASSET" | awk '{print $1}')"
+          else
+            ACTUAL_SHA="$(shasum -a 256 "$TMP_DIR/$ASSET" | awk '{print $1}')"
+          fi
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "SHA-256 mismatch for $ASSET: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
+            exit 1
+          fi
+          mkdir -p "$TMP_DIR/extract"
+          tar -xzf "$TMP_DIR/$ASSET" -C "$TMP_DIR/extract"
+          if [ -d "$TMP_DIR/extract/nsh/bin" ]; then
+            SRC_DIR="$TMP_DIR/extract/nsh"
+          elif [ -d "$TMP_DIR/extract/bin" ]; then
+            SRC_DIR="$TMP_DIR/extract"
+          else
+            echo "Unexpected archive layout in $ASSET" >&2
+            ls -la "$TMP_DIR/extract" >&2
+            exit 1
+          fi
+          DEST="$HOME/.nsh/dist"
+          rm -rf "$DEST"
+          mkdir -p "$(dirname "$DEST")" "$HOME/.local/bin"
+          mv "$SRC_DIR" "$DEST"
+          chmod +x "$DEST/bin/nsh"
+          ln -sf "$DEST/bin/nsh" "$HOME/.local/bin/nsh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+
+      - name: Install SHA-256 verified NSH ${{ env.NSH_VERSION }} (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $asset = "nsh-windows-x86_64.zip"
+          $expectedSha = $env:NSH_SHA256_WINDOWS_X86_64.ToLowerInvariant()
+          $url = "https://github.com/longbridge/nsh/releases/download/$($env:NSH_VERSION)/$asset"
+          $tmpDir = Join-Path $env:RUNNER_TEMP "nsh-download"
+          if (Test-Path $tmpDir) { Remove-Item $tmpDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $tmpDir | Out-Null
+          $archive = Join-Path $tmpDir $asset
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualSha = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha -ne $expectedSha) {
+            throw "SHA-256 mismatch for ${asset}: expected $expectedSha, got $actualSha"
+          }
+          $extractDir = Join-Path $tmpDir "extract"
+          Expand-Archive -Path $archive -DestinationPath $extractDir -Force
+          if (Test-Path (Join-Path $extractDir "nsh\bin\nsh.exe")) {
+            $srcDir = Join-Path $extractDir "nsh"
+          } elseif (Test-Path (Join-Path $extractDir "bin\nsh.exe")) {
+            $srcDir = $extractDir
+          } else {
+            Get-ChildItem $extractDir | Format-Table | Out-String | Write-Error
+            throw "Unexpected archive layout in $asset"
+          }
+          $dest = Join-Path $env:LOCALAPPDATA "nsh"
+          if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+          Move-Item -Path $srcDir -Destination $dest
+          Remove-Item $tmpDir -Recurse -Force
+          "$dest\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          & "$dest\bin\nsh.exe" --version
+
+      - name: Configure Windows build environment
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RUST_MIN_STACK=268435456" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Setup Python for real pi-python Desktop ADE E2E (Linux)
+        if: matrix.target == 'linux'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install pi-python editable packages for real Desktop ADE E2E (Linux)
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli"
+          echo "PI_E2E_PYTHON=$(which python)" >> "$GITHUB_ENV"
+
+      - name: Build standalone zycode-daemon for ADE E2E tests
+        working-directory: crates
+        run: cargo build --bin zycode-daemon
+
+      - name: Check Rust nshm & TSX types
+        run: nsh check apps/zycode-app
+
+      - name: Run Rust unit tests & headless TSX ADE E2E + Spike Gates
+        run: nsh test apps/zycode-app -v
+
+      - name: Package standalone native app (${{ matrix.target }})
+        run: nsh package apps/zycode-app --target ${{ matrix.target }} -o apps/zycode-app/dist/${{ matrix.target }}
+
+      - name: Build release zycode-daemon for desktop bundle
+        working-directory: crates
+        run: cargo build --release --bin zycode-daemon
+
+      - name: Fetch SHA-256 verified standalone zycode-agent (${{ matrix.target }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET="${{ matrix.agent_target }}"
+          if [ "${{ matrix.target }}" = "macos" ]; then
+            if [ "$(uname -m)" = "arm64" ]; then
+              TARGET="darwin-arm64"
+            else
+              TARGET="darwin-x64"
+            fi
+          fi
+          node -e "import('./vscode/scripts/fetch-agent.mjs').then(m => m.installAgent('${TARGET}')).then(p => console.log('Installed verified agent:', p))"
+          ls -lh vscode/bin/
+
+      - name: Co-locate zycode-daemon & zycode-agent and archive packaged app (Unix)
+        if: matrix.target != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DAEMON="crates/target/release/zycode-daemon"
+          AGENT="vscode/bin/zycode-agent"
+          DIST="apps/zycode-app/dist/${{ matrix.target }}"
+          OUT="apps/zycode-app/dist/upload-${{ matrix.target }}"
+          test -f "$AGENT"
+          rm -rf "$OUT"
+          mkdir -p "$OUT"
+          if [ "${{ matrix.target }}" = "linux" ]; then
+            test -d "$DIST/zycode"
+            cp "$DAEMON" "$DIST/zycode/zycode-daemon"
+            cp "$AGENT" "$DIST/zycode/zycode-agent"
+            chmod +x "$DIST/zycode/zycode-daemon" "$DIST/zycode/zycode-agent" "$DIST/zycode/zycode"
+            tar -C "$DIST" -czf "$OUT/zycode-linux.tar.gz" zycode
+          fi
+          if [ "${{ matrix.target }}" = "macos" ]; then
+            APP_NAMES=()
+            for app_bundle in "$DIST"/*.app; do
+              if [ -d "$app_bundle/Contents/MacOS" ]; then
+                cp "$DAEMON" "$app_bundle/Contents/MacOS/zycode-daemon"
+                cp "$AGENT" "$app_bundle/Contents/MacOS/zycode-agent"
+                chmod +x "$app_bundle/Contents/MacOS/zycode-daemon" "$app_bundle/Contents/MacOS/zycode-agent"
+                # Re-sign bundle ad-hoc after injecting daemon + agent so Apple Silicon does not SIGKILL.
+                codesign --force --deep --sign - "$app_bundle"
+                codesign --verify --deep --strict "$app_bundle"
+                APP_NAMES+=("$(basename "$app_bundle")")
+              fi
+            done
+            if [ "${#APP_NAMES[@]}" -eq 0 ]; then
+              echo "No macOS .app bundle found under $DIST" >&2
+              exit 1
+            fi
+            tar -C "$DIST" -czf "$OUT/zycode-macos.tar.gz" "${APP_NAMES[@]}"
+          fi
+          ls -lh "$OUT"
+
+      - name: Bundle zycode-daemon.exe & zycode-agent.exe into Windows installer & smoke-verify
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $daemon = "crates\target\release\zycode-daemon.exe"
+          $agent = "vscode\bin\zycode-agent.exe"
+          $dist = "apps\zycode-app\dist\windows"
+          $appDir = Join-Path $dist "zycode"
+          $iss = Join-Path $dist "zycode.iss"
+          $setupExe = Join-Path $dist "zycode-setup.exe"
+          $out = "apps\zycode-app\dist\upload-windows"
+
+          if (-not (Test-Path $daemon)) { throw "Missing release daemon: $daemon" }
+          if (-not (Test-Path $agent)) { throw "Missing verified standalone agent: $agent" }
+          if (-not (Test-Path (Join-Path $appDir "zycode.exe"))) { throw "Missing packaged app: $appDir\zycode.exe" }
+          if (-not (Test-Path $iss)) { throw "Missing Inno Setup script: $iss" }
+
+          # Inject zycode-daemon.exe and zycode-agent.exe beside zycode.exe before compiling the Inno Setup installer.
+          Copy-Item $daemon (Join-Path $appDir "zycode-daemon.exe") -Force
+          Copy-Item $agent (Join-Path $appDir "zycode-agent.exe") -Force
+
+          # Drop the pre-daemon installer, prior ISCC Output dir, and portable zip so only the rebuilt installer ships.
+          Remove-Item $setupExe -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dist "Output") -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item (Join-Path $dist "zycode.zip") -Force -ErrorAction SilentlyContinue
+
+          # Locate Inno Setup 6 compiler (ISCC.exe) and rebuild zycode-setup.exe with daemon + agent included.
+          $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          $iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
+          if (-not $iscc) {
+            $candidates = @()
+            if (${env:ProgramFiles(x86)}) { $candidates += Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe" }
+            if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe" }
+            if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe" }
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe (Inno Setup 6) not found" }
+
+          Write-Host "Rebuilding Windows installer with $iscc using $iss"
+          & $iscc $iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
+          $rebuiltSetup = Join-Path $dist "Output\zycode-setup.exe"
+          if (-not (Test-Path $rebuiltSetup)) { $rebuiltSetup = $setupExe }
+          if (-not (Test-Path $rebuiltSetup)) {
+            throw "Rebuilt installer missing under $dist\Output or $dist"
+          }
+
+          # Smoke-test silent installation and verify zycode.exe + zycode-daemon.exe + zycode-agent.exe are installed side-by-side.
+          $smokeDir = Join-Path $env:RUNNER_TEMP "zycode-install-smoke"
+          if (Test-Path $smokeDir) { Remove-Item $smokeDir -Recurse -Force }
+          $installProc = Start-Process -FilePath $rebuiltSetup -ArgumentList @(
+            "/VERYSILENT",
+            "/SUPPRESSMSGBOXES",
+            "/NORESTART",
+            "/NOICONS",
+            "/DIR=`"$smokeDir`""
+          ) -Wait -PassThru
+          if ($installProc.ExitCode -ne 0) {
+            throw "Silent installer smoke test failed with exit code $($installProc.ExitCode)"
+          }
+          $installedApp = Join-Path $smokeDir "zycode.exe"
+          $installedDaemon = Join-Path $smokeDir "zycode-daemon.exe"
+          $installedAgent = Join-Path $smokeDir "zycode-agent.exe"
+          if (-not (Test-Path $installedApp)) { throw "zycode.exe missing after install in $smokeDir" }
+          if (-not (Test-Path $installedDaemon)) { throw "zycode-daemon.exe missing after install in $smokeDir" }
+          if (-not (Test-Path $installedAgent)) { throw "zycode-agent.exe missing after install in $smokeDir" }
+          & $installedDaemon --version
+          if ($LASTEXITCODE -ne 0) { throw "Installed zycode-daemon.exe --version failed ($LASTEXITCODE)" }
+          $uninst = Join-Path $smokeDir "unins000.exe"
+          if (Test-Path $uninst) {
+            Start-Process -FilePath $uninst -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait | Out-Null
+          }
+
+          # Stage ONLY the single standalone installer executable (uploaded directly via archive: false).
+          if (Test-Path $out) { Remove-Item $out -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item $rebuiltSetup (Join-Path $out "zycode-setup.exe") -Force
+          Get-ChildItem -Path $out
+
+      - name: Linux headless GTK 4 smoke launch
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=$(find apps/zycode-app/dist/linux -maxdepth 3 -type f -executable -name 'zycode' | head -n 1)
+          test -n "$BIN"
+          ls -lh "$BIN" "$(dirname "$BIN")/zycode-daemon" "$(dirname "$BIN")/zycode-agent"
+          ldd "$BIN" | head -n 30
+          timeout 5s xvfb-run -a "$BIN" || [ $? -eq 124 ]
+
+      - name: Upload packaged desktop artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: apps/zycode-app/dist/upload-${{ matrix.target }}/${{ matrix.artifact_file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14

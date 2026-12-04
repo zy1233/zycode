@@ -647,7 +647,7 @@ fn base_pager_command(
     command
         .env_clear()
         .env("HOME", home)
-        .env("GROK_HOME", grok_home)
+        .env("ZYCODE_HOME", grok_home)
         .env("SHELL", shell)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("TERM", "xterm-256color")

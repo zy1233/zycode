@@ -33,8 +33,10 @@ afterEach(async () => {
 });
 
 function start(toolCall: Record<string, unknown>, permission: string) {
+  const home = tempDir(dirs, "pihome-");
   setEnv({
-    PI_HOME: tempDir(dirs, "pihome-"),
+    ZYCODE_HOME: home,
+    PI_HOME: home,
     PI_USE_MOCK: "1",
     PI_TEST_PERMISSION: permission,
     PI_TEST_TOOL_CALL: JSON.stringify(toolCall),

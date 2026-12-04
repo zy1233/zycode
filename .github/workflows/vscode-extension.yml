@@ -18,6 +18,7 @@ on:
     paths:
       - ".github/workflows/vscode-extension.yml"
       - "vscode/**"
+      - "tests/conformance/home-dir-vectors.json"
   workflow_dispatch:
     inputs:
       publish:

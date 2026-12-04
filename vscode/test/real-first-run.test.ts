@@ -87,6 +87,7 @@ const SETUP_FIRST: (port: number, key: string) => Typed[] = (port, key) => [
 function start(extra: { home?: string; folder?: string; setup?: TestHostOptions["setup"] } = {}) {
   const home = extra.home ?? tempDir(dirs, "pihome-");
   setEnv({
+    ZYCODE_HOME: home,
     PI_HOME: home,
     PI_USE_MOCK: undefined,
     PI_TEST_PERMISSION: undefined,

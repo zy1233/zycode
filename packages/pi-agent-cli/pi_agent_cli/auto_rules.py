@@ -460,7 +460,7 @@ class _Env:
             return Reason.SECRETS, "path.secret_name"
         if ".git" in parts:
             return Reason.PROTECTED_PATH, "path.git_dir"
-        if ".pi" in parts or ".pi-python" in parts:
+        if ".pi" in parts or ".pi-python" in parts or ".zycode" in parts:
             return Reason.PROTECTED_PATH, "path.pi_dir"
         if base == ".gitmodules":
             return Reason.PROTECTED_PATH, "path.gitmodules"
@@ -1332,7 +1332,8 @@ _GLOB_PROBES = (
             ".env .env.local .envrc .ssh .aws .gnupg .kube .git .pi .pi-python .gitmodules "
             ".netrc _netrc .npmrc .pypirc .yarnrc .pgpass .git-credentials .htpasswd .docker "
             ".azure .oci .config id_rsa id_dsa id_ecdsa id_ed25519 id_rsa.pub credentials "
-            "kubeconfig authorized_keys known_hosts .bash_history terraform.tfstate"
+            "kubeconfig authorized_keys known_hosts .bash_history terraform.tfstate "
+            ".zycode"
         )
     ),
     *sorted(_SHELL_START),

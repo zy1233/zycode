@@ -71,7 +71,7 @@ packages = ["pi_agent_core"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["pi_agent_core/tests", "packages/pi-agent-harness/tests", "packages/pi-agent-cli/tests", "packages/pi-web-access/tests", "packages/pi-goal-x/tests", "packages/pi-dynamic-workflows/tests", "packages/pi-mcp/tests", "packages/pi-codemode/tests", "packages/pi-chat-gateway/tests", "scripts/tests"]
+testpaths = ["pi_agent_core/tests", "packages/pi-agent-harness/tests", "packages/pi-agent-cli/tests", "packages/pi-web-access/tests", "packages/pi-goal-x/tests", "packages/pi-dynamic-workflows/tests", "packages/pi-mcp/tests", "packages/pi-codemode/tests", "packages/pi-chat-gateway/tests", "scripts/tests", "tests/conformance"]
 # Live-API tests are left out of a plain run; `pytest -m real_llm ...` selects them (the last -m wins).
 addopts = "-m 'not real_llm'"
 markers = ["real_llm: tests that hit a live LLM API (left out of a plain run; select with -m real_llm)"]

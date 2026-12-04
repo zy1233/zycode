@@ -135,7 +135,7 @@ fn run_profile(profile: &str) {
         .env(ROOT_ENV, root.as_os_str())
         .env(PROFILE_ENV, profile)
         .env("HOME", root.join("home"))
-        .env("GROK_HOME", root.join("grok-home"))
+        .env("ZYCODE_HOME", root.join("grok-home"))
         .env("PI_HOME", root.join("grok-home"))
         .arg("--ignored")
         .arg("--exact")

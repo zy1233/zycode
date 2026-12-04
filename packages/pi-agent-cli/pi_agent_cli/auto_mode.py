@@ -230,7 +230,9 @@ def context_problems(ctx: AutoContext) -> list[str]:
     if not is_absolute_folder(ctx.home_dir):
         problems.append("The home folder is not known, or it is not an absolute path.")
     if not is_absolute_folder(ctx.pi_home):
-        problems.append("The folder of the agent's own files (PI_HOME) is not an absolute path.")
+        problems.append(
+            "The folder of the agent's own files (ZYCODE_HOME / PI_HOME) is not an absolute path."
+        )
     problems.extend(
         f"extra_roots in [auto] has a folder that is not absolute: {root!r}."
         for root in ctx.extra_roots

@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "spec": "docs/specs/2026-11-25-zycode-refactor-and-roadmap.md#323-事件重放daemon_epoch-纪元与-gap-true-快照重同步协议rm-1",
+  "description": "RM-1 zycode-daemon bounded ring buffer + daemon_epoch + gap:true SessionStateSnapshot contract vectors.",
+  "defaults": {
+    "max_events": 2048,
+    "max_bytes": 8388608
+  },
+  "snapshot_required_fields": [
+    "snapshot_seq",
+    "daemon_epoch",
+    "committed_messages",
+    "in_flight_assistant",
+    "running_tools",
+    "pending_approvals",
+    "pending_steers",
+    "session_meta"
+  ],
+  "attach_cases": [
+    {
+      "id": "initial_attach_returns_gap_snapshot",
+      "daemon_epoch": "ep-1",
+      "oldest_seq": 1,
+      "latest_seq": 10,
+      "request": {"last_epoch": null, "after_seq": null},
+      "expected_gap": true
+    },
+    {
+      "id": "incremental_replay_within_buffer",
+      "daemon_epoch": "ep-1",
+      "oldest_seq": 1,
+      "latest_seq": 10,
+      "request": {"last_epoch": "ep-1", "after_seq": 6},
+      "expected_gap": false,
+      "expected_replay_seqs": [7, 8, 9, 10]
+    },
+    {
+      "id": "incremental_exact_boundary_oldest_minus_one",
+      "daemon_epoch": "ep-1",
+      "oldest_seq": 453,
+      "latest_seq": 2500,
+      "request": {"last_epoch": "ep-1", "after_seq": 452},
+      "expected_gap": false
+    },
+    {
+      "id": "incremental_already_at_latest",
+      "daemon_epoch": "ep-1",
+      "oldest_seq": 1,
+      "latest_seq": 10,
+      "request": {"last_epoch": "ep-1", "after_seq": 10},
+      "expected_gap": false,
+      "expected_replay_seqs": []
+    },
+    {
+      "id": "ring_buffer_overflow_returns_gap_snapshot",
+      "daemon_epoch": "ep-1",
+      "oldest_seq": 453,
+      "latest_seq": 2500,
+      "request": {"last_epoch": "ep-1", "after_seq": 100},
+      "expected_gap": true
+    },
+    {
+      "id": "daemon_restart_epoch_mismatch_returns_gap_snapshot",
+      "daemon_epoch": "ep-2",
+      "oldest_seq": 1,
+      "latest_seq": 5,
+      "request": {"last_epoch": "ep-1", "after_seq": 3},
+      "expected_gap": true
+    },
+    {
+      "id": "ahead_of_latest_seq_returns_gap_snapshot",
+      "daemon_epoch": "ep-1",
+      "oldest_seq": 1,
+      "latest_seq": 10,
+      "request": {"last_epoch": "ep-1", "after_seq": 99},
+      "expected_gap": true
+    }
+  ]
+}

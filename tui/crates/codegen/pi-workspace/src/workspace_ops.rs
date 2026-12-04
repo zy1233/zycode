@@ -272,11 +272,13 @@ fn repos_manifest_search_dirs(start: &std::path::Path) -> Vec<std::path::PathBuf
     let rel = pi_workspace_types::rpc::repos::REPOS_MANIFEST_RELATIVE_PATH;
     #[allow(deprecated)]
     let home = std::env::home_dir();
-    let mut global_manifests = Vec::with_capacity(2);
-    if let Some(v) = std::env::var_os("GROK_HOME")
-        && !v.is_empty()
-    {
-        global_manifests.push(std::path::PathBuf::from(v).join("repos.json"));
+    let mut global_manifests = Vec::with_capacity(3);
+    for env_name in ["ZYCODE_HOME", "PI_HOME"] {
+        if let Some(v) = std::env::var_os(env_name)
+            && !v.is_empty()
+        {
+            global_manifests.push(std::path::PathBuf::from(v).join("repos.json"));
+        }
     }
     if let Some(user_home) = pi_config::user_grok_home() {
         global_manifests.push(user_home.join("repos.json"));
@@ -1915,7 +1917,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home = crate::TestEnvGuard::set("HOME", home.path());
-        let _unset_grok = crate::TestEnvGuard::unset("GROK_HOME");
+        let _unset_zycode = crate::TestEnvGuard::unset("ZYCODE_HOME");
+        let _unset_pi = crate::TestEnvGuard::unset("PI_HOME");
         let dirs = repos_manifest_search_dirs(std::path::Path::new("/workspace/app"));
         assert_eq!(
             dirs,
@@ -1931,7 +1934,8 @@ mod tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let _home = crate::TestEnvGuard::unset("HOME");
-        let _unset_grok = crate::TestEnvGuard::unset("GROK_HOME");
+        let _unset_zycode = crate::TestEnvGuard::unset("ZYCODE_HOME");
+        let _unset_pi = crate::TestEnvGuard::unset("PI_HOME");
         let dirs = repos_manifest_search_dirs(std::path::Path::new("/workspace/app"));
         assert!(
             dirs.contains(&std::path::PathBuf::from("/workspace/app")),
@@ -1949,7 +1953,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home = crate::TestEnvGuard::set("HOME", home.path());
-        let _unset_grok = crate::TestEnvGuard::unset("GROK_HOME");
+        let _unset_zycode = crate::TestEnvGuard::unset("ZYCODE_HOME");
+        let _unset_pi = crate::TestEnvGuard::unset("PI_HOME");
         let start = home.path().join("src").join("org").join("app");
         let dirs = repos_manifest_search_dirs(&start);
         assert!(dirs.contains(&start));
@@ -1969,7 +1974,8 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         let home = tempfile::tempdir().unwrap();
         let _home = crate::TestEnvGuard::set("HOME", home.path());
-        let _unset_grok = crate::TestEnvGuard::unset("GROK_HOME");
+        let _unset_zycode = crate::TestEnvGuard::unset("ZYCODE_HOME");
+        let _unset_pi = crate::TestEnvGuard::unset("PI_HOME");
         let global = RepoManifest::new(vec![ProvisionedRepo {
             name: "global".into(),
             repository: "acme/global".into(),

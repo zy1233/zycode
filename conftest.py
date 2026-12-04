@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-_AMBIENT = ("PI_HOME", "PI_TRUST_PROJECT_EXTENSIONS")
+_AMBIENT = ("ZYCODE_HOME", "PI_HOME", "GROK_HOME", "PI_TRUST_PROJECT_EXTENSIONS")
 
 
 @pytest.fixture(autouse=True)

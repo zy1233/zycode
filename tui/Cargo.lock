@@ -7575,6 +7575,8 @@ dependencies = [
  "dirs 5.0.1",
  "dunce",
  "pretty_assertions",
+ "serde",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

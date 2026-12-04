@@ -3,7 +3,7 @@ license = "Apache-2.0"
 edition.workspace = true
 name = "pi-home"
 version = "0.1.0"
-description = "Single source of truth for resolving the grok home directory ($GROK_HOME or <home>/.grok)"
+description = "Single source of truth for resolving the zycode home directory (RM-7: $ZYCODE_HOME > $PI_HOME > ~/.zycode with sticky ~/.pi-python fallback)"
 
 [dependencies]
 dirs = { workspace = true }
@@ -12,6 +12,8 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 pretty_assertions = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [lints]
