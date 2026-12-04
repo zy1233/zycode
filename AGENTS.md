@@ -1,6 +1,62 @@
 # AGENTS.md
 
-zycode (`pi-python`): a faithful Python port of `@earendil-works/pi-agent-core`. When behaviour is in doubt, match the TS source (`packages/agent/src/agent-loop.ts`, `agent.ts`). LangChain is only the `StreamFn` adapter. Design records: `docs/DESIGN.md`, `docs/specs/`.
+## Project overview
+
+zycode (`pi-python`): a faithful Python port of [`@earendil-works/pi-agent-core`](https://github.com/earendil-works/pi). LangChain is only the `StreamFn` boundary adapter. Unofficial; not affiliated with the official `pi` project.
+
+- **Faithful port.** The TS sources (`packages/agent/src/agent-loop.ts`, `agent.ts`) are the reference. When behaviour is in doubt, match them.
+- **LangChain is boundary-only.** Tool execution, turn management and the event protocol live in `agent_loop.py`.
+
+Design records: `docs/DESIGN.md` (architecture), `docs/specs/` (phase designs), `docs/AUDIT/`, `docs/benchmarks/`.
+
+### Architecture
+
+```
+AgentMessage[] → transform_context() → convert_to_llm() → LangChain BaseMessage[]
+                                                              ↓
+                                                    stream_fn (LangChain astream)
+                                                              ↓
+                                                    AssistantMessageEvent → AgentEvent
+```
+
+### Module map
+
+| Module | Role | TS counterpart |
+|--------|------|----------------|
+| `pi_agent_core/messages.py`, `types.py` | Messages, content blocks, `Usage`; `Model`, `AgentTool`, `ToolAnnotations`, events, `AgentLoopConfig` | `pi-ai` messages, `types.ts` |
+| `pi_agent_core/event_stream.py` | `EventStream`, `AssistantMessageEventStream` | `pi-ai` EventStream |
+| `pi_agent_core/agent_loop.py` | Core loop: turns, tool execution, hooks, events | `agent-loop.ts` |
+| `pi_agent_core/agent.py` | Stateful `Agent`: prompt, steer and follow-up queues, abort | `agent.ts` |
+| `pi_agent_core/adapters/` | pi ⇄ LangChain conversion; `StreamFn` over `astream()` | `stream.ts` |
+| `pi_agent_core/transform.py` | Cross-provider replay (ids, thinking downgrade, images) | `pi-ai` transforms |
+| `pi_agent_core/coding_tools/` | Built-in tools `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls` | pi coding tools |
+| `pi_agent_core/sandbox/` | Process sandbox (`host.py` ⇄ stdlib-only `child.py`) for `workflow` and `codemode` | — |
+| `packages/pi-agent-harness/` | Sessions, `AgentHarness`, compaction, skills, `LocalExecutionEnv` | `harness/` |
+| `packages/pi-agent-cli/` | Standard-ACP agent (`python -m pi_agent_cli`, `zycode-agent`); modes `ask`, `auto`, `always-approve`; config `agent.example.toml`, home `~/.pi-python` | — |
+| `packages/pi-dynamic-workflows/` | `workflow` tool and runtime | `@quintinshaw/pi-dynamic-workflows` |
+| `packages/pi-codemode/` | `codemode` and `tool_search` extension | `@earendil-works/pi-codemode` |
+| `packages/pi-mcp/` | Optional MCP client extension (core, harness and CLI have none) | — |
+| `packages/pi-chat-gateway/` | Use the agent from Feishu, Slack or WeCom (alpha) | — |
+| `packaging/agent/` | One-file agent executables and their smoke test | — |
+| `tui/` | Rust TUI `zypi` | — |
+| `vscode/` | VS Code extension `zycode.zycode` (an ACP client) | — |
+| `web/` | Product site `zycode.dev` (Astro) | — |
+
+ACP items beyond standard ACP: `docs/specs/2026-11-05-acp-extension-registry.md`.
+
+### Invariants (each one has tests)
+
+1. Event contract: the order of `agent_start` … `agent_end`; tool events come after `message_end(assistant)`.
+2. Parallel tools: `tool_execution_end` in completion order; `toolResult` messages in source order.
+3. The next LLM turn is skipped only when **all** tool results have `terminate=True`.
+4. A `StreamFn` never raises; a failure is an `error` event.
+5. Thinking parameters only when `Model.reasoning` and the level is not `off`.
+6. Usage: per-field max, not sum.
+7. Structured output: prompt injection + `response_format`, not `with_structured_output`.
+8. Permission by declaration: a tool with no `annotations` is asked about.
+9. Project trust: what the project supplies, and anything that lets its `.git/config` run a program, waits for trust.
+9b–9d. Auto fails closed (an error is an ASK); it is not a sandbox; it judges each call when it runs.
+10. One writer per session file: every write of `Session` goes through `writing`.
 
 ## Commands
 

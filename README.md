@@ -237,7 +237,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 | [Windows notes](docs/WINDOWS.md) | Windows setup, WSL2 TUI build, spawn/config notes |
 | [Benchmark report](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30-task evaluation & Pi comparison |
 | [Architecture & specs](docs/DESIGN.md) | Project-wide architecture; detailed phase specs in `docs/specs/` and audits in `docs/AUDIT/` |
-| [AGENTS.md](AGENTS.md) | Commands, and the rules that no check catches (the others are tests in `scripts/tests/test_repo_policy.py`) |
+| [AGENTS.md](AGENTS.md) | Project overview, module map, commands, and the rules that no check catches (the others are tests in `scripts/tests/test_repo_policy.py`) |
 
 ## Roadmap
 

@@ -239,7 +239,7 @@ cd vscode && npm run check
 | [Windows 使用说明](docs/WINDOWS.md) | Windows 配置、WSL2 下 TUI 构建与启动说明 |
 | [基准评估报告](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30 任务评测与 Pi 对比 |
 | [架构与设计规格](docs/DESIGN.md) | 项目整体架构；各阶段规格见 `docs/specs/`，审计记录见 `docs/AUDIT/` |
-| [AGENTS.md](AGENTS.md) | 命令，以及检查抓不到的规则（其余规则是 `scripts/tests/test_repo_policy.py` 中的测试） |
+| [AGENTS.md](AGENTS.md) | 项目概览、模块表、命令，以及检查抓不到的规则（其余规则是 `scripts/tests/test_repo_policy.py` 中的测试） |
 
 ## 路线图
 

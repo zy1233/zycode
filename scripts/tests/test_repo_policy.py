@@ -358,7 +358,8 @@ def test_plan_docs_hold_no_secret_or_internal_address():
 # --- the agent instructions themselves ----------------------------------------------------
 
 # The root instructions keep only what no check can catch. A limit keeps them that way.
-AGENTS_MAX_BYTES = 4096
+# The project overview stays in the root file (user's decision, 2026-12-04); rules go to checks.
+AGENTS_MAX_BYTES = 6144
 
 
 def test_root_agent_instructions_stay_short():
@@ -378,7 +379,14 @@ def test_agent_instruction_files_are_only_the_known_ones():
         and not ({".git", "node_modules", "target"} & set(p.relative_to(REPO).parts))
         and not p.relative_to(REPO).parts[0].startswith(".venv")
     )
-    assert found == ["AGENTS.md"], (
+    # The Cursor rules are for the Cursor agent only (user's decision, 2026-12-04).
+    known = [
+        ".cursor/rules/branch-naming.mdc",
+        ".cursor/rules/plan-docs.mdc",
+        ".cursor/rules/pre-push-ruff.mdc",
+        "AGENTS.md",
+    ]
+    assert found == known, (
         "A new instruction file was added. Turn its rules into checks here; see "
         f"docs/AUDIT/AUDIT-AGENT-TEXT-2026-12-04.md. Found: {found}"
     )
