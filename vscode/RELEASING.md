@@ -140,7 +140,9 @@ The GitHub repository `zy1233/pi-python` is now `zy1233/zycode`. The repository 
 
 ## Publish a release (1.0.0 and later)
 
-1. Change `version` in `package.json` (an even minor for a release) and add `## <version>` to `CHANGELOG.md`. A test fails if the entry is missing. Merge to `main`.
+1. Change `version` in `package.json` (an even minor for a release) and add `## <version>` to `CHANGELOG.md`. A test fails if the entry is missing.
+   - A release that bundles a new agent: after the Release and the Agent binaries workflows of the tag have run, run `npm run pin-agent -- v<agent version>` in `vscode/`. It writes `agent-assets.json` (the tag, the Python pins, and the size and sha256 of each archive, from the GitHub Release) and `zycodeAgentVersion`. Then `npm run check`. The publish job refuses a run whose `zycodeAgentVersion` is not the version of `pi-agent-cli-lc` in the repository.
+   - Merge to `main`.
 2. Run the workflow on `main`: `publish` ticked, `registries` = `both`, all targets. Approve it in the environment `vscode-publish`. Open VSX goes first, then the Marketplace.
 3. Check the result:
    - Open VSX: `zycode.zycode` shows the new version for five platforms, and no pre-release label.

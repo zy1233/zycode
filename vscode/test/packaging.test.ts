@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { TARGETS, loadAssets, readSingleTarGzFile, readZip } from "../scripts/lib.mjs";
 import { bundledPackages } from "../scripts/notices.mjs";
+import { pinnedAssets } from "../scripts/pin-agent.mjs";
 
 function tarEntry(name: string, type: string, data: Buffer, mode = 0o755): Buffer {
   const header = Buffer.alloc(512);
@@ -66,6 +67,38 @@ describe("agent-assets.json", () => {
   it("is the version that package.json states", () => {
     const manifest = JSON.parse(readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
     expect(manifest.zycodeAgentVersion).toBe(assets.version);
+  });
+});
+
+describe("pin-agent (the agent pins of a release)", () => {
+  const current = {
+    version: "1.2.0",
+    tag: "v1.2.0",
+    repository: "zy1233/zycode",
+    pythonPackages: ["pi-agent-cli-lc==1.2.0", "pi-mcp-py==1.2.0"],
+    targets: {
+      "linux-x64": { asset: "zycode-agent-linux-x86_64-1.2.0.tar.gz", size: 1, sha256: "a".repeat(64), program: "zycode-agent" },
+      "win32-x64": { asset: "zycode-agent-windows-x86_64-1.2.0.zip", size: 2, sha256: "b".repeat(64), program: "zycode-agent.exe" },
+    },
+  };
+
+  it("takes the names, sizes and sha256 of the release, and moves the tag and the Python pins", () => {
+    const next = pinnedAssets(current, "1.3.0", [
+      { name: "zycode-agent-linux-x86_64-1.3.0.tar.gz", size: 70_000_000, sha256: "c".repeat(64) },
+      { name: "zycode-agent-windows-x86_64-1.3.0.zip", size: 40_000_000, sha256: "d".repeat(64) },
+      { name: "zycode-linux-x86_64-1.3.0.tar.gz", size: 5, sha256: "e".repeat(64) },
+    ]);
+    expect(next.version).toBe("1.3.0");
+    expect(next.tag).toBe("v1.3.0");
+    expect(next.pythonPackages).toEqual(["pi-agent-cli-lc==1.3.0", "pi-mcp-py==1.3.0"]);
+    expect(next.targets["linux-x64"]).toEqual({ asset: "zycode-agent-linux-x86_64-1.3.0.tar.gz", size: 70_000_000, sha256: "c".repeat(64), program: "zycode-agent" });
+    expect(next.targets["win32-x64"]?.program).toBe("zycode-agent.exe");
+  });
+
+  it("refuses a release that lacks the archive of a target", () => {
+    expect(() => pinnedAssets(current, "1.3.0", [{ name: "zycode-agent-linux-x86_64-1.3.0.tar.gz", size: 1, sha256: "c".repeat(64) }])).toThrow(
+      /zycode-agent-windows-x86_64-1\.3\.0\.zip/,
+    );
   });
 });
 

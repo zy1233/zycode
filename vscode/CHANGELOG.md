@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.16.0
+
+Stable release. It follows 1.14.0 and bundles agent 1.3.0 (1.14.0 had agent 1.2.0). A user of 1.14.0 gets it as an update. It is published after the Release `v1.3.0`: the pins of the agent archives come from that release (`npm run pin-agent -- v1.3.0`), and the publish job refuses a run whose bundled agent is not the release of the repository.
 
 ### New
 
+- **The home directory `~/.zycode` (agent 1.3.0).** A new install keeps the agent's files (`agent.toml`, `local.env`, sessions) in `~/.zycode`. An existing `~/.pi-python` stays in use until you run `zycode migrate-home` (or `zycode-agent migrate-home`) in a terminal: it copies the folder to `~/.zycode` and keeps the old one. `ZYCODE_HOME` (or `PI_HOME`) names another folder. **zycode: Open agent.toml** and the first-run setup use the same rule as the agent. When both folders exist and were not migrated, the chat shows a notice one time.
 - **`always-approve` in the setting `zycode.permissionMode`.** With it, each chat starts in **Always approve**, with no modal: the setting is the consent, and the chat says that it is on. The rules of the menu still apply: only in a trusted workspace, not after you refuse the project-trust question of the agent, and only with an agent that has the `mode` option; otherwise the chat starts in Ask and says why. The setting keeps the scope `application`, so a folder cannot set it. A change of the setting applies to the open chat at once.
 - **Inter and OpenMono are the fonts of the chat.** The extension ships Inter (text) and OpenMono (code), both under the SIL Open Font License 1.1. The setting `zycode.chatFont` (`zycode`, the default, or `editor`) goes back to the fonts of VS Code.
 

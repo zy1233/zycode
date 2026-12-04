@@ -54,6 +54,24 @@ jobs:
           echo "The environment vscode-publish refuses every other ref, so start the run on main." >&2
           exit 1
 
+      - uses: actions/checkout@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+
+      # The extension bundles an agent program (agent-assets.json). A publish must bundle the agent
+      # of the repository's release: the extension and the agent read one home directory with one
+      # rule, and the extension's changelog describes that agent. Pin it after the Release and the
+      # Agent binaries workflows of the tag: `npm run pin-agent -- v<version>` in vscode/.
+      - name: Refuse a publish that bundles another agent than the release of the repository
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        run: |
+          pinned="$(python3 -c "import json; print(json.load(open('vscode/package.json'))['zycodeAgentVersion'])")"
+          release="$(python3 -c "import tomllib; print(tomllib.load(open('packages/pi-agent-cli/pyproject.toml','rb'))['project']['version'])")"
+          if [ "$pinned" != "$release" ]; then
+            echo "The extension bundles agent $pinned, but the release of the repository is $release." >&2
+            echo "After the Release and Agent binaries workflows of v$release: cd vscode && npm run pin-agent -- v$release" >&2
+            exit 1
+          fi
+
   test:
     name: Type check, lint, unit tests
     runs-on: ubuntu-24.04

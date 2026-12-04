@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 This is a minor release. New installs keep their files in `~/.zycode`; an existing `~/.pi-python` stays in use until you run the new command `zycode migrate-home`. The agent also has the command name `zycode`. Four parts ship for the first time, as alpha: the desktop app with the daemon `zycode-daemon`, the Rust agent `pi-rust`, and the chat gateway `pi-chat-gateway-py` on PyPI. The release also adds a prebuilt `zypi` for Windows x86_64, smaller Linux downloads, one writer per chat, and fixes from the reviews of the chat gateway. All nine Python packages, the TUI, the crates and the desktop app move to `1.3.0`.
 
-The VS Code extension, which reads the same home, follows in its own release.
+The VS Code extension 1.16.0 bundles agent 1.3.0 and is published right after this release, when the agent archives exist (`vscode/CHANGELOG.md`): the new home, `always-approve` in the setting `zycode.permissionMode`, and Inter and OpenMono as the fonts of the chat.
 
 ### Added
 
