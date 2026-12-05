@@ -27,7 +27,14 @@ pub(super) fn resolve(params: &Value, root: Option<&Path>) -> RpcResult {
         let meta = std::fs::metadata(&canonical).map_err(|e| io_failure(&path, &e))?;
         (Some(canonical), meta)
     } else {
-        // lstat: the entry itself. Its parent must be inside the boundary.
+        // lstat: the entry itself. Its parent must be inside the boundary, and the entry
+        // must be a name in it (not `..`).
+        if path.file_name().is_none() {
+            return Err(RpcFailure::new(
+                codes::INVALID_PARAMS,
+                "uri must name an entry",
+            ));
+        }
         let parent = path.parent().unwrap_or(&path);
         within_root(parent, root)?;
         let meta = std::fs::symlink_metadata(&path).map_err(|e| io_failure(&path, &e))?;
@@ -78,20 +85,46 @@ fn local_path(uri: &str) -> Result<PathBuf, RpcFailure> {
 
 /// The canonical form of `path` if it is inside `root` (default: the user's home directory).
 fn within_root(path: &Path, root: Option<&Path>) -> Result<PathBuf, RpcFailure> {
-    let canonical = dunce::canonicalize(path).map_err(|e| io_failure(path, &e))?;
     let home = root
         .map(Path::to_path_buf)
         .or_else(home_dir)
         .and_then(|h| dunce::canonicalize(h).ok())
         .ok_or_else(|| RpcFailure::new(codes::PERMISSION_DENIED, "No home directory"))?;
+    let canonical = match dunce::canonicalize(path) {
+        Ok(c) => c,
+        // Say "not found" only inside the boundary: outside it, the answer must not tell
+        // whether a path exists.
+        Err(e) if lexically_inside(path, &home) => return Err(io_failure(path, &e)),
+        Err(_) => return Err(outside_root()),
+    };
     if canonical.starts_with(&home) {
         Ok(canonical)
     } else {
-        Err(RpcFailure::new(
-            codes::PERMISSION_DENIED,
-            "Only folders inside the home directory can be browsed",
-        ))
+        Err(outside_root())
     }
+}
+
+fn outside_root() -> RpcFailure {
+    RpcFailure::new(
+        codes::PERMISSION_DENIED,
+        "Only folders inside the home directory can be browsed",
+    )
+}
+
+/// `path` with `.` and `..` removed (no file system access) starts with `root`.
+fn lexically_inside(path: &Path, root: &Path) -> bool {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out.starts_with(root)
 }
 
 fn home_dir() -> Option<PathBuf> {

@@ -149,7 +149,14 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
     }
   })();
 
-  const { result: chatRes, subscription: chatSub } = await client.subscribe(chatUri);
+  // VS Code's Agents window always offers windowed delivery. The host declines the offer by
+  // leaving `flowControl` out of the result, and sends the snapshot in the result.
+  const chatSub = client.attachSubscription(chatUri);
+  const chatRes = await client.request('subscribe', {
+    channel: chatUri,
+    flowControl: { receive: { windowBytes: 1 << 20 } },
+  });
+  assert.equal(chatRes.flowControl, undefined);
   let chat = chatRes.snapshot.state;
   const seen = [];
   const done = (async () => {
@@ -217,6 +224,15 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
   assert.deepEqual(wire({ ...session, status: 0 }), { ...freshSession, status: 0 });
   assert.equal(chat.turns.length, 1);
   assert.equal(chat.turns[0].state, 'complete');
+
+  // A read mark changes no summary: VS Code answered each summary change with another read
+  // mark, in a loop.
+  const summariesBefore = rootEvents.filter((e) => e.type === 'sessionSummaryChanged').length;
+  for (let i = 0; i < 3; i++) client.dispatch(chatUri, { type: 'chat/isReadChanged', isRead: true });
+  await client.ping();
+  await sleep(200);
+  const summariesAfter = rootEvents.filter((e) => e.type === 'sessionSummaryChanged').length;
+  assert.equal(summariesAfter, summariesBefore);
 
   assert.doesNotMatch(stderr, new RegExp(ahpToken), 'the daemon log never holds the token');
 });

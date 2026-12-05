@@ -550,6 +550,23 @@ async fn ahp_answers_what_the_agents_window_calls_before_a_prompt() {
         .await
         .unwrap_err();
     assert_eq!(err["code"], -32009);
+    // Outside the boundary a missing path gets the same answer as an existing one, so
+    // the answer does not tell whether it exists.
+    let missing_outside = zycode_ahp::file_uri(&outside.join("nope").to_string_lossy());
+    let err = c
+        .call("resourceResolve", resolve(missing_outside))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
+    let dotdot = format!("{}/..", file_uri(&project));
+    let err = c
+        .call(
+            "resourceResolve",
+            json!({ "channel": "ahp-root://", "uri": dotdot, "followSymlinks": false }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32602);
     let missing = zycode_ahp::file_uri(&project.join("missing").to_string_lossy());
     let err = c
         .call("resourceResolve", resolve(missing))
