@@ -331,6 +331,12 @@ impl AhpHub {
     }
 
     async fn dispatch(self: &Arc<Self>, conn_id: u64, method: &str, params: Value) -> RpcResult {
+        // Which commands a client calls, and in which order (phase H1 measures VS Code's).
+        // Never the params: they can hold a prompt or a path.
+        let action = (method == "dispatchAction")
+            .then(|| params.pointer("/action/type").and_then(Value::as_str))
+            .flatten();
+        tracing::info!(conn = conn_id, method, action, "ahp: call");
         if method != "initialize" && method != "reconnect" {
             let initialized = self
                 .lock()
@@ -364,10 +370,13 @@ impl AhpHub {
             }
             // Older turns are all in the chat snapshot (the daemon keeps a bounded window).
             "fetchTurns" => Ok(json!({})),
-            _ => Err(RpcFailure::new(
-                codes::METHOD_NOT_FOUND,
-                format!("Method not found: {method}"),
-            )),
+            _ => {
+                tracing::warn!(method, "ahp: method not supported");
+                Err(RpcFailure::new(
+                    codes::METHOD_NOT_FOUND,
+                    format!("Method not found: {method}"),
+                ))
+            }
         }
     }
 
