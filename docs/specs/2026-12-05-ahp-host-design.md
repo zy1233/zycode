@@ -1,7 +1,7 @@
 # Design: zycode as an AHP host (Path A2)
 
-Date: 2026-12-05. Status: **draft**. Nothing in this file is decided until
-section 9 records the user's answer.
+Date: 2026-12-05. Status: decided (section 9, 2026-12-05); phase H0 implemented and tested on
+Linux (section 11); H1 not started.
 
 Context: [`2026-12-05-vscode-agents-window-research.md`](2026-12-05-vscode-agents-window-research.md)
 (Path A2). The run of Path A1 (gateway) showed that the VS Code Agents window
@@ -260,29 +260,98 @@ this design.
 
 ## 9. Decisions for the user
 
-None of these is decided. Record each answer here as
-"已定，…（用户，日期）".
+The user chose every recommendation on 2026-12-05. Each line below keeps the
+question and records the answer.
 
-- **D1.** Where the host lives: Option 1 (in `zycode-daemon`, recommended),
-  Option 2 (separate process).
-- **D2.** Token: a separate `ahp.token` (recommended) or `daemon.token`.
-- **D3.** Shared sessions: show every daemon session in the Agents window
-  (recommended), or only sessions created over AHP.
-- **D4.** A prompt sent while a turn runs: map to steer (zycode `pi/session/steer`)
-  or reject until H3.
-- **D5.** Workspace trust over AHP: fail closed only (recommended for H0–H2),
-  or a trust flow through VS Code's `vscode/requestWorkspaceTrust`.
-- **D6.** Folder picker boundary: the home directory (recommended), the
-  registered workspaces only, or the whole file system read-only.
-- **D7.** AHP version: implement against the Rust crates 1.1.0 (AHP 1.1.0)
-  and check that VS Code 1.149 (AHP 1.2.0 on `main`) accepts it. Recommended;
-  the other choice is to wait for crates that implement 1.2.0.
+- **D1.** Where the host lives. 已定，Option 1：in `zycode-daemon`（用户，2026-12-05）。
+- **D2.** Token. 已定，a separate `<home>/daemon/ahp.token`（用户，2026-12-05）。
+- **D3.** Shared sessions. 已定，the Agents window shows every daemon session（用户，2026-12-05）。
+- **D4.** A prompt sent while a turn runs. 已定，reject until H3（用户，2026-12-05）。
+- **D5.** Workspace trust over AHP. 已定，fail closed only in H0–H2（用户，2026-12-05）。
+- **D6.** Folder picker boundary. 已定，the home directory, read-only（用户，2026-12-05）。
+- **D7.** AHP version. 已定，implement against the Rust crates 1.1.0 (AHP
+  1.1.0), then check VS Code 1.149（用户，2026-12-05）。
 
 ## 10. Not verified
 
-- The Rust reducers were read, not run, in a host role.
+- ~~The Rust reducers were read, not run, in a host role.~~ Run in H0: the host
+  keeps its state with them, and the conformance test (section 11) shows that the
+  official TypeScript reducers make the same state from the host's actions.
 - Which AHP commands VS Code 1.149 calls before the first prompt: taken from
   the gateway's list, not measured against our host.
 - That VS Code 1.149 accepts an AHP 1.1.0 host: the gateway (AHP 1.x) worked
   in the A1 run; our version pairing is not tested.
 - Windows and Linux desktop.
+- The VS Code Agents window against this host: not run (H1, the user, macOS).
+- Windows and macOS for the AHP listener and the `file:` URI parsing: the Rust
+  tests run there in CI (crates CI matrix), but no person has run the endpoint
+  there. The TypeScript conformance test runs on Linux only.
+
+## 11. Phase H0: what was built (2026-12-05)
+
+**Code.**
+
+- `crates/zycode-ahp` (no I/O): `SessionProjection` turns one daemon session
+  into an AHP session channel and one chat channel, with the reducers of the
+  `ahp` crate; `client_chat_action` checks and applies `chat/turnStarted`,
+  `chat/turnCancelled`, `chat/toolCallConfirmed`, `chat/isReadChanged` and
+  `chat/draftChanged`, and returns the daemon call to make; `root_state`.
+- `crates/zycode-daemon/src/ahp.rs`: the endpoint. Opt-in with `--ahp`
+  (OS-assigned port), `--ahp-port <port>`, `--ahp-origin <origin>`. Methods:
+  `initialize`, `reconnect` (snapshots only), `ping`, `subscribe`,
+  `unsubscribe`, `listSessions`, `createSession`, `dispatchAction`,
+  `fetchTurns` (`{}`); any other method is `-32601`. Notifications: `action`,
+  `root/sessionAdded`, `root/sessionSummaryChanged`.
+- `daemon.json` has `ahp_port` and `ahp_path` when the endpoint runs.
+- `SessionEventKind::ToolStart` has `tool_name`, from the new ACP extension
+  X12 (`_meta["pi/toolName"]`), sent by the Python agent and by `pi-rust`.
+  Register: `2026-11-05-acp-extension-registry.md`.
+- The mock engine's permission question now has the ACP shape that the real
+  worker forwards (`toolCall`, `options`).
+
+**Choices made in H0 that this design did not fix.**
+
+- **The AHP token stays across restarts.** A valid `ahp.token` is reused (VS
+  Code keeps it in `chat.remoteAgentHosts`); delete the file to rotate it.
+  `daemon.token` is still new at each start. Same file rules (owner-only,
+  atomic write).
+- **The session URI is the client's.** `createSession { channel }` names the
+  session; its id (`<scheme>:/<id>`, letters, digits, `-`, `_`) becomes the
+  daemon session id. Sessions of other daemon clients get
+  `ahp-session:/<id>`. The chat is always `ahp-chat:/<id>`.
+- **`createSession` needs `workingDirectories`.** A `file:` URI or VS Code's
+  `vscode-agent-host:` wrapper of one; the folder must exist and be trusted
+  (`-32009` with a message that says where to trust it, decision D5).
+- **Tool output.** The output is kept (64 KiB tail) and sent in
+  `chat/toolCallComplete`; there is no `chat/toolCallContentChanged` during
+  the run (section 4.4 row `ToolUpdate`). H1 decides whether VS Code needs it.
+- **`toolCallReady` without a question** says `confirmed: "not-needed"` in
+  `ask` mode and `"setting"` in the other modes.
+- **A question that nobody answered** and that ends with its tool is closed as
+  `toolCallConfirmed { approved: false, reason: "skipped" }`.
+- **A permission question outside a turn** (none is known today) is not shown
+  over AHP; it stays with the daemon's other clients.
+- **Lagged session events** are logged; the clients are not resynchronised
+  until H2.
+
+**Tests (all run on Linux, 2026-12-05).**
+
+- `cargo test -p zycode-ahp`: 20 unit tests. A client mirror applies every
+  emitted action with the `ahp` reducers and must equal the host state after
+  each step; the tool-call order of 4.4; a confirmation race (another client
+  answers first); the trust question's options forwarded and never answered;
+  cancel; snapshots with a pending question.
+- `crates/zycode-daemon/tests/ahp_endpoint.rs` (mock engine): path (404),
+  token by `tkn`, `token` and Bearer, missing or wrong token and
+  `daemon.token` (401), Origin (403), `ahp.token` 0600 and kept across a
+  restart; a full turn with a `bash` question; `createSession` in an untrusted
+  folder (`-32009`); a session from another client appears; a second turn is
+  refused with a rejection envelope.
+- `crates/zycode-daemon/tests/ahp-conformance` (Node, the official client
+  `@microsoft/agent-host-protocol` 1.1.0 and its reducers): one turn with a
+  `bash` question; the client's chat and session state equal the host's
+  snapshots. In the crates CI on Linux.
+- The same test once with the real Python agent (`ZYCODE_AGENT_BIN` set to
+  `packages/pi-agent-cli/tests/_tool_agent.py` with a scripted LLM turn that
+  calls `bash`, `ask` mode): passed; `toolName` was `bash` (X12). Not in CI.
+

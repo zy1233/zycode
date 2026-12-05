@@ -8,7 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use zycode_protocol::{
-    DaemonDiscovery, daemon_dir, daemon_discovery_path, daemon_lock_path, daemon_token_path,
+    DaemonDiscovery, ahp_token_path, daemon_dir, daemon_discovery_path, daemon_lock_path,
+    daemon_token_path,
 };
 
 #[derive(Debug, Error)]
@@ -72,6 +73,29 @@ pub fn generate_and_write_token(home: &Path) -> Result<String, LifecycleError> {
     getrandom::fill(&mut raw).map_err(|e| LifecycleError::Entropy(e.to_string()))?;
     let token = hex::encode(raw);
     let path = daemon_token_path(home);
+    atomic_write_private(&path, format!("{token}\n").as_bytes())?;
+    Ok(token)
+}
+
+/// The AHP endpoint token in `<home>/daemon/ahp.token` (same file rules as `daemon.token`:
+/// 256 bits, written atomically, owner-only).
+///
+/// Unlike `daemon.token`, a valid existing token is kept across daemon restarts: VS Code
+/// keeps it in `chat.remoteAgentHosts`. To rotate it, delete the file and restart the daemon.
+pub fn generate_and_write_ahp_token(home: &Path) -> Result<String, LifecycleError> {
+    ensure_daemon_dir(home)?;
+    let path = ahp_token_path(home);
+    if let Ok(existing) = fs::read_to_string(&path) {
+        let existing = existing.trim();
+        if existing.len() == 64 && existing.bytes().all(|b| b.is_ascii_hexdigit()) {
+            // Write it again so the file rules hold even if someone loosened them.
+            atomic_write_private(&path, format!("{existing}\n").as_bytes())?;
+            return Ok(existing.to_owned());
+        }
+    }
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).map_err(|e| LifecycleError::Entropy(e.to_string()))?;
+    let token = hex::encode(raw);
     atomic_write_private(&path, format!("{token}\n").as_bytes())?;
     Ok(token)
 }

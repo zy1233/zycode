@@ -185,6 +185,12 @@ pub fn daemon_token_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("daemon.token")
 }
 
+/// `<home>/daemon/ahp.token`: the token of the AHP endpoint (separate from `daemon.token`,
+/// so a client that keeps it in plain text gets no `zycode/*` control commands).
+pub fn ahp_token_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("ahp.token")
+}
+
 /// Safe byte ceiling for Unix Domain Socket paths (`sockaddr_un.sun_path` is 104 bytes on
 /// macOS — 103 chars + NUL — and 108 bytes on Linux).
 pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 96;

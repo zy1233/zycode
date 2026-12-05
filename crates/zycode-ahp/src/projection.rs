@@ -1,0 +1,1643 @@
+//! One daemon session as an AHP session channel with one default chat channel.
+
+use std::collections::HashMap;
+
+use ahp::reducers::{ReduceOutcome, apply_action_to_chat, apply_action_to_session};
+use ahp_types::StateAction;
+use ahp_types::state::{ChatState, SessionState, SessionStatus, SessionSummary};
+use serde_json::{Value, json};
+use zycode_protocol::{
+    ACP_TOOL_NAME_META, CommittedMessage, EventEnvelope, PendingApproval, SessionEventKind,
+    SessionStateSnapshot, SessionStatus as DaemonStatus,
+};
+
+use crate::{AGENT_PROVIDER, chat_uri, file_uri, iso_from_ms, typed};
+
+/// Placeholder session title until the first user message names the session.
+pub const UNTITLED: &str = "New session";
+/// Longest session title taken from a user message, in characters.
+const TITLE_MAX_CHARS: usize = 80;
+/// Most tool output kept for the completed tool call, in bytes (the tail is kept).
+const TOOL_OUTPUT_MAX_BYTES: usize = 64 * 1024;
+
+/// An action the host applied to its own state and must now broadcast on `channel`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Emitted {
+    pub channel: String,
+    pub action: StateAction,
+}
+
+/// What the daemon must do after a client action was accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientEffect {
+    /// Nothing beyond the state change.
+    None,
+    /// Send this prompt to the agent (`zycode/session/prompt`).
+    Prompt { text: String },
+    /// Cancel the running turn (`zycode/session/cancel`).
+    Cancel,
+    /// Answer a pending permission request (`zycode/approval/respond`).
+    Approve {
+        request_id: String,
+        decision: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolPhase {
+    /// `chat/toolCallStart` sent; the agent has not run it or asked about it yet.
+    Streaming,
+    /// `chat/toolCallReady` with options sent; waiting for an answer.
+    PendingConfirmation,
+    /// Running (confirmed, or no confirmation needed).
+    Running,
+    /// `chat/toolCallComplete` sent, or the call was denied.
+    Done,
+}
+
+#[derive(Debug, Clone)]
+struct ToolTrack {
+    title: String,
+    phase: ToolPhase,
+    request_id: Option<String>,
+    /// `(optionId, ACP kind)` of the pending permission request.
+    options: Vec<(String, String)>,
+    output: String,
+}
+
+#[derive(Debug, Clone)]
+struct TurnTrack {
+    id: String,
+    started_ms: u64,
+    markdown_part: Option<String>,
+    reasoning_part: Option<String>,
+    had_text: bool,
+    tools: HashMap<String, ToolTrack>,
+    last_error: Option<String>,
+}
+
+/// The AHP view of one daemon session.
+#[derive(Debug, Clone)]
+pub struct SessionProjection {
+    session_id: String,
+    session_uri: String,
+    chat_uri: String,
+    created_ms: u64,
+    modified_ms: u64,
+    /// Authoritative AHP session state.
+    pub session: SessionState,
+    /// Authoritative AHP chat state of the default chat.
+    pub chat: ChatState,
+    /// Highest daemon `event_seq` already applied.
+    last_seq: u64,
+    turn: Option<TurnTrack>,
+    /// A client cancelled the turn: drop the daemon's events until its `turn_finished`.
+    stopping: bool,
+    permission_mode: String,
+    part_counter: u64,
+}
+
+impl SessionProjection {
+    /// Build the projection from a daemon snapshot (RM-1 `SessionStateSnapshot`).
+    ///
+    /// The snapshot's in-flight turn, running tools and pending approvals are replayed
+    /// through the same code paths as live events, so a client that subscribes during a
+    /// turn sees the pending permission question too.
+    ///
+    /// `session_uri` is the channel a client chose in `createSession`; `None` uses
+    /// `ahp-session:/<daemon session id>` (a session another daemon client created).
+    pub fn from_snapshot(
+        snapshot: &SessionStateSnapshot,
+        session_uri: Option<&str>,
+        now_ms: u64,
+    ) -> Self {
+        let meta = &snapshot.session_meta;
+        let session_id = meta.session_id.clone();
+        let s_uri = session_uri
+            .map(str::to_owned)
+            .unwrap_or_else(|| crate::session_uri(&session_id));
+        let c_uri = chat_uri(&session_id);
+        let created_ms = snapshot
+            .committed_messages
+            .first()
+            .map(|m| m.timestamp_ms)
+            .unwrap_or(now_ms);
+        let modified_ms = snapshot
+            .committed_messages
+            .last()
+            .map(|m| m.timestamp_ms)
+            .unwrap_or(now_ms);
+        let working_dirs = vec![file_uri(&meta.cwd)];
+
+        let busy = meta.status != DaemonStatus::Idle;
+        // Committed history: each user message opens a turn; assistant messages after it
+        // are its answer. A trailing user message of a running turn becomes the active turn.
+        let mut turns: Vec<Value> = Vec::new();
+        let mut open: Option<(CommittedMessage, Vec<CommittedMessage>)> = None;
+        for msg in &snapshot.committed_messages {
+            if msg.role == "user" {
+                if let Some((u, answers)) = open.take() {
+                    turns.push(completed_turn_json(&u, &answers));
+                }
+                open = Some((msg.clone(), Vec::new()));
+            } else if let Some((_, answers)) = open.as_mut() {
+                answers.push(msg.clone());
+            }
+        }
+        let mut active_user = None;
+        if let Some((u, answers)) = open.take() {
+            if busy && answers.is_empty() {
+                active_user = Some(u);
+            } else {
+                turns.push(completed_turn_json(&u, &answers));
+            }
+        }
+        let title = snapshot
+            .committed_messages
+            .iter()
+            .find(|m| m.role == "user")
+            .map(|m| title_from(&m.text))
+            .unwrap_or_else(|| UNTITLED.to_owned());
+
+        let chat_json = json!({
+            "resource": c_uri,
+            "title": "Chat",
+            "status": SessionStatus::Idle.bits(),
+            "modifiedAt": iso_from_ms(modified_ms),
+            "origin": { "kind": "user" },
+            "provider": AGENT_PROVIDER,
+            "workingDirectories": working_dirs,
+            "turns": turns,
+        });
+        let chat: ChatState = typed(chat_json).expect("chat state JSON matches ahp-types");
+        let session_json = json!({
+            "provider": AGENT_PROVIDER,
+            "title": title,
+            "status": SessionStatus::Idle.bits(),
+            "workingDirectories": working_dirs,
+            "lifecycle": "ready",
+            "activeClients": [],
+            "chats": [chat_summary_json(&chat)],
+            "defaultChat": c_uri,
+        });
+        let session: SessionState =
+            typed(session_json).expect("session state JSON matches ahp-types");
+
+        let mut p = Self {
+            session_id,
+            session_uri: s_uri,
+            chat_uri: c_uri,
+            created_ms,
+            modified_ms,
+            session,
+            chat,
+            last_seq: snapshot.snapshot_seq,
+            turn: None,
+            stopping: false,
+            permission_mode: meta.permission_mode.clone(),
+            part_counter: 0,
+        };
+
+        if let Some(u) = active_user {
+            let _ = p.start_turn(u.id.clone(), &u.text, u.timestamp_ms);
+            if let Some(inflight) = &snapshot.in_flight_assistant {
+                if !inflight.thinking.is_empty() {
+                    let _ = p.on_thinking(&inflight.thinking, now_ms);
+                }
+                if !inflight.text.is_empty() {
+                    let _ = p.on_text(&inflight.text, now_ms);
+                }
+            }
+            for tool in &snapshot.running_tools {
+                let _ = p.on_tool_start(&tool.tool_call_id, &tool.name, None);
+                let _ = p.on_tool_output(&tool.tool_call_id, &tool.output_tail);
+            }
+            for approval in &snapshot.pending_approvals {
+                let _ = p.on_approval_requested(approval);
+            }
+        }
+        p.sync_session_status();
+        p
+    }
+
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    pub fn session_uri(&self) -> &str {
+        &self.session_uri
+    }
+
+    pub fn chat_uri(&self) -> &str {
+        &self.chat_uri
+    }
+
+    /// Highest daemon `event_seq` already applied.
+    pub fn last_seq(&self) -> u64 {
+        self.last_seq
+    }
+
+    /// Whether a turn is active in the chat.
+    pub fn has_active_turn(&self) -> bool {
+        self.chat.active_turn.is_some()
+    }
+
+    /// The session's aggregate status for root summaries (chat activity plus the
+    /// session's own read and archive flags).
+    pub fn aggregate_status(&self) -> u32 {
+        const ACTIVITY_MASK: u32 = (1 << 5) - 1;
+        (self.session.status & !ACTIVITY_MASK) | (self.chat.status & ACTIVITY_MASK)
+    }
+
+    /// The catalogue entry of this session (`listSessions`, `root/sessionAdded`).
+    pub fn summary(&self) -> SessionSummary {
+        typed(json!({
+            "provider": AGENT_PROVIDER,
+            "title": self.session.title,
+            "status": self.aggregate_status(),
+            "workingDirectories": self.session.working_directories,
+            "resource": self.session_uri,
+            "createdAt": iso_from_ms(self.created_ms),
+            "modifiedAt": iso_from_ms(self.modified_ms),
+            "chats": [{
+                "resource": self.chat_uri,
+                "title": self.chat.title,
+                "status": self.chat.status,
+            }],
+            "defaultChat": self.chat_uri,
+        }))
+        .expect("session summary JSON matches ahp-types")
+    }
+
+    /// Apply one daemon event. Events at or below the last applied sequence are ignored.
+    pub fn apply_event(&mut self, env: &EventEnvelope) -> Vec<Emitted> {
+        if env.seq <= self.last_seq {
+            return Vec::new();
+        }
+        self.last_seq = env.seq;
+        let now = env.timestamp_ms;
+        if self.stopping {
+            if matches!(env.event, SessionEventKind::TurnFinished { .. }) {
+                self.stopping = false;
+            }
+            return Vec::new();
+        }
+        let mut out = match &env.event {
+            SessionEventKind::MessageCommitted { message } => {
+                if message.role == "user" {
+                    if self.turn.is_none() {
+                        self.start_turn(message.id.clone(), &message.text, message.timestamp_ms)
+                    } else {
+                        self.maybe_title(&message.text)
+                    }
+                } else if message.role == "assistant" {
+                    match &self.turn {
+                        Some(t) if !t.had_text && !message.text.is_empty() => {
+                            self.on_text(&message.text, now)
+                        }
+                        _ => Vec::new(),
+                    }
+                } else {
+                    Vec::new()
+                }
+            }
+            SessionEventKind::TextDelta { delta } => self.on_text(delta, now),
+            SessionEventKind::ThinkingDelta { delta } => self.on_thinking(delta, now),
+            SessionEventKind::ToolStart {
+                tool_call_id,
+                name,
+                tool_name,
+            } => self.on_tool_start(tool_call_id, name, tool_name.as_deref()),
+            SessionEventKind::ToolUpdate {
+                tool_call_id,
+                chunk,
+            } => self.on_tool_output(tool_call_id, chunk),
+            SessionEventKind::ToolEnd {
+                tool_call_id,
+                status,
+            } => self.on_tool_end(tool_call_id, status),
+            SessionEventKind::ApprovalRequested { approval } => {
+                self.on_approval_requested(approval)
+            }
+            SessionEventKind::ApprovalResolved {
+                request_id,
+                decision,
+            } => self.on_approval_resolved(request_id, decision),
+            SessionEventKind::TurnFinished { stop_reason } => {
+                self.on_turn_finished(stop_reason, now)
+            }
+            SessionEventKind::Error { message } => {
+                if let Some(t) = self.turn.as_mut() {
+                    t.last_error = Some(message.clone());
+                }
+                Vec::new()
+            }
+            SessionEventKind::SessionMetaUpdated { meta } => {
+                self.permission_mode = meta.permission_mode.clone();
+                Vec::new()
+            }
+            // Status follows the turn; steering and side chats come in phase H3.
+            SessionEventKind::SessionStatusChanged { .. }
+            | SessionEventKind::SteerQueued { .. }
+            | SessionEventKind::SteerAnnounced { .. }
+            | SessionEventKind::SteerCleared { .. }
+            | SessionEventKind::BtwDelta { .. }
+            | SessionEventKind::BtwDone { .. } => Vec::new(),
+        };
+        if !out.is_empty() {
+            self.modified_ms = now.max(self.modified_ms);
+            out.extend(self.sync_chat_summary());
+        }
+        out
+    }
+
+    /// Check and apply an action a client dispatched on this session's chat channel.
+    ///
+    /// `Err` carries the rejection reason for the echoed envelope. On `Ok`, the caller
+    /// broadcasts the returned actions (the first is the client's own action) and then
+    /// performs the effect.
+    pub fn client_chat_action(
+        &mut self,
+        action: &StateAction,
+        now_ms: u64,
+    ) -> Result<(Vec<Emitted>, ClientEffect), String> {
+        let (mut out, effect) = match action {
+            StateAction::ChatTurnStarted(a) => {
+                if self.stopping {
+                    return Err("The previous turn is still stopping".to_owned());
+                }
+                if self.chat.active_turn.is_some() || self.turn.is_some() {
+                    return Err("A turn is already active".to_owned());
+                }
+                if a.turn_id.is_empty() {
+                    return Err("turnId must be a non-empty string".to_owned());
+                }
+                let origin = serde_json::to_value(&a.message.origin.kind).unwrap_or(Value::Null);
+                if origin != json!("user") {
+                    return Err("Only user messages may start a turn".to_owned());
+                }
+                if a.message.text.trim().is_empty() {
+                    return Err("message.text must not be empty".to_owned());
+                }
+                let applied = self.apply_chat(action.clone())?;
+                self.turn = Some(TurnTrack::new(a.turn_id.clone(), now_ms));
+                let mut out = vec![applied];
+                out.extend(self.maybe_title(&a.message.text));
+                (
+                    out,
+                    ClientEffect::Prompt {
+                        text: a.message.text.clone(),
+                    },
+                )
+            }
+            StateAction::ChatTurnCancelled(a) => {
+                match &self.chat.active_turn {
+                    Some(t) if t.id == a.turn_id => {}
+                    _ => return Err("Turn is not active".to_owned()),
+                }
+                let applied = self.apply_chat(action.clone())?;
+                self.turn = None;
+                self.stopping = true;
+                (vec![applied], ClientEffect::Cancel)
+            }
+            StateAction::ChatToolCallConfirmed(a) => {
+                match &self.chat.active_turn {
+                    Some(t) if t.id == a.turn_id => {}
+                    _ => return Err("Turn is not active".to_owned()),
+                }
+                let Some(tool) = self
+                    .turn
+                    .as_ref()
+                    .and_then(|t| t.tools.get(&a.tool_call_id))
+                else {
+                    return Err("Unknown tool call".to_owned());
+                };
+                if tool.phase != ToolPhase::PendingConfirmation {
+                    return Err("Tool call is not waiting for confirmation".to_owned());
+                }
+                let Some(request_id) = tool.request_id.clone() else {
+                    return Err("Tool call is not waiting for confirmation".to_owned());
+                };
+                if a.approved && a.confirmed.is_none() {
+                    return Err("Approved confirmations require a confirmed reason".to_owned());
+                }
+                let decision =
+                    decision_for(&tool.options, a.approved, a.selected_option_id.as_deref())?;
+                let applied = self.apply_chat(action.clone())?;
+                if let Some(tool) = self
+                    .turn
+                    .as_mut()
+                    .and_then(|t| t.tools.get_mut(&a.tool_call_id))
+                {
+                    tool.phase = if a.approved {
+                        ToolPhase::Running
+                    } else {
+                        ToolPhase::Done
+                    };
+                    tool.request_id = None;
+                }
+                (
+                    vec![applied],
+                    ClientEffect::Approve {
+                        request_id,
+                        decision,
+                    },
+                )
+            }
+            StateAction::ChatIsReadChanged(_) | StateAction::ChatDraftChanged(_) => {
+                (vec![self.apply_chat(action.clone())?], ClientEffect::None)
+            }
+            _ => return Err("Action is not supported by this host".to_owned()),
+        };
+        self.modified_ms = now_ms.max(self.modified_ms);
+        out.extend(self.sync_chat_summary());
+        Ok((out, effect))
+    }
+
+    /// The daemon refused or failed the prompt of a turn a client started: end it with an
+    /// error so the client is not left waiting.
+    pub fn fail_client_turn(&mut self, message: &str, now_ms: u64) -> Vec<Emitted> {
+        let Some(turn) = self.turn.as_ref() else {
+            return Vec::new();
+        };
+        let id = turn.id.clone();
+        let duration = now_ms.saturating_sub(turn.started_ms);
+        let mut out = self.emit_chat(json!({
+            "type": "chat/error",
+            "turnId": id,
+            "duration": duration,
+            "part": { "error": { "errorType": "engine_error", "message": message } },
+        }));
+        self.turn = None;
+        if !out.is_empty() {
+            out.extend(self.sync_chat_summary());
+        }
+        out
+    }
+
+    // ---- daemon event handlers ------------------------------------------------------
+
+    fn start_turn(&mut self, turn_id: String, text: &str, ts_ms: u64) -> Vec<Emitted> {
+        let mut out = self.emit_chat(json!({
+            "type": "chat/turnStarted",
+            "turnId": turn_id,
+            "startedAt": iso_from_ms(ts_ms),
+            "message": { "text": text, "origin": { "kind": "user" } },
+        }));
+        if !out.is_empty() {
+            self.turn = Some(TurnTrack::new(turn_id, ts_ms));
+            out.extend(self.maybe_title(text));
+        }
+        out
+    }
+
+    fn on_text(&mut self, delta: &str, _now: u64) -> Vec<Emitted> {
+        let Some(turn) = self.turn.as_ref() else {
+            return Vec::new();
+        };
+        let turn_id = turn.id.clone();
+        let existing = turn.markdown_part.clone();
+        let out = match existing {
+            Some(part_id) => self.emit_chat(json!({
+                "type": "chat/delta", "turnId": turn_id, "partId": part_id, "content": delta,
+            })),
+            None => {
+                let part_id = self.next_part_id("md");
+                let out = self.emit_chat(json!({
+                    "type": "chat/responsePart", "turnId": turn_id,
+                    "part": { "kind": "markdown", "id": part_id, "content": delta },
+                }));
+                if let Some(t) = self.turn.as_mut() {
+                    t.markdown_part = Some(part_id);
+                    t.reasoning_part = None;
+                }
+                out
+            }
+        };
+        if let Some(t) = self.turn.as_mut() {
+            t.had_text = true;
+        }
+        out
+    }
+
+    fn on_thinking(&mut self, delta: &str, now: u64) -> Vec<Emitted> {
+        let Some(turn) = self.turn.as_ref() else {
+            return Vec::new();
+        };
+        let turn_id = turn.id.clone();
+        match turn.reasoning_part.clone() {
+            Some(part_id) => self.emit_chat(json!({
+                "type": "chat/reasoning", "turnId": turn_id, "partId": part_id, "content": delta,
+            })),
+            None => {
+                let part_id = self.next_part_id("rs");
+                let out = self.emit_chat(json!({
+                    "type": "chat/responsePart", "turnId": turn_id,
+                    "part": {
+                        "kind": "reasoning", "id": part_id, "content": delta,
+                        "startedAt": iso_from_ms(now),
+                    },
+                }));
+                if let Some(t) = self.turn.as_mut() {
+                    t.reasoning_part = Some(part_id);
+                    t.markdown_part = None;
+                }
+                out
+            }
+        }
+    }
+
+    fn on_tool_start(
+        &mut self,
+        tool_call_id: &str,
+        title: &str,
+        tool_name: Option<&str>,
+    ) -> Vec<Emitted> {
+        let Some(turn) = self.turn.as_mut() else {
+            return Vec::new();
+        };
+        if turn.tools.contains_key(tool_call_id) {
+            return Vec::new();
+        }
+        let turn_id = turn.id.clone();
+        turn.markdown_part = None;
+        turn.reasoning_part = None;
+        turn.tools.insert(
+            tool_call_id.to_owned(),
+            ToolTrack {
+                title: title.to_owned(),
+                phase: ToolPhase::Streaming,
+                request_id: None,
+                options: Vec::new(),
+                output: String::new(),
+            },
+        );
+        let name = tool_name
+            .filter(|n| !n.is_empty())
+            .unwrap_or(title)
+            .to_owned();
+        self.emit_chat(json!({
+            "type": "chat/toolCallStart",
+            "turnId": turn_id,
+            "toolCallId": tool_call_id,
+            "toolName": name,
+            "displayName": title,
+            "intention": title,
+        }))
+    }
+
+    /// The tool runs without a question: mark it ready (running) once.
+    fn ensure_running(&mut self, tool_call_id: &str) -> Vec<Emitted> {
+        let Some(turn) = self.turn.as_ref() else {
+            return Vec::new();
+        };
+        let Some(tool) = turn.tools.get(tool_call_id) else {
+            return Vec::new();
+        };
+        if tool.phase != ToolPhase::Streaming {
+            return Vec::new();
+        }
+        let turn_id = turn.id.clone();
+        let title = tool.title.clone();
+        // "setting": the session's permission mode let it run; "not-needed": the tool
+        // needed no question (for example a read-only tool in `ask` mode).
+        let confirmed = if self.permission_mode.eq_ignore_ascii_case("ask") {
+            "not-needed"
+        } else {
+            "setting"
+        };
+        let out = self.emit_chat(json!({
+            "type": "chat/toolCallReady",
+            "turnId": turn_id,
+            "toolCallId": tool_call_id,
+            "invocationMessage": title,
+            "confirmed": confirmed,
+        }));
+        if let Some(tool) = self
+            .turn
+            .as_mut()
+            .and_then(|t| t.tools.get_mut(tool_call_id))
+        {
+            tool.phase = ToolPhase::Running;
+        }
+        out
+    }
+
+    fn on_tool_output(&mut self, tool_call_id: &str, chunk: &str) -> Vec<Emitted> {
+        let out = self.ensure_running(tool_call_id);
+        if let Some(tool) = self
+            .turn
+            .as_mut()
+            .and_then(|t| t.tools.get_mut(tool_call_id))
+        {
+            tool.output.push_str(chunk);
+            if tool.output.len() > TOOL_OUTPUT_MAX_BYTES {
+                let mut cut = tool.output.len() - TOOL_OUTPUT_MAX_BYTES;
+                while !tool.output.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                tool.output.drain(..cut);
+            }
+        }
+        out
+    }
+
+    fn on_tool_end(&mut self, tool_call_id: &str, status: &str) -> Vec<Emitted> {
+        let phase = self
+            .turn
+            .as_ref()
+            .and_then(|t| t.tools.get(tool_call_id))
+            .map(|t| t.phase);
+        match phase {
+            None | Some(ToolPhase::Done) => return Vec::new(),
+            // A question nobody answered ends with the tool: close it as denied.
+            Some(ToolPhase::PendingConfirmation) => {
+                let turn_id = self.turn.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+                let out = self.emit_chat(json!({
+                    "type": "chat/toolCallConfirmed",
+                    "turnId": turn_id,
+                    "toolCallId": tool_call_id,
+                    "approved": false,
+                    "reason": "skipped",
+                }));
+                self.set_tool_phase(tool_call_id, ToolPhase::Done);
+                return out;
+            }
+            Some(ToolPhase::Streaming) | Some(ToolPhase::Running) => {}
+        }
+        let mut out = self.ensure_running(tool_call_id);
+        let Some(turn) = self.turn.as_ref() else {
+            return out;
+        };
+        let turn_id = turn.id.clone();
+        let tool = &turn.tools[tool_call_id];
+        let success = status == "completed";
+        let mut result = json!({ "success": success, "pastTenseMessage": tool.title });
+        if !tool.output.is_empty() {
+            result["content"] = json!([{ "type": "text", "text": tool.output }]);
+        }
+        out.extend(self.emit_chat(json!({
+            "type": "chat/toolCallComplete",
+            "turnId": turn_id,
+            "toolCallId": tool_call_id,
+            "result": result,
+        })));
+        self.set_tool_phase(tool_call_id, ToolPhase::Done);
+        out
+    }
+
+    fn on_approval_requested(&mut self, approval: &PendingApproval) -> Vec<Emitted> {
+        if self.turn.is_none() {
+            // A permission question outside a turn has no chat turn to live in. It stays
+            // with the daemon's other clients; phase H1 measures whether this happens.
+            return Vec::new();
+        }
+        let payload = &approval.payload;
+        let tool_call_id = payload
+            .pointer("/toolCall/toolCallId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| approval.request_id.clone());
+        let title = payload
+            .pointer("/toolCall/title")
+            .and_then(Value::as_str)
+            .unwrap_or(&approval.tool_name)
+            .to_owned();
+        let tool_name = payload
+            .pointer("/toolCall/_meta")
+            .and_then(|m| m.get(ACP_TOOL_NAME_META))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut out = self.on_tool_start(&tool_call_id, &title, tool_name.as_deref());
+        let Some(turn) = self.turn.as_ref() else {
+            return out;
+        };
+        let turn_id = turn.id.clone();
+        if turn.tools.get(&tool_call_id).map(|t| t.phase) != Some(ToolPhase::Streaming) {
+            // Already running or done: a second question for the same call is not shown.
+            return out;
+        }
+        let mut options = Vec::new();
+        let mut ahp_options = Vec::new();
+        for opt in payload
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = opt.get("optionId").and_then(Value::as_str) else {
+                continue;
+            };
+            let kind = opt.get("kind").and_then(Value::as_str).unwrap_or("");
+            let label = opt.get("name").and_then(Value::as_str).unwrap_or(id);
+            options.push((id.to_owned(), kind.to_owned()));
+            ahp_options.push(json!({
+                "id": id,
+                "label": label,
+                "kind": if kind.starts_with("allow") { "approve" } else { "deny" },
+            }));
+        }
+        let mut ready = json!({
+            "type": "chat/toolCallReady",
+            "turnId": turn_id,
+            "toolCallId": tool_call_id,
+            "invocationMessage": title,
+            "options": ahp_options,
+        });
+        if let Some(raw) = payload.pointer("/toolCall/rawInput") {
+            ready["toolInput"] = json!(raw.to_string());
+        }
+        out.extend(self.emit_chat(ready));
+        if let Some(tool) = self
+            .turn
+            .as_mut()
+            .and_then(|t| t.tools.get_mut(&tool_call_id))
+        {
+            tool.phase = ToolPhase::PendingConfirmation;
+            tool.request_id = Some(approval.request_id.clone());
+            tool.options = options;
+        }
+        out
+    }
+
+    fn on_approval_resolved(&mut self, request_id: &str, decision: &str) -> Vec<Emitted> {
+        // Answered by another daemon client (an AHP answer cleared `request_id` already).
+        let Some(turn) = self.turn.as_ref() else {
+            return Vec::new();
+        };
+        let Some((tool_call_id, tool)) = turn
+            .tools
+            .iter()
+            .find(|(_, t)| t.request_id.as_deref() == Some(request_id))
+        else {
+            return Vec::new();
+        };
+        if decision == "cancelled" {
+            return Vec::new();
+        }
+        let tool_call_id = tool_call_id.clone();
+        let approved = decision.starts_with("allow");
+        let selected = tool
+            .options
+            .iter()
+            .find(|(_, kind)| kind == decision || (decision == "allow" && kind == "allow_once"))
+            .or_else(|| {
+                tool.options
+                    .iter()
+                    .find(|(_, kind)| kind.starts_with(if approved { "allow" } else { "reject" }))
+            })
+            .map(|(id, _)| id.clone());
+        let turn_id = turn.id.clone();
+        let mut action = json!({
+            "type": "chat/toolCallConfirmed",
+            "turnId": turn_id,
+            "toolCallId": tool_call_id,
+            "approved": approved,
+        });
+        if approved {
+            action["confirmed"] = json!("user-action");
+        } else {
+            action["reason"] = json!("denied");
+        }
+        if let Some(id) = selected {
+            action["selectedOptionId"] = json!(id);
+        }
+        let out = self.emit_chat(action);
+        if let Some(tool) = self
+            .turn
+            .as_mut()
+            .and_then(|t| t.tools.get_mut(&tool_call_id))
+        {
+            tool.request_id = None;
+            tool.phase = if approved {
+                ToolPhase::Running
+            } else {
+                ToolPhase::Done
+            };
+        }
+        out
+    }
+
+    fn on_turn_finished(&mut self, stop_reason: &str, now: u64) -> Vec<Emitted> {
+        let Some(turn) = self.turn.take() else {
+            return Vec::new();
+        };
+        let duration = now.saturating_sub(turn.started_ms);
+        let action = match stop_reason {
+            "cancelled" => {
+                json!({ "type": "chat/turnCancelled", "turnId": turn.id, "duration": duration })
+            }
+            "error" => json!({
+                "type": "chat/error",
+                "turnId": turn.id,
+                "duration": duration,
+                "part": { "error": {
+                    "errorType": "engine_error",
+                    "message": turn.last_error.as_deref().unwrap_or("The agent stopped with an error."),
+                } },
+            }),
+            _ => json!({ "type": "chat/turnComplete", "turnId": turn.id, "duration": duration }),
+        };
+        self.emit_chat(action)
+    }
+
+    // ---- helpers ----------------------------------------------------------------------
+
+    fn set_tool_phase(&mut self, tool_call_id: &str, phase: ToolPhase) {
+        if let Some(tool) = self
+            .turn
+            .as_mut()
+            .and_then(|t| t.tools.get_mut(tool_call_id))
+        {
+            tool.phase = phase;
+            tool.request_id = None;
+        }
+    }
+
+    fn next_part_id(&mut self, prefix: &str) -> String {
+        self.part_counter += 1;
+        format!("{prefix}-{}", self.part_counter)
+    }
+
+    fn maybe_title(&mut self, text: &str) -> Vec<Emitted> {
+        if self.session.title != UNTITLED {
+            return Vec::new();
+        }
+        let title = title_from(text);
+        if title == UNTITLED {
+            return Vec::new();
+        }
+        self.emit_session(json!({ "type": "session/titleChanged", "title": title }))
+    }
+
+    /// Mirror the chat's status into the session's chat catalogue and aggregate status.
+    fn sync_chat_summary(&mut self) -> Vec<Emitted> {
+        let current = self.session.chats.first().map(|c| c.status);
+        let out = if current != Some(self.chat.status) {
+            self.emit_session(json!({
+                "type": "session/chatUpdated",
+                "chat": self.chat_uri,
+                "changes": { "status": self.chat.status, "modifiedAt": self.chat.modified_at },
+            }))
+        } else {
+            Vec::new()
+        };
+        self.sync_session_status();
+        out
+    }
+
+    fn sync_session_status(&mut self) {
+        // The session's activity bits follow its only chat. No action carries them: they
+        // reach clients through `root/sessionSummaryChanged` and snapshots.
+        self.session.status = self.aggregate_status();
+    }
+
+    fn apply_chat(&mut self, action: StateAction) -> Result<Emitted, String> {
+        match apply_action_to_chat(&mut self.chat, &action) {
+            ReduceOutcome::Applied => Ok(Emitted {
+                channel: self.chat_uri.clone(),
+                action,
+            }),
+            ReduceOutcome::NoOp => Err("Action does not apply to the chat's state".to_owned()),
+            ReduceOutcome::OutOfScope => Err("Action is not a chat action".to_owned()),
+            ReduceOutcome::Invalid(e) => Err(format!("Invalid action: {e:?}")),
+        }
+    }
+
+    fn emit_chat(&mut self, value: Value) -> Vec<Emitted> {
+        match typed::<StateAction>(value) {
+            Ok(action) => self.apply_chat(action).into_iter().collect(),
+            Err(e) => {
+                // The host builds these actions itself: a parse error is a bug here.
+                debug_assert!(false, "host chat action does not match ahp-types: {e}");
+                Vec::new()
+            }
+        }
+    }
+
+    fn emit_session(&mut self, value: Value) -> Vec<Emitted> {
+        let action = match typed::<StateAction>(value) {
+            Ok(action) => action,
+            Err(e) => {
+                debug_assert!(false, "host session action does not match ahp-types: {e}");
+                return Vec::new();
+            }
+        };
+        match apply_action_to_session(&mut self.session, &action) {
+            ReduceOutcome::Applied => vec![Emitted {
+                channel: self.session_uri.clone(),
+                action,
+            }],
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl TurnTrack {
+    fn new(id: String, started_ms: u64) -> Self {
+        Self {
+            id,
+            started_ms,
+            markdown_part: None,
+            reasoning_part: None,
+            had_text: false,
+            tools: HashMap::new(),
+            last_error: None,
+        }
+    }
+}
+
+/// The daemon decision string for a client's answer (`zycode/approval/respond`).
+///
+/// The daemon picks the ACP option by kind: `allow_always`, `allow_once` (or `allow`),
+/// anything else is a refusal. A selected option id that the question did not offer is
+/// refused, so a client cannot invent an answer.
+fn decision_for(
+    options: &[(String, String)],
+    approved: bool,
+    selected: Option<&str>,
+) -> Result<String, String> {
+    if let Some(id) = selected {
+        let Some((_, kind)) = options.iter().find(|(oid, _)| oid == id) else {
+            return Err(format!("Unknown option {id}"));
+        };
+        let allows = kind.starts_with("allow");
+        if allows != approved {
+            return Err("selectedOptionId does not match approved".to_owned());
+        }
+        return Ok(if allows {
+            kind.clone()
+        } else {
+            "reject".to_owned()
+        });
+    }
+    if !approved {
+        return Ok("reject".to_owned());
+    }
+    options
+        .iter()
+        .find(|(_, k)| k == "allow_once")
+        .or_else(|| options.iter().find(|(_, k)| k.starts_with("allow")))
+        .map(|(_, k)| k.clone())
+        .ok_or_else(|| "The question offers no option to approve".to_owned())
+}
+
+fn title_from(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if line.is_empty() {
+        return UNTITLED.to_owned();
+    }
+    let mut title: String = line.chars().take(TITLE_MAX_CHARS).collect();
+    if line.chars().count() > TITLE_MAX_CHARS {
+        title.push('…');
+    }
+    title
+}
+
+fn completed_turn_json(user: &CommittedMessage, answers: &[CommittedMessage]) -> Value {
+    let mut parts = Vec::new();
+    for (i, a) in answers.iter().enumerate() {
+        if let Some(thinking) = a.thinking.as_deref().filter(|t| !t.is_empty()) {
+            parts.push(json!({ "kind": "reasoning", "id": format!("{}-rs-{i}", user.id), "content": thinking }));
+        }
+        if !a.text.is_empty() {
+            parts.push(json!({ "kind": "markdown", "id": format!("{}-md-{i}", user.id), "content": a.text }));
+        }
+    }
+    let duration = answers
+        .last()
+        .map(|a| a.timestamp_ms.saturating_sub(user.timestamp_ms))
+        .unwrap_or(0);
+    json!({
+        "id": user.id,
+        "startedAt": iso_from_ms(user.timestamp_ms),
+        "duration": duration,
+        "message": { "text": user.text, "origin": { "kind": "user" } },
+        "responseParts": parts,
+        "state": "complete",
+    })
+}
+
+fn chat_summary_json(chat: &ChatState) -> Value {
+    json!({
+        "resource": chat.resource,
+        "title": chat.title,
+        "status": chat.status,
+        "modifiedAt": chat.modified_at,
+        "origin": { "kind": "user" },
+        "provider": AGENT_PROVIDER,
+        "workingDirectories": chat.working_directories,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ahp::reducers::{apply_action_to_chat, apply_action_to_session};
+
+    const T0: u64 = 1_764_892_800_000;
+
+    fn snapshot(value: Value) -> SessionStateSnapshot {
+        let mut base = json!({
+            "snapshot_seq": 0,
+            "daemon_epoch": "e1",
+            "committed_messages": [],
+            "in_flight_assistant": null,
+            "running_tools": [],
+            "pending_approvals": [],
+            "pending_steers": [],
+            "session_meta": {
+                "session_id": "s1", "cwd": "/work/proj", "status": "idle",
+                "engine": "acp", "permission_mode": "ask",
+            },
+        });
+        merge(&mut base, value);
+        serde_json::from_value(base).expect("snapshot JSON")
+    }
+
+    fn merge(base: &mut Value, patch: Value) {
+        if let (Some(b), Value::Object(p)) = (base.as_object_mut(), patch) {
+            for (k, v) in p {
+                match b.get_mut(&k) {
+                    Some(slot) if slot.is_object() && v.is_object() => merge(slot, v),
+                    _ => {
+                        b.insert(k, v);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A projection plus a client mirror that applies every emitted action with the
+    /// official reducers. After each step the mirror must equal the host state.
+    struct Harness {
+        p: SessionProjection,
+        client_chat: ChatState,
+        client_session: SessionState,
+        seq: u64,
+        log: Vec<Emitted>,
+    }
+
+    impl Harness {
+        fn new(snap: SessionStateSnapshot) -> Self {
+            let p = SessionProjection::from_snapshot(&snap, None, T0);
+            let seq = snap.snapshot_seq;
+            Self {
+                client_chat: p.chat.clone(),
+                client_session: p.session.clone(),
+                p,
+                seq,
+                log: Vec::new(),
+            }
+        }
+
+        fn mirror(&mut self, out: Vec<Emitted>) -> Vec<String> {
+            let mut types = Vec::new();
+            for e in out {
+                let outcome = if e.channel == self.p.chat_uri() {
+                    apply_action_to_chat(&mut self.client_chat, &e.action)
+                } else {
+                    assert_eq!(e.channel, self.p.session_uri());
+                    apply_action_to_session(&mut self.client_session, &e.action)
+                };
+                assert!(
+                    matches!(outcome, ReduceOutcome::Applied),
+                    "client reducer did not apply {:?}: {outcome:?}",
+                    e.action
+                );
+                types.push(action_type(&e.action));
+                self.log.push(e);
+            }
+            assert_eq!(
+                serde_json::to_value(&self.client_chat).unwrap(),
+                serde_json::to_value(&self.p.chat).unwrap(),
+                "client chat state differs from host chat state"
+            );
+            let mut host_session = self.p.session.clone();
+            // Activity bits reach clients through root summaries, not session actions.
+            host_session.status = self.client_session.status;
+            assert_eq!(
+                serde_json::to_value(&self.client_session).unwrap(),
+                serde_json::to_value(&host_session).unwrap(),
+                "client session state differs from host session state"
+            );
+            types
+        }
+
+        fn event(&mut self, kind: Value) -> Vec<String> {
+            self.seq += 1;
+            let env: EventEnvelope = serde_json::from_value(json!({
+                "session_id": "s1", "daemon_epoch": "e1", "seq": self.seq,
+                "timestamp_ms": T0 + self.seq * 10, "event": kind,
+            }))
+            .expect("event JSON");
+            let out = self.p.apply_event(&env);
+            self.mirror(out)
+        }
+
+        fn client(&mut self, action: Value) -> Result<(Vec<String>, ClientEffect), String> {
+            let action: StateAction = typed(action).expect("client action JSON");
+            let (out, effect) = self.p.client_chat_action(&action, T0 + 5)?;
+            Ok((self.mirror(out), effect))
+        }
+    }
+
+    fn action_type(a: &StateAction) -> String {
+        serde_json::to_value(a).unwrap()["type"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn user_turn(turn_id: &str, text: &str) -> Value {
+        json!({
+            "type": "chat/turnStarted", "turnId": turn_id, "startedAt": iso_from_ms(T0),
+            "message": { "text": text, "origin": { "kind": "user" } },
+        })
+    }
+
+    fn committed(id: &str, role: &str, text: &str) -> Value {
+        json!({ "type": "message_committed", "message": {
+            "id": id, "role": role, "text": text, "timestamp_ms": T0 } })
+    }
+
+    fn tool_approval(request_id: &str, tool_call_id: &str) -> Value {
+        json!({ "type": "approval_requested", "approval": {
+            "request_id": request_id, "session_id": "s1", "tool_name": "bash",
+            "summary": "Run ls", "requested_at_ms": T0, "seq": 0,
+            "payload": {
+                "toolCall": {
+                    "toolCallId": tool_call_id, "title": "Run ls",
+                    "rawInput": { "command": "ls" },
+                    "_meta": { "pi/toolName": "bash" },
+                },
+                "options": [
+                    { "optionId": "allow-once", "name": "Allow", "kind": "allow_once" },
+                    { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" },
+                ],
+            },
+        } })
+    }
+
+    #[test]
+    fn full_turn_with_approval_matches_client_reducers() {
+        let mut h = Harness::new(snapshot(json!({})));
+        assert_eq!(h.p.session.title, UNTITLED);
+
+        let (types, effect) = h.client(user_turn("t1", "List the files")).unwrap();
+        assert_eq!(
+            types,
+            [
+                "chat/turnStarted",
+                "session/titleChanged",
+                "session/chatUpdated"
+            ]
+        );
+        assert_eq!(
+            effect,
+            ClientEffect::Prompt {
+                text: "List the files".into()
+            }
+        );
+        assert_eq!(h.p.session.title, "List the files");
+
+        // The daemon echoes the prompt; the turn is already open.
+        assert!(
+            h.event(committed("u1", "user", "List the files"))
+                .is_empty()
+        );
+        assert_eq!(
+            h.event(json!({ "type": "thinking_delta", "delta": "hmm" })),
+            ["chat/responsePart"]
+        );
+        assert_eq!(
+            h.event(json!({ "type": "text_delta", "delta": "Sure" })),
+            ["chat/responsePart"]
+        );
+        assert_eq!(
+            h.event(json!({ "type": "text_delta", "delta": "." })),
+            ["chat/delta"]
+        );
+        assert_eq!(
+            h.event(json!({ "type": "tool_start", "tool_call_id": "c1",
+                "name": "Run ls", "tool_name": "bash" })),
+            ["chat/toolCallStart"]
+        );
+        assert_eq!(
+            h.event(tool_approval("r1", "c1")),
+            ["chat/toolCallReady", "session/chatUpdated"]
+        );
+        let start = h
+            .log
+            .iter()
+            .map(|e| serde_json::to_value(&e.action).unwrap())
+            .find(|v| v["type"] == "chat/toolCallStart")
+            .unwrap();
+        assert_eq!(start["toolName"], "bash");
+        assert_eq!(start["displayName"], "Run ls");
+
+        let (types, effect) = h
+            .client(json!({
+                "type": "chat/toolCallConfirmed", "turnId": "t1", "toolCallId": "c1",
+                "approved": true, "confirmed": "user-action", "selectedOptionId": "allow-once",
+            }))
+            .unwrap();
+        assert_eq!(types, ["chat/toolCallConfirmed", "session/chatUpdated"]);
+        assert_eq!(
+            effect,
+            ClientEffect::Approve {
+                request_id: "r1".into(),
+                decision: "allow_once".into()
+            }
+        );
+        // The daemon reports the answer it got from us: nothing more to send.
+        assert!(
+            h.event(
+                json!({ "type": "approval_resolved", "request_id": "r1", "decision": "allow_once" })
+            )
+            .is_empty()
+        );
+        assert!(
+            h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": "a.txt\n" }))
+                .is_empty()
+        );
+        assert_eq!(
+            h.event(json!({ "type": "tool_end", "tool_call_id": "c1", "status": "completed" })),
+            ["chat/toolCallComplete"]
+        );
+        assert_eq!(
+            h.event(json!({ "type": "text_delta", "delta": "Done" })),
+            ["chat/responsePart"]
+        );
+        assert!(
+            h.event(committed("a1", "assistant", "Sure.Done"))
+                .is_empty()
+        );
+        assert_eq!(
+            h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" })),
+            ["chat/turnComplete", "session/chatUpdated"]
+        );
+
+        assert!(!h.p.has_active_turn());
+        assert_eq!(h.p.chat.turns.len(), 1);
+        let turn = serde_json::to_value(&h.p.chat.turns[0]).unwrap();
+        assert_eq!(turn["state"], "complete");
+        let tool = turn["responseParts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == "toolCall")
+            .expect("tool call part");
+        assert_eq!(tool["toolCall"]["status"], "completed");
+        assert_eq!(h.p.aggregate_status(), SessionStatus::Idle.bits());
+    }
+
+    #[test]
+    fn turn_from_another_client_opens_and_titles() {
+        let mut h = Harness::new(snapshot(json!({})));
+        assert_eq!(
+            h.event(committed("u1", "user", "  \nFix the build\nplease")),
+            [
+                "chat/turnStarted",
+                "session/titleChanged",
+                "session/chatUpdated"
+            ]
+        );
+        assert_eq!(h.p.session.title, "Fix the build");
+        // The text arrives only in the committed message (no deltas).
+        assert_eq!(
+            h.event(committed("a1", "assistant", "Fixed")),
+            ["chat/responsePart"]
+        );
+        assert_eq!(
+            h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" })),
+            ["chat/turnComplete", "session/chatUpdated"]
+        );
+        // A second prompt does not change the title.
+        let types = h.event(committed("u2", "user", "Now test it"));
+        assert_eq!(types, ["chat/turnStarted", "session/chatUpdated"]);
+        assert_eq!(h.p.session.title, "Fix the build");
+    }
+
+    #[test]
+    fn answer_from_another_client_wins_the_race() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(tool_approval("r1", "c1"));
+        // The TUI answered first.
+        assert_eq!(
+            h.event(json!({ "type": "approval_resolved", "request_id": "r1", "decision": "reject_once" })),
+            ["chat/toolCallConfirmed", "session/chatUpdated"]
+        );
+        let last = serde_json::to_value(&h.log.iter().rev().nth(1).unwrap().action).unwrap();
+        assert_eq!(last["approved"], false);
+        assert_eq!(last["reason"], "denied");
+        assert_eq!(last["selectedOptionId"], "reject-once");
+        // The VS Code answer that crossed it is refused.
+        let err = h
+            .client(json!({
+                "type": "chat/toolCallConfirmed", "turnId": "t1", "toolCallId": "c1",
+                "approved": true, "confirmed": "user-action",
+            }))
+            .unwrap_err();
+        assert!(err.contains("not waiting"), "{err}");
+    }
+
+    #[test]
+    fn trust_prompt_options_are_forwarded_never_answered() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "hello")).unwrap();
+        let types = h.event(json!({ "type": "approval_requested", "approval": {
+            "request_id": "r9", "session_id": "s1", "tool_name": "trust",
+            "summary": "Trust this project?", "requested_at_ms": T0, "seq": 0,
+            "payload": {
+                "toolCall": { "toolCallId": "trust-1", "title": "Trust /work/proj?" },
+                "options": [
+                    { "optionId": "dont-trust-project", "name": "Don't trust", "kind": "reject_once" },
+                    { "optionId": "trust-project", "name": "Trust", "kind": "allow_always" },
+                ],
+            },
+        } }));
+        assert_eq!(
+            types,
+            [
+                "chat/toolCallStart",
+                "chat/toolCallReady",
+                "session/chatUpdated"
+            ]
+        );
+        let ready = serde_json::to_value(&h.log[h.log.len() - 2].action).unwrap();
+        assert_eq!(ready["options"][0]["id"], "dont-trust-project");
+        assert_eq!(ready["options"][0]["kind"], "deny");
+        assert_eq!(ready["options"][1]["id"], "trust-project");
+        assert_eq!(ready["options"][1]["kind"], "approve");
+        // Waiting for the person: the host itself sends nothing more.
+        assert_eq!(
+            h.p.chat.status & SessionStatus::InputNeeded.bits(),
+            SessionStatus::InputNeeded.bits()
+        );
+
+        // An option the question did not offer is refused.
+        let err = h
+            .client(json!({
+                "type": "chat/toolCallConfirmed", "turnId": "t1", "toolCallId": "trust-1",
+                "approved": true, "confirmed": "user-action", "selectedOptionId": "allow-once",
+            }))
+            .unwrap_err();
+        assert!(err.contains("Unknown option"), "{err}");
+        // approved must match the option.
+        assert!(
+            h.client(json!({
+                "type": "chat/toolCallConfirmed", "turnId": "t1", "toolCallId": "trust-1",
+                "approved": true, "confirmed": "user-action",
+                "selectedOptionId": "dont-trust-project",
+            }))
+            .is_err()
+        );
+        // approved without a confirmed reason is invalid.
+        assert!(
+            h.client(json!({
+                "type": "chat/toolCallConfirmed", "turnId": "t1", "toolCallId": "trust-1",
+                "approved": true, "selectedOptionId": "trust-project",
+            }))
+            .is_err()
+        );
+        let (_, effect) = h
+            .client(json!({
+                "type": "chat/toolCallConfirmed", "turnId": "t1", "toolCallId": "trust-1",
+                "approved": true, "confirmed": "user-action", "selectedOptionId": "trust-project",
+            }))
+            .unwrap();
+        assert_eq!(
+            effect,
+            ClientEffect::Approve {
+                request_id: "r9".into(),
+                decision: "allow_always".into()
+            }
+        );
+    }
+
+    #[test]
+    fn denial_maps_to_reject() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(tool_approval("r1", "c1"));
+        let (_, effect) = h
+            .client(json!({
+                "type": "chat/toolCallConfirmed", "turnId": "t1", "toolCallId": "c1",
+                "approved": false, "reason": "denied",
+            }))
+            .unwrap();
+        assert_eq!(
+            effect,
+            ClientEffect::Approve {
+                request_id: "r1".into(),
+                decision: "reject".into()
+            }
+        );
+        // The agent reports the refused call as failed; it is already closed.
+        assert!(
+            h.event(json!({ "type": "tool_end", "tool_call_id": "c1", "status": "failed" }))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn unanswered_question_closes_as_skipped() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(tool_approval("r1", "c1"));
+        // The agent gave up (for example the request was cancelled).
+        assert_eq!(
+            h.event(json!({ "type": "tool_end", "tool_call_id": "c1", "status": "failed" })),
+            ["chat/toolCallConfirmed", "session/chatUpdated"]
+        );
+        let v = serde_json::to_value(&h.log[h.log.len() - 2].action).unwrap();
+        assert_eq!(v["approved"], false);
+        assert_eq!(v["reason"], "skipped");
+    }
+
+    #[test]
+    fn tool_without_question_runs_with_setting_or_not_needed() {
+        for (mode, expected) in [("ask", "not-needed"), ("auto", "setting")] {
+            let mut h = Harness::new(snapshot(
+                json!({ "session_meta": { "permission_mode": mode } }),
+            ));
+            h.client(user_turn("t1", "go")).unwrap();
+            h.event(json!({ "type": "tool_start", "tool_call_id": "c1", "name": "Read a.txt" }));
+            assert_eq!(
+                h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": "x" })),
+                ["chat/toolCallReady"]
+            );
+            let v = serde_json::to_value(&h.log.last().unwrap().action).unwrap();
+            assert_eq!(v["confirmed"], expected, "mode {mode}");
+            // Without the X12 name the title is the tool name.
+            let start = serde_json::to_value(&h.log[h.log.len() - 2].action).unwrap();
+            assert_eq!(start["toolName"], "Read a.txt");
+        }
+    }
+
+    #[test]
+    fn cancel_drops_events_until_turn_finished() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(json!({ "type": "text_delta", "delta": "a" }));
+        let (types, effect) = h
+            .client(json!({ "type": "chat/turnCancelled", "turnId": "t1", "duration": 3 }))
+            .unwrap();
+        assert_eq!(types, ["chat/turnCancelled", "session/chatUpdated"]);
+        assert_eq!(effect, ClientEffect::Cancel);
+        assert!(h.client(user_turn("t2", "again")).is_err());
+        assert!(
+            h.event(json!({ "type": "text_delta", "delta": "late" }))
+                .is_empty()
+        );
+        assert!(
+            h.event(json!({ "type": "turn_finished", "stop_reason": "cancelled" }))
+                .is_empty()
+        );
+        let (types, _) = h.client(user_turn("t2", "again")).unwrap();
+        assert_eq!(types[0], "chat/turnStarted");
+        // Cancelling a turn that is not active is refused.
+        assert!(
+            h.client(json!({ "type": "chat/turnCancelled", "turnId": "t1", "duration": 3 }))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn second_turn_is_refused_while_one_runs() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        let err = h.client(user_turn("t2", "more")).unwrap_err();
+        assert!(err.contains("already active"), "{err}");
+        assert!(h.client(user_turn("t3", "   ")).is_err());
+    }
+
+    #[test]
+    fn agent_error_ends_the_turn_with_its_message() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(json!({ "type": "error", "message": "model unavailable" }));
+        assert_eq!(
+            h.event(json!({ "type": "turn_finished", "stop_reason": "error" })),
+            ["chat/error", "session/chatUpdated"]
+        );
+        let v = serde_json::to_value(&h.log[h.log.len() - 2].action).unwrap();
+        assert_eq!(v["part"]["error"]["message"], "model unavailable");
+    }
+
+    #[test]
+    fn failed_prompt_ends_the_client_turn() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        let out = h.p.fail_client_turn("session is busy", T0 + 9);
+        assert_eq!(h.mirror(out), ["chat/error", "session/chatUpdated"]);
+        assert!(!h.p.has_active_turn());
+    }
+
+    #[test]
+    fn old_and_repeated_events_are_ignored() {
+        let mut h = Harness::new(snapshot(json!({ "snapshot_seq": 7 })));
+        assert_eq!(h.p.last_seq(), 7);
+        let env: EventEnvelope = serde_json::from_value(json!({
+            "session_id": "s1", "daemon_epoch": "e1", "seq": 7, "timestamp_ms": T0,
+            "event": committed("u1", "user", "old"),
+        }))
+        .unwrap();
+        assert!(h.p.apply_event(&env).is_empty());
+        assert!(!h.p.has_active_turn());
+    }
+
+    #[test]
+    fn snapshot_restores_history_and_a_pending_question() {
+        let snap = snapshot(json!({
+            "snapshot_seq": 12,
+            "session_meta": { "status": "busy" },
+            "committed_messages": [
+                { "id": "u1", "role": "user", "text": "First", "timestamp_ms": T0 },
+                { "id": "a1", "role": "assistant", "text": "Answer", "thinking": "think",
+                  "timestamp_ms": T0 + 1000 },
+                { "id": "u2", "role": "user", "text": "Second", "timestamp_ms": T0 + 2000 },
+            ],
+            "in_flight_assistant": { "text": "Work", "thinking": "" },
+            "running_tools": [
+                { "tool_call_id": "c0", "name": "Read x", "status": "running",
+                  "output_tail": "abc" },
+            ],
+            "pending_approvals": [ tool_approval("r1", "c1")["approval"].clone() ],
+        }));
+        let mut h = Harness::new(snap);
+        assert_eq!(h.p.session.title, "First");
+        assert_eq!(h.p.chat.turns.len(), 1);
+        let done = serde_json::to_value(&h.p.chat.turns[0]).unwrap();
+        assert_eq!(done["duration"], 1000);
+        assert_eq!(done["responseParts"].as_array().unwrap().len(), 2);
+        let active = serde_json::to_value(h.p.chat.active_turn.as_ref().unwrap()).unwrap();
+        assert_eq!(active["id"], "u2");
+        assert_eq!(
+            h.p.aggregate_status() & SessionStatus::InputNeeded.bits(),
+            SessionStatus::InputNeeded.bits()
+        );
+        let summary = serde_json::to_value(h.p.summary()).unwrap();
+        assert_eq!(summary["resource"], "ahp-session:/s1");
+        assert_eq!(summary["workingDirectories"][0], "file:///work/proj");
+
+        // A client that subscribes now can answer the pending question.
+        let (_, effect) = h
+            .client(json!({
+                "type": "chat/toolCallConfirmed", "turnId": "u2", "toolCallId": "c1",
+                "approved": true, "confirmed": "user-action",
+            }))
+            .unwrap();
+        assert_eq!(
+            effect,
+            ClientEffect::Approve {
+                request_id: "r1".into(),
+                decision: "allow_once".into()
+            }
+        );
+    }
+
+    #[test]
+    fn idle_snapshot_closes_a_trailing_user_message() {
+        let snap = snapshot(json!({
+            "committed_messages": [
+                { "id": "u1", "role": "user", "text": "Lost turn", "timestamp_ms": T0 },
+            ],
+        }));
+        let h = Harness::new(snap);
+        assert!(!h.p.has_active_turn());
+        assert_eq!(h.p.chat.turns.len(), 1);
+    }
+
+    #[test]
+    fn decisions_follow_the_offered_options() {
+        let opts = vec![
+            ("a".to_owned(), "allow_once".to_owned()),
+            ("A".to_owned(), "allow_always".to_owned()),
+            ("r".to_owned(), "reject_once".to_owned()),
+        ];
+        assert_eq!(decision_for(&opts, true, None).unwrap(), "allow_once");
+        assert_eq!(
+            decision_for(&opts, true, Some("A")).unwrap(),
+            "allow_always"
+        );
+        assert_eq!(decision_for(&opts, false, Some("r")).unwrap(), "reject");
+        assert_eq!(decision_for(&opts, false, None).unwrap(), "reject");
+        assert!(decision_for(&opts, false, Some("a")).is_err());
+        assert!(decision_for(&opts[2..], true, None).is_err());
+    }
+
+    #[test]
+    fn titles_are_first_line_and_bounded() {
+        assert_eq!(title_from("\n  hi there \nmore"), "hi there");
+        assert_eq!(title_from("   "), UNTITLED);
+        let long = "x".repeat(100);
+        assert_eq!(title_from(&long).chars().count(), TITLE_MAX_CHARS + 1);
+    }
+}

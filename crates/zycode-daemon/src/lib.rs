@@ -1,5 +1,6 @@
 //! Independent `zycode-daemon` background service implementing RM-1, RM-2, RM-3, and RM-7.
 
+pub mod ahp;
 pub mod engine;
 pub mod lifecycle;
 pub mod session_bus;
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, broadcast, watch};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
     BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, PROTOCOL_VERSION,
@@ -29,7 +30,7 @@ use crate::engine::{MockWorker, PythonAcpWorker, PythonWorkerConfig, SessionWork
 use crate::lifecycle::restrict_socket_permissions;
 use crate::lifecycle::{
     DaemonInstanceLock, LifecycleError, allocate_daemon_ipc_endpoint, cleanup_runtime_files,
-    generate_and_write_token, now_unix_ms, write_discovery_atomic,
+    generate_and_write_ahp_token, generate_and_write_token, now_unix_ms, write_discovery_atomic,
 };
 use crate::session_bus::{RingConfig, SessionBus};
 use crate::transport::{serve_ipc_stream, serve_ws_stream};
@@ -60,6 +61,8 @@ pub struct DaemonConfig {
     pub use_mock_engine: bool,
     /// Command used to spawn `pi-python` ACP workers when `use_mock_engine == false`.
     pub python_worker: PythonWorkerConfig,
+    /// Agent Host Protocol endpoint (`None`: off). See [`ahp`].
+    pub ahp: Option<ahp::AhpConfig>,
 }
 
 impl Default for DaemonConfig {
@@ -71,6 +74,7 @@ impl Default for DaemonConfig {
             ring_config: RingConfig::default(),
             use_mock_engine: false,
             python_worker: PythonWorkerConfig::discover(),
+            ahp: None,
         }
     }
 }
@@ -91,6 +95,8 @@ pub struct DaemonState {
     use_mock_engine: bool,
     python_worker: PythonWorkerConfig,
     sessions: Mutex<HashMap<String, ManagedSession>>,
+    /// Ids of sessions as they are created or loaded (the AHP host follows them).
+    session_added_tx: broadcast::Sender<String>,
     shutdown_tx: watch::Sender<bool>,
     _shutdown_rx: watch::Receiver<bool>,
 }
@@ -115,6 +121,11 @@ impl DaemonState {
     pub async fn wait_shutdown(&self) {
         let mut rx = self.shutdown_tx.subscribe();
         let _ = rx.wait_for(|&shutting_down| shutting_down).await;
+    }
+
+    /// Receive the id of each session created or loaded from now on.
+    pub fn subscribe_session_added(&self) -> broadcast::Receiver<String> {
+        self.session_added_tx.subscribe()
     }
 
     pub async fn get_session_bus(&self, session_id: &str) -> Option<Arc<SessionBus>> {
@@ -251,6 +262,8 @@ impl DaemonState {
                 slot.insert(ManagedSession { bus, worker });
             }
         }
+        drop(sessions);
+        let _ = self.session_added_tx.send(session_id.clone());
 
         Ok(CreateSessionResponse {
             session_id,
@@ -396,6 +409,7 @@ impl DaemonState {
             Entry::Vacant(slot) => {
                 let final_cwd = bus.snapshot().await.session_meta.cwd;
                 slot.insert(ManagedSession { bus, worker });
+                let _ = self.session_added_tx.send(session_id.clone());
                 Ok(zycode_protocol::LoadSessionResponse {
                     session_id,
                     daemon_epoch: self.daemon_epoch.clone(),
@@ -524,6 +538,17 @@ impl DaemonServer {
         let ws_listener = TcpListener::bind(("127.0.0.1", config.ws_port)).await?;
         let ws_port = ws_listener.local_addr()?.port();
 
+        // Optional AHP endpoint (VS Code Agents window): own token file, own port.
+        let ahp_bound = match &config.ahp {
+            Some(ahp_config) => {
+                let ahp_token = generate_and_write_ahp_token(&home)?;
+                let listener = TcpListener::bind(("127.0.0.1", ahp_config.port)).await?;
+                let port = listener.local_addr()?.port();
+                Some((ahp_config.clone(), ahp_token, listener, port))
+            }
+            None => None,
+        };
+
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = Arc::new(DaemonState {
             home: home.clone(),
@@ -535,6 +560,7 @@ impl DaemonServer {
             use_mock_engine: config.use_mock_engine,
             python_worker: config.python_worker,
             sessions: Mutex::new(HashMap::new()),
+            session_added_tx: broadcast::channel(256).0,
             shutdown_tx,
             _shutdown_rx: shutdown_rx,
         });
@@ -627,6 +653,13 @@ impl DaemonServer {
             }));
         }
 
+        let mut ahp_port = None;
+        if let Some((ahp_config, ahp_token, listener, port)) = ahp_bound {
+            let hub = ahp::AhpHub::new(Arc::clone(&state), ahp_token, &ahp_config);
+            tasks.push(tokio::spawn(hub.run(listener)));
+            ahp_port = Some(port);
+        }
+
         // RM-2 decoupled idle exit task: never exits while active turns, pending approvals, or attached clients exist.
         if let Some(idle_timeout) = config.idle_timeout {
             let idle_state = Arc::clone(&state);
@@ -664,6 +697,8 @@ impl DaemonServer {
             ipc_endpoint,
             ws_port,
             started_at_ms: now_unix_ms(),
+            ahp_port,
+            ahp_path: ahp_port.map(|_| ahp::AHP_PATH.to_owned()),
         };
         write_discovery_atomic(&home, &discovery)?;
 

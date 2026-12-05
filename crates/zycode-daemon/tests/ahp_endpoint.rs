@@ -1,0 +1,473 @@
+//! AHP endpoint (VS Code Agents window), phase H0, against the daemon with `MockWorker`:
+//! 1. Upgrade rules: path, token (`tkn`, `token`, Bearer; missing or wrong → 401), Origin (403),
+//!    and the owner-only `ahp.token` file that survives a restart.
+//! 2. One full turn with a `bash` permission question answered over AHP.
+//! 3. `createSession` fails closed in an untrusted folder (invariant 9, decision D5).
+//! 4. Sessions of other daemon clients appear (D3); a second turn is refused (D4).
+
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+use zycode_daemon::ahp::AhpConfig;
+use zycode_daemon::{DaemonConfig, DaemonServer};
+use zycode_protocol::{CreateSessionRequest, ahp_token_path};
+
+type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+async fn start(home: &std::path::Path) -> DaemonServer {
+    DaemonServer::start(DaemonConfig {
+        home: Some(home.to_path_buf()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: true,
+        ahp: Some(AhpConfig::default()),
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon")
+}
+
+fn ahp_token(home: &std::path::Path) -> String {
+    std::fs::read_to_string(ahp_token_path(home))
+        .expect("read ahp.token")
+        .trim()
+        .to_owned()
+}
+
+/// HTTP status of a refused upgrade, or `None` if the upgrade succeeded.
+async fn upgrade_status(url: &str, header: Option<(&'static str, &str)>) -> Option<u16> {
+    let mut req = url.into_client_request().unwrap();
+    if let Some((k, v)) = header {
+        req.headers_mut()
+            .insert(k, HeaderValue::from_str(v).unwrap());
+    }
+    match tokio_tungstenite::connect_async(req).await {
+        Ok(_) => None,
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => Some(resp.status().as_u16()),
+        Err(e) => panic!("unexpected error: {e}"),
+    }
+}
+
+struct Client {
+    ws: Ws,
+    next_id: u64,
+    /// Notifications read while waiting for a response.
+    pending: Vec<Value>,
+    client_seq: i64,
+}
+
+impl Client {
+    async fn connect(port: u16, token: &str) -> Self {
+        let mut req = format!("ws://127.0.0.1:{port}/ahp?tkn={token}")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut().insert(
+            "origin",
+            HeaderValue::from_static("vscode-file://vscode-app"),
+        );
+        let (ws, _) = tokio_tungstenite::connect_async(req)
+            .await
+            .expect("connect");
+        Self {
+            ws,
+            next_id: 1,
+            pending: Vec::new(),
+            client_seq: 0,
+        }
+    }
+
+    async fn read(&mut self) -> Value {
+        loop {
+            let msg = tokio::time::timeout(Duration::from_secs(10), self.ws.next())
+                .await
+                .expect("timed out waiting for a frame")
+                .expect("socket closed")
+                .expect("socket error");
+            if let Message::Text(t) = msg {
+                return serde_json::from_str(&t).unwrap();
+            }
+        }
+    }
+
+    /// Send a request; return `Ok(result)` or `Err(error)`.
+    async fn call(&mut self, method: &str, params: Value) -> Result<Value, Value> {
+        let id = self.next_id;
+        self.next_id += 1;
+        let frame = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        self.ws
+            .send(Message::Text(frame.to_string().into()))
+            .await
+            .unwrap();
+        loop {
+            let msg = self.read().await;
+            if msg.get("id") == Some(&json!(id)) {
+                return match msg.get("error") {
+                    Some(e) => Err(e.clone()),
+                    None => Ok(msg["result"].clone()),
+                };
+            }
+            self.pending.push(msg);
+        }
+    }
+
+    async fn dispatch(&mut self, channel: &str, action: Value) {
+        self.client_seq += 1;
+        let params = json!({ "channel": channel, "clientSeq": self.client_seq, "action": action });
+        self.call("dispatchAction", params).await.expect("dispatch");
+    }
+
+    /// Next notification (buffered first).
+    async fn notification(&mut self) -> Value {
+        if !self.pending.is_empty() {
+            return self.pending.remove(0);
+        }
+        self.read().await
+    }
+
+    /// Read `action` notifications until one has `type`; return all read on the way.
+    async fn actions_until(&mut self, action_type: &str) -> Vec<Value> {
+        let mut seen = Vec::new();
+        loop {
+            let n = self.notification().await;
+            if n["method"] != "action" {
+                continue;
+            }
+            let env = n["params"].clone();
+            let done = env["action"]["type"] == action_type;
+            seen.push(env);
+            if done {
+                return seen;
+            }
+        }
+    }
+
+    async fn initialize(&mut self, subscriptions: Value) -> Value {
+        self.call(
+            "initialize",
+            json!({
+                "channel": "ahp-root://",
+                "protocolVersions": ["1.1.0"],
+                "clientId": "test-client",
+                "initialSubscriptions": subscriptions,
+            }),
+        )
+        .await
+        .expect("initialize")
+    }
+}
+
+fn file_uri(path: &std::path::Path) -> String {
+    zycode_ahp::file_uri(&dunce::canonicalize(path).unwrap().to_string_lossy())
+}
+
+#[tokio::test]
+async fn ahp_upgrade_checks_path_token_and_origin() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let server = start(&home).await;
+    let port = server
+        .discovery()
+        .ahp_port
+        .expect("ahp_port in daemon.json");
+    assert_eq!(server.discovery().ahp_path.as_deref(), Some("/ahp"));
+    let token = ahp_token(&home);
+    assert_eq!(token.len(), 64);
+    assert_ne!(token, server.token(), "AHP has its own token (D2)");
+
+    let base = format!("ws://127.0.0.1:{port}");
+    assert_eq!(
+        upgrade_status(&format!("{base}/ahp"), None).await,
+        Some(401)
+    );
+    assert_eq!(
+        upgrade_status(&format!("{base}/ahp?tkn={}", server.token()), None).await,
+        Some(401),
+        "daemon.token must not open the AHP endpoint"
+    );
+    assert_eq!(
+        upgrade_status(&format!("{base}/other?tkn={token}"), None).await,
+        Some(404)
+    );
+    assert_eq!(
+        upgrade_status(&format!("{base}/ahp?tkn={token}"), None).await,
+        None
+    );
+    assert_eq!(
+        upgrade_status(&format!("{base}/ahp?token={token}"), None).await,
+        None
+    );
+    let bearer = format!("Bearer {token}");
+    assert_eq!(
+        upgrade_status(&format!("{base}/ahp"), Some(("authorization", &bearer))).await,
+        None
+    );
+    assert_eq!(
+        upgrade_status(
+            &format!("{base}/ahp?tkn={token}"),
+            Some(("origin", "https://evil.example"))
+        )
+        .await,
+        Some(403)
+    );
+    assert_eq!(
+        upgrade_status(
+            &format!("{base}/ahp?tkn={token}"),
+            Some(("origin", "vscode-file://vscode-app"))
+        )
+        .await,
+        None
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(ahp_token_path(&home))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    // The AHP token survives a restart (VS Code keeps it in its settings).
+    server.shutdown().await;
+    let server = start(&home).await;
+    assert_eq!(ahp_token(&home), token);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn ahp_full_turn_with_permission_question() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let project = tmp.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let server = start(&home).await;
+    let port = server.discovery().ahp_port.unwrap();
+    let mut c = Client::connect(port, &ahp_token(&home)).await;
+
+    // Methods before initialize are refused.
+    let err = c.call("listSessions", json!({})).await.unwrap_err();
+    assert_eq!(err["code"], -32000);
+
+    let init = c.initialize(json!(["ahp-root://"])).await;
+    assert_eq!(init["protocolVersion"], "1.1.0");
+    let root = &init["snapshots"][0];
+    assert_eq!(root["resource"], "ahp-root://");
+    assert_eq!(root["state"]["agents"][0]["provider"], "zycode");
+
+    // Unsupported protocol version.
+    let mut c2 = Client::connect(port, &ahp_token(&home)).await;
+    let err = c2
+        .call(
+            "initialize",
+            json!({ "channel": "ahp-root://", "protocolVersions": ["2.0.0"], "clientId": "x" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32005);
+
+    // Invariant 9 / D5: an untrusted folder fails closed.
+    let session = "ahp-session:/test-1";
+    let create = json!({
+        "channel": session,
+        "provider": "zycode",
+        "workingDirectories": [file_uri(&project)],
+    });
+    let err = c.call("createSession", create.clone()).await.unwrap_err();
+    assert_eq!(err["code"], -32009);
+    assert!(err["message"].as_str().unwrap().contains("not trusted"));
+
+    server
+        .state()
+        .workspace_gate
+        .set_trusted(&project, true)
+        .unwrap();
+    assert_eq!(
+        c.call("createSession", create.clone()).await.unwrap(),
+        Value::Null
+    );
+    let err = c.call("createSession", create).await.unwrap_err();
+    assert_eq!(err["code"], -32003);
+
+    let added = loop {
+        let n = c.notification().await;
+        if n["method"] == "root/sessionAdded" {
+            break n;
+        }
+    };
+    assert_eq!(added["params"]["summary"]["resource"], session);
+
+    let list = c
+        .call("listSessions", json!({ "channel": "ahp-root://" }))
+        .await
+        .unwrap();
+    assert_eq!(list["items"][0]["resource"], session);
+    let chat = list["items"][0]["defaultChat"].as_str().unwrap().to_owned();
+    assert_eq!(chat, "ahp-chat:/test-1");
+
+    let sub = c
+        .call("subscribe", json!({ "channel": session }))
+        .await
+        .unwrap();
+    assert_eq!(sub["snapshot"]["state"]["defaultChat"], chat);
+    let sub = c
+        .call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    assert_eq!(sub["snapshot"]["state"]["turns"], json!([]));
+
+    c.dispatch(
+        &chat,
+        json!({
+            "type": "chat/turnStarted", "turnId": "turn-1",
+            "startedAt": "2026-12-05T00:00:00.000Z",
+            "message": { "text": "/approve ls -la", "origin": { "kind": "user" } },
+        }),
+    )
+    .await;
+    let seen = c.actions_until("chat/toolCallReady").await;
+    assert_eq!(seen[0]["action"]["type"], "chat/turnStarted");
+    assert_eq!(seen[0]["origin"]["clientId"], "test-client");
+    assert!(seen[0].get("rejectionReason").is_none());
+    let start = seen
+        .iter()
+        .find(|e| e["action"]["type"] == "chat/toolCallStart")
+        .expect("toolCallStart before toolCallReady");
+    assert_eq!(start["action"]["toolName"], "bash");
+    let ready = &seen.last().unwrap()["action"];
+    let tool_call_id = ready["toolCallId"].as_str().unwrap().to_owned();
+    let option_ids: Vec<_> = ready["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(option_ids, ["allow-once", "reject-once"]);
+    assert!(
+        ready.get("confirmed").is_none(),
+        "the host never answers itself"
+    );
+
+    c.dispatch(
+        &chat,
+        json!({
+            "type": "chat/toolCallConfirmed", "turnId": "turn-1", "toolCallId": tool_call_id,
+            "approved": true, "confirmed": "user-action", "selectedOptionId": "allow-once",
+        }),
+    )
+    .await;
+    let rest = c.actions_until("chat/turnComplete").await;
+    let types: Vec<_> = rest
+        .iter()
+        .map(|e| e["action"]["type"].as_str().unwrap().to_owned())
+        .collect();
+    let pos = |t: &str| types.iter().position(|x| x == t).unwrap_or(usize::MAX);
+    assert!(pos("chat/toolCallConfirmed") < pos("chat/toolCallComplete"));
+    assert!(pos("chat/toolCallComplete") < pos("chat/turnComplete"));
+    let complete = &rest[pos("chat/toolCallComplete")]["action"];
+    assert_eq!(complete["result"]["success"], true);
+
+    // serverSeq is strictly increasing across all envelopes.
+    let seqs: Vec<u64> = seen
+        .iter()
+        .chain(rest.iter())
+        .map(|e| e["serverSeq"].as_u64().unwrap())
+        .collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]), "{seqs:?}");
+
+    // The chat snapshot now holds the finished turn.
+    let snap = c
+        .call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    let turns = snap["snapshot"]["state"]["turns"].as_array().unwrap();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["state"], "complete");
+
+    // Unknown methods are not an empty success.
+    let err = c
+        .call("disposeSession", json!({ "channel": session }))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32601);
+
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn ahp_shows_other_clients_sessions_and_refuses_a_second_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let project = tmp.path().join("p");
+    std::fs::create_dir_all(&project).unwrap();
+    let server = start(&home).await;
+    let port = server.discovery().ahp_port.unwrap();
+    let mut c = Client::connect(port, &ahp_token(&home)).await;
+    c.initialize(json!(["ahp-root://"])).await;
+
+    // A session created by another daemon client (the desktop app or the TUI).
+    let state = server.state();
+    let created = state
+        .create_session(CreateSessionRequest {
+            cwd: project.to_string_lossy().into_owned(),
+            session_id: Some("other-1".to_owned()),
+            engine: None,
+            permission_mode: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(created.session_id, "other-1");
+    let added = loop {
+        let n = c.notification().await;
+        if n["method"] == "root/sessionAdded" {
+            break n;
+        }
+    };
+    assert_eq!(
+        added["params"]["summary"]["resource"],
+        "ahp-session:/other-1"
+    );
+    let chat = "ahp-chat:/other-1";
+    c.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+
+    // The other client prompts: the turn shows up here.
+    let st = state.clone();
+    tokio::spawn(async move { st.submit_prompt("other-1", "/slow hi".to_owned()).await });
+    let seen = c.actions_until("chat/turnStarted").await;
+    let turn_id = seen.last().unwrap()["action"]["turnId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(seen.last().unwrap().get("origin").is_none());
+
+    // D4: a prompt while a turn runs is refused with a rejection envelope.
+    c.dispatch(
+        chat,
+        json!({
+            "type": "chat/turnStarted", "turnId": "mine",
+            "startedAt": "2026-12-05T00:00:00.000Z",
+            "message": { "text": "more", "origin": { "kind": "user" } },
+        }),
+    )
+    .await;
+    let rejected = loop {
+        let n = c.notification().await;
+        if n["method"] == "action" && n["params"]["action"]["turnId"] == "mine" {
+            break n["params"].clone();
+        }
+    };
+    assert_eq!(rejected["rejectionReason"], "A turn is already active");
+    assert_eq!(rejected["origin"]["clientSeq"], 1);
+
+    let rest = c.actions_until("chat/turnComplete").await;
+    assert_eq!(rest.last().unwrap()["action"]["turnId"], turn_id);
+    server.shutdown().await;
+}

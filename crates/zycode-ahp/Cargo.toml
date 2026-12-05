@@ -1,0 +1,15 @@
+[package]
+name = "zycode-ahp"
+description = "Agent Host Protocol (AHP) projection of zycode-daemon sessions: state, event mapping, client action checks (no I/O)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+zycode-protocol.workspace = true
+ahp-types.workspace = true
+ahp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
