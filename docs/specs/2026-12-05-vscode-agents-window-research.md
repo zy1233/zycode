@@ -1,6 +1,7 @@
 # Research: zycode in the VS Code Agents window
 
-Date: 2026-12-05. Status: research only. Nothing in this file is decided.
+Date: 2026-12-05. Status: research, plus one run of Path A1 on macOS
+(section 4). Nothing in this file is decided.
 
 Question: how can zycode show in the VS Code Agents window and in the Chat
 session list, as Claude and Codex do?
@@ -126,12 +127,81 @@ reads or writes local files (`chat.agentHost.localFilePermissions`).
 Any AHP item that is not standard ACP or standard AHP goes into
 `docs/specs/2026-11-05-acp-extension-registry.md` (or a new AHP section of it).
 
-## 4. Not verified
+## 4. Path A1 run (macOS, 2026-12-05)
 
-- Nothing above was run in VS Code. The Agents window needs a desktop session;
-  this research ran in a Linux container with no display.
-- The `ahp-acp-gateway` custom-provider config was read from its README, not
-  run with `zycode-agent`.
+Setup: macOS, VS Code Stable 1.149.0, Node.js 26, `ahp-acp-gateway` 0.2.2
+from npm, `zycode-agent` from this repository's `.venv`
+(`python -m pi_agent_cli`), permission mode `ask`. Gateway config: every
+built-in provider disabled, one custom provider `zycode`, an auth token,
+`allowAnyOrigin: false` with `allowedOrigins: ["vscode-file://vscode-app"]`,
+loopback only.
+
+### What was run and seen
+
+- **The host shows in the Agents window.** With a `chat.remoteAgentHosts`
+  entry, the host picker of a new session lists the host. Once connected, the
+  agent picker shows `zycode` and the window shows "No workspace [<host
+  name>]".
+- **A full turn through the gateway.** A scripted AHP client (the official
+  `@microsoft/agent-host-protocol` 1.1.0 types over WebSocket, protocol
+  `1.0.0`) did `initialize`, `createSession` (provider `zycode`, a scratch
+  working directory), `subscribe`, and `chat/turnStarted` with "run `echo
+  zycode-ahp-ok` with the bash tool". Seen in order: `chat/toolCallStart`,
+  `chat/toolCallReady` with the options `allow-once` and `reject-once`, our
+  `chat/toolCallConfirmed`, `chat/toolCallComplete` (`success: true`, output
+  `zycode-ahp-ok`), the reply text `zycode-ahp-ok`, and `chat/turnComplete`
+  (`acpStopReason: end_turn`). `listSessions` lists the session.
+- **Permissions still ask.** In `ask` mode zycode sent
+  `session/request_permission` for `bash`, and the gateway waited for the
+  client. It approves nothing on its own.
+- **Config mapping.** The gateway turns zycode's ACP `model` option into the
+  native model picker (one model) and `mode` and `thinking_level` into
+  session config options.
+
+### Problems found
+
+1. **The connection token does not match (blocker for A1 as is).** VS Code
+   1.149.0 opens the WebSocket from the renderer with
+   `Origin: vscode-file://vscode-app` and the token as the query parameter
+   `tkn` (`/ahp?tkn=...`). `ahp-acp-gateway` 0.2.2 reads only
+   `Authorization: Bearer` or the query parameter `token`. With a token set,
+   every connection gets 401 and the Agents window shows "Reconnecting". The
+   gateway logs nothing on a 401 or 403. For the run, a loopback shim on the
+   host's address checked `tkn` and forwarded the request to the gateway with
+   a Bearer header. Fix options: ask the gateway to accept `tkn`, or accept
+   `tkn` in our own host (A2). Running with no token is not a fix: any local
+   process could then drive the agent.
+2. **Each tool call is reported twice.** The gateway sends one
+   `chat/toolCallReady` with `confirmed: "not-needed"` from zycode's
+   `tool_call` update, and right after it a second one with the permission
+   options. `toolName` holds the call id (for example `call_00_...`), not
+   `bash`. How the Agents window draws this was not seen.
+3. **An approval needs a reason.** `chat/toolCallConfirmed` with
+   `approved: true` must carry `confirmed: "user-action"` (or `setting`,
+   `not-needed`); without it the gateway rejects the action ("Approved
+   confirmations require a valid confirmed reason") and the agent waits for
+   ever. This matters to any AHP host we write (A2): the same rule is in the
+   AHP types (`ToolCallConfirmationReason`).
+
+### What this means for the recommendation
+
+A1 works end to end apart from the token. It is enough to try the Agents
+window by hand today, with a shim or with no token on a single-user machine.
+It is not a setup to ship. The token mismatch and the doubled tool events are
+both reasons to prefer A2 for the product, where the host can read `tkn` and
+map zycode's tool events itself.
+
+## 5. Not verified
+
+- No prompt was sent from the VS Code UI. The run had click-only access to
+  VS Code, so the turn above came from the scripted client, not from the
+  Agents window. How the window draws text, tool calls, the permission
+  question and the session list was not seen. The session list showed two
+  rows that matched "zycode", with titles hidden.
+- Not run: cancellation, reconnect and replay, changing mode or model,
+  `session/load` after a gateway restart, `_pi/...` items (the gateway is
+  expected to drop them).
+- Windows and Linux desktop: not checked.
+- VS Code Insiders, and `registerRemoteAgentHost` (Path B): not run.
 - Whether Microsoft accepts allowlist requests for `remoteAgentHost` from
   third parties: not stated in any source read.
-- Windows and macOS: not checked.
