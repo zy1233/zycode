@@ -183,6 +183,34 @@ loopback only.
    ever. This matters to any AHP host we write (A2): the same rule is in the
    AHP types (`ToolCallConfirmationReason`).
 
+### Cause of each problem, checked in the sources
+
+Checked on 2026-12-05 against `microsoft/vscode` `main`,
+`microsoft/agent-host-protocol` `main` and this repository. Not run.
+
+1. **Token.** The AHP spec does not define the endpoint token: "Access to the
+   AHP endpoint itself is a transport-layer concern and is outside the scope
+   of the AHP wire protocol" (`docs/specification/transport.md`). `tkn` is the
+   VS Code convention: `src/vs/platform/agentHost/LOCAL_ENDPOINT.md` calls it
+   "the standard VS Code connection-token query parameter", and
+   `vscode.proposed.remoteAgentHost.d.ts` reads a token from `tkn` in the
+   address. So the gap is in the gateway, not in VS Code. Any host of ours
+   must accept `tkn`; it can accept `Authorization: Bearer` too.
+2. **Doubled tool call.** zycode sends the ACP `tool_call` (status `pending`)
+   on `tool_execution_start`, before `before_tool_call` asks for permission
+   (`pi_agent_core/agent_loop.py`, `_execute_tool_calls_sequential` and
+   `_parallel`). This is the order of the TS reference and the usual ACP
+   order. A `pending` tool call does not say that no confirmation is needed,
+   so mapping it to `chat/toolCallReady` with `confirmed: "not-needed"` is the
+   gateway's choice. The ACP `tool_call` has no tool-name field (only
+   `toolCallId`, `title`, `kind`, ...); zycode puts the command or path in
+   `title` (`tool_title` in `packages/pi-agent-cli/pi_agent_cli/events.py`).
+   The gateway puts the call id into `toolName`. A host of ours can read the
+   real name from the agent loop.
+3. **Approval reason.** `ChatToolCallApprovedAction.confirmed` is a required
+   field in the AHP types (`types/channels-chat/actions.ts`), so the gateway
+   follows the spec here. A client that leaves it out is wrong.
+
 ### What this means for the recommendation
 
 A1 works end to end apart from the token. It is enough to try the Agents
