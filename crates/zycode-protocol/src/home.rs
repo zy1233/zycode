@@ -950,7 +950,9 @@ fn parse_computer_use_summary(value: Option<&toml::Value>) -> ComputerUseConfigS
     };
 
     let bool_opt = |key: &str, default: bool| -> bool {
-        tbl.get(key).and_then(toml::Value::as_bool).unwrap_or(default)
+        tbl.get(key)
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(default)
     };
     let opt_bool_opt = |key: &str| -> Option<bool> { tbl.get(key).and_then(toml::Value::as_bool) };
     let str_opt = |key: &str| -> String {
@@ -1007,7 +1009,9 @@ fn parse_computer_use_summary(value: Option<&toml::Value>) -> ComputerUseConfigS
             summary.call_timeout_seconds = num;
         }
     }
-    if let Some(raw_shots) = tbl.get("max_screenshots_in_context").and_then(toml::Value::as_integer)
+    if let Some(raw_shots) = tbl
+        .get("max_screenshots_in_context")
+        .and_then(toml::Value::as_integer)
         && (0..=i64::from(CU_MAX_SCREENSHOTS_MAX)).contains(&raw_shots)
     {
         summary.max_screenshots_in_context = raw_shots as u32;
@@ -1245,7 +1249,8 @@ pub fn save_computer_use_config(
     let capability_manifest = req.capability_manifest.trim();
     if has_control_or_newline(capability_manifest) {
         return Err(
-            "capability_manifest must be a single-line string without control characters".to_owned(),
+            "capability_manifest must be a single-line string without control characters"
+                .to_owned(),
         );
     }
     if !capability_manifest.is_empty() && !is_absolute_or_tilde_path(capability_manifest) {
@@ -1369,7 +1374,11 @@ pub fn save_computer_use_config(
             "max_screenshots_in_context",
             toml_edit::value(i64::from(req.max_screenshots_in_context)),
         );
-        set_val(tbl, "save_screenshots", toml_edit::value(req.save_screenshots));
+        set_val(
+            tbl,
+            "save_screenshots",
+            toml_edit::value(req.save_screenshots),
+        );
     }
 
     let final_toml = doc.to_string();
