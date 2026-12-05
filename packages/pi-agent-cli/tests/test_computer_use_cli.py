@@ -760,3 +760,29 @@ async def test_acp_m2_click_target_resolution_works_inside_codemode(tmp_path: Pa
         assert client.requests[0].raw_input == {"element_token": "s0000002c:5"}
     finally:
         await agent.close_session(session_id=created.session_id)
+
+
+def test_cua_element_index_parses_real_cua_driver_text_tree() -> None:
+    """A real ``get_window_state`` text (cua-driver 0.73.0): a plain header and list bullets."""
+    from pi_agent_cli.cua_targets import CuaElementIndex
+
+    text = (
+        "window_id=10692 pid=45717 elements=34 snapshot_id=s0000002e "
+        "ui_tree_revision=1796448620487316\n"
+        'element_token for row [N] = s0000002e:N (row [1] is "s0000002e:1")\n'
+        "\n"
+        '- [0] AXWindow "计算器" [id=main actions=[raise]]\n'
+        '    - AXStaticText = "0" (编辑字段)\n'
+        "    - [1] AXButton (删除) [id=Delete actions=[press]]\n"
+        "    - [5] AXButton (7) [id=Seven actions=[press]]\n"
+    )
+    index = CuaElementIndex()
+    added = index.record_tool_result("cua_get_window_state", [{"type": "text", "text": text}])
+    assert added == 3  # the AXStaticText row has no [N] index, so it has no token
+    assert index.describe_tool_input("cua_click", {"element_token": "s0000002e:5"}) == (
+        "AXButton (7) [id=Seven actions=[press]]"
+    )
+    assert index.describe_tool_input("cua_click", {"element_token": "s0000002e:0"}) == (
+        'AXWindow "计算器" [id=main actions=[raise]]'
+    )
+    assert index.lookup("s0000002e:2") is None

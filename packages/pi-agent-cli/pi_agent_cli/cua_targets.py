@@ -24,7 +24,7 @@ _BIDI_RE = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _CONTROL_WS_RE = re.compile(r"[\x00-\x1f\x7f\s]+")
 
 _FULL_TOKEN_LINE_RE = re.compile(r"^\s*\[(?P<token>s[0-9a-fA-F]+:\d+)\]\s*(?P<desc>.+?)\s*$")
-_ROW_INDEX_LINE_RE = re.compile(r"^\s*\[(?P<idx>\d+)\]\s*(?P<desc>.+?)\s*$")
+_ROW_INDEX_LINE_RE = re.compile(r"^\s*(?:[-*\u2022]\s+)?\[(?P<idx>\d+)\]\s*(?P<desc>.+?)\s*$")
 _SNAPSHOT_ID_JSON_RE = re.compile(r'"snapshot_id"\s*:\s*"([^"\\]+)"')
 _SNAPSHOT_ID_INT_JSON_RE = re.compile(r'"snapshot_id"\s*:\s*(\d+)')
 _SNAPSHOT_ID_TEXT_RE = re.compile(r"\bsnapshot_id\s*[:=]\s*([A-Za-z0-9_-]+)")
