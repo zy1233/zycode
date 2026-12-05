@@ -219,6 +219,19 @@ It is not a setup to ship. The token mismatch and the doubled tool events are
 both reasons to prefer A2 for the product, where the host can read `tkn` and
 map zycode's tool events itself.
 
+### Reported upstream (2026-12-05)
+
+- Problem 1: pull request
+  [formulahendry/ahp-acp-gateway#9](https://github.com/formulahendry/ahp-acp-gateway/pull/9).
+  The gateway reads `tkn` when `token` is absent, with an integration test.
+  `npm run check` passed on Linux, Node 22; not run against VS Code.
+  Branch `fix/accept-vscode-tkn-query` of the fork `zy1233/ahp-acp-gateway`.
+- Problem 2: issue
+  [formulahendry/ahp-acp-gateway#8](https://github.com/formulahendry/ahp-acp-gateway/issues/8),
+  with a suggested fix. No pull request until the maintainer agrees on the
+  approach.
+- Problem 3: not reported; the gateway follows the AHP types.
+
 ## 5. Not verified
 
 - No prompt was sent from the VS Code UI. The run had click-only access to
