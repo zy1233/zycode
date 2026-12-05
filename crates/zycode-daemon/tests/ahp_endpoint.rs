@@ -4,6 +4,10 @@
 //! 2. One full turn with a `bash` permission question answered over AHP.
 //! 3. `createSession` fails closed in an untrusted folder (invariant 9, decision D5).
 //! 4. Sessions of other daemon clients appear (D3); a second turn is refused (D4).
+//! 5. What VS Code's Agents window calls before its first prompt: a model to pick,
+//!    `resolveSessionConfig`, the folder picker's `resourceResolve` / `resourceList` inside
+//!    their boundary (D6), `subscribe` with a `flowControl` offer, and read marks that do
+//!    not announce a modified session.
 
 use std::time::Duration;
 
@@ -21,12 +25,16 @@ use zycode_protocol::{CreateSessionRequest, ahp_token_path};
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn start(home: &std::path::Path) -> DaemonServer {
+    start_with(home, AhpConfig::default()).await
+}
+
+async fn start_with(home: &std::path::Path, ahp: AhpConfig) -> DaemonServer {
     DaemonServer::start(DaemonConfig {
         home: Some(home.to_path_buf()),
         ws_port: 0,
         idle_timeout: None,
         use_mock_engine: true,
-        ahp: Some(AhpConfig::default()),
+        ahp: Some(ahp),
         ..DaemonConfig::default()
     })
     .await
@@ -470,4 +478,160 @@ async fn ahp_shows_other_clients_sessions_and_refuses_a_second_turn() {
     let rest = c.actions_until("chat/turnComplete").await;
     assert_eq!(rest.last().unwrap()["action"]["turnId"], turn_id);
     server.shutdown().await;
+}
+
+#[tokio::test]
+async fn ahp_answers_what_the_agents_window_calls_before_a_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let browse = tmp.path().join("browse");
+    let project = browse.join("project");
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(project.join("b.txt"), "12345").unwrap();
+    std::fs::create_dir(project.join("a")).unwrap();
+    let server = start_with(
+        &home,
+        AhpConfig {
+            browse_root: Some(browse.clone()),
+            ..AhpConfig::default()
+        },
+    )
+    .await;
+    let port = server.discovery().ahp_port.unwrap();
+    let mut c = Client::connect(port, &ahp_token(&home)).await;
+    let init = c.initialize(json!(["ahp-root://"])).await;
+
+    // Send is disabled for an agent with no models.
+    let models = &init["snapshots"][0]["state"]["agents"][0]["models"];
+    assert_eq!(models.as_array().unwrap().len(), 1);
+
+    let cfg = c
+        .call(
+            "resolveSessionConfig",
+            json!({ "channel": "ahp-root://", "provider": "zycode",
+                    "workingDirectory": file_uri(&project) }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cfg["schema"]["type"], "object");
+    assert_eq!(cfg["values"], json!({}));
+
+    // The folder picker: metadata and names, inside the boundary only.
+    let resolve = |uri: String| json!({ "channel": "ahp-root://", "uri": uri });
+    let dir = c
+        .call("resourceResolve", resolve(file_uri(&project)))
+        .await
+        .unwrap();
+    assert_eq!(dir["type"], "directory");
+    assert_eq!(dir["uri"], file_uri(&project));
+    let file = c
+        .call("resourceResolve", resolve(file_uri(&project.join("b.txt"))))
+        .await
+        .unwrap();
+    assert_eq!(file["type"], "file");
+    assert_eq!(file["size"], 5);
+    let list = c
+        .call("resourceList", resolve(file_uri(&project)))
+        .await
+        .unwrap();
+    assert_eq!(
+        list["entries"],
+        json!([{ "name": "a", "type": "directory" }, { "name": "b.txt", "type": "file" }])
+    );
+    let err = c
+        .call("resourceList", resolve(file_uri(&outside)))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
+    let err = c
+        .call("resourceResolve", resolve(file_uri(&outside)))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
+    let missing = zycode_ahp::file_uri(&project.join("missing").to_string_lossy());
+    let err = c
+        .call("resourceResolve", resolve(missing))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32008);
+    let err = c
+        .call("resourceList", resolve(file_uri(&project.join("b.txt"))))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32008);
+    #[cfg(unix)]
+    {
+        // A link inside the boundary to a folder outside it is refused.
+        std::os::unix::fs::symlink(&outside, project.join("link")).unwrap();
+        let link = zycode_ahp::file_uri(&project.join("link").to_string_lossy());
+        let err = c
+            .call("resourceList", resolve(link.clone()))
+            .await
+            .unwrap_err();
+        assert_eq!(err["code"], -32009);
+        let lstat = c
+            .call(
+                "resourceResolve",
+                json!({ "channel": "ahp-root://", "uri": link, "followSymlinks": false }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lstat["type"], "symlink");
+    }
+
+    server
+        .state()
+        .workspace_gate
+        .set_trusted(&project, true)
+        .unwrap();
+    let session = "ahp-session:/vscode-1";
+    c.call(
+        "createSession",
+        json!({ "channel": session, "provider": "zycode",
+                "workingDirectories": [file_uri(&project)] }),
+    )
+    .await
+    .unwrap();
+
+    // VS Code offers windowed delivery; the host declines it and sends the snapshot.
+    let sub = c
+        .call(
+            "subscribe",
+            json!({ "channel": session, "flowControl": { "maxBytes": 1048576 } }),
+        )
+        .await
+        .unwrap();
+    assert!(sub.get("flowControl").is_none());
+    let chat = sub["snapshot"]["state"]["defaultChat"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    c.call(
+        "subscribe",
+        json!({ "channel": chat, "flowControl": { "maxBytes": 1048576 } }),
+    )
+    .await
+    .unwrap();
+
+    // A read mark changes nothing in the root summary, so the host announces nothing.
+    c.call("ping", json!({})).await.unwrap();
+    c.pending.clear();
+    c.dispatch(
+        &chat,
+        json!({ "type": "chat/isReadChanged", "isRead": true }),
+    )
+    .await;
+    c.call("ping", json!({})).await.unwrap();
+    let methods: Vec<_> = c.pending.iter().map(|n| n["method"].clone()).collect();
+    assert!(
+        !methods.contains(&json!("root/sessionSummaryChanged")),
+        "{methods:?}"
+    );
+    assert!(
+        c.pending
+            .iter()
+            .any(|n| n["params"]["action"]["type"] == "chat/isReadChanged")
+    );
 }

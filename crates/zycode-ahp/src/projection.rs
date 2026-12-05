@@ -444,8 +444,9 @@ impl SessionProjection {
                     },
                 )
             }
+            // Not a modification of the session: `modifiedAt` stays as it is.
             StateAction::ChatIsReadChanged(_) | StateAction::ChatDraftChanged(_) => {
-                (vec![self.apply_chat(action.clone())?], ClientEffect::None)
+                return Ok((vec![self.apply_chat(action.clone())?], ClientEffect::None));
             }
             _ => return Err("Action is not supported by this host".to_owned()),
         };
@@ -1631,6 +1632,26 @@ mod tests {
         assert_eq!(decision_for(&opts, false, None).unwrap(), "reject");
         assert!(decision_for(&opts, false, Some("a")).is_err());
         assert!(decision_for(&opts[2..], true, None).is_err());
+    }
+
+    #[test]
+    fn read_state_and_drafts_do_not_modify_the_session() {
+        // VS Code marks a session read when its `modifiedAt` is newer than its last read;
+        // a read mark that moved `modifiedAt` made it mark the session read again, forever.
+        let mut h = Harness::new(snapshot(json!({})));
+        let before = h.p.summary().modified_at;
+        let (types, effect) = h
+            .client(json!({ "type": "chat/isReadChanged", "isRead": true }))
+            .unwrap();
+        assert_eq!(types, ["chat/isReadChanged"]);
+        assert!(matches!(effect, ClientEffect::None));
+        assert_ne!(h.p.chat.status & 32, 0, "the chat is marked read");
+        h.client(json!({ "type": "chat/draftChanged", "draft": { "text": "hi", "origin": { "kind": "user" } } }))
+            .unwrap();
+        assert_eq!(h.p.summary().modified_at, before);
+        // A prompt is a modification.
+        h.client(user_turn("t1", "hello")).unwrap();
+        assert_ne!(h.p.summary().modified_at, before);
     }
 
     #[test]

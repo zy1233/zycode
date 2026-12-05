@@ -1,7 +1,8 @@
 # Design: zycode as an AHP host (Path A2)
 
 Date: 2026-12-05. Status: decided (section 9, 2026-12-05); phase H0 implemented and tested on
-Linux (section 11); H1 not started.
+Linux (section 11); run against the VS Code Agents window on macOS, with the fixes of
+section 12 (2026-12-06); H1 not started.
 
 Context: [`2026-12-05-vscode-agents-window-research.md`](2026-12-05-vscode-agents-window-research.md)
 (Path A2). The run of Path A1 (gateway) showed that the VS Code Agents window
@@ -277,12 +278,14 @@ question and records the answer.
 - ~~The Rust reducers were read, not run, in a host role.~~ Run in H0: the host
   keeps its state with them, and the conformance test (section 11) shows that the
   official TypeScript reducers make the same state from the host's actions.
-- Which AHP commands VS Code 1.149 calls before the first prompt: taken from
-  the gateway's list, not measured against our host.
-- That VS Code 1.149 accepts an AHP 1.1.0 host: the gateway (AHP 1.x) worked
-  in the A1 run; our version pairing is not tested.
+- ~~Which AHP commands VS Code 1.149 calls before the first prompt.~~ Measured
+  against our host on macOS (section 12).
+- ~~That VS Code 1.149 accepts an AHP 1.1.0 host.~~ It connects, lists, creates
+  a session and sends a prompt (section 12).
 - Windows and Linux desktop.
-- The VS Code Agents window against this host: not run (H1, the user, macOS).
+- The VS Code Agents window against this host: run by the user on macOS up to the
+  first prompt (section 12). A turn with text, a tool call and its question in
+  the window itself is not yet seen after the fixes of section 12.
 - Windows and macOS for the AHP listener and the `file:` URI parsing: the Rust
   tests run there in CI (crates CI matrix), but no person has run the endpoint
   there. The TypeScript conformance test runs on Linux only.
@@ -355,3 +358,46 @@ question and records the answer.
   `packages/pi-agent-cli/tests/_tool_agent.py` with a scripted LLM turn that
   calls `bash`, `ask` mode): passed; `toolName` was `bash` (X12). Not in CI.
 
+
+## 12. Phase H0 against the VS Code Agents window (macOS, 2026-12-06)
+
+VS Code 1.149.0, macOS 27.2.1, the daemon of section 11 with the real Python agent, trust set
+through the control port. The user connected, listed sessions and created one from the
+window; four things stopped the first prompt. All four are fixed in H0:
+
+| What the window did | Cause | Fix |
+|---|---|---|
+| Send disabled, "No models available" | the agent had no models | one model, `default` (the agent's own configuration); the picker stays in H1 |
+| "Failed to start session: Method not found: resolveSessionConfig" | method missing | an empty schema and no values (mode and thinking level: H1) |
+| The folder picker refused a folder that exists | `resourceResolve` / `resourceList` missing | both, read-only metadata and names, inside the home directory (D6; `AhpConfig::browse_root` in tests), symlinks followed before the check |
+| "Session state is not hydrated", after "Session already exists" | `subscribe` refused VS Code's `flowControl` offer, so the window fell back to a second `createSession` (`-32003`) | the host declines the offer by leaving `flowControl` out of the result (ordinary delivery, as AHP specifies); `createSession` keeps `-32003` |
+
+A fifth fault showed in the daemon log: `chat/isReadChanged` moved the session's `modifiedAt`
+and announced it in `root/sessionSummaryChanged`, and the window answered with another read
+mark (about 570 a second). Read marks and drafts now change nothing in the root summary, so
+nothing is announced.
+
+**Calls before the first prompt** (daemon log, in order): `initialize` (or `reconnect`);
+`dispatchAction root/configChanged` (several); `setClientManagedSettingsPermissions`;
+`listSessions`; `resolveSessionConfig`; the folder picker (`createResourceWatch`,
+`resourceRead`, `resourceResolve`, `resourceList`); `createSession`; `subscribe` with
+`flowControl`; `dispatchAction session/activeClientSet`; `chat/isReadChanged`; `ping` every
+5 s.
+
+**Still unsupported** (`-32601` or a rejected action; none stops a prompt now):
+`setClientManagedSettingsPermissions`, `createResourceWatch`, `resourceRead` (the window
+probes `.mcp.json`, `.vscode/mcp.json` and agent settings files in the working directory),
+`disposeSession` (after a reconnect, for a session it created but did not use), and the
+session action `session/activeClientSet`. These and the model and mode pickers are the H1 list.
+
+**Tests.** `ahp_endpoint.rs` test 5 (what the window calls before a prompt) and the unit tests
+`read_state_and_drafts_do_not_modify_the_session` and `the_agent_offers_one_model`. On macOS:
+`cargo test --workspace`, `cargo clippy -D warnings`, the conformance test with the mock engine
+and with the real Python agent (scripted LLM). A script that makes the window's calls in its
+order (with `flowControl`) ran two turns with the real agent and a live model: `bash` asked,
+Allow ran it and the reply came back; Reject did not run it; a folder that is not trusted gave
+`-32009`; `resourceList` outside the home gave `-32009`.
+
+**Not verified.** The prompt in the window itself after these fixes (the run stopped at
+"Session state is not hydrated"; the fix is verified with the script above, not in the
+window). Windows and Linux for the resource commands.

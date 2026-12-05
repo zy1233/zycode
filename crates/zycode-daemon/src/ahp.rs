@@ -11,7 +11,8 @@
 //! - `createSession` in a folder that is not trusted fails (invariant 9, decision D5).
 //!
 //! Design: `docs/specs/2026-12-05-ahp-host-design.md`. Phase H0: no replay on `reconnect`
-//! (it returns snapshots), no resource commands, one chat per session.
+//! (it returns snapshots), one chat per session, and of the resource commands only the
+//! read-only metadata that VS Code's folder picker needs (`ahp/resources.rs`).
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -50,6 +51,8 @@ pub const VSCODE_ORIGIN: &str = "vscode-file://vscode-app";
 /// Largest JSON-RPC frame accepted from a client.
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
+mod resources;
+
 mod codes {
     pub const PARSE_ERROR: i32 = -32700;
     pub const INVALID_REQUEST: i32 = -32600;
@@ -61,6 +64,7 @@ mod codes {
     pub const PROVIDER_NOT_FOUND: i32 = -32002;
     pub const SESSION_ALREADY_EXISTS: i32 = -32003;
     pub const UNSUPPORTED_PROTOCOL_VERSION: i32 = -32005;
+    pub const NOT_FOUND: i32 = -32008;
     pub const PERMISSION_DENIED: i32 = -32009;
 }
 
@@ -71,6 +75,9 @@ pub struct AhpConfig {
     pub port: u16,
     /// Origins accepted in addition to none and [`VSCODE_ORIGIN`].
     pub extra_origins: Vec<String>,
+    /// The folder that `resourceResolve` and `resourceList` may show (decision D6). `None`:
+    /// the user's home directory.
+    pub browse_root: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug)]
@@ -117,6 +124,7 @@ pub struct AhpHub {
     daemon: Arc<DaemonState>,
     token: String,
     extra_origins: Vec<String>,
+    browse_root: Option<std::path::PathBuf>,
     inner: Mutex<HubInner>,
     next_conn: AtomicU64,
 }
@@ -127,6 +135,7 @@ impl AhpHub {
             daemon,
             token,
             extra_origins: config.extra_origins.clone(),
+            browse_root: config.browse_root.clone(),
             inner: Mutex::new(HubInner {
                 root: Some(root_state(0)),
                 ..HubInner::default()
@@ -370,6 +379,13 @@ impl AhpHub {
             }
             // Older turns are all in the chat snapshot (the daemon keeps a bounded window).
             "fetchTurns" => Ok(json!({})),
+            // No session settings yet (H1: mode and thinking level). VS Code calls this before
+            // createSession and cannot start a session without it.
+            "resolveSessionConfig" => {
+                Ok(json!({ "schema": { "type": "object", "properties": {} }, "values": {} }))
+            }
+            "resourceResolve" => resources::resolve(&params, self.browse_root.as_deref()),
+            "resourceList" => resources::list(&params, self.browse_root.as_deref()),
             _ => {
                 tracing::warn!(method, "ahp: method not supported");
                 Err(RpcFailure::new(
@@ -470,12 +486,10 @@ impl AhpHub {
 
     fn subscribe(&self, conn_id: u64, params: &Value) -> RpcResult {
         let channel = str_param(params, "channel")?;
-        if params.get("flowControl").is_some() {
-            return Err(RpcFailure::new(
-                codes::INVALID_PARAMS,
-                "Windowed subscriptions are not supported",
-            ));
-        }
+        // `flowControl` is an offer of windowed delivery. The host declines it by leaving
+        // `flowControl` out of the result: the subscription uses ordinary delivery with the
+        // snapshot in the result (AHP `SubscribeParams.flowControl`). VS Code's Agents window
+        // always offers it, and treats an error as a session it cannot open.
         let mut inner = self.lock();
         let snap = snapshot_of(&inner, channel).ok_or_else(|| {
             RpcFailure::new(
@@ -626,6 +640,13 @@ impl AhpHub {
             }
         };
         let now = now_unix_ms();
+        // Read state and drafts change nothing in the root summary (title, status,
+        // `modifiedAt`). Announcing a newer `modifiedAt` for them made VS Code mark the
+        // session read again, in a loop.
+        let changes_summary = !matches!(
+            action,
+            StateAction::ChatIsReadChanged(_) | StateAction::ChatDraftChanged(_)
+        );
         let session_id = inner.channels.get(&channel).cloned();
         let outcome = match session_id
             .as_deref()
@@ -647,7 +668,9 @@ impl AhpHub {
                     let env = next_envelope(&mut inner, &e.channel, e.action, origin, None);
                     broadcast(&inner, &env);
                 }
-                self.root_summary_changed(&mut inner, &session_id);
+                if changes_summary {
+                    self.root_summary_changed(&mut inner, &session_id);
+                }
                 drop(inner);
                 self.run_effect(session_id, effect);
             }
