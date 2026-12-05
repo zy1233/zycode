@@ -1,0 +1,288 @@
+# Design: zycode as an AHP host (Path A2)
+
+Date: 2026-12-05. Status: **draft**. Nothing in this file is decided until
+section 9 records the user's answer.
+
+Context: [`2026-12-05-vscode-agents-window-research.md`](2026-12-05-vscode-agents-window-research.md)
+(Path A2). The run of Path A1 (gateway) showed that the VS Code Agents window
+can drive `zycode-agent` through an AHP host. This document designs our own
+host, so that we do not depend on `ahp-acp-gateway`.
+
+## 1. Goal and scope
+
+**Goal.** The VS Code Agents window (and other AHP clients) lists zycode
+sessions, starts new ones, sends prompts, shows text, reasoning and tool calls,
+and answers permission questions. zycode keeps its own permission model and
+project trust.
+
+**In scope.**
+
+- An AHP endpoint (JSON-RPC over WebSocket) served on loopback.
+- The root, session and chat channels; the read-only resource commands that
+  the Agents window needs for its folder picker and file view.
+- Mapping between AHP and the sessions that `zycode-daemon` already runs.
+- Later phases: reconnect and replay, terminals, changesets, registration from
+  the VS Code extension (Path B).
+
+**Out of scope.**
+
+- Writable resources, multi-chat, automations, canvases, search, TCP channels.
+- Remote access (non-loopback listeners, tunnels). The host binds to
+  `127.0.0.1` only.
+- A new agent. The agent is `zycode-agent` (Python). `pi-rust` can replace it
+  later through the daemon's engine layer; the AHP side does not change.
+
+## 2. Facts this design is based on
+
+Checked on 2026-12-05 in this repository, `microsoft/vscode` `main` and
+`microsoft/agent-host-protocol` `main`.
+
+- **`zycode-daemon` is already a multi-client session host** (released as
+  alpha in 1.3.0). It has: one instance per user with a lock and a discovery
+  file (RM-2); a token in `<home>/daemon/daemon.token`; a loopback WebSocket
+  with `Authorization: Bearer` (`transport.rs`); a per-session bounded event
+  ring with `daemon_epoch`, `event_seq` and `gap: true` snapshots (RM-1,
+  `session_bus.rs`); an approval broker with first-answer-wins
+  (`APPROVAL_ALREADY_RESOLVED`); the `TrustedRepoGate` (RM-3); and a worker
+  pool that drives `zycode-agent` over ACP (`engine.rs`, `PythonAcpWorker`).
+  Its clients are the desktop app and `zypi attach`.
+- **AHP is the same kind of protocol.** An AHP host holds the authoritative
+  state, gives each action a `serverSeq`, replays missed actions on
+  reconnect, and sends snapshots when the gap is too large. Only one client
+  answers a tool confirmation.
+- **Official Rust crates exist**: `ahp-types` (wire types), `ahp` (reducers
+  `apply_action_to_root`, `_session`, `_chat`, ..., plus a client), `ahp-ws`
+  (WebSocket transport). Version 1.1.0, MIT, implements AHP 1.1.0. The
+  reducers are pure functions, so the host can use them to keep its state the
+  same as the clients' state.
+- **VS Code connects to any conforming AHP host** and sends the connection
+  token as `?tkn=` with `Origin: vscode-file://vscode-app` (research,
+  section 4). AHP leaves endpoint authentication to the transport.
+- **The gateway is a map of what VS Code needs.** Besides `initialize`,
+  `subscribe`, `createSession`, `listSessions`, `dispatchAction`, `reconnect`
+  and `fetchTurns`, the gateway implements `resolveSessionConfig`,
+  `completions`, `resourceList`, `resourceResolve`, `resourceRead`,
+  `createResourceWatch`, terminals and changesets, because "remote folder
+  pickers, file opening, inline diffs, and live file trees" use them
+  (`ahp-acp-gateway` `docs/architecture.md`). Which of these are required for
+  a first working session is not yet measured for our host (section 8).
+
+## 3. Where the host lives (decision D1)
+
+**Option 1 (recommended): an AHP front end in `zycode-daemon`.**
+
+```
+VS Code Agents window ──AHP/WS (tkn)──┐
+desktop app, zypi attach ─zycode/* IPC/WS─┤
+                                       zycode-daemon
+                          SessionBus (ring, approvals, trust gate)
+                                       │ ACP (stdio)
+                                   zycode-agent
+```
+
+- One daemon, two client protocols. A session that starts in the desktop app
+  shows in the Agents window, and the other way round.
+- Reuses the lifecycle, the token store, the ring buffer, the approval broker,
+  the trust gate and the worker pool. No second copy of these.
+- Risk: the daemon grows. Keep the AHP code in its own crate (section 4) so
+  the daemon only wires it in.
+
+**Option 2: a separate `zycode-ahp` process** that runs `zycode-agent` over
+ACP itself (as the gateway does). Simpler to start, but it repeats the daemon's
+ring, approvals, trust gate and lifecycle, and its sessions are not shared with
+the desktop app.
+
+**Option 3: an AHP endpoint in the Python agent.** Rejected here: the Python
+agent is one ACP session per process; it has no multi-client state, and the
+desktop work already put that state in Rust.
+
+## 4. Architecture (Option 1)
+
+### 4.1 Crates
+
+| Crate | Content | Depends on |
+|---|---|---|
+| `zycode-ahp` (new) | AHP state per connection and per channel; mapping `SessionEventKind` → AHP actions; mapping client actions → daemon operations; no I/O | `ahp-types`, `ahp` (reducers only), `zycode-protocol` |
+| `zycode-daemon` | A second listener for AHP (`/ahp` path); calls `zycode-ahp`; owns the sockets | `zycode-ahp`, `ahp-ws` or `tokio-tungstenite` |
+
+`zycode-ahp` has no sockets and no processes, so its tests are plain unit tests
+with recorded event lists.
+
+### 4.2 Listener and authentication (decision D2)
+
+- Bind `127.0.0.1`, port from the daemon config (default: an OS-assigned
+  port, written to `daemon.json` as `ahp_port` and `ahp_path`).
+- Accept the token from `?tkn=` (VS Code), `?token=`, or
+  `Authorization: Bearer`. Compare in constant time. Reject with HTTP 401
+  before the upgrade. Log each 401 and 403 with the reason and the peer
+  address, never with the token.
+- `Origin`: accept no `Origin` and `vscode-file://vscode-app`; reject others
+  with 403. A config list can add origins.
+- **D2: which token.** (a) reuse `daemon.token`; (b) a separate
+  `<home>/daemon/ahp.token` with the same file rules (0600, Windows DACL).
+  Recommended: (b). VS Code keeps the token in plain text in `settings.json`
+  (`chat.remoteAgentHosts[].connectionToken`); with a separate token the user
+  can rotate it without breaking the desktop app, and a leak of the settings
+  file does not give the `zycode/*` control commands (workspace trust,
+  worktrees).
+
+### 4.3 Identity and state
+
+- One AHP agent: `zycode` (display name "zycode"). Its models come from the
+  agent's model hints (registry X4). The model picker and the session config
+  (`mode`, `thinking_level`) map to `zycode/session/set_permission_mode` and
+  `set_thinking_level`.
+- Session URI: `ahp-session:/<daemon session id>`. Chat URI:
+  `ahp-chat:/<daemon session id>` (one default chat per session; multi-chat is
+  out of scope). Read IDs that the client advertises; do not parse them
+  (AHP interoperability rule).
+- The host keeps an AHP root, session and chat state per daemon session and
+  updates it with the official reducers, so `subscribe` can return a snapshot
+  that matches what the reducers make on the client.
+- `serverSeq`: one counter per daemon epoch for the AHP endpoint. Each AHP
+  action records the daemon `(session_id, event_seq)` that caused it, so
+  reconnect can map back to the session ring.
+
+### 4.4 Mapping: daemon events to AHP actions
+
+| Daemon `SessionEventKind` | AHP action(s) |
+|---|---|
+| prompt accepted (`SessionStatusChanged` to `busy`) | `chat/turnStarted` (if the turn came from another client) |
+| `TextDelta` | `chat/responsePart` (first chunk) then `chat/delta` |
+| `ThinkingDelta` | `chat/reasoning` |
+| `ToolStart` | `chat/toolCallStart` only (status pending). Not `toolCallReady` |
+| `ApprovalRequested` | `chat/toolCallReady` with `options` `allow-once`, `reject-once` (zycode's `PERMISSION_OPTIONS`), no `confirmed` |
+| tool runs with no approval (auto, always-approve, read-only tool) | `chat/toolCallReady` with `confirmed: "not-needed"` or `"setting"` |
+| `ToolUpdate` | `chat/toolCallContentChanged` (bounded output tail) |
+| `ToolEnd` | `chat/toolCallComplete` |
+| `ApprovalResolved` (from another client) | `chat/toolCallConfirmed` echo |
+| `MessageCommitted` (assistant) and status `idle` | `chat/turnComplete` |
+| cancel finished | `chat/turnCancelled` |
+| engine error | `chat/error` with a short message; details stay in the daemon log |
+| `SessionMetaUpdated` | `session/titleChanged`, `session/configChanged`, root summary |
+| usage (when the daemon carries it) | `chat/usage` |
+
+The daemon must tell "tool runs with no approval" apart from "approval
+pending". Today `ToolStart` comes from the ACP `tool_call` (status `pending`)
+before `before_tool_call` decides. The host sends `toolCallReady` only on the
+first of: `ApprovalRequested`, the first `ToolUpdate`, or `ToolEnd`. This is
+the fix proposed upstream in `formulahendry/ahp-acp-gateway#8`.
+
+**Tool name.** ACP has no tool-name field, and the daemon now takes `title`
+as the name. Proposal: the Python agent adds `_meta["pi/toolName"]` (for
+example `bash`) to `tool_call`; the daemon reads it and falls back to
+`kind`, then `title`. This is a new ACP extension item: add it to
+`2026-11-05-acp-extension-registry.md` in the same pull request.
+
+### 4.5 Mapping: client actions and commands to the daemon
+
+| AHP | Daemon |
+|---|---|
+| `initialize` | protocol negotiation; returns root state (agent `zycode`, models) |
+| `listSessions` | `zycode/session/list` |
+| `createSession { workingDirectory, ... }` | trust check, then `zycode/session/create`. Untrusted folder: fail closed (section 5) |
+| `subscribe(ahp-session:/…, ahp-chat:/…)` | `SessionBus::attach` from the snapshot |
+| `chat/turnStarted` (client) | `zycode/session/prompt` |
+| `chat/turnStarted` while a turn runs | `zycode/session/steer` if the client marks it as a deferred or steering turn; else reject (decision D4) |
+| `chat/turnCancelled` (client) | `zycode/session/cancel` |
+| `chat/toolCallConfirmed { approved, confirmed, selectedOptionId }` | `zycode/approval/respond`; a second answer gets the AHP rejection |
+| session config change | `set_permission_mode`, `set_thinking_level` |
+| `disposeSession` | daemon session delete (the session file stays unless the user deletes it) |
+| `fetchTurns` | `zycode/session/history` |
+| `reconnect { lastSeenServerSeq }` | replay from the AHP log if the seq is in the window, else snapshots (RM-1 `gap: true`) |
+
+Unknown or unsupported methods return JSON-RPC `Method not found`; never an
+empty success.
+
+## 5. Security and the repository invariants
+
+- **Permission by declaration (invariant 8).** The host never answers a
+  permission question itself. Only a client `chat/toolCallConfirmed` resolves
+  it. Auto mode and always-approve stay agent settings; the host shows their
+  result as `confirmed: "setting"`.
+- **Project trust (invariant 9).** `createSession` for a folder that is not
+  trusted fails with a clear error that says how to trust it (desktop app or
+  `zycode` CLI). The host does not read trust from a file inside the project,
+  and it does not offer a trust button over AHP in phase 1. Whether to use
+  VS Code's AHP extension method `vscode/requestWorkspaceTrust` (its direction
+  and contract are not yet read) is decision D5.
+- **Auto mode wording.** Any text the host sends about Auto says what Auto
+  does (it guards what a call writes or runs) and no more.
+- **Resource reads.** `resourceList`, `resourceResolve`, `resourceRead` are
+  read-only. They follow symlinks before the boundary check. Boundary for
+  file reads: the working directories of the daemon's sessions. Boundary for
+  the folder picker (directory listing only): the user's home directory
+  (decision D6). No write, delete or rename commands.
+- **One writer per session file (invariant 10).** The host writes nothing to
+  session files; the agent does, through the daemon's one worker per session.
+- **Errors.** No provider stderr, keys or internal addresses in AHP payloads;
+  a short message and a correlation id, details in the daemon log.
+
+## 6. VS Code extension (Path B, later phase)
+
+1. The extension starts or finds the daemon (as the desktop app does).
+2. It reads `ahp_port`, `ahp_path` and the AHP token.
+3. If `vscode.chat.registerRemoteAgentHost` exists (proposed API), it
+   registers `{ name: "zycode", address, connectionToken }` and disposes it on
+   deactivate.
+4. Else it offers, once, to add the entry to the user's
+   `chat.remoteAgentHosts`, and offers to remove it later. It never writes the
+   setting without the user's yes.
+
+The extension's own webview chat stays. Both can show the same daemon
+sessions only if the extension also moves to the daemon; that is not part of
+this design.
+
+## 7. Phases
+
+| Phase | Content | Done when |
+|---|---|---|
+| H0 | `zycode-ahp` crate: types, state, the event mapping of 4.4 with unit tests; AHP listener in the daemon with `tkn`, Origin and logging; `initialize`, `listSessions`, `createSession`, `subscribe`, `dispatchAction` for prompt, cancel, confirm | A scripted client (the official TypeScript client, as in the A1 run) does one full turn with a `bash` call and its permission question against the daemon with `MockWorker`, in CI; and once with the real agent |
+| H1 | What VS Code needs for a session started from the UI: the resource commands, `resolveSessionConfig`, model and mode pickers, `fetchTurns`, `completions` for slash commands | A prompt sent from the Agents window shows text, a tool call and its permission question, on macOS (manual, by the user) |
+| H2 | `reconnect` and replay, daemon restart (new epoch → snapshots), cancellation races, a second client answering a confirmation | Tests for each, in CI |
+| H3 | Steering, terminals, changesets (diff view), usage | Each item has a test or a recorded manual run |
+| H4 | Path B in the VS Code extension | Insiders with `--enable-proposed-api`; Stable with the settings fallback |
+
+## 8. Tests
+
+- `zycode-ahp`: unit tests from recorded daemon event lists to AHP action
+  lists, including the tool-call order of 4.4 and a confirmation race.
+- Daemon: integration tests with `MockWorker`: auth (`tkn`, `token`, Bearer,
+  wrong, missing → 401), Origin (403), the flow of H0.
+- Conformance: the official TypeScript client `@microsoft/agent-host-protocol`
+  in a Node test against the daemon binary, so we test the wire as VS Code's
+  client library sees it. Runs on Linux in CI.
+- Manual: the Agents window on macOS (the user), each phase from H1. Windows:
+  needed for the listener and file boundary code (repository rule for path
+  changes); not run in CI.
+- To measure in H0/H1: which commands VS Code calls before the first prompt,
+  with a logging host. This sets the real H1 list.
+
+## 9. Decisions for the user
+
+None of these is decided. Record each answer here as
+"已定，…（用户，日期）".
+
+- **D1.** Where the host lives: Option 1 (in `zycode-daemon`, recommended),
+  Option 2 (separate process).
+- **D2.** Token: a separate `ahp.token` (recommended) or `daemon.token`.
+- **D3.** Shared sessions: show every daemon session in the Agents window
+  (recommended), or only sessions created over AHP.
+- **D4.** A prompt sent while a turn runs: map to steer (zycode `pi/session/steer`)
+  or reject until H3.
+- **D5.** Workspace trust over AHP: fail closed only (recommended for H0–H2),
+  or a trust flow through VS Code's `vscode/requestWorkspaceTrust`.
+- **D6.** Folder picker boundary: the home directory (recommended), the
+  registered workspaces only, or the whole file system read-only.
+- **D7.** AHP version: implement against the Rust crates 1.1.0 (AHP 1.1.0)
+  and check that VS Code 1.149 (AHP 1.2.0 on `main`) accepts it. Recommended;
+  the other choice is to wait for crates that implement 1.2.0.
+
+## 10. Not verified
+
+- The Rust reducers were read, not run, in a host role.
+- Which AHP commands VS Code 1.149 calls before the first prompt: taken from
+  the gateway's list, not measured against our host.
+- That VS Code 1.149 accepts an AHP 1.1.0 host: the gateway (AHP 1.x) worked
+  in the A1 run; our version pairing is not tested.
+- Windows and Linux desktop.

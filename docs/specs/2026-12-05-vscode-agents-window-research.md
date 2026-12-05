@@ -219,6 +219,9 @@ It is not a setup to ship. The token mismatch and the doubled tool events are
 both reasons to prefer A2 for the product, where the host can read `tkn` and
 map zycode's tool events itself.
 
+Next step: Path A2. Design draft:
+[`2026-12-05-ahp-host-design.md`](2026-12-05-ahp-host-design.md).
+
 ### Reported upstream (2026-12-05)
 
 - Problem 1: pull request
