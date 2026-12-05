@@ -483,3 +483,280 @@ async def test_acp_always_approve_runs_mutating_cua_tool_without_prompt(tmp_path
         assert client.requests == []
     finally:
         await agent.close_session(session_id=created.session_id)
+
+
+# ---------------------------------------------------------------------- H1 / M1 / M2 regressions
+
+
+def test_computer_use_config_notes_bounded_socket_and_macos_proxy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    manifest = tmp_path / "manifest.yaml"
+    manifest.write_text("version: 3\n", encoding="utf-8")
+
+    (home / "agent.toml").write_text(
+        f"""
+[computer_use]
+permission_mode = "bounded"
+socket = "/tmp/cua-driver.sock"
+capability_manifest = "{manifest.as_posix()}"
+approve_capability_manifest = true
+""".strip(),
+        encoding="utf-8",
+    )
+    cfg_sock = load_config(home)
+    assert any("cannot be enforced with socket" in n for n in cfg_sock.computer_use.notes)
+
+    monkeypatch.setattr("pi_agent_cli.config.sys.platform", "darwin")
+    (home / "agent.toml").write_text(
+        f"""
+[computer_use]
+permission_mode = "bounded"
+direct = false
+capability_manifest = "{manifest.as_posix()}"
+approve_capability_manifest = true
+""".strip(),
+        encoding="utf-8",
+    )
+    cfg_mac = load_config(home)
+    assert any("requires direct = true on macOS" in n for n in cfg_mac.computer_use.notes)
+
+
+def test_cua_element_index_parses_tree_markdown_elements_truncated_json_and_sanitizes() -> None:
+    import json
+
+    from pi_agent_cli.cua_targets import CuaElementIndex
+
+    index = CuaElementIndex()
+    # 1. Lean cua-driver 0.73.0 tree_markdown format + macOS U+200E BiDi mark.
+    index.record_tool_result(
+        "cua_get_window_state",
+        [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "snapshot_id": "s0000002c",
+                        "tree_markdown": (
+                            '  [5] AXButton "\u200eSeven"\n'
+                            '  [6] AXButton "Plus"\n'
+                            '  [9] AXTextField "Search\t\x1b[31mRed"'
+                        ),
+                        "elements": [
+                            {"element_token": "tok-1", "role": "button", "label": "OK"},
+                            {
+                                "element_token": "tok-2",
+                                "role": "AXTextField",
+                                "label": "Line1\nLine2\x1b[31m",
+                            },
+                        ],
+                    }
+                ),
+            }
+        ],
+    )
+    assert index.describe_tool_input("cua_click", {"element_token": "s0000002c:5"}) == (
+        'AXButton "Seven"'
+    )
+    assert index.describe_tool_input("cua_click", {"element_token": "tok-1"}) == 'button "OK"'
+    sanitized = index.describe_tool_input("cua_type_text", {"element_token": "s0000002c:9"})
+    assert sanitized == 'AXTextField "Search Red"'
+    assert "\x1b" not in sanitized
+    sanitized_elem = index.describe_tool_input("cua_type_text", {"element_token": "tok-2"})
+    assert sanitized_elem == 'AXTextField "Line1 Line2"'
+    assert "\n" not in sanitized_elem and "\x1b" not in sanitized_elem
+
+    # Drag pair and run_steps batch summary.
+    assert (
+        index.describe_tool_input(
+            "cua_drag",
+            {"from_element_token": "s0000002c:5", "to_element_token": "s0000002c:6"},
+        )
+        == 'AXButton "Seven" -> AXButton "Plus"'
+    )
+    assert (
+        index.describe_tool_input(
+            "cua_run_steps",
+            {
+                "steps": [
+                    {"tool": "click", "arguments": {"element_token": "s0000002c:5"}},
+                    {"tool": "click", "arguments": {"element_token": "s0000002c:6"}},
+                ]
+            },
+        )
+        == 'AXButton "Seven", AXButton "Plus"'
+    )
+
+    # 2. Truncated JSON fallback (e.g. cut at 64 KB MAX_RESULT_BYTES).
+    truncated = (
+        '{"snapshot_id":"s000000ff","tree_markdown":'
+        '"  [11] AXButton \\"Save\\"\\n  [12] AXButton \\"Canc'
+    )
+    index.record_tool_result("cua_get_window_state", [{"type": "text", "text": truncated}])
+    assert index.describe_tool_input("cua_click", {"element_token": "s000000ff:11"}) == (
+        'AXButton "Save"'
+    )
+
+    # Unknown token returns None cleanly.
+    assert index.describe_tool_input("cua_click", {"element_token": "s99999999:99"}) is None
+
+
+@pytest.mark.asyncio
+async def test_acp_m1_placeholders_and_m2_click_target_resolution_direct_and_auto(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    driver = _make_fake_driver_wrapper(tmp_path)
+
+    tiny_png = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC"
+        "AAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    seen_model_images: list[int] = []
+
+    async def two_step_stream(model: Any, context: Any, options: Any = None):
+        tool_msgs = [m for m in context.messages if getattr(m, "role", None) == "toolResult"]
+        img_count = sum(
+            1
+            for m in tool_msgs
+            for b in (getattr(m, "content", None) or [])
+            if (isinstance(b, dict) and b.get("type") == "image")
+            or getattr(b, "type", None) == "image"
+        )
+        seen_model_images.append(img_count)
+
+        if len(tool_msgs) == 0:
+            calls: list[ToolCallContent] = [
+                {
+                    "type": "toolCall",
+                    "id": "call_obs_1",
+                    "name": "cua_get_window_state",
+                    "arguments": {"pid": 101, "window_id": 202},
+                }
+            ]
+        elif len(tool_msgs) == 1:
+            calls = [
+                {
+                    "type": "toolCall",
+                    "id": "call_click_1",
+                    "name": "cua_click",
+                    "arguments": {"element_token": "s0000002c:5"},
+                }
+            ]
+        else:
+            return await mock_text_stream(model, context, options)
+
+        events = AssistantMessageEventStream()
+        partial = _base_partial(model, calls)
+        partial.stopReason = "toolUse"
+        events.push(StartEvent(partial=partial.model_copy(deep=True)))
+        events.push(DoneEvent(partial=partial.model_copy(deep=True), reason="toolUse"))
+        events.set_final_message(partial)
+        events.end()
+        return events
+
+    cfg = CliConfig(
+        permission="ask",
+        provider="mock",
+        model_id="mock",
+        auto=AutoConfig(classifier="rules"),
+        codemode=CodemodeConfig(enabled=False),
+        computer_use=ComputerUseConfig(enabled=True, command=str(driver), exposure="all"),
+    )
+    agent = PiAcpAgent(stream_fn=two_step_stream, home=home, config=cfg)
+    client = _Client(allow=True)
+    agent.on_connect(client)
+    created = await agent.new_session(cwd=str(project))
+    await asyncio.gather(*agent._background_tasks)
+    try:
+        res = await agent.prompt(
+            session_id=created.session_id, prompt=[text_block("inspect and click Seven")]
+        )
+        assert res.stop_reason == "end_turn"
+
+        # M1: Model STILL saw the live screenshot on Turn 2 while session JSONL and ACP
+        # tool_call_update carry placeholders instead of raw base64 PNGs.
+        assert seen_model_images[1] == 1
+
+        tool_updates = [
+            u for u in client.updates if getattr(u, "session_update", "") == "tool_call_update"
+        ]
+        obs_updates = [u for u in tool_updates if getattr(u, "tool_call_id", "") == "call_obs_1"]
+        assert obs_updates
+        obs_raw = obs_updates[-1].raw_output
+        assert tiny_png not in json.dumps(obs_raw)
+        assert any(
+            "Computer-use screenshot omitted from ACP update" in b.get("text", "")
+            for b in obs_raw["content"]
+        )
+
+        # Disk session JSONL holds zero base64 PNG payloads and contains the placeholder.
+        session_files = list((home / "sessions").rglob("*.jsonl"))
+        assert len(session_files) == 1
+        disk_text = session_files[0].read_text(encoding="utf-8")
+        assert tiny_png not in disk_text
+        assert "Computer-use screenshot omitted from session history" in disk_text
+
+        # M2: Approval prompt for cua_click resolves s0000002c:5 to AXButton "Seven"
+        # without mutating raw_input sent to the driver.
+        assert len(client.requests) == 1
+        assert client.requests[0].title == 'cua_click — AXButton "Seven"'
+        assert client.requests[0].raw_input == {"element_token": "s0000002c:5"}
+
+        # Tool execution start card also shows the resolved target label.
+        click_starts = [
+            u
+            for u in client.updates
+            if getattr(u, "session_update", "") == "tool_call"
+            and getattr(u, "tool_call_id", "") == "call_click_1"
+        ]
+        assert click_starts
+        assert click_starts[0].title == 'cua_click — AXButton "Seven"'
+    finally:
+        await agent.close_session(session_id=created.session_id)
+
+
+@pytest.mark.asyncio
+async def test_acp_m2_click_target_resolution_works_inside_codemode(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    home.mkdir()
+    project.mkdir()
+    driver = _make_fake_driver_wrapper(tmp_path)
+
+    code = (
+        "await tools.cua_get_window_state(pid=101, window_id=202)\n"
+        'return await tools.cua_click(element_token="s0000002c:5")\n'
+    )
+    cfg = CliConfig(
+        permission="ask",
+        provider="mock",
+        model_id="mock",
+        auto=AutoConfig(classifier="rules"),
+        codemode=CodemodeConfig(enabled=True, require_approval=False),
+        computer_use=ComputerUseConfig(enabled=True, command=str(driver), exposure="curated"),
+    )
+    agent = PiAcpAgent(
+        stream_fn=_cua_tool_stream("codemode", {"code": code}), home=home, config=cfg
+    )
+    client = _Client(allow=True)
+    agent.on_connect(client)
+    created = await agent.new_session(cwd=str(project))
+    await asyncio.gather(*agent._background_tasks)
+    try:
+        res = await agent.prompt(
+            session_id=created.session_id, prompt=[text_block("click Seven via codemode")]
+        )
+        assert res.stop_reason == "end_turn"
+        assert len(client.requests) == 1
+        assert client.requests[0].title == 'cua_click — AXButton "Seven" (codemode)'
+        assert client.requests[0].raw_input == {"element_token": "s0000002c:5"}
+    finally:
+        await agent.close_session(session_id=created.session_id)

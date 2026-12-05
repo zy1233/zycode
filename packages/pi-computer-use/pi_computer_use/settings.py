@@ -294,11 +294,17 @@ def effective_text_only(settings: ComputerUseSettings) -> bool:
     return not settings.model_supports_images
 
 
-def validate_launch_policy(settings: ComputerUseSettings) -> str | None:
+def validate_launch_policy(
+    settings: ComputerUseSettings,
+    *,
+    platform_name: str | None = None,
+) -> str | None:
     """Fail-closed validation of launch-time computer-use policy settings.
 
     Returns a descriptive error string when invalid, or ``None`` when valid.
     """
+    plat = (sys.platform if platform_name is None else platform_name).lower()
+
     if settings.socket and settings.direct:
         return (
             "computer_use: socket and direct cannot both be set "
@@ -317,6 +323,23 @@ def validate_launch_policy(settings: ComputerUseSettings) -> str | None:
             return f"computer_use: capability_manifest file does not exist: {expanded}"
 
     if settings.permission_mode == "bounded":
+        if settings.socket:
+            return (
+                'computer_use: permission_mode = "bounded" cannot be enforced with socket '
+                "(--socket connects to an external cua-driver daemon that ignores child "
+                "CUA_DRIVER_PERMISSION_MODE and capability manifest env vars). Launch the "
+                "external daemon in bounded mode itself, or clear socket so cua-driver mcp "
+                "owns its runtime."
+            )
+        if plat == "darwin" and not settings.direct:
+            return (
+                'computer_use: permission_mode = "bounded" requires direct = true on macOS. '
+                "In default macOS mode, cua-driver mcp proxies to the running CuaDriver.app "
+                "daemon, which ignores child CUA_DRIVER_PERMISSION_MODE and capability manifest "
+                "env vars. Set direct = true (requires macOS Accessibility and Screen Recording "
+                "permissions on the host process running zycode), or use "
+                'permission_mode = "standard".'
+            )
         if not manifest:
             return 'computer_use: permission_mode = "bounded" requires capability_manifest.'
         if not settings.approve_capability_manifest:

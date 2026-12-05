@@ -105,11 +105,19 @@ export function SettingsPanel(props: { store: AdeStore }) {
       cuValidationError.set("capability_manifest must be an absolute or ~/ path.");
       return;
     }
-    if (cuPermissionMode() === "bounded" && (!manifest || !cuApproveManifest())) {
-      cuValidationError.set(
-        "permission_mode = 'bounded' requires both an approved capability_manifest path and Approve Capability Manifest enabled.",
-      );
-      return;
+    if (cuPermissionMode() === "bounded") {
+      if (socket) {
+        cuValidationError.set(
+          "permission_mode = 'bounded' cannot be enforced with socket (--socket connects to an external daemon that ignores child env vars).",
+        );
+        return;
+      }
+      if (!manifest || !cuApproveManifest()) {
+        cuValidationError.set(
+          "permission_mode = 'bounded' requires both an approved capability_manifest path and Approve Capability Manifest enabled.",
+        );
+        return;
+      }
     }
 
     const startupTimeout = Number(cuStartupTimeout().trim());
@@ -278,7 +286,7 @@ export function SettingsPanel(props: { store: AdeStore }) {
             <View class="flex-1 gap-0.5">
               <Text class="text-sm font-semibold text-foreground">Computer Use (cua-driver)</Text>
               <Text class="text-xs text-muted-foreground">
-                Background desktop automation via cua-driver (pi-computer-use-py). Stored in home agent.toml only and disabled by default.
+                Background desktop automation via cua-driver (pi-computer-use-py). Stored in home agent.toml only and disabled by default. Observation tools send screenshots to your model provider without prompting in ask mode; session JSONL and ACP updates replace screenshots with placeholders.
               </Text>
               <Text class="text-xs text-muted-foreground">
                 {`cua-driver: ${cfg()?.cua_driver_binary ?? "not found on PATH"}`}
@@ -388,13 +396,18 @@ export function SettingsPanel(props: { store: AdeStore }) {
               }
             >
               <Text class="text-xs font-medium text-foreground">
-                {cuSaveScreenshots() ? "✓ Save Screenshots (0600)" : "Save Screenshots: Off"}
+                {cuSaveScreenshots()
+                  ? "✓ Save PNG Copies to Cache (0600)"
+                  : "Save PNG Copies to Cache: Off"}
               </Text>
             </Button>
           </View>
 
           {cuPermissionMode() === "bounded" ? (
             <View class="rounded-lg border border-border bg-background p-3 gap-2">
+              <Text class="text-xs text-muted-foreground">
+                Bounded mode only takes effect when cua-driver mcp owns its runtime (cannot be used with Daemon Socket). On macOS, enable macOS Direct (--direct) under Advanced; direct mode requires Accessibility and Screen Recording permissions on the host process instead of CuaDriver.app.
+              </Text>
               <View class="gap-1">
                 <Text class="text-xs font-medium text-foreground">
                   Capability Manifest Path (required for bounded mode)

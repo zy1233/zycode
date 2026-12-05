@@ -312,7 +312,7 @@
           ],
           "default": "inherit",
           "scope": "application",
-          "markdownDescription": "Override `[computer_use].enabled` for desktop automation via `cua-driver` (`pi-computer-use-py`). Disabled by default. Restart the agent to apply changes, or inspect [agent.toml](command:zycode.openAgentConfig)."
+          "markdownDescription": "Override `[computer_use].enabled` for desktop automation via `cua-driver` (`pi-computer-use-py`). Disabled by default. Requires an agent build that includes `pi-computer-use-py`. Observation tools send screenshots to your model provider without prompting in `ask` mode (like `read`), while session JSONL files and ACP updates replace screenshots with placeholders. Restart the agent to apply changes, or inspect [agent.toml](command:zycode.openAgentConfig)."
         },
         "zycode.computerUse.permissionMode": {
           "type": "string",
@@ -329,11 +329,11 @@
           "enumDescriptions": [
             "Use permission_mode from [computer_use] inside agent.toml (defaults to standard).",
             "Standard driver mode without requiring a capability manifest.",
-            "Bounded driver mode: requires an approved absolute #zycode.computerUse.capabilityManifest# path."
+            "Bounded driver mode: requires an approved absolute #zycode.computerUse.capabilityManifest# path and an owned runtime (cannot use #zycode.computerUse.socket#; on macOS requires #zycode.computerUse.direct# = true)."
           ],
           "default": "inherit",
           "scope": "application",
-          "markdownDescription": "Permission ceiling passed to `cua-driver` (`CUA_DRIVER_PERMISSION_MODE`). Application-scoped so workspace settings cannot widen desktop permissions."
+          "markdownDescription": "Permission ceiling passed to `cua-driver` (`CUA_DRIVER_PERMISSION_MODE`). `bounded` only takes effect when `cua-driver mcp` owns its runtime (refused with `#zycode.computerUse.socket#`, and on macOS refused unless `#zycode.computerUse.direct#` is enabled — direct mode uses the host process's Accessibility and Screen Recording permissions instead of `CuaDriver.app`). Application-scoped so workspace settings cannot widen desktop permissions."
         },
         "zycode.computerUse.exposure": {
           "type": "string",
@@ -413,13 +413,13 @@
           "maximum": 50,
           "default": 4,
           "scope": "application",
-          "markdownDescription": "Maximum number of newest `cua_*` screenshots retained in LLM context (0 to 50); older screenshots are evicted to placeholders."
+          "markdownDescription": "Maximum number of newest `cua_*` screenshots retained in live LLM context (0 to 50); older screenshots are evicted to placeholders. Session history JSONL and ACP updates always store placeholders instead of raw screenshot bytes."
         },
         "zycode.computerUse.saveScreenshots": {
           "type": "boolean",
           "default": false,
           "scope": "application",
-          "markdownDescription": "Save up to 20 recent `cua_*` screenshots per session into the agent cache folder (mode `0600`)."
+          "markdownDescription": "Optionally save up to 20 recent `cua_*` screenshot PNG copies per session into `<home>/cache/computer-use/<session>/` (mode `0600`). Session history JSONL and ACP updates always use placeholders regardless of this setting, while observation tools still send screenshots to the model provider unless `#zycode.computerUse.textOnly#` is `on`."
         },
         "zycode.computerUse.telemetry": {
           "type": "boolean",
@@ -453,19 +453,19 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Unix socket or endpoint of an existing `cua-driver serve --socket ...` daemon (`--socket`). Cannot be combined with `#zycode.computerUse.direct#`. Machine-scoped."
+          "markdownDescription": "Unix socket or endpoint of an existing `cua-driver serve --socket ...` daemon (`--socket`). Cannot be combined with `#zycode.computerUse.direct#` or `#zycode.computerUse.permissionMode#` = `bounded` (an external daemon ignores child permission env vars). Machine-scoped."
         },
         "zycode.computerUse.direct": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "On macOS, run `cua-driver mcp --direct` instead of proxying through `CuaDriver.app`. Cannot be combined with `#zycode.computerUse.socket#`. Machine-scoped."
+          "markdownDescription": "On macOS, run `cua-driver mcp --direct` instead of proxying through `CuaDriver.app`. Required for `#zycode.computerUse.permissionMode#` = `bounded` on macOS (direct mode uses the host process's Accessibility and Screen Recording permissions). Cannot be combined with `#zycode.computerUse.socket#`. Machine-scoped."
         },
         "zycode.computerUse.capabilityManifest": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Absolute or `~/` path to a `cua-driver` capability manifest YAML (`CUA_DRIVER_CAPABILITY_MANIFEST_FILE`). Required when `#zycode.computerUse.permissionMode#` is `bounded`. Machine-scoped."
+          "markdownDescription": "Absolute or `~/` path to a `cua-driver` capability manifest YAML (`CUA_DRIVER_CAPABILITY_MANIFEST_FILE`). Required when `#zycode.computerUse.permissionMode#` is `bounded` (only enforced when `cua-driver mcp` owns its runtime). Machine-scoped."
         },
         "zycode.computerUse.approveCapabilityManifest": {
           "type": "boolean",

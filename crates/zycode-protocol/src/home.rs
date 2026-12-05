@@ -1182,6 +1182,38 @@ fn is_absolute_or_tilde_path(raw: &str) -> bool {
     raw == "~" || raw.starts_with("~/") || raw.starts_with("~\\") || Path::new(raw).is_absolute()
 }
 
+fn validate_computer_use_bounded_policy(
+    permission_mode: &str,
+    socket: &str,
+    direct: bool,
+    capability_manifest: &str,
+    approve_capability_manifest: bool,
+    is_macos: bool,
+) -> Result<(), String> {
+    if permission_mode != "bounded" {
+        return Ok(());
+    }
+    if !socket.is_empty() {
+        return Err(
+            "permission_mode = 'bounded' cannot be enforced with socket (--socket connects to an external cua-driver daemon that ignores child env vars)"
+                .to_owned(),
+        );
+    }
+    if is_macos && !direct {
+        return Err(
+            "permission_mode = 'bounded' requires direct = true on macOS (in default proxy mode, CuaDriver.app ignores child env vars; direct = true requires Accessibility and Screen Recording permissions on the host process)"
+                .to_owned(),
+        );
+    }
+    if capability_manifest.is_empty() || !approve_capability_manifest {
+        return Err(
+            "permission_mode = 'bounded' requires both an approved capability_manifest path and approve_capability_manifest = true"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
 /// Write or update the `[computer_use]` section in `<home>/agent.toml` atomically while
 /// preserving existing comments and all other tables.
 pub fn save_computer_use_config(
@@ -1219,14 +1251,14 @@ pub fn save_computer_use_config(
     if !capability_manifest.is_empty() && !is_absolute_or_tilde_path(capability_manifest) {
         return Err("capability_manifest must be an absolute or ~/ path".to_owned());
     }
-    if permission_mode == "bounded"
-        && (capability_manifest.is_empty() || !req.approve_capability_manifest)
-    {
-        return Err(
-            "permission_mode = 'bounded' requires both an approved capability_manifest path and approve_capability_manifest = true"
-                .to_owned(),
-        );
-    }
+    validate_computer_use_bounded_policy(
+        &permission_mode,
+        socket,
+        req.direct,
+        capability_manifest,
+        req.approve_capability_manifest,
+        cfg!(target_os = "macos"),
+    )?;
 
     let exposure = req.exposure.trim().to_ascii_lowercase();
     if !VALID_CU_EXPOSURES.contains(&exposure.as_str()) {
@@ -2061,6 +2093,54 @@ mod migration_and_setup_tests {
         )
         .unwrap_err();
         assert!(err.contains("bounded"));
+
+        // bounded + socket cannot be enforced
+        let err = save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                permission_mode: "bounded".to_owned(),
+                socket: "/tmp/cua.sock".to_owned(),
+                capability_manifest: "/abs/manifest.yaml".to_owned(),
+                approve_capability_manifest: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("socket"));
+
+        // platform-aware macOS direct requirement (tested explicitly on all host OSes)
+        let mac_err = validate_computer_use_bounded_policy(
+            "bounded",
+            "",
+            false,
+            "/abs/manifest.yaml",
+            true,
+            true,
+        )
+        .unwrap_err();
+        assert!(mac_err.contains("direct = true on macOS"));
+        assert!(
+            validate_computer_use_bounded_policy(
+                "bounded",
+                "",
+                true,
+                "/abs/manifest.yaml",
+                true,
+                true,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_computer_use_bounded_policy(
+                "bounded",
+                "",
+                false,
+                "/abs/manifest.yaml",
+                true,
+                false,
+            )
+            .is_ok()
+        );
 
         // project-relative capability_manifest
         let err = save_computer_use_config(

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -1264,13 +1265,23 @@ def _computer_use_config(value: object) -> ComputerUseConfig:
             "capability_manifest in [computer_use] must be an absolute or ~ path, "
             "never project-relative."
         )
-    if permission_mode == "bounded" and (
-        not capability_manifest or not approve_capability_manifest
-    ):
-        notes.append(
-            'permission_mode = "bounded" in [computer_use] requires both '
-            "capability_manifest and approve_capability_manifest = true."
-        )
+    if permission_mode == "bounded":
+        if socket:
+            notes.append(
+                'permission_mode = "bounded" in [computer_use] cannot be enforced with socket '
+                "(--socket connects to an external daemon that ignores child env vars)."
+            )
+        if sys.platform == "darwin" and not direct:
+            notes.append(
+                'permission_mode = "bounded" in [computer_use] requires direct = true on macOS '
+                "(default proxy mode delegates to CuaDriver.app, which ignores child env vars; "
+                "direct = true uses the host process's Accessibility and Screen Recording grants)."
+            )
+        if not capability_manifest or not approve_capability_manifest:
+            notes.append(
+                'permission_mode = "bounded" in [computer_use] requires both '
+                "capability_manifest and approve_capability_manifest = true."
+            )
 
     return ComputerUseConfig(
         enabled=enabled,

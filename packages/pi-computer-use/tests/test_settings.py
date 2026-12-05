@@ -211,7 +211,11 @@ def test_validate_launch_policy_fail_closed(tmp_path: Path):
         or ""
     )
     assert "requires capability_manifest" in (
-        validate_launch_policy(ComputerUseSettings(permission_mode="bounded")) or ""
+        validate_launch_policy(
+            ComputerUseSettings(permission_mode="bounded"),
+            platform_name="linux",
+        )
+        or ""
     )
     assert "approve_capability_manifest" in (
         validate_launch_policy(
@@ -219,17 +223,62 @@ def test_validate_launch_policy_fail_closed(tmp_path: Path):
                 permission_mode="bounded",
                 capability_manifest=str(manifest),
                 approve_capability_manifest=False,
-            )
+            ),
+            platform_name="linux",
         )
         or ""
     )
+    # H1: bounded cannot be enforced with --socket on any platform.
+    for plat in ("linux", "darwin", "win32"):
+        err = validate_launch_policy(
+            ComputerUseSettings(
+                permission_mode="bounded",
+                socket="/tmp/cua-driver.sock",
+                capability_manifest=str(manifest),
+                approve_capability_manifest=True,
+            ),
+            platform_name=plat,
+        )
+        assert err is not None
+        assert "cannot be enforced with socket" in err
+
+    # H1: on macOS, bounded requires direct = true (default mode proxies to CuaDriver.app).
+    mac_proxy_err = validate_launch_policy(
+        ComputerUseSettings(
+            permission_mode="bounded",
+            direct=False,
+            capability_manifest=str(manifest),
+            approve_capability_manifest=True,
+        ),
+        platform_name="darwin",
+    )
+    assert mac_proxy_err is not None
+    assert "requires direct = true on macOS" in mac_proxy_err
+    assert "CuaDriver.app" in mac_proxy_err
     assert (
         validate_launch_policy(
             ComputerUseSettings(
                 permission_mode="bounded",
+                direct=True,
                 capability_manifest=str(manifest),
                 approve_capability_manifest=True,
-            )
+            ),
+            platform_name="darwin",
         )
         is None
     )
+
+    # On Linux and Windows, non-socket mcp owns its runtime directly.
+    for plat in ("linux", "win32"):
+        assert (
+            validate_launch_policy(
+                ComputerUseSettings(
+                    permission_mode="bounded",
+                    direct=False,
+                    capability_manifest=str(manifest),
+                    approve_capability_manifest=True,
+                ),
+                platform_name=plat,
+            )
+            is None
+        )

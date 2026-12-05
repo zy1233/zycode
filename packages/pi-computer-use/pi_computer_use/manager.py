@@ -415,10 +415,15 @@ class ComputerUseManager:
                 else:
                     active_count += 1
 
+        policy_error = validate_launch_policy(self._settings)
+        profile_line = f"Permission profile: {self._settings.permission_mode}"
+        if policy_error is not None and self._settings.permission_mode == "bounded":
+            profile_line += " (inactive: blocked by policy error)"
+
         lines = [
             f"Computer use: {'enabled' if self.enabled else 'disabled'}",
             f"Connection: {conn_state}",
-            f"Permission profile: {self._settings.permission_mode}",
+            profile_line,
             (
                 f"Exposure: {self.exposure} "
                 f"(active: {active_count}, deferred: {deferred_count}, "
@@ -439,7 +444,6 @@ class ComputerUseManager:
         if conn is not None and conn.log_path is not None:
             lines.append(f"Log: {conn.log_path}")
 
-        policy_error = validate_launch_policy(self._settings)
         if policy_error is not None:
             lines.append(f"Policy error: {policy_error}")
         elif self._last_error and conn_state == "stopped":
@@ -454,10 +458,10 @@ class ComputerUseManager:
         self._binary = binary
         self._binary_source = source
 
-        header = [
-            f"Computer use doctor (enabled={self.enabled}, "
-            f"profile={self._settings.permission_mode})"
-        ]
+        profile_desc = self._settings.permission_mode
+        if policy_error is not None and self._settings.permission_mode == "bounded":
+            profile_desc = f"{profile_desc} (inactive)"
+        header = [f"Computer use doctor (enabled={self.enabled}, profile={profile_desc})"]
         if policy_error is not None:
             header.append(f"Policy error: {policy_error}")
 

@@ -76,7 +76,10 @@ def needs_permission(mode: PermissionMode, annotations: Mapping[str, Any] | None
 
 
 def _prompt_title(
-    tool_name: str, origin: dict[str, Any] | None, auto_reason: Reason | None = None
+    tool_name: str,
+    origin: dict[str, Any] | None,
+    auto_reason: Reason | None = None,
+    target_label: str | None = None,
 ) -> str:
     """The tool name, plus why Auto asks and where a workflow sub-agent's call runs.
 
@@ -85,7 +88,10 @@ def _prompt_title(
     Only facts from the runtime go into the title: the sub-agent's ``label`` is text the
     script chose, so it stays out. The reason of an Auto question is one of the fixed
     sentences of ``auto_reasons``: no command text, no file name and no model text.
+    When ``target_label`` is provided for a ``cua_*`` call, it is the sanitized element
+    line resolved from the driver's own prior snapshot result.
     """
+    head = f"{tool_name} — {target_label}" if target_label else tool_name
     notes: list[str] = []
     if auto_reason is not None:
         notes.append(f"Auto: {sentence(auto_reason)}")
@@ -95,8 +101,8 @@ def _prompt_title(
     elif origin and origin.get("kind") == "codemode":
         notes.append("codemode")
     if not notes:
-        return tool_name
-    return f"{tool_name} ({'; '.join(notes)})"
+        return head
+    return f"{head} ({'; '.join(notes)})"
 
 
 def permission_tool_call(
@@ -105,10 +111,11 @@ def permission_tool_call(
     raw_input: dict[str, Any],
     origin: dict[str, Any] | None = None,
     auto_reason: Reason | None = None,
+    target_label: str | None = None,
 ) -> ToolCallUpdate:
     return ToolCallUpdate(
         tool_call_id=tool_call_id,
-        title=_prompt_title(tool_name, origin, auto_reason),
+        title=_prompt_title(tool_name, origin, auto_reason, target_label=target_label),
         kind=tool_kind(tool_name),  # type: ignore[arg-type]
         status="pending",
         raw_input=raw_input,

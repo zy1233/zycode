@@ -302,3 +302,45 @@ async def test_manager_commands_exposure_doctor_and_persisted_state(tmp_path: Pa
         assert "Connection: ready" in rec_on
     finally:
         await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_manager_refuses_bounded_without_direct_on_macos_and_marks_status_inactive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    driver = make_fake_driver_wrapper(tmp_path)
+    manifest = tmp_path / "manifest.yaml"
+    manifest.write_text(
+        "version: 3\nexpires_after: 1h\nidle_timeout: 10m\nallow:\n  tools: [list_apps]\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("pi_computer_use.settings.sys.platform", "darwin")
+    settings = ComputerUseSettings(
+        enabled=True,
+        command=str(driver),
+        direct=False,
+        permission_mode="bounded",
+        capability_manifest=str(manifest),
+        approve_capability_manifest=True,
+    )
+    pi = _StubPi(home=home, cwd=tmp_path, discovery_active=True)
+    manager = ComputerUseManager(pi, settings=settings)  # type: ignore[arg-type]
+    manager.on_session_start()
+
+    try:
+        assert manager._connection is None
+        assert any("requires direct = true on macOS" in msg for msg in pi.notices)
+
+        status_text = await manager.status()
+        assert "Permission profile: bounded (inactive: blocked by policy error)" in status_text
+        assert "Connection: stopped" in status_text
+        assert "Policy error:" in status_text
+
+        on_text = await manager.command("on")
+        assert "Cannot enable computer use:" in on_text
+        assert "direct = true on macOS" in on_text
+    finally:
+        await manager.close()

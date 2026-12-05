@@ -207,8 +207,79 @@ def new_session_header(
     return header
 
 
+def _format_approx_image_size(data: Any) -> str:
+    if not isinstance(data, str) or not data:
+        return ""
+    stripped = data.strip()
+    approx_bytes = (len(stripped.rstrip("=")) * 3) // 4
+    if approx_bytes <= 0:
+        return ""
+    if approx_bytes >= 1024 * 1024:
+        return f"~{approx_bytes / (1024 * 1024):.2f} MB"
+    if approx_bytes >= 1024:
+        return f"~{max(1, round(approx_bytes / 1024))} KB"
+    return f"~{approx_bytes} B"
+
+
+def _is_computer_use_tool_result(message: dict[str, Any]) -> bool:
+    if message.get("role") != "toolResult":
+        return False
+    details = message.get("details")
+    if isinstance(details, dict) and isinstance(details.get("computer_use"), dict):
+        return True
+    tool_name = message.get("toolName")
+    return isinstance(tool_name, str) and tool_name.startswith("cua_")
+
+
+def _computer_use_screenshot_placeholder(block: dict[str, Any]) -> str:
+    mime = (
+        str(block.get("mimeType") or block.get("mime_type") or "image/png").strip() or "image/png"
+    )
+    size = _format_approx_image_size(block.get("data"))
+    meta = f"{mime}, {size}" if size else mime
+    return (
+        f"[Computer-use screenshot omitted from session history ({meta}); "
+        "capture a fresh snapshot if needed.]"
+    )
+
+
+def _strip_computer_use_images_for_storage(data: dict[str, Any]) -> dict[str, Any]:
+    """Replace base64 computer-use screenshots with compact text placeholders for JSONL storage.
+
+    Returns a shallow copy without mutating in-memory session entries so the active turn loop
+    can still pass recent screenshots to the model (bounded by ``max_screenshots_in_context``).
+    User-attached images and non-computer-use tool results (such as ``read``) are untouched.
+    """
+    if data.get("type") != "message":
+        return data
+    message = data.get("message")
+    if not isinstance(message, dict) or not _is_computer_use_tool_result(message):
+        return data
+    content = message.get("content")
+    if not isinstance(content, list):
+        return data
+    if not any(isinstance(b, dict) and b.get("type") == "image" for b in content):
+        return data
+    new_content: list[Any] = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "image":
+            new_content.append(
+                {
+                    "type": "text",
+                    "text": _computer_use_screenshot_placeholder(block),
+                }
+            )
+        else:
+            new_content.append(block)
+    new_message = dict(message)
+    new_message["content"] = new_content
+    copied = dict(data)
+    copied["message"] = new_message
+    return copied
+
+
 def _entry_to_json(entry: SessionTreeEntry) -> str:
-    data = entry.model_dump(exclude_none=True)
+    data = _strip_computer_use_images_for_storage(entry.model_dump(exclude_none=True))
     # pi v3 entries always carry parentId, even for root entries where it is
     # null. Do not let exclude_none remove it.
     data["parentId"] = entry.parentId

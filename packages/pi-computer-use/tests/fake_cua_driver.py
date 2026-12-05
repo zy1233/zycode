@@ -164,9 +164,12 @@ async def _serve_mcp(*, text_only: bool, startup_delay: float) -> None:
                     type="text",
                     text=json.dumps(
                         {
-                            "snapshot_id": "snap-1",
+                            "snapshot_id": "s0000002c",
                             "pid": arguments.get("pid", 101),
                             "window_id": arguments.get("window_id", 202),
+                            "tree_markdown": (
+                                '  [1] AXButton "OK"\n  [5] AXButton "Seven"\n  [6] AXButton "Plus"'
+                            ),
                             "elements": [
                                 {"element_token": "tok-1", "role": "button", "label": "OK"}
                             ],
