@@ -2109,7 +2109,9 @@ mod migration_and_setup_tests {
             &ComputerUseConfigRequest {
                 permission_mode: "bounded".to_owned(),
                 socket: "/tmp/cua.sock".to_owned(),
-                capability_manifest: "/abs/manifest.yaml".to_owned(),
+                // `~/` is a valid manifest path on every system. `/abs/...` is not absolute on
+                // Windows, and the path check would then fail before the bounded check.
+                capability_manifest: "~/cua-manifest.yaml".to_owned(),
                 approve_capability_manifest: true,
                 ..Default::default()
             },
