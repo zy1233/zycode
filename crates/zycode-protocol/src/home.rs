@@ -254,8 +254,105 @@ pub struct HomeMigrationReport {
     pub skipped_existing: Vec<String>,
 }
 
+/// Parsed non-secret `[computer_use]` settings from `<home>/agent.toml`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct ComputerUseConfigSummary {
+    pub enabled: bool,
+    pub command: String,
+    pub socket: String,
+    pub direct: bool,
+    pub permission_mode: String,
+    pub capability_manifest: String,
+    pub approve_capability_manifest: bool,
+    pub text_only: Option<bool>,
+    pub overlay: Option<bool>,
+    pub native_wayland: bool,
+    pub telemetry: bool,
+    pub exposure: String,
+    pub startup_timeout_seconds: f64,
+    pub call_timeout_seconds: f64,
+    pub max_screenshots_in_context: u32,
+    pub save_screenshots: bool,
+}
+
+impl Default for ComputerUseConfigSummary {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            command: String::new(),
+            socket: String::new(),
+            direct: false,
+            permission_mode: "standard".to_owned(),
+            capability_manifest: String::new(),
+            approve_capability_manifest: false,
+            text_only: None,
+            overlay: None,
+            native_wayland: false,
+            telemetry: false,
+            exposure: "curated".to_owned(),
+            startup_timeout_seconds: 30.0,
+            call_timeout_seconds: 60.0,
+            max_screenshots_in_context: 4,
+            save_screenshots: false,
+        }
+    }
+}
+
+/// Inputs for writing the `[computer_use]` section in `<home>/agent.toml`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ComputerUseConfigRequest {
+    pub enabled: bool,
+    pub command: String,
+    pub socket: String,
+    pub direct: bool,
+    pub permission_mode: String,
+    pub capability_manifest: String,
+    pub approve_capability_manifest: bool,
+    pub text_only: Option<bool>,
+    pub overlay: Option<bool>,
+    pub native_wayland: bool,
+    pub telemetry: bool,
+    pub exposure: String,
+    pub startup_timeout_seconds: f64,
+    pub call_timeout_seconds: f64,
+    pub max_screenshots_in_context: u32,
+    pub save_screenshots: bool,
+}
+
+impl Default for ComputerUseConfigRequest {
+    fn default() -> Self {
+        let d = ComputerUseConfigSummary::default();
+        Self {
+            enabled: d.enabled,
+            command: d.command,
+            socket: d.socket,
+            direct: d.direct,
+            permission_mode: d.permission_mode,
+            capability_manifest: d.capability_manifest,
+            approve_capability_manifest: d.approve_capability_manifest,
+            text_only: d.text_only,
+            overlay: d.overlay,
+            native_wayland: d.native_wayland,
+            telemetry: d.telemetry,
+            exposure: d.exposure,
+            startup_timeout_seconds: d.startup_timeout_seconds,
+            call_timeout_seconds: d.call_timeout_seconds,
+            max_screenshots_in_context: d.max_screenshots_in_context,
+            save_screenshots: d.save_screenshots,
+        }
+    }
+}
+
+/// Result of writing the `[computer_use]` section in `<home>/agent.toml`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct ComputerUseConfigResult {
+    pub home: String,
+    pub config_path: String,
+}
+
 /// Non-secret overview parsed from `<home>/agent.toml` and `<home>/local.env`.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct AgentConfigOverview {
     pub config_path: String,
     pub config_exists: bool,
@@ -267,6 +364,8 @@ pub struct AgentConfigOverview {
     pub permission: Option<String>,
     pub thinking_level: Option<String>,
     pub has_api_key: bool,
+    #[serde(default)]
+    pub computer_use: ComputerUseConfigSummary,
 }
 
 /// Inputs for writing `<home>/agent.toml` and `<home>/local.env` from the desktop setup wizard.
@@ -293,6 +392,13 @@ pub struct InitialConfigResult {
 const VALID_PROVIDERS: &[&str] = &["openai", "deepseek", "anthropic"];
 const VALID_PERMISSIONS: &[&str] = &["ask", "auto", "always-approve"];
 const VALID_THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const VALID_CU_PERMISSION_MODES: &[&str] = &["standard", "bounded"];
+const VALID_CU_EXPOSURES: &[&str] = &["curated", "deferred", "all"];
+const CU_STARTUP_TIMEOUT_MIN: f64 = 1.0;
+const CU_STARTUP_TIMEOUT_MAX: f64 = 300.0;
+const CU_CALL_TIMEOUT_MIN: f64 = 1.0;
+const CU_CALL_TIMEOUT_MAX: f64 = 600.0;
+const CU_MAX_SCREENSHOTS_MAX: u32 = 50;
 const SKIPPED_MIGRATE_ROOT_DIRS: &[&str] = &["daemon"];
 const SESSION_LOCK_DIR: &str = ".locks";
 const SESSION_LOCK_WAIT_MS: u64 = 500;
@@ -833,7 +939,85 @@ pub fn inspect_agent_config(home_dir: &Path) -> AgentConfigOverview {
             .unwrap_or(false);
         overview.has_api_key = in_process || local_env_has_key(home_dir, env_name);
     }
+    overview.computer_use = parse_computer_use_summary(table.get("computer_use"));
     overview
+}
+
+fn parse_computer_use_summary(value: Option<&toml::Value>) -> ComputerUseConfigSummary {
+    let mut summary = ComputerUseConfigSummary::default();
+    let Some(tbl) = value.and_then(toml::Value::as_table) else {
+        return summary;
+    };
+
+    let bool_opt = |key: &str, default: bool| -> bool {
+        tbl.get(key)
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(default)
+    };
+    let opt_bool_opt = |key: &str| -> Option<bool> { tbl.get(key).and_then(toml::Value::as_bool) };
+    let str_opt = |key: &str| -> String {
+        tbl.get(key)
+            .and_then(toml::Value::as_str)
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default()
+    };
+
+    summary.enabled = bool_opt("enabled", summary.enabled);
+    summary.command = str_opt("command");
+    summary.socket = str_opt("socket");
+    summary.direct = bool_opt("direct", summary.direct);
+    if let Some(raw_perm) = tbl.get("permission_mode").and_then(toml::Value::as_str) {
+        let norm = raw_perm.trim().to_ascii_lowercase();
+        if VALID_CU_PERMISSION_MODES.contains(&norm.as_str()) {
+            summary.permission_mode = norm;
+        }
+    }
+    summary.capability_manifest = str_opt("capability_manifest");
+    summary.approve_capability_manifest = bool_opt(
+        "approve_capability_manifest",
+        summary.approve_capability_manifest,
+    );
+    summary.text_only = opt_bool_opt("text_only");
+    summary.overlay = opt_bool_opt("overlay");
+    summary.native_wayland = bool_opt("native_wayland", summary.native_wayland);
+    summary.telemetry = bool_opt("telemetry", summary.telemetry);
+    if let Some(raw_exp) = tbl.get("exposure").and_then(toml::Value::as_str) {
+        let norm = raw_exp.trim().to_ascii_lowercase();
+        if VALID_CU_EXPOSURES.contains(&norm.as_str()) {
+            summary.exposure = norm;
+        }
+    }
+    if let Some(val) = tbl.get("startup_timeout_seconds") {
+        let f = val
+            .as_float()
+            .or_else(|| val.as_integer().map(|n| n as f64));
+        if let Some(num) = f
+            && num.is_finite()
+            && (CU_STARTUP_TIMEOUT_MIN..=CU_STARTUP_TIMEOUT_MAX).contains(&num)
+        {
+            summary.startup_timeout_seconds = num;
+        }
+    }
+    if let Some(val) = tbl.get("call_timeout_seconds") {
+        let f = val
+            .as_float()
+            .or_else(|| val.as_integer().map(|n| n as f64));
+        if let Some(num) = f
+            && num.is_finite()
+            && (CU_CALL_TIMEOUT_MIN..=CU_CALL_TIMEOUT_MAX).contains(&num)
+        {
+            summary.call_timeout_seconds = num;
+        }
+    }
+    if let Some(raw_shots) = tbl
+        .get("max_screenshots_in_context")
+        .and_then(toml::Value::as_integer)
+        && (0..=i64::from(CU_MAX_SCREENSHOTS_MAX)).contains(&raw_shots)
+    {
+        summary.max_screenshots_in_context = raw_shots as u32;
+    }
+    summary.save_screenshots = bool_opt("save_screenshots", summary.save_screenshots);
+    summary
 }
 
 fn is_valid_env_name(name: &str) -> bool {
@@ -995,6 +1179,217 @@ pub fn save_initial_agent_config(
         config_path: config_path.to_string_lossy().into_owned(),
         local_env_path: local_env_path.to_string_lossy().into_owned(),
         wrote_api_key,
+    })
+}
+
+fn is_absolute_or_tilde_path(raw: &str) -> bool {
+    raw == "~" || raw.starts_with("~/") || raw.starts_with("~\\") || Path::new(raw).is_absolute()
+}
+
+fn validate_computer_use_bounded_policy(
+    permission_mode: &str,
+    socket: &str,
+    direct: bool,
+    capability_manifest: &str,
+    approve_capability_manifest: bool,
+    is_macos: bool,
+) -> Result<(), String> {
+    if permission_mode != "bounded" {
+        return Ok(());
+    }
+    if !socket.is_empty() {
+        return Err(
+            "permission_mode = 'bounded' cannot be enforced with socket (--socket connects to an external cua-driver daemon that ignores child env vars)"
+                .to_owned(),
+        );
+    }
+    if is_macos && !direct {
+        return Err(
+            "permission_mode = 'bounded' requires direct = true on macOS (in default proxy mode, CuaDriver.app ignores child env vars; direct = true requires Accessibility and Screen Recording permissions on the host process)"
+                .to_owned(),
+        );
+    }
+    if capability_manifest.is_empty() || !approve_capability_manifest {
+        return Err(
+            "permission_mode = 'bounded' requires both an approved capability_manifest path and approve_capability_manifest = true"
+                .to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// Write or update the `[computer_use]` section in `<home>/agent.toml` atomically while
+/// preserving existing comments and all other tables.
+pub fn save_computer_use_config(
+    home_dir: &Path,
+    req: &ComputerUseConfigRequest,
+) -> Result<ComputerUseConfigResult, String> {
+    let command = req.command.trim();
+    if has_control_or_newline(command) {
+        return Err("command must be a single-line string without control characters".to_owned());
+    }
+    let socket = req.socket.trim();
+    if has_control_or_newline(socket) {
+        return Err("socket must be a single-line string without control characters".to_owned());
+    }
+    if !socket.is_empty() && req.direct {
+        return Err(
+            "socket and direct cannot both be enabled (--socket and --direct are mutually exclusive)"
+                .to_owned(),
+        );
+    }
+
+    let permission_mode = req.permission_mode.trim().to_ascii_lowercase();
+    if !VALID_CU_PERMISSION_MODES.contains(&permission_mode.as_str()) {
+        return Err(format!(
+            "invalid permission_mode '{permission_mode}' (expected 'standard' or 'bounded')"
+        ));
+    }
+
+    let capability_manifest = req.capability_manifest.trim();
+    if has_control_or_newline(capability_manifest) {
+        return Err(
+            "capability_manifest must be a single-line string without control characters"
+                .to_owned(),
+        );
+    }
+    if !capability_manifest.is_empty() && !is_absolute_or_tilde_path(capability_manifest) {
+        return Err("capability_manifest must be an absolute or ~/ path".to_owned());
+    }
+    validate_computer_use_bounded_policy(
+        &permission_mode,
+        socket,
+        req.direct,
+        capability_manifest,
+        req.approve_capability_manifest,
+        cfg!(target_os = "macos"),
+    )?;
+
+    let exposure = req.exposure.trim().to_ascii_lowercase();
+    if !VALID_CU_EXPOSURES.contains(&exposure.as_str()) {
+        return Err(format!(
+            "invalid exposure '{exposure}' (expected 'curated', 'deferred', or 'all')"
+        ));
+    }
+
+    if !req.startup_timeout_seconds.is_finite()
+        || !(CU_STARTUP_TIMEOUT_MIN..=CU_STARTUP_TIMEOUT_MAX).contains(&req.startup_timeout_seconds)
+    {
+        return Err(format!(
+            "startup_timeout_seconds must be a number between {CU_STARTUP_TIMEOUT_MIN} and {CU_STARTUP_TIMEOUT_MAX}"
+        ));
+    }
+    if !req.call_timeout_seconds.is_finite()
+        || !(CU_CALL_TIMEOUT_MIN..=CU_CALL_TIMEOUT_MAX).contains(&req.call_timeout_seconds)
+    {
+        return Err(format!(
+            "call_timeout_seconds must be a number between {CU_CALL_TIMEOUT_MIN} and {CU_CALL_TIMEOUT_MAX}"
+        ));
+    }
+    if req.max_screenshots_in_context > CU_MAX_SCREENSHOTS_MAX {
+        return Err(format!(
+            "max_screenshots_in_context must be an integer from 0 to {CU_MAX_SCREENSHOTS_MAX}"
+        ));
+    }
+
+    std::fs::create_dir_all(home_dir).map_err(|e| format!("create home dir: {e}"))?;
+    let _ = set_owner_only_dir(home_dir);
+
+    let config_path = home_dir.join("agent.toml");
+    let mut doc: toml_edit::DocumentMut = if config_path.is_file() {
+        let raw = std::fs::read_to_string(&config_path)
+            .map_err(|e| format!("read {}: {e}", config_path.display()))?;
+        raw.parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("parse {}: {e}", config_path.display()))?
+    } else {
+        "# Written by zycode desktop settings.\n# The API key is NOT stored in this file: see local.env in this folder.\n\n"
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("init agent.toml: {e}"))?
+    };
+
+    if !doc
+        .get("computer_use")
+        .is_some_and(toml_edit::Item::is_table_like)
+    {
+        doc["computer_use"] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    if let Some(tbl) = doc["computer_use"].as_table_like_mut() {
+        let set_val = |table: &mut dyn toml_edit::TableLike, key: &str, item: toml_edit::Item| {
+            if let Some(existing) = table.get_mut(key) {
+                *existing = item;
+            } else {
+                table.insert(key, item);
+            }
+        };
+        let set_opt_str = |table: &mut dyn toml_edit::TableLike, key: &str, val: &str| {
+            if val.is_empty() {
+                table.remove(key);
+            } else {
+                set_val(table, key, toml_edit::value(val));
+            }
+        };
+        let set_opt_bool = |table: &mut dyn toml_edit::TableLike, key: &str, val: Option<bool>| {
+            if let Some(b) = val {
+                set_val(table, key, toml_edit::value(b));
+            } else {
+                table.remove(key);
+            }
+        };
+        let timeout_item = |v: f64| -> toml_edit::Item {
+            if (v - v.round()).abs() < f64::EPSILON {
+                toml_edit::value(v.round() as i64)
+            } else {
+                toml_edit::value(v)
+            }
+        };
+
+        set_val(tbl, "enabled", toml_edit::value(req.enabled));
+        set_opt_str(tbl, "command", command);
+        set_opt_str(tbl, "socket", socket);
+        set_val(tbl, "direct", toml_edit::value(req.direct));
+        set_val(tbl, "permission_mode", toml_edit::value(permission_mode));
+        set_opt_str(tbl, "capability_manifest", capability_manifest);
+        set_val(
+            tbl,
+            "approve_capability_manifest",
+            toml_edit::value(req.approve_capability_manifest),
+        );
+        set_opt_bool(tbl, "text_only", req.text_only);
+        set_opt_bool(tbl, "overlay", req.overlay);
+        set_val(tbl, "native_wayland", toml_edit::value(req.native_wayland));
+        set_val(tbl, "telemetry", toml_edit::value(req.telemetry));
+        set_val(tbl, "exposure", toml_edit::value(exposure));
+        set_val(
+            tbl,
+            "startup_timeout_seconds",
+            timeout_item(req.startup_timeout_seconds),
+        );
+        set_val(
+            tbl,
+            "call_timeout_seconds",
+            timeout_item(req.call_timeout_seconds),
+        );
+        set_val(
+            tbl,
+            "max_screenshots_in_context",
+            toml_edit::value(i64::from(req.max_screenshots_in_context)),
+        );
+        set_val(
+            tbl,
+            "save_screenshots",
+            toml_edit::value(req.save_screenshots),
+        );
+    }
+
+    let final_toml = doc.to_string();
+    toml::from_str::<toml::Table>(&final_toml)
+        .map_err(|e| format!("agent.toml round-trip failed: {e}"))?;
+    atomic_write_file(&config_path, final_toml.as_bytes(), false)
+        .map_err(|e| format!("write {}: {e}", config_path.display()))?;
+
+    Ok(ComputerUseConfigResult {
+        home: home_dir.to_string_lossy().into_owned(),
+        config_path: config_path.to_string_lossy().into_owned(),
     })
 }
 
@@ -1607,5 +2002,224 @@ mod migration_and_setup_tests {
             std::fs::read_to_string(target.join("extensions").join("only_in_zycode.py")).unwrap(),
             "# keep me\n"
         );
+    }
+
+    #[test]
+    fn save_computer_use_config_writes_and_round_trips_preserving_other_tables() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("agent.toml"),
+            concat!(
+                "# Keep top comment\n",
+                "permission = \"ask\"\n",
+                "\n",
+                "[model]\n",
+                "provider = \"openai\"\n",
+                "id = \"gpt-4.1\"\n",
+            ),
+        )
+        .unwrap();
+
+        let saved = save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                enabled: true,
+                command: "/opt/bin/cua-driver".to_owned(),
+                socket: String::new(),
+                direct: true,
+                permission_mode: "bounded".to_owned(),
+                capability_manifest: "~/cu-manifest.yaml".to_owned(),
+                approve_capability_manifest: true,
+                text_only: Some(false),
+                overlay: Some(true),
+                native_wayland: true,
+                telemetry: false,
+                exposure: "all".to_owned(),
+                startup_timeout_seconds: 45.0,
+                call_timeout_seconds: 90.0,
+                max_screenshots_in_context: 8,
+                save_screenshots: true,
+            },
+        )
+        .expect("save valid computer_use config");
+        assert!(saved.config_path.ends_with("agent.toml"));
+
+        let text = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+        assert!(text.contains("# Keep top comment"));
+        assert!(text.contains("id = \"gpt-4.1\""));
+        assert!(text.contains("[computer_use]"));
+
+        let overview = inspect_agent_config(&home);
+        assert_eq!(
+            overview.computer_use,
+            ComputerUseConfigSummary {
+                enabled: true,
+                command: "/opt/bin/cua-driver".to_owned(),
+                socket: String::new(),
+                direct: true,
+                permission_mode: "bounded".to_owned(),
+                capability_manifest: "~/cu-manifest.yaml".to_owned(),
+                approve_capability_manifest: true,
+                text_only: Some(false),
+                overlay: Some(true),
+                native_wayland: true,
+                telemetry: false,
+                exposure: "all".to_owned(),
+                startup_timeout_seconds: 45.0,
+                call_timeout_seconds: 90.0,
+                max_screenshots_in_context: 8,
+                save_screenshots: true,
+            }
+        );
+    }
+
+    #[test]
+    fn save_computer_use_config_validates_bounded_socket_direct_and_ranges() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+
+        // socket + direct mutually exclusive
+        let err = save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                socket: "/tmp/cua.sock".to_owned(),
+                direct: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("mutually exclusive"));
+
+        // bounded without capability_manifest / approval
+        let err = save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                permission_mode: "bounded".to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("bounded"));
+
+        // bounded + socket cannot be enforced
+        let err = save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                permission_mode: "bounded".to_owned(),
+                socket: "/tmp/cua.sock".to_owned(),
+                // `~/` is a valid manifest path on every system. `/abs/...` is not absolute on
+                // Windows, and the path check would then fail before the bounded check.
+                capability_manifest: "~/cua-manifest.yaml".to_owned(),
+                approve_capability_manifest: true,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("socket"));
+
+        // platform-aware macOS direct requirement (tested explicitly on all host OSes)
+        let mac_err = validate_computer_use_bounded_policy(
+            "bounded",
+            "",
+            false,
+            "/abs/manifest.yaml",
+            true,
+            true,
+        )
+        .unwrap_err();
+        assert!(mac_err.contains("direct = true on macOS"));
+        assert!(
+            validate_computer_use_bounded_policy(
+                "bounded",
+                "",
+                true,
+                "/abs/manifest.yaml",
+                true,
+                true,
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_computer_use_bounded_policy(
+                "bounded",
+                "",
+                false,
+                "/abs/manifest.yaml",
+                true,
+                false,
+            )
+            .is_ok()
+        );
+
+        // project-relative capability_manifest
+        let err = save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                permission_mode: "standard".to_owned(),
+                capability_manifest: ".pi/manifest.yaml".to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("absolute or ~/"));
+
+        // out-of-range timeouts / screenshot count
+        let err = save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                startup_timeout_seconds: 0.5,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("startup_timeout_seconds"));
+
+        let err = save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                max_screenshots_in_context: 51,
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("max_screenshots_in_context"));
+    }
+
+    #[test]
+    fn save_computer_use_config_removes_optional_tri_state_when_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+
+        save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                enabled: true,
+                command: "/opt/bin/cua-driver".to_owned(),
+                text_only: Some(true),
+                overlay: Some(false),
+                ..Default::default()
+            },
+        )
+        .expect("initial save");
+
+        save_computer_use_config(
+            &home,
+            &ComputerUseConfigRequest {
+                enabled: false,
+                command: String::new(),
+                text_only: None,
+                overlay: None,
+                ..Default::default()
+            },
+        )
+        .expect("reset optional fields");
+
+        let overview = inspect_agent_config(&home);
+        assert!(!overview.computer_use.enabled);
+        assert!(overview.computer_use.command.is_empty());
+        assert_eq!(overview.computer_use.text_only, None);
+        assert_eq!(overview.computer_use.overlay, None);
     }
 }

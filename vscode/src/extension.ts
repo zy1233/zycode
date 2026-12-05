@@ -198,6 +198,11 @@ export function activate(context: vscode.ExtensionContext): void {
           .showInformationMessage("zycode: the agent program changed. Restart the agent to use it.", "Restart agent")
           .then((choice) => (choice ? chat.restart(true) : undefined));
       }
+      if (event.affectsConfiguration("zycode.computerUse")) {
+        void vscode.window
+          .showInformationMessage("zycode: Computer Use settings changed. Restart the agent to apply them.", "Restart agent")
+          .then((choice) => (choice ? chat.restart(true) : undefined));
+      }
     }),
   );
 

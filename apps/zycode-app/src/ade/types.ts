@@ -212,6 +212,33 @@ export interface HomeSummary {
   agent_binary: string | null;
 }
 
+export type ComputerUsePermissionMode = "standard" | "bounded";
+export type ComputerUseExposure = "curated" | "deferred" | "all";
+
+export interface ComputerUseConfig {
+  enabled: boolean;
+  command: string;
+  socket: string;
+  direct: boolean;
+  permission_mode: ComputerUsePermissionMode;
+  capability_manifest: string;
+  approve_capability_manifest: boolean;
+  text_only: boolean | null;
+  overlay: boolean | null;
+  native_wayland: boolean;
+  telemetry: boolean;
+  exposure: ComputerUseExposure;
+  startup_timeout_seconds: number;
+  call_timeout_seconds: number;
+  max_screenshots_in_context: number;
+  save_screenshots: boolean;
+}
+
+export interface ComputerUseConfigResult {
+  home: string;
+  config_path: string;
+}
+
 export interface ConfigSummary {
   config_path: string;
   config_exists: boolean;
@@ -227,6 +254,8 @@ export interface ConfigSummary {
   trusted_project_count: number;
   skills_dir: string;
   skills_count: number;
+  computer_use: ComputerUseConfig;
+  cua_driver_binary: string | null;
   settings: [string, string][];
 }
 

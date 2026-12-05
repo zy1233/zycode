@@ -18,11 +18,12 @@ function setup(options: ConstructorParameters<typeof TestHost>[0] = {}, extra: P
   return { host, ...made };
 }
 
-function withEnv(values: Record<string, string>): () => void {
+function withEnv(values: Record<string, string | undefined>): () => void {
   const saved: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(values)) {
     saved[key] = process.env[key];
-    process.env[key] = value;
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
   }
   return () => {
     for (const [key, value] of Object.entries(saved)) {
@@ -488,6 +489,29 @@ describe("chat", () => {
     );
     expect(sseOnlyNotices).toHaveLength(1);
     expect(loggedMcp().at(-1)).toEqual([stdioServer, httpServer]);
+  });
+
+  it("forwards settings.computerUse via PI_COMPUTER_USE_CONFIG_JSON when present and omits it when empty", async () => {
+    const log = path.join(tempDir(dirs, "log-"), "agent.log");
+    restoreEnv = withEnv({ FAKE_LOG: log, PI_COMPUTER_USE_CONFIG_JSON: undefined });
+    const computerUse = {
+      enabled: true,
+      permission_mode: "bounded" as const,
+      capability_manifest: "/etc/zycode/cu.yaml",
+      approve_capability_manifest: true,
+      text_only: null,
+      max_screenshots_in_context: 6,
+    };
+    const { controller } = setup({ settings: { computerUse } });
+    await controller.start();
+    expect(readLog(log)).toContain(`start computer_use=${JSON.stringify(computerUse)}`);
+
+    const logPlain = path.join(tempDir(dirs, "log-"), "agent-plain.log");
+    restoreEnv();
+    restoreEnv = withEnv({ FAKE_LOG: logPlain, PI_COMPUTER_USE_CONFIG_JSON: undefined });
+    const plain = setup();
+    await plain.controller.start();
+    expect(readLog(logPlain).some((line) => line.startsWith("start computer_use="))).toBe(false);
   });
 
   it("shows a refusal as a notice", async () => {

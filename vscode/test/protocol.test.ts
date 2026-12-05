@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseMcpServers } from "../src/core/host.js";
+import { parseComputerUseOverrides, parseMcpServers } from "../src/core/host.js";
 import { isSafeLink, parseWebviewMessage } from "../src/core/protocol.js";
 
 describe("parseWebviewMessage", () => {
@@ -185,5 +185,73 @@ describe("isSafeLink", () => {
     for (const url of ["file:///etc/passwd", "javascript:alert(1)", "command:workbench.action.reloadWindow", "vscode://x", "/relative", "data:text/html,x", ""]) {
       expect(isSafeLink(url)).toBe(false);
     }
+  });
+});
+
+describe("parseComputerUseOverrides", () => {
+  it("returns undefined when all values are unset or inherit", () => {
+    expect(parseComputerUseOverrides({})).toBeUndefined();
+    expect(
+      parseComputerUseOverrides({
+        enabled: "inherit",
+        permissionMode: "inherit",
+        exposure: "inherit",
+        textOnly: "inherit",
+        overlay: "inherit",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("maps valid overrides including tri-state auto/on/off and skips malformed values", () => {
+    expect(
+      parseComputerUseOverrides({
+        enabled: "on",
+        command: "  /opt/bin/cua-driver  ",
+        socket: " ",
+        direct: true,
+        permissionMode: "bounded",
+        capabilityManifest: "  ~/.zycode/manifest.yaml  ",
+        approveCapabilityManifest: true,
+        textOnly: "auto",
+        overlay: "off",
+        nativeWayland: true,
+        telemetry: false,
+        exposure: "all",
+        startupTimeoutSeconds: 45,
+        callTimeoutSeconds: 120,
+        maxScreenshotsInContext: 8,
+        saveScreenshots: true,
+      }),
+    ).toEqual({
+      enabled: true,
+      command: "/opt/bin/cua-driver",
+      socket: "",
+      direct: true,
+      permission_mode: "bounded",
+      capability_manifest: "~/.zycode/manifest.yaml",
+      approve_capability_manifest: true,
+      text_only: null,
+      overlay: false,
+      native_wayland: true,
+      telemetry: false,
+      exposure: "all",
+      startup_timeout_seconds: 45,
+      call_timeout_seconds: 120,
+      max_screenshots_in_context: 8,
+      save_screenshots: true,
+    });
+
+    expect(
+      parseComputerUseOverrides({
+        enabled: "yes",
+        permissionMode: "invalid",
+        exposure: "everything",
+        textOnly: "maybe",
+        overlay: "maybe",
+        startupTimeoutSeconds: 0,
+        callTimeoutSeconds: 9999,
+        maxScreenshotsInContext: 4.5,
+      }),
+    ).toBeUndefined();
   });
 });

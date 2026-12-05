@@ -33,6 +33,9 @@ def calculate_context_tokens(usage: Usage | None) -> int:
     return usage.input + usage.output + usage.cacheRead + usage.cacheWrite
 
 
+IMAGE_TOKEN_ESTIMATE = 1200
+
+
 def estimate_tokens(text: str) -> int:
     return max(1, (len(text) + 3) // 4) if text else 0
 
@@ -145,7 +148,7 @@ def _estimate_content_tokens(content: Any) -> int:
             if block.get("type") == "text":
                 total += estimate_tokens(str(block.get("text", "")))
             elif block.get("type") == "image":
-                total += estimate_tokens(str(block.get("data", "")) or ("x" * 4800))
+                total += IMAGE_TOKEN_ESTIMATE
         return total
     return estimate_tokens(str(content))
 

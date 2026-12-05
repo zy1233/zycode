@@ -265,6 +265,7 @@ async def create_session_harness(
     stream_fn: StreamFn,
     resources: AgentHarnessResources | None = None,
     on_tool_call: Callable[[Any], Any | Awaitable[Any]] | None = None,
+    on_tool_result: Callable[[Any], Any | Awaitable[Any]] | None = None,
     home: Path | None = None,
     tools: list[Any] | None = None,
     extensions: list[Any] | None = None,
@@ -377,6 +378,15 @@ async def create_session_harness(
         "pi-mcp",
         {"defer_mcp": config.codemode.enabled and config.codemode.defer_mcp},
     )
+    harness.set_extension_settings(
+        "pi-computer-use",
+        {
+            **config.computer_use.to_dict(),
+            "model_supports_images": model.supports_images,
+        },
+    )
     if on_tool_call is not None:
         harness.on("tool_call", on_tool_call)
+    if on_tool_result is not None:
+        harness.on("tool_result", on_tool_result)
     return harness

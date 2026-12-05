@@ -344,6 +344,33 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
           () => app.texts().some((t) => t.includes("Window Close: Hide to Tray")),
           { timeout: 5000 },
         );
+
+        // 6. Verify Computer Use (cua-driver) card renders disabled by default, persists changes, and validates bounded mode.
+        await app.waitUntil(() => app.shows("id:settings-computer-use-card"), { timeout: 5000 });
+        expect(app.texts().some((t) => t.includes("Disabled (default)"))).toBe(true);
+
+        await app.press("id:settings-cu-enabled-btn");
+        await app.press("id:settings-cu-exp-all");
+        await app.press("id:settings-cu-save-btn");
+        await app.waitUntil(
+          () =>
+            app.shows("id:settings-cu-msg") &&
+            app.texts().some((t) => t.includes("Saved Computer Use settings")),
+          { timeout: 5000 },
+        );
+        expect(app.texts().some((t) => t.includes("Enabled (requires agent session restart to apply)"))).toBe(
+          true,
+        );
+
+        // Bounded mode without an approved capability manifest path fails closed with inline validation error.
+        await app.press("id:settings-cu-perm-bounded");
+        await app.press("id:settings-cu-save-btn");
+        await app.waitUntil(
+          () =>
+            app.shows("id:settings-cu-err") &&
+            app.texts().some((t) => t.includes("bounded") && t.includes("capability_manifest")),
+          { timeout: 5000 },
+        );
       } finally {
         await app.press("id:nav-ade-settings");
         await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });

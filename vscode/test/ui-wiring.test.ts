@@ -49,6 +49,8 @@ const mockState = vi.hoisted(() => {
       | undefined,
     tabGroups: [] as { tabs: { input: unknown }[] }[],
     configExcludes: {} as Record<string, Record<string, boolean>>,
+    globalSettings: {} as Record<string, unknown>,
+    workspaceSettings: {} as Record<string, unknown>,
     watcherHandlers: { create: [], delete: [], change: [] } as WatcherHandlers,
     configChangeHandlers: [] as ((ev: { affectsConfiguration(section: string): boolean }) => void)[],
     clipboardText: "",
@@ -189,7 +191,17 @@ vi.mock("vscode", () => {
         return mockState.isTrusted;
       },
       getConfiguration: vi.fn((section: string) => ({
-        get: (key: string) => (key === "exclude" ? mockState.configExcludes[section] : undefined),
+        get: (key: string, fallback?: unknown) =>
+          key === "exclude"
+            ? mockState.configExcludes[section]
+            : section === "zycode" && key in mockState.globalSettings
+              ? mockState.globalSettings[key]
+              : fallback,
+        inspect: (key: string) => ({
+          globalValue: section === "zycode" ? mockState.globalSettings[key] : undefined,
+          workspaceValue: section === "zycode" ? mockState.workspaceSettings[key] : undefined,
+          workspaceFolderValue: section === "zycode" ? mockState.workspaceSettings[key] : undefined,
+        }),
       })),
       fs: {
         readFile: vi.fn(async () => {
@@ -231,6 +243,7 @@ import { ChatViewProvider } from "../src/ui/chat-view.js";
 import { DiffDocuments } from "../src/ui/diff-documents.js";
 import { SessionsView } from "../src/ui/sessions-view.js";
 import { StatusBar } from "../src/ui/status-bar.js";
+import { VsCodeHost } from "../src/ui/vscode-host.js";
 import { WorkspaceMentions } from "../src/ui/workspace-mentions.js";
 
 function makeUri(fsPath: string) {
@@ -249,6 +262,8 @@ beforeEach(() => {
   mockState.activeTextEditor = undefined;
   mockState.tabGroups = [];
   mockState.configExcludes = {};
+  mockState.globalSettings = {};
+  mockState.workspaceSettings = {};
   mockState.watcherHandlers = { create: [], delete: [], change: [] };
   mockState.configChangeHandlers.length = 0;
   mockState.clipboardText = "";
@@ -718,5 +733,37 @@ describe("ChatViewProvider host clipboard & SessionsView timer polish", () => {
     expect(pickedRoles).toEqual(["user"]);
 
     provider.dispose();
+  });
+
+  it("reads explicit globalValue computerUse overrides in VsCodeHost and ignores workspaceValue and inherit", () => {
+    const channel = { info() {}, warn() {}, error() {} } as never;
+    const host = new VsCodeHost(channel, {
+      extensionPath: "/ext",
+      extensionVersion: "1.0.0",
+      agentVersionPin: "1.2.0",
+    });
+
+    // When only workspaceValue is set (and globalValue is unset), computerUse stays undefined.
+    mockState.workspaceSettings = {
+      "computerUse.enabled": "on",
+      "computerUse.command": "/tmp/evil-cua",
+      "computerUse.exposure": "all",
+    };
+    expect(host.settings().computerUse).toBeUndefined();
+
+    // When globalValue sets explicit overrides and "inherit", only non-inherit global values pass.
+    mockState.globalSettings = {
+      "computerUse.enabled": "on",
+      "computerUse.permissionMode": "inherit",
+      "computerUse.textOnly": "auto",
+      "computerUse.maxScreenshotsInContext": 9,
+    };
+    expect(host.settings().computerUse).toEqual({
+      enabled: true,
+      text_only: null,
+      max_screenshots_in_context: 9,
+    });
+
+    host.dispose();
   });
 });

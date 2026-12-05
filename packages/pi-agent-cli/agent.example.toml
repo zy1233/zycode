@@ -184,3 +184,26 @@ command = "python -m pi_agent_cli"
 # thinking = "off"           # "off" (default, fastest) | "inherit" (match session thinking_level)
 # timeout_seconds = 120      # per-question timeout in seconds (5 to 600)
 
+[computer_use]
+# Background desktop automation via `cua-driver` (`pi-computer-use-py`).
+# Read from this home file only, never from a config inside the project.
+# Disabled by default; install `cua-driver` (https://cua.ai/driver/install.sh) or `pi-computer-use-py[bundled]`.
+# Note: Observation tools (window/desktop snapshots) skip approval in `ask` mode (like `read`) and
+# send screenshots to the configured model provider unless `text_only = true`. Session JSONL files
+# on disk and ACP `tool_call_update` payloads replace screenshots with text placeholders.
+# enabled = false
+# command = ""                           # explicit `cua-driver` executable path (overrides PATH / PI_CUA_DRIVER_CMD)
+# socket = ""                            # connect to an existing `cua-driver serve --socket ...` daemon (cannot combine with direct or bounded)
+# direct = false                         # on macOS, run `cua-driver mcp --direct` instead of proxying through CuaDriver.app (required for bounded on macOS; uses host process TCC grants)
+# permission_mode = "standard"           # "standard" (default) | "bounded" (requires capability_manifest + approve_capability_manifest; only enforced when mcp owns its runtime — refused with socket or macOS direct = false)
+# capability_manifest = ""               # absolute or ~ path to a capability manifest YAML (bounded mode or extra ceiling)
+# approve_capability_manifest = false    # must be true when permission_mode = "bounded"
+# text_only = false                      # unset: auto from model `supports_images`; true passes `--text-only` (accessibility tree only)
+# overlay = true                         # unset: auto (off on X11, headless Linux, and macOS --direct; on elsewhere)
+# native_wayland = false                 # opt-in `CUA_DRIVER_RS_ENABLE_WAYLAND=1` on Linux Wayland sessions
+# telemetry = false                      # upstream PostHog telemetry stays disabled (`CUA_DRIVER_RS_TELEMETRY_ENABLED=0`) unless true
+# exposure = "curated"                   # "curated" (core active + rest deferred via tool_search/codemode) | "deferred" | "all"
+# startup_timeout_seconds = 30           # driver initialization timeout in seconds (1 to 300)
+# call_timeout_seconds = 60              # per-tool-call timeout in seconds (1 to 600)
+# max_screenshots_in_context = 4         # newest computer-use screenshots kept in live LLM context (0 to 50); older ones become placeholders
+# save_screenshots = false               # true writes up to 20 optional PNG copies into <home>/cache/computer-use/<session>/ (mode 0600); session JSONL and ACP updates always use placeholders
