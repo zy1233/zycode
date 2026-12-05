@@ -1017,9 +1017,16 @@ async fn handle_acp_notification(
                         .and_then(Value::as_str)
                         .unwrap_or("tool")
                         .to_owned();
+                    // ACP extension X12: the tool's own name, when the agent sends it.
+                    let tool_name = update
+                        .get("_meta")
+                        .and_then(|m| m.get(zycode_protocol::ACP_TOOL_NAME_META))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
                     bus.emit(SessionEventKind::ToolStart {
                         tool_call_id: id,
                         name,
+                        tool_name,
                     })
                     .await;
                 }
@@ -1172,7 +1179,21 @@ impl MockWorker {
                     req_id.clone(),
                     "bash".to_owned(),
                     cmd.clone(),
-                    json!({ "command": cmd, "tool": "bash" }),
+                    // The ACP `session/request_permission` shape the real worker forwards.
+                    json!({
+                        "command": cmd,
+                        "tool": "bash",
+                        "toolCall": {
+                            "toolCallId": tool_id,
+                            "title": format!("Run {cmd}"),
+                            "rawInput": { "command": cmd },
+                            "_meta": { "pi/toolName": "bash" },
+                        },
+                        "options": [
+                            { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+                            { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" },
+                        ],
+                    }),
                 )
                 .await;
             let decision = rx.await.unwrap_or_else(|_| "cancelled".to_owned());
@@ -1188,7 +1209,8 @@ impl MockWorker {
                 self.bus
                     .emit(SessionEventKind::ToolStart {
                         tool_call_id: tool_id.clone(),
-                        name: "bash".to_owned(),
+                        name: format!("Run {cmd}"),
+                        tool_name: Some("bash".to_owned()),
                     })
                     .await;
                 self.bus

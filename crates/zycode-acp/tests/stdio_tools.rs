@@ -232,12 +232,15 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
     assert_eq!(params["toolCall"]["title"], "write");
     assert_eq!(params["toolCall"]["kind"], "edit");
     assert_eq!(params["toolCall"]["rawInput"]["path"], "out.txt");
+    // X12: the tool's own name, on the question and on the tool call.
+    assert_eq!(params["toolCall"]["_meta"]["pi/toolName"], "write");
     assert_eq!(params["options"][0]["optionId"], "allow-once");
     assert_eq!(params["options"][1]["optionId"], "reject-once");
 
     let starts = client.updates("tool_call");
     assert_eq!(starts[0]["title"], "write out.txt");
     assert_eq!(starts[0]["status"], "pending");
+    assert_eq!(starts[0]["_meta"]["pi/toolName"], "write");
     let ends = client.updates("tool_call_update");
     let last = ends.last().unwrap();
     assert_eq!(last["status"], "completed");

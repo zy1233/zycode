@@ -44,6 +44,12 @@ _tool_call_args: dict[str, Any] = {}
 _MAX_TRACKED_TOOL_CALL_ARGS = 512
 
 
+#: ``_meta`` key of a ``tool_call`` (and of a permission request's ``toolCall``) that holds the
+#: tool's own name, such as ``bash`` (ACP extension X12). ACP has no tool-name field, and the
+#: ``title`` is for people.
+TOOL_NAME_META = "pi/toolName"
+
+
 def tool_title(name: str, args: Any = None) -> str:
     """Derive a human-readable title for a tool call (displayed in ACP clients like Zed)."""
     if isinstance(args, dict):
@@ -164,8 +170,8 @@ def project_event(event: AgentEvent, cwd: str | None = None) -> Iterator[Session
             raw_input=event.args,
             content=content,
         )
-        if field_meta:
-            start.field_meta = field_meta
+        # X12: the tool's own name; ACP's tool_call has no field for it.
+        start.field_meta = {**(field_meta or {}), TOOL_NAME_META: name}
         yield start
         return
 
@@ -393,7 +399,7 @@ def project_message_replay(message: Any) -> Iterator[SessionUpdate]:
                 if tc_id and tc_name:
                     tc_title = tool_title(str(tc_name), tc_args)
                     content = None
-                    replay_tool_meta = dict(replay_meta)
+                    replay_tool_meta = {**replay_meta, TOOL_NAME_META: str(tc_name)}
                     if str(tc_name) == "bash":
                         replay_tool_meta["terminal_info"] = {"terminal_id": str(tc_id)}
                         content = [tool_terminal_ref(str(tc_id))]

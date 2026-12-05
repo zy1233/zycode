@@ -12,6 +12,11 @@ pub const DEFAULT_RING_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum retained tail bytes per running tool's live output in `SessionStateSnapshot` (64 KiB).
 pub const MAX_RUNNING_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
 
+/// ACP extension X12: the `_meta` key of a `tool_call` (and of a permission request's
+/// `toolCall`) that names the tool itself, such as `bash`. ACP has no tool-name field, and
+/// the `title` is for people. Register: `docs/specs/2026-11-05-acp-extension-registry.md`.
+pub const ACP_TOOL_NAME_META: &str = "pi/toolName";
+
 /// Default committed message window size in `SessionStateSnapshot`.
 pub const DEFAULT_COMMITTED_WINDOW: usize = 200;
 
@@ -132,7 +137,12 @@ pub enum SessionEventKind {
     },
     ToolStart {
         tool_call_id: String,
+        /// Display title of the call (the ACP `title`).
         name: String,
+        /// The tool's own name (`bash`, `edit`, ...) from the agent's `_meta["pi/toolName"]`
+        /// (ACP extension X12), when the agent sends it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_name: Option<String>,
     },
     ToolUpdate {
         tool_call_id: String,

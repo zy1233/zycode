@@ -625,7 +625,8 @@ def test_project_event_bash_lifecycle_terminal_meta():
         "terminal_info": {
             "terminal_id": "bash_123",
             "cwd": "/workspace/proj",
-        }
+        },
+        "pi/toolName": "bash",
     }
     assert u_start.content[0].type == "terminal"
     assert u_start.content[0].terminal_id == "bash_123"
@@ -727,6 +728,7 @@ def test_project_message_replay_bash():
     assert u_tc.session_update == "tool_call"
     assert u_tc.title == "pytest -v"
     assert u_tc.field_meta.get("terminal_info") == {"terminal_id": "tc_replay_bash"}
+    assert u_tc.field_meta.get("pi/toolName") == "bash"
 
     result_msg = ToolResultMessage(
         toolCallId="tc_replay_bash",
@@ -1570,3 +1572,23 @@ def test_project_event_caps_tool_call_args():
     finally:
         events_mod._tool_call_args.clear()
         events_mod._tool_call_args.update(saved)
+
+
+def test_tool_calls_carry_the_tool_name_in_meta():
+    """X12: ``_meta["pi/toolName"]`` names the tool on each ``tool_call`` and on the
+    ``toolCall`` of a permission request (ACP has no tool-name field; ``title`` is for
+    people)."""
+    from pi_agent_core.types import ToolExecutionStartEvent
+
+    start = list(
+        project_event(
+            ToolExecutionStartEvent(tool_call_id="r1", tool_name="read", args={"path": "a.txt"})
+        )
+    )
+    assert start[0].session_update == "tool_call"
+    assert start[0].field_meta == {"pi/toolName": "read"}
+
+    asked = permission_tool_call("c1", "write", {"path": "a.txt"})
+    assert asked.field_meta == {"pi/toolName": "write"}
+    wire = asked.model_dump(by_alias=True, exclude_none=True)
+    assert wire["_meta"] == {"pi/toolName": "write"}

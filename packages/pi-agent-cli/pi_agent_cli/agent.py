@@ -348,6 +348,8 @@ class PiAcpAgent(Agent):
                     "btw": True,
                     # One writer per chat (X11): ``session_in_use``, and ``pi/synced`` replays.
                     "singleWriter": True,
+                    # X12: tool calls name their tool in ``_meta["pi/toolName"]``.
+                    "toolName": True,
                 }
             },
         )

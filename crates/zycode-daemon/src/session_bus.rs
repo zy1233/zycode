@@ -80,7 +80,9 @@ impl SessionState {
                     .get_or_insert_with(Default::default);
                 inflight.thinking.push_str(delta);
             }
-            SessionEventKind::ToolStart { tool_call_id, name } => {
+            SessionEventKind::ToolStart {
+                tool_call_id, name, ..
+            } => {
                 self.running_tools.insert(
                     tool_call_id.clone(),
                     RunningTool {

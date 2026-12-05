@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use zycode_core::{AgentEventKind, AssistantEventKind, ContentBlock, Message, ToolResult};
+use zycode_protocol::ACP_TOOL_NAME_META;
 
 pub fn tool_kind(name: &str) -> &'static str {
     match name {
@@ -111,9 +112,10 @@ fn tool_call_start(
     if !raw_input.is_null() {
         update.insert("rawInput".into(), raw_input.clone());
     }
-    if let Some(meta) = meta {
-        update.insert("_meta".into(), meta);
-    }
+    // X12: the tool's own name; ACP's tool_call has no field for it.
+    let mut meta = meta.unwrap_or_else(|| json!({}));
+    meta[ACP_TOOL_NAME_META] = name.into();
+    update.insert("_meta".into(), meta);
     update.insert("sessionUpdate".into(), "tool_call".into());
     Value::Object(update)
 }
