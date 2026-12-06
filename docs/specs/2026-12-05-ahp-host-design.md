@@ -480,5 +480,19 @@ zycode-daemon` (two new unit tests in `resources.rs`; `ahp_endpoint.rs` and the 
 test check `completionTriggerCharacters`), `fmt` and `clippy -D warnings` clean; the
 conformance test with the mock engine and with the real Python agent.
 
-**Not verified.** Linux and Windows for the `resources.rs` change (path checks). Why the
-window hides the settings pickers of a running session. A second model in the model list.
+**Linux (2026-12-06, `ff89dd5`).** Rust workspace: 210 tests pass, `fmt` and `clippy -D
+warnings` clean; the conformance test with the mock engine and with the real Python agent.
+
+**Leads for the hidden pickers (read in VS Code's source, commit `89a54bb`; not checked in
+the window).** In a running session the Agents window reads its settings from a cache
+(`_runningSessionConfigs` in `baseAgentHostSessionsProvider.ts`), filled from the draft's
+`resolveSessionConfig` result at the first send and from `SessionState.config` when it
+subscribes; a picker shows only when that cache has the session and the property is
+`sessionMutable` (`agentHostSessionConfigPicker.ts`). The cache entry is deleted when a
+`listSessions` refresh does not list the session. The window creates one session when the
+new-session view opens and another at Send (the first is disposed), so the entry may be
+under the other session's id. Next step: log `subscribe` and `listSessions` in the order
+the window calls them around the first turn.
+
+**Not verified.** Windows for the `resources.rs` change (path checks). Why the window
+hides the settings pickers of a running session. A second model in the model list.
