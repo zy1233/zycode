@@ -301,6 +301,7 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-app.yml
+    secrets: inherit
     with:
       tag: ${{ needs.plan.outputs.tag }}
       ref: ${{ needs.plan.outputs.ref }}

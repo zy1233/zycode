@@ -28,6 +28,12 @@ on:
       - "vscode/agent-assets.json"
       - ".github/workflows/desktop-app.yml"
   workflow_dispatch:
+    inputs:
+      sync_r2_tag:
+        description: "Optional: copy the desktop apps of an existing release tag (for example v1.3.0) to Cloudflare R2, without a build"
+        required: false
+        default: ""
+        type: string
   workflow_call:
     inputs:
       tag:
@@ -42,6 +48,15 @@ on:
         description: "Version of the release (the tag without the v)"
         required: true
         type: string
+    secrets:
+      R2_ACCOUNT_ID:
+        required: false
+      R2_BUCKET:
+        required: false
+      R2_ACCESS_KEY_ID:
+        required: false
+      R2_SECRET_ACCESS_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -61,6 +76,8 @@ env:
 jobs:
   desktop-spike:
     name: ${{ matrix.os }} (${{ matrix.target }})
+    # A manual run with sync_r2_tag only copies an existing release to R2 (job sync-r2).
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.sync_r2_tag == ''
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -475,3 +492,87 @@ jobs:
           test "$(ls release-upload | wc -l)" -eq 3 \
             || { echo "::error::Expected 3 packaged apps (Linux, macOS, Windows)." >&2; exit 1; }
           gh release upload "$TAG" release-upload/* --clobber --repo "$GITHUB_REPOSITORY"
+
+      # Latest-only R2 mirror: overwrites the 3 fixed desktop object keys in place (no historical versions).
+      - name: Upload latest desktop apps to Cloudflare R2 (optional)
+        env:
+          VERSION: ${{ inputs.version }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_BUCKET" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "R2 secrets are not configured; skipping Cloudflare R2 upload."
+            exit 0
+          fi
+
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          upload_one() {
+            local src="release-upload/$1"
+            local key="$2"
+            test -f "$src" || { echo "::error::Missing $src" >&2; exit 1; }
+            aws s3 cp "$src" "s3://${R2_BUCKET}/${key}" \
+              --endpoint-url "$endpoint" \
+              --cache-control "public, max-age=300" \
+              --content-disposition "attachment; filename=\"$1\"" \
+              --no-progress
+          }
+
+          upload_one "zycode-desktop-macos-arm64-${VERSION}.tar.gz" "zycode-desktop-macos-arm64.tar.gz"
+          upload_one "zycode-desktop-windows-x86_64-${VERSION}-setup.exe" "zycode-desktop-windows-x86_64-setup.exe"
+          upload_one "zycode-desktop-linux-x86_64-${VERSION}.tar.gz" "zycode-desktop-linux-x86_64.tar.gz"
+
+  # Manual run with sync_r2_tag: copy the desktop apps of an existing release to Cloudflare R2.
+  # No build. Use it once for a release that was published before the R2 upload step existed.
+  sync-r2:
+    name: Sync ${{ github.event.inputs.sync_r2_tag }} desktop apps to R2
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.sync_r2_tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Download the desktop apps of the release and upload them to Cloudflare R2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.sync_r2_tag }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_BUCKET" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
+            echo "::error::The secrets R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY are required." >&2
+            exit 1
+          fi
+
+          VERSION="${TAG#v}"
+          mkdir -p release-upload
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D release-upload \
+            -p "zycode-desktop-macos-arm64-${VERSION}.tar.gz" \
+            -p "zycode-desktop-windows-x86_64-${VERSION}-setup.exe" \
+            -p "zycode-desktop-linux-x86_64-${VERSION}.tar.gz"
+
+          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          upload_one() {
+            local src="release-upload/$1"
+            local key="$2"
+            test -f "$src" || { echo "::error::Missing $src" >&2; exit 1; }
+            aws s3 cp "$src" "s3://${R2_BUCKET}/${key}" \
+              --endpoint-url "$endpoint" \
+              --cache-control "public, max-age=300" \
+              --content-disposition "attachment; filename=\"$1\"" \
+              --no-progress
+          }
+
+          upload_one "zycode-desktop-macos-arm64-${VERSION}.tar.gz" "zycode-desktop-macos-arm64.tar.gz"
+          upload_one "zycode-desktop-windows-x86_64-${VERSION}-setup.exe" "zycode-desktop-windows-x86_64-setup.exe"
+          upload_one "zycode-desktop-linux-x86_64-${VERSION}.tar.gz" "zycode-desktop-linux-x86_64.tar.gz"
