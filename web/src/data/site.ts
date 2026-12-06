@@ -12,15 +12,15 @@ export const repo = 'https://github.com/zy1233/zycode';
 export const release = { version: '1.3.0', tag: 'v1.3.0' } as const;
 
 /**
- * Base URL for packaged app installers on GitHub Releases (fallback until R2 is live).
+ * Base URL for packaged app installers on GitHub Releases (fallback when DESKTOP_DOWNLOAD_BASE="").
  */
 export const downloadBase = `${repo}/releases/download/${release.tag}`;
 
 /**
- * Optional standalone Cloudflare R2 custom domain (e.g. https://dl.zycode.dev).
- * Set DESKTOP_DOWNLOAD_BASE in Cloudflare Workers Builds once the bucket is populated.
+ * Standalone Cloudflare R2 custom domain for the 3 latest desktop installers.
+ * Override with DESKTOP_DOWNLOAD_BASE="" at build time to fall back to GitHub Releases.
  */
-const desktopR2Base = (process.env.DESKTOP_DOWNLOAD_BASE ?? '').replace(/\/+$/, '');
+const desktopR2Base = (process.env.DESKTOP_DOWNLOAD_BASE ?? 'https://dl.zycode.dev').replace(/\/+$/, '');
 
 export interface DesktopDownload {
   id: DesktopPlatformId;
@@ -112,7 +112,15 @@ export const packages: PackageInfo[] = [
   { id: 'mcp', name: 'pi-mcp-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-mcp-py/' }] },
   { id: 'codemode', name: 'pi-codemode-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-codemode-py/' }] },
   { id: 'chatGateway', name: 'pi-chat-gateway-py', level: 'alpha', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-chat-gateway-py/' }] },
-  { id: 'desktop', name: 'zycode (desktop app)', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
+  {
+    id: 'desktop',
+    name: 'zycode (desktop app)',
+    level: 'alpha',
+    sources: [
+      { where: 'direct', href: '#apps' },
+      { where: 'releases', href: links.releases },
+    ],
+  },
   { id: 'daemon', name: 'zycode-daemon', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
   { id: 'piRust', name: 'pi-rust', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
 ];
