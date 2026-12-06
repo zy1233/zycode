@@ -63,6 +63,10 @@ def prompt_usage(messages: Sequence[object]) -> Usage | None:
     the numbers are the sum over the calls. Only the numbers of the provider are used; a call
     with none adds nothing, and a prompt with no numbers at all has no usage. (The usage of
     one message is the per-field maximum of what its stream reported: invariant 6.)
+
+    ``input`` includes the cached tokens, as LangChain counts it (``input_tokens``; the cache
+    numbers are parts of it). So ``inputTokens`` is the whole prompt input, the cache numbers
+    say how much of it was cached, and the total is input plus output.
     """
     totals = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "reasoning": 0}
     for message in messages:
@@ -79,10 +83,7 @@ def prompt_usage(messages: Sequence[object]) -> Usage | None:
     return Usage(
         input_tokens=totals["input"],
         output_tokens=totals["output"],
-        total_tokens=totals["input"]
-        + totals["output"]
-        + totals["cacheRead"]
-        + totals["cacheWrite"],
+        total_tokens=totals["input"] + totals["output"],
         cached_read_tokens=totals["cacheRead"] or None,
         cached_write_tokens=totals["cacheWrite"] or None,
         thought_tokens=totals["reasoning"] or None,

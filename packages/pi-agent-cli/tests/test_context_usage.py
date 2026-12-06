@@ -527,7 +527,8 @@ def test_the_usage_of_a_prompt_is_the_sum_of_its_model_calls():
     assert (usage.input_tokens, usage.output_tokens) == (2_100, 50)
     assert (usage.cached_read_tokens, usage.cached_write_tokens) == (800, 50)
     assert usage.thought_tokens == 5
-    assert usage.total_tokens == 2_100 + 50 + 800 + 50
+    # The cache numbers are parts of the input (LangChain's count), not added to the total.
+    assert usage.total_tokens == 2_100 + 50
 
 
 def test_a_prompt_with_no_numbers_has_no_usage():
