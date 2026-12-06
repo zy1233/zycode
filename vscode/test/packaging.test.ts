@@ -376,8 +376,31 @@ describe("manifest contributions", () => {
 
   it("keeps the settings that name a program, a file, an account or a permission out of folder settings", () => {
     // `machine` and `application` settings come from the user's settings only: a folder (`.vscode/settings.json`)
-    // must not choose the program, the MCP servers, the permission mode, a file to read, or an account to use.
-    const properties = manifest.contributes.configuration.properties as Record<string, { scope?: string }>;
+    // must not choose the program, the MCP servers, the permission mode, Computer Use options, a file to read, or an account to use.
+    const properties = manifest.contributes.configuration.properties as Record<
+      string,
+      { scope?: string; default?: unknown; enum?: unknown[]; enumDescriptions?: unknown[] }
+    >;
+    const applicationComputerUseKeys = [
+      "zycode.computerUse.enabled",
+      "zycode.computerUse.permissionMode",
+      "zycode.computerUse.exposure",
+      "zycode.computerUse.textOnly",
+      "zycode.computerUse.overlay",
+      "zycode.computerUse.maxScreenshotsInContext",
+      "zycode.computerUse.saveScreenshots",
+      "zycode.computerUse.telemetry",
+      "zycode.computerUse.startupTimeoutSeconds",
+      "zycode.computerUse.callTimeoutSeconds",
+    ];
+    const machineComputerUseKeys = [
+      "zycode.computerUse.command",
+      "zycode.computerUse.socket",
+      "zycode.computerUse.direct",
+      "zycode.computerUse.capabilityManifest",
+      "zycode.computerUse.approveCapabilityManifest",
+      "zycode.computerUse.nativeWayland",
+    ];
     for (const key of [
       "zycode.agentPath",
       "zycode.agentArgs",
@@ -386,8 +409,22 @@ describe("manifest contributions", () => {
       "zycode.userAvatar",
       "zycode.assistantAvatar",
       "zycode.accountAvatar",
+      ...applicationComputerUseKeys,
+      ...machineComputerUseKeys,
     ]) {
       expect(["machine", "application"], key).toContain(properties[key]?.scope);
+    }
+    for (const key of machineComputerUseKeys) {
+      expect(properties[key]?.scope, key).toBe("machine");
+    }
+    expect(properties["zycode.computerUse.enabled"]?.default).toBe("inherit");
+    expect(properties["zycode.computerUse.approveCapabilityManifest"]?.default).toBe(false);
+    expect(properties["zycode.computerUse.telemetry"]?.default).toBe(false);
+    for (const key of [...applicationComputerUseKeys, ...machineComputerUseKeys]) {
+      const prop = properties[key];
+      if (prop?.enum) {
+        expect(prop.enumDescriptions, key).toHaveLength(prop.enum.length);
+      }
     }
   });
 

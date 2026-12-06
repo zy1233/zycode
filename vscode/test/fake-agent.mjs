@@ -45,6 +45,7 @@ if (env.FAKE_TOML && existsSync(env.FAKE_TOML)) {
   if (found) startLevel = found[1];
 }
 if (env.FAKE_TOML) record("start thinking_level=" + startLevel);
+if (env.PI_COMPUTER_USE_CONFIG_JSON) record("start computer_use=" + env.PI_COMPUTER_USE_CONFIG_JSON);
 let currentThinkingLevel = startLevel;
 
 let mode = "ask";

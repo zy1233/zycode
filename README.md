@@ -55,7 +55,7 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 | `pi-mcp-py` | **Stable** | [PyPI](https://pypi.org/project/pi-mcp-py/) (from 0.6.0) |
 | `pi-codemode-py` | **Stable** | [PyPI](https://pypi.org/project/pi-codemode-py/) (from 1.1.0) |
 | `pi-chat-gateway-py` (`zycode-chat`) | **Alpha** | [PyPI](https://pypi.org/project/pi-chat-gateway-py/) (from 1.3.0; Feishu / Lark, Slack and WeCom; Slack and WeCom have not run against a live workspace or tenant) |
-| `zycode` desktop app (with `zycode-daemon`) | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (from 1.3.0: Linux x86_64, macOS arm64, Windows x86_64 installer; not signed; CJK input on a real desktop is not signed off) |
+| `zycode` desktop app (with `zycode-daemon`) | **Alpha** | [zycode.dev](https://zycode.dev/#apps) (`dl.zycode.dev`, latest) · [GitHub Releases](https://github.com/zy1233/zycode/releases) (from 1.3.0: Linux x86_64, macOS arm64, Windows x86_64 installer; not signed; CJK input on a real desktop is not signed off) |
 | `zycode-daemon` | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (from 1.3.0: Linux x86_64 and aarch64, macOS arm64, Windows x86_64) |
 | `pi-rust` (Rust ACP agent) | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (from 1.3.0: Linux x86_64 and aarch64, macOS arm64, Windows x86_64; no Auto mode, skills, MCP, `workflow` or `codemode` yet) |
 
@@ -208,7 +208,7 @@ pip install -e "./packages/pi-mcp"
 
 From 1.3.0, each release also has these files. They are alpha: expect changes, and report what you find.
 
-- **Desktop app**: `zycode-desktop-linux-x86_64-<version>.tar.gz`, `zycode-desktop-macos-arm64-<version>.tar.gz` and `zycode-desktop-windows-x86_64-<version>-setup.exe`. Each one holds the app, `zycode-daemon` and the `zycode-agent` of the same release. The files are not signed: macOS and Windows show a warning the first time. The app uses the same home directory as the agent. Source and commands: [`apps/zycode-app/README.md`](apps/zycode-app/README.md).
+- **Desktop app**: `zycode-desktop-linux-x86_64-<version>.tar.gz`, `zycode-desktop-macos-arm64-<version>.tar.gz` and `zycode-desktop-windows-x86_64-<version>-setup.exe`. Each one holds the app, `zycode-daemon` and the `zycode-agent` of the same release. The latest builds are also available directly from [`zycode.dev`](https://zycode.dev/#apps) (`dl.zycode.dev`). The files are not signed: macOS and Windows show a warning the first time. The app uses the same home directory as the agent. Source and commands: [`apps/zycode-app/README.md`](apps/zycode-app/README.md).
 - **`zycode-daemon`**: `zycode-daemon-<target>` (`.exe` on Windows). One daemon per user runs the agent sessions for the desktop app. It starts `zycode-agent` from its own folder, else `python -m pi_agent_cli` (`PI_PYTHON`); `ZYCODE_AGENT_BIN` names another agent program.
 - **`pi-rust`**: `pi-rust-<target>` (`.exe` on Windows), the Rust port of the agent (stdio ACP, like `zycode-agent`). It reads the same `agent.toml`, `local.env` and session files. It has no Auto mode (`auto` is handled as `ask`), no skills, no MCP, no `workflow` and no `codemode` yet. To try it in `zypi`, set `PI_AGENT_COMMAND=/path/to/pi-rust` (CI runs the stdio contract of `zypi`'s client against it; a person has not used it in `zypi` yet). The differences from the Python agent are in [`docs/specs/2026-12-03-pi-rust-v1-plan.md`](docs/specs/2026-12-03-pi-rust-v1-plan.md) §6.
 

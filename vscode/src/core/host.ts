@@ -73,6 +73,104 @@ export function parseMcpServers(raw: unknown): McpServerConfig[] {
   return out;
 }
 
+export type ComputerUsePermissionMode = "standard" | "bounded";
+export type ComputerUseExposure = "curated" | "deferred" | "all";
+
+export interface ComputerUseOverrides {
+  enabled?: boolean;
+  command?: string;
+  socket?: string;
+  direct?: boolean;
+  permission_mode?: ComputerUsePermissionMode;
+  capability_manifest?: string;
+  approve_capability_manifest?: boolean;
+  text_only?: boolean | null;
+  overlay?: boolean | null;
+  native_wayland?: boolean;
+  telemetry?: boolean;
+  exposure?: ComputerUseExposure;
+  startup_timeout_seconds?: number;
+  call_timeout_seconds?: number;
+  max_screenshots_in_context?: number;
+  save_screenshots?: boolean;
+}
+
+function parseTriStateSetting(raw: unknown): boolean | null | undefined {
+  if (raw === "on") return true;
+  if (raw === "off") return false;
+  if (raw === "auto") return null;
+  return undefined;
+}
+
+/**
+ * Validates explicitly configured `zycode.computerUse.*` user settings into a partial override
+ * payload matching `PI_COMPUTER_USE_CONFIG_JSON` (`"inherit"` entries are omitted so `agent.toml` applies).
+ */
+export function parseComputerUseOverrides(raw: Record<string, unknown>): ComputerUseOverrides | undefined {
+  const out: ComputerUseOverrides = {};
+
+  if (raw.enabled === "on") out.enabled = true;
+  else if (raw.enabled === "off") out.enabled = false;
+
+  if (typeof raw.command === "string") out.command = raw.command.trim();
+  if (typeof raw.socket === "string") out.socket = raw.socket.trim();
+  if (typeof raw.direct === "boolean") out.direct = raw.direct;
+
+  if (raw.permissionMode === "standard" || raw.permissionMode === "bounded") {
+    out.permission_mode = raw.permissionMode;
+  }
+  if (typeof raw.capabilityManifest === "string") {
+    out.capability_manifest = raw.capabilityManifest.trim();
+  }
+  if (typeof raw.approveCapabilityManifest === "boolean") {
+    out.approve_capability_manifest = raw.approveCapabilityManifest;
+  }
+
+  const textOnly = parseTriStateSetting(raw.textOnly);
+  if (textOnly !== undefined) out.text_only = textOnly;
+
+  const overlay = parseTriStateSetting(raw.overlay);
+  if (overlay !== undefined) out.overlay = overlay;
+
+  if (typeof raw.nativeWayland === "boolean") out.native_wayland = raw.nativeWayland;
+  if (typeof raw.telemetry === "boolean") out.telemetry = raw.telemetry;
+
+  if (raw.exposure === "curated" || raw.exposure === "deferred" || raw.exposure === "all") {
+    out.exposure = raw.exposure;
+  }
+
+  if (
+    typeof raw.startupTimeoutSeconds === "number" &&
+    Number.isFinite(raw.startupTimeoutSeconds) &&
+    raw.startupTimeoutSeconds >= 1 &&
+    raw.startupTimeoutSeconds <= 300
+  ) {
+    out.startup_timeout_seconds = raw.startupTimeoutSeconds;
+  }
+
+  if (
+    typeof raw.callTimeoutSeconds === "number" &&
+    Number.isFinite(raw.callTimeoutSeconds) &&
+    raw.callTimeoutSeconds >= 1 &&
+    raw.callTimeoutSeconds <= 600
+  ) {
+    out.call_timeout_seconds = raw.callTimeoutSeconds;
+  }
+
+  if (
+    typeof raw.maxScreenshotsInContext === "number" &&
+    Number.isInteger(raw.maxScreenshotsInContext) &&
+    raw.maxScreenshotsInContext >= 0 &&
+    raw.maxScreenshotsInContext <= 50
+  ) {
+    out.max_screenshots_in_context = raw.maxScreenshotsInContext;
+  }
+
+  if (typeof raw.saveScreenshots === "boolean") out.save_screenshots = raw.saveScreenshots;
+
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 export interface Settings {
   agentPath: string;
   agentArgs: string[];
@@ -85,6 +183,7 @@ export interface Settings {
   /** `zycode` (the bundled Inter and OpenMono) or `editor` (the fonts of VS Code). Absent means `zycode`. */
   chatFont?: ChatFontName;
   mcpServers?: McpServerConfig[];
+  computerUse?: ComputerUseOverrides;
 }
 
 export interface SetupTerminalRequest {

@@ -17,8 +17,9 @@ export type EventId =
 export type RuleId = 'parallel' | 'terminate' | 'noRaise' | 'usage';
 export type LayerId = 'zypi' | 'editors' | 'cli' | 'harness' | 'core' | 'models' | 'extensions';
 export type FeatureId = 'tools' | 'sessions' | 'headless' | 'context' | 'extensions' | 'sandbox' | 'limits' | 'thinking';
-export type WhereId = 'pypi' | 'releases' | 'marketplace' | 'openVsx';
+export type WhereId = 'pypi' | 'releases' | 'marketplace' | 'openVsx' | 'direct';
 export type TabId = 'tui' | 'vscode' | 'zed' | 'headless' | 'python';
+export type DesktopPlatformId = 'macos' | 'windows' | 'linux';
 export type FooterLinkId =
   | 'github'
   | 'blog'
@@ -66,6 +67,7 @@ export interface Messages {
     contract: string;
     how: string;
     features: string;
+    apps: string;
     install: string;
     status: string;
     blog: string;
@@ -138,6 +140,30 @@ export interface Messages {
     title: string;
     lead: string;
     items: Record<FeatureId, Item>;
+  };
+  apps: {
+    eyebrow: string;
+    title: string;
+    lead: string;
+    desktop: {
+      name: string;
+      badge: string;
+      body: string;
+      features: string[];
+      downloadsTitle: string;
+      platforms: Record<DesktopPlatformId, string>;
+      download: string;
+      notes: string[];
+      source: string;
+    };
+    mobile: {
+      name: string;
+      badge: string;
+      body: string;
+      points: string[];
+      note: string;
+      roadmap: string;
+    };
   };
   install: {
     eyebrow: string;

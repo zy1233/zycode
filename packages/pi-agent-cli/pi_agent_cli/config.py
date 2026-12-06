@@ -6,7 +6,10 @@ file with its own typed schema and stops on keys like ``permission = \"ask\"``.
 
 from __future__ import annotations
 
+import json
+import math
 import os
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -261,6 +264,68 @@ class BtwConfig:
     notes: tuple[str, ...] = ()
 
 
+ComputerUsePermissionMode = Literal["standard", "bounded"]
+ComputerUseExposure = Literal["curated", "deferred", "all"]
+_VALID_COMPUTER_USE_PERMISSION_MODES: set[str] = {"standard", "bounded"}
+_VALID_COMPUTER_USE_EXPOSURES: set[str] = {"curated", "deferred", "all"}
+
+DEFAULT_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS = 30.0
+MIN_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS = 1.0
+MAX_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS = 300.0
+DEFAULT_COMPUTER_USE_CALL_TIMEOUT_SECONDS = 60.0
+MIN_COMPUTER_USE_CALL_TIMEOUT_SECONDS = 1.0
+MAX_COMPUTER_USE_CALL_TIMEOUT_SECONDS = 600.0
+DEFAULT_COMPUTER_USE_MAX_SCREENSHOTS = 4
+MIN_COMPUTER_USE_MAX_SCREENSHOTS = 0
+MAX_COMPUTER_USE_MAX_SCREENSHOTS = 50
+
+
+@dataclass(frozen=True)
+class ComputerUseConfig:
+    """The ``[computer_use]`` table of ``agent.toml``: desktop automation via ``cua-driver``.
+
+    Read from the home file only, never from a project config (invariant 9).
+    """
+
+    enabled: bool = False
+    command: str = ""
+    socket: str = ""
+    direct: bool = False
+    permission_mode: ComputerUsePermissionMode = "standard"
+    capability_manifest: str = ""
+    approve_capability_manifest: bool = False
+    text_only: bool | None = None
+    overlay: bool | None = None
+    native_wayland: bool = False
+    telemetry: bool = False
+    exposure: ComputerUseExposure = "curated"
+    startup_timeout_seconds: float = DEFAULT_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS
+    call_timeout_seconds: float = DEFAULT_COMPUTER_USE_CALL_TIMEOUT_SECONDS
+    max_screenshots_in_context: int = DEFAULT_COMPUTER_USE_MAX_SCREENSHOTS
+    save_screenshots: bool = False
+    notes: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "command": self.command,
+            "socket": self.socket,
+            "direct": self.direct,
+            "permission_mode": self.permission_mode,
+            "capability_manifest": self.capability_manifest,
+            "approve_capability_manifest": self.approve_capability_manifest,
+            "text_only": self.text_only,
+            "overlay": self.overlay,
+            "native_wayland": self.native_wayland,
+            "telemetry": self.telemetry,
+            "exposure": self.exposure,
+            "startup_timeout_seconds": self.startup_timeout_seconds,
+            "call_timeout_seconds": self.call_timeout_seconds,
+            "max_screenshots_in_context": self.max_screenshots_in_context,
+            "save_screenshots": self.save_screenshots,
+        }
+
+
 @dataclass(frozen=True)
 class CliConfig:
     permission: PermissionMode = "ask"
@@ -310,6 +375,7 @@ class CliConfig:
     auto: AutoConfig = field(default_factory=AutoConfig)
     codemode: CodemodeConfig = field(default_factory=CodemodeConfig)
     btw: BtwConfig = field(default_factory=BtwConfig)
+    computer_use: ComputerUseConfig = field(default_factory=ComputerUseConfig)
 
     @property
     def model_reasoning(self) -> bool:
@@ -382,18 +448,76 @@ class CliConfig:
         return bool(wanted) and all(choice.id != wanted for choice in self.model_choices())
 
 
-def load_config(home: Path | str | None = None) -> CliConfig:
+COMPUTER_USE_OVERRIDE_ENV = "PI_COMPUTER_USE_CONFIG_JSON"
+
+
+def _computer_use_override(
+    environ: Mapping[str, str] | None,
+) -> tuple[dict[str, Any] | None, str | None]:
+    raw = (os.environ if environ is None else environ).get(COMPUTER_USE_OVERRIDE_ENV)
+    if raw is None or not raw.strip():
+        return None, None
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return None, f"{COMPUTER_USE_OVERRIDE_ENV} is not a valid JSON object, and it is ignored."
+    if not isinstance(parsed, dict):
+        return None, f"{COMPUTER_USE_OVERRIDE_ENV} is not a valid JSON object, and it is ignored."
+    return parsed, None
+
+
+def _merge_computer_use_override(
+    data: dict[str, Any], override: dict[str, Any] | None
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    if override is None:
+        return data, ()
+    merged_data = dict(data)
+    extra_notes: list[str] = []
+    existing = merged_data.get("computer_use")
+    if existing is None:
+        cu_table: dict[str, Any] = {}
+    elif isinstance(existing, dict):
+        cu_table = dict(existing)
+    else:
+        extra_notes.append("computer_use in agent.toml is not a table, and it is ignored.")
+        cu_table = {}
+    for key, val in override.items():
+        if not isinstance(key, str):
+            continue
+        if key in ("text_only", "overlay") and val is None:
+            cu_table.pop(key, None)
+        else:
+            cu_table[key] = val
+    merged_data["computer_use"] = cu_table
+    return merged_data, tuple(extra_notes)
+
+
+def load_config(
+    home: Path | str | None = None, *, environ: Mapping[str, str] | None = None
+) -> CliConfig:
     import tomllib
 
     agent_path = agent_config_path(home)
     if agent_path.is_file():
-        data = tomllib.loads(agent_path.read_text(encoding="utf-8"))
-        return _from_toml(data)
-    legacy = legacy_config_path(home)
-    if legacy.is_file():
-        data = tomllib.loads(legacy.read_text(encoding="utf-8"))
-        return _from_toml(data)
-    return CliConfig()
+        data: dict[str, Any] = tomllib.loads(agent_path.read_text(encoding="utf-8"))
+    else:
+        legacy = legacy_config_path(home)
+        data = tomllib.loads(legacy.read_text(encoding="utf-8")) if legacy.is_file() else {}
+
+    override, override_note = _computer_use_override(environ)
+    if not data and override is None and override_note is None:
+        return CliConfig()
+
+    merged_data, merge_notes = _merge_computer_use_override(data, override)
+    cfg = _from_toml(merged_data)
+    extra_notes = tuple(n for n in (*merge_notes, override_note) if n is not None)
+    if extra_notes:
+        cfg = replace(
+            cfg,
+            computer_use=replace(cfg.computer_use, notes=(*extra_notes, *cfg.computer_use.notes)),
+            auto=replace(cfg.auto, notes=(*cfg.auto.notes, *extra_notes)),
+        )
+    return cfg
 
 
 def api_key_getter(env_name: str | None, provider: str) -> Callable[[str], str | None] | None:
@@ -616,6 +740,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     btw = _btw_config(data.get("btw"))
     if btw.notes:
         auto = replace(auto, notes=(*auto.notes, *btw.notes))
+    computer_use = _computer_use_config(data.get("computer_use"))
+    if computer_use.notes:
+        auto = replace(auto, notes=(*auto.notes, *computer_use.notes))
 
     config = CliConfig(
         permission=permission,  # type: ignore[arg-type]
@@ -649,6 +776,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         auto=auto,
         codemode=codemode,
         btw=btw,
+        computer_use=computer_use,
     )
     if config.auto_model_is_unknown():
         note = (
@@ -965,6 +1093,213 @@ def _btw_config(value: object) -> BtwConfig:
         model=model,
         thinking=thinking,
         timeout_seconds=timeout_seconds,
+        notes=tuple(notes),
+    )
+
+
+_COMPUTER_USE_KEYS = frozenset(
+    {
+        "enabled",
+        "command",
+        "socket",
+        "direct",
+        "permission_mode",
+        "capability_manifest",
+        "approve_capability_manifest",
+        "text_only",
+        "overlay",
+        "native_wayland",
+        "telemetry",
+        "exposure",
+        "startup_timeout_seconds",
+        "call_timeout_seconds",
+        "max_screenshots_in_context",
+        "save_screenshots",
+    }
+)
+
+
+def _computer_use_config(value: object) -> ComputerUseConfig:
+    """The ``[computer_use]`` table. Invalid entries fall back to defaults and record ``notes``."""
+    if value is None:
+        return ComputerUseConfig()
+    if not isinstance(value, dict):
+        return ComputerUseConfig(
+            notes=("computer_use in agent.toml is not a table, and it is ignored.",)
+        )
+    notes: list[str] = []
+    for key in value:
+        if key not in _COMPUTER_USE_KEYS:
+            notes.append(f'The key "{key}" in [computer_use] is not known, and it is ignored.')
+
+    def _bool_opt(name: str, default: bool) -> bool:
+        raw = value.get(name)
+        if raw is None:
+            return default
+        if isinstance(raw, bool):
+            return raw
+        notes.append(
+            f"{name} in [computer_use] must be true or false. The agent uses "
+            f"{'true' if default else 'false'}."
+        )
+        return default
+
+    def _opt_bool_opt(name: str) -> bool | None:
+        raw = value.get(name)
+        if raw is None:
+            return None
+        if isinstance(raw, bool):
+            return raw
+        notes.append(f"{name} in [computer_use] must be true or false, and it is ignored.")
+        return None
+
+    def _str_opt(name: str) -> str:
+        raw = value.get(name)
+        if raw is None:
+            return ""
+        if isinstance(raw, str):
+            return raw.strip()
+        notes.append(f"{name} in [computer_use] must be a string, and it is ignored.")
+        return ""
+
+    enabled = _bool_opt("enabled", False)
+    command = _str_opt("command")
+    socket = _str_opt("socket")
+    direct = _bool_opt("direct", False)
+    approve_capability_manifest = _bool_opt("approve_capability_manifest", False)
+    text_only = _opt_bool_opt("text_only")
+    overlay = _opt_bool_opt("overlay")
+    native_wayland = _bool_opt("native_wayland", False)
+    telemetry = _bool_opt("telemetry", False)
+    save_screenshots = _bool_opt("save_screenshots", False)
+
+    permission_mode: ComputerUsePermissionMode = "standard"
+    raw_perm = value.get("permission_mode")
+    if raw_perm is not None:
+        normalized_perm = raw_perm.strip().lower() if isinstance(raw_perm, str) else ""
+        if normalized_perm in _VALID_COMPUTER_USE_PERMISSION_MODES:
+            permission_mode = normalized_perm  # type: ignore[assignment]
+        else:
+            notes.append(
+                'permission_mode in [computer_use] must be "standard" or "bounded". '
+                'The agent uses "standard".'
+            )
+
+    capability_manifest = _str_opt("capability_manifest")
+
+    exposure: ComputerUseExposure = "curated"
+    raw_exposure = value.get("exposure")
+    if raw_exposure is not None:
+        normalized_exp = raw_exposure.strip().lower() if isinstance(raw_exposure, str) else ""
+        if normalized_exp in _VALID_COMPUTER_USE_EXPOSURES:
+            exposure = normalized_exp  # type: ignore[assignment]
+        else:
+            notes.append(
+                'exposure in [computer_use] must be "curated", "deferred", or "all". '
+                'The agent uses "curated".'
+            )
+
+    startup_timeout_seconds = DEFAULT_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS
+    raw_startup = value.get("startup_timeout_seconds")
+    if raw_startup is not None:
+        if (
+            isinstance(raw_startup, (int, float))
+            and not isinstance(raw_startup, bool)
+            and math.isfinite(float(raw_startup))
+            and MIN_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS
+            <= float(raw_startup)
+            <= MAX_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS
+        ):
+            startup_timeout_seconds = float(raw_startup)
+        else:
+            notes.append(
+                f"startup_timeout_seconds in [computer_use] must be a number from "
+                f"{int(MIN_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS)} to "
+                f"{int(MAX_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS)}. "
+                f"The agent uses {DEFAULT_COMPUTER_USE_STARTUP_TIMEOUT_SECONDS:g} seconds."
+            )
+
+    call_timeout_seconds = DEFAULT_COMPUTER_USE_CALL_TIMEOUT_SECONDS
+    raw_call = value.get("call_timeout_seconds")
+    if raw_call is not None:
+        if (
+            isinstance(raw_call, (int, float))
+            and not isinstance(raw_call, bool)
+            and math.isfinite(float(raw_call))
+            and MIN_COMPUTER_USE_CALL_TIMEOUT_SECONDS
+            <= float(raw_call)
+            <= MAX_COMPUTER_USE_CALL_TIMEOUT_SECONDS
+        ):
+            call_timeout_seconds = float(raw_call)
+        else:
+            notes.append(
+                f"call_timeout_seconds in [computer_use] must be a number from "
+                f"{int(MIN_COMPUTER_USE_CALL_TIMEOUT_SECONDS)} to "
+                f"{int(MAX_COMPUTER_USE_CALL_TIMEOUT_SECONDS)}. "
+                f"The agent uses {DEFAULT_COMPUTER_USE_CALL_TIMEOUT_SECONDS:g} seconds."
+            )
+
+    max_screenshots_in_context = DEFAULT_COMPUTER_USE_MAX_SCREENSHOTS
+    raw_shots = value.get("max_screenshots_in_context")
+    if raw_shots is not None:
+        if (
+            isinstance(raw_shots, int)
+            and not isinstance(raw_shots, bool)
+            and MIN_COMPUTER_USE_MAX_SCREENSHOTS <= raw_shots <= MAX_COMPUTER_USE_MAX_SCREENSHOTS
+        ):
+            max_screenshots_in_context = raw_shots
+        else:
+            notes.append(
+                f"max_screenshots_in_context in [computer_use] must be a whole number from "
+                f"{MIN_COMPUTER_USE_MAX_SCREENSHOTS} to {MAX_COMPUTER_USE_MAX_SCREENSHOTS}. "
+                f"The agent uses {DEFAULT_COMPUTER_USE_MAX_SCREENSHOTS}."
+            )
+
+    if socket and direct:
+        notes.append(
+            "socket and direct in [computer_use] cannot both be set "
+            "(--socket and --direct are mutually exclusive)."
+        )
+    if capability_manifest and is_project_relative_path(capability_manifest):
+        notes.append(
+            "capability_manifest in [computer_use] must be an absolute or ~ path, "
+            "never project-relative."
+        )
+    if permission_mode == "bounded":
+        if socket:
+            notes.append(
+                'permission_mode = "bounded" in [computer_use] cannot be enforced with socket '
+                "(--socket connects to an external daemon that ignores child env vars)."
+            )
+        if sys.platform == "darwin" and not direct:
+            notes.append(
+                'permission_mode = "bounded" in [computer_use] requires direct = true on macOS '
+                "(default proxy mode delegates to CuaDriver.app, which ignores child env vars; "
+                "direct = true uses the host process's Accessibility and Screen Recording grants)."
+            )
+        if not capability_manifest or not approve_capability_manifest:
+            notes.append(
+                'permission_mode = "bounded" in [computer_use] requires both '
+                "capability_manifest and approve_capability_manifest = true."
+            )
+
+    return ComputerUseConfig(
+        enabled=enabled,
+        command=command,
+        socket=socket,
+        direct=direct,
+        permission_mode=permission_mode,
+        capability_manifest=capability_manifest,
+        approve_capability_manifest=approve_capability_manifest,
+        text_only=text_only,
+        overlay=overlay,
+        native_wayland=native_wayland,
+        telemetry=telemetry,
+        exposure=exposure,
+        startup_timeout_seconds=startup_timeout_seconds,
+        call_timeout_seconds=call_timeout_seconds,
+        max_screenshots_in_context=max_screenshots_in_context,
+        save_screenshots=save_screenshots,
         notes=tuple(notes),
     )
 

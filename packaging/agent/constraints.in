@@ -43,3 +43,4 @@ cryptography<49
 ./packages/pi-dynamic-workflows
 ./packages/pi-mcp
 ./packages/pi-codemode
+./packages/pi-computer-use

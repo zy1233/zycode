@@ -96,6 +96,7 @@ from pi_agent_cli.context_usage import (
     turn_context_tokens,
     usage_update,
 )
+from pi_agent_cli.cua_targets import CuaElementIndex
 from pi_agent_cli.events import (
     _user_message_text,
     project_event,
@@ -275,6 +276,7 @@ class PiAcpAgent(Agent):
         self._commands_advertised: set[str] = set()
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._permission_locks: dict[str, asyncio.Lock] = {}
+        self._cua_elements: dict[str, CuaElementIndex] = {}
         self._prompts_in_flight: dict[str, int] = {}
         # Sessions whose run has ended (``agent_end``) while their ``prompt()`` has not returned.
         self._run_over: set[str] = set()
@@ -520,6 +522,7 @@ class PiAcpAgent(Agent):
         self._run_over.discard(session_id)
         harness = self._harnesses.pop(session_id, None)
         self._permission_locks.pop(session_id, None)
+        self._cua_elements.pop(session_id, None)
         self._drop_trust(session_id)
         self._forget_notices(session_id)
         auto = self._autos.get(session_id)
@@ -1368,6 +1371,9 @@ class PiAcpAgent(Agent):
         async def on_tool_call(event: Any) -> dict[str, Any] | None:
             return await self._handle_tool_call(session_id, event)
 
+        def on_tool_result(event: Any) -> None:
+            self._handle_tool_result(session_id, event)
+
         # Decide about the project's own extensions, saved workflows, prompt files and skills
         # before any of them is read.
         decision = await self._decide_trust(cwd)
@@ -1385,6 +1391,7 @@ class PiAcpAgent(Agent):
             stream_fn=self._stream_fn,
             resources=resources,
             on_tool_call=on_tool_call,
+            on_tool_result=on_tool_result,
             extensions=self._extensions,
             home=self._home,
             trust=state.trust,
@@ -1926,7 +1933,9 @@ class PiAcpAgent(Agent):
                 self._held_notices.setdefault(session_id, []).append(text)
             return
         cwd = self._session_cwds.get(session_id)
-        for update in project_event(event, cwd=cwd):
+        cua_index = self._cua_elements.get(session_id)
+        resolver = cua_index.describe_tool_input if cua_index is not None else None
+        for update in project_event(event, cwd=cwd, cua_target_resolver=resolver):
             await self._conn.session_update(session_id=session_id, update=update)
 
     async def _report_context_use(self, session_id: str, event: Any) -> None:
@@ -2007,6 +2016,15 @@ class PiAcpAgent(Agent):
                 "Could not send the context use of session %s", session_id, exc_info=True
             )
 
+    def _handle_tool_result(self, session_id: str, event: Any) -> None:
+        name = getattr(event, "toolName", "")
+        if not isinstance(name, str) or not name.startswith("cua_"):
+            return
+        if getattr(event, "isError", False):
+            return
+        index = self._cua_elements.setdefault(session_id, CuaElementIndex())
+        index.record_tool_result(name, getattr(event, "content", None))
+
     async def _handle_tool_call(self, session_id: str, event: Any) -> dict[str, Any] | None:
         name = event.toolName
         mode = self._session_mode(session_id)
@@ -2029,12 +2047,19 @@ class PiAcpAgent(Agent):
         if self._conn is None:
             return {"block": True, "reason": "No ACP client connected"}
         raw_input = dict(event.input or {})
+        cua_index = self._cua_elements.get(session_id)
+        target_label = (
+            cua_index.describe_tool_input(name, raw_input)
+            if cua_index is not None and isinstance(name, str) and name.startswith("cua_")
+            else None
+        )
         tool_call = permission_tool_call(
             event.toolCallId,
             name,
             raw_input,
             origin=getattr(event, "origin", None),
             auto_reason=auto_reason,
+            target_label=target_label,
         )
         # One prompt at a time per session. Parallel workflow sub-agents would otherwise
         # open several at once, and a client that shows a single dialog would leave the

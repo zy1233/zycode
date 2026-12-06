@@ -57,7 +57,7 @@
 | `pi-mcp-py` | **稳定** | [PyPI](https://pypi.org/project/pi-mcp-py/)（自 0.6.0 起） |
 | `pi-codemode-py` | **稳定** | [PyPI](https://pypi.org/project/pi-codemode-py/)（自 1.1.0 起） |
 | `pi-chat-gateway-py`（`zycode-chat`） | **Alpha** | [PyPI](https://pypi.org/project/pi-chat-gateway-py/)（自 1.3.0 起；飞书 / Lark、Slack 与企业微信；Slack 与企业微信尚未在真实的工作区或租户中运行过） |
-| `zycode` 桌面应用（含 `zycode-daemon`） | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64、macOS arm64、Windows x86_64 安装程序；未签名；中日韩输入法尚未在真实桌面上验收） |
+| `zycode` 桌面应用（含 `zycode-daemon`） | **Alpha** | [zycode.dev](https://zycode.dev/zh/#apps)（`dl.zycode.dev`，最新版）· [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64、macOS arm64、Windows x86_64 安装程序；未签名；中日韩输入法尚未在真实桌面上验收） |
 | `zycode-daemon` | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64） |
 | `pi-rust`（Rust 版 ACP 智能体） | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；暂无 Auto 模式、技能、MCP、`workflow` 与 `codemode`） |
 
@@ -210,7 +210,7 @@ pip install -e "./packages/pi-mcp"
 
 自 1.3.0 起，每个版本还附带下列文件。它们是 alpha 版：行为可能变化，遇到问题请反馈。
 
-- **桌面应用**：`zycode-desktop-linux-x86_64-<版本>.tar.gz`、`zycode-desktop-macos-arm64-<版本>.tar.gz` 与 `zycode-desktop-windows-x86_64-<版本>-setup.exe`。每个文件都包含应用、`zycode-daemon` 和同一版本的 `zycode-agent`。文件没有签名：macOS 与 Windows 首次打开时会显示警告。应用与智能体使用同一个主目录。源码与命令见 [`apps/zycode-app/README.md`](apps/zycode-app/README.md)。
+- **桌面应用**：`zycode-desktop-linux-x86_64-<版本>.tar.gz`、`zycode-desktop-macos-arm64-<版本>.tar.gz` 与 `zycode-desktop-windows-x86_64-<版本>-setup.exe`。每个文件都包含应用、`zycode-daemon` 和同一版本的 `zycode-agent`。最新版也可直接从 [`zycode.dev`](https://zycode.dev/zh/#apps)（`dl.zycode.dev`）下载。文件没有签名：macOS 与 Windows 首次打开时会显示警告。应用与智能体使用同一个主目录。源码与命令见 [`apps/zycode-app/README.md`](apps/zycode-app/README.md)。
 - **`zycode-daemon`**：`zycode-daemon-<平台>`（Windows 为 `.exe`）。每个用户一个 daemon，为桌面应用运行智能体会话。它先找自身目录下的 `zycode-agent`，否则运行 `python -m pi_agent_cli`（`PI_PYTHON`）；`ZYCODE_AGENT_BIN` 可指定其他智能体程序。
 - **`pi-rust`**：`pi-rust-<平台>`（Windows 为 `.exe`），Rust 版智能体（stdio ACP，与 `zycode-agent` 相同）。它读取同一份 `agent.toml`、`local.env` 与会话文件。暂无 Auto 模式（`auto` 按 `ask` 处理）、技能、MCP、`workflow` 与 `codemode`。在 `zypi` 中试用：设置 `PI_AGENT_COMMAND=/path/to/pi-rust`（CI 用 `zypi` 客户端的 stdio 契约测试过它；尚无人在 `zypi` 中实际使用）。与 Python 版的差异见 [`docs/specs/2026-12-03-pi-rust-v1-plan.md`](docs/specs/2026-12-03-pi-rust-v1-plan.md) §6。
 

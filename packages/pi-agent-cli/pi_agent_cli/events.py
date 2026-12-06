@@ -39,6 +39,32 @@ _KIND: dict[str, str] = {
     "tool_search": "search",
 }
 
+_CUA_READ_TOOLS: frozenset[str] = frozenset(
+    {
+        "cua_list_apps",
+        "cua_list_windows",
+        "cua_get_window_state",
+        "cua_get_desktop_state",
+        "cua_get_screen_size",
+        "cua_get_cursor_position",
+        "cua_verify_state",
+        "cua_zoom",
+        "cua_parse_visual_regions",
+        "cua_get_browser_state",
+        "cua_page",
+        "cua_get_guide",
+        "cua_health_report",
+        "cua_check_permissions",
+        "cua_check_for_update",
+        "cua_get_session",
+        "cua_list_sessions",
+        "cua_get_agent_cursor_state",
+        "cua_get_recording_state",
+        "cua_get_config",
+        "cua_debug_window_info",
+    }
+)
+
 _terminal_stream_offsets: dict[str, int] = {}
 _tool_call_args: dict[str, Any] = {}
 _MAX_TRACKED_TOOL_CALL_ARGS = 512
@@ -48,6 +74,42 @@ _MAX_TRACKED_TOOL_CALL_ARGS = 512
 #: tool's own name, such as ``bash`` (ACP extension X12). ACP has no tool-name field, and the
 #: ``title`` is for people.
 TOOL_NAME_META = "pi/toolName"
+
+
+def _cua_tool_title(name: str, args: dict[str, Any]) -> str:
+    target = args.get("target")
+    pid = target.get("pid") if isinstance(target, dict) else args.get("pid")
+    window_id = target.get("window_id") if isinstance(target, dict) else args.get("window_id")
+
+    if name == "cua_launch_app":
+        app_name = args.get("app") or args.get("name") or args.get("bundle_id")
+        if app_name:
+            return f"cua_launch_app {app_name}"
+    elif name == "cua_run_steps":
+        steps = args.get("steps")
+        if isinstance(steps, list):
+            unit = "step" if len(steps) == 1 else "steps"
+            return f"cua_run_steps ({len(steps)} {unit})"
+    elif name == "cua_get_guide":
+        topic = args.get("topic")
+        if topic:
+            return f"cua_get_guide {topic}"
+    elif name == "cua_verify_state":
+        preds = args.get("predicates")
+        if isinstance(preds, list):
+            unit = "predicate" if len(preds) == 1 else "predicates"
+            if pid is not None:
+                return f"cua_verify_state (pid={pid}, {len(preds)} {unit})"
+            return f"cua_verify_state ({len(preds)} {unit})"
+
+    if isinstance(target, dict) and target.get("kind") == "desktop":
+        display_id = target.get("display_id") or "primary"
+        return f"{name} (desktop={display_id})"
+    if pid is not None and window_id is not None:
+        return f"{name} (pid={pid}, window={window_id})"
+    if pid is not None:
+        return f"{name} (pid={pid})"
+    return name
 
 
 def tool_title(name: str, args: Any = None) -> str:
@@ -83,6 +145,8 @@ def tool_title(name: str, args: Any = None) -> str:
             if query:
                 return f"tool_search {query}"
             return "tool_search"
+        elif name.startswith("cua_"):
+            return _cua_tool_title(name, args)
     return name
 
 
@@ -111,10 +175,20 @@ SessionUpdate = (
 
 
 def tool_kind(name: str) -> str:
-    return _KIND.get(name, "other")
+    if name in _KIND:
+        return _KIND[name]
+    if name in _CUA_READ_TOOLS:
+        return "read"
+    if name.startswith("cua_"):
+        return "execute"
+    return "other"
 
 
-def project_event(event: AgentEvent, cwd: str | None = None) -> Iterator[SessionUpdate]:
+def project_event(
+    event: AgentEvent,
+    cwd: str | None = None,
+    cua_target_resolver: Any = None,
+) -> Iterator[SessionUpdate]:
     etype = getattr(event, "type", None)
     if etype == "notice":
         # A line an extension sent to the user (``ExtensionAPI.notify``), no part of a turn.
@@ -147,6 +221,10 @@ def project_event(event: AgentEvent, cwd: str | None = None) -> Iterator[Session
     if etype == "tool_execution_start":
         name = event.tool_name
         title = tool_title(name, event.args)
+        if name.startswith("cua_") and callable(cua_target_resolver):
+            resolved = cua_target_resolver(name, event.args)
+            if isinstance(resolved, str) and resolved:
+                title = f"{name} — {resolved}"
         field_meta: dict[str, Any] | None = None
         content: list[Any] | None = None
         if name in {"edit", "write"} and isinstance(event.args, dict):
@@ -239,12 +317,48 @@ def project_event(event: AgentEvent, cwd: str | None = None) -> Iterator[Session
             event.tool_call_id,
             status=status,
             content=content_list,
-            raw_output=_raw_output(event.result),
+            raw_output=_raw_output(event.result, tool_name=name),
         )
         if field_meta:
             prog.field_meta = field_meta
         yield prog
         return
+
+
+def _format_approx_image_size(data: Any) -> str:
+    if not isinstance(data, str) or not data:
+        return ""
+    stripped = data.strip()
+    approx_bytes = (len(stripped.rstrip("=")) * 3) // 4
+    if approx_bytes <= 0:
+        return ""
+    if approx_bytes >= 1024 * 1024:
+        return f"~{approx_bytes / (1024 * 1024):.2f} MB"
+    if approx_bytes >= 1024:
+        return f"~{max(1, round(approx_bytes / 1024))} KB"
+    return f"~{approx_bytes} B"
+
+
+def _acp_image_placeholder(block: Any, *, computer_use: bool) -> str:
+    if isinstance(block, dict):
+        mime = str(block.get("mimeType") or block.get("mime_type") or "image/png").strip()
+        data = block.get("data")
+    else:
+        mime = str(
+            getattr(block, "mimeType", None) or getattr(block, "mime_type", None) or "image/png"
+        ).strip()
+        data = getattr(block, "data", None)
+    mime = mime or "image/png"
+    size = _format_approx_image_size(data)
+    meta = f"{mime}, {size}" if size else mime
+    prefix = "Computer-use screenshot" if computer_use else "Image"
+    return f"[{prefix} omitted from ACP update ({meta})]"
+
+
+def _is_computer_use_result(tool_name: str, details: Any) -> bool:
+    if tool_name.startswith("cua_"):
+        return True
+    return isinstance(details, dict) and isinstance(details.get("computer_use"), dict)
 
 
 def _text_from_result(result: Any) -> str:
@@ -303,17 +417,53 @@ def _result_content(tool_name: str, args: Any, result: Any) -> list[Any] | None:
         if text:
             return [tool_diff_content(str(path), text)]
     text = _text_from_result(result)
-    if not text:
-        return None
-    return [tool_content(text_block(text))]
+    if text:
+        return [tool_content(text_block(text))]
+    raw_content = getattr(result, "content", None) if result is not None else None
+    if isinstance(raw_content, list):
+        is_cua = _is_computer_use_result(tool_name, details)
+        placeholders = [
+            _acp_image_placeholder(block, computer_use=is_cua)
+            for block in raw_content
+            if (isinstance(block, dict) and block.get("type") == "image")
+            or getattr(block, "type", None) == "image"
+        ]
+        if placeholders:
+            return [tool_content(text_block("\n".join(placeholders)))]
+    return None
 
 
-def _raw_output(result: Any) -> Any:
+def _raw_output(result: Any, *, tool_name: str = "") -> Any:
     if result is None:
         return None
     if hasattr(result, "model_dump"):
-        return result.model_dump(exclude_none=True)
-    return result
+        dumped: Any = result.model_dump(exclude_none=True)
+    elif isinstance(result, dict):
+        dumped = dict(result)
+    else:
+        return result
+    if not isinstance(dumped, dict):
+        return dumped
+    content = dumped.get("content")
+    if not isinstance(content, list):
+        return dumped
+    if not any(isinstance(b, dict) and b.get("type") == "image" for b in content):
+        return dumped
+    is_cua = _is_computer_use_result(tool_name, dumped.get("details"))
+    new_content: list[Any] = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "image":
+            new_content.append(
+                {
+                    "type": "text",
+                    "text": _acp_image_placeholder(block, computer_use=is_cua),
+                }
+            )
+        else:
+            new_content.append(block)
+    copied = dict(dumped)
+    copied["content"] = new_content
+    return copied
 
 
 def _user_message_text(message: Any) -> str:

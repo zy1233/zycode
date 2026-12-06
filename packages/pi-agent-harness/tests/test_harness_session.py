@@ -534,3 +534,85 @@ async def test_jsonl_repo_list_missing_directory_returns_empty(tmp_path: Path):
     missing = tmp_path / "does-not-exist"
     repo = JsonlSessionRepo(missing)
     assert await repo.list() == []
+
+
+@pytest.mark.asyncio
+async def test_jsonl_replaces_computer_use_screenshots_with_placeholders_on_disk(tmp_path: Path):
+    from pi_agent_core.messages import ToolResultMessage
+
+    fake_png_b64 = (
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwC"
+        "AAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    repo = JsonlSessionRepo(tmp_path / "sessions")
+    session = await repo.create({"id": "sess-cu-shots", "cwd": str(tmp_path)})
+
+    # 1. User-attached image and non-computer-use `read` image stay untouched on disk.
+    await session.append_message(
+        UserMessage(
+            content=[
+                {"type": "text", "text": "look at this"},
+                {"type": "image", "data": fake_png_b64, "mimeType": "image/png"},
+            ],
+            timestamp=1,
+        )
+    )
+    await session.append_message(
+        ToolResultMessage(
+            toolCallId="call_read_1",
+            toolName="read",
+            content=[{"type": "image", "data": fake_png_b64, "mimeType": "image/png"}],
+            isError=False,
+            timestamp=2,
+        )
+    )
+    # 2. Computer-use screenshot toolResult becomes a compact placeholder on disk,
+    # while remaining live in memory for active multi-turn vision.
+    await session.append_message(
+        ToolResultMessage(
+            toolCallId="call_cua_1",
+            toolName="cua_get_window_state",
+            content=[
+                {"type": "text", "text": '{"snapshot_id":"s0000002c"}'},
+                {"type": "image", "data": fake_png_b64, "mimeType": "image/png"},
+            ],
+            details={"computer_use": {"driver": "cua-driver", "tool": "get_window_state"}},
+            isError=False,
+            timestamp=3,
+        )
+    )
+
+    # Live in-memory context still carries the real image block for the active turn loop.
+    live_ctx = await session.build_context()
+    live_cua = live_ctx.messages[-1]
+    assert any(b.get("type") == "image" and b.get("data") == fake_png_b64 for b in live_cua.content)
+
+    # Disk JSONL file contains zero base64 payload for the cua_* entry, replaced by a placeholder.
+    metadata = await session.get_metadata()
+    disk_lines = Path(metadata.path).read_text(encoding="utf-8").splitlines()
+    parsed_msgs = [json.loads(line)["message"] for line in disk_lines[1:]]
+    assert parsed_msgs[0]["content"][1]["type"] == "image"
+    assert parsed_msgs[0]["content"][1]["data"] == fake_png_b64
+    assert parsed_msgs[1]["content"][0]["type"] == "image"
+    assert parsed_msgs[1]["content"][0]["data"] == fake_png_b64
+
+    disk_cua_content = parsed_msgs[2]["content"]
+    assert all(block.get("type") == "text" for block in disk_cua_content)
+    assert fake_png_b64 not in json.dumps(disk_cua_content)
+    assert any(
+        "Computer-use screenshot omitted from session history" in block.get("text", "")
+        and "image/png" in block.get("text", "")
+        for block in disk_cua_content
+    )
+
+    # Reopening from disk yields the placeholder cleanly, and forking also omits raw PNGs on disk.
+    reopened = await repo.open(metadata)
+    reopened_cua = (await reopened.build_context()).messages[-1]
+    assert all(block.get("type") == "text" for block in reopened_cua.content)
+
+    forked = await repo.fork(metadata, {"id": "sess-cu-fork", "cwd": str(tmp_path)})
+    fork_disk = Path((await forked.get_metadata()).path).read_text(encoding="utf-8")
+    fork_cua_line = [line for line in fork_disk.splitlines()[1:] if "cua_get_window_state" in line]
+    assert len(fork_cua_line) == 1
+    assert fake_png_b64 not in fork_cua_line[0]
+    assert "Computer-use screenshot omitted from session history" in fork_cua_line[0]

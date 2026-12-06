@@ -17,11 +17,12 @@ This release prepares 1.4.0 (all version numbers are 1.4.0). It adds zycode as a
 - **Trust prompt (AHP)**: a session in a folder that zycode does not trust asks the client for trust first (`vscode/requestWorkspaceTrust`). A yes records trust in the daemon's trust store, as the zycode app does. VS Code answers yes without a dialog for a folder it already trusts.
 - **Turn usage (AHP)**: the token numbers of a turn go to the window as `chat/usage`.
 - **`_meta["pi/toolName"]` on tool calls (ACP extension X12; Python and Rust agents)**: the tool's own name, for a client that maps calls to its own tool UI.
+- **Computer use (new package `pi-computer-use-py`, optional, off by default)**: an extension that runs [`cua-driver`](https://github.com/trycua/cua/tree/main/libs/cua-driver) `mcp` over stdio for each session and gives the agent its desktop observation and input tools as `cua_*` tools, with permission annotations and one input action at a time. It is set in `[computer_use]` of `agent.toml` (home only), and in VS Code with the settings `zycode.computerUse.*` (user or machine settings only); the desktop app has a Computer Use card. Screenshots go to the model service; session files and ACP updates keep placeholders in their place. See `packages/pi-computer-use/README.md`.
 - **Intel Mac daemon (Release)**: the Release workflow also builds `zycode-daemon-macos-x86_64` and `pi-rust-macos-x86_64`, so the VS Code package for `darwin-x64` can bundle the daemon too.
 
 ### Changed
 
-- **New version numbers**: the nine Python packages, their `==` pins and `>=` floors, the TUI crates, the crates of `crates/` and the desktop app are `1.4.0`. The daemon protocol version (`PROTOCOL_VERSION`) does not change.
+- **New version numbers**: the ten Python packages (with the new `pi-computer-use-py`), their `==` pins and `>=` floors, the TUI crates, the crates of `crates/` and the desktop app are `1.4.0`. The daemon protocol version (`PROTOCOL_VERSION`) does not change.
 - **The ACP `diff` of `write` has the written text (`pi-agent-cli`)**: before, its `newText` was the tool's status message. It now has the text the tool wrote (no `oldText`), up to 256 KiB; a larger write keeps the old form. Every ACP client of the agent sees this.
 - **The ACP `PromptResponse.usage` is filled (`pi-agent-cli`)**: the sum over the model calls of the prompt, from the provider's numbers only. `inputTokens` includes the cached tokens; `cachedReadTokens` and `cachedWriteTokens` say how many were cached; `totalTokens` is input plus output. (ACP marks this field UNSTABLE; a client that does not know it ignores it.)
 

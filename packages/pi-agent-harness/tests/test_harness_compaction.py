@@ -591,3 +591,20 @@ def _summary_stream(text: str):
         return stream
 
     return stream
+
+
+def test_estimate_message_tokens_uses_flat_image_estimate():
+    """Large base64 images use a flat token estimate rather than len(data) // 4."""
+    from pi_agent_harness.compaction.utils import IMAGE_TOKEN_ESTIMATE, estimate_message_tokens
+
+    msg = ToolResultMessage(
+        toolCallId="call_img",
+        toolName="cua_get_window_state",
+        content=[
+            {"type": "text", "text": "x" * 40},
+            {"type": "image", "data": "A" * 200_000, "mimeType": "image/png"},
+        ],
+        timestamp=1,
+    )
+    assert estimate_message_tokens(msg) == 10 + IMAGE_TOKEN_ESTIMATE
+    assert IMAGE_TOKEN_ESTIMATE == 1200

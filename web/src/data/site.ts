@@ -1,4 +1,4 @@
-import type { Level, PackageId, WhereId } from '~/i18n/types';
+import type { DesktopPlatformId, Level, PackageId, WhereId } from '~/i18n/types';
 
 /** The GitHub repository. Every link to the source starts here. */
 export const repo = 'https://github.com/zy1233/zycode';
@@ -10,6 +10,49 @@ export const repo = 'https://github.com/zy1233/zycode';
  * after the next release, "latest" would point to a release that has no file of that name.
  */
 export const release = { version: '1.3.0', tag: 'v1.3.0' } as const;
+
+/**
+ * Base URL for packaged app installers on GitHub Releases (fallback when DESKTOP_DOWNLOAD_BASE="").
+ */
+export const downloadBase = `${repo}/releases/download/${release.tag}`;
+
+/**
+ * Standalone Cloudflare R2 custom domain for the 3 latest desktop installers.
+ * Override with DESKTOP_DOWNLOAD_BASE="" at build time to fall back to GitHub Releases.
+ */
+const desktopR2Base = (process.env.DESKTOP_DOWNLOAD_BASE ?? 'https://dl.zycode.dev').replace(/\/+$/, '');
+
+export interface DesktopDownload {
+  id: DesktopPlatformId;
+  /** Versioned filename shown in the UI and used on GitHub Releases. */
+  file: string;
+  /** Versionless R2 object key (latest-only overwrite). */
+  r2File: string;
+  href: string;
+}
+
+const desktopSpecs: { id: DesktopPlatformId; file: string; r2File: string }[] = [
+  {
+    id: 'macos',
+    file: `zycode-desktop-macos-arm64-${release.version}.tar.gz`,
+    r2File: 'zycode-desktop-macos-arm64.tar.gz',
+  },
+  {
+    id: 'windows',
+    file: `zycode-desktop-windows-x86_64-${release.version}-setup.exe`,
+    r2File: 'zycode-desktop-windows-x86_64-setup.exe',
+  },
+  {
+    id: 'linux',
+    file: `zycode-desktop-linux-x86_64-${release.version}.tar.gz`,
+    r2File: 'zycode-desktop-linux-x86_64.tar.gz',
+  },
+];
+
+export const desktopDownloads: DesktopDownload[] = desktopSpecs.map((item) => ({
+  ...item,
+  href: desktopR2Base ? `${desktopR2Base}/${item.r2File}` : `${downloadBase}/${item.file}`,
+}));
 
 /** Links that do not change with the language. */
 export const links = {
@@ -32,6 +75,8 @@ export const links = {
   vscodeExtensionId: 'zycode.zycode',
   vscodeMarketplace: 'https://marketplace.visualstudio.com/items?itemName=zycode.zycode',
   openVsx: 'https://open-vsx.org/extension/zycode/zycode',
+  appSource: `${repo}/blob/main/apps/zycode-app/README.md`,
+  roadmap: `${repo}#roadmap`,
 } as const;
 
 export interface PackageInfo {
@@ -67,7 +112,15 @@ export const packages: PackageInfo[] = [
   { id: 'mcp', name: 'pi-mcp-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-mcp-py/' }] },
   { id: 'codemode', name: 'pi-codemode-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-codemode-py/' }] },
   { id: 'chatGateway', name: 'pi-chat-gateway-py', level: 'alpha', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-chat-gateway-py/' }] },
-  { id: 'desktop', name: 'zycode (desktop app)', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
+  {
+    id: 'desktop',
+    name: 'zycode (desktop app)',
+    level: 'alpha',
+    sources: [
+      { where: 'direct', href: '#apps' },
+      { where: 'releases', href: links.releases },
+    ],
+  },
   { id: 'daemon', name: 'zycode-daemon', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
   { id: 'piRust', name: 'pi-rust', level: 'alpha', sources: [{ where: 'releases', href: links.releases }] },
 ];

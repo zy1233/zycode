@@ -189,6 +189,8 @@ def _append_deferred_tools(prompt: str, deferred_tool_names: list[str] | None) -
         if name.startswith("mcp__") and "__" in name[5:]:
             server = name[5:].split("__", 1)[0]
             group_key = f"mcp__{server}"
+        elif name.startswith("cua_"):
+            group_key = "cua_*"
         else:
             group_key = "other"
         grouped.setdefault(group_key, []).append(name)

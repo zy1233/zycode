@@ -4,7 +4,15 @@ import path from "node:path";
 import * as vscode from "vscode";
 
 import { agentConfigPath } from "../core/first-run.js";
-import { parseMcpServers, type ConfirmRequest, type Host, type Logger, type Settings, type SetupTerminalRequest } from "../core/host.js";
+import {
+  parseComputerUseOverrides,
+  parseMcpServers,
+  type ConfirmRequest,
+  type Host,
+  type Logger,
+  type Settings,
+  type SetupTerminalRequest,
+} from "../core/host.js";
 import { normalizeRelativePath, type RankedMention } from "../core/mentions.js";
 import type { ChatFontName, PermissionModeName } from "../core/protocol.js";
 import { WorkspaceMentions } from "./workspace-mentions.js";
@@ -35,6 +43,11 @@ function underFolder(file: string, folder: string): boolean {
   return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
+function explicitUserValue<T>(config: vscode.WorkspaceConfiguration, key: string): T | undefined {
+  if (typeof config.inspect !== "function") return undefined;
+  return config.inspect<T>(key)?.globalValue;
+}
+
 /** The `Host` of the core, made of the `vscode` module. */
 export class VsCodeHost implements Host, vscode.Disposable {
   readonly log: Logger;
@@ -59,6 +72,24 @@ export class VsCodeHost implements Host, vscode.Disposable {
     const config = vscode.workspace.getConfiguration("zycode");
     const mode = config.get<string>("permissionMode", "ask");
     const permissionMode: PermissionModeName = mode === "auto" || mode === "always-approve" ? mode : "ask";
+    const computerUse = parseComputerUseOverrides({
+      enabled: explicitUserValue(config, "computerUse.enabled"),
+      command: explicitUserValue(config, "computerUse.command"),
+      socket: explicitUserValue(config, "computerUse.socket"),
+      direct: explicitUserValue(config, "computerUse.direct"),
+      permissionMode: explicitUserValue(config, "computerUse.permissionMode"),
+      capabilityManifest: explicitUserValue(config, "computerUse.capabilityManifest"),
+      approveCapabilityManifest: explicitUserValue(config, "computerUse.approveCapabilityManifest"),
+      textOnly: explicitUserValue(config, "computerUse.textOnly"),
+      overlay: explicitUserValue(config, "computerUse.overlay"),
+      nativeWayland: explicitUserValue(config, "computerUse.nativeWayland"),
+      telemetry: explicitUserValue(config, "computerUse.telemetry"),
+      exposure: explicitUserValue(config, "computerUse.exposure"),
+      startupTimeoutSeconds: explicitUserValue(config, "computerUse.startupTimeoutSeconds"),
+      callTimeoutSeconds: explicitUserValue(config, "computerUse.callTimeoutSeconds"),
+      maxScreenshotsInContext: explicitUserValue(config, "computerUse.maxScreenshotsInContext"),
+      saveScreenshots: explicitUserValue(config, "computerUse.saveScreenshots"),
+    });
     return {
       agentPath: config.get<string>("agentPath", ""),
       agentArgs: config.get<string[]>("agentArgs", []).filter((arg) => typeof arg === "string"),
@@ -66,6 +97,7 @@ export class VsCodeHost implements Host, vscode.Disposable {
       showThinking: config.get<boolean>("showThinking", true),
       chatFont: (config.get<string>("chatFont", "zycode") === "editor" ? "editor" : "zycode") as ChatFontName,
       mcpServers: parseMcpServers(config.get<unknown>("mcpServers", [])),
+      ...(computerUse ? { computerUse } : {}),
     };
   }
 

@@ -19,6 +19,7 @@ on:
       - "packaging/agent/**"
       - "packages/pi-dynamic-workflows/**"
       - "packages/pi-codemode/**"
+      - "packages/pi-computer-use/**"
       - "packages/pi-agent-cli/**"
       - "packages/pi-agent-harness/**"
       - "packages/pi-chat-gateway/**"
@@ -108,7 +109,7 @@ jobs:
           cache: pip
       - name: Install packages (dev)
         shell: bash
-        run: pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode" -e "./packages/pi-chat-gateway[feishu,slack,wecom]"
+        run: pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode" -e "./packages/pi-computer-use" -e "./packages/pi-chat-gateway[feishu,slack,wecom]"
       - name: Tests of the sandbox, the terminal login, the providers, the session lock, the chat gateway
         shell: bash
         run: >-
@@ -154,6 +155,7 @@ jobs:
           pip install -c packaging/agent/constraints.txt "pyinstaller~=6.22" pytest pytest-asyncio
           "cryptography<49" . ./packages/pi-agent-harness ./packages/pi-agent-cli ./packages/pi-web-access
           ./packages/pi-goal-x ./packages/pi-dynamic-workflows ./packages/pi-mcp ./packages/pi-codemode
+          ./packages/pi-computer-use
       - name: Build
         shell: bash
         run: python packaging/agent/build.py
@@ -299,6 +301,7 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-app.yml
+    secrets: inherit
     with:
       tag: ${{ needs.plan.outputs.tag }}
       ref: ${{ needs.plan.outputs.ref }}
