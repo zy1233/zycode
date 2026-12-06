@@ -767,13 +767,25 @@ shares settings and extensions with the default profile but has its own global s
 the fix all writes happen in the Agents window, which removes them. If the setting is turned
 off while no Agents window is open, the entry stays until an Agents window opens (not run).
 
-**V3: H2 and H3 in the Agents window.** Not run yet: a prompt needs typing in VS Code, which
-the automation of this run cannot do. The host, a session folder and VS Code's trust dialog
-were reached by clicks: choosing a folder of the zycode host that VS Code does not trust
-shows VS Code's own dialog ("Do you trust the authors of the files in this folder?", "This
-folder is hosted on the remote agent environment zycode"); after **Trust Folder & Continue**
-the new-session view shows the folder's files (read through AHP) and the Permissions and
-Thinking pickers.
+**V3: H2 and H3 in the Agents window.** The second instance with the fixed Stable package
+(V2), the host from `chat.remoteAgentHosts`, a session in a new folder. The prompts were typed
+by the user (the automation of this run can only click in VS Code); the user reported what the
+window showed, and the rest was checked in screenshots, VS Code's logs and an AHP client that
+subscribed to the chat (a script, not in the repository).
+
+| Check | Result | Matches section 16? |
+|---|---|---|
+| Steering and a queued message | Shown as pending; the steering message goes away when the agent takes it; the queued one runs after the turn (user) | Yes |
+| Terminal (`ls -la`, `sleep 20; echo done`) | Rendered as a terminal call with the command; the permission question, the running output and the result (user) | Yes |
+| File edits (an `edit` and a `write`) | The turn shows "Edited 2 files … +2 −1" with a pill for each file (`notes.txt +1 −1`, `todo.txt +1 −0`). The `notes.txt` pill opens a side-by-side diff (`line two` → `line 2`); the `todo.txt` pill opens the new file. VS Code's log has no failed `resourceRead` of a `zycode-content:` URI. The **Changes** panel of the session stays empty: it needs the changeset catalogue, which H3 did not build. The user's "diff does not open" was this panel | Yes (the panel is a known gap) |
+| Usage | The window shows no token numbers. The host sends them: the chat's snapshot has `usage` in each of the three turns (`inputTokens`, `outputTokens`, `cacheReadTokens`, `model`). VS Code 1.149 takes `chat/usage` into its own records of model calls; no place in the session view that shows them was found | Host side yes; not shown by the window |
+| Trust (D5) | Choosing a folder that VS Code does not trust shows VS Code's own dialog before any session exists. Cancel: no session, no call to the host. **Trust Folder & Continue**: VS Code trusts the folder, then answers the host's `vscode/requestWorkspaceTrust` with yes and no second dialog; the daemon's trust store (`agent/trust.json`) has both test folders afterwards. The `-32009` refusal was not seen in the window, because this path never sends `createSession` for a folder that VS Code does not trust | Yes; the caveat of section 16 applies to every folder chosen this way |
+| F4: pickers after a turn | Permissions and Thinking show before the first turn and are hidden after it (user) | Open, as in section 14 |
+
+Seen, not changed: the Python agent's `inputTokens` for this provider includes the cached
+tokens. The session file has, for one model call, `input` 5772 and `cacheRead` 5632, while the
+call before it had `input` 5642: `input` is the whole prompt. Section 16 says `inputTokens`
+does not include cached tokens; that holds only where the provider adapter reports them apart.
 
 **Tests (verified on macOS arm64, 2026-12-06).** `npm run check` in `vscode/` (typecheck,
 lint, 545 tests) passes after the fix; `scripts/tests/test_repo_policy.py` passes.
@@ -781,5 +793,6 @@ lint, 545 tests) passes after the fix; `scripts/tests/test_repo_policy.py` passe
 **Not verified.** VS Code Insiders. Windows and Linux in VS Code. The commands **Use zycode in
 the Agents window** and **Stop using zycode in the Agents window** (the setting was edited
 instead). The user's own VS Code profile with a GitHub sign-in (the second instance had no
-sign-in). Turning the setting off with no Agents window open. Everything of V3 after the
-trust dialog.
+sign-in). Turning the setting off with no Agents window open. The `-32009` refusal of an
+untrusted folder in the window. Where, if anywhere, VS Code shows the usage of an agent-host
+turn. Why the pickers hide after a turn (F4).
