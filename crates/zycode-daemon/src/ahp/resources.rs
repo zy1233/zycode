@@ -3,8 +3,9 @@
 //! - `resourceResolve` and `resourceList` (VS Code's remote folder picker): metadata and
 //!   directory entries inside the user's home directory, or `AhpConfig::browse_root`.
 //! - `resourceRead`: the contents of a file inside the working directory of a daemon
-//!   session. VS Code reads a session's `.mcp.json`, `.vscode/mcp.json` and agent settings
-//!   files this way.
+//!   session, or inside a folder that the user trusted (the daemon's trust store, with a
+//!   fingerprint that still matches). VS Code reads a folder's `.mcp.json`,
+//!   `.vscode/mcp.json` and agent settings files this way, also before a session exists.
 //! - No write, copy, delete or watch. Symlinks are followed before each check, so a link
 //!   inside a boundary that points outside it is refused.
 
@@ -91,17 +92,28 @@ fn local_path(uri: &str) -> Result<PathBuf, RpcFailure> {
 const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
 
 /// `resourceRead { uri, encoding? }`: a file inside the working directory of a daemon
-/// session (`roots`), as UTF-8 text, or as base64 when it is not UTF-8 or the client asks.
-pub(super) fn read(params: &Value, roots: &[PathBuf]) -> RpcResult {
+/// session (`roots`) or inside the trusted folder that `trusted` gives for the file's
+/// canonical path, as UTF-8 text, or as base64 when it is not UTF-8 or the client asks.
+pub(super) fn read(
+    params: &Value,
+    roots: &[PathBuf],
+    trusted: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> RpcResult {
     let path = local_path(str_param(params, "uri")?)?;
-    let roots: Vec<PathBuf> = roots
+    let mut roots: Vec<PathBuf> = roots
         .iter()
         .filter_map(|r| dunce::canonicalize(r).ok())
         .collect();
+    // The trusted folder is looked up from the canonical path, so a link inside a trusted
+    // folder that points out of it does not make its target readable.
+    let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| canonical_missing(&path));
+    if let Some(folder) = trusted(&canonical).and_then(|f| dunce::canonicalize(f).ok()) {
+        roots.push(folder);
+    }
     let file = within(&path, &roots, || {
         RpcFailure::new(
             codes::PERMISSION_DENIED,
-            "Only files inside the working directory of a session can be read",
+            "Only files inside a trusted folder or the working directory of a session can be read",
         )
     })?;
     let meta = std::fs::metadata(&file).map_err(|e| io_failure(&path, &e))?;
@@ -282,7 +294,7 @@ mod tests {
             link.join("sub/./../sub/missing.txt"),
         ] {
             let uri = zycode_ahp::file_uri(&missing.to_string_lossy());
-            let r = read(&json!({ "uri": uri }), &roots);
+            let r = read(&json!({ "uri": uri }), &roots, |_| None);
             assert_eq!(code_of(r), codes::NOT_FOUND, "{}", missing.display());
         }
     }
@@ -299,7 +311,7 @@ mod tests {
         std::fs::create_dir_all(&elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, root.join("out")).unwrap();
         let uri = zycode_ahp::file_uri(&root.join("out/missing.txt").to_string_lossy());
-        let r = read(&json!({ "uri": uri }), &[root]);
+        let r = read(&json!({ "uri": uri }), &[root], |_| None);
         assert_eq!(code_of(r), codes::PERMISSION_DENIED);
     }
 }

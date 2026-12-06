@@ -13,6 +13,9 @@
 //!    models in the root and per message; slash command completions; `resourceRead` inside
 //!    a session's folder; `fetchTurns`; VS Code's managed-settings notification; a
 //!    client's own `activeClients` entry; `disposeSession` of an unused session only.
+//! 7. `resourceRead` in a trusted folder with no session; refused when the folder is not
+//!    trusted, when its fingerprint changed, after trust is revoked, and through a link
+//!    out of it.
 
 use std::time::Duration;
 
@@ -840,7 +843,7 @@ async fn ahp_h1_settings_models_commands_files_and_dispose() {
         Some("mock-large")
     );
 
-    // `resourceRead`: inside the session's folder only.
+    // `resourceRead`: inside the session's (trusted) folder; not outside it.
     let read = |uri: String| json!({ "channel": "ahp-root://", "uri": uri });
     let mcp = c
         .call("resourceRead", read(file_uri(&project.join(".mcp.json"))))
@@ -935,4 +938,92 @@ async fn ahp_h1_settings_models_commands_files_and_dispose() {
     drop(c);
     let seen = watcher.actions_until("session/activeClientRemoved").await;
     assert_eq!(seen.last().unwrap()["action"]["clientId"], "test-client");
+}
+
+#[tokio::test]
+async fn ahp_resource_read_in_a_trusted_folder_without_a_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let trusted = tmp.path().join("trusted");
+    let untrusted = tmp.path().join("untrusted");
+    let outside = tmp.path().join("outside");
+    for dir in [&trusted, &untrusted, &outside] {
+        std::fs::create_dir_all(dir.join(".vscode")).unwrap();
+        std::fs::write(dir.join(".vscode/mcp.json"), "{}").unwrap();
+    }
+    std::fs::write(trusted.join(".mcp.json"), "{\"servers\":{}}").unwrap();
+    std::fs::create_dir_all(trusted.join("sub")).unwrap();
+    std::fs::write(trusted.join("sub/AGENTS.md"), "rules").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, trusted.join("out")).unwrap();
+    let server = start(&home).await;
+    let gate = &server.state().workspace_gate;
+    gate.set_trusted(&trusted, true).unwrap();
+    let port = server.discovery().ahp_port.unwrap();
+    let mut c = Client::connect(port, &ahp_token(&home)).await;
+    c.initialize(json!(["ahp-root://"])).await;
+    let read = |uri: String| json!({ "channel": "ahp-root://", "uri": uri });
+
+    // No session exists: a trusted folder is readable, also below its top.
+    let r = c
+        .call("resourceRead", read(file_uri(&trusted.join(".mcp.json"))))
+        .await
+        .unwrap();
+    assert_eq!(
+        r,
+        json!({ "data": "{\"servers\":{}}", "encoding": "utf-8" })
+    );
+    let r = c
+        .call(
+            "resourceRead",
+            read(file_uri(&trusted.join("sub/AGENTS.md"))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["data"], "rules");
+    let missing = zycode_ahp::file_uri(&trusted.join("missing.json").to_string_lossy());
+    assert_eq!(
+        c.call("resourceRead", read(missing)).await.unwrap_err()["code"],
+        -32008
+    );
+    // A folder that is not trusted, and a link out of the trusted folder.
+    let err = c
+        .call(
+            "resourceRead",
+            read(file_uri(&untrusted.join(".vscode/mcp.json"))),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
+    #[cfg(unix)]
+    {
+        let through_link =
+            zycode_ahp::file_uri(&trusted.join("out/.vscode/mcp.json").to_string_lossy());
+        assert_eq!(
+            c.call("resourceRead", read(through_link))
+                .await
+                .unwrap_err()["code"],
+            -32009
+        );
+    }
+
+    // A gated project file changes: the saved fingerprint no longer matches.
+    std::fs::create_dir_all(trusted.join(".pi")).unwrap();
+    std::fs::write(trusted.join(".pi/SYSTEM.md"), "new prompt").unwrap();
+    let err = c
+        .call("resourceRead", read(file_uri(&trusted.join(".mcp.json"))))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
+    // Trusted again, then revoked.
+    gate.set_trusted(&trusted, true).unwrap();
+    c.call("resourceRead", read(file_uri(&trusted.join(".mcp.json"))))
+        .await
+        .unwrap();
+    gate.set_trusted(&trusted, false).unwrap();
+    let err = c
+        .call("resourceRead", read(file_uri(&trusted.join(".mcp.json"))))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
 }

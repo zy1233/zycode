@@ -214,7 +214,9 @@ empty success.
   does (it guards what a call writes or runs) and no more.
 - **Resource reads.** `resourceList`, `resourceResolve`, `resourceRead` are
   read-only. They follow symlinks before the boundary check. Boundary for
-  file reads: the working directories of the daemon's sessions. Boundary for
+  file reads: the working directories of the daemon's sessions, and the
+  folders that the user trusted (the daemon's trust store, with a fingerprint
+  that still matches; section 14). Boundary for
   the folder picker (directory listing only): the user's home directory
   (decision D6). No write, delete or rename commands.
 - **One writer per session file (invariant 10).** The host writes nothing to
@@ -416,7 +418,7 @@ implementation choices inside decisions D1 to D7; none is a new decision for the
 | Settings (`resolveSessionConfig`, `createSession.config`, `session/configChanged`) | Two properties with zycode's own ids: `zycode.permissionMode` (`ask`, `auto`, `always-approve`) and `zycode.thinkingLevel` (the levels the agent offers; no property when it offers none). Both `sessionMutable`. VS Code gives its own ids (`autoApprove`, `mode`, `permissionMode`) its own meaning and controls, so zycode does not use them. A change goes to `set_permission_mode` / `set_thinking_level`; the daemon checks it again (`always-approve` needs a trusted folder). When the daemon refuses, the host sends the daemon's values back in a `session/configChanged` of its own. `resolveSessionConfig` drops a value that the schema does not have; `createSession` refuses it (`-32602`). AHP has no action that changes a schema, so the schema is fixed when the session state is made |
 | Models | The daemon keeps the agent's models (its ACP `model` config option, also grouped options) in `SessionMeta.models`. The root agent lists `default` first, then those models; the host learns them from the first session and sends `root/agentsChanged`. `default` keeps the session's model. Another id on `chat/turnStarted.message.model` must be one the agent offers; the host sets it (`session/set_config_option`, `model`) before the prompt |
 | Slash commands (`completions`) | The daemon keeps the agent's commands (`available_commands_update`) in `SessionMeta.commands`. For `kind: userMessage`, when the text before the cursor (UTF-16 offset) is `/` and the start of a name, one item per command: `insertText` `/name `, the range from 0 to the cursor, a `simple` attachment labelled `/name`. The text stays in the message, and the agent reads its command from it |
-| `resourceRead` | Read-only, inside the working directory of a daemon session (section 5), symlinks followed before the check, at most 8 MiB, UTF-8 text or base64. The byte range is not honoured (AHP allows that). A path outside gets `-32009` whether or not it exists |
+| `resourceRead` | Read-only, inside the working directory of a daemon session or a trusted folder (section 5; trusted folders since section 14), symlinks followed before the check, at most 8 MiB, UTF-8 text or base64. The byte range is not honoured (AHP allows that). A path outside gets `-32009` whether or not it exists |
 | `disposeSession` | Only a session with no messages, no turn and no other daemon client: its agent stops, the daemon forgets it, the host sends `root/sessionRemoved`. Any other session gets `-32009` and stays: zycode does not delete history from the Agents window |
 | `fetchTurns` | `{}` without a cursor; a cursor gets `-32602` (the host never sets `turnsNextCursor`) |
 | `session/activeClientSet`, `session/activeClientRemoved`, `createSession.activeClient` | Applied with the reducer; a client can set or remove only its own entry. When the last connection of a client closes, the host removes its entry. The host does not run client tools |
@@ -471,9 +473,9 @@ configured model, trust set through the control port. Checked by the user in the
 
 **Seen in the log, not changed.** After a reload the window once called `createSession`
 without `workingDirectories` (`-32602`) and carried on. Before the first session of a
-folder exists, its `resourceRead` calls get `-32009`, because `resourceRead` reads only
-inside the working directory of a daemon session (section 13). `createResourceWatch` is
-still the only unsupported method.
+folder exists, its `resourceRead` calls got `-32009`, because `resourceRead` read only
+inside the working directory of a daemon session (section 13); changed below.
+`createResourceWatch` is still the only unsupported method.
 
 **Tests (verified on macOS arm64, 2026-12-06).** `cargo test -p zycode-ahp -p
 zycode-daemon` (two new unit tests in `resources.rs`; `ahp_endpoint.rs` and the conformance
@@ -494,5 +496,28 @@ new-session view opens and another at Send (the first is disposed), so the entry
 under the other session's id. Next step: log `subscribe` and `listSessions` in the order
 the window calls them around the first turn.
 
-**Not verified.** Windows for the `resources.rs` change (path checks). Why the window
-hides the settings pickers of a running session. A second model in the model list.
+**`resourceRead` in trusted folders.** 已定，resourceRead 的边界放宽到已信任的文件夹（用户，2026-12-06）。
+The window reads a folder's `.mcp.json`, `.vscode/mcp.json` and agent settings files
+before a session of that folder exists. `resourceRead` now also reads inside a folder that
+the user trusted:
+
+- The folder is the nearest one at or above the file's canonical path that is in the
+  daemon's trust store and whose saved fingerprint still matches
+  (`TrustedRepoGate::trusted_ancestor`). The same check as `createSession` (invariant 9):
+  trust comes from the trust store in the daemon's home, never from a file in the project.
+- The lookup uses the canonical path (symlinks followed), so a link inside a trusted folder
+  that points out of it does not make its target readable.
+- Still read-only, at most 8 MiB. A path outside every boundary gets `-32009` whether or
+  not it exists.
+
+Tests: `ahp_resource_read_in_a_trusted_folder_without_a_session` in `ahp_endpoint.rs`:
+a trusted folder with no session is readable (also a sub-folder; a missing file is
+`-32008`); `-32009` for a folder that is not trusted, through a link out of the trusted
+folder (Unix), after a gated project file changed the fingerprint, and after trust is
+revoked. Verified on Linux: Rust workspace 211 tests, `fmt` and `clippy -D warnings`
+clean, the conformance test with the mock engine and with the real Python agent. Not run in
+the Agents window.
+
+**Not verified.** Windows for the `resources.rs` changes (path checks, trusted folders).
+`resourceRead` of a trusted folder in the Agents window. Why the window hides the settings
+pickers of a running session. A second model in the model list.

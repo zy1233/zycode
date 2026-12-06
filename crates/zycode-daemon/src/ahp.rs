@@ -390,7 +390,9 @@ impl AhpHub {
             "completions" => self.completions(&params),
             "resourceResolve" => resources::resolve(&params, self.browse_root.as_deref()),
             "resourceList" => resources::list(&params, self.browse_root.as_deref()),
-            "resourceRead" => resources::read(&params, &self.read_roots()),
+            "resourceRead" => resources::read(&params, &self.read_roots(), |path| {
+                self.daemon.workspace_gate.trusted_ancestor(path)
+            }),
             // VS Code's own notification: the permission rules of its managed (policy)
             // settings. zycode's permissions come from the agent's configuration and the
             // person's answers, never from a client (invariant 8); it is accepted and
@@ -822,8 +824,8 @@ impl AhpHub {
         Ok(json!({ "items": items }))
     }
 
-    /// The folders `resourceRead` may read: the working directories of the daemon's
-    /// sessions (design section 5).
+    /// The folders `resourceRead` may read besides trusted folders: the working directories
+    /// of the daemon's sessions (design section 5).
     fn read_roots(&self) -> Vec<std::path::PathBuf> {
         let inner = self.lock();
         inner
