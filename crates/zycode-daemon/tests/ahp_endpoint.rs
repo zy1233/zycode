@@ -270,6 +270,8 @@ async fn ahp_full_turn_with_permission_question() {
 
     let init = c.initialize(json!(["ahp-root://"])).await;
     assert_eq!(init["protocolVersion"], "1.1.0");
+    // The Agents window asks for `completions` only after these characters.
+    assert_eq!(init["completionTriggerCharacters"], json!(["/"]));
     let root = &init["snapshots"][0];
     assert_eq!(root["resource"], "ahp-root://");
     assert_eq!(root["state"]["agents"][0]["provider"], "zycode");

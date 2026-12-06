@@ -145,8 +145,10 @@ fn within(
     let canonical = match dunce::canonicalize(path) {
         Ok(c) => c,
         // Say "not found" only inside a boundary: outside it, the answer must not tell
-        // whether a path exists.
-        Err(e) if roots.iter().any(|r| lexically_inside(path, r)) => {
+        // whether a path exists. The roots are canonical, so the missing path is compared
+        // through its nearest existing ancestor's canonical form (on macOS a temporary
+        // folder under `/var` is `/private/var`).
+        Err(e) if roots.iter().any(|r| canonical_missing(path).starts_with(r)) => {
             return Err(io_failure(path, &e));
         }
         Err(_) => return Err(outside()),
@@ -187,8 +189,8 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// `path` with `.` and `..` removed (no file system access) starts with `root`.
-fn lexically_inside(path: &Path, root: &Path) -> bool {
+/// `path` with `.` and `..` removed (no file system access).
+fn lexically_normal(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -200,7 +202,21 @@ fn lexically_inside(path: &Path, root: &Path) -> bool {
             other => out.push(other),
         }
     }
-    out.starts_with(root)
+    out
+}
+
+/// A path that does not exist (or cannot be resolved), in canonical form: the canonical
+/// form of its nearest existing ancestor, with the rest of the (lexically normal) path
+/// joined on. An ancestor that is a link out of a root therefore stays outside it.
+fn canonical_missing(path: &Path) -> PathBuf {
+    let normal = lexically_normal(path);
+    for ancestor in normal.ancestors().skip(1) {
+        if let Ok(base) = dunce::canonicalize(ancestor) {
+            let rest = normal.strip_prefix(ancestor).unwrap_or(&normal);
+            return base.join(rest);
+        }
+    }
+    normal
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -244,5 +260,46 @@ mod tests {
             assert_eq!(base64(input.as_bytes()), expected);
         }
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+    }
+
+    fn code_of(r: RpcResult) -> i32 {
+        r.unwrap_err().code
+    }
+
+    /// The root is reached through a link (as `/var` is `/private/var` on macOS): a
+    /// missing file inside it is "not found", not "outside".
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_file_under_a_linked_root_is_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir_all(real.join("sub")).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let roots = [link.clone()];
+        for missing in [
+            link.join("missing.txt"),
+            link.join("sub/./../sub/missing.txt"),
+        ] {
+            let uri = zycode_ahp::file_uri(&missing.to_string_lossy());
+            let r = read(&json!({ "uri": uri }), &roots);
+            assert_eq!(code_of(r), codes::NOT_FOUND, "{}", missing.display());
+        }
+    }
+
+    /// A link inside the root that points out of it: a missing file behind it is
+    /// "outside", so the answer does not tell whether it exists there.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_file_behind_a_link_out_of_the_root_is_outside() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let elsewhere = tmp.path().join("elsewhere");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("out")).unwrap();
+        let uri = zycode_ahp::file_uri(&root.join("out/missing.txt").to_string_lossy());
+        let r = read(&json!({ "uri": uri }), &[root]);
+        assert_eq!(code_of(r), codes::PERMISSION_DENIED);
     }
 }

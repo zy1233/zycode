@@ -118,6 +118,8 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
     initialSubscriptions: ['ahp-root://'],
   });
   assert.equal(init.protocolVersion, '1.1.0');
+  // VS Code sends `completions` only after a character listed here.
+  assert.deepEqual(init.completionTriggerCharacters, ['/']);
   let root = init.snapshots[0].state;
   assert.equal(root.agents[0].provider, 'zycode');
   const rootSub = client.attachSubscription('ahp-root://');

@@ -445,3 +445,40 @@ both settings, and `completions` returned the agent's commands. Rust workspace: 
 **Not verified.** The Agents window itself (macOS, by the user; the H1 row of section 7):
 how it shows the two pickers and the model list, and whether it shows a completion's
 attachment as a chip. Windows, for `resourceRead` and its path checks.
+
+## 14. Phase H1 against the VS Code Agents window (macOS, 2026-12-06)
+
+VS Code 1.149.0, macOS 27.2.1 (arm64), the daemon of section 13 (universal2 build of
+`459d242`, then a local build with the fixes below) with the real Python agent and one
+configured model, trust set through the control port. Checked by the user in the window:
+
+| Item | Result |
+|---|---|
+| New session: pickers and models | Permissions and Thinking pickers; the model list has Default and the agent's model |
+| A prompt in Ask mode that calls `bash` | Text, the tool call, the permission question; after Allow, the result and the end of the turn. The H1 row of section 7 is met |
+| Settings in a running session | The window hides both pickers once the session has a turn, and sends no `session/configChanged`, although both properties are `sessionMutable` in the session state. The cause is in the window and not found |
+| Slash commands | Fixed (below); `/` lists the agent's commands, and a chosen one shows as a chip in the input |
+| `disposeSession` | The window creates a session when the new-session view opens and disposes it when unused; each one was disposed and its agent stopped. Deleting a session with a turn shows the host's refusal |
+| An untrusted folder | The window does not send the prompt and calls nothing on the host; the host's own refusal (`-32009`) checked with the TypeScript client |
+
+**Fixed in H1.**
+
+| Fault | Cause | Fix |
+|---|---|---|
+| `/` showed only VS Code's own commands; no `completions` call | the window sends `completions` only after a character listed in `initialize.completionTriggerCharacters`, and the host listed none | `completionTriggerCharacters: ["/"]` |
+| On macOS, a missing file inside the working directory got `-32009`, not `-32008` (two `ahp_endpoint.rs` tests failed there) | the roots are canonical (`/private/var/...`), and a path that cannot be canonicalized was compared as written (`/var/...`) | a missing path is compared through the canonical form of its nearest existing ancestor; a missing path behind a link out of the root is now "outside" too |
+| A refused request left no trace in the log | only internal errors were logged | one line per refused request: method and code, and the message except for `resource*` (it names a path); a missing file in `resource*` at info |
+
+**Seen in the log, not changed.** After a reload the window once called `createSession`
+without `workingDirectories` (`-32602`) and carried on. Before the first session of a
+folder exists, its `resourceRead` calls get `-32009`, because `resourceRead` reads only
+inside the working directory of a daemon session (section 13). `createResourceWatch` is
+still the only unsupported method.
+
+**Tests (verified on macOS arm64, 2026-12-06).** `cargo test -p zycode-ahp -p
+zycode-daemon` (two new unit tests in `resources.rs`; `ahp_endpoint.rs` and the conformance
+test check `completionTriggerCharacters`), `fmt` and `clippy -D warnings` clean; the
+conformance test with the mock engine and with the real Python agent.
+
+**Not verified.** Linux and Windows for the `resources.rs` change (path checks). Why the
+window hides the settings pickers of a running session. A second model in the model list.

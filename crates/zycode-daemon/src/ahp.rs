@@ -340,9 +340,7 @@ impl AhpHub {
         Some(match result {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string(),
             Err(err) => {
-                if err.code == codes::INTERNAL_ERROR {
-                    tracing::warn!(method, message = %err.message, "ahp: request failed");
-                }
+                log_refusal(method, &err);
                 error_frame(id, &err)
             }
         })
@@ -460,6 +458,9 @@ impl AhpHub {
             "serverInfo": { "name": "zycode-daemon", "version": env!("CARGO_PKG_VERSION") },
             "snapshots": snapshots,
             "environment": { "pathStyle": if cfg!(windows) { "windows" } else { "posix" } },
+            // The Agents window sends `completions` only after one of these characters;
+            // without them it never asks for the agent's slash commands.
+            "completionTriggerCharacters": ["/"],
         });
         if let Some(dir) = home_dir {
             result["defaultDirectory"] = json!(dir);
@@ -1160,6 +1161,27 @@ fn str_param<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcFailure> {
         .get(key)
         .and_then(Value::as_str)
         .ok_or_else(|| RpcFailure::new(codes::INVALID_PARAMS, format!("{key} is required")))
+}
+
+/// One log line for a request the host answers with an error, so a refusal (an untrusted
+/// folder, a session that is kept) shows in the log. The message of a `resource*` method
+/// names a path, so for those only the code is logged; a missing file there is routine
+/// (the Agents window probes for files) and logged at info.
+fn log_refusal(method: &str, err: &RpcFailure) {
+    if err.code == codes::METHOD_NOT_FOUND {
+        return; // Logged as "ahp: method not supported".
+    }
+    if method.starts_with("resource") {
+        if err.code == codes::NOT_FOUND {
+            tracing::info!(method, code = err.code, "ahp: request refused");
+        } else {
+            tracing::warn!(method, code = err.code, "ahp: request refused");
+        }
+    } else if err.code == codes::INTERNAL_ERROR {
+        tracing::warn!(method, message = %err.message, "ahp: request failed");
+    } else {
+        tracing::warn!(method, code = err.code, message = %err.message, "ahp: request refused");
+    }
 }
 
 fn error_frame(id: Value, err: &RpcFailure) -> String {
