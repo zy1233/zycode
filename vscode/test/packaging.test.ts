@@ -118,12 +118,14 @@ describe("pin-agent (the agent pins of a release)", () => {
       { name: "zycode-agent-darwin-x86_64-1.4.0.tar.gz", size: 3, sha256: "1".repeat(64) },
       { name: "zycode-daemon-linux-x86_64", size: 10, sha256: "e".repeat(64) },
       { name: "zycode-daemon-windows-x86_64.exe", size: 11, sha256: "2".repeat(64) },
+      { name: "zycode-daemon-macos-x86_64", size: 12, sha256: "3".repeat(64) },
     ];
     const next = pinnedAssets(withMac, "1.4.0", release);
     expect(next.targets["linux-x64"]?.daemon).toEqual({ asset: "zycode-daemon-linux-x86_64", size: 10, sha256: "e".repeat(64), program: "zycode-daemon" });
     expect(next.targets["win32-x64"]?.daemon?.program).toBe("zycode-daemon.exe");
-    // The release builds no daemon for Intel macOS: no daemon pin, and no error.
-    expect(next.targets["darwin-x64"]?.daemon).toBeUndefined();
+    // Intel Mac has its daemon too (release.yml builds macos-x86_64).
+    expect(next.targets["darwin-x64"]?.daemon).toEqual({ asset: "zycode-daemon-macos-x86_64", size: 12, sha256: "3".repeat(64), program: "zycode-daemon" });
+    expect(() => pinnedAssets(withMac, "1.4.0", release.filter((a) => a.name !== "zycode-daemon-macos-x86_64"))).toThrow(/zycode-daemon-macos-x86_64/);
     expect(() => pinnedAssets(withMac, "1.4.0", release.filter((a) => a.name !== "zycode-daemon-linux-x86_64"))).toThrow(/zycode-daemon-linux-x86_64/);
   });
 

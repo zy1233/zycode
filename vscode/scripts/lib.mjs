@@ -12,15 +12,12 @@ export const OUT_DIR = path.join(ROOT, "out");
 
 export const TARGETS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"];
 
-/**
- * The `zycode-daemon` asset of a release for each target (release.yml, job build-rust). The
- * release builds no daemon for Intel macOS, so darwin-x64 has none: there the Agents window needs
- * the setting `zycode.daemonPath`.
- */
+/** The `zycode-daemon` asset of a release for each target (release.yml, job build-rust). */
 export const DAEMON_RELEASE_ASSETS = {
   "linux-x64": "zycode-daemon-linux-x86_64",
   "linux-arm64": "zycode-daemon-linux-aarch64",
   "darwin-arm64": "zycode-daemon-macos-arm64",
+  "darwin-x64": "zycode-daemon-macos-x86_64",
   "win32-x64": "zycode-daemon-windows-x86_64.exe",
 };
 

@@ -102,7 +102,7 @@ A daemon that runs already without the endpoint (the zycode app or `zypi` starte
 
 Turn the setting off, or run **zycode: Stop using zycode in the Agents window**: the extension removes the host from VS Code, writes `"enabled": false` to `ahp.json`, and removes the `chat.remoteAgentHosts` entry and the `settingsSync.ignoredSettings` item that it added (only those). zycode in the Agents window removes them; if that window is not open, it does so the next time it opens. A daemon that runs keeps its endpoint until it stops.
 
-The Agents window shows every session of the daemon, also those of the zycode app. zycode keeps its own permission questions and project trust there. For a folder that zycode does not trust, the daemon asks the window for trust before a session starts there; VS Code answers yes by itself for a folder that it already trusts. The package of `darwin-x64` (Intel Mac) has no daemon: set `zycode.daemonPath`. Packages up to 1.16.0 have no daemon at all.
+The Agents window shows every session of the daemon, also those of the zycode app. zycode keeps its own permission questions and project trust there. For a folder that zycode does not trust, the daemon asks the window for trust before a session starts there; VS Code answers yes by itself for a folder that it already trusts. Packages up to 1.16.0 have no daemon: there, set `zycode.daemonPath`.
 
 ## Settings
 

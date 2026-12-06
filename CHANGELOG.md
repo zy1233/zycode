@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+This release prepares 1.4.0 (all version numbers are 1.4.0). It adds zycode as an agent host of the VS Code Agents window (preview, off by default): the daemon speaks the Agent Host Protocol (AHP), and the VS Code extension connects the two. The design and the test runs are in `docs/specs/2026-12-05-ahp-host-design.md`.
+
+### Added
+
+- **The daemon's AHP endpoint (`zycode-daemon`, new crate `zycode-ahp`; alpha)**: a WebSocket endpoint on `127.0.0.1` for AHP 1.1.0 clients such as the VS Code Agents window. It is off by default: `--ahp` or `--ahp-port <port>` turns it on, and so does the file `<home>/daemon/ahp.json` with `{"enabled": true}` (the VS Code extension writes it). The token is `<home>/daemon/ahp.token` (owner-only, separate from `daemon.token`); a connection without it gets HTTP 401, a browser origin that is not allowed gets 403. The daemon writes the port to `daemon.json` (`ahp_port`) and to `ahp.port`, and uses that port again at its next start. Each daemon session is an AHP session with one chat: the window lists the sessions (also those of the zycode app), creates and disposes sessions, sends prompts, cancels, answers the permission questions, and changes the model, the permission mode and the thinking level. The folder picker lists folders inside the home directory; `resourceRead` reads there and inside folders the user trusted, read-only. Reconnects replay the missed actions (or give snapshots), and a daemon restart is safe for a client.
+- **Steering and queued messages in the Agents window (AHP)**: a steering message goes to the running turn (`zycode/session/steer`); a queued message, or a steering message the turn did not use, starts the next turn.
+- **Tool calls in the Agents window (AHP)**: a `bash` call shows as a terminal call with its command, and its output goes live to an output terminal (the AHP terminal channel). The command takes no input: the agent runs it without a terminal and with stdin closed, as before. A finished `edit` or `write` has a diff view, and the session's **Changes** panel lists every file the agent changed, for the session and for each turn, with line counts.
+- **Trust prompt (AHP)**: a session in a folder that zycode does not trust asks the client for trust first (`vscode/requestWorkspaceTrust`). A yes records trust in the daemon's trust store, as the zycode app does. VS Code answers yes without a dialog for a folder it already trusts.
+- **Turn usage (AHP)**: the token numbers of a turn go to the window as `chat/usage`.
+- **`_meta["pi/toolName"]` on tool calls (ACP extension X12; Python and Rust agents)**: the tool's own name, for a client that maps calls to its own tool UI.
+- **Intel Mac daemon (Release)**: the Release workflow also builds `zycode-daemon-macos-x86_64` and `pi-rust-macos-x86_64`, so the VS Code package for `darwin-x64` can bundle the daemon too.
+
+### Changed
+
+- **New version numbers**: the nine Python packages, their `==` pins and `>=` floors, the TUI crates, the crates of `crates/` and the desktop app are `1.4.0`. The daemon protocol version (`PROTOCOL_VERSION`) does not change.
+- **The ACP `diff` of `write` has the written text (`pi-agent-cli`)**: before, its `newText` was the tool's status message. It now has the text the tool wrote (no `oldText`), up to 256 KiB; a larger write keeps the old form. Every ACP client of the agent sees this.
+- **The ACP `PromptResponse.usage` is filled (`pi-agent-cli`)**: the sum over the model calls of the prompt, from the provider's numbers only. `inputTokens` includes the cached tokens; `cachedReadTokens` and `cachedWriteTokens` say how many were cached; `totalTokens` is input plus output. (ACP marks this field UNSTABLE; a client that does not know it ignores it.)
+
+### Fixed
+
+- **A steer that the agent used or dropped just as it answered no longer stays pending (`zycode-daemon`)**: the daemon could report the steer as queued after the agent had already taken or dropped it, so other clients and later snapshots showed a pending steer that never went away.
+
 ## [1.3.0] - 2026-12-04
 
 This is a minor release. New installs keep their files in `~/.zycode`; an existing `~/.pi-python` stays in use until you run the new command `zycode migrate-home`. The agent also has the command name `zycode`. Four parts ship for the first time, as alpha: the desktop app with the daemon `zycode-daemon`, the Rust agent `pi-rust`, and the chat gateway `pi-chat-gateway-py` on PyPI. The release also adds a prebuilt `zypi` for Windows x86_64, smaller Linux downloads, one writer per chat, and fixes from the reviews of the chat gateway. All nine Python packages, the TUI, the crates and the desktop app move to `1.3.0`.
