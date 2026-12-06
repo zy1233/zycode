@@ -28,6 +28,7 @@ class Fake {
   readonly sockets: { url: string; open: () => void; close: () => void; closed: boolean }[] = [];
   readonly timers: { callback: () => void; ms: number; disposed: boolean }[] = [];
   api = true;
+  hostsSetting = true;
   answer: string | undefined = ADD_ENTRY;
   focused = true;
   ensureResult: EnsureResult = { kind: "ready", endpoint: ENDPOINT, started: true };
@@ -51,8 +52,12 @@ class Fake {
         this.registered.push(host);
         return { dispose: () => this.disposedRegistrations.push(host) };
       },
+      hostsSettingHere: () => this.hostsSetting,
       readUserSetting: (key) => this.user.get(key),
       writeUserSetting: async (key, value) => {
+        if (key === "chat.remoteAgentHosts" && !this.hostsSetting) {
+          throw new Error("Unable to write to User Settings because chat.remoteAgentHosts is not a registered configuration.");
+        }
         this.user.set(key, value);
       },
       ask: async (message) => {
@@ -263,6 +268,38 @@ describe("AgentsWindow", () => {
       expect(fake.user.get("chat.remoteAgentHosts")).toEqual([
         { name: "zycode", address: "127.0.0.1:8500/ahp", connectionToken: TOKEN },
       ]);
+    });
+
+    it("asks and writes only in the Agents window, where VS Code has chat.remoteAgentHosts", async () => {
+      // VS Code 1.149 on macOS (design doc section 18): an editor window refuses the write with
+      // "chat.remoteAgentHosts is not a registered configuration"; zycode in the Agents window can.
+      const editor = new Fake();
+      editor.api = false;
+      editor.hostsSetting = false;
+      const window = new AgentsWindow(editor.deps());
+      await window.refresh();
+      expect(editor.asked).toEqual([]);
+      expect(editor.user.size).toBe(0);
+      expect(editor.notes).toEqual([]);
+      expect(editor.sockets).toHaveLength(1);
+      expect(window.host).toBeUndefined();
+      // The command says where to go; it still writes nothing.
+      await window.refresh(true);
+      expect(editor.asked).toEqual([]);
+      expect(editor.user.size).toBe(0);
+      expect(editor.notes.at(-1)).toContain("open the Agents window");
+      // Turned off in an editor window: no write that VS Code would refuse.
+      editor.state.set(STATE_KEYS.entry, "127.0.0.1:8445/ahp");
+      editor.settings.enabled = false;
+      await window.refresh();
+      expect(editor.notes.filter((note) => note.includes("did not save"))).toEqual([]);
+      expect(editor.state.get(STATE_KEYS.entry)).toBe("127.0.0.1:8445/ahp");
+
+      const agents = new Fake();
+      agents.api = false;
+      await new AgentsWindow(agents.deps()).refresh();
+      expect(agents.asked).toEqual(["Add zycode to the Agents window?"]);
+      expect(agents.user.get("chat.remoteAgentHosts")).toHaveLength(1);
     });
 
     it("says so when VS Code does not take the setting", async () => {

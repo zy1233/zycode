@@ -8,7 +8,9 @@
  *   use it (Insiders with `--enable-proposed-api zycode.zycode`);
  * - else (Stable) offer, once, to add an entry to the user setting `chat.remoteAgentHosts`, and
  *   with the same yes add that setting to `settingsSync.ignoredSettings` (the entry holds the
- *   token in plain text). Nothing is written without the user's yes.
+ *   token in plain text). Nothing is written without the user's yes. VS Code registers
+ *   `chat.remoteAgentHosts` only in the Agents window, so only zycode in the Agents window asks
+ *   and writes; that is why `package.json` declares `capabilities.agentsWindow.supported`.
  * A WebSocket to the endpoint keeps the daemon from its idle exit while VS Code runs, and tells
  * when the daemon stops, so that the extension starts it again.
  *
@@ -79,6 +81,12 @@ export interface AgentsWindowDeps {
   };
   /** The proposed API, or `undefined` when this VS Code does not let zycode use it. */
   register(host: RemoteAgentHostEntry): { dispose(): void } | undefined;
+  /**
+   * Whether this window has the setting `chat.remoteAgentHosts`. VS Code 1.149 registers it only in
+   * the Agents window; an editor window cannot write it ("not a registered configuration").
+   * Missing means yes.
+   */
+  hostsSettingHere?(): boolean;
   /** The user's own value of a setting (user settings, not the folder's). */
   readUserSetting(key: string): unknown;
   writeUserSetting(key: string, value: unknown): Promise<void>;
@@ -106,6 +114,7 @@ export class AgentsWindow {
   private retryMs = FIRST_RETRY_MS;
   private lastProblem: string | undefined;
   private pendingOffer = false;
+  private notedNoHostsSetting = false;
   private running: Promise<void> | undefined;
   private again = false;
   private fromCommandAgain = false;
@@ -247,6 +256,17 @@ export class AgentsWindow {
       return;
     }
     if (!fromCommand && this.deps.state.get<boolean>(STATE_KEYS.declined)) return;
+    if (!this.hostsSettingHere()) {
+      // An editor window: only zycode in the Agents window can ask and write (it runs there too).
+      if (!this.notedNoHostsSetting) {
+        this.notedNoHostsSetting = true;
+        this.deps.log.info("Agents window: this window has no chat.remoteAgentHosts; zycode in the Agents window adds the entry");
+      }
+      if (fromCommand) {
+        void this.deps.notify("info", "zycode: open the Agents window. zycode asks there to add its agent host to chat.remoteAgentHosts.");
+      }
+      return;
+    }
     if (!this.deps.focused()) {
       this.pendingOffer = true;
       return;
@@ -326,7 +346,7 @@ export class AgentsWindow {
     }
     try {
       const entry = state.get<string>(STATE_KEYS.entry);
-      if (entry !== undefined) {
+      if (entry !== undefined && this.hostsSettingHere()) {
         await this.deps.writeUserSetting(
           REMOTE_AGENT_HOSTS_SETTING,
           withoutHostEntry(this.deps.readUserSetting(REMOTE_AGENT_HOSTS_SETTING), entry),
@@ -345,6 +365,10 @@ export class AgentsWindow {
       this.problem(`zycode: VS Code did not save the setting: ${message(error)}`);
     }
     await state.update(STATE_KEYS.declined, false);
+  }
+
+  private hostsSettingHere(): boolean {
+    return this.deps.hostsSettingHere?.() ?? true;
   }
 
   private drop(): void {

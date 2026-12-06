@@ -45,6 +45,9 @@
     "virtualWorkspaces": {
       "supported": false,
       "description": "zycode runs a program on the machine that holds your folder. A virtual workspace has no such folder."
+    },
+    "agentsWindow": {
+      "supported": true
     }
   },
   "activationEvents": [

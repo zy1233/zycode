@@ -425,6 +425,13 @@ describe("manifest contributions", () => {
     expect(manifest.enabledApiProposals).toBeUndefined();
   });
 
+  it("runs in the Agents window", () => {
+    // VS Code 1.149 runs an extension in the Agents window only when it declares this (or is on
+    // the product's list). Without it zycode never runs there, so neither the proposed API nor
+    // the settings entry reaches the Agents window (design doc section 18, macOS run).
+    expect(manifest.capabilities.agentsWindow).toEqual({ supported: true });
+  });
+
   it("offers ask, auto and always-approve in the setting, with ask as the default", () => {
     // always-approve is in the setting by the user's decision (2026-12-04). The scope test above
     // keeps it out of folder settings, so a repository cannot turn it on.

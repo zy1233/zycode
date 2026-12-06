@@ -713,3 +713,73 @@ No ACP or AHP wire item is new; `ahp.json` and `ahp.port` are files of the daemo
 - A release VSIX with a daemon: no release after 1.3.0 exists yet, so no daemon is pinned and
   `part 4` of the notices was made only in the run above.
 
+
+## 18. Phases H2–H4 in VS Code on macOS (2026-12-06)
+
+VS Code 1.149.0 Stable (`fd90a6d`, arm64), macOS 27.2.1 (arm64). The daemon is the debug
+build of `f3450fc` (`crates/target/debug/zycode-daemon`, through `zycode.daemonPath`) with the
+real Python agent of the checkout's `.venv` and the user's configured model; zycode home
+`~/.zycode`. VS Code Insiders is not installed on this Mac, so the proposed API was tried in
+Stable with `--enable-proposed-api zycode.zycode`. The H4 runs after the first one used a
+second VS Code instance with its own `--user-data-dir` and `--extensions-dir` (no sign-in),
+so the user's own VS Code and settings were not changed. `zycode.agentsWindow.enabled` was
+set by editing `settings.json` (the same as the command, which sets it): the commands were
+not run.
+
+**Mac tests (verified).** `cargo test -p zycode-daemon` passes. `npm ci && npm run check` in
+`vscode/` passes. `ZYCODE_DAEMON_BIN=../crates/target/debug/zycode-daemon npx vitest run
+test/agent-host.test.ts`: 20 tests pass, none skipped; the two tests that start the real
+daemon detached pass, so the extension's daemon start (detached process, `process.kill(pid,
+0)`, the owner-only `ahp.json`) works on macOS.
+
+**V1: the proposed API.**
+
+| Check | Result |
+|---|---|
+| Stable 1.149 with `--enable-proposed-api zycode.zycode` and `enabledApiProposals: ["remoteAgentHost"]` | Allowed. Development mode: the log has "starting …zycode-daemon (setting)", "daemon started", "registered the host 127.0.0.1:65528/ahp with VS Code". `ahp.json` is `{"enabled": true}`; `daemon.json` has `ahp_port` 65528 and `ahp.port` is 65528. No modal; `settings.json` gets no `chat.remoteAgentHosts` |
+| Does the Agents window list it? (development mode, as built in H4) | **No.** The Agents window has its own extension host, and the editor window's registration is not seen there (its log: `[RemoteAgentHost] Reconciling: desired=[]`). The Agents window runs only extensions that VS Code allows there: those in `product.json` `sessionsWindowAllowedExtensions`, those that the user allows (`extensions.supportAgentsWindow`), and those that declare `capabilities.agentsWindow.supported: true` in `package.json` (`canExecuteOnSessionsWindow`). zycode declared nothing, so it did not run there; an extension in development mode never runs there |
+| With the fix (below), installed package with the proposal, `--enable-proposed-api` | zycode runs in both windows and each registers the host. The Agents window: `Registered agent zycode from 127.0.0.1:65528/ahp`, `Connected`; its remote picker lists **zycode — Connected**. Selecting it gives the host's folder picker ("Select Folder on zycode", read through AHP) |
+| Daemon killed | Both windows' extensions start it again 2 s later; one daemon (pid 2913) on the same port 65528. The Agents window: "Transport lost", one failed attempt, "Reconnected" 3 s after the kill |
+| Setting turned off | Both windows: `Disconnecting from 127.0.0.1:65528/ahp`; `ahp.json` is `{"enabled": false}` |
+
+**V2: Stable without the proposed API.**
+
+| Check | Result |
+|---|---|
+| Daemon without AHP runs (started by hand with `ahp.json` false), then the setting is turned on (D10) | Info message: "zycode: the zycode daemon that runs now (process 3147, started by the zycode app or zypi) does not serve the Agents window. It does from its next start. …". No new daemon. After that daemon was stopped, the extension started one with AHP 12 s later (the 30 s check) |
+| `registerRemoteAgentHost` | Throws "Extension 'zycode.zycode' CANNOT use API proposal: remoteAgentHost"; the fallback runs |
+| The modal | "Add zycode to the Agents window?", with the detail text of `agents-window.ts`, buttons Cancel and **Add to settings** |
+| Add to settings, in an editor window (as built in H4) | **Fails**: "zycode: VS Code did not save the setting: Unable to write to User Settings because chat.remoteAgentHosts is not a registered configuration." The sync item was already written. VS Code 1.149 registers `chat.remoteAgentHosts` only in the Agents window's workbench (`sessions.desktop.main.js`), not in the editor's |
+| Add to settings, in the Agents window | Works: the entry `zycode` (`127.0.0.1:65528/ahp`, with the token) is added after the user's own entry, `settingsSync.ignoredSettings` gets `chat.remoteAgentHosts`; the Agents window connects at once and lists **zycode — Connected** |
+| With the fix: the setting turned on in an editor window | The editor window does not ask and writes nothing (log: "this window has no chat.remoteAgentHosts; zycode in the Agents window adds the entry"); the Agents window asks when it opens, and the yes adds both items |
+| Setting turned off | The entry and the sync item that zycode added are removed; the user's own entry (`mine`) and own sync item (`editor.fontSize`) stay. No error in the editor window |
+
+**Faults found and fixed.**
+
+| Fault | Cause | Fix |
+|---|---|---|
+| zycode never runs in the Agents window, so neither the API registration nor the settings entry reaches it | VS Code runs an extension in the Agents window only when it declares support (or is on the product's list, or the user allows it) | `package.json`: `capabilities.agentsWindow.supported: true`. Test: `packaging.test.ts` "runs in the Agents window" |
+| The Stable fallback asks in the editor window and the write fails there | `chat.remoteAgentHosts` is a registered setting only in the Agents window | The extension asks and writes only where the setting is registered (`inspect(...).defaultValue` is defined; its default is `[]`). An editor window logs this once; from the command it says "open the Agents window". Off writes the entry only there too. Test: `agents-window.test.ts` "asks and writes only in the Agents window" (fails on the H4 code) |
+
+Seen and noted: the Agents window uses its own profile (`profiles/builtin/agents`), which
+shares settings and extensions with the default profile but has its own global state. So the
+"what zycode added" records of the Agents window and of an editor window are separate; with
+the fix all writes happen in the Agents window, which removes them. If the setting is turned
+off while no Agents window is open, the entry stays until an Agents window opens (not run).
+
+**V3: H2 and H3 in the Agents window.** Not run yet: a prompt needs typing in VS Code, which
+the automation of this run cannot do. The host, a session folder and VS Code's trust dialog
+were reached by clicks: choosing a folder of the zycode host that VS Code does not trust
+shows VS Code's own dialog ("Do you trust the authors of the files in this folder?", "This
+folder is hosted on the remote agent environment zycode"); after **Trust Folder & Continue**
+the new-session view shows the folder's files (read through AHP) and the Permissions and
+Thinking pickers.
+
+**Tests (verified on macOS arm64, 2026-12-06).** `npm run check` in `vscode/` (typecheck,
+lint, 545 tests) passes after the fix; `scripts/tests/test_repo_policy.py` passes.
+
+**Not verified.** VS Code Insiders. Windows and Linux in VS Code. The commands **Use zycode in
+the Agents window** and **Stop using zycode in the Agents window** (the setting was edited
+instead). The user's own VS Code profile with a GitHub sign-in (the second instance had no
+sign-in). Turning the setting off with no Agents window open. Everything of V3 after the
+trust dialog.

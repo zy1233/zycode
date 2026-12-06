@@ -2,7 +2,7 @@ import fs from "node:fs";
 
 import * as vscode from "vscode";
 
-import type { RemoteAgentHostEntry } from "../core/agent-host.js";
+import { REMOTE_AGENT_HOSTS_SETTING, type RemoteAgentHostEntry } from "../core/agent-host.js";
 import { AgentsWindow, type AgentsWindowSettings, openSocket } from "../core/agents-window.js";
 import { resolveAgentHome } from "../core/first-run.js";
 import type { Logger } from "../core/host.js";
@@ -55,6 +55,8 @@ export function createAgentsWindow(context: vscode.ExtensionContext, log: Logger
     },
     state: context.globalState,
     register: (host) => registerWithApi(log, host),
+    // A registered setting has a default (`[]`); in an editor window of VS Code 1.149 it has none.
+    hostsSettingHere: () => vscode.workspace.getConfiguration().inspect(REMOTE_AGENT_HOSTS_SETTING)?.defaultValue !== undefined,
     readUserSetting: (key) => vscode.workspace.getConfiguration().inspect(key)?.globalValue,
     writeUserSetting: async (key, value) => {
       await vscode.workspace.getConfiguration().update(key, value, vscode.ConfigurationTarget.Global);
