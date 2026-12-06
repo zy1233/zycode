@@ -1357,11 +1357,20 @@ async fn handle_acp_notification(
                         let exit_code = meta
                             .and_then(|m| m.pointer("/terminal_exit/exit_code"))
                             .and_then(Value::as_i64);
+                        let output = if has_terminal_content(update) {
+                            update
+                                .get("content")
+                                .map(acp_content_text)
+                                .filter(|t| !t.is_empty())
+                        } else {
+                            None
+                        };
                         bus.emit(SessionEventKind::ToolEnd {
                             tool_call_id: id,
                             status: status.to_owned(),
                             diffs,
                             exit_code,
+                            output,
                         })
                         .await;
                     }
@@ -1599,6 +1608,7 @@ impl MockWorker {
                         status: "completed".to_owned(),
                         diffs: Vec::new(),
                         exit_code: Some(0),
+                        output: None,
                     })
                     .await;
                 format!("Approved ({decision}) and ran `{cmd}`.")
@@ -1628,6 +1638,7 @@ impl MockWorker {
                         new_text: "one\nb\nthree\nfour\n".to_owned(),
                     }],
                     exit_code: None,
+                    output: None,
                 })
                 .await;
             let msg = format!("Edited {path}.");
@@ -1852,22 +1863,37 @@ mod tests {
         );
     }
 
+    /// The mock engine lists its models but reports no current model, so a client shows the
+    /// configured model (ADE E2E 4 waits for it after the setup wizard; review 48f).
+    #[test]
+    fn the_mock_engine_lists_models_and_reports_no_current_model() {
+        let mut meta = bare_meta();
+        mock_agent_options(&mut meta);
+        assert_eq!(meta.model, None);
+        let ids: Vec<&str> = meta.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["mock-small", "mock-large"]);
+    }
+
+    fn bare_meta() -> zycode_protocol::SessionMeta {
+        zycode_protocol::SessionMeta {
+            session_id: "s".to_owned(),
+            cwd: "/tmp".to_owned(),
+            status: zycode_protocol::SessionStatus::Idle,
+            engine: "python-acp".to_owned(),
+            model: None,
+            thinking_level: "off".to_owned(),
+            permission_mode: "ask".to_owned(),
+            worktree_path: None,
+            models: Vec::new(),
+            thinking_levels: Vec::new(),
+            commands: Vec::new(),
+        }
+    }
+
     fn steer_bus() -> SessionBus {
         SessionBus::new(
             "epoch".to_owned(),
-            zycode_protocol::SessionMeta {
-                session_id: "s".to_owned(),
-                cwd: "/tmp".to_owned(),
-                status: zycode_protocol::SessionStatus::Idle,
-                engine: "python-acp".to_owned(),
-                model: None,
-                thinking_level: "off".to_owned(),
-                permission_mode: "ask".to_owned(),
-                worktree_path: None,
-                models: Vec::new(),
-                thinking_levels: Vec::new(),
-                commands: Vec::new(),
-            },
+            bare_meta(),
             crate::session_bus::RingConfig::default(),
         )
     }
@@ -2042,25 +2068,49 @@ mod tests {
                         "terminal_output": { "terminal_id": "c1",
                             "data": "two\nCommand exited with code 3" },
                         "terminal_exit": { "terminal_id": "c1", "exit_code": 3 } } }),
+                // All output went out while it ran: the final update has the text again in
+                // its content, and no new part. The text must not come twice (review 48d).
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c2",
+                    "status": "in_progress", "content": [terminal, text("hello\n")],
+                    "_meta": { "terminal_output": { "terminal_id": "c2", "data": "hello\n" } } }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c2",
+                    "status": "completed", "content": [terminal, text("hello\n")],
+                    "_meta": { "terminal_exit": { "terminal_id": "c2", "exit_code": 0 } } }),
+                // Another agent's form: a string `rawOutput` while the call runs (48c).
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c3",
+                    "status": "in_progress", "rawOutput": "raw part" }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c3",
+                    "status": "completed" }),
             ],
         )
         .await;
         let kinds: Vec<_> = events
             .iter()
             .map(|e| match e {
-                SessionEventKind::ToolUpdate { chunk, .. } => format!("update {chunk:?}"),
+                SessionEventKind::ToolUpdate {
+                    tool_call_id,
+                    chunk,
+                } => format!("{tool_call_id} update {chunk:?}"),
                 SessionEventKind::ToolEnd {
-                    status, exit_code, ..
-                } => format!("end {status} {exit_code:?}"),
+                    tool_call_id,
+                    status,
+                    exit_code,
+                    output,
+                    ..
+                } => format!("{tool_call_id} end {status} {exit_code:?} {output:?}"),
                 other => format!("{other:?}"),
             })
             .collect();
         assert_eq!(
             kinds,
             [
-                "update \"one\\n\"",
-                "update \"two\\nCommand exited with code 3\"",
-                "end failed Some(3)",
+                "c1 update \"one\\n\"",
+                "c1 update \"two\\nCommand exited with code 3\"",
+                "c1 end failed Some(3) Some(\"one\\ntwo\\nCommand exited with code 3\")",
+                "c2 update \"hello\\n\"",
+                "c2 end completed Some(0) Some(\"hello\\n\")",
+                "c3 update \"raw part\"",
+                "c3 end completed None None",
             ]
         );
     }

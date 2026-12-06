@@ -250,6 +250,11 @@ pub enum SessionEventKind {
         /// (`_meta.terminal_exit.exit_code` of the final `tool_call_update`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         exit_code: Option<i64>,
+        /// The final text of a call that streams to a terminal (the text blocks of the final
+        /// `content`), when the agent sends one. The streamed parts can differ from it: the
+        /// agent's `bash` tool sends a window of its last output, not every part.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
     },
     MessageCommitted {
         message: CommittedMessage,

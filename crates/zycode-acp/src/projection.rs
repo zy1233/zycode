@@ -78,6 +78,9 @@ fn result_text(content: &[ContentBlock]) -> String {
     content.iter().filter_map(ContentBlock::as_text).collect()
 }
 
+/// The exit code of a `bash` call: 0 for a success, else the code the tool reported, else 1.
+/// A call the tool stopped (a timeout, an abort, the output limit) has no code of its own; it
+/// gets 1, because X6 sends `_meta.terminal_exit.exit_code` as an integer (a known limit).
 fn exit_code(details: &Value, text: &str, is_error: bool) -> i64 {
     if !is_error {
         return 0;
@@ -91,6 +94,9 @@ fn exit_code(details: &Value, text: &str, is_error: bool) -> i64 {
         .and_then(|c| c[1].parse().ok())
         .unwrap_or(1)
 }
+
+/// The largest `write` whose text the agent sends as a diff (UTF-8 bytes), as in pi-python.
+const MAX_WRITE_DIFF_BYTES: usize = 256 * 1024;
 
 fn tool_call_start(
     id: &str,
@@ -144,12 +150,33 @@ fn tool_call_update(
 }
 
 /// The content of a finished `edit` / `write` (a diff when there is one) or of another tool.
-fn result_content(name: &str, args: &Value, result: &ToolResult) -> Option<Vec<Value>> {
+/// The same rules as pi-python's `_result_content`: a failed `edit` or `write` changed
+/// nothing, so it has its message and no diff; a `write` shows the text it wrote (no
+/// `oldText`), or its message when that text is over `MAX_WRITE_DIFF_BYTES`.
+fn result_content(
+    name: &str,
+    args: &Value,
+    result: &ToolResult,
+    is_error: bool,
+) -> Option<Vec<Value>> {
     let path = args
         .get("path")
         .and_then(Value::as_str)
         .or_else(|| result.details.get("path").and_then(Value::as_str));
     let text = result_text(&result.content);
+    let message = || (!text.is_empty()).then(|| vec![tool_content(&text)]);
+    if is_error && matches!(name, "edit" | "write") {
+        return message();
+    }
+    if name == "write"
+        && let Some(path) = path
+        && let Some(written) = args.get("content").and_then(Value::as_str)
+    {
+        if written.len() <= MAX_WRITE_DIFF_BYTES {
+            return Some(vec![diff_content(path, written, None)]);
+        }
+        return message();
+    }
     if matches!(name, "edit" | "write")
         && let Some(path) = path
     {
@@ -336,7 +363,7 @@ impl Projector {
                     vec![tool_call_update(
                         tool_call_id,
                         status,
-                        result_content(tool_name, &args, result),
+                        result_content(tool_name, &args, result, *is_error),
                         Some(raw_output(result)),
                         None,
                     )]
@@ -443,5 +470,51 @@ mod tests {
         assert_eq!(tool_title("grep", &json!({"pattern": "x"})), "grep x");
         assert_eq!(tool_title("ls", &json!({})), "ls .");
         assert_eq!(tool_title("mystery", &json!({})), "mystery");
+    }
+
+    #[test]
+    fn the_bash_exit_code_is_the_tools_or_1() {
+        assert_eq!(exit_code(&Value::Null, "done", false), 0);
+        assert_eq!(
+            exit_code(&Value::Null, "x\n\nCommand exited with code 3", true),
+            3
+        );
+        assert_eq!(exit_code(&json!({"exit_code": 4}), "", true), 4);
+        // The tool stopped the command: X6 has an integer, so 1 (a known limit, as in pi-python).
+        assert_eq!(
+            exit_code(
+                &Value::Null,
+                "start\n\nCommand timed out after 1 seconds",
+                true
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn a_write_shows_its_text_and_a_failed_call_its_message() {
+        let write = |content: &str| json!({"path": "a.txt", "content": content});
+        let ok = ToolResult::text("Successfully wrote 6 bytes to a.txt");
+        assert_eq!(
+            result_content("write", &write("hello\n"), &ok, false),
+            Some(vec![diff_content("a.txt", "hello\n", None)])
+        );
+        let message = Some(vec![tool_content("Successfully wrote 6 bytes to a.txt")]);
+        let big = "é".repeat(MAX_WRITE_DIFF_BYTES / 2 + 1);
+        assert_eq!(result_content("write", &write(&big), &ok, false), message);
+        let fits = "é".repeat(MAX_WRITE_DIFF_BYTES / 2);
+        assert_eq!(
+            result_content("write", &write(&fits), &ok, false),
+            Some(vec![diff_content("a.txt", &fits, None)])
+        );
+        let failed = ToolResult::text("Could not find the text in a.txt")
+            .with_details(json!({"oldText": "a", "newText": "b"}));
+        for tool in ["edit", "write"] {
+            assert_eq!(
+                result_content(tool, &write("b"), &failed, true),
+                Some(vec![tool_content("Could not find the text in a.txt")]),
+                "{tool}"
+            );
+        }
     }
 }

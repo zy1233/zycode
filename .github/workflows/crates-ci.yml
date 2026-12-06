@@ -13,6 +13,7 @@ on:
     paths:
       - "crates/**"
       - "packages/pi-agent-cli/pi_agent_cli/**"
+      - "pi_agent_core/coding_tools/**"
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
       - "tests/conformance/jsonl_v3/**"
@@ -26,6 +27,7 @@ on:
     paths:
       - "crates/**"
       - "packages/pi-agent-cli/pi_agent_cli/**"
+      - "pi_agent_core/coding_tools/**"
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
       - "tests/conformance/jsonl_v3/**"

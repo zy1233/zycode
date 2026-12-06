@@ -846,9 +846,9 @@ VS Code source read for this: 1.149 (`changesets.ts`, `agentHostChangesets.ts`,
 | Item | Choice |
 |---|---|
 | Channel | At its first output, a running `bash` call gets the terminal `ahp-terminal:/<daemon session id>/<tool call id>`. `chat/toolCallContentChanged` puts a `terminal` content on the call (`isPty: false`); VS Code then attaches an output terminal to it. The state: `lifecycle {status: "running"}`, `claim {kind: "session", session, chat, turnId, toolCallId}`, `cwd` (the session's folder), `isPty: false` |
-| Output | Output goes out as `terminal/data`. The H3 text content of a running call (`chat/toolCallContentChanged` with text) is gone for `bash`; other tools keep it. A terminal keeps at most 1 MiB; then it gets one note, "[zycode: more output is in the tool result]", and the rest is only in the tool result |
-| End | `terminal/exited` with the exit code (the agent's `_meta.terminal_exit.exit_code` when it sends one, §19.7; else 0 for a success, else the code from the tool's "exited with code N" message), then `chat/toolCallComplete`, whose content is the terminal content with `result {preview, truncated, exitCode}` and then the output text |
-| Limits | At most 32 terminals for each session; the oldest is dropped (its URI is then `-32001`) |
+| Output | Output goes out as `terminal/data`. The H3 text content of a running call (`chat/toolCallContentChanged` with text) is gone for `bash`; other tools keep it. A terminal keeps at most 1 MiB; then it gets one note, "[zycode: more output is in the tool result]", and the rest is only in the tool result. Limit (§19.7, round 2): the live parts are exact only while the output fits in the `bash` tool's window (the last 2000 lines or 50 KiB). Past it, the agent's parts (X6) are not exact and the live terminal shows a garbled middle; the result is right, because it comes from the final text |
+| End | `terminal/exited` with the exit code (the agent's `_meta.terminal_exit.exit_code` when it sends one, §19.7; else 0 for a success, else the code from the tool's "exited with code N" message), then `chat/toolCallComplete`, whose content is the terminal content with `result {preview, truncated, exitCode}` and then the output text. When the agent sends a final text for the call (the `output` of `tool_end`, §19.7 round 2), the preview and the text come from it, not from the live parts. A command that the tool stopped (a timeout, an abort) gets exit code 1 from the agent (registry X6) |
+| Limits | At most 32 terminals for each session; the oldest terminal whose command has exited is dropped (its URI is then `-32001`). A running terminal is never dropped, so a session can have more than 32 while more than 32 commands run (§19.7, round 2) |
 | Input | **Not built.** The `bash` tool of the agent runs the command without a PTY and with stdin closed (`/dev/null`), as `pi` does (faithful port). So a running command can take no input from any client. A `terminal/input` (and any other client action on the terminal) is rejected: "zycode runs shell commands without a terminal: they take no input". Input needs a PTY in the core tool and an ACP extension item to carry it; not decided |
 
 ### 19.3 F3: steering at the end of a run
@@ -980,3 +980,25 @@ Python agent. Python: 7302 passed, 22 skipped; `ruff check` and `ruff format --c
 above); a raise of the daemon `PROTOCOL_VERSION` for the additive events; the scope of
 `zycode.agentsWindow.enabled` (application or machine); what an uninstall removes; whether
 `publish-pypi` waits for `build-rust` in `release.yml`.
+
+**Round 2 of the review (2026-12-06).** The second review found nothing that blocks the release
+and nine smaller items (42–50). Each claim was checked before a change.
+
+| Item | Result |
+|---|---|
+| 42: `bash` output past the tool's window | **Partly fixed, limit recorded.** The `bash` tool sends snapshots of the last 2000 lines or 50 KiB; the agents (Python and Rust) send `text[offset:]` of each snapshot as the new part (X6). Past the window that part is not exact. Fixed: `tool_end` has a new optional field `output`, the final text of a call with terminal content (`engine.rs`), and the projection takes the preview and the result text from it (`on_tool_end`). Checked with the real Python agent, 3000 numbered lines: the preview and the text are lines 1001–3000 in order, with the footer. Not fixed: the live terminal (and the desktop app's running tool card, and the VS Code extension's terminal view) still shows a garbled middle past the window. A fix in the agent needs its own design: a snapshot past the window can drop its last newline, so the agent cannot know the new text to one character. Recorded as a follow-up; registry X6 has the limit |
+| 43: `pi-rust` `write` diff | **Fixed.** `result_content` in `crates/zycode-acp/src/projection.rs` has the rules of pi-python: a `write` has a diff with the written text (up to 256 KiB of UTF-8, no `oldText`), a larger one and a failed `edit` or `write` have the tool's message as text. Tests: a unit test and `stdio_tools.rs` (an allowed and a denied `write`) |
+| 44: `zycode-client` and `turn_usage` | **Text fixed** (CHANGELOG): an older `zycode-client` does not know `turn_usage`, drops the frame and reports a gap. Whether to raise `PROTOCOL_VERSION` stays open for the owner |
+| 45: exit code 1 for a timeout or an abort | **Not changed; recorded.** X6 sends `exit_code` as an integer, and Zed reads it as one; how Zed reads `null` or a missing value was not found in Zed's source. So the agents keep 1 (registry X6). The projection leaves `exitCode` out when an agent sends no code and the text has none (test) |
+| 46: a running terminal dropped at the limit | **Fixed** (Limits row above; test `a_running_terminal_is_not_dropped_at_the_limit`) |
+| 47: a silent command | **Recorded.** A `bash` call with no approval question and no output stays at `toolCallStart`: `toolCallReady` and the terminal come with its first output or its end. The agents send no `in_progress` update before output, so the daemon has nothing to show. Not changed |
+| 48: guards with no test | **Tests added**: the exit-code order (agent, then text, then status), the cut of other tools' output at a character boundary, a string `rawOutput`, no doubled text when the final update has both a part and a text, a failed `edit` and `write` (live and replay, Python), the mock engine with no current model. Not added: (g) the session model in `chat/usage` |
+| 49: conformance and CI | **Fixed**: the mock run checks the mock's text (`$ echo hello`); `pi_agent_core/coding_tools/**` starts `crates-ci.yml`. Not added: a real-agent case with exit 3; the daemon unit test `shell_output_and_exit_code_come_from_the_terminal_meta` catches a missing read of the code |
+| 50: PR body | Fixed |
+
+**Verified on Linux (2026-12-06), round 2.** Rust workspace: all tests pass (`zycode-ahp` 49,
+the daemon's unit tests 17, `ahp_endpoint.rs` 15, `zycode-acp` 11 and `stdio_tools.rs` 21);
+`fmt --check` and `clippy -D warnings` clean. The conformance test passes with the mock engine
+and with the real Python agent. The 3000-line run of item 42 with the real Python agent, the
+daemon and the official client. Python: 7308 passed, 22 skipped; `ruff check` and
+`ruff format --check` clean. Not verified: Windows, macOS, the Agents window, Zed.

@@ -12,7 +12,7 @@
 ## 0. Summary
 
 - **What is here.** Eight items. Four have a standard equivalent and stay as legacy items: X1, X4, X7 and X8. Four have none: X2, X3, X5 and X6.
-- **Who reads what.** The agent reads X1, X2, X7 and X8. The pager reads X4 and X5. The VS Code extension (`vscode/`) sends X1 and X8, and reads X3 and X5. Zed reads X6. No code in this repository reads X6.
+- **Who reads what.** The agent reads X1, X2, X7 and X8. The pager reads X4 and X5. The VS Code extension (`vscode/`) sends X1 and X8, and reads X3 and X5. Zed reads X6; in this repository the VS Code extension and the daemon `zycode-daemon` read it too.
 - **The gap.** No item is negotiated in `initialize` (rule 5). No item that has a Rust party has its type in `pi-acp-lib` (rule 4). Section 4 has the facts. The owner decided on 2026-11-05 that rules 4 and 5 apply to new items only (section 7), so the eight items stay as they are. This document changes no behaviour.
 - **Not in the register.** The pager sends and reads keys that the agent does not use (section 5). They are not part of the contract.
 
@@ -122,15 +122,15 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 - **Wire.** Keys in the `_meta` of `tool_call` and `tool_call_update` notifications, agent to client. Only the `bash` tool has them. The convention is Zed's. It is not ACP's and not ours. Zed reads the keys in `crates/agent_servers/src/acp.rs` (repository `zed-industries/zed`) and shows a read-only terminal.
 - **Schema, live.**
   - `tool_call`, status `pending`: `terminal_info = {"terminal_id": <tool call id>, "cwd": <string>}`. `cwd` is present when the agent knows it. The `content` has a `terminal` item with the same id.
-  - `tool_call_update`, status `in_progress`: `terminal_output = {"terminal_id": <id>, "data": <text that is new since the last update>}`. The agent sends it only when there is new text.
+  - `tool_call_update`, status `in_progress`: `terminal_output = {"terminal_id": <id>, "data": <text that is new since the last update>}`. The agent sends it only when there is new text. Limit: the `bash` tool's running updates are a window of the last 2000 lines or 50 KiB of the output. While the output fits in the window, `data` is exactly the new text. After the window starts to move, the agent cannot know where the new text starts, so `data` is not exact: a client that appends the parts shows a garbled middle. The final `content` (and `terminal_output` on replay) has the tool's final text, which is correct. A fix in the agent needs a design of its own (the window can drop the last newline, so the size of the new text is not known to one character).
   - `tool_call_update`, status `completed` or `failed`: `terminal_exit = {"terminal_id": <id>, "exit_code": <integer>}`, and `terminal_output` when some text is not sent yet.
 - **Schema, replay.** The replayed `tool_call` has `terminal_info` with no `cwd`. The replayed result has `terminal_output` with the whole text, and `terminal_exit`. All of them also have `isReplay` (X5).
-- **`exit_code`.** It is 0 when the call is not an error. Otherwise it is the `exit_code` that the tool gives, or else the number in the text `Command exited with code N`, or else 1. The agent never sends `signal`.
+- **`exit_code`.** It is 0 when the call is not an error. Otherwise it is the `exit_code` that the tool gives, or else the number in the text `Command exited with code N`, or else 1. The fallback 1 also covers a command that the tool stopped (a timeout, an abort): such a command has no exit code, but the agent sends 1 because Zed reads an integer and how Zed reads `null` was not checked. The agent never sends `signal`. The Rust agent (`pi-rust`, `crates/zycode-acp/src/projection.rs`) uses the same rule.
 - **Text.** Each update also has the output text in `content`. A client that ignores the keys shows the same output.
 - **Capability.** Zed sends `clientCapabilities._meta.terminal_output = true`. The agent does not read it. It sends the keys to every client.
 - **Sent by.** `project_event` and `project_message_replay` in `events.py`.
-- **Read by.** Zed, which is outside this repository. No code in this repository reads these keys. The pager does not.
-- **Tests.** `test_acp_agent.py` (`test_project_event_bash_lifecycle_terminal_meta`, `test_project_message_replay_bash`).
+- **Read by.** Zed, which is outside this repository. The VS Code extension (`vscode/src/core/tool-calls.ts`: it appends `terminal_output.data` and reads `exit_code` when it is a number). The daemon `zycode-daemon` (`engine.rs`: `terminal_output.data` becomes its `tool_update` event, `terminal_exit.exit_code` the `exit_code` of `tool_end`; the final text of a call with a terminal goes to the `output` of `tool_end`, so the AHP result does not depend on the parts). The pager does not.
+- **Tests.** `test_acp_agent.py` (`test_project_event_bash_lifecycle_terminal_meta`, `test_project_message_replay_bash`, `test_the_bash_exit_code_is_the_tools_or_1`); `crates/zycode-acp/src/projection.rs` (`the_bash_exit_code_is_the_tools_or_1`); the daemon's `shell_output_and_exit_code_come_from_the_terminal_meta` (`engine.rs`).
 - **Status.** In use. ACP has the `terminal/*` methods, but with them the client runs the command. Here the agent runs it, so there is no standard equivalent. No decision in the plan names this item.
 
 ### X7. `_meta.yoloMode` and `_meta.autoMode`

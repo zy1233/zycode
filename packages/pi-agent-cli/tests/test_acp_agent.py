@@ -708,6 +708,41 @@ def test_project_event_bash_lifecycle_terminal_meta():
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "is_error", "expected"),
+    [
+        ("done\n", False, 0),
+        ("x\n\nCommand exited with code 3", True, 3),
+        # The tool stopped the command: it has no code of its own. X6 sends an integer,
+        # so 1 (review 45: a known limit; Zed's handling of null is not verified).
+        ("start\n\nCommand timed out after 1 seconds", True, 1),
+        ("start\n\nCommand aborted", True, 1),
+    ],
+)
+def test_the_bash_exit_code_is_the_tools_or_1(text: str, is_error: bool, expected):
+    from pi_agent_cli.events import project_message_replay
+    from pi_agent_core.messages import ToolResultMessage
+    from pi_agent_core.types import AgentToolResult, ToolExecutionEndEvent
+
+    end = ToolExecutionEndEvent(
+        tool_call_id="b1",
+        tool_name="bash",
+        result=AgentToolResult(content=[{"type": "text", "text": text}], details=None),
+        is_error=is_error,
+    )
+    (live,) = project_event(end)
+    assert live.field_meta["terminal_exit"] == {"terminal_id": "b1", "exit_code": expected}
+    replayed = ToolResultMessage(
+        toolCallId="b1",
+        toolName="bash",
+        content=[{"type": "text", "text": text}],
+        isError=is_error,
+    )
+    (replay,) = project_message_replay(replayed)
+    assert replay.field_meta["terminal_exit"] == {"terminal_id": "b1", "exit_code": expected}
+    assert replay.status == ("failed" if is_error else "completed")
+
+
 def test_project_message_replay_bash():
     from pi_agent_cli.events import project_message_replay
     from pi_agent_core.messages import AssistantMessage, ToolResultMessage
@@ -1590,6 +1625,42 @@ def test_project_event_write_diff_has_the_written_text():
     block = run("write_5", "hello\n", is_error=True)
     assert block.type == "content"
     assert block.content.text == "Is a directory: a.txt"
+
+
+@pytest.mark.parametrize("tool", ["edit", "write"])
+def test_a_failed_edit_or_write_has_its_message_and_no_diff(tool: str):
+    """Review 48e: live and in a replay, a failed call wrote nothing: no ``diff``."""
+    from pi_agent_cli.events import project_message_replay
+    from pi_agent_core.messages import ToolResultMessage
+    from pi_agent_core.types import (
+        AgentToolResult,
+        ToolExecutionEndEvent,
+        ToolExecutionStartEvent,
+    )
+
+    args = {"path": "a.txt", "oldText": "a", "newText": "b", "content": "b\n"}
+    message = "Could not find the text in a.txt"
+    details = {"diff": "-a\n+b", "path": "a.txt", "oldText": "a", "newText": "b"}
+    list(project_event(ToolExecutionStartEvent(tool_call_id="f1", tool_name=tool, args=args)))
+    end = ToolExecutionEndEvent(
+        tool_call_id="f1",
+        tool_name=tool,
+        result=AgentToolResult(content=[{"type": "text", "text": message}], details=details),
+        is_error=True,
+    )
+    (live,) = project_event(end)
+    assert [b.type for b in live.content] == ["content"]
+    assert live.content[0].content.text == message
+    replayed = ToolResultMessage(
+        toolCallId="f1",
+        toolName=tool,
+        content=[{"type": "text", "text": message}],
+        details=details,
+        isError=True,
+    )
+    (replay,) = project_message_replay(replayed)
+    assert [b.type for b in replay.content] == ["content"]
+    assert replay.status == "failed"
 
 
 def test_project_event_caps_tool_call_args():

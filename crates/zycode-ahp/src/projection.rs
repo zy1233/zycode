@@ -8,7 +8,7 @@ use ahp_types::StateAction;
 use ahp_types::state::{
     ChangesetFile, ChangesetState, ChangesetStatus, ChatState, ContentRef, FileEdit,
     FileEditDiffStats, FileEditSide, Message, PendingMessageKind, SessionState, SessionStatus,
-    SessionSummary, TerminalState,
+    SessionSummary, TerminalLifecycleState, TerminalState,
 };
 use serde_json::{Value, json};
 use zycode_protocol::{
@@ -484,7 +484,8 @@ impl SessionProjection {
                 status,
                 diffs,
                 exit_code,
-            } => self.on_tool_end(tool_call_id, status, diffs, *exit_code),
+                output,
+            } => self.on_tool_end(tool_call_id, status, diffs, *exit_code, output.as_deref()),
             SessionEventKind::ApprovalRequested { approval } => {
                 self.on_approval_requested(approval)
             }
@@ -1054,13 +1055,7 @@ impl SessionProjection {
             return out;
         };
         tool.output.push_str(chunk);
-        if tool.output.len() > TOOL_OUTPUT_MAX_BYTES {
-            let mut cut = tool.output.len() - TOOL_OUTPUT_MAX_BYTES;
-            while !tool.output.is_char_boundary(cut) {
-                cut += 1;
-            }
-            tool.output.drain(..cut);
-        }
+        keep_tail(&mut tool.output, TOOL_OUTPUT_MAX_BYTES);
         // The output so far, at most every `TOOL_OUTPUT_INTERVAL_MS` (each action carries
         // all of it); the complete output comes with `chat/toolCallComplete`.
         if tool.phase != ToolPhase::Running
@@ -1087,6 +1082,7 @@ impl SessionProjection {
         status: &str,
         diffs: &[FileDiff],
         exit_code: Option<i64>,
+        final_output: Option<&str>,
     ) -> Vec<Emitted> {
         let phase = self
             .turn
@@ -1111,6 +1107,17 @@ impl SessionProjection {
             Some(ToolPhase::Streaming) | Some(ToolPhase::Running) => {}
         }
         let mut out = self.ensure_running(tool_call_id);
+        // The agent's final text wins over the parts streamed so far: they can differ (the
+        // `bash` tool sends a window of its last output).
+        if let Some(text) = final_output
+            && let Some(tool) = self
+                .turn
+                .as_mut()
+                .and_then(|t| t.tools.get_mut(tool_call_id))
+        {
+            tool.output = text.to_owned();
+            keep_tail(&mut tool.output, TOOL_OUTPUT_MAX_BYTES);
+        }
         let Some(turn) = self.turn.as_ref() else {
             return out;
         };
@@ -1331,8 +1338,18 @@ impl SessionProjection {
         .expect("terminal state JSON matches ahp-types");
         self.terminals.insert(uri.clone(), state);
         self.terminal_order.push_back(uri.clone());
+        // Drop the oldest terminal whose command has ended. One that still runs stays, so
+        // its client still gets its output and its exit (review 46); with every terminal
+        // running, the session keeps more than the limit until one ends.
         while self.terminal_order.len() > TERMINALS_MAX {
-            if let Some(old) = self.terminal_order.pop_front() {
+            let ended = self.terminal_order.iter().position(|old| {
+                !matches!(
+                    self.terminals.get(old).map(|s| &s.lifecycle),
+                    Some(TerminalLifecycleState::Running(_))
+                )
+            });
+            let Some(at) = ended else { break };
+            if let Some(old) = self.terminal_order.remove(at) {
                 self.terminals.remove(&old);
             }
         }
@@ -1356,13 +1373,7 @@ impl SessionProjection {
             return out;
         };
         tool.output.push_str(chunk);
-        if tool.output.len() > TOOL_OUTPUT_MAX_BYTES {
-            let mut cut = tool.output.len() - TOOL_OUTPUT_MAX_BYTES;
-            while !tool.output.is_char_boundary(cut) {
-                cut += 1;
-            }
-            tool.output.drain(..cut);
-        }
+        keep_tail(&mut tool.output, TOOL_OUTPUT_MAX_BYTES);
         if chunk.is_empty() || tool.terminal_full {
             return out;
         }
@@ -1997,6 +2008,17 @@ fn terminal_bytes(state: &TerminalState) -> usize {
             _ => 0,
         })
         .sum()
+}
+
+/// Keep at most the last `max` bytes of `text`, cut at a character boundary.
+fn keep_tail(text: &mut String, max: usize) {
+    if text.len() > max {
+        let mut cut = text.len() - max;
+        while !text.is_char_boundary(cut) {
+            cut += 1;
+        }
+        text.drain(..cut);
+    }
 }
 
 /// The exit code that the agent's `bash` tool writes at the end of a failed command's output
@@ -2927,6 +2949,125 @@ mod tests {
         assert!(
             h.p.terminal_state(&format!("ahp-terminal:/s1/c{TERMINALS_MAX}"))
                 .is_some()
+        );
+    }
+
+    /// The `chat/toolCallComplete` action of the log, as JSON.
+    fn completion(h: &Harness, id: &str) -> Value {
+        h.log
+            .iter()
+            .map(|e| serde_json::to_value(&e.action).unwrap())
+            .find(|a| a["type"] == "chat/toolCallComplete" && a["toolCallId"] == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_final_text_of_the_agent_wins_over_the_streamed_parts() {
+        // Review 42: past its window the agent's `bash` tool streams parts that do not join
+        // up; its final text is right. The result's preview and text come from the final.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        bash_start(&mut h, "c1");
+        h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": "1\n2\n9" }));
+        h.event(
+            json!({ "type": "tool_end", "tool_call_id": "c1", "status": "completed",
+            "exit_code": 0, "output": "8\n9\n[Showing lines 8-9 of 9]" }),
+        );
+        let complete = completion(&h, "c1");
+        let content = &complete["result"]["content"];
+        assert_eq!(
+            content[0]["result"]["preview"],
+            "8\n9\n[Showing lines 8-9 of 9]"
+        );
+        assert_eq!(content[1]["text"], "8\n9\n[Showing lines 8-9 of 9]");
+        // With no final text, the streamed parts stay the result.
+        bash_start(&mut h, "c2");
+        h.event(json!({ "type": "tool_update", "tool_call_id": "c2", "chunk": "streamed" }));
+        h.event(json!({ "type": "tool_end", "tool_call_id": "c2", "status": "completed" }));
+        assert_eq!(
+            completion(&h, "c2")["result"]["content"][0]["result"]["preview"],
+            "streamed"
+        );
+    }
+
+    #[test]
+    fn the_exit_code_comes_from_the_agent_then_the_text_then_the_status() {
+        // Review 48a: the order of the sources of the exit code.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        let cases = [
+            ("a", "failed", Some(3), Some(3)),
+            ("b", "failed", None, Some(2)),
+            ("c", "completed", None, Some(0)),
+        ];
+        for (id, status, reported, _) in cases {
+            bash_start(&mut h, id);
+            let mut end = json!({ "type": "tool_end", "tool_call_id": id, "status": status,
+                "output": "x\nCommand exited with code 2" });
+            if let Some(code) = reported {
+                end["exit_code"] = json!(code);
+            }
+            h.event(end);
+        }
+        for (id, _, _, expected) in cases {
+            assert_eq!(
+                completion(&h, id)["result"]["content"][0]["result"]["exitCode"],
+                json!(expected),
+                "{id}"
+            );
+        }
+        // A failed call with no code anywhere (a timeout) has no exit code.
+        bash_start(&mut h, "d");
+        h.event(
+            json!({ "type": "tool_end", "tool_call_id": "d", "status": "failed",
+            "output": "start\nCommand timed out after 1 seconds" }),
+        );
+        let result = &completion(&h, "d")["result"]["content"][0]["result"];
+        assert!(result.get("exitCode").is_none(), "{result}");
+    }
+
+    #[test]
+    fn the_output_of_other_tools_is_cut_at_a_character_boundary() {
+        // Review 48b: the cut of `on_tool_output` (not the terminal), in a multi-byte text.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(
+            json!({ "type": "tool_start", "tool_call_id": "r1", "name": "Read x",
+            "tool_name": "read" }),
+        );
+        let chunk = format!("{}a", "é".repeat(36_000));
+        assert!(!chunk.is_char_boundary(chunk.len() - TOOL_OUTPUT_MAX_BYTES));
+        h.event(json!({ "type": "tool_update", "tool_call_id": "r1", "chunk": chunk }));
+        h.event(json!({ "type": "tool_end", "tool_call_id": "r1", "status": "completed" }));
+        let text = completion(&h, "r1")["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(text.len() <= TOOL_OUTPUT_MAX_BYTES && text.len() > TOOL_OUTPUT_MAX_BYTES - 4);
+        assert!(text.ends_with("éa"));
+    }
+
+    #[test]
+    fn a_running_terminal_is_not_dropped_at_the_limit() {
+        // Review 46: the oldest call still runs when the limit is passed. Its terminal stays
+        // and gets its exit; an ended terminal goes instead.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        bash_start(&mut h, "c0");
+        h.event(json!({ "type": "tool_update", "tool_call_id": "c0", "chunk": "x" }));
+        for n in 1..=TERMINALS_MAX {
+            let id = format!("c{n}");
+            bash_start(&mut h, &id);
+            h.event(json!({ "type": "tool_update", "tool_call_id": id, "chunk": "x" }));
+            h.event(json!({ "type": "tool_end", "tool_call_id": id, "status": "completed" }));
+        }
+        assert!(h.p.terminal_state("ahp-terminal:/s1/c0").is_some());
+        assert!(h.p.terminal_state("ahp-terminal:/s1/c1").is_none());
+        h.event(json!({ "type": "tool_end", "tool_call_id": "c0", "status": "completed" }));
+        let state = h.p.terminal_state("ahp-terminal:/s1/c0").unwrap();
+        assert_eq!(
+            serde_json::to_value(&state.lifecycle).unwrap(),
+            json!({ "status": "exited", "exitCode": 0 })
         );
     }
 
