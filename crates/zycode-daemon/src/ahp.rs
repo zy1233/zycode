@@ -461,7 +461,8 @@ impl AhpHub {
             .then(|| params.pointer("/action/type").and_then(Value::as_str))
             .flatten();
         tracing::info!(conn = conn_id, method, action, "ahp: call");
-        if method != "initialize" && method != "reconnect" {
+        // AHP: the server answers `ping` whether or not the client has initialized.
+        if method != "initialize" && method != "reconnect" && method != "ping" {
             let initialized = self
                 .lock()
                 .conns

@@ -553,7 +553,10 @@ class PiAcpAgent(Agent):
         in_flight = self._prompts_in_flight
         in_flight[session_id] = in_flight.get(session_id, 0) + 1
         self._run_over.discard(session_id)
-        self._prompt_calls[session_id] = []
+        if in_flight[session_id] == 1:
+            # Only the first prompt in flight starts the list: a second one, refused as busy,
+            # must not empty what the running one has collected.
+            self._prompt_calls[session_id] = []
         try:
             # Until the user has answered the question about the project, nothing of it is
             # loaded, and a prompt would run without it (and then again with it, differently).

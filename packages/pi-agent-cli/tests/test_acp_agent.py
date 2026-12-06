@@ -1557,19 +1557,17 @@ def test_project_event_write_diff_has_the_written_text():
         ToolExecutionStartEvent,
     )
 
-    def run(call_id: str, content: str) -> Any:
+    def run(call_id: str, content: str, is_error: bool = False) -> Any:
         start_ev = ToolExecutionStartEvent(
             tool_call_id=call_id, tool_name="write", args={"path": "a.txt", "content": content}
         )
         list(project_event(start_ev))
+        message = "Is a directory: a.txt" if is_error else "Successfully wrote 6 bytes to a.txt"
         end_ev = ToolExecutionEndEvent(
             tool_call_id=call_id,
             tool_name="write",
-            result=AgentToolResult(
-                content=[{"type": "text", "text": "Successfully wrote 6 bytes to a.txt"}],
-                details=None,
-            ),
-            is_error=False,
+            result=AgentToolResult(content=[{"type": "text", "text": message}], details=None),
+            is_error=is_error,
         )
         (update,) = list(project_event(end_ev))
         return update.content[0]
@@ -1577,11 +1575,21 @@ def test_project_event_write_diff_has_the_written_text():
     block = run("write_1", "hello\n")
     assert block.type == "diff"
     assert (block.path, block.new_text, block.old_text) == ("a.txt", "hello\n", None)
-    # Too large to carry: the old fallback (the status message).
-    from pi_agent_cli.events import _MAX_WRITE_DIFF_CHARS
+    # Review of PR 167, findings 23 and 25. Too large to carry: the status message as text,
+    # never as the file's text. The limit counts UTF-8 bytes, not characters.
+    from pi_agent_cli.events import _MAX_WRITE_DIFF_BYTES
 
-    block = run("write_2", "x" * (_MAX_WRITE_DIFF_CHARS + 1))
-    assert block.new_text.startswith("Successfully wrote")
+    block = run("write_2", "x" * (_MAX_WRITE_DIFF_BYTES + 1))
+    assert block.type == "content"
+    assert block.content.text.startswith("Successfully wrote")
+    block = run("write_3", "é" * (_MAX_WRITE_DIFF_BYTES // 2 + 1))
+    assert block.type == "content"
+    block = run("write_4", "é" * (_MAX_WRITE_DIFF_BYTES // 2))
+    assert block.type == "diff"
+    # A failed write wrote nothing: its message, no diff.
+    block = run("write_5", "hello\n", is_error=True)
+    assert block.type == "content"
+    assert block.content.text == "Is a directory: a.txt"
 
 
 def test_project_event_caps_tool_call_args():

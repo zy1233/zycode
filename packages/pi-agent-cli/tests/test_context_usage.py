@@ -556,6 +556,35 @@ async def test_the_prompt_response_has_the_usage_of_all_its_calls(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_refused_second_prompt_keeps_the_usage_of_the_running_one(tmp_path):
+    (tmp_path / "notes.txt").write_text("x" * 40, encoding="utf-8")
+    script = Script(
+        Step(total=1_000, tool=("read", {"path": "notes.txt"})),
+        Step(total=1_500, tool=("read", {"path": "notes.txt"})),
+        Step(total=2_000, text="done"),
+    )
+    refused: list[BaseException] = []
+
+    async def model(model: Model, context: Any, options: Any = None):
+        if script.calls == 2 and not refused:
+            # A second prompt arrives while the first runs its third model call.
+            try:
+                await agent.prompt(session_id=session_id, prompt=[text_block("again")])
+            except Exception as exc:  # the refusal is what this test needs
+                refused.append(exc)
+        return await script(model, context, options)
+
+    agent, _ = make_agent(tmp_path, model)
+    session_id = (await agent.new_session(cwd=str(tmp_path))).session_id
+    response = await agent.prompt(session_id=session_id, prompt=[text_block("hello")])
+
+    assert len(refused) == 1, "the second prompt must be refused while the first runs"
+    assert response.usage is not None
+    assert response.usage.input_tokens == 1_000 + 1_500 + 2_000
+    assert script.calls == 3
+
+
+@pytest.mark.asyncio
 async def test_a_client_that_refuses_the_update_does_not_break_the_turn(tmp_path, caplog):
     """The harness turns the error of a subscriber into an error of the turn."""
     agent, client = make_agent(tmp_path, Script(Step(total=12_000)), refuse_usage=True)

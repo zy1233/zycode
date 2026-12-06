@@ -1075,6 +1075,35 @@ fn slash_commands(update: &Value) -> Vec<SlashCommand> {
         .collect()
 }
 
+/// Whether ACP tool call content holds a `terminal` item (the call's output is in a terminal,
+/// and its text block repeats it).
+fn has_terminal_content(update: &Value) -> bool {
+    update
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|i| i.get("type").and_then(Value::as_str) == Some("terminal"))
+        })
+}
+
+/// The text blocks of ACP tool call content (`{"type": "content", "content": {"type":
+/// "text", "text": ...}}`), joined by line breaks.
+fn acp_content_text(content: &Value) -> String {
+    let Some(items) = content.as_array() else {
+        return String::new();
+    };
+    items
+        .iter()
+        .filter(|i| i.get("type").and_then(Value::as_str) == Some("content"))
+        .filter_map(|i| i.get("content"))
+        .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|c| c.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Steers sent to the agent whose answer the daemon has not read yet, by steer id: `true`
 /// once the agent announced or dropped the steer. The agent can do that before the daemon
 /// reads its answer, and the daemon must then not report the steer as queued.
@@ -1287,21 +1316,51 @@ async fn handle_acp_notification(
                         .get("status")
                         .and_then(Value::as_str)
                         .unwrap_or("in_progress");
-                    if status == "completed" || status == "failed" {
-                        let diffs = update
-                            .get("content")
-                            .map(|c| FileDiff::from_acp_content(c, MAX_DIFF_BYTES))
-                            .unwrap_or_default();
+                    // Output as the agents send it: a shell command's new output in
+                    // `_meta.terminal_output.data` (each update, the final one too); other
+                    // tools' text in the final `content`. A string `rawOutput` is the form of
+                    // older clients' tests.
+                    let meta = update.get("_meta");
+                    let terminal_data = meta
+                        .and_then(|m| m.pointer("/terminal_output/data"))
+                        .and_then(Value::as_str);
+                    let finished = status == "completed" || status == "failed";
+                    let chunk = match terminal_data {
+                        Some(data) => Some(data.to_owned()),
+                        None if finished && !has_terminal_content(update) => {
+                            update.get("content").map(acp_content_text)
+                        }
+                        None if !finished => update
+                            .get("rawOutput")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        None => None,
+                    };
+                    if let Some(chunk) = chunk.filter(|c| !c.is_empty()) {
+                        bus.emit(SessionEventKind::ToolUpdate {
+                            tool_call_id: id.clone(),
+                            chunk,
+                        })
+                        .await;
+                    }
+                    if finished {
+                        // A failed call changed nothing that the agent can vouch for.
+                        let diffs = if status == "completed" {
+                            update
+                                .get("content")
+                                .map(|c| FileDiff::from_acp_content(c, MAX_DIFF_BYTES))
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        let exit_code = meta
+                            .and_then(|m| m.pointer("/terminal_exit/exit_code"))
+                            .and_then(Value::as_i64);
                         bus.emit(SessionEventKind::ToolEnd {
                             tool_call_id: id,
                             status: status.to_owned(),
                             diffs,
-                        })
-                        .await;
-                    } else if let Some(chunk) = update.get("rawOutput").and_then(Value::as_str) {
-                        bus.emit(SessionEventKind::ToolUpdate {
-                            tool_call_id: id,
-                            chunk: chunk.to_owned(),
+                            exit_code,
                         })
                         .await;
                     }
@@ -1538,6 +1597,7 @@ impl MockWorker {
                         tool_call_id: tool_id,
                         status: "completed".to_owned(),
                         diffs: Vec::new(),
+                        exit_code: Some(0),
                     })
                     .await;
                 format!("Approved ({decision}) and ran `{cmd}`.")
@@ -1566,6 +1626,7 @@ impl MockWorker {
                         old_text: Some("one\na\nthree\n".to_owned()),
                         new_text: "one\nb\nthree\nfour\n".to_owned(),
                     }],
+                    exit_code: None,
                 })
                 .await;
             let msg = format!("Edited {path}.");
@@ -1937,5 +1998,111 @@ mod tests {
         assert!(failed.is_err());
         assert!(bus.snapshot().await.pending_steers.is_empty());
         assert!(steers.lock().await.is_empty());
+    }
+
+    async fn events_of(bus: &SessionBus, steps: Vec<Value>) -> Vec<SessionEventKind> {
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        let (_, mut rx) = bus.attach(None, None).await;
+        for update in steps {
+            notify(
+                bus,
+                &steers,
+                "session/update",
+                json!({ "sessionId": "s", "update": update }),
+            )
+            .await;
+        }
+        let mut out = Vec::new();
+        while let Ok(env) = rx.try_recv() {
+            out.push(env.event.clone());
+        }
+        out
+    }
+
+    /// Finding 1 of the review of PR 167: the agents send a shell command's output in
+    /// `_meta.terminal_output.data` and its exit code in `_meta.terminal_exit`, never as a
+    /// string `rawOutput`. JSON as `pi_agent_cli/events.py` and `zycode-acp` write it.
+    #[tokio::test]
+    async fn shell_output_and_exit_code_come_from_the_terminal_meta() {
+        let bus = steer_bus();
+        let terminal = json!({ "type": "terminal", "terminalId": "c1" });
+        let text = |t: &str| json!({ "type": "content", "content": { "type": "text", "text": t } });
+        let events = events_of(
+            &bus,
+            vec![
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c1",
+                    "status": "in_progress", "content": [terminal, text("one\n")],
+                    "_meta": { "terminal_output": { "terminal_id": "c1", "data": "one\n" } } }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c1",
+                    "status": "failed",
+                    "content": [terminal, text("one\ntwo\nCommand exited with code 3")],
+                    "rawOutput": { "content": [] },
+                    "_meta": {
+                        "terminal_output": { "terminal_id": "c1",
+                            "data": "two\nCommand exited with code 3" },
+                        "terminal_exit": { "terminal_id": "c1", "exit_code": 3 } } }),
+            ],
+        )
+        .await;
+        let kinds: Vec<_> = events
+            .iter()
+            .map(|e| match e {
+                SessionEventKind::ToolUpdate { chunk, .. } => format!("update {chunk:?}"),
+                SessionEventKind::ToolEnd {
+                    status, exit_code, ..
+                } => format!("end {status} {exit_code:?}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "update \"one\\n\"",
+                "update \"two\\nCommand exited with code 3\"",
+                "end failed Some(3)",
+            ]
+        );
+    }
+
+    /// Other tools have their text in the final `content` only; a failed call reports no
+    /// file change (finding 23), even with a `diff` block.
+    #[tokio::test]
+    async fn tool_text_comes_from_the_final_content_and_a_failed_write_changes_nothing() {
+        let bus = steer_bus();
+        let events = events_of(
+            &bus,
+            vec![
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "r1",
+                    "status": "completed",
+                    "content": [{ "type": "content",
+                        "content": { "type": "text", "text": "line 1\nline 2" } }] }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "w1",
+                    "status": "failed",
+                    "content": [{ "type": "diff", "path": "/tmp/x", "newText": "a\n" }] }),
+            ],
+        )
+        .await;
+        match &events[..] {
+            [
+                SessionEventKind::ToolUpdate { chunk, .. },
+                SessionEventKind::ToolEnd {
+                    status: read_status,
+                    ..
+                },
+                SessionEventKind::ToolEnd {
+                    status,
+                    diffs,
+                    exit_code,
+                    ..
+                },
+            ] => {
+                assert_eq!(chunk, "line 1\nline 2");
+                assert_eq!(read_status, "completed");
+                assert_eq!(status, "failed");
+                assert!(diffs.is_empty());
+                assert_eq!(*exit_code, None);
+            }
+            other => panic!("unexpected events: {other:?}"),
+        }
     }
 }

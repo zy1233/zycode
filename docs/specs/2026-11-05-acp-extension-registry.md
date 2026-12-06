@@ -56,7 +56,7 @@ For an item that is in use and fails a rule, `docs/DESIGN.md` section 8.5 says: 
 | X9 | `pi/session/steer` (with `pi/queue_update`, `_meta["pi/steered"]`, `_meta["pi/steerId"]`) | request + notifications | bidirectional | in use (Pre-Refactor spec 2026-11-26) |
 | X10 | `pi/session/btw`, `pi/session/btw_cancel`, `pi/btw_update` | requests + notification | bidirectional | in use (Pre-Refactor spec 2026-11-26) |
 | X11 | One writer per chat: the error `session_in_use`, and `_meta["pi/synced"]` on the replay of what another process wrote | error data + key in `session/update` | agent to client | in use (2026-11-29; audit item RM-12) |
-| X12 | `_meta["pi/toolName"]`: the tool's own name | key in `tool_call` and in the `toolCall` of `session/request_permission` | agent to client | in use (2026-12-05; AHP host, phase H0) |
+| X12 | `_meta["pi/toolName"]`: the tool's own name | key in `tool_call` and in the `toolCall` of each tool `session/request_permission` (not the project-trust question) | agent to client | in use (2026-12-05; AHP host, phase H0) |
 
 Registered in another spec: the terminal login (`clientCapabilities.auth.terminal`, `_meta["terminal-auth"]`, the authentication method `pi-setup`). Zed defines the first two. The spec `docs/specs/2026-10-28-acp-terminal-auth-setup-design.md` (section 3.2) describes all three. They are not repeated here.
 
@@ -189,7 +189,7 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 
 ### X12. `_meta["pi/toolName"]` (the tool's own name)
 
-- **Wire.** A key in the `_meta` of each `tool_call` notification (live and replayed), and in the `_meta` of the `toolCall` of `session/request_permission`, agent to client. The value is the tool's name as the agent knows it, for example `bash`, `edit` or `read`. The other `_meta` keys of the message stay (X5, X6).
+- **Wire.** A key in the `_meta` of each `tool_call` notification (live and replayed), and in the `_meta` of the `toolCall` of each tool permission request (`session/request_permission`; not the project-trust question, which has no tool), agent to client. The value is the tool's name as the agent knows it, for example `bash`, `edit` or `read`. The other `_meta` keys of the message stay (X5, X6).
 - **Why.** ACP's `ToolCall` has `title` (for people, for example `ls -la`) and `kind` (a coarse group), but no tool name. A client that maps a call to its own tool UI needs the name: the AHP host gives it to VS Code as `toolName` (`docs/specs/2026-12-05-ahp-host-design.md` section 4.4).
 - **Capability.** Announced by the agent in the `initialize` response: `_meta["pi/capabilities"]["toolName"] = true`. The client sends nothing for it.
 - **Type.** The key is the constant `ACP_TOOL_NAME_META` in `crates/zycode-protocol/src/snapshot.rs`, and `TOOL_NAME_META` in `events.py`.

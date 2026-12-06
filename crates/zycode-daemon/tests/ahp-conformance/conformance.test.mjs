@@ -284,6 +284,12 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
   const term = (await client.subscribe(termRef.resource)).result.snapshot.state;
   assert.equal(term.isPty, false);
   assert.deepEqual(term.lifecycle, { status: 'exited', exitCode: 0 });
+  // The output itself: the mock engine writes the command line, the real agent the command's
+  // output (`_meta.terminal_output` of its ACP updates; review of PR 167, finding 1).
+  const termText = term.content.map((p) => p.value ?? p.output ?? '').join('');
+  if (realAgent) assert.equal(termText.trim(), 'hello', JSON.stringify(term.content));
+  else assert.match(termText, /\$ echo hello/);
+  assert.equal(termRef.result.preview.trim(), realAgent ? 'hello' : termRef.result.preview.trim());
   assert.equal(term.claim.kind, 'session');
   assert.equal(term.claim.toolCallId, call.toolCallId);
 

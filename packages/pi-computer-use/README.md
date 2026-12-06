@@ -35,7 +35,7 @@ And install `cua-driver` using one of:
 - **Windows**: Run in an interactive console or RDP session (Session 0 SSH requires `cua-driver` autostart).
 - **Linux**: Requires an active graphical session (`DISPLAY` for X11/XWayland, or `WAYLAND_DISPLAY` with `native_wayland = true` for opt-in native Wayland) and AT-SPI2.
 
-## Configuration (`~/.pi-python/agent.toml`)
+## Configuration (`<home>/agent.toml`)
 
 Computer use is **disabled by default** (`enabled = false`) and configured strictly from the user's home `agent.toml` (never from project files):
 

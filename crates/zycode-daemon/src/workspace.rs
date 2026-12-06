@@ -509,11 +509,6 @@ impl TrustedRepoGate {
         self.git_spawn_count.load(Ordering::SeqCst)
     }
 
-    /// Fail-closed check against `<home>/agent/trust.json` AND live project resource fingerprint.
-    ///
-    /// Missing, unreadable, corrupt, future-version trust files, unpinnable projects, or
-    /// mismatched content fingerprints (e.g. after `git pull` changed extensions/skills/prompts)
-    /// ALWAYS return `false`.
     /// The nearest folder at or above `path` that is trusted now (its saved fingerprint
     /// still matches), if any. `path` should be canonical. Only the folders on the way up
     /// that are in the trust store get a fingerprint check.
@@ -540,6 +535,11 @@ impl TrustedRepoGate {
         })
     }
 
+    /// Fail-closed check against `<home>/agent/trust.json` AND live project resource fingerprint.
+    ///
+    /// Missing, unreadable, corrupt, future-version trust files, unpinnable projects, or
+    /// mismatched content fingerprints (e.g. after `git pull` changed extensions/skills/prompts)
+    /// ALWAYS return `false`.
     pub fn is_trusted(&self, project: &Path) -> bool {
         let store_path = trust_store_path(&self.home);
         let projects = match load_trust_projects(&store_path) {

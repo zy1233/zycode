@@ -185,8 +185,10 @@ pub fn daemon_token_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("daemon.token")
 }
 
-/// `<home>/daemon/ahp.token`: the token of the AHP endpoint (separate from `daemon.token`,
-/// so a client that keeps it in plain text gets no `zycode/*` control commands).
+/// `<home>/daemon/ahp.token`: the token of the AHP endpoint. It is separate from
+/// `daemon.token` so that the user can rotate it without breaking the desktop app. It gives
+/// full control of the agent all the same (trust prompts, sessions, permission answers), so
+/// keep it as secret as `daemon.token`.
 pub fn ahp_token_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("ahp.token")
 }

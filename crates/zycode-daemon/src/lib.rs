@@ -867,3 +867,44 @@ impl Drop for DaemonServer {
         cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn free_port() -> u16 {
+        let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        probe.local_addr().unwrap().port()
+    }
+
+    /// Review of PR 167, finding 3: the AHP endpoint listens on the loopback address only,
+    /// whichever way its port is chosen.
+    #[tokio::test]
+    async fn the_ahp_listener_binds_the_loopback_address_only() {
+        let home = tempfile::tempdir().unwrap();
+        let explicit = free_port();
+        let listener = bind_ahp_listener(home.path(), explicit, true)
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        assert!(addr.ip().is_loopback() && addr.port() == explicit, "{addr}");
+        drop(listener);
+
+        let remembered = free_port();
+        crate::lifecycle::remember_ahp_port(home.path(), remembered).unwrap();
+        let listener = bind_ahp_listener(home.path(), 0, false).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        assert!(
+            addr.ip().is_loopback() && addr.port() == remembered,
+            "{addr}"
+        );
+
+        // The remembered port is taken now: the OS gives one.
+        let other = bind_ahp_listener(home.path(), 0, false).await.unwrap();
+        let addr = other.local_addr().unwrap();
+        assert!(
+            addr.ip().is_loopback() && addr.port() != remembered,
+            "{addr}"
+        );
+    }
+}

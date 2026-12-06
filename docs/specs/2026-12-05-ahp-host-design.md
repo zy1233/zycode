@@ -124,12 +124,19 @@ with recorded event lists.
 - `Origin`: accept no `Origin` and `vscode-file://vscode-app`; reject others
   with 403. A config list can add origins.
 - **D2: which token.** (a) reuse `daemon.token`; (b) a separate
-  `<home>/daemon/ahp.token` with the same file rules (0600, Windows DACL).
+  `<home>/daemon/ahp.token` with the same file rules (0600 on Unix; on Windows
+  no access list is set: the file has the access of its folder).
   Recommended: (b). VS Code keeps the token in plain text in `settings.json`
   (`chat.remoteAgentHosts[].connectionToken`); with a separate token the user
-  can rotate it without breaking the desktop app, and a leak of the settings
-  file does not give the `zycode/*` control commands (workspace trust,
-  worktrees).
+  can rotate it without breaking the desktop app.
+  Correction (PR review, 2026-12-06): an earlier text said that a leak of the
+  settings file does not give control. That is not true. The AHP token gives
+  full control of the agent: its client answers its own trust question, can
+  start a session in `always-approve` in a trusted folder, answers the
+  permission questions, and reads files in trusted folders (also `daemon.token`,
+  if the user trusts the zycode home). The separate file only allows the
+  rotation. Whether `resourceRead` refuses `<home>/daemon` and the trust prompt
+  refuses `/` or the home folder is open for the owner to decide.
 
 ### 4.3 Identity and state
 
@@ -601,8 +608,8 @@ connection, `-32009` as now. Trust still never comes from a file in the project
 | Steering (D4) | A client's `chat/pendingMessageSet` of kind `steering` while a turn runs goes to the agent as `zycode/session/steer`, with the pending message's id as the steer id. When the agent takes it into the turn (`SteerAnnounced`), the host sends `chat/pendingMessageRemoved`. The client cannot remove a steering message that the agent has (the action is rejected, as VS Code's own host does). A steering message that the turn did not use (the agent dropped it at the end, or answered `idle`) waits, and starts the next turn. A stopped turn removes all steering messages; so does an agent answer `aborting` |
 | Queued messages | A `chat/pendingMessageSet` of kind `queued` waits for the end of the turn. When the chat is idle, the host starts the next turn itself: a waiting steering message first, then the queued messages in order (`chat/turnStarted` with `queuedMessageId`, then the prompt with the message's model). A pending message set while the chat is idle starts a turn at once (AHP: the server SHOULD consume it). The client may remove or reorder queued messages. A plain `chat/turnStarted` while a turn runs is still rejected |
 | Terminals | A `bash` call carries VS Code's rendering hint in `chat/toolCallStart._meta`: `toolKind: "terminal"`, `language: "bash"` (the tool runs bash on every platform) and `vscode.terminalWorkingDirectory` (the session's folder). `chat/toolCallReady` carries the call's input (`toolInput`, the ACP `rawInput` as JSON text) for every tool, so VS Code shows the command. While a tool runs, its output so far goes out as `chat/toolCallContentChanged` (text content), at most every 250 ms; the complete output comes with `chat/toolCallComplete`. No terminal channel is offered (no `agenthost-terminal:` resource, no PTY): the output is plain text |
-| File edits (diff view) | The daemon reads the ACP `diff` content of a finished tool call (`path`, `oldText`, `newText`; at most 1 MiB for one file). The host adds a `fileEdit` content to `chat/toolCallComplete`: the file's `file:` URI (a relative path is in the session's folder), and both texts as content references with the URI scheme `zycode-content:/<daemon session id>/<n>`, which `resourceRead` serves. The host keeps these texts in memory, at most 32 MiB for each session, the oldest dropped first; a text no longer kept is `-32008`. `diff` has the lines added and removed (left out when the changed part is too large to count). The `edit` tool sends a patch, not the file, for a file over 256 KiB: such a diff is not shown. A `write` has no old text: it shows as a new file |
-| `write` diff in the agent | Before H3 the ACP `diff` of `write` had the tool's status message ("Successfully wrote ...") as `newText`. It now has the written text (`oldText` absent), up to 256 KiB; a larger write keeps the old form. This changes what every ACP client of the agent gets |
+| File edits (diff view) | The daemon reads the ACP `diff` content of a finished tool call (`path`, `oldText`, `newText`; at most 1 MiB for one file). The host adds a `fileEdit` content to `chat/toolCallComplete`: the file's `file:` URI (a relative path is in the session's folder), and both texts as content references with the URI scheme `zycode-content:/<daemon session id>/<n>`, which `resourceRead` serves. The host keeps these texts in memory, at most 32 MiB for each session, the oldest dropped first; a text no longer kept is `-32008`. `diff` has the lines added and removed (left out when the changed part is too large to count). The `edit` tool sends a patch, not the file, for a file over 256 KiB: such a diff is not shown. A `write` has no old text: it shows as a new file, also over an existing file (all its lines added) |
+| `write` diff in the agent | Before H3 the ACP `diff` of `write` had the tool's status message ("Successfully wrote ...") as `newText`. It now has the written text (`oldText` absent), up to 256 KiB of UTF-8. A larger write, and a failed `write` or `edit`, has a text content with the tool's message and no `diff` (changed in §19.7; before, a larger write kept the old form). This changes what every ACP client of the agent gets |
 | Usage | The Python agent fills the ACP `PromptResponse.usage` (marked UNSTABLE in ACP; a client that does not know it ignores it): the sum over the model calls of the prompt, from the numbers of the provider only (a prompt with none has no usage). `inputTokens` includes the cached tokens, as LangChain counts them; `cachedReadTokens` and `cachedWriteTokens` say how many of them were cached (corrected in section 18: this row first said the opposite, and the total added the cache numbers twice). The daemon sends it as `TurnUsage` before `TurnFinished`; the host sends `chat/usage` with `inputTokens`, `outputTokens`, `cacheReadTokens` and the session's model. The context window (`usage_update`) is not sent: AHP has no field for it, and VS Code reads its context gauge only from a key of another provider |
 | Trust prompt (D5) | `createSession` in a folder that zycode does not trust sends `vscode/requestWorkspaceTrust { workspace }` to the client that called it, and waits at most 10 minutes. On `trusted: true` the daemon records trust for the folder as it is now (its fingerprint), as when the person trusts it in the zycode app, and creates the session. Any other answer, an error (a client without the method answers "method not found"), a closed connection or no answer in time: `-32009`, nothing recorded. The list of folders that VS Code trusts and forwards in its settings is not used. Host-to-client requests are new in H3: the hub numbers them, sends them on the caller's connection, and takes the response by its id |
 
@@ -660,7 +667,7 @@ Sources: section 6, decisions D8 to D11, and VS Code's source (`microsoft/vscode
 | Item | Choice |
 |---|---|
 | Opt-in file (D10) | The daemon reads `<home>/daemon/ahp.json` at start. `{"enabled": true}` turns the AHP endpoint on as `--ahp` does, whichever client starts the daemon; an optional `"port"` asks for a port. Anything else (no file, `false`, not JSON, a bad port) serves no endpoint; a file that is not valid is logged. Only the extension writes the file (owner-only, through a rename), and it keeps other keys |
-| Stable address | VS Code keeps the user's name for a host, and whether the user disconnected it, by its address. The daemon writes the port of its endpoint to `<home>/daemon/ahp.port` and tries it first at the next start (then the port of `ahp.json`, then one from the OS). A port given with `--ahp-port` must be free, as before. The token in `ahp.token` already stays across restarts |
+| Stable address | VS Code keeps the user's name for a host, and whether the user disconnected it, by its address. The daemon writes the port of its endpoint to `<home>/daemon/ahp.port` and tries it at the next start: first the port of `ahp.json` (when it names one), then the remembered port, then one from the OS. A port given with `--ahp-port` must be free, as before. The token in `ahp.token` already stays across restarts |
 | Daemon program (D8) | `zycode.daemonPath` (machine scope; an absolute path or a name on `PATH`), else `bin/zycode-daemon` of the package. The extension does not search `PATH` itself. It starts the daemon detached with `--home <home>` and waits at most 10 s for `daemon.json` with `ahp_port`. A daemon started by the extension takes `zycode.agentPath` as `ZYCODE_AGENT_BIN` (no arguments) or `PI_PYTHON` (`-m pi_agent_cli`); other arguments are not passed, and the log says so. A daemon is shared: one that runs already keeps its own agent |
 | Opt-in setting (D9) | `zycode.agentsWindow.enabled`, default `false`, scope `application` (a folder cannot set it). Commands **Use zycode in the Agents window** (sets it, and asks again after an earlier no) and **Stop using zycode in the Agents window** |
 | Activation | `onStartupFinished` is added, so the host is there before the user opens the Agents window. The chat agent no longer starts at activation: it starts when the chat view is ready (as before) or when Past chats shows. With the setting off, a start of VS Code starts no agent and no daemon and writes nothing |
@@ -777,7 +784,7 @@ subscribed to the chat (a script, not in the repository).
 | Check | Result | Matches section 16? |
 |---|---|---|
 | Steering and a queued message | Shown as pending; the steering message goes away when the agent takes it; the queued one runs after the turn (user) | Yes |
-| Terminal (`ls -la`, `sleep 20; echo done`) | Rendered as a terminal call with the command; the permission question, the running output and the result (user) | Yes |
+| Terminal (`ls -la`, `sleep 20; echo done`) | Rendered as a terminal call with the command; the permission question, the running output and the result (user) | Yes (see the note in §19.7: the daemon did not read the real agent's running output then, so the output that showed came at the end) |
 | File edits (an `edit` and a `write`) | The turn shows "Edited 2 files … +2 −1" with a pill for each file (`notes.txt +1 −1`, `todo.txt +1 −0`). The `notes.txt` pill opens a side-by-side diff (`line two` → `line 2`); the `todo.txt` pill opens the new file. VS Code's log has no failed `resourceRead` of a `zycode-content:` URI. The **Changes** panel of the session stays empty: it needs the changeset catalogue, which H3 did not build. The user's "diff does not open" was this panel | Yes (the panel is a known gap) |
 | Usage | The window shows no token numbers. The host sends them: the chat's snapshot has `usage` in each of the three turns (`inputTokens`, `outputTokens`, `cacheReadTokens`, `model`). VS Code 1.149 takes `chat/usage` into its own records of model calls; no place in the session view that shows them was found | Host side yes; not shown by the window |
 | Trust (D5) | Choosing a folder that VS Code does not trust shows VS Code's own dialog before any session exists. Cancel: no session, no call to the host. **Trust Folder & Continue**: VS Code trusts the folder, then answers the host's `vscode/requestWorkspaceTrust` with yes and no second dialog; the daemon's trust store (`agent/trust.json`) has both test folders afterwards. The `-32009` refusal was not seen in the window, because this path never sends `createSession` for a folder that VS Code does not trust | Yes; the caveat of section 16 applies to every folder chosen this way |
@@ -822,7 +829,7 @@ VS Code source read for this: 1.149 (`changesets.ts`, `agentHostChangesets.ts`,
 |---|---|
 | Catalogue | Two changesets, on the session state and on the chat state: **Session** (`ahp-changeset:/<daemon session id>/session`, `changeKind: "session"`) and **This Turn** (`ahp-changeset:/<id>/turn/{turnId}`, `changeKind: "turn"`). Both have no `capabilities`: no review, no operations. It is on the chat too because VS Code 1.149 takes no catalogue from the session alone when it has only the `session` kind (`resolveChatChangesetCatalogue`) |
 | Channel | A client subscribes to a changeset URI; the snapshot is `ChangesetState` with `status: "ready"` and the files. A turn with no change (also a turn id that the host does not know) is an empty ready state; a URI of a session that does not exist, or of an unknown form, is `-32001` |
-| Files | One `ChangesetFile` for each file (`id` is its `file:` URI). `edit` is a `FileEdit` whose sides are content references to the `zycode-content:` texts of H3 (read with `resourceRead`): `before` is the text before the first edit in the session (or turn), `after` the text after the latest edit; a new file has no `before`. `diff` has the line counts. `nonce` is the `after` URI, so a client sees a new version |
+| Files | One `ChangesetFile` for each file (`id` is its `file:` URI). `edit` is a `FileEdit` whose sides are content references to the `zycode-content:` texts of H3 (read with `resourceRead`): `before` is the text before the first edit in the session (or turn), `after` the text after the latest edit; a new file has no `before`. `diff` has the line counts. `nonce` is the `after` URI, so a client sees a new version. Limit: a `write` has no old text (§16), so a `write` over an existing file is a new file here too, with all its lines added |
 | Updates | Each finished edit sends `changeset/fileSet` on the session changeset and on the turn changeset, after `chat/toolCallComplete`. A file whose text is again equal to its `before` text leaves the changeset (`changeset/fileRemoved`) |
 | Summary | `listSessions` and `root/sessionSummaryChanged` carry `changes {files, additions, deletions}` of the session changeset (no `changes` before the first edit; no line counts when a file has none) |
 | Limits | The texts are the H3 texts: at most 32 MiB for each session, the oldest dropped first. A `resourceRead` of a dropped text is `-32008`, as for the H3 diff view |
@@ -835,7 +842,7 @@ VS Code source read for this: 1.149 (`changesets.ts`, `agentHostChangesets.ts`,
 |---|---|
 | Channel | At its first output, a running `bash` call gets the terminal `ahp-terminal:/<daemon session id>/<tool call id>`. `chat/toolCallContentChanged` puts a `terminal` content on the call (`isPty: false`); VS Code then attaches an output terminal to it. The state: `lifecycle {status: "running"}`, `claim {kind: "session", session, chat, turnId, toolCallId}`, `cwd` (the session's folder), `isPty: false` |
 | Output | Output goes out as `terminal/data`. The H3 text content of a running call (`chat/toolCallContentChanged` with text) is gone for `bash`; other tools keep it. A terminal keeps at most 1 MiB; then it gets one note, "[zycode: more output is in the tool result]", and the rest is only in the tool result |
-| End | `terminal/exited` with the exit code (0 for a success, else the code from the tool's "exited with code N" message), then `chat/toolCallComplete`, whose content is the terminal content with `result {preview, truncated, exitCode}` and then the output text |
+| End | `terminal/exited` with the exit code (the agent's `_meta.terminal_exit.exit_code` when it sends one, §19.7; else 0 for a success, else the code from the tool's "exited with code N" message), then `chat/toolCallComplete`, whose content is the terminal content with `result {preview, truncated, exitCode}` and then the output text |
 | Limits | At most 32 terminals for each session; the oldest is dropped (its URI is then `-32001`) |
 | Input | **Not built.** The `bash` tool of the agent runs the command without a PTY and with stdin closed (`/dev/null`), as `pi` does (faithful port). So a running command can take no input from any client. A `terminal/input` (and any other client action on the terminal) is rejected: "zycode runs shell commands without a terminal: they take no input". Input needs a PTY in the core tool and an ACP extension item to carry it; not decided |
 
@@ -878,7 +885,7 @@ the window creates). Not investigated in this round, not fixed.
 |---|---|
 | R2: Intel Mac daemon | `release.yml` job `build-rust` builds `zycode-daemon-macos-x86_64` and `pi-rust-macos-x86_64` on `macos-15-intel` (the image `agent-binaries.yml` uses for the agent). `vscode/scripts/lib.mjs` maps `darwin-x64` to it, so `pin-agent` pins a daemon for all five targets of a release after 1.3.0 |
 | R1: versions | 1.4.0 (minor: new features, nothing removed): the ten Python packages (with `pi-computer-use-py`, merged from `main`) and their pins and floors, the TUI crates and `tui/Cargo.lock`, the crates of `crates/` and their lock, the desktop app (`nsh.json`, `nsh.lock`, `zycode-nshm` and its lock). `scripts/tests/test_release_versions.py` passes. Not changed: `web/` (it names the published release; change it when 1.4.0 is out), `vscode/package.json` `zycodeAgentVersion` (set by `pin-agent` after the release), the daemon protocol version |
-| R3: CHANGELOG | The root `CHANGELOG.md` `[Unreleased]` has the AHP host (H0–H4, F1–F3), the Intel Mac daemon, and the `write` diff and usage changes of the agent |
+| R3: CHANGELOG | The root `CHANGELOG.md` `[Unreleased]` has the AHP host (H0–H4, F1–F3), the Intel Mac daemon, and the `write` diff and usage changes of the agent. Its first sentence goes into the GitHub release notes as it is |
 
 Steps left for the person who releases (not done here; no tag, nothing published):
 
@@ -887,12 +894,15 @@ Steps left for the person who releases (not done here; no tag, nothing published
 2. Run the Release workflow by hand (a dry run) and check that `build-rust` gives five daemons,
    among them `zycode-daemon-macos-x86_64` (the `macos-15-intel` job has not run yet).
 3. Tag `v1.4.0` and push the tag.
-4. After the release: `npm run pin-agent -- v1.4.0` in `vscode/`, the extension's version and
-   changelog, then its publish workflow; `web/src/data/site.ts` to 1.4.0.
+4. After the release: `npm run pin-agent -- v1.4.0` in `vscode/` (only there: `web/` has no
+   such script), the extension's version and changelog, then its publish workflow.
+5. The README "Status" table: a row for the new PyPI package `pi-computer-use-py`, and the macOS
+   x86_64 builds of `zycode-daemon` and `pi-rust`. Then `web/src/data/site.ts` to 1.4.0 by hand;
+   the `web/` claims must equal that table (AGENTS.md).
 
 ### 19.6 Tests and what is not verified
 
-**Verified on Linux (2026-12-06).** Rust workspace: all tests pass (`zycode-ahp` 43, the
+**Verified on Linux (2026-12-06), before the merge of `main`.** Rust workspace: all tests pass (`zycode-ahp` 43, the
 daemon's unit tests 13, `ahp_endpoint.rs` 15), `fmt --check` and `clippy -D warnings` clean.
 New endpoint test `ahp_f1_changesets_follow_the_edits` (catalogue, empty snapshots, `-32001`,
 `fileSet` on both channels, both sides read back, the snapshot equal to the client's state,
@@ -911,3 +921,53 @@ with the real Python agent (`bash` call `echo hello`). `npm run check` in `vscod
 - The `macos-15-intel` build of the daemon (it runs only in the Release workflow).
 - Windows; VS Code Insiders.
 
+### 19.7 Fixes from the review of the pull request (2026-12-06)
+
+A review of the pull request found two faults that block the release, and smaller items.
+
+**Blocking 1: the real agent's tool output did not reach the host.** The daemon took the
+output of a running call from a string `rawOutput`, and the final text from nothing. Neither
+agent sends a string `rawOutput`: the Python and the Rust agent send the output of `bash` as
+`_meta.terminal_output.data` (the new part) and the exit code as `_meta.terminal_exit`, and the
+text of other tools in the final `content`. So with the real agent the terminal channel of F2
+stayed empty, the result had no preview, and the exit code came only from the status. The mock
+engine sent the form the daemon read, so every test passed. The F2 rows above, §19.6 ("passes
+with the real Python agent") and the CHANGELOG were true for the mock engine only.
+Fix (`engine.rs`): a `tool_call_update` gives a `tool_update` from `_meta.terminal_output.data`;
+a finished update with no terminal content gives one from the text blocks of its `content`; a
+string `rawOutput` is still read for other agents. `tool_end` has the new optional field
+`exit_code` (from `_meta.terminal_exit.exit_code`), and the projection takes it before the code
+it reads from the text. A failed `write` or `edit` gives no diff.
+Tests: two engine unit tests with the agents' real JSON; the conformance test now checks the
+terminal text and the result preview (`hello`) with the real Python agent, and fails when the
+`_meta` read is removed; a new CI step in `crates-ci.yml` runs the conformance test with the real
+Python agent (`tests/_tool_agent.py`, `bash` call `echo hello`) on Linux. Not run again in the
+Agents window: the V3 row of section 18 ("running output") was seen before this fix, so what
+showed then was probably the output at the end of the call.
+
+**Blocking 2: the Stable fallback.** Two tests in `vscode/test/agents-window.test.ts`: the
+sync exclusion is written before the entry that holds the token, and no entry is written when the
+exclusion cannot be saved.
+
+**Smaller items fixed.**
+
+| Item | Fix |
+|---|---|
+| `write` diff of the agent | The size limit counts UTF-8 bytes (256 KiB), not characters. Over it, and for a failed `write` or `edit`, the content is a text block with the tool's message, never a `diff` with that message as the file |
+| Usage of a prompt | A second `session/prompt` that the agent refuses as busy no longer empties the list of model calls of the running prompt (`agent.py`; test `test_a_refused_second_prompt_keeps_the_usage_of_the_running_one`) |
+| `ping` | The endpoint answers `ping` before `initialize` too, as AHP says |
+| Terminals | At most 32 for each session (test); the exit code of the agent wins; the output cut keeps whole UTF-8 characters (test) |
+| Tests added | The AHP listener binds `127.0.0.1` only (explicit, remembered and OS ports); `resourceResolve` with `followSymlinks: false` outside the boundary is `-32009` for an existing and a missing path; every Python `pyproject.toml` carries the release version |
+| Texts | D2 (the AHP token gives full control; Windows has no access list), the port order (§17), the `write` limit (§16, §19.1), the X12 scope (each tool permission request, not the trust question), `vscode/PACKAGING.md` (five daemon targets), the CHANGELOG (first sentence, `resourceRead`, computer use, the additive daemon events), the `is_trusted` comment, the unused `thiserror` of `zycode-ahp` |
+
+**Verified on Linux (2026-12-06), after the merge of `main`.** Rust workspace: all tests pass
+(`zycode-ahp` 45, the daemon's unit tests 16, `ahp_endpoint.rs` 15), `fmt --check` and
+`clippy -D warnings` clean; the conformance test passes with the mock engine and with the real
+Python agent. Python: 7302 passed, 22 skipped; `ruff check` and `ruff format --check` clean.
+`npm run check` in `vscode/`: 623 tests pass. Not verified: Windows, macOS, the Agents window.
+
+**Open for the owner (not changed).** The glibc floor of the Linux daemon in the VSIX; whether
+`resourceRead` refuses `<home>/daemon` and the trust prompt refuses `/` or the home folder (D2
+above); a raise of the daemon `PROTOCOL_VERSION` for the additive events; the scope of
+`zycode.agentsWindow.enabled` (application or machine); what an uninstall removes; whether
+`publish-pypi` waits for `build-rust` in `release.yml`.

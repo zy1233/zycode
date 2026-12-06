@@ -246,6 +246,10 @@ pub enum SessionEventKind {
         /// The files the call changed, as the agent reports them (ACP `diff` content).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         diffs: Vec<FileDiff>,
+        /// The exit code of a shell command, when the agent reports one
+        /// (`_meta.terminal_exit.exit_code` of the final `tool_call_update`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i64>,
     },
     MessageCommitted {
         message: CommittedMessage,

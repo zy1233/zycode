@@ -340,9 +340,10 @@ async fn ahp_full_turn_with_permission_question() {
     let port = server.discovery().ahp_port.unwrap();
     let mut c = Client::connect(port, &ahp_token(&home)).await;
 
-    // Methods before initialize are refused.
+    // Methods before initialize are refused; `ping` is answered either way.
     let err = c.call("listSessions", json!({})).await.unwrap_err();
     assert_eq!(err["code"], -32000);
+    assert!(c.call("ping", json!({})).await.is_ok());
 
     let init = c.initialize(json!(["ahp-root://"])).await;
     assert_eq!(init["protocolVersion"], "1.1.0");
@@ -681,10 +682,21 @@ async fn ahp_answers_what_the_agents_window_calls_before_a_prompt() {
     // the answer does not tell whether it exists.
     let missing_outside = zycode_ahp::file_uri(&outside.join("nope").to_string_lossy());
     let err = c
-        .call("resourceResolve", resolve(missing_outside))
+        .call("resourceResolve", resolve(missing_outside.clone()))
         .await
         .unwrap_err();
     assert_eq!(err["code"], -32009);
+    // The same with `followSymlinks: false` (an lstat): the boundary check comes first.
+    for uri in [file_uri(&outside), missing_outside] {
+        let err = c
+            .call(
+                "resourceResolve",
+                json!({ "channel": "ahp-root://", "uri": uri, "followSymlinks": false }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(err["code"], -32009, "{uri}");
+    }
     let dotdot = format!("{}/..", file_uri(&project));
     let err = c
         .call(

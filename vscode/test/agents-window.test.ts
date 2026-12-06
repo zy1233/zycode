@@ -302,6 +302,39 @@ describe("AgentsWindow", () => {
       expect(agents.user.get("chat.remoteAgentHosts")).toHaveLength(1);
     });
 
+    it("writes the sync exclusion before the entry with the token", async () => {
+      // Review of PR 167, finding 2: the token is never in a synced setting, not even for a
+      // moment, so the order of the two writes is the guard.
+      const fake = new Fake();
+      fake.api = false;
+      const deps = fake.deps();
+      const order: string[] = [];
+      const write = deps.writeUserSetting;
+      deps.writeUserSetting = async (key, value) => {
+        order.push(key);
+        await write(key, value);
+      };
+      await new AgentsWindow(deps).refresh();
+      expect(order).toEqual(["settingsSync.ignoredSettings", "chat.remoteAgentHosts"]);
+    });
+
+    it("writes no entry when the sync exclusion is not saved", async () => {
+      const fake = new Fake();
+      fake.api = false;
+      const deps = fake.deps();
+      const write = deps.writeUserSetting;
+      deps.writeUserSetting = async (key, value) => {
+        if (key === "settingsSync.ignoredSettings") throw new Error("settings.json is read-only");
+        await write(key, value);
+      };
+      const window = new AgentsWindow(deps);
+      await window.refresh();
+      expect(fake.user.has("chat.remoteAgentHosts")).toBe(false);
+      expect(fake.notes.at(-1)).toContain("did not save the setting: settings.json is read-only");
+      expect(fake.state.get(STATE_KEYS.entry)).toBeUndefined();
+      expect(window.host).toBeUndefined();
+    });
+
     it("says so when VS Code does not take the setting", async () => {
       const fake = new Fake();
       fake.api = false;

@@ -483,7 +483,8 @@ impl SessionProjection {
                 tool_call_id,
                 status,
                 diffs,
-            } => self.on_tool_end(tool_call_id, status, diffs),
+                exit_code,
+            } => self.on_tool_end(tool_call_id, status, diffs, *exit_code),
             SessionEventKind::ApprovalRequested { approval } => {
                 self.on_approval_requested(approval)
             }
@@ -1085,6 +1086,7 @@ impl SessionProjection {
         tool_call_id: &str,
         status: &str,
         diffs: &[FileDiff],
+        exit_code: Option<i64>,
     ) -> Vec<Emitted> {
         let phase = self
             .turn
@@ -1119,7 +1121,7 @@ impl SessionProjection {
         let mut content = Vec::new();
         let tool_name = tool.name.clone();
         if tool_name == BASH_TOOL {
-            let (terminal, closed) = self.close_terminal(tool_call_id, success);
+            let (terminal, closed) = self.close_terminal(tool_call_id, success, exit_code);
             content.push(terminal);
             out.extend(closed);
         }
@@ -1380,16 +1382,25 @@ impl SessionProjection {
 
     /// End a `bash` call's terminal (`terminal/exited`) and return the call's `terminal`
     /// result content, with the tail of the output as its preview.
-    fn close_terminal(&mut self, tool_call_id: &str, success: bool) -> (Value, Vec<Emitted>) {
+    fn close_terminal(
+        &mut self,
+        tool_call_id: &str,
+        success: bool,
+        reported: Option<i64>,
+    ) -> (Value, Vec<Emitted>) {
         let (uri, mut out) = self.open_terminal(tool_call_id);
         let Some(tool) = self.turn.as_ref().and_then(|t| t.tools.get(tool_call_id)) else {
             return (Value::Null, out);
         };
-        let exit_code = if success {
-            Some(0)
-        } else {
-            exit_code_of(&tool.output)
-        };
+        // The agent's own exit code first; else 0 for a success, or the code in the
+        // tool's "exited with code N" message.
+        let exit_code = reported.or_else(|| {
+            if success {
+                Some(0)
+            } else {
+                exit_code_of(&tool.output)
+            }
+        });
         let truncated = tool.terminal_full
             || self.terminals.get(&uri).map(terminal_bytes).unwrap_or(0) > tool.output.len();
         let mut result = json!({ "preview": tool.output, "truncated": truncated });
@@ -2163,6 +2174,11 @@ mod tests {
                 serde_json::to_value(&host_session).unwrap(),
                 "client session state differs from host session state"
             );
+            // A terminal that the host dropped for its limit is no longer served (a client
+            // that holds it keeps its last state); the mirror forgets it.
+            let host = &self.p;
+            self.client_terminals
+                .retain(|uri, _| host.terminal_state(uri).is_some());
             for (uri, state) in &self.client_terminals {
                 assert_eq!(
                     Some(state),
@@ -2853,6 +2869,65 @@ mod tests {
         assert_eq!(result["truncated"], true);
         assert_eq!(result["exitCode"], 0);
         assert!(result["preview"].as_str().unwrap().ends_with("y\nz"));
+    }
+
+    fn bash_start(h: &mut Harness, id: &str) {
+        h.event(
+            json!({ "type": "tool_start", "tool_call_id": id, "name": "Run x",
+            "tool_name": "bash" }),
+        );
+    }
+
+    #[test]
+    fn the_agents_exit_code_wins_and_the_output_cut_keeps_whole_characters() {
+        // Review of PR 167, findings 1 and 40: the agent reports the exit code; the output
+        // kept for the result is cut inside a multi-byte character without a panic.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        bash_start(&mut h, "c1");
+        let chunk = format!("{}a", "é".repeat(40_000));
+        assert!(!chunk.is_char_boundary(chunk.len() - TOOL_OUTPUT_MAX_BYTES));
+        h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": chunk }));
+        h.event(
+            json!({ "type": "tool_end", "tool_call_id": "c1", "status": "failed",
+            "exit_code": 3 }),
+        );
+        let complete = h
+            .log
+            .iter()
+            .map(|e| serde_json::to_value(&e.action).unwrap())
+            .find(|a| a["type"] == "chat/toolCallComplete")
+            .unwrap();
+        let result = &complete["result"]["content"][0]["result"];
+        assert_eq!(result["exitCode"], 3);
+        let preview = result["preview"].as_str().unwrap();
+        assert!(preview.len() <= TOOL_OUTPUT_MAX_BYTES && preview.ends_with("éa"));
+        let state = h.p.terminal_state("ahp-terminal:/s1/c1").unwrap();
+        assert_eq!(
+            serde_json::to_value(&state.lifecycle).unwrap(),
+            json!({ "status": "exited", "exitCode": 3 })
+        );
+    }
+
+    #[test]
+    fn a_session_keeps_at_most_its_number_of_terminals() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        for n in 0..=TERMINALS_MAX {
+            let id = format!("c{n}");
+            bash_start(&mut h, &id);
+            h.event(json!({ "type": "tool_update", "tool_call_id": id, "chunk": "x" }));
+            h.event(json!({ "type": "tool_end", "tool_call_id": id, "status": "completed" }));
+        }
+        assert!(
+            h.p.terminal_state("ahp-terminal:/s1/c0").is_none(),
+            "the oldest is dropped"
+        );
+        assert!(h.p.terminal_state("ahp-terminal:/s1/c1").is_some());
+        assert!(
+            h.p.terminal_state(&format!("ahp-terminal:/s1/c{TERMINALS_MAX}"))
+                .is_some()
+        );
     }
 
     #[test]

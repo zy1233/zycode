@@ -2218,7 +2218,6 @@ dependencies = [
  "ahp-types",
  "serde",
  "serde_json",
- "thiserror",
  "zycode-protocol",
 ]
 
