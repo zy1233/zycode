@@ -279,6 +279,7 @@ mod tests {
         assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
     }
 
+    #[cfg(unix)]
     fn code_of(r: RpcResult) -> i32 {
         r.unwrap_err().code
     }
