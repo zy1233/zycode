@@ -471,17 +471,41 @@ async fn ahp_full_turn_with_permission_question() {
     let pos = |t: &str| types.iter().position(|x| x == t).unwrap_or(usize::MAX);
     assert!(pos("chat/toolCallConfirmed") < pos("chat/toolCallContentChanged"));
     assert!(pos("chat/toolCallContentChanged") < pos("chat/toolCallComplete"));
+    // F2: the running call shows its terminal channel, which has the output.
     let running = &rest[pos("chat/toolCallContentChanged")]["action"];
-    assert!(
-        running["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("$ ls -la")
-    );
+    let terminal = running["content"][0].clone();
+    assert_eq!(terminal["type"], "terminal");
+    assert_eq!(terminal["isPty"], false);
     assert!(pos("chat/toolCallConfirmed") < pos("chat/toolCallComplete"));
     assert!(pos("chat/toolCallComplete") < pos("chat/turnComplete"));
     let complete = &rest[pos("chat/toolCallComplete")]["action"];
     assert_eq!(complete["result"]["success"], true);
+    assert_eq!(complete["result"]["content"][0]["result"]["exitCode"], 0);
+    let term = c
+        .call("subscribe", json!({ "channel": terminal["resource"] }))
+        .await
+        .unwrap();
+    let state = &term["snapshot"]["state"];
+    assert!(
+        state["content"][0]["value"]
+            .as_str()
+            .unwrap()
+            .contains("$ ls -la"),
+        "{state}"
+    );
+    assert_eq!(
+        state["lifecycle"],
+        json!({ "status": "exited", "exitCode": 0 })
+    );
+    // Input is refused with the reason: the agent's commands run without a terminal.
+    c.dispatch(
+        terminal["resource"].as_str().unwrap(),
+        json!({ "type": "terminal/input", "data": "y\n" }),
+    )
+    .await;
+    let refused = c.actions_until("terminal/input").await;
+    let reason = refused.last().unwrap()["rejectionReason"].as_str().unwrap();
+    assert!(reason.contains("no input"), "{reason}");
 
     // serverSeq is strictly increasing across all envelopes.
     let seqs: Vec<u64> = seen
@@ -1851,6 +1875,94 @@ async fn ahp_h3_file_edits_show_as_a_diff() {
     assert!(
         err["message"].as_str().unwrap().contains("not kept"),
         "{err}"
+    );
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn ahp_f1_changesets_follow_the_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = "ahp-session:/f1-edit";
+    let chat = "ahp-chat:/f1-edit";
+    let all = "ahp-changeset:/f1-edit/session";
+    let turn = "ahp-changeset:/f1-edit/turn/e1";
+    let (server, _home, mut a) = trusted_server_with_session(&tmp, session).await;
+    // The session and the chat offer the two changesets.
+    let snap = a
+        .call("subscribe", json!({ "channel": session }))
+        .await
+        .unwrap();
+    let catalogue = &snap["snapshot"]["state"]["changesets"];
+    assert_eq!(catalogue[0]["uriTemplate"], all);
+    assert_eq!(catalogue[0]["changeKind"], "session");
+    assert_eq!(
+        catalogue[1]["uriTemplate"],
+        "ahp-changeset:/f1-edit/turn/{turnId}"
+    );
+    let snap = a
+        .call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    assert_eq!(&snap["snapshot"]["state"]["changesets"], catalogue);
+    // Before the turn: empty and ready.
+    for channel in [all, turn] {
+        let snap = a
+            .call("subscribe", json!({ "channel": channel }))
+            .await
+            .unwrap();
+        assert_eq!(
+            snap["snapshot"]["state"],
+            json!({ "status": "ready", "files": [] }),
+            "{channel}"
+        );
+    }
+    let err = a
+        .call(
+            "subscribe",
+            json!({ "channel": "ahp-changeset:/other/session" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32001, "{err}");
+
+    a.dispatch(chat, turn_started("e1", "/edit src/a.txt"))
+        .await;
+    let seen = a.actions_until("chat/turnComplete").await;
+    for channel in [all, turn] {
+        let set = seen
+            .iter()
+            .find(|e| e["channel"] == channel && e["action"]["type"] == "changeset/fileSet")
+            .unwrap_or_else(|| panic!("changeset/fileSet on {channel}"));
+        let file = &set["action"]["file"];
+        assert!(
+            file["id"].as_str().unwrap().ends_with("/project/src/a.txt"),
+            "{file}"
+        );
+        assert_eq!(file["edit"]["diff"], json!({ "added": 2, "removed": 1 }));
+        // A client reads both sides with `resourceRead`.
+        let read = |side: &str| json!({ "uri": file["edit"][side]["content"]["uri"] });
+        let before = a.call("resourceRead", read("before")).await.unwrap();
+        assert_eq!(before["data"], "one\na\nthree\n");
+        let after = a.call("resourceRead", read("after")).await.unwrap();
+        assert_eq!(after["data"], "one\nb\nthree\nfour\n");
+        // A new subscriber gets the same file in the snapshot.
+        let snap = a
+            .call("subscribe", json!({ "channel": channel }))
+            .await
+            .unwrap();
+        assert_eq!(&snap["snapshot"]["state"]["files"][0], file);
+    }
+    // The session list shows the counts.
+    let list = a.call("listSessions", json!({})).await.unwrap();
+    let item = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["resource"] == session)
+        .expect("the session in listSessions");
+    assert_eq!(
+        item["changes"],
+        json!({ "files": 1, "additions": 2, "deletions": 1 })
     );
     server.shutdown().await;
 }

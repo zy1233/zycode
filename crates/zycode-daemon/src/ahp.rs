@@ -46,7 +46,8 @@ use zycode_ahp::ahp_types::{SUPPORTED_PROTOCOL_VERSIONS, StateAction, negotiate_
 use zycode_ahp::config::{self, ConfigChoice};
 use zycode_ahp::{
     AGENT_PROVIDER, CONTENT_SCHEME, ClientEffect, Emitted, SessionProjection, agents_json,
-    file_uri, root_state, session_id_from_uri, working_directory_from_uri,
+    changeset_session_id, file_uri, root_state, session_id_from_uri, terminal_session_id,
+    working_directory_from_uri,
 };
 use zycode_protocol::{CreateSessionRequest, EventEnvelope, ModelChoice};
 
@@ -1115,13 +1116,18 @@ impl AhpHub {
         // Read state, drafts and settings do not move `modifiedAt` (the projection keeps
         // it), and an unchanged summary is not announced (`root_summary_changed`).
         let client_id = origin.client_id.clone();
-        let session_id = inner.channels.get(&channel).cloned();
+        let session_id = inner.channels.get(&channel).cloned().or_else(|| {
+            changeset_session_id(&channel)
+                .or_else(|| terminal_session_id(&channel))
+                .map(str::to_owned)
+        });
         let outcome = match session_id
             .as_deref()
             .and_then(|id| inner.sessions.get_mut(id))
         {
             Some(p) if p.chat_uri() == channel => p.client_chat_action(&action, now),
-            Some(p) => p.client_session_action(&action, &client_id),
+            Some(p) if p.session_uri() == channel => p.client_session_action(&action, &client_id),
+            Some(p) => Err(p.client_resource_action(&channel, &action)),
             None => Err("Unknown or unsupported channel".to_owned()),
         };
         match outcome {
@@ -1466,7 +1472,11 @@ impl AhpHub {
 // ---- helpers ------------------------------------------------------------------------------
 
 fn summary_changes(s: &zycode_ahp::ahp_types::state::SessionSummary) -> Value {
-    json!({ "title": s.title, "status": s.status, "modifiedAt": s.modified_at })
+    let mut changes = json!({ "title": s.title, "status": s.status, "modifiedAt": s.modified_at });
+    if let Some(files) = &s.changes {
+        changes["changes"] = json!(files);
+    }
+    changes
 }
 
 /// Apply a root action the host makes, and broadcast it.
@@ -1508,7 +1518,10 @@ fn broadcast_all(inner: &mut HubInner, out: Vec<Emitted>) {
 
 /// Whether a subscription survives the disposal of `session_uri` (daemon id `session_id`).
 fn inner_channel_alive(subscription: &str, session_uri: &str, session_id: &str) -> bool {
-    subscription != session_uri && subscription != zycode_ahp::chat_uri(session_id)
+    subscription != session_uri
+        && subscription != zycode_ahp::chat_uri(session_id)
+        && changeset_session_id(subscription) != Some(session_id)
+        && terminal_session_id(subscription) != Some(session_id)
 }
 
 fn is_content_uri(params: &Value) -> bool {
@@ -1569,6 +1582,12 @@ fn snapshot_of(inner: &HubInner, channel: &str) -> Option<Value> {
     let from_seq = inner.server_seq as i64;
     let state = if channel == ROOT_URI {
         SnapshotState::Root(Box::new(inner.root.clone()?))
+    } else if let Some(session_id) = changeset_session_id(channel) {
+        let p = inner.sessions.get(session_id)?;
+        SnapshotState::Changeset(Box::new(p.changeset_state(channel)?))
+    } else if let Some(session_id) = terminal_session_id(channel) {
+        let p = inner.sessions.get(session_id)?;
+        SnapshotState::Terminal(Box::new(p.terminal_state(channel)?))
     } else {
         let p = inner.sessions.get(inner.channels.get(channel)?)?;
         if p.session_uri() == channel {

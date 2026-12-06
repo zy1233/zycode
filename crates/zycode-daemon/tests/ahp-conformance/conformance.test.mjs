@@ -13,7 +13,8 @@
 // its state to the host's. Phase H3: a `bash` call carries VS Code's terminal hint; a folder
 // that zycode does not trust gets the client's trust prompt (`vscode/requestWorkspaceTrust`);
 // and, with the mock engine, a steering message, a file edit read back with `resourceRead`,
-// and the tokens of a turn.
+// and the tokens of a turn. Phase F1: the session's changeset follows the file edit. Phase F2:
+// the `bash` call's terminal channel.
 //
 // Run: `cargo build -p zycode-daemon`, then `npm ci && npm test` in this folder.
 // `ZYCODE_DAEMON_BIN` overrides the path of the daemon binary.
@@ -32,7 +33,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { chatReducer, rootReducer, sessionReducer } from '@microsoft/agent-host-protocol';
+import { changesetReducer, chatReducer, rootReducer, sessionReducer } from '@microsoft/agent-host-protocol';
 import { AhpClient } from '@microsoft/agent-host-protocol/client';
 import { WebSocketTransport } from '@microsoft/agent-host-protocol/ws';
 
@@ -275,6 +276,16 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
   assert.deepEqual(wire(root), freshRoot);
   assert.equal(chat.turns.length, 1);
   assert.equal(chat.turns[0].state, 'complete');
+  // Phase F2: the `bash` call has a terminal channel with its output; it is not a pty.
+  const call = chat.turns[0].responseParts.find((p) => p.kind === 'toolCall').toolCall;
+  const termRef = call.content.find((c) => c.type === 'terminal');
+  assert.equal(termRef.isPty, false);
+  assert.equal(termRef.result.exitCode, 0);
+  const term = (await client.subscribe(termRef.resource)).result.snapshot.state;
+  assert.equal(term.isPty, false);
+  assert.deepEqual(term.lifecycle, { status: 'exited', exitCode: 0 });
+  assert.equal(term.claim.kind, 'session');
+  assert.equal(term.claim.toolCallId, call.toolCallId);
 
   // A read mark changes no summary: VS Code answered each summary change with another read
   // mark, in a loop.
@@ -377,8 +388,24 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
     await waitFor(() => turnsDone === 1, 'the end of the steered turn');
     assert.ok(actions3.some((a) => a.type === 'chat/pendingMessageRemoved' && a.id === 'steer-1'));
     assert.equal(c3.queuedMessages, undefined);
+    // Phase F1: the session's changeset, from the chat's catalogue, follows the edit.
+    const changesetUri = c3.changesets.find((c) => c.changeKind === 'session').uriTemplate;
+    let cs = (await client.subscribe(changesetUri)).result.snapshot.state;
+    assert.deepEqual(cs, { status: 'ready', files: [] });
+    const changes = client.attachSubscription(changesetUri);
+    const changesDone = (async () => {
+      for await (const ev of changes) {
+        if (ev.type !== 'action') continue;
+        cs = changesetReducer(cs, ev.params.action);
+        if (ev.params.action.type === 'changeset/fileSet') return;
+      }
+    })();
     turn('/edit src/a.txt');
     await waitFor(() => turnsDone === 2, 'the edit turn');
+    await changesDone;
+    assert.equal(cs.files.length, 1);
+    assert.deepEqual(cs.files[0].edit.diff, { added: 2, removed: 1 });
+    assert.deepEqual(cs, (await client.subscribe(changesetUri)).result.snapshot.state);
     turn('/usage');
     await thirdDone;
     const editCall = c3.turns.at(-2).responseParts.find((p) => p.kind === 'toolCall').toolCall;

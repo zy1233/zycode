@@ -274,6 +274,9 @@ pub struct PythonAcpWorker {
     stdin: Mutex<ChildStdin>,
     pending: PendingAcpMap,
     btw_buffers: Arc<Mutex<HashMap<String, String>>>,
+    /// Steers sent to the agent whose answer has not arrived, by steer id. See
+    /// [`SteersInFlight`].
+    steers_in_flight: SteersInFlight,
     in_turn: Arc<AtomicBool>,
     /// A `cancel` came during the turn, maybe before its `session/prompt` was sent.
     cancel_requested: AtomicBool,
@@ -392,6 +395,7 @@ impl PythonAcpWorker {
 
         let pending: PendingAcpMap = Arc::new(Mutex::new(HashMap::new()));
         let btw_buffers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+        let steers_in_flight: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
         let in_turn = Arc::new(AtomicBool::new(false));
         let replay_thinking: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
 
@@ -401,6 +405,7 @@ impl PythonAcpWorker {
             stdin: Mutex::new(stdin),
             pending: Arc::clone(&pending),
             btw_buffers: Arc::clone(&btw_buffers),
+            steers_in_flight: Arc::clone(&steers_in_flight),
             in_turn: Arc::clone(&in_turn),
             cancel_requested: AtomicBool::new(false),
             prompt_gate: Mutex::new(()),
@@ -414,6 +419,7 @@ impl PythonAcpWorker {
         let reader_bus = Arc::clone(&bus);
         let reader_in_turn = Arc::clone(&in_turn);
         let reader_replay_thinking = Arc::clone(&replay_thinking);
+        let reader_steers = Arc::clone(&steers_in_flight);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -466,6 +472,7 @@ impl PythonAcpWorker {
                             &reader_btw,
                             &reader_in_turn,
                             &reader_replay_thinking,
+                            &reader_steers,
                         )
                         .await;
                     }
@@ -889,8 +896,12 @@ impl PythonAcpWorker {
         steer_id: String,
         text: String,
     ) -> Result<SteerResponse, EngineError> {
+        self.steers_in_flight
+            .lock()
+            .await
+            .insert(steer_id.clone(), false);
         // ACP extension wire name carries leading underscore (`_pi/session/steer`, register X9).
-        let val = self
+        let answer = self
             .request(
                 "_pi/session/steer",
                 json!({
@@ -899,22 +910,8 @@ impl PythonAcpWorker {
                     "prompt": [{ "type": "text", "text": text }]
                 }),
             )
-            .await?;
-        let queued = val.get("queued").and_then(Value::as_bool).unwrap_or(false);
-        let reason = val.get("reason").and_then(Value::as_str).map(str::to_owned);
-        if queued {
-            self.bus
-                .emit(SessionEventKind::SteerQueued {
-                    steer_id: steer_id.clone(),
-                    preview: text,
-                })
-                .await;
-        }
-        Ok(SteerResponse {
-            queued,
-            steer_id,
-            reason,
-        })
+            .await;
+        steer_answered(&self.steers_in_flight, &self.bus, steer_id, text, answer).await
     }
 
     pub async fn ask_btw(
@@ -1078,6 +1075,56 @@ fn slash_commands(update: &Value) -> Vec<SlashCommand> {
         .collect()
 }
 
+/// Steers sent to the agent whose answer the daemon has not read yet, by steer id: `true`
+/// once the agent announced or dropped the steer. The agent can do that before the daemon
+/// reads its answer, and the daemon must then not report the steer as queued.
+type SteersInFlight = Arc<Mutex<HashMap<String, bool>>>;
+
+/// Send the agent's end of a steer (`SteerAnnounced`, `SteerCleared`), and mark the steer
+/// when its answer is not read yet.
+async fn steer_finished(steers: &SteersInFlight, bus: &SessionBus, event: SessionEventKind) {
+    let mut in_flight = steers.lock().await;
+    if let SessionEventKind::SteerAnnounced { steer_id }
+    | SessionEventKind::SteerCleared { steer_id, .. } = &event
+        && let Some(finished) = in_flight.get_mut(steer_id)
+    {
+        *finished = true;
+    }
+    bus.emit(event).await;
+}
+
+/// Read the agent's answer to a steer. Holds the in-flight lock while `SteerQueued` is sent:
+/// the reader sends the agent's `SteerAnnounced` or `SteerCleared` for this steer either before
+/// (and marks it) or after.
+async fn steer_answered(
+    steers: &SteersInFlight,
+    bus: &SessionBus,
+    steer_id: String,
+    text: String,
+    answer: Result<Value, EngineError>,
+) -> Result<SteerResponse, EngineError> {
+    let mut in_flight = steers.lock().await;
+    let finished = in_flight.remove(&steer_id).unwrap_or(false);
+    let val = answer?;
+    let queued = val.get("queued").and_then(Value::as_bool).unwrap_or(false);
+    let reason = val.get("reason").and_then(Value::as_str).map(str::to_owned);
+    // A steer that the agent used or dropped before its answer was read is not pending:
+    // `SteerQueued` after its end left it pending in the session for good.
+    if queued && !finished {
+        bus.emit(SessionEventKind::SteerQueued {
+            steer_id: steer_id.clone(),
+            preview: text,
+        })
+        .await;
+    }
+    drop(in_flight);
+    Ok(SteerResponse {
+        queued,
+        steer_id,
+        reason,
+    })
+}
+
 async fn handle_acp_notification(
     method: &str,
     params: &Value,
@@ -1085,6 +1132,7 @@ async fn handle_acp_notification(
     btw_buffers: &Mutex<HashMap<String, String>>,
     in_turn: &AtomicBool,
     replay_thinking: &Mutex<String>,
+    steers: &SteersInFlight,
 ) {
     match method {
         "session/update" => {
@@ -1110,9 +1158,13 @@ async fn handle_acp_notification(
                         && let Some(steer_id) =
                             update.pointer("/_meta/pi~1steerId").and_then(Value::as_str)
                     {
-                        bus.emit(SessionEventKind::SteerAnnounced {
-                            steer_id: steer_id.to_owned(),
-                        })
+                        steer_finished(
+                            steers,
+                            bus,
+                            SessionEventKind::SteerAnnounced {
+                                steer_id: steer_id.to_owned(),
+                            },
+                        )
                         .await;
                     } else if is_replay
                         && let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
@@ -1285,10 +1337,14 @@ async fn handle_acp_notification(
                     if let Some(steer_id) = id_val.as_str()
                         && !steer_id.is_empty()
                     {
-                        bus.emit(SessionEventKind::SteerCleared {
-                            steer_id: steer_id.to_owned(),
-                            reason: reason.clone(),
-                        })
+                        steer_finished(
+                            steers,
+                            bus,
+                            SessionEventKind::SteerCleared {
+                                steer_id: steer_id.to_owned(),
+                                reason: reason.clone(),
+                            },
+                        )
                         .await;
                     }
                 }
@@ -1732,5 +1788,154 @@ mod tests {
                 ("help".to_owned(), String::new())
             ]
         );
+    }
+
+    fn steer_bus() -> SessionBus {
+        SessionBus::new(
+            "epoch".to_owned(),
+            zycode_protocol::SessionMeta {
+                session_id: "s".to_owned(),
+                cwd: "/tmp".to_owned(),
+                status: zycode_protocol::SessionStatus::Idle,
+                engine: "python-acp".to_owned(),
+                model: None,
+                thinking_level: "off".to_owned(),
+                permission_mode: "ask".to_owned(),
+                worktree_path: None,
+                models: Vec::new(),
+                thinking_levels: Vec::new(),
+                commands: Vec::new(),
+            },
+            crate::session_bus::RingConfig::default(),
+        )
+    }
+
+    async fn notify(bus: &SessionBus, steers: &SteersInFlight, method: &str, params: Value) {
+        handle_acp_notification(
+            method,
+            &params,
+            bus,
+            &Mutex::new(HashMap::new()),
+            &AtomicBool::new(true),
+            &Mutex::new(String::new()),
+            steers,
+        )
+        .await;
+    }
+
+    /// F3: the agent drops a steer at the end of its run before the daemon reads the answer
+    /// that queued it. The steer must not stay pending in the session.
+    #[tokio::test]
+    async fn a_steer_cleared_before_its_answer_is_not_left_pending() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        steers.lock().await.insert("st-1".to_owned(), false);
+        notify(
+            &bus,
+            &steers,
+            "_pi/queue_update",
+            json!({ "sessionId": "s", "clearedSteerIds": ["st-1"] }),
+        )
+        .await;
+        let answer = steer_answered(
+            &steers,
+            &bus,
+            "st-1".to_owned(),
+            "also check the tests".to_owned(),
+            Ok(json!({ "queued": true })),
+        )
+        .await
+        .unwrap();
+        assert!(answer.queued);
+        assert!(bus.snapshot().await.pending_steers.is_empty());
+        assert!(steers.lock().await.is_empty());
+    }
+
+    /// F3: the agent uses a steer before the daemon reads the answer that queued it.
+    #[tokio::test]
+    async fn a_steer_announced_before_its_answer_is_not_left_pending() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        steers.lock().await.insert("st-2".to_owned(), false);
+        notify(
+            &bus,
+            &steers,
+            "session/update",
+            json!({ "sessionId": "s", "update": {
+                "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": "also check the tests" },
+                "_meta": { "pi/steered": true, "pi/steerId": "st-2" }
+            }}),
+        )
+        .await;
+        steer_answered(
+            &steers,
+            &bus,
+            "st-2".to_owned(),
+            "also check the tests".to_owned(),
+            Ok(json!({ "queued": true })),
+        )
+        .await
+        .unwrap();
+        assert!(bus.snapshot().await.pending_steers.is_empty());
+    }
+
+    /// The usual order: the answer comes first, so the steer is pending until the agent
+    /// uses or drops it.
+    #[tokio::test]
+    async fn a_steer_answered_first_is_pending_until_cleared() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        steers.lock().await.insert("st-3".to_owned(), false);
+        steer_answered(
+            &steers,
+            &bus,
+            "st-3".to_owned(),
+            "later".to_owned(),
+            Ok(json!({ "queued": true })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bus.snapshot().await.pending_steers.len(), 1);
+        notify(
+            &bus,
+            &steers,
+            "_pi/queue_update",
+            json!({ "sessionId": "s", "clearedSteerIds": ["st-3"] }),
+        )
+        .await;
+        assert!(bus.snapshot().await.pending_steers.is_empty());
+    }
+
+    /// A refused steer (the run ended) is never pending, and a failed request leaves no
+    /// in-flight entry.
+    #[tokio::test]
+    async fn a_refused_or_failed_steer_is_not_pending() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        steers.lock().await.insert("st-4".to_owned(), false);
+        let answer = steer_answered(
+            &steers,
+            &bus,
+            "st-4".to_owned(),
+            "x".to_owned(),
+            Ok(json!({ "queued": false, "reason": "idle" })),
+        )
+        .await
+        .unwrap();
+        assert!(!answer.queued);
+        assert_eq!(answer.reason.as_deref(), Some("idle"));
+        steers.lock().await.insert("st-5".to_owned(), false);
+        let failed = steer_answered(
+            &steers,
+            &bus,
+            "st-5".to_owned(),
+            "x".to_owned(),
+            Err(EngineError::Closed),
+        )
+        .await;
+        assert!(failed.is_err());
+        assert!(bus.snapshot().await.pending_steers.is_empty());
+        assert!(steers.lock().await.is_empty());
     }
 }

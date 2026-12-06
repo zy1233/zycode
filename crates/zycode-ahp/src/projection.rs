@@ -2,10 +2,13 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use ahp::reducers::apply_action_to_terminal;
 use ahp::reducers::{ReduceOutcome, apply_action_to_chat, apply_action_to_session};
 use ahp_types::StateAction;
 use ahp_types::state::{
-    ChatState, Message, PendingMessageKind, SessionState, SessionStatus, SessionSummary,
+    ChangesetFile, ChangesetState, ChangesetStatus, ChatState, ContentRef, FileEdit,
+    FileEditDiffStats, FileEditSide, Message, PendingMessageKind, SessionState, SessionStatus,
+    SessionSummary, TerminalState,
 };
 use serde_json::{Value, json};
 use zycode_protocol::{
@@ -33,6 +36,18 @@ const BASH_TOOL: &str = "bash";
 const TOOL_OUTPUT_INTERVAL_MS: u64 = 250;
 /// Most tool output kept for the completed tool call, in bytes (the tail is kept).
 const TOOL_OUTPUT_MAX_BYTES: usize = 64 * 1024;
+/// URI scheme of the changeset channels (AHP `ahp-changeset:`). The host serves two for each
+/// session: `ahp-changeset:/<daemon session id>/session` (every file the agent changed in the
+/// session) and `ahp-changeset:/<daemon session id>/turn/<turn id>` (the files of one turn).
+pub const CHANGESET_SCHEME: &str = "ahp-changeset";
+/// URI scheme of the terminal channels (AHP `ahp-terminal:`): one for each `bash` call,
+/// `ahp-terminal:/<daemon session id>/<tool call id>`, with the command's output as it runs.
+pub const TERMINAL_SCHEME: &str = "ahp-terminal";
+/// Most terminal channels one session keeps; the oldest go first. A completed call's tool
+/// result keeps a preview of its output in any case.
+const TERMINALS_MAX: usize = 32;
+/// Most output one terminal channel holds, in bytes; later output is in the tool result only.
+const TERMINAL_MAX_BYTES: usize = 1024 * 1024;
 
 /// An action the host applied to its own state and must now broadcast on `channel`.
 #[derive(Debug, Clone, PartialEq)]
@@ -100,6 +115,28 @@ struct ToolTrack {
     input: Option<String>,
     /// When the running output was last sent (`chat/toolCallContentChanged`).
     shown_ms: Option<u64>,
+    /// The `bash` call's terminal channel, once it has one.
+    terminal: Option<String>,
+    /// Output that did not go to the terminal channel (`TERMINAL_MAX_BYTES`).
+    terminal_full: bool,
+}
+
+/// One file that the agent changed: the text before its first change and after its last
+/// change, as `zycode-content:` URIs.
+#[derive(Debug, Clone)]
+struct FileChange {
+    /// The file's `file:` URI; also the `ChangesetFile.id`.
+    file: String,
+    /// `None`: the file was new.
+    before: Option<String>,
+    after: String,
+}
+
+/// Which changeset channel of the session a URI names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChangesetScope<'a> {
+    Session,
+    Turn(&'a str),
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +185,13 @@ pub struct SessionProjection {
     content_order: VecDeque<String>,
     content_bytes: usize,
     content_counter: u64,
+    /// Files the agent changed in this session, in the order of their first change.
+    session_changes: Vec<FileChange>,
+    /// Files the agent changed in each turn, by turn id.
+    turn_changes: HashMap<String, Vec<FileChange>>,
+    /// Terminal channels of `bash` calls, by URI, and their order (oldest first).
+    terminals: HashMap<String, TerminalState>,
+    terminal_order: VecDeque<String>,
 }
 
 impl SessionProjection {
@@ -221,6 +265,7 @@ impl SessionProjection {
             "provider": AGENT_PROVIDER,
             "workingDirectories": working_dirs,
             "turns": turns,
+            "changesets": changeset_catalogue(&session_id),
         });
         let chat: ChatState = typed(chat_json).expect("chat state JSON matches ahp-types");
         let session_json = json!({
@@ -233,6 +278,7 @@ impl SessionProjection {
             "chats": [chat_summary_json(&chat)],
             "defaultChat": c_uri,
             "config": config::state_of(meta),
+            "changesets": changeset_catalogue(&session_id),
         });
         let session: SessionState =
             typed(session_json).expect("session state JSON matches ahp-types");
@@ -257,6 +303,10 @@ impl SessionProjection {
             content_order: VecDeque::new(),
             content_bytes: 0,
             content_counter: 0,
+            session_changes: Vec::new(),
+            turn_changes: HashMap::new(),
+            terminals: HashMap::new(),
+            terminal_order: VecDeque::new(),
         };
 
         if let Some(u) = active_user {
@@ -352,6 +402,11 @@ impl SessionProjection {
         fresh.content_order = std::mem::take(&mut self.content_order);
         fresh.content_bytes = self.content_bytes;
         fresh.content_counter = self.content_counter;
+        // The snapshot has no file changes: they are the host's own record.
+        fresh.session_changes = std::mem::take(&mut self.session_changes);
+        fresh.turn_changes = std::mem::take(&mut self.turn_changes);
+        fresh.terminals = std::mem::take(&mut self.terminals);
+        fresh.terminal_order = std::mem::take(&mut self.terminal_order);
         fresh.created_ms = self.created_ms;
         fresh.modified_ms = fresh.modified_ms.max(self.modified_ms);
         // Applied to the state only; the clients get snapshots.
@@ -375,6 +430,7 @@ impl SessionProjection {
                 "status": self.chat.status,
             }],
             "defaultChat": self.chat_uri,
+            "changes": self.changes_summary(),
         }))
         .expect("session summary JSON matches ahp-types")
     }
@@ -913,6 +969,8 @@ impl SessionProjection {
                 output: String::new(),
                 input: raw_input.map(Value::to_string),
                 shown_ms: None,
+                terminal: None,
+                terminal_full: false,
             },
         );
         let name = tool_name
@@ -983,6 +1041,10 @@ impl SessionProjection {
 
     fn on_tool_output(&mut self, tool_call_id: &str, chunk: &str, now: u64) -> Vec<Emitted> {
         let mut out = self.ensure_running(tool_call_id);
+        if self.tool_name(tool_call_id) == Some(BASH_TOOL) && self.tool_running(tool_call_id) {
+            out.extend(self.terminal_output(tool_call_id, chunk));
+            return out;
+        }
         let Some(turn) = self.turn.as_mut() else {
             return out;
         };
@@ -1055,16 +1117,25 @@ impl SessionProjection {
         let success = status == "completed";
         let mut result = json!({ "success": success, "pastTenseMessage": tool.title });
         let mut content = Vec::new();
+        let tool_name = tool.name.clone();
+        if tool_name == BASH_TOOL {
+            let (terminal, closed) = self.close_terminal(tool_call_id, success);
+            content.push(terminal);
+            out.extend(closed);
+        }
+        let tool = &self.turn.as_ref().expect("the turn of the call").tools[tool_call_id];
         if !tool.output.is_empty() {
             content.push(json!({ "type": "text", "text": tool.output }));
         }
-        let tool_name = tool.name.clone();
+        let mut changes = Vec::new();
         for diff in diffs {
             // The edit tool sends a patch, not the file, when the file is too large.
             if tool_name == EDIT_TOOL && diff.old_text.is_none() {
                 continue;
             }
-            content.push(self.file_edit(diff));
+            let (edit, change) = self.file_edit(diff);
+            content.push(edit);
+            changes.push(change);
         }
         if !content.is_empty() {
             result["content"] = json!(content);
@@ -1076,6 +1147,9 @@ impl SessionProjection {
             "result": result,
         })));
         self.set_tool_phase(tool_call_id, ToolPhase::Done);
+        for change in changes {
+            out.extend(self.record_change(&turn_id, change));
+        }
         out
     }
 
@@ -1212,6 +1286,169 @@ impl SessionProjection {
         out
     }
 
+    fn tool_name(&self, tool_call_id: &str) -> Option<&str> {
+        let tool = self.turn.as_ref()?.tools.get(tool_call_id)?;
+        Some(tool.name.as_str())
+    }
+
+    fn tool_running(&self, tool_call_id: &str) -> bool {
+        self.turn
+            .as_ref()
+            .and_then(|t| t.tools.get(tool_call_id))
+            .is_some_and(|t| t.phase == ToolPhase::Running)
+    }
+
+    /// The terminal channel of a running `bash` call: made at its first output, and shown on
+    /// the call (`chat/toolCallContentChanged`) so a client can subscribe to it.
+    fn open_terminal(&mut self, tool_call_id: &str) -> (String, Vec<Emitted>) {
+        let session_uri = self.session_uri.clone();
+        let chat_uri = self.chat_uri.clone();
+        let cwd = file_uri(&self.meta.cwd);
+        let Some(turn) = self.turn.as_mut() else {
+            return (String::new(), Vec::new());
+        };
+        let turn_id = turn.id.clone();
+        let Some(tool) = turn.tools.get_mut(tool_call_id) else {
+            return (String::new(), Vec::new());
+        };
+        if let Some(uri) = &tool.terminal {
+            return (uri.clone(), Vec::new());
+        }
+        let uri = terminal_uri(&self.session_id, tool_call_id);
+        tool.terminal = Some(uri.clone());
+        let title = tool.title.clone();
+        let state: TerminalState = typed(json!({
+            "title": title,
+            "cwd": cwd,
+            "content": [],
+            "lifecycle": { "status": "running" },
+            "claim": { "kind": "session", "session": session_uri, "chat": chat_uri,
+                "turnId": turn_id, "toolCallId": tool_call_id },
+            "isPty": false,
+        }))
+        .expect("terminal state JSON matches ahp-types");
+        self.terminals.insert(uri.clone(), state);
+        self.terminal_order.push_back(uri.clone());
+        while self.terminal_order.len() > TERMINALS_MAX {
+            if let Some(old) = self.terminal_order.pop_front() {
+                self.terminals.remove(&old);
+            }
+        }
+        let out = self.emit_chat(json!({
+            "type": "chat/toolCallContentChanged",
+            "turnId": turn_id,
+            "toolCallId": tool_call_id,
+            "content": [{ "type": "terminal", "resource": uri, "title": title, "isPty": false }],
+        }));
+        (uri, out)
+    }
+
+    /// Send a running `bash` call's output to its terminal channel (`terminal/data`).
+    fn terminal_output(&mut self, tool_call_id: &str, chunk: &str) -> Vec<Emitted> {
+        let (uri, mut out) = self.open_terminal(tool_call_id);
+        let Some(tool) = self
+            .turn
+            .as_mut()
+            .and_then(|t| t.tools.get_mut(tool_call_id))
+        else {
+            return out;
+        };
+        tool.output.push_str(chunk);
+        if tool.output.len() > TOOL_OUTPUT_MAX_BYTES {
+            let mut cut = tool.output.len() - TOOL_OUTPUT_MAX_BYTES;
+            while !tool.output.is_char_boundary(cut) {
+                cut += 1;
+            }
+            tool.output.drain(..cut);
+        }
+        if chunk.is_empty() || tool.terminal_full {
+            return out;
+        }
+        let held = self.terminals.get(&uri).map(terminal_bytes).unwrap_or(0);
+        if held + chunk.len() > TERMINAL_MAX_BYTES {
+            tool.terminal_full = true;
+            out.extend(self.emit_terminal(
+                &uri,
+                json!({ "type": "terminal/data",
+                    "data": "\n[zycode: more output is in the tool result]\n" }),
+            ));
+            return out;
+        }
+        out.extend(self.emit_terminal(&uri, json!({ "type": "terminal/data", "data": chunk })));
+        out
+    }
+
+    /// End a `bash` call's terminal (`terminal/exited`) and return the call's `terminal`
+    /// result content, with the tail of the output as its preview.
+    fn close_terminal(&mut self, tool_call_id: &str, success: bool) -> (Value, Vec<Emitted>) {
+        let (uri, mut out) = self.open_terminal(tool_call_id);
+        let Some(tool) = self.turn.as_ref().and_then(|t| t.tools.get(tool_call_id)) else {
+            return (Value::Null, out);
+        };
+        let exit_code = if success {
+            Some(0)
+        } else {
+            exit_code_of(&tool.output)
+        };
+        let truncated = tool.terminal_full
+            || self.terminals.get(&uri).map(terminal_bytes).unwrap_or(0) > tool.output.len();
+        let mut result = json!({ "preview": tool.output, "truncated": truncated });
+        if let Some(code) = exit_code {
+            result["exitCode"] = json!(code);
+        }
+        let content = json!({
+            "type": "terminal",
+            "resource": uri,
+            "title": tool.title,
+            "isPty": false,
+            "result": result,
+        });
+        let mut exited = json!({ "type": "terminal/exited" });
+        if let Some(code) = exit_code {
+            exited["exitCode"] = json!(code);
+        }
+        out.extend(self.emit_terminal(&uri, exited));
+        (content, out)
+    }
+
+    fn emit_terminal(&mut self, uri: &str, value: Value) -> Vec<Emitted> {
+        let Ok(action) = typed::<StateAction>(value) else {
+            debug_assert!(false, "host terminal action does not match ahp-types");
+            return Vec::new();
+        };
+        let Some(state) = self.terminals.get_mut(uri) else {
+            return Vec::new();
+        };
+        match apply_action_to_terminal(state, &action) {
+            ReduceOutcome::Applied => vec![Emitted {
+                channel: uri.to_owned(),
+                action,
+            }],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The state of one of this session's terminal channels (`subscribe`).
+    pub fn terminal_state(&self, uri: &str) -> Option<TerminalState> {
+        self.terminals.get(uri).cloned()
+    }
+
+    /// Check an action a client dispatched on one of this session's changeset or terminal
+    /// channels. The host takes none: they are views of what the agent did.
+    pub fn client_resource_action(&self, channel: &str, action: &StateAction) -> String {
+        if self.terminals.contains_key(channel) {
+            if matches!(action, StateAction::TerminalInput(_)) {
+                return "zycode runs shell commands without a terminal: they take no input"
+                    .to_owned();
+            }
+            return "The agent holds this terminal".to_owned();
+        }
+        if self.changeset_state(channel).is_some() {
+            return "This changeset has no review or operations".to_owned();
+        }
+        "Unknown or unsupported channel".to_owned()
+    }
+
     /// A file text the host keeps for the diff view, by URI (`resourceRead`).
     pub fn content(&self, uri: &str) -> Option<&str> {
         self.contents.get(uri).map(String::as_str)
@@ -1219,25 +1456,161 @@ impl SessionProjection {
 
     /// The `fileEdit` tool result content of one changed file: both sides are texts the host
     /// keeps (the file on disk can change again later).
-    fn file_edit(&mut self, diff: &FileDiff) -> Value {
+    fn file_edit(&mut self, diff: &FileDiff) -> (Value, FileChange) {
         let path = std::path::Path::new(&self.meta.cwd).join(&diff.path);
         let file = file_uri(&path.to_string_lossy());
         let after = self.keep_content(diff.new_text.clone());
-        let mut edit = json!({
-            "type": "fileEdit",
-            "after": { "uri": file, "content": { "uri": after, "contentType": "text/plain" } },
-        });
-        if let Some(old) = &diff.old_text {
-            let before = self.keep_content(old.clone());
-            edit["before"] =
-                json!({ "uri": file, "content": { "uri": before, "contentType": "text/plain" } });
-            if let Some((added, removed)) = line_changes(old, &diff.new_text) {
-                edit["diff"] = json!({ "added": added, "removed": removed });
-            }
-        } else {
-            edit["diff"] = json!({ "added": diff.new_text.lines().count(), "removed": 0 });
+        let before = diff.old_text.clone().map(|old| self.keep_content(old));
+        let change = FileChange {
+            file,
+            before,
+            after,
+        };
+        let mut edit = serde_json::to_value(self.edit_of(&change)).unwrap_or_default();
+        edit["type"] = json!("fileEdit");
+        (edit, change)
+    }
+
+    /// The AHP `FileEdit` of a change, with the line counts when the host still has both
+    /// texts.
+    fn edit_of(&self, change: &FileChange) -> FileEdit {
+        let side = |content: &str| FileEditSide {
+            uri: change.file.clone(),
+            content: ContentRef {
+                uri: content.to_owned(),
+                size_hint: None,
+                content_type: Some("text/plain".to_owned()),
+                nonce: None,
+                extra: Default::default(),
+            },
+        };
+        let new = self.content(&change.after);
+        let counts = match &change.before {
+            Some(before) => self
+                .content(before)
+                .zip(new)
+                .and_then(|(old, new)| line_changes(old, new)),
+            None => new.map(|t| (t.lines().count(), 0)),
+        };
+        FileEdit {
+            before: change.before.as_deref().map(side),
+            after: Some(side(&change.after)),
+            diff: counts.map(|(added, removed)| FileEditDiffStats {
+                added: Some(added as i64),
+                removed: Some(removed as i64),
+            }),
         }
-        edit
+    }
+
+    /// Add one changed file to the session's changeset and to the turn's, and send the
+    /// changes to the subscribers of the two channels. A file that is again as it was before
+    /// the first change leaves the changeset.
+    fn record_change(&mut self, turn_id: &str, change: FileChange) -> Vec<Emitted> {
+        let mut out = Vec::new();
+        let session_channel = changeset_uri(&self.session_id, ChangesetScope::Session);
+        let turn_channel = changeset_uri(&self.session_id, ChangesetScope::Turn(turn_id));
+        let mut session = std::mem::take(&mut self.session_changes);
+        out.extend(self.merge_change(&mut session, &change, &session_channel));
+        self.session_changes = session;
+        let mut turn = self.turn_changes.remove(turn_id).unwrap_or_default();
+        out.extend(self.merge_change(&mut turn, &change, &turn_channel));
+        self.turn_changes.insert(turn_id.to_owned(), turn);
+        out
+    }
+
+    fn merge_change(
+        &self,
+        files: &mut Vec<FileChange>,
+        change: &FileChange,
+        channel: &str,
+    ) -> Vec<Emitted> {
+        let index = files.iter().position(|f| f.file == change.file);
+        let merged = match index {
+            Some(i) => FileChange {
+                file: change.file.clone(),
+                before: files[i].before.clone(),
+                after: change.after.clone(),
+            },
+            None => change.clone(),
+        };
+        let before = merged.before.as_deref().and_then(|b| self.content(b));
+        let unchanged = before.is_some() && before == self.content(&merged.after);
+        let action = if unchanged {
+            let Some(i) = index else {
+                return Vec::new();
+            };
+            files.remove(i);
+            StateAction::ChangesetFileRemoved(ahp_types::actions::ChangesetFileRemovedAction {
+                file_id: merged.file.clone(),
+            })
+        } else {
+            let file = self.changeset_file(&merged);
+            match index {
+                Some(i) => files[i] = merged,
+                None => files.push(merged),
+            }
+            StateAction::ChangesetFileSet(ahp_types::actions::ChangesetFileSetAction { file })
+        };
+        vec![Emitted {
+            channel: channel.to_owned(),
+            action,
+        }]
+    }
+
+    fn changeset_file(&self, change: &FileChange) -> ChangesetFile {
+        ChangesetFile {
+            id: change.file.clone(),
+            edit: self.edit_of(change),
+            reviewed: None,
+            meta: None,
+            // The content URI of the newest text changes with every change of the file.
+            nonce: Some(change.after.clone()),
+            status: None,
+        }
+    }
+
+    /// The state of one of this session's changeset channels (`subscribe`), or `None` when
+    /// the URI is not one of them. A turn with no changes, or one from before the host saw
+    /// the session, has an empty changeset.
+    pub fn changeset_state(&self, uri: &str) -> Option<ChangesetState> {
+        let files: &[FileChange] = match parse_changeset_uri(uri)? {
+            (id, _) if id != self.session_id => return None,
+            (_, ChangesetScope::Session) => &self.session_changes,
+            (_, ChangesetScope::Turn(turn)) => self
+                .turn_changes
+                .get(turn)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        };
+        Some(ChangesetState {
+            status: ChangesetStatus::Ready,
+            error: None,
+            files: files.iter().map(|f| self.changeset_file(f)).collect(),
+            operations: None,
+        })
+    }
+
+    /// Line counts of every file the agent changed in the session (`SessionSummary.changes`).
+    fn changes_summary(&self) -> Option<Value> {
+        if self.session_changes.is_empty() {
+            return None;
+        }
+        let (mut added, mut removed, mut counted) = (0i64, 0i64, true);
+        for change in &self.session_changes {
+            match self.edit_of(change).diff {
+                Some(d) => {
+                    added += d.added.unwrap_or(0);
+                    removed += d.removed.unwrap_or(0);
+                }
+                None => counted = false,
+            }
+        }
+        let mut summary = json!({ "files": self.session_changes.len() });
+        if counted {
+            summary["additions"] = json!(added);
+            summary["deletions"] = json!(removed);
+        }
+        Some(summary)
     }
 
     fn keep_content(&mut self, text: String) -> String {
@@ -1553,6 +1926,85 @@ fn title_from(text: &str) -> String {
     title
 }
 
+/// The changesets the host offers for a session (`SessionState.changesets`,
+/// `ChatState.changesets`). The templates are absolute URIs, so a client uses them as they
+/// are.
+fn changeset_catalogue(session_id: &str) -> Value {
+    json!([
+        {
+            "label": "Session",
+            "description": "All files the agent changed in this session",
+            "uriTemplate": changeset_uri(session_id, ChangesetScope::Session),
+            "changeKind": "session",
+        },
+        {
+            "label": "This Turn",
+            "description": "The files the agent changed in this turn",
+            "uriTemplate": format!("{CHANGESET_SCHEME}:/{session_id}/turn/{{turnId}}"),
+            "changeKind": "turn",
+        },
+    ])
+}
+
+fn changeset_uri(session_id: &str, scope: ChangesetScope<'_>) -> String {
+    match scope {
+        ChangesetScope::Session => format!("{CHANGESET_SCHEME}:/{session_id}/session"),
+        ChangesetScope::Turn(turn) => format!("{CHANGESET_SCHEME}:/{session_id}/turn/{turn}"),
+    }
+}
+
+/// The daemon session id and the scope of a changeset channel URI.
+fn parse_changeset_uri(uri: &str) -> Option<(&str, ChangesetScope<'_>)> {
+    let rest = uri.strip_prefix(CHANGESET_SCHEME)?.strip_prefix(":/")?;
+    let (session_id, scope) = rest.split_once('/')?;
+    let scope = match scope.split_once('/') {
+        None if scope == "session" => ChangesetScope::Session,
+        Some(("turn", turn)) if !turn.is_empty() => ChangesetScope::Turn(turn),
+        _ => return None,
+    };
+    Some((session_id, scope))
+}
+
+fn terminal_uri(session_id: &str, tool_call_id: &str) -> String {
+    format!("{TERMINAL_SCHEME}:/{session_id}/{tool_call_id}")
+}
+
+/// The daemon session id of a terminal channel URI.
+pub fn terminal_session_id(uri: &str) -> Option<&str> {
+    let rest = uri.strip_prefix(TERMINAL_SCHEME)?.strip_prefix(":/")?;
+    let (session_id, call) = rest.split_once('/')?;
+    (!session_id.is_empty() && !call.is_empty()).then_some(session_id)
+}
+
+fn terminal_bytes(state: &TerminalState) -> usize {
+    state
+        .content
+        .iter()
+        .map(|part| match part {
+            ahp_types::state::TerminalContentPart::Unclassified(u) => u.value.len(),
+            ahp_types::state::TerminalContentPart::Command(c) => c.output.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// The exit code that the agent's `bash` tool writes at the end of a failed command's output
+/// ("Command exited with code N").
+fn exit_code_of(output: &str) -> Option<i64> {
+    let tail = output.trim_end();
+    let at = tail.rfind("exited with code ")?;
+    tail[at + "exited with code ".len()..]
+        .split(|c: char| !c.is_ascii_digit() && c != '-')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// The daemon session id of a changeset channel URI.
+pub fn changeset_session_id(uri: &str) -> Option<&str> {
+    parse_changeset_uri(uri).map(|(id, _)| id)
+}
+
 fn completed_turn_json(user: &CommittedMessage, answers: &[CommittedMessage]) -> Value {
     let mut parts = Vec::new();
     for (i, a) in answers.iter().enumerate() {
@@ -1592,7 +2044,7 @@ fn chat_summary_json(chat: &ChatState) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ahp::reducers::{apply_action_to_chat, apply_action_to_session};
+    use ahp::reducers::{apply_action_to_changeset, apply_action_to_chat, apply_action_to_session};
 
     const T0: u64 = 1_764_892_800_000;
 
@@ -1633,6 +2085,10 @@ mod tests {
         p: SessionProjection,
         client_chat: ChatState,
         client_session: SessionState,
+        /// Changeset channels as a client sees them that subscribed before any change.
+        client_changesets: HashMap<String, ChangesetState>,
+        /// Terminal channels as a client sees them that subscribed when the call showed them.
+        client_terminals: HashMap<String, TerminalState>,
         seq: u64,
         log: Vec<Emitted>,
     }
@@ -1644,6 +2100,8 @@ mod tests {
             Self {
                 client_chat: p.chat.clone(),
                 client_session: p.session.clone(),
+                client_changesets: HashMap::new(),
+                client_terminals: HashMap::new(),
                 p,
                 seq,
                 log: Vec::new(),
@@ -1655,6 +2113,31 @@ mod tests {
             for e in out {
                 let outcome = if e.channel == self.p.chat_uri() {
                     apply_action_to_chat(&mut self.client_chat, &e.action)
+                } else if e.channel.starts_with("ahp-changeset:") {
+                    let state = self
+                        .client_changesets
+                        .entry(e.channel.clone())
+                        .or_insert_with(|| ChangesetState {
+                            status: ChangesetStatus::Ready,
+                            error: None,
+                            files: Vec::new(),
+                            operations: None,
+                        });
+                    apply_action_to_changeset(state, &e.action)
+                } else if e.channel.starts_with("ahp-terminal:") {
+                    let host = self.p.terminal_state(&e.channel).expect("host terminal");
+                    let state = self
+                        .client_terminals
+                        .entry(e.channel.clone())
+                        .or_insert_with(|| {
+                            typed(json!({
+                                "title": host.title, "cwd": host.cwd, "content": [],
+                                "lifecycle": { "status": "running" }, "claim": host.claim,
+                                "isPty": false,
+                            }))
+                            .unwrap()
+                        });
+                    apply_action_to_terminal(state, &e.action)
                 } else {
                     assert_eq!(e.channel, self.p.session_uri());
                     apply_action_to_session(&mut self.client_session, &e.action)
@@ -1680,6 +2163,20 @@ mod tests {
                 serde_json::to_value(&host_session).unwrap(),
                 "client session state differs from host session state"
             );
+            for (uri, state) in &self.client_terminals {
+                assert_eq!(
+                    Some(state),
+                    self.p.terminal_state(uri).as_ref(),
+                    "client terminal {uri} differs from the host's"
+                );
+            }
+            for (uri, state) in &self.client_changesets {
+                assert_eq!(
+                    Some(state),
+                    self.p.changeset_state(uri).as_ref(),
+                    "client changeset {uri} differs from the host's"
+                );
+            }
             types
         }
 
@@ -1827,19 +2324,18 @@ mod tests {
             )
             .is_empty()
         );
-        // H3: the running output is sent (at most every `TOOL_OUTPUT_INTERVAL_MS`).
+        // F2: the first output opens the call's terminal channel; all output goes to it.
         assert_eq!(
             h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": "a.txt\n" })),
-            ["chat/toolCallContentChanged"]
+            ["chat/toolCallContentChanged", "terminal/data"]
         );
-        assert!(
-            h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": "b.txt\n" }))
-                .is_empty(),
-            "10 ms later: not sent again"
+        assert_eq!(
+            h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": "b.txt\n" })),
+            ["terminal/data"]
         );
         assert_eq!(
             h.event(json!({ "type": "tool_end", "tool_call_id": "c1", "status": "completed" })),
-            ["chat/toolCallComplete"]
+            ["terminal/exited", "chat/toolCallComplete"]
         );
         assert_eq!(
             h.event(json!({ "type": "text_delta", "delta": "Done" })),
@@ -2150,6 +2646,35 @@ mod tests {
     }
 
     #[test]
+    fn a_steer_dropped_before_its_answer_starts_the_next_turn_once() {
+        // F3: the run ends while a steer is on its way. The agent drops it, the turn
+        // ends, and only then the answer "queued" comes. The message starts one turn.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.client(pending("steering", "s1", "more")).unwrap();
+        assert!(
+            h.event(json!({ "type": "steer_cleared", "steer_id": "s1", "reason": "cleared" }))
+                .is_empty()
+        );
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+        assert!(h.p.on_steer_result("s1", true, None).is_empty());
+        let (out, effect) = h.p.next_queued_turn(T0 + 600);
+        assert_eq!(h.mirror(out)[0], "chat/turnStarted");
+        assert_eq!(
+            effect,
+            ClientEffect::Prompt {
+                text: "more".into(),
+                model: None
+            }
+        );
+        assert!(h.p.chat.queued_messages.is_none());
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+        let (out, effect) = h.p.next_queued_turn(T0 + 900);
+        assert!(out.is_empty());
+        assert_eq!(effect, ClientEffect::None);
+    }
+
+    #[test]
     fn resync_keeps_pending_messages_but_not_steering_the_agent_used() {
         let mut h = Harness::new(snapshot(json!({})));
         h.client(user_turn("t1", "go")).unwrap();
@@ -2231,6 +2756,106 @@ mod tests {
     }
 
     #[test]
+    fn bash_output_goes_to_a_terminal_channel() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(json!({
+            "type": "tool_start", "tool_call_id": "c1", "name": "Run make",
+            "tool_name": "bash", "raw_input": { "command": "make" },
+        }));
+        h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": "cc a.c\n" }));
+        h.event(json!({ "type": "tool_update", "tool_call_id": "c1",
+            "chunk": "error\n\nCommand exited with code 2" }));
+        let uri = "ahp-terminal:/s1/c1";
+        let live = h.p.terminal_state(uri).expect("the call's terminal");
+        let live = serde_json::to_value(&live).unwrap();
+        assert_eq!(live["isPty"], false);
+        assert_eq!(live["lifecycle"], json!({ "status": "running" }));
+        assert_eq!(live["claim"]["kind"], "session");
+        assert_eq!(live["claim"]["toolCallId"], "c1");
+        assert_eq!(live["cwd"], "file:///work/proj");
+        assert_eq!(
+            live["content"],
+            json!([{ "type": "unclassified", "value": "cc a.c\nerror\n\nCommand exited with code 2" }])
+        );
+        // While it runs, the call shows the terminal, so a client can subscribe.
+        let running = serde_json::to_value(&h.p.chat.active_turn).unwrap();
+        let call = running["responseParts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == "toolCall")
+            .unwrap();
+        assert_eq!(
+            call["toolCall"]["content"],
+            json!([{ "type": "terminal", "resource": uri, "title": "Run make", "isPty": false }])
+        );
+        h.event(json!({ "type": "tool_end", "tool_call_id": "c1", "status": "failed" }));
+        let done = serde_json::to_value(h.p.terminal_state(uri).unwrap()).unwrap();
+        assert_eq!(
+            done["lifecycle"],
+            json!({ "status": "exited", "exitCode": 2 })
+        );
+        let complete = h
+            .log
+            .iter()
+            .map(|e| serde_json::to_value(&e.action).unwrap())
+            .find(|a| a["type"] == "chat/toolCallComplete")
+            .unwrap();
+        let content = &complete["result"]["content"];
+        assert_eq!(content[0]["type"], "terminal");
+        assert_eq!(content[0]["result"]["exitCode"], 2);
+        assert_eq!(content[0]["result"]["truncated"], false);
+        assert_eq!(
+            content[0]["result"]["preview"],
+            "cc a.c\nerror\n\nCommand exited with code 2"
+        );
+        assert_eq!(content[1]["type"], "text");
+        // A client cannot type into it: the agent's commands have no input.
+        let input = typed(json!({ "type": "terminal/input", "data": "y\n" })).unwrap();
+        assert!(h.p.client_resource_action(uri, &input).contains("no input"));
+        assert_eq!(exit_code_of("ok"), None);
+        assert_eq!(exit_code_of("x\nCommand exited with code 127\n"), Some(127));
+    }
+
+    #[test]
+    fn a_terminal_keeps_at_most_its_limit() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(
+            json!({ "type": "tool_start", "tool_call_id": "c1", "name": "Run yes",
+            "tool_name": "bash" }),
+        );
+        let chunk = "y\n".repeat(200 * 1024);
+        for _ in 0..2 {
+            h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": chunk }));
+        }
+        let types = h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": chunk }));
+        assert_eq!(
+            types,
+            ["terminal/data"],
+            "the note that the rest is in the result"
+        );
+        assert!(
+            h.event(json!({ "type": "tool_update", "tool_call_id": "c1", "chunk": "z" }))
+                .is_empty()
+        );
+        let state = h.p.terminal_state("ahp-terminal:/s1/c1").unwrap();
+        assert!(terminal_bytes(&state) <= TERMINAL_MAX_BYTES);
+        h.event(json!({ "type": "tool_end", "tool_call_id": "c1", "status": "completed" }));
+        let complete = h
+            .log
+            .iter()
+            .map(|e| serde_json::to_value(&e.action).unwrap())
+            .find(|a| a["type"] == "chat/toolCallComplete")
+            .unwrap();
+        let result = &complete["result"]["content"][0]["result"];
+        assert_eq!(result["truncated"], true);
+        assert_eq!(result["exitCode"], 0);
+        assert!(result["preview"].as_str().unwrap().ends_with("y\nz"));
+    }
+
+    #[test]
     fn line_changes_count_added_and_removed_lines() {
         assert_eq!(line_changes("a\nb\nc\n", "a\nb\nc\n"), Some((0, 0)));
         assert_eq!(line_changes("a\nb\nc\n", "a\nx\nc\n"), Some((1, 1)));
@@ -2286,6 +2911,191 @@ mod tests {
         let uri = edit["after"]["content"]["uri"].as_str().unwrap();
         assert!(uri.starts_with("zycode-content:/s1/"), "{uri}");
         assert_eq!(h.p.content(uri), Some("x\ny\n"));
+    }
+
+    fn tool_edit(h: &mut Harness, call: &str, tool: &str, diff: Value) -> Vec<String> {
+        h.event(
+            json!({ "type": "tool_start", "tool_call_id": call, "name": call,
+            "tool_name": tool }),
+        );
+        h.event(
+            json!({ "type": "tool_end", "tool_call_id": call, "status": "completed",
+            "diffs": [diff] }),
+        )
+    }
+
+    fn files_of(state: &ChangesetState) -> Vec<(String, Option<Value>, bool)> {
+        state
+            .files
+            .iter()
+            .map(|f| {
+                (
+                    f.id.clone(),
+                    serde_json::to_value(&f.edit.diff).ok(),
+                    f.edit.before.is_some(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn changesets_are_offered_on_the_session_and_the_chat() {
+        let h = Harness::new(snapshot(json!({})));
+        let catalogue = serde_json::to_value(&h.p.session.changesets).unwrap();
+        assert_eq!(
+            catalogue,
+            serde_json::to_value(&h.p.chat.changesets).unwrap()
+        );
+        assert_eq!(catalogue[0]["changeKind"], "session");
+        assert_eq!(catalogue[0]["uriTemplate"], "ahp-changeset:/s1/session");
+        assert_eq!(catalogue[1]["changeKind"], "turn");
+        assert_eq!(
+            catalogue[1]["uriTemplate"],
+            "ahp-changeset:/s1/turn/{turnId}"
+        );
+        // Empty and ready before any change; a turn the host does not know is empty too.
+        for uri in ["ahp-changeset:/s1/session", "ahp-changeset:/s1/turn/old"] {
+            let state = h.p.changeset_state(uri).expect(uri);
+            assert_eq!(state.status, ChangesetStatus::Ready);
+            assert!(state.files.is_empty());
+        }
+        for uri in [
+            "ahp-changeset:/s2/session",
+            "ahp-changeset:/s1/branch",
+            "ahp-changeset:/s1/turn/",
+            "ahp-chat:/s1/session",
+        ] {
+            assert!(h.p.changeset_state(uri).is_none(), "{uri}");
+        }
+        assert!(h.p.summary().changes.is_none());
+    }
+
+    #[test]
+    fn session_and_turn_changesets_follow_the_edits() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        let types = tool_edit(
+            &mut h,
+            "c1",
+            "edit",
+            json!({ "path": "a.txt", "old_text": "1\n2\n", "new_text": "1\nB\n" }),
+        );
+        assert!(types.contains(&"changeset/fileSet".to_owned()), "{types:?}");
+        tool_edit(
+            &mut h,
+            "c2",
+            "write",
+            json!({ "path": "/abs/new.txt", "new_text": "x\n" }),
+        );
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+
+        h.client(user_turn("t2", "again")).unwrap();
+        // The same file again: the session keeps the first text before, the turn its own.
+        tool_edit(
+            &mut h,
+            "c3",
+            "edit",
+            json!({ "path": "a.txt", "old_text": "1\nB\n", "new_text": "1\nB\nC\nD\n" }),
+        );
+        h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }));
+
+        let a = "file:///work/proj/a.txt".to_owned();
+        let new = "file:///abs/new.txt".to_owned();
+        let session = h.p.changeset_state("ahp-changeset:/s1/session").unwrap();
+        assert_eq!(
+            files_of(&session),
+            vec![
+                (a.clone(), Some(json!({ "added": 3, "removed": 1 })), true),
+                (
+                    new.clone(),
+                    Some(json!({ "added": 1, "removed": 0 })),
+                    false
+                ),
+            ]
+        );
+        let t1 = h.p.changeset_state("ahp-changeset:/s1/turn/t1").unwrap();
+        assert_eq!(
+            files_of(&t1),
+            vec![
+                (a.clone(), Some(json!({ "added": 1, "removed": 1 })), true),
+                (new, Some(json!({ "added": 1, "removed": 0 })), false),
+            ]
+        );
+        let t2 = h.p.changeset_state("ahp-changeset:/s1/turn/t2").unwrap();
+        assert_eq!(
+            files_of(&t2),
+            vec![(a, Some(json!({ "added": 2, "removed": 0 })), true)]
+        );
+        // Both sides are texts the host keeps for `resourceRead`.
+        let edit = &session.files[0].edit;
+        assert_eq!(
+            h.p.content(&edit.before.as_ref().unwrap().content.uri),
+            Some("1\n2\n")
+        );
+        assert_eq!(
+            h.p.content(&edit.after.as_ref().unwrap().content.uri),
+            Some("1\nB\nC\nD\n")
+        );
+        let summary = serde_json::to_value(h.p.summary().changes).unwrap();
+        assert_eq!(
+            summary,
+            json!({ "files": 2, "additions": 4, "deletions": 1 })
+        );
+    }
+
+    #[test]
+    fn a_file_changed_back_leaves_the_changeset() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        tool_edit(
+            &mut h,
+            "c1",
+            "edit",
+            json!({ "path": "a", "old_text": "old\n", "new_text": "new\n" }),
+        );
+        let types = tool_edit(
+            &mut h,
+            "c2",
+            "edit",
+            json!({ "path": "a", "old_text": "new\n", "new_text": "old\n" }),
+        );
+        assert_eq!(
+            types
+                .iter()
+                .filter(|t| *t == "changeset/fileRemoved")
+                .count(),
+            2,
+            "{types:?}"
+        );
+        assert!(
+            h.p.changeset_state("ahp-changeset:/s1/session")
+                .unwrap()
+                .files
+                .is_empty()
+        );
+        assert!(h.p.summary().changes.is_none());
+    }
+
+    #[test]
+    fn changesets_survive_a_resync() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        tool_edit(
+            &mut h,
+            "c1",
+            "write",
+            json!({ "path": "a", "new_text": "x\n" }),
+        );
+        let before = h.p.changeset_state("ahp-changeset:/s1/session");
+        h.p.resync(&snapshot(json!({})), T0);
+        assert_eq!(h.p.changeset_state("ahp-changeset:/s1/session"), before);
+        assert_eq!(
+            h.p.changeset_state("ahp-changeset:/s1/turn/t1")
+                .unwrap()
+                .files
+                .len(),
+            1
+        );
     }
 
     #[test]
