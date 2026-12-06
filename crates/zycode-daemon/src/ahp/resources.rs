@@ -1,9 +1,12 @@
-//! Read-only resource commands for VS Code's remote folder picker: `resourceResolve` and
-//! `resourceList` (design section 5, decision D6).
+//! Read-only resource commands (design section 5, decision D6).
 //!
-//! - Metadata and directory entries only: no file contents, no write, copy, delete or watch.
-//! - Boundary: the user's home directory, or `AhpConfig::browse_root`. Symlinks are followed
-//!   before the check, so a link inside the boundary that points outside it is refused.
+//! - `resourceResolve` and `resourceList` (VS Code's remote folder picker): metadata and
+//!   directory entries inside the user's home directory, or `AhpConfig::browse_root`.
+//! - `resourceRead`: the contents of a file inside the working directory of a daemon
+//!   session. VS Code reads a session's `.mcp.json`, `.vscode/mcp.json` and agent settings
+//!   files this way.
+//! - No write, copy, delete or watch. Symlinks are followed before each check, so a link
+//!   inside a boundary that points outside it is refused.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -83,6 +86,46 @@ fn local_path(uri: &str) -> Result<PathBuf, RpcFailure> {
         .ok_or_else(|| RpcFailure::new(codes::INVALID_PARAMS, "uri must be a local file: URI"))
 }
 
+/// Largest file `resourceRead` returns. The byte range of the request is not honoured, so
+/// the whole file goes in one reply.
+const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
+
+/// `resourceRead { uri, encoding? }`: a file inside the working directory of a daemon
+/// session (`roots`), as UTF-8 text, or as base64 when it is not UTF-8 or the client asks.
+pub(super) fn read(params: &Value, roots: &[PathBuf]) -> RpcResult {
+    let path = local_path(str_param(params, "uri")?)?;
+    let roots: Vec<PathBuf> = roots
+        .iter()
+        .filter_map(|r| dunce::canonicalize(r).ok())
+        .collect();
+    let file = within(&path, &roots, || {
+        RpcFailure::new(
+            codes::PERMISSION_DENIED,
+            "Only files inside the working directory of a session can be read",
+        )
+    })?;
+    let meta = std::fs::metadata(&file).map_err(|e| io_failure(&path, &e))?;
+    if !meta.is_file() {
+        return Err(RpcFailure::new(
+            codes::NOT_FOUND,
+            format!("Not a file: {}", path.display()),
+        ));
+    }
+    if meta.len() > MAX_READ_BYTES {
+        return Err(RpcFailure::new(
+            codes::INVALID_PARAMS,
+            format!("The file is larger than {MAX_READ_BYTES} bytes"),
+        ));
+    }
+    let bytes = std::fs::read(&file).map_err(|e| io_failure(&path, &e))?;
+    let want_base64 = params.get("encoding").and_then(Value::as_str) == Some("base64");
+    Ok(match (want_base64, String::from_utf8(bytes)) {
+        (false, Ok(text)) => json!({ "data": text, "encoding": "utf-8" }),
+        (_, Ok(text)) => json!({ "data": base64(text.as_bytes()), "encoding": "base64" }),
+        (_, Err(e)) => json!({ "data": base64(e.as_bytes()), "encoding": "base64" }),
+    })
+}
+
 /// The canonical form of `path` if it is inside `root` (default: the user's home directory).
 fn within_root(path: &Path, root: Option<&Path>) -> Result<PathBuf, RpcFailure> {
     let home = root
@@ -90,17 +133,28 @@ fn within_root(path: &Path, root: Option<&Path>) -> Result<PathBuf, RpcFailure> 
         .or_else(home_dir)
         .and_then(|h| dunce::canonicalize(h).ok())
         .ok_or_else(|| RpcFailure::new(codes::PERMISSION_DENIED, "No home directory"))?;
+    within(path, &[home], outside_root)
+}
+
+/// The canonical form of `path` if it is inside one of `roots` (canonical paths).
+fn within(
+    path: &Path,
+    roots: &[PathBuf],
+    outside: fn() -> RpcFailure,
+) -> Result<PathBuf, RpcFailure> {
     let canonical = match dunce::canonicalize(path) {
         Ok(c) => c,
-        // Say "not found" only inside the boundary: outside it, the answer must not tell
+        // Say "not found" only inside a boundary: outside it, the answer must not tell
         // whether a path exists.
-        Err(e) if lexically_inside(path, &home) => return Err(io_failure(path, &e)),
-        Err(_) => return Err(outside_root()),
+        Err(e) if roots.iter().any(|r| lexically_inside(path, r)) => {
+            return Err(io_failure(path, &e));
+        }
+        Err(_) => return Err(outside()),
     };
-    if canonical.starts_with(&home) {
+    if roots.iter().any(|r| canonical.starts_with(r)) {
         Ok(canonical)
     } else {
-        Err(outside_root())
+        Err(outside())
     }
 }
 
@@ -109,6 +163,28 @@ fn outside_root() -> RpcFailure {
         codes::PERMISSION_DENIED,
         "Only folders inside the home directory can be browsed",
     )
+}
+
+/// Standard base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[(n >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// `path` with `.` and `..` removed (no file system access) starts with `root`.
@@ -147,4 +223,26 @@ fn io_failure(path: &Path, err: &io::Error) -> RpcFailure {
         _ => codes::NOT_FOUND,
     };
     RpcFailure::new(code, format!("{}: {err}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_matches_rfc_4648_vectors() {
+        let cases = [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(base64(input.as_bytes()), expected);
+        }
+        assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
+    }
 }

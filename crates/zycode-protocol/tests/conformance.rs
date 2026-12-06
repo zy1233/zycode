@@ -250,6 +250,9 @@ fn rm1_event_replay_conformance_vectors_all_pass() {
             thinking_level: "off".to_owned(),
             permission_mode: "ask".to_owned(),
             worktree_path: None,
+            models: Vec::new(),
+            thinking_levels: Vec::new(),
+            commands: Vec::new(),
         },
     };
     let val = serde_json::to_value(&snap).expect("serialize snapshot");

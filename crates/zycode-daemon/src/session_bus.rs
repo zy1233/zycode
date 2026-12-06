@@ -8,8 +8,8 @@ use tokio::sync::{Mutex, broadcast, oneshot};
 use zycode_protocol::{
     AttachResponse, CommittedMessage, DEFAULT_COMMITTED_WINDOW, DEFAULT_RING_MAX_BYTES,
     DEFAULT_RING_MAX_EVENTS, EventEnvelope, InFlightAssistant, MAX_RUNNING_TOOL_OUTPUT_BYTES,
-    PendingApproval, PendingSteer, RunningTool, SessionEventKind, SessionMeta,
-    SessionStateSnapshot, SessionStatus, attach_needs_snapshot,
+    ModelChoice, PendingApproval, PendingSteer, RunningTool, SessionEventKind, SessionMeta,
+    SessionStateSnapshot, SessionStatus, SlashCommand, attach_needs_snapshot,
 };
 
 use crate::lifecycle::now_unix_ms;
@@ -413,6 +413,52 @@ impl SessionBus {
         }
         guard.meta.model = model;
         self.emit_meta_updated_locked(&mut guard);
+    }
+
+    /// The agent's model list (from its `model` config option).
+    pub async fn set_models(&self, models: Vec<ModelChoice>) {
+        let mut guard = self.state.lock().await;
+        if guard.meta.models == models {
+            return;
+        }
+        guard.meta.models = models;
+        self.emit_meta_updated_locked(&mut guard);
+    }
+
+    /// The thinking levels the agent offers (empty: none).
+    pub async fn set_thinking_levels(&self, levels: Vec<String>) {
+        let mut guard = self.state.lock().await;
+        if guard.meta.thinking_levels == levels {
+            return;
+        }
+        guard.meta.thinking_levels = levels;
+        self.emit_meta_updated_locked(&mut guard);
+    }
+
+    /// The agent's slash commands (ACP `available_commands_update`).
+    pub async fn set_commands(&self, commands: Vec<SlashCommand>) {
+        let mut guard = self.state.lock().await;
+        if guard.meta.commands == commands {
+            return;
+        }
+        guard.meta.commands = commands;
+        self.emit_meta_updated_locked(&mut guard);
+    }
+
+    /// Whether the session has no messages and no turn: nothing was said in it yet.
+    pub async fn is_unused(&self) -> bool {
+        let guard = self.state.lock().await;
+        guard.meta.status == SessionStatus::Idle
+            && guard.committed_messages.is_empty()
+            && guard.in_flight_assistant.is_none()
+            && guard.running_tools.is_empty()
+            && guard.pending_approvals.is_empty()
+    }
+
+    /// How many clients follow the session's events (each `attach` adds one until its
+    /// receiver is dropped).
+    pub fn subscriber_count(&self) -> usize {
+        self.tx.receiver_count()
     }
 
     pub async fn set_cwd(&self, cwd: String) {

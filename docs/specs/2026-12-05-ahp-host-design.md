@@ -2,7 +2,8 @@
 
 Date: 2026-12-05. Status: decided (section 9, 2026-12-05); phase H0 implemented and tested on
 Linux (section 11); run against the VS Code Agents window on macOS, with the fixes of
-section 12 (2026-12-06); H1 not started.
+section 12 (2026-12-06); phase H1 implemented and tested on Linux (section 13,
+2026-12-06), not yet run in the Agents window.
 
 Context: [`2026-12-05-vscode-agents-window-research.md`](2026-12-05-vscode-agents-window-research.md)
 (Path A2). The run of Path A1 (gateway) showed that the VS Code Agents window
@@ -130,9 +131,10 @@ with recorded event lists.
 ### 4.3 Identity and state
 
 - One AHP agent: `zycode` (display name "zycode"). Its models come from the
-  agent's model hints (registry X4). The model picker and the session config
-  (`mode`, `thinking_level`) map to `zycode/session/set_permission_mode` and
-  `set_thinking_level`.
+  agent's `model` config option (the standard equivalent of registry X4). The
+  model picker and the session config (`zycode.permissionMode`,
+  `zycode.thinkingLevel`) map to the agent's model option,
+  `zycode/session/set_permission_mode` and `set_thinking_level` (section 13).
 - Session URI: `ahp-session:/<daemon session id>`. Chat URI:
   `ahp-chat:/<daemon session id>` (one default chat per session; multi-chat is
   out of scope). Read IDs that the client advertises; do not parse them
@@ -187,9 +189,10 @@ example `bash`) to `tool_call`; the daemon reads it and falls back to
 | `chat/turnStarted` while a turn runs | `zycode/session/steer` if the client marks it as a deferred or steering turn; else reject (decision D4) |
 | `chat/turnCancelled` (client) | `zycode/session/cancel` |
 | `chat/toolCallConfirmed { approved, confirmed, selectedOptionId }` | `zycode/approval/respond`; a second answer gets the AHP rejection |
-| session config change | `set_permission_mode`, `set_thinking_level` |
-| `disposeSession` | daemon session delete (the session file stays unless the user deletes it) |
-| `fetchTurns` | `zycode/session/history` |
+| session config change | `set_permission_mode`, `set_thinking_level` (section 13) |
+| `chat/turnStarted` with `message.model` | the agent's `model` config option, then the prompt (section 13) |
+| `disposeSession` | only for a session with no messages: its agent stops and the daemon forgets it. A session with history is kept (section 13) |
+| `fetchTurns` | no older page: the snapshot holds every turn the daemon keeps (section 13) |
 | `reconnect { lastSeenServerSeq }` | replay from the AHP log if the seq is in the window, else snapshots (RM-1 `gap: true`) |
 
 Unknown or unsupported methods return JSON-RPC `Method not found`; never an
@@ -401,3 +404,44 @@ Allow ran it and the reply came back; Reject did not run it; a folder that is no
 **Not verified.** The prompt in the window itself after these fixes (the run stopped at
 "Session state is not hydrated"; the fix is verified with the script above, not in the
 window). Windows and Linux for the resource commands.
+
+## 13. Phase H1: what the Agents window needs for a session started from the UI (2026-12-06)
+
+Sources: the H1 list of section 12, `ahp-types` 1.1.0, and VS Code's own code for the calls
+that are not in AHP 1.1.0 (`src/vs/platform/agentHost/`, commit `89a54bb`). These are
+implementation choices inside decisions D1 to D7; none is a new decision for the user.
+
+| Item | What the host does |
+|---|---|
+| Settings (`resolveSessionConfig`, `createSession.config`, `session/configChanged`) | Two properties with zycode's own ids: `zycode.permissionMode` (`ask`, `auto`, `always-approve`) and `zycode.thinkingLevel` (the levels the agent offers; no property when it offers none). Both `sessionMutable`. VS Code gives its own ids (`autoApprove`, `mode`, `permissionMode`) its own meaning and controls, so zycode does not use them. A change goes to `set_permission_mode` / `set_thinking_level`; the daemon checks it again (`always-approve` needs a trusted folder). When the daemon refuses, the host sends the daemon's values back in a `session/configChanged` of its own. `resolveSessionConfig` drops a value that the schema does not have; `createSession` refuses it (`-32602`). AHP has no action that changes a schema, so the schema is fixed when the session state is made |
+| Models | The daemon keeps the agent's models (its ACP `model` config option, also grouped options) in `SessionMeta.models`. The root agent lists `default` first, then those models; the host learns them from the first session and sends `root/agentsChanged`. `default` keeps the session's model. Another id on `chat/turnStarted.message.model` must be one the agent offers; the host sets it (`session/set_config_option`, `model`) before the prompt |
+| Slash commands (`completions`) | The daemon keeps the agent's commands (`available_commands_update`) in `SessionMeta.commands`. For `kind: userMessage`, when the text before the cursor (UTF-16 offset) is `/` and the start of a name, one item per command: `insertText` `/name `, the range from 0 to the cursor, a `simple` attachment labelled `/name`. The text stays in the message, and the agent reads its command from it |
+| `resourceRead` | Read-only, inside the working directory of a daemon session (section 5), symlinks followed before the check, at most 8 MiB, UTF-8 text or base64. The byte range is not honoured (AHP allows that). A path outside gets `-32009` whether or not it exists |
+| `disposeSession` | Only a session with no messages, no turn and no other daemon client: its agent stops, the daemon forgets it, the host sends `root/sessionRemoved`. Any other session gets `-32009` and stays: zycode does not delete history from the Agents window |
+| `fetchTurns` | `{}` without a cursor; a cursor gets `-32602` (the host never sets `turnsNextCursor`) |
+| `session/activeClientSet`, `session/activeClientRemoved`, `createSession.activeClient` | Applied with the reducer; a client can set or remove only its own entry. When the last connection of a client closes, the host removes its entry. The host does not run client tools |
+| `setClientManagedSettingsPermissions` | VS Code's own notification (its policy-managed permission rules). Accepted and ignored: zycode's permissions come from the agent's configuration and the person's answers, never from a client (invariant 8) |
+| `createResourceWatch` | Still `-32601`. VS Code uses it for its remote file system watcher; a watch needs a file watcher in the daemon. Nothing in the window that a prompt needs depends on it |
+| `root/sessionSummaryChanged` | Sent only when the title, status or `modifiedAt` changed since the last one. Settings and read marks do not move `modifiedAt` |
+
+**Daemon changes.** `SessionMeta` has three new fields, empty by default and left out of
+the JSON when empty: `models`, `thinking_levels`, `commands`. `DaemonState::set_model` and
+`close_unused_session`. The mock engine offers two models, all thinking levels and two
+commands from its first meta (no extra events).
+
+**Tests (verified on Linux, 2026-12-06).** `zycode-ahp`: `config.rs` (schema, ids, the
+Auto description, checks), the projection (config follows the daemon, a refused change
+reverts, own `activeClients` entry only, the model of a message), root models. Daemon:
+`ahp_endpoint.rs` test 6 (all items of the table with the mock engine, including a refusal
+of `always-approve` in a folder that is no longer trusted, and `activeClientRemoved` when
+the client disconnects); engine unit tests for grouped model options and commands. The
+conformance test with the official TypeScript client covers settings, models, the
+`activeClients` entry, completions, and root, session and chat state equal to the host's
+snapshots; it passes with the mock engine and with the real Python agent
+(`_tool_agent.py`). With the real agent the root listed the agent's model, the session had
+both settings, and `completions` returned the agent's commands. Rust workspace: 208 tests,
+`fmt` and `clippy -D warnings` clean.
+
+**Not verified.** The Agents window itself (macOS, by the user; the H1 row of section 7):
+how it shows the two pickers and the model list, and whether it shows a completion's
+attachment as a chip. Windows, for `resourceRead` and its path checks.

@@ -1,12 +1,14 @@
-// The zycode daemon's AHP endpoint (phase H0), driven by the official TypeScript client
+// The zycode daemon's AHP endpoint (phases H0 and H1), driven by the official TypeScript client
 // `@microsoft/agent-host-protocol` — the client library VS Code's Agents window builds on.
 //
 // The test starts the daemon binary with the mock engine and the AHP endpoint, trusts a
 // folder through the daemon's own control socket (as the zycode app does), and then, over
 // AHP only: initialize, createSession, listSessions, subscribe, one turn with a `bash`
-// permission question answered by the client, and the end of the turn. Each action is
-// applied with the official TypeScript reducers; at the end the client's state must equal
-// the host's snapshot.
+// permission question answered by the client, and the end of the turn. Phase H1: the
+// settings schema, a session created with settings and the client's `activeClients`
+// entry, the agent's models in the root and on the message, a settings change, and slash
+// command completions. Each action is applied with the official TypeScript reducers; at
+// the end the client's state must equal the host's snapshot.
 //
 // Run: `cargo build -p zycode-daemon`, then `npm ci && npm test` in this folder.
 // `ZYCODE_DAEMON_BIN` overrides the path of the daemon binary.
@@ -127,14 +129,32 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
     }
   })();
 
+  // Settings, as the Agents window asks for them before it creates a session.
+  const resolved = await client.request('resolveSessionConfig', {
+    channel: 'ahp-root://',
+    provider: 'zycode',
+    workingDirectory: pathToFileURL(projectPath).href,
+    config: { 'zycode.permissionMode': 'ask' },
+  });
+  assert.deepEqual(resolved.values, { 'zycode.permissionMode': 'ask' });
+  assert.ok(resolved.schema.properties['zycode.permissionMode'].enum.includes('auto'));
+
   const sessionUri = `ahp-session:/${crypto.randomUUID()}`;
   await client.request('createSession', {
     channel: sessionUri,
     provider: 'zycode',
     workingDirectories: [pathToFileURL(projectPath).href],
+    config: resolved.values,
+    activeClient: { clientId: 'conformance', displayName: 'Conformance', tools: [] },
   });
   await waitFor(() => rootEvents.find((e) => e.type === 'sessionAdded'), 'root/sessionAdded');
   assert.equal(root.activeSessions, 1);
+  // The mock engine offers two models; the root lists them after `default`.
+  const models = realAgent ? null : await waitFor(
+    () => root.agents[0].models.length > 1 && root.agents[0].models.map((m) => m.id),
+    'root/agentsChanged',
+  );
+  if (models) assert.deepEqual(models, ['default', 'mock-small', 'mock-large']);
 
   const list = await client.request('listSessions', { channel: 'ahp-root://' });
   const item = list.items.find((s) => s.resource === sessionUri);
@@ -143,6 +163,8 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
 
   const { result: sessRes, subscription: sessSub } = await client.subscribe(sessionUri);
   let session = sessRes.snapshot.state;
+  assert.equal(session.config.values['zycode.permissionMode'], 'ask');
+  assert.equal(session.activeClients[0].clientId, 'conformance');
   (async () => {
     for await (const ev of sessSub) {
       if (ev.type === 'action') session = sessionReducer(session, ev.params.action);
@@ -189,9 +211,24 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
     turnId: crypto.randomUUID(),
     startedAt: new Date().toISOString(),
     // The mock engine asks about `echo hello` on `/approve`; a real agent gets its own prompt.
-    message: { text: realAgent ? 'Run echo hello.' : '/approve echo hello', origin: { kind: 'user' } },
+    message: {
+      text: realAgent ? 'Run echo hello.' : '/approve echo hello',
+      origin: { kind: 'user' },
+      model: { id: realAgent ? 'default' : 'mock-large' },
+    },
   });
   await done;
+
+  // A settings change, applied by the TypeScript session reducer.
+  client.dispatch(sessionUri, { type: 'session/configChanged', config: { 'zycode.permissionMode': 'auto' } });
+  await client.ping();
+  await waitFor(() => session.config.values['zycode.permissionMode'] === 'auto', 'session/configChanged');
+
+  // Slash commands from the agent, for the text before the cursor.
+  if (!realAgent) {
+    const done = await client.request('completions', { channel: chatUri, kind: 'userMessage', text: '/ap', offset: 3 });
+    assert.deepEqual(done.items.map((i) => i.insertText), ['/approve ']);
+  }
 
   const types = seen.map((e) => e.action.type);
   const order = [
@@ -222,6 +259,8 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
   const freshSession = (await client.subscribe(sessionUri)).result.snapshot.state;
   // A session's activity bits reach clients through root summaries, not session actions.
   assert.deepEqual(wire({ ...session, status: 0 }), { ...freshSession, status: 0 });
+  const freshRoot = (await client.subscribe('ahp-root://')).result.snapshot.state;
+  assert.deepEqual(wire(root), freshRoot);
   assert.equal(chat.turns.length, 1);
   assert.equal(chat.turns[0].state, 'complete');
 

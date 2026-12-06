@@ -10,9 +10,11 @@
 //!   `chat/toolCallConfirmed` becomes `respond_approval`.
 //! - `createSession` in a folder that is not trusted fails (invariant 9, decision D5).
 //!
-//! Design: `docs/specs/2026-12-05-ahp-host-design.md`. Phase H0: no replay on `reconnect`
-//! (it returns snapshots), one chat per session, and of the resource commands only the
-//! read-only metadata that VS Code's folder picker needs (`ahp/resources.rs`).
+//! Design: `docs/specs/2026-12-05-ahp-host-design.md`. No replay on `reconnect` yet (it
+//! returns snapshots, phase H2), one chat per session. Resource commands are read-only
+//! (`ahp/resources.rs`). Phase H1 added the settings pickers, the agent's models, slash
+//! command completions, `resourceRead`, `disposeSession` and the session actions of a
+//! client's own `activeClients` entry.
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -33,11 +35,12 @@ use zycode_ahp::ahp::reducers::{ReduceOutcome, apply_action_to_root};
 use zycode_ahp::ahp_types::actions::{ActionEnvelope, ActionOrigin};
 use zycode_ahp::ahp_types::state::{RootState, Snapshot, SnapshotState};
 use zycode_ahp::ahp_types::{SUPPORTED_PROTOCOL_VERSIONS, StateAction, negotiate_protocol_version};
+use zycode_ahp::config::{self, ConfigChoice};
 use zycode_ahp::{
-    AGENT_PROVIDER, ClientEffect, Emitted, SessionProjection, file_uri, root_state,
+    AGENT_PROVIDER, ClientEffect, Emitted, SessionProjection, agents_json, file_uri, root_state,
     session_id_from_uri, working_directory_from_uri,
 };
-use zycode_protocol::{CreateSessionRequest, EventEnvelope};
+use zycode_protocol::{CreateSessionRequest, EventEnvelope, ModelChoice};
 
 use crate::DaemonState;
 use crate::lifecycle::{constant_time_token_eq, now_unix_ms};
@@ -117,6 +120,12 @@ struct HubInner {
     /// Session URIs that `createSession` chose, before the session exists.
     pending_uris: HashMap<String, String>,
     conns: HashMap<u64, Conn>,
+    /// The agent's models and thinking levels, as the latest session told them (the agent's
+    /// configuration is the same for all sessions).
+    models: Vec<ModelChoice>,
+    thinking_levels: Vec<String>,
+    /// Daemon session id → the summary fields last sent in `root/sessionSummaryChanged`.
+    notified: HashMap<String, Value>,
 }
 
 /// The AHP host: one per daemon.
@@ -137,7 +146,7 @@ impl AhpHub {
             extra_origins: config.extra_origins.clone(),
             browse_root: config.browse_root.clone(),
             inner: Mutex::new(HubInner {
-                root: Some(root_state(0)),
+                root: Some(root_state(0, &[])),
                 ..HubInner::default()
             }),
             next_conn: AtomicU64::new(1),
@@ -293,7 +302,7 @@ impl AhpHub {
             }
         }
 
-        self.lock().conns.remove(&conn_id);
+        self.forget_connection(conn_id);
         drop(tx);
         let _ = writer.await;
         self.daemon.attached_clients.fetch_sub(1, Ordering::SeqCst);
@@ -372,20 +381,23 @@ impl AhpHub {
                 Ok(Value::Null)
             }
             "listSessions" => Ok(self.list_sessions()),
-            "createSession" => self.create_session(&params).await,
+            "createSession" => self.create_session(conn_id, &params).await,
+            "disposeSession" => self.dispose_session(&params).await,
             "dispatchAction" => {
                 self.dispatch_action(conn_id, &params);
                 Ok(Value::Null)
             }
-            // Older turns are all in the chat snapshot (the daemon keeps a bounded window).
-            "fetchTurns" => Ok(json!({})),
-            // No session settings yet (H1: mode and thinking level). VS Code calls this before
-            // createSession and cannot start a session without it.
-            "resolveSessionConfig" => {
-                Ok(json!({ "schema": { "type": "object", "properties": {} }, "values": {} }))
-            }
+            "fetchTurns" => self.fetch_turns(&params),
+            "resolveSessionConfig" => Ok(self.resolve_session_config(&params)),
+            "completions" => self.completions(&params),
             "resourceResolve" => resources::resolve(&params, self.browse_root.as_deref()),
             "resourceList" => resources::list(&params, self.browse_root.as_deref()),
+            "resourceRead" => resources::read(&params, &self.read_roots()),
+            // VS Code's own notification: the permission rules of its managed (policy)
+            // settings. zycode's permissions come from the agent's configuration and the
+            // person's answers, never from a client (invariant 8); it is accepted and
+            // ignored.
+            "setClientManagedSettingsPermissions" => Ok(Value::Null),
             _ => {
                 tracing::warn!(method, "ahp: method not supported");
                 Err(RpcFailure::new(
@@ -510,7 +522,7 @@ impl AhpHub {
         json!({ "items": items })
     }
 
-    async fn create_session(self: &Arc<Self>, params: &Value) -> RpcResult {
+    async fn create_session(self: &Arc<Self>, conn_id: u64, params: &Value) -> RpcResult {
         let channel = str_param(params, "channel")?.to_owned();
         let session_id = session_id_from_uri(&channel).ok_or_else(|| {
             RpcFailure::new(
@@ -552,6 +564,11 @@ impl AhpHub {
                 "the working directory does not exist",
             ));
         }
+        let choice = match params.get("config").and_then(Value::as_object) {
+            Some(values) => config::check(values, &self.known_thinking_levels())
+                .map_err(|e| RpcFailure::new(codes::INVALID_PARAMS, e))?,
+            None => ConfigChoice::default(),
+        };
         // Invariant 9 / D5: fail closed. The person trusts a folder in the zycode app or
         // CLI; trust is never read from a file inside the project.
         if !self.daemon.workspace_gate.is_trusted(Path::new(&cwd)) {
@@ -578,7 +595,8 @@ impl AhpHub {
                 cwd,
                 session_id: Some(session_id.clone()),
                 engine: None,
-                permission_mode: None,
+                // The daemon checks it again: `always-approve` needs a trusted folder.
+                permission_mode: choice.permission_mode.clone(),
             })
             .await;
         if let Err(err) = created {
@@ -597,8 +615,239 @@ impl AhpHub {
                 "The agent could not start. See the zycode daemon log.",
             ));
         }
+        if let Some(level) = choice.thinking_level
+            && let Err(err) = self.daemon.set_thinking_level(&session_id, level).await
+        {
+            // The session keeps the agent's level; its config shows that level.
+            tracing::warn!(code = err.code, message = %err.message, "ahp: thinking level refused");
+        }
         self.ensure_session(&session_id).await;
+        if let Some(entry) = params.get("activeClient").cloned() {
+            let mut inner = self.lock();
+            let client_id = inner
+                .conns
+                .get(&conn_id)
+                .map(|c| c.client_id.clone())
+                .unwrap_or_default();
+            let out = match inner.sessions.get_mut(&session_id) {
+                Some(p) => p
+                    .set_active_client(entry, &client_id)
+                    .unwrap_or_else(|reason| {
+                        tracing::warn!(%reason, "ahp: createSession activeClient ignored");
+                        Vec::new()
+                    }),
+                None => Vec::new(),
+            };
+            broadcast_all(&mut inner, out);
+        }
         Ok(Value::Null)
+    }
+
+    /// `disposeSession`: close a session that nothing was said in (VS Code disposes a
+    /// session it made and did not use). Its agent stops and the daemon forgets it. A
+    /// session with messages, a turn, or another client is kept: zycode does not delete
+    /// history from here, and the session file stays in any case.
+    async fn dispose_session(self: &Arc<Self>, params: &Value) -> RpcResult {
+        let channel = str_param(params, "channel")?;
+        let session_id = {
+            let inner = self.lock();
+            match inner.channels.get(channel) {
+                Some(id)
+                    if inner
+                        .sessions
+                        .get(id)
+                        .is_some_and(|p| p.session_uri() == channel) =>
+                {
+                    id.clone()
+                }
+                _ => {
+                    return Err(RpcFailure::new(
+                        codes::SESSION_NOT_FOUND,
+                        format!("Unknown session {channel}"),
+                    ));
+                }
+            }
+        };
+        // The hub's own event subscription is one.
+        let closed = self
+            .daemon
+            .close_unused_session(&session_id, 1)
+            .await
+            .map_err(|e| RpcFailure::new(codes::SESSION_NOT_FOUND, e.message))?;
+        if !closed {
+            return Err(RpcFailure::new(
+                codes::PERMISSION_DENIED,
+                "zycode keeps a session that has messages or that another client uses",
+            ));
+        }
+        let mut inner = self.lock();
+        if let Some(p) = inner.sessions.remove(&session_id) {
+            inner.channels.remove(p.session_uri());
+            inner.channels.remove(p.chat_uri());
+        }
+        inner.notified.remove(&session_id);
+        for c in inner.conns.values_mut() {
+            c.subscriptions
+                .retain(|s| inner_channel_alive(s, channel, &session_id));
+        }
+        let count = inner.sessions.len() as i64;
+        apply_root(
+            &mut inner,
+            json!({ "type": "root/activeSessionsChanged", "activeSessions": count }),
+        );
+        notify_root(
+            &inner,
+            "root/sessionRemoved",
+            json!({ "channel": ROOT_URI, "session": channel }),
+        );
+        tracing::info!(session = %session_id, "ahp: disposed an unused session");
+        Ok(Value::Null)
+    }
+
+    /// `fetchTurns`: every turn the daemon keeps is in the chat snapshot, so there is no
+    /// older page and no cursor (`ChatState.turnsNextCursor` is never set).
+    fn fetch_turns(&self, params: &Value) -> RpcResult {
+        let channel = str_param(params, "channel")?;
+        let known = {
+            let inner = self.lock();
+            inner
+                .channels
+                .get(channel)
+                .and_then(|id| inner.sessions.get(id))
+                .is_some_and(|p| p.chat_uri() == channel)
+        };
+        if !known {
+            return Err(RpcFailure::new(
+                codes::SESSION_NOT_FOUND,
+                format!("Unknown chat {channel}"),
+            ));
+        }
+        if params.get("cursor").is_some_and(|c| !c.is_null()) {
+            return Err(RpcFailure::new(
+                codes::INVALID_PARAMS,
+                "Unrecognized fetchTurns cursor",
+            ));
+        }
+        Ok(json!({}))
+    }
+
+    /// `resolveSessionConfig`: the settings schema for a new session, and the values the
+    /// client chose that the schema accepts (the others are dropped, so a stale choice does
+    /// not stop the window from starting a session).
+    fn resolve_session_config(&self, params: &Value) -> Value {
+        let levels = self.known_thinking_levels();
+        let mut values = serde_json::Map::new();
+        if let Some(chosen) = params.get("config").and_then(Value::as_object) {
+            for (key, value) in chosen {
+                let one = serde_json::Map::from_iter([(key.clone(), value.clone())]);
+                if let Ok(choice) = config::check(&one, &levels) {
+                    values.extend(choice.values());
+                }
+            }
+        }
+        json!({ "schema": config::schema(&levels), "values": values })
+    }
+
+    /// The thinking levels to offer: the agent's, once a session has told them.
+    fn known_thinking_levels(&self) -> Vec<String> {
+        let inner = self.lock();
+        if inner.thinking_levels.is_empty() && inner.sessions.is_empty() {
+            config::DEFAULT_THINKING_LEVELS
+                .iter()
+                .map(|l| (*l).to_owned())
+                .collect()
+        } else {
+            inner.thinking_levels.clone()
+        }
+    }
+
+    /// `completions` for a user message: the agent's slash commands, when the text before
+    /// the cursor is `/` and the start of a command name.
+    fn completions(&self, params: &Value) -> RpcResult {
+        let channel = str_param(params, "channel")?;
+        let text = str_param(params, "text")?;
+        let offset = params
+            .get("offset")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RpcFailure::new(codes::INVALID_PARAMS, "offset is required"))?;
+        let commands = {
+            let inner = self.lock();
+            let p = inner
+                .channels
+                .get(channel)
+                .and_then(|id| inner.sessions.get(id))
+                .ok_or_else(|| {
+                    RpcFailure::new(
+                        codes::SESSION_NOT_FOUND,
+                        format!("Unknown channel {channel}"),
+                    )
+                })?;
+            p.meta().commands.clone()
+        };
+        if params.get("kind").and_then(Value::as_str) != Some("userMessage") {
+            return Ok(json!({ "items": [] }));
+        }
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+        if offset > units.len() {
+            return Err(RpcFailure::new(
+                codes::INVALID_PARAMS,
+                "offset is past the end of text",
+            ));
+        }
+        let before = String::from_utf16_lossy(&units[..offset]);
+        let Some(partial) = before.strip_prefix('/') else {
+            return Ok(json!({ "items": [] }));
+        };
+        if partial.chars().any(char::is_whitespace) {
+            return Ok(json!({ "items": [] }));
+        }
+        let partial = partial.to_lowercase();
+        let items: Vec<Value> = commands
+            .iter()
+            .filter(|c| c.name.to_lowercase().starts_with(&partial))
+            .map(|c| {
+                // The text stays in the message (`/name args`); the agent reads its own
+                // commands from it. The attachment only labels the item.
+                let attachment = json!({ "type": "simple", "label": format!("/{}", c.name) });
+                json!({
+                    "insertText": format!("/{} ", c.name),
+                    "rangeStart": 0,
+                    "rangeEnd": offset,
+                    "attachment": attachment,
+                })
+            })
+            .collect();
+        Ok(json!({ "items": items }))
+    }
+
+    /// The folders `resourceRead` may read: the working directories of the daemon's
+    /// sessions (design section 5).
+    fn read_roots(&self) -> Vec<std::path::PathBuf> {
+        let inner = self.lock();
+        inner
+            .sessions
+            .values()
+            .map(|p| std::path::PathBuf::from(&p.meta().cwd))
+            .collect()
+    }
+
+    /// A connection closed: drop it, and when it was the client's last one, its entries in
+    /// `activeClients`.
+    fn forget_connection(&self, conn_id: u64) {
+        let mut inner = self.lock();
+        let Some(conn) = inner.conns.remove(&conn_id) else {
+            return;
+        };
+        if conn.client_id.is_empty() || inner.conns.values().any(|c| c.client_id == conn.client_id)
+        {
+            return;
+        }
+        let mut out = Vec::new();
+        for p in inner.sessions.values_mut() {
+            out.extend(p.remove_active_client(&conn.client_id));
+        }
+        broadcast_all(&mut inner, out);
     }
 
     fn dispatch_action(self: &Arc<Self>, conn_id: u64, params: &Value) {
@@ -640,20 +889,16 @@ impl AhpHub {
             }
         };
         let now = now_unix_ms();
-        // Read state and drafts change nothing in the root summary (title, status,
-        // `modifiedAt`). Announcing a newer `modifiedAt` for them made VS Code mark the
-        // session read again, in a loop.
-        let changes_summary = !matches!(
-            action,
-            StateAction::ChatIsReadChanged(_) | StateAction::ChatDraftChanged(_)
-        );
+        // Read state, drafts and settings do not move `modifiedAt` (the projection keeps
+        // it), and an unchanged summary is not announced (`root_summary_changed`).
+        let client_id = origin.client_id.clone();
         let session_id = inner.channels.get(&channel).cloned();
         let outcome = match session_id
             .as_deref()
             .and_then(|id| inner.sessions.get_mut(id))
         {
             Some(p) if p.chat_uri() == channel => p.client_chat_action(&action, now),
-            Some(_) => Err("Session actions are not supported by this host yet".to_owned()),
+            Some(p) => p.client_session_action(&action, &client_id),
             None => Err("Unknown or unsupported channel".to_owned()),
         };
         match outcome {
@@ -668,9 +913,7 @@ impl AhpHub {
                     let env = next_envelope(&mut inner, &e.channel, e.action, origin, None);
                     broadcast(&inner, &env);
                 }
-                if changes_summary {
-                    self.root_summary_changed(&mut inner, &session_id);
-                }
+                self.root_summary_changed(&mut inner, &session_id);
                 drop(inner);
                 self.run_effect(session_id, effect);
             }
@@ -684,8 +927,37 @@ impl AhpHub {
             let failed = match effect {
                 ClientEffect::None => None,
                 // The prompt call returns when the turn ends; its events come from the bus.
-                ClientEffect::Prompt { text } => {
-                    daemon.submit_prompt(&session_id, text).await.err()
+                ClientEffect::Prompt { text, model } => {
+                    let switched = match model {
+                        Some(model) => daemon.set_model(&session_id, model).await.err(),
+                        None => None,
+                    };
+                    match switched {
+                        Some(err) => Some(err),
+                        None => daemon.submit_prompt(&session_id, text).await.err(),
+                    }
+                }
+                ClientEffect::SetConfig(choice) => {
+                    let mut failed = None;
+                    if let Some(mode) = choice.permission_mode {
+                        failed = daemon.set_permission_mode(&session_id, mode).await.err();
+                    }
+                    if failed.is_none()
+                        && let Some(level) = choice.thinking_level
+                    {
+                        failed = daemon.set_thinking_level(&session_id, level).await.err();
+                    }
+                    if let Some(err) = failed {
+                        // Not a turn: the settings go back to what the daemon has.
+                        tracing::warn!(session = %session_id, code = err.code, message = %err.message, "ahp: settings refused");
+                        let mut inner = hub.lock();
+                        let out = match inner.sessions.get_mut(&session_id) {
+                            Some(p) => p.revert_config(),
+                            None => Vec::new(),
+                        };
+                        broadcast_all(&mut inner, out);
+                    }
+                    None
                 }
                 ClientEffect::Cancel => daemon.cancel_session(&session_id).await.err(),
                 ClientEffect::Approve {
@@ -743,18 +1015,17 @@ impl AhpHub {
                 .channels
                 .insert(p.chat_uri().to_owned(), session_id.to_owned());
             let summary = p.summary();
+            inner
+                .notified
+                .insert(session_id.to_owned(), summary_changes(&summary));
+            let meta = p.meta().clone();
             inner.sessions.insert(session_id.to_owned(), p);
             let count = inner.sessions.len() as i64;
-            let action: StateAction = serde_json::from_value(json!({
-                "type": "root/activeSessionsChanged", "activeSessions": count,
-            }))
-            .expect("root action JSON matches ahp-types");
-            if let Some(root) = inner.root.as_mut()
-                && matches!(apply_action_to_root(root, &action), ReduceOutcome::Applied)
-            {
-                let env = next_envelope(&mut inner, ROOT_URI, action, None, None);
-                broadcast(&inner, &env);
-            }
+            apply_root(
+                &mut inner,
+                json!({ "type": "root/activeSessionsChanged", "activeSessions": count }),
+            );
+            learn_agent_options(&mut inner, &meta);
             notify_root(
                 &inner,
                 "root/sessionAdded",
@@ -789,6 +1060,9 @@ impl AhpHub {
             Some(p) => p.apply_event(env),
             None => return,
         };
+        if let zycode_protocol::SessionEventKind::SessionMetaUpdated { meta } = &env.event {
+            learn_agent_options(&mut inner, meta);
+        }
         self.broadcast_emitted(&mut inner, session_id, out);
     }
 
@@ -803,24 +1077,76 @@ impl AhpHub {
         self.root_summary_changed(inner, session_id);
     }
 
+    /// Announce the session's summary when its title, status or `modifiedAt` changed since
+    /// the last announcement. An announcement with no change made VS Code mark the session
+    /// read again, in a loop.
     fn root_summary_changed(&self, inner: &mut HubInner, session_id: &str) {
         let Some(p) = inner.sessions.get(session_id) else {
             return;
         };
         let s = p.summary();
+        let changes = summary_changes(&s);
+        if inner.notified.get(session_id) == Some(&changes) {
+            return;
+        }
+        inner
+            .notified
+            .insert(session_id.to_owned(), changes.clone());
         notify_root(
             inner,
             "root/sessionSummaryChanged",
-            json!({
-                "channel": ROOT_URI,
-                "session": s.resource,
-                "changes": { "title": s.title, "status": s.status, "modifiedAt": s.modified_at },
-            }),
+            json!({ "channel": ROOT_URI, "session": s.resource, "changes": changes }),
         );
     }
 }
 
 // ---- helpers ------------------------------------------------------------------------------
+
+fn summary_changes(s: &zycode_ahp::ahp_types::state::SessionSummary) -> Value {
+    json!({ "title": s.title, "status": s.status, "modifiedAt": s.modified_at })
+}
+
+/// Apply a root action the host makes, and broadcast it.
+fn apply_root(inner: &mut HubInner, value: Value) {
+    let Ok(action) = serde_json::from_value::<StateAction>(value) else {
+        debug_assert!(false, "host root action does not match ahp-types");
+        return;
+    };
+    if let Some(root) = inner.root.as_mut()
+        && matches!(apply_action_to_root(root, &action), ReduceOutcome::Applied)
+    {
+        let env = next_envelope(inner, ROOT_URI, action, None, None);
+        broadcast(inner, &env);
+    }
+}
+
+/// Keep the agent's models (root `agents`) and thinking levels as a session reports them.
+fn learn_agent_options(inner: &mut HubInner, meta: &zycode_protocol::SessionMeta) {
+    if !meta.thinking_levels.is_empty() {
+        inner.thinking_levels = meta.thinking_levels.clone();
+    }
+    if !meta.models.is_empty() && meta.models != inner.models {
+        inner.models = meta.models.clone();
+        let agents = agents_json(&inner.models);
+        apply_root(
+            inner,
+            json!({ "type": "root/agentsChanged", "agents": agents }),
+        );
+    }
+}
+
+/// Broadcast actions the host made itself (no origin).
+fn broadcast_all(inner: &mut HubInner, out: Vec<Emitted>) {
+    for e in out {
+        let env = next_envelope(inner, &e.channel, e.action, None, None);
+        broadcast(inner, &env);
+    }
+}
+
+/// Whether a subscription survives the disposal of `session_uri` (daemon id `session_id`).
+fn inner_channel_alive(subscription: &str, session_uri: &str, session_id: &str) -> bool {
+    subscription != session_uri && subscription != zycode_ahp::chat_uri(session_id)
+}
 
 fn is_create_session(raw: &str) -> bool {
     serde_json::from_str::<Value>(raw)

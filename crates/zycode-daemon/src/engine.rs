@@ -13,7 +13,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, oneshot};
 use zycode_protocol::{
-    BtwResponse, CommittedMessage, SessionEventKind, SessionStatus, SteerResponse,
+    BtwResponse, CommittedMessage, ModelChoice, SessionEventKind, SessionStatus, SlashCommand,
+    SteerResponse,
 };
 
 use crate::lifecycle::now_unix_ms;
@@ -43,6 +44,38 @@ pub struct PythonWorkerConfig {
 
 const VALID_PERMISSION_MODES: &[&str] = &["ask", "auto", "always-approve"];
 const VALID_THINKING_LEVELS: &[&str] = &["max", "xhigh", "high", "medium", "low", "minimal", "off"];
+/// The models the mock engine offers, `(id, name)`.
+const MOCK_MODELS: &[(&str, &str)] = &[("mock-small", "Mock small"), ("mock-large", "Mock large")];
+/// What an ACP agent tells right after `session/new`, for the mock engine: its models,
+/// thinking levels and slash commands. Set in the session's first meta, so the mock emits
+/// no events for it.
+pub fn mock_agent_options(meta: &mut zycode_protocol::SessionMeta) {
+    meta.models = MOCK_MODELS
+        .iter()
+        .map(|(id, name)| ModelChoice {
+            id: (*id).to_owned(),
+            name: (*name).to_owned(),
+        })
+        .collect();
+    meta.model = Some(MOCK_MODELS[0].0.to_owned());
+    meta.thinking_levels = VALID_THINKING_LEVELS
+        .iter()
+        .map(|l| (*l).to_owned())
+        .collect();
+    meta.commands = MOCK_COMMANDS
+        .iter()
+        .map(|(name, description)| SlashCommand {
+            name: (*name).to_owned(),
+            description: (*description).to_owned(),
+        })
+        .collect();
+}
+
+/// The slash commands the mock engine offers, `(name, description)`.
+const MOCK_COMMANDS: &[(&str, &str)] = &[
+    ("approve", "Ask about a shell command"),
+    ("compact", "Compact the conversation"),
+];
 
 impl PythonWorkerConfig {
     /// Discover `zycode-agent` or `pi_agent_cli` Python interpreter in priority order:
@@ -193,6 +226,13 @@ impl SessionWorker {
         match self {
             Self::Python(w) => w.set_thinking_level(level).await,
             Self::Mock(w) => w.set_thinking_level(level).await,
+        }
+    }
+
+    pub async fn set_model(&self, model: String) -> Result<String, EngineError> {
+        match self {
+            Self::Python(w) => w.set_model(model).await,
+            Self::Mock(w) => w.set_model(model).await,
         }
     }
 }
@@ -756,6 +796,25 @@ impl PythonAcpWorker {
         Ok(level)
     }
 
+    /// ACP `session/set_config_option` with `configId: "model"`. The agent checks the id.
+    pub async fn set_model(&self, model: String) -> Result<String, EngineError> {
+        let resp = self
+            .request(
+                "session/set_config_option",
+                json!({
+                    "sessionId": self.session_id,
+                    "configId": "model",
+                    "value": model
+                }),
+            )
+            .await?;
+        if let Some(opts) = resp.get("configOptions").and_then(Value::as_array) {
+            apply_config_options(opts, &self.bus).await;
+        }
+        self.bus.set_model(Some(model.clone())).await;
+        Ok(model)
+    }
+
     pub async fn steer(
         &self,
         steer_id: String,
@@ -871,6 +930,22 @@ async fn apply_session_new_metadata(resp: &Value, bus: &SessionBus) {
 }
 
 async fn apply_config_options(opts: &[Value], bus: &SessionBus) {
+    let mut thinking_levels = Vec::new();
+    for opt in opts {
+        let id = opt.get("id").and_then(Value::as_str).unwrap_or("");
+        let cat = opt.get("category").and_then(Value::as_str).unwrap_or("");
+        if id == "model" || cat == "model" {
+            let models = select_options(opt)
+                .into_iter()
+                .map(|(id, name)| ModelChoice { id, name })
+                .collect();
+            bus.set_models(models).await;
+        } else if id == "thinking_level" || cat == "thought_level" {
+            thinking_levels = select_options(opt).into_iter().map(|(v, _)| v).collect();
+        }
+    }
+    // An agent that offers no thinking level (reasoning off) leaves the option out.
+    bus.set_thinking_levels(thinking_levels).await;
     for opt in opts {
         let id = opt.get("id").and_then(Value::as_str).unwrap_or("");
         let cat = opt.get("category").and_then(Value::as_str).unwrap_or("");
@@ -885,6 +960,53 @@ async fn apply_config_options(opts: &[Value], bus: &SessionBus) {
             }
         }
     }
+}
+
+/// `(value, name)` of each option of an ACP select config option (flat or grouped).
+fn select_options(opt: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut push = |o: &Value| {
+        if let Some(value) = o.get("value").and_then(Value::as_str) {
+            let name = o.get("name").and_then(Value::as_str).unwrap_or(value);
+            out.push((value.to_owned(), name.to_owned()));
+        }
+    };
+    for o in opt
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        match o.get("options").and_then(Value::as_array) {
+            Some(group) => group.iter().for_each(&mut push),
+            None => push(o),
+        }
+    }
+    out
+}
+
+/// The commands of an ACP `available_commands_update`, without a leading `/`.
+fn slash_commands(update: &Value) -> Vec<SlashCommand> {
+    update
+        .get("availableCommands")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let name = c
+                .get("name")
+                .and_then(Value::as_str)?
+                .trim_start_matches('/');
+            (!name.is_empty()).then(|| SlashCommand {
+                name: name.to_owned(),
+                description: c
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            })
+        })
+        .collect()
 }
 
 async fn handle_acp_notification(
@@ -1061,6 +1183,9 @@ async fn handle_acp_notification(
                     if let Some(opts) = update.get("configOptions").and_then(Value::as_array) {
                         apply_config_options(opts, bus).await;
                     }
+                }
+                "available_commands_update" => {
+                    bus.set_commands(slash_commands(update)).await;
                 }
                 "current_mode_update" => {
                     if let Some(mode) = update.get("currentModeId").and_then(Value::as_str) {
@@ -1320,6 +1445,17 @@ impl MockWorker {
         Ok(level)
     }
 
+    pub async fn set_model(&self, model: String) -> Result<String, EngineError> {
+        if !MOCK_MODELS.iter().any(|(id, _)| *id == model) {
+            return Err(EngineError::Rpc {
+                code: zycode_protocol::error_codes::INVALID_PARAMS,
+                message: format!("unknown model: {model}"),
+            });
+        }
+        self.bus.set_model(Some(model.clone())).await;
+        Ok(model)
+    }
+
     pub async fn steer(
         &self,
         steer_id: String,
@@ -1371,5 +1507,52 @@ impl MockWorker {
             stop_reason: "end_turn".to_owned(),
             error: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_options_read_flat_and_grouped_options() {
+        let flat = json!({ "id": "model", "options": [
+            { "value": "a", "name": "Model A" },
+            { "value": "b" },
+        ]});
+        assert_eq!(
+            select_options(&flat),
+            vec![
+                ("a".to_owned(), "Model A".to_owned()),
+                ("b".to_owned(), "b".to_owned())
+            ]
+        );
+        let grouped = json!({ "id": "model", "options": [
+            { "group": "g", "name": "G", "options": [{ "value": "c", "name": "C" }] },
+        ]});
+        assert_eq!(
+            select_options(&grouped),
+            vec![("c".to_owned(), "C".to_owned())]
+        );
+    }
+
+    #[test]
+    fn slash_commands_drop_the_slash_and_empty_names() {
+        let update = json!({ "availableCommands": [
+            { "name": "/compact", "description": "Compact" },
+            { "name": "help" },
+            { "name": "" },
+        ]});
+        let names: Vec<_> = slash_commands(&update)
+            .into_iter()
+            .map(|c| (c.name, c.description))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("compact".to_owned(), "Compact".to_owned()),
+                ("help".to_owned(), String::new())
+            ]
+        );
     }
 }

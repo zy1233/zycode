@@ -8,10 +8,11 @@ use ahp_types::state::{ChatState, SessionState, SessionStatus, SessionSummary};
 use serde_json::{Value, json};
 use zycode_protocol::{
     ACP_TOOL_NAME_META, CommittedMessage, EventEnvelope, PendingApproval, SessionEventKind,
-    SessionStateSnapshot, SessionStatus as DaemonStatus,
+    SessionMeta, SessionStateSnapshot, SessionStatus as DaemonStatus,
 };
 
-use crate::{AGENT_PROVIDER, chat_uri, file_uri, iso_from_ms, typed};
+use crate::config::{self, ConfigChoice};
+use crate::{AGENT_PROVIDER, DEFAULT_MODEL_ID, chat_uri, file_uri, iso_from_ms, typed};
 
 /// Placeholder session title until the first user message names the session.
 pub const UNTITLED: &str = "New session";
@@ -32,8 +33,12 @@ pub struct Emitted {
 pub enum ClientEffect {
     /// Nothing beyond the state change.
     None,
-    /// Send this prompt to the agent (`zycode/session/prompt`).
-    Prompt { text: String },
+    /// Send this prompt to the agent (`zycode/session/prompt`), after a change of model
+    /// when `model` is set (one of the agent's own model ids).
+    Prompt { text: String, model: Option<String> },
+    /// Change the session's settings (`set_permission_mode`, `set_thinking_level`). When
+    /// the daemon refuses, call [`SessionProjection::revert_config`].
+    SetConfig(ConfigChoice),
     /// Cancel the running turn (`zycode/session/cancel`).
     Cancel,
     /// Answer a pending permission request (`zycode/approval/respond`).
@@ -94,6 +99,8 @@ pub struct SessionProjection {
     /// A client cancelled the turn: drop the daemon's events until its `turn_finished`.
     stopping: bool,
     permission_mode: String,
+    /// The daemon's latest view of the session (models, settings, slash commands).
+    meta: SessionMeta,
     part_counter: u64,
 }
 
@@ -179,6 +186,7 @@ impl SessionProjection {
             "activeClients": [],
             "chats": [chat_summary_json(&chat)],
             "defaultChat": c_uri,
+            "config": config::state_of(meta),
         });
         let session: SessionState =
             typed(session_json).expect("session state JSON matches ahp-types");
@@ -195,6 +203,7 @@ impl SessionProjection {
             turn: None,
             stopping: false,
             permission_mode: meta.permission_mode.clone(),
+            meta: meta.clone(),
             part_counter: 0,
         };
 
@@ -230,6 +239,11 @@ impl SessionProjection {
 
     pub fn chat_uri(&self) -> &str {
         &self.chat_uri
+    }
+
+    /// The daemon's latest view of the session.
+    pub fn meta(&self) -> &SessionMeta {
+        &self.meta
     }
 
     /// Highest daemon `event_seq` already applied.
@@ -334,7 +348,10 @@ impl SessionProjection {
             }
             SessionEventKind::SessionMetaUpdated { meta } => {
                 self.permission_mode = meta.permission_mode.clone();
-                Vec::new()
+                self.meta = meta.clone();
+                // A change of settings is not a change of the conversation: `modifiedAt`
+                // stays as it is.
+                return self.sync_config();
             }
             // Status follows the turn; steering and side chats come in phase H3.
             SessionEventKind::SessionStatusChanged { .. }
@@ -379,6 +396,15 @@ impl SessionProjection {
                 if a.message.text.trim().is_empty() {
                     return Err("message.text must not be empty".to_owned());
                 }
+                // The model the person picked for this message: `default` keeps the
+                // session's model; any other id must be one the agent offers.
+                let model = match a.message.model.as_ref().map(|m| m.id.as_str()) {
+                    None | Some(DEFAULT_MODEL_ID) => None,
+                    Some(id) if self.meta.models.iter().any(|m| m.id == id) => {
+                        (self.meta.model.as_deref() != Some(id)).then(|| id.to_owned())
+                    }
+                    Some(_) => return Err("The agent does not offer this model".to_owned()),
+                };
                 let applied = self.apply_chat(action.clone())?;
                 self.turn = Some(TurnTrack::new(a.turn_id.clone(), now_ms));
                 let mut out = vec![applied];
@@ -387,6 +413,7 @@ impl SessionProjection {
                     out,
                     ClientEffect::Prompt {
                         text: a.message.text.clone(),
+                        model,
                     },
                 )
             }
@@ -453,6 +480,82 @@ impl SessionProjection {
         self.modified_ms = now_ms.max(self.modified_ms);
         out.extend(self.sync_chat_summary());
         Ok((out, effect))
+    }
+
+    /// Check and apply an action a client (`client_id`) dispatched on the session channel.
+    ///
+    /// Settings (`session/configChanged`) and the client's own entry in `activeClients`.
+    /// None of them modifies the conversation, so `modifiedAt` stays as it is.
+    pub fn client_session_action(
+        &mut self,
+        action: &StateAction,
+        client_id: &str,
+    ) -> Result<(Vec<Emitted>, ClientEffect), String> {
+        let effect = match action {
+            StateAction::SessionConfigChanged(a) => {
+                if a.replace == Some(true) {
+                    return Err("Replacing all settings is not supported".to_owned());
+                }
+                ClientEffect::SetConfig(config::check(&a.config, &self.meta.thinking_levels)?)
+            }
+            StateAction::SessionActiveClientSet(a) => {
+                if a.active_client.client_id != client_id {
+                    return Err("A client may only set its own entry".to_owned());
+                }
+                ClientEffect::None
+            }
+            StateAction::SessionActiveClientRemoved(a) => {
+                if a.client_id != client_id {
+                    return Err("A client may only remove its own entry".to_owned());
+                }
+                ClientEffect::None
+            }
+            _ => return Err("Action is not supported by this host".to_owned()),
+        };
+        let applied = match apply_action_to_session(&mut self.session, action) {
+            ReduceOutcome::Applied => Emitted {
+                channel: self.session_uri.clone(),
+                action: action.clone(),
+            },
+            ReduceOutcome::NoOp => {
+                return Err("Action does not apply to the session's state".to_owned());
+            }
+            ReduceOutcome::OutOfScope => return Err("Action is not a session action".to_owned()),
+            ReduceOutcome::Invalid(e) => return Err(format!("Invalid action: {e:?}")),
+        };
+        Ok((vec![applied], effect))
+    }
+
+    /// The settings that the daemon has now, for a client's change that it refused.
+    pub fn revert_config(&mut self) -> Vec<Emitted> {
+        self.sync_config()
+    }
+
+    /// Add a client's `activeClients` entry from `createSession.activeClient` (the same as
+    /// a `session/activeClientSet` from that client).
+    pub fn set_active_client(
+        &mut self,
+        entry: Value,
+        client_id: &str,
+    ) -> Result<Vec<Emitted>, String> {
+        let action: StateAction =
+            typed(json!({ "type": "session/activeClientSet", "activeClient": entry }))
+                .map_err(|e| format!("activeClient: {e}"))?;
+        self.client_session_action(&action, client_id)
+            .map(|(out, _)| out)
+    }
+
+    /// Remove a client's `activeClients` entry (its last connection closed).
+    pub fn remove_active_client(&mut self, client_id: &str) -> Vec<Emitted> {
+        if !self
+            .session
+            .active_clients
+            .iter()
+            .any(|c| c.client_id == client_id)
+        {
+            return Vec::new();
+        }
+        self.emit_session(json!({ "type": "session/activeClientRemoved", "clientId": client_id }))
     }
 
     /// The daemon refused or failed the prompt of a turn a client started: end it with an
@@ -887,6 +990,27 @@ impl SessionProjection {
         out
     }
 
+    /// Make the config values equal the daemon's. The schema has no action of its own: a
+    /// change of the agent's thinking levels changes it in place, for later snapshots.
+    fn sync_config(&mut self) -> Vec<Emitted> {
+        let Some(current) = self.session.config.as_mut() else {
+            return Vec::new();
+        };
+        if let Ok(schema) = typed(config::schema(&self.meta.thinking_levels)) {
+            current.schema = schema;
+        }
+        let mut changed = serde_json::Map::new();
+        for (key, value) in config::values_of(&self.meta) {
+            if current.values.get(&key) != Some(&value) {
+                changed.insert(key, value);
+            }
+        }
+        if changed.is_empty() {
+            return Vec::new();
+        }
+        self.emit_session(json!({ "type": "session/configChanged", "config": changed }))
+    }
+
     fn sync_session_status(&mut self) {
         // The session's activity bits follow its only chat. No action carries them: they
         // reach clients through `root/sessionSummaryChanged` and snapshots.
@@ -1145,6 +1269,16 @@ mod tests {
             let (out, effect) = self.p.client_chat_action(&action, T0 + 5)?;
             Ok((self.mirror(out), effect))
         }
+
+        fn session_client(
+            &mut self,
+            client_id: &str,
+            action: Value,
+        ) -> Result<(Vec<String>, ClientEffect), String> {
+            let action: StateAction = typed(action).expect("client action JSON");
+            let (out, effect) = self.p.client_session_action(&action, client_id)?;
+            Ok((self.mirror(out), effect))
+        }
     }
 
     fn action_type(a: &StateAction) -> String {
@@ -1201,7 +1335,8 @@ mod tests {
         assert_eq!(
             effect,
             ClientEffect::Prompt {
-                text: "List the files".into()
+                text: "List the files".into(),
+                model: None,
             }
         );
         assert_eq!(h.p.session.title, "List the files");
@@ -1660,5 +1795,169 @@ mod tests {
         assert_eq!(title_from("   "), UNTITLED);
         let long = "x".repeat(100);
         assert_eq!(title_from(&long).chars().count(), TITLE_MAX_CHARS + 1);
+    }
+
+    fn meta_event(patch: Value) -> Value {
+        let mut meta = json!({
+            "session_id": "s1", "cwd": "/work/proj", "status": "idle", "engine": "acp",
+            "permission_mode": "ask", "thinking_level": "off",
+            "models": [{ "id": "m-a", "name": "A" }, { "id": "m-b", "name": "B" }],
+            "model": "m-a",
+            "thinking_levels": ["off", "low", "high"],
+        });
+        merge(&mut meta, patch);
+        json!({ "type": "session_meta_updated", "meta": meta })
+    }
+
+    fn with_agent_options() -> Harness {
+        Harness::new(snapshot(json!({ "session_meta": {
+            "thinking_level": "off",
+            "models": [{ "id": "m-a", "name": "A" }, { "id": "m-b", "name": "B" }],
+            "model": "m-a",
+            "thinking_levels": ["off", "low", "high"],
+        } })))
+    }
+
+    #[test]
+    fn config_follows_the_daemon_and_offers_the_agents_levels() {
+        let mut h = with_agent_options();
+        let cfg = h.p.session.config.clone().expect("config state");
+        assert_eq!(cfg.values[config::PERMISSION_MODE_KEY], "ask");
+        assert_eq!(cfg.values[config::THINKING_LEVEL_KEY], "off");
+        let levels = &cfg.schema.properties[config::THINKING_LEVEL_KEY];
+        assert_eq!(levels.r#enum.as_ref().unwrap().len(), 3);
+
+        // Another client changed the mode: one configChanged with only what changed.
+        let before = h.p.summary().modified_at;
+        let types = h.event(meta_event(json!({ "permission_mode": "auto" })));
+        assert_eq!(types, ["session/configChanged"]);
+        let (action, _) = (&h.log.last().unwrap().action, ());
+        let v = serde_json::to_value(action).unwrap();
+        assert_eq!(v["config"], json!({ config::PERMISSION_MODE_KEY: "auto" }));
+        assert_eq!(
+            h.p.summary().modified_at,
+            before,
+            "settings do not modify the session"
+        );
+        // The same meta again changes nothing.
+        assert!(
+            h.event(meta_event(json!({ "permission_mode": "auto" })))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_client_changes_settings_and_a_refusal_reverts_them() {
+        let mut h = with_agent_options();
+        let (types, effect) = h
+            .session_client(
+                "c1",
+                json!({ "type": "session/configChanged", "config": {
+                config::PERMISSION_MODE_KEY: "always-approve", config::THINKING_LEVEL_KEY: "high",
+            } }),
+            )
+            .unwrap();
+        assert_eq!(types, ["session/configChanged"]);
+        assert_eq!(
+            effect,
+            ClientEffect::SetConfig(ConfigChoice {
+                permission_mode: Some("always-approve".into()),
+                thinking_level: Some("high".into()),
+            })
+        );
+        // The daemon refused (for example, the folder is not trusted): back to its values.
+        let out = h.p.revert_config();
+        assert_eq!(h.mirror(out), ["session/configChanged"]);
+        let cfg = h.p.session.config.clone().unwrap();
+        assert_eq!(cfg.values[config::PERMISSION_MODE_KEY], "ask");
+        assert_eq!(cfg.values[config::THINKING_LEVEL_KEY], "off");
+
+        for bad in [
+            json!({ "type": "session/configChanged", "config": { "autoApprove": "default" } }),
+            json!({ "type": "session/configChanged", "config": { config::THINKING_LEVEL_KEY: "max" } }),
+            json!({ "type": "session/configChanged", "replace": true, "config": {} }),
+            json!({ "type": "session/titleChanged", "title": "x" }),
+        ] {
+            assert!(h.session_client("c1", bad).is_err());
+        }
+    }
+
+    #[test]
+    fn a_client_sets_and_removes_only_its_own_entry() {
+        let mut h = with_agent_options();
+        let entry = json!({ "clientId": "c1", "displayName": "VS Code", "tools": [] });
+        assert!(
+            h.session_client(
+                "c2",
+                json!({ "type": "session/activeClientSet", "activeClient": entry })
+            )
+            .is_err()
+        );
+        let (types, effect) = h
+            .session_client(
+                "c1",
+                json!({ "type": "session/activeClientSet", "activeClient": entry }),
+            )
+            .unwrap();
+        assert_eq!(types, ["session/activeClientSet"]);
+        assert_eq!(effect, ClientEffect::None);
+        assert_eq!(h.p.session.active_clients.len(), 1);
+        assert!(
+            h.session_client(
+                "c2",
+                json!({ "type": "session/activeClientRemoved", "clientId": "c1" })
+            )
+            .is_err()
+        );
+        // The last connection of c1 closed.
+        let out = h.p.remove_active_client("c1");
+        assert_eq!(h.mirror(out), ["session/activeClientRemoved"]);
+        assert!(h.p.remove_active_client("c1").is_empty());
+        let out = h.p.set_active_client(entry, "c1").unwrap();
+        assert_eq!(h.mirror(out), ["session/activeClientSet"]);
+    }
+
+    #[test]
+    fn the_model_of_a_message_must_be_offered() {
+        let mut h = with_agent_options();
+        let mut turn = user_turn("t1", "hi");
+        turn["message"]["model"] = json!({ "id": "unknown" });
+        assert!(h.client(turn).is_err());
+
+        let mut turn = user_turn("t1", "hi");
+        turn["message"]["model"] = json!({ "id": "m-a" });
+        let (_, effect) = h.client(turn).unwrap();
+        assert_eq!(
+            effect,
+            ClientEffect::Prompt {
+                text: "hi".into(),
+                model: None
+            },
+            "already m-a"
+        );
+
+        let mut h = with_agent_options();
+        let mut turn = user_turn("t1", "hi");
+        turn["message"]["model"] = json!({ "id": "m-b" });
+        let (_, effect) = h.client(turn).unwrap();
+        assert_eq!(
+            effect,
+            ClientEffect::Prompt {
+                text: "hi".into(),
+                model: Some("m-b".into())
+            }
+        );
+
+        let mut h = with_agent_options();
+        let mut turn = user_turn("t1", "hi");
+        turn["message"]["model"] = json!({ "id": DEFAULT_MODEL_ID });
+        let (_, effect) = h.client(turn).unwrap();
+        assert_eq!(
+            effect,
+            ClientEffect::Prompt {
+                text: "hi".into(),
+                model: None
+            }
+        );
     }
 }

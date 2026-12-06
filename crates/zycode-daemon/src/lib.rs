@@ -210,7 +210,7 @@ impl DaemonState {
         let requested_permission_mode = req.permission_mode.clone();
         self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &canonical_cwd)?;
 
-        let meta = SessionMeta {
+        let mut meta = SessionMeta {
             session_id: session_id.clone(),
             cwd: canonical_cwd.clone(),
             status: SessionStatus::Idle,
@@ -219,14 +219,21 @@ impl DaemonState {
             thinking_level: "off".to_owned(),
             permission_mode: req.permission_mode.unwrap_or_else(|| "ask".to_owned()),
             worktree_path: None,
+            models: Vec::new(),
+            thinking_levels: Vec::new(),
+            commands: Vec::new(),
         };
+        let use_mock = engine_choice == "mock" || self.use_mock_engine;
+        if use_mock {
+            crate::engine::mock_agent_options(&mut meta);
+        }
         let bus = Arc::new(SessionBus::new(
             self.daemon_epoch.clone(),
             meta,
             self.ring_config,
         ));
 
-        let worker = if engine_choice == "mock" || self.use_mock_engine {
+        let worker = if use_mock {
             let mock = MockWorker::new(Arc::clone(&bus));
             if let Some(mode) = requested_permission_mode {
                 mock.set_permission_mode(mode)
@@ -345,7 +352,7 @@ impl DaemonState {
         let requested_permission_mode = req.permission_mode.clone();
         self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &effective_cwd)?;
 
-        let meta = SessionMeta {
+        let mut meta = SessionMeta {
             session_id: session_id.clone(),
             cwd: effective_cwd.clone(),
             status: SessionStatus::Idle,
@@ -354,7 +361,13 @@ impl DaemonState {
             thinking_level: "off".to_owned(),
             permission_mode: req.permission_mode.unwrap_or_else(|| "ask".to_owned()),
             worktree_path: None,
+            models: Vec::new(),
+            thinking_levels: Vec::new(),
+            commands: Vec::new(),
         };
+        if self.use_mock_engine {
+            crate::engine::mock_agent_options(&mut meta);
+        }
         let bus = Arc::new(SessionBus::new(
             self.daemon_epoch.clone(),
             meta,
@@ -488,6 +501,39 @@ impl DaemonState {
             crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
             other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
         })
+    }
+
+    /// Choose the session's model: one of the ids in its `SessionMeta::models`.
+    pub async fn set_model(&self, session_id: &str, model: String) -> Result<String, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker.set_model(model).await.map_err(|e| match e {
+            crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
+            other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
+        })
+    }
+
+    /// Close a session that nothing was said in and that no other client follows: its agent
+    /// stops and the daemon forgets it. `max_subscribers` is the number of event
+    /// subscriptions the caller itself holds. Returns `false`, changing nothing, when the
+    /// session has messages, runs a turn, or has other subscribers.
+    pub async fn close_unused_session(
+        &self,
+        session_id: &str,
+        max_subscribers: usize,
+    ) -> Result<bool, RpcError> {
+        let mut guard = self.sessions.lock().await;
+        let managed = guard.get(session_id).ok_or_else(|| {
+            RpcError::new(
+                error_codes::SESSION_NOT_FOUND,
+                format!("session not found: {session_id}"),
+            )
+        })?;
+        if !managed.bus.is_unused().await || managed.bus.subscriber_count() > max_subscribers {
+            return Ok(false);
+        }
+        // Dropping the worker stops the agent process (`kill_on_drop`).
+        guard.remove(session_id);
+        Ok(true)
     }
 
     async fn clone_session(

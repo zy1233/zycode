@@ -10,6 +10,7 @@
 //!
 //! Design: `docs/specs/2026-12-05-ahp-host-design.md`.
 
+pub mod config;
 pub mod projection;
 pub mod root;
 
@@ -19,7 +20,7 @@ use serde_json::Value;
 pub use ahp;
 pub use ahp_types;
 pub use projection::{ClientEffect, Emitted, SessionProjection};
-pub use root::root_state;
+pub use root::{DEFAULT_MODEL_ID, agents_json, root_state};
 
 /// The one AHP agent this host offers.
 pub const AGENT_PROVIDER: &str = "zycode";

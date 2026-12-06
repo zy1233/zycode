@@ -96,6 +96,32 @@ pub struct SessionMeta {
     pub permission_mode: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_path: Option<String>,
+    /// The models the agent offers (the options of its ACP `model` config option). Empty
+    /// until the agent tells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelChoice>,
+    /// The thinking levels the agent offers (its ACP `thinking_level` config option). Empty
+    /// when the agent offers none (for example, reasoning is off in its configuration).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking_levels: Vec<String>,
+    /// The slash commands the agent offers (ACP `available_commands_update`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<SlashCommand>,
+}
+
+/// One model the agent offers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// One slash command the agent offers, without the leading `/`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SlashCommand {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 fn default_thinking_level() -> String {

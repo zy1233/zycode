@@ -8,6 +8,11 @@
 //!    `resolveSessionConfig`, the folder picker's `resourceResolve` / `resourceList` inside
 //!    their boundary (D6), `subscribe` with a `flowControl` offer, and read marks that do
 //!    not announce a modified session.
+//! 6. Phase H1: settings (permission mode, thinking level) from `resolveSessionConfig`,
+//!    `createSession` and `session/configChanged`, with a refusal that reverts; the agent's
+//!    models in the root and per message; slash command completions; `resourceRead` inside
+//!    a session's folder; `fetchTurns`; VS Code's managed-settings notification; a
+//!    client's own `activeClients` entry; `disposeSession` of an unused session only.
 
 use std::time::Duration;
 
@@ -400,7 +405,7 @@ async fn ahp_full_turn_with_permission_question() {
 
     // Unknown methods are not an empty success.
     let err = c
-        .call("disposeSession", json!({ "channel": session }))
+        .call("resourceWrite", json!({ "channel": session }))
         .await
         .unwrap_err();
     assert_eq!(err["code"], -32601);
@@ -516,6 +521,7 @@ async fn ahp_answers_what_the_agents_window_calls_before_a_prompt() {
         .await
         .unwrap();
     assert_eq!(cfg["schema"]["type"], "object");
+    assert!(cfg["schema"]["properties"]["zycode.permissionMode"].is_object());
     assert_eq!(cfg["values"], json!({}));
 
     // The folder picker: metadata and names, inside the boundary only.
@@ -651,4 +657,280 @@ async fn ahp_answers_what_the_agents_window_calls_before_a_prompt() {
             .iter()
             .any(|n| n["params"]["action"]["type"] == "chat/isReadChanged")
     );
+}
+
+async fn session_meta(server: &DaemonServer, id: &str) -> zycode_protocol::SessionMeta {
+    let bus = server
+        .state()
+        .get_session_bus(id)
+        .await
+        .expect("session bus");
+    bus.snapshot().await.session_meta
+}
+
+#[tokio::test]
+async fn ahp_h1_settings_models_commands_files_and_dispose() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let project = tmp.path().join("project");
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(project.join(".mcp.json"), "{\"servers\":{}}").unwrap();
+    std::fs::write(project.join("blob.bin"), [0xffu8, 0xfe, 0x00]).unwrap();
+    std::fs::write(outside.join("secret.txt"), "no").unwrap();
+    let server = start(&home).await;
+    let gate = &server.state().workspace_gate;
+    gate.set_trusted(&project, true).unwrap();
+    let port = server.discovery().ahp_port.unwrap();
+    let token = ahp_token(&home);
+    let mut c = Client::connect(port, &token).await;
+    c.initialize(json!(["ahp-root://"])).await;
+
+    // VS Code's managed-settings notification (no id) is accepted and ignored; with an id
+    // it gets an empty result.
+    c.ws.send(Message::Text(
+        json!({ "jsonrpc": "2.0", "method": "setClientManagedSettingsPermissions",
+                "params": { "permissions": {} } })
+        .to_string()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let r = c
+        .call(
+            "setClientManagedSettingsPermissions",
+            json!({ "permissions": {} }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r, Value::Null);
+
+    // Before a session: zycode's own ids; a choice the schema does not have is dropped.
+    let cfg = c
+        .call(
+            "resolveSessionConfig",
+            json!({ "channel": "ahp-root://", "provider": "zycode",
+                    "config": { "zycode.permissionMode": "auto", "autoApprove": "default",
+                                "zycode.thinkingLevel": "nope" } }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cfg["values"], json!({ "zycode.permissionMode": "auto" }));
+    assert!(cfg["schema"]["properties"]["zycode.thinkingLevel"]["enum"].is_array());
+
+    let session = "ahp-session:/h1-main";
+    let err = c
+        .call(
+            "createSession",
+            json!({ "channel": session, "workingDirectories": [file_uri(&project)],
+                    "config": { "zycode.permissionMode": "yolo" } }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32602);
+    c.call(
+        "createSession",
+        json!({ "channel": session, "workingDirectories": [file_uri(&project)],
+                "config": { "zycode.permissionMode": "auto", "zycode.thinkingLevel": "high" },
+                "activeClient": { "clientId": "test-client", "displayName": "Test", "tools": [] } }),
+    )
+    .await
+    .unwrap();
+    let meta = session_meta(&server, "h1-main").await;
+    assert_eq!(meta.permission_mode, "auto");
+    assert_eq!(meta.thinking_level, "high");
+
+    // The first session told the agent's models: the root now offers them after `default`.
+    let agents = c.actions_until("root/agentsChanged").await;
+    let models: Vec<_> = agents.last().unwrap()["action"]["agents"][0]["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(models, ["default", "mock-small", "mock-large"]);
+
+    let snap = c
+        .call("subscribe", json!({ "channel": session }))
+        .await
+        .unwrap();
+    let state = &snap["snapshot"]["state"];
+    assert_eq!(
+        state["config"]["values"],
+        json!({ "zycode.permissionMode": "auto", "zycode.thinkingLevel": "high" })
+    );
+    assert_eq!(state["activeClients"][0]["clientId"], "test-client");
+    let chat = state["defaultChat"].as_str().unwrap().to_owned();
+    c.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+
+    // A change the daemon refuses goes back: `always-approve` in a folder that is no longer
+    // trusted.
+    gate.set_trusted(&project, false).unwrap();
+    c.pending.clear();
+    c.dispatch(
+        session,
+        json!({ "type": "session/configChanged", "config": { "zycode.permissionMode": "always-approve" } }),
+    )
+    .await;
+    let seen = c.actions_until("session/configChanged").await;
+    let mine = seen.last().unwrap();
+    assert!(mine["rejectionReason"].is_null());
+    assert_eq!(mine["origin"]["clientId"], "test-client");
+    let seen = c.actions_until("session/configChanged").await;
+    let revert = seen.last().unwrap();
+    assert!(revert["origin"].is_null());
+    assert_eq!(revert["action"]["config"]["zycode.permissionMode"], "auto");
+    assert_eq!(
+        session_meta(&server, "h1-main").await.permission_mode,
+        "auto"
+    );
+    gate.set_trusted(&project, true).unwrap();
+    c.dispatch(
+        session,
+        json!({ "type": "session/configChanged", "config": { "zycode.thinkingLevel": "low" } }),
+    )
+    .await;
+    c.call("ping", json!({})).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(session_meta(&server, "h1-main").await.thinking_level, "low");
+    // Another client's entry and an unknown setting are rejected.
+    c.pending.clear();
+    c.dispatch(
+        session,
+        json!({ "type": "session/activeClientRemoved", "clientId": "someone-else" }),
+    )
+    .await;
+    let seen = c.actions_until("session/activeClientRemoved").await;
+    assert!(seen.last().unwrap()["rejectionReason"].is_string());
+
+    // Slash commands: `/` and the start of a name, before the cursor (UTF-16 offsets).
+    let complete = |text: &str, offset: usize| json!({ "channel": chat, "kind": "userMessage", "text": text, "offset": offset });
+    let items = c.call("completions", complete("/co", 3)).await.unwrap()["items"].clone();
+    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items[0]["insertText"], "/compact ");
+    assert_eq!(items[0]["rangeEnd"], 3);
+    assert_eq!(items[0]["attachment"]["type"], "simple");
+    let all = c.call("completions", complete("/", 1)).await.unwrap();
+    assert_eq!(all["items"].as_array().unwrap().len(), 2);
+    let none = c
+        .call("completions", complete("hello /co", 9))
+        .await
+        .unwrap();
+    assert_eq!(none["items"], json!([]));
+    let err = c.call("completions", complete("/co", 9)).await.unwrap_err();
+    assert_eq!(err["code"], -32602);
+
+    // A message with a model the agent offers switches the session's model first.
+    c.pending.clear();
+    c.dispatch(
+        &chat,
+        json!({ "type": "chat/turnStarted", "turnId": "t1", "startedAt": "2026-12-06T00:00:00.000Z",
+                "message": { "text": "hello", "origin": { "kind": "user" },
+                             "model": { "id": "mock-large" } } }),
+    )
+    .await;
+    c.actions_until("chat/turnComplete").await;
+    assert_eq!(
+        session_meta(&server, "h1-main").await.model.as_deref(),
+        Some("mock-large")
+    );
+
+    // `resourceRead`: inside the session's folder only.
+    let read = |uri: String| json!({ "channel": "ahp-root://", "uri": uri });
+    let mcp = c
+        .call("resourceRead", read(file_uri(&project.join(".mcp.json"))))
+        .await
+        .unwrap();
+    assert_eq!(
+        mcp,
+        json!({ "data": "{\"servers\":{}}", "encoding": "utf-8" })
+    );
+    let blob = c
+        .call("resourceRead", read(file_uri(&project.join("blob.bin"))))
+        .await
+        .unwrap();
+    assert_eq!(blob, json!({ "data": "//4A", "encoding": "base64" }));
+    let missing = zycode_ahp::file_uri(&project.join(".vscode/mcp.json").to_string_lossy());
+    assert_eq!(
+        c.call("resourceRead", read(missing)).await.unwrap_err()["code"],
+        -32008
+    );
+    let secret = file_uri(&outside.join("secret.txt"));
+    assert_eq!(
+        c.call("resourceRead", read(secret)).await.unwrap_err()["code"],
+        -32009
+    );
+    let dir = file_uri(&project);
+    assert_eq!(
+        c.call("resourceRead", read(dir)).await.unwrap_err()["code"],
+        -32008
+    );
+
+    // `fetchTurns`: every turn is in the snapshot; a cursor is not one the host made.
+    let r = c
+        .call("fetchTurns", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    assert_eq!(r, json!({}));
+    let err = c
+        .call("fetchTurns", json!({ "channel": chat, "cursor": "x" }))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32602);
+
+    // `disposeSession`: a session with messages stays; an unused one goes.
+    let err = c
+        .call("disposeSession", json!({ "channel": session }))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
+    let unused = "ahp-session:/h1-unused";
+    c.call(
+        "createSession",
+        json!({ "channel": unused, "workingDirectories": [file_uri(&project)] }),
+    )
+    .await
+    .unwrap();
+    c.pending.clear();
+    c.call("disposeSession", json!({ "channel": unused }))
+        .await
+        .unwrap();
+    let removed = loop {
+        let n = c.notification().await;
+        if n["method"] == "root/sessionRemoved" {
+            break n;
+        }
+    };
+    assert_eq!(removed["params"]["session"], unused);
+    assert!(server.state().get_session_bus("h1-unused").await.is_none());
+    let list = c.call("listSessions", json!({})).await.unwrap();
+    assert!(
+        !list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["resource"] == unused)
+    );
+    let err = c
+        .call("disposeSession", json!({ "channel": unused }))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32001);
+
+    // When a client's last connection closes, its `activeClients` entry goes.
+    let mut watcher = Client::connect(port, &token).await;
+    watcher
+        .call(
+            "initialize",
+            json!({ "protocolVersions": ["1.1.0"], "clientId": "watcher",
+                    "initialSubscriptions": [session] }),
+        )
+        .await
+        .unwrap();
+    drop(c);
+    let seen = watcher.actions_until("session/activeClientRemoved").await;
+    assert_eq!(seen.last().unwrap()["action"]["clientId"], "test-client");
 }
