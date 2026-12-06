@@ -791,7 +791,12 @@ VS Code reads `chat/usage` the same way: its total is `inputTokens` plus `output
 `totalTokens` added the cache numbers to the input a second time. Now `totalTokens` is input
 plus output (`test_context_usage.py`), and section 16 is corrected. The AHP host does not send
 `totalTokens`, so the Agents window was not affected; an ACP client that reads
-`PromptResponse.usage.totalTokens` was. Not run again in the Agents window.
+`PromptResponse.usage.totalTokens` was. Verified with the real agent and the user's model
+over ACP (a script, not in the repository): two prompts with a `read` call each (two model
+calls each). Each `PromptResponse.usage` equals the sum of the session file's calls
+(`inputTokens` 11361 and 11517, `cachedReadTokens` 5632 each), and `totalTokens` is input plus
+output (11403 and 11565; the code before the fix gave 5632 more). Not run again in the Agents
+window.
 
 **Tests (verified on macOS arm64, 2026-12-06).** `npm run check` in `vscode/` (typecheck,
 lint, 545 tests) passes after the fix; `scripts/tests/test_repo_policy.py` passes.
