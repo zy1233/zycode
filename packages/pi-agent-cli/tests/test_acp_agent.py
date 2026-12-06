@@ -1549,6 +1549,41 @@ def test_project_event_edit_without_event_texts_falls_back_to_the_patch():
     assert update.content[0].old_text is None
 
 
+def test_project_event_write_diff_has_the_written_text():
+    """The diff of ``write`` carries the file text, not the tool's status message."""
+    from pi_agent_core.types import (
+        AgentToolResult,
+        ToolExecutionEndEvent,
+        ToolExecutionStartEvent,
+    )
+
+    def run(call_id: str, content: str) -> Any:
+        start_ev = ToolExecutionStartEvent(
+            tool_call_id=call_id, tool_name="write", args={"path": "a.txt", "content": content}
+        )
+        list(project_event(start_ev))
+        end_ev = ToolExecutionEndEvent(
+            tool_call_id=call_id,
+            tool_name="write",
+            result=AgentToolResult(
+                content=[{"type": "text", "text": "Successfully wrote 6 bytes to a.txt"}],
+                details=None,
+            ),
+            is_error=False,
+        )
+        (update,) = list(project_event(end_ev))
+        return update.content[0]
+
+    block = run("write_1", "hello\n")
+    assert block.type == "diff"
+    assert (block.path, block.new_text, block.old_text) == ("a.txt", "hello\n", None)
+    # Too large to carry: the old fallback (the status message).
+    from pi_agent_cli.events import _MAX_WRITE_DIFF_CHARS
+
+    block = run("write_2", "x" * (_MAX_WRITE_DIFF_CHARS + 1))
+    assert block.new_text.startswith("Successfully wrote")
+
+
 def test_project_event_caps_tool_call_args():
     from pi_agent_cli import events as events_mod
     from pi_agent_core.types import ToolExecutionStartEvent

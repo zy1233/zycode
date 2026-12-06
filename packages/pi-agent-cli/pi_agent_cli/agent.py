@@ -91,6 +91,7 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.context_usage import (
     estimated_context_tokens,
+    prompt_usage,
     stored_context_tokens,
     turn_context_tokens,
     usage_update,
@@ -264,6 +265,9 @@ class PiAcpAgent(Agent):
         # knew the number (``_report_context_use``). It is kept so that a change of model can
         # send it again with the window of the new model.
         self._context_used: dict[str, int] = {}
+        # The assistant messages (one for each model call) of the prompt that runs now, for the
+        # ``usage`` of its ``PromptResponse`` (``context_usage.prompt_usage``).
+        self._prompt_calls: dict[str, list[Any]] = {}
         self._client_capabilities: ClientCapabilities | None = None
         self._client_info: Implementation | None = None
         self._client_supports_btw: bool = False
@@ -510,6 +514,7 @@ class PiAcpAgent(Agent):
         self._cancel_session_btw_tasks(session_id)
         self._session_models.pop(session_id, None)
         self._context_used.pop(session_id, None)
+        self._prompt_calls.pop(session_id, None)
         self._session_cwds.pop(session_id, None)
         self._reserved_ids.discard(session_id)
         self._run_over.discard(session_id)
@@ -545,6 +550,7 @@ class PiAcpAgent(Agent):
         in_flight = self._prompts_in_flight
         in_flight[session_id] = in_flight.get(session_id, 0) + 1
         self._run_over.discard(session_id)
+        self._prompt_calls[session_id] = []
         try:
             # Until the user has answered the question about the project, nothing of it is
             # loaded, and a prompt would run without it (and then again with it, differently).
@@ -578,14 +584,16 @@ class PiAcpAgent(Agent):
                 auto.note_user_message(text)
             with _in_use_as_acp_error():
                 message = await self._run_prompt(session_id, harness, text, images)
+            usage = prompt_usage(self._prompt_calls.get(session_id, ()))
             if message is None:
-                return PromptResponse(stop_reason="cancelled")
-            return PromptResponse(stop_reason=_stop_reason(message))
+                return PromptResponse(stop_reason="cancelled", usage=usage)
+            return PromptResponse(stop_reason=_stop_reason(message), usage=usage)
         finally:
             in_flight[session_id] -= 1
             if not in_flight[session_id]:
                 del in_flight[session_id]
                 self._run_over.discard(session_id)
+                self._prompt_calls.pop(session_id, None)
 
     async def _run_prompt(
         self, session_id: str, harness: AgentHarness, text: str, images: list[ImageContent]
@@ -1455,6 +1463,10 @@ class PiAcpAgent(Agent):
                     )
             await self._emit_updates(session_id, event)
             await self._report_context_use(session_id, event)
+            if etype == "turn_end":
+                calls = self._prompt_calls.get(session_id)
+                if calls is not None:
+                    calls.append(getattr(event, "message", None))
 
         harness.subscribe(on_event)
         self._drop_trust(session_id)  # binding again: a question still open is for the old one

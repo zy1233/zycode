@@ -105,6 +105,7 @@ impl SessionState {
             SessionEventKind::ToolEnd {
                 tool_call_id,
                 status,
+                ..
             } => {
                 if let Some(tool) = self.running_tools.get_mut(tool_call_id) {
                     tool.status = status.clone();
@@ -147,6 +148,7 @@ impl SessionState {
             }
             SessionEventKind::BtwDelta { .. }
             | SessionEventKind::BtwDone { .. }
+            | SessionEventKind::TurnUsage { .. }
             | SessionEventKind::Error { .. } => {}
         }
     }

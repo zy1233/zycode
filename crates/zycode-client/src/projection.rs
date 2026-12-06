@@ -209,6 +209,7 @@ impl ClientSessionProjection {
             }
             SessionEventKind::BtwDelta { .. }
             | SessionEventKind::BtwDone { .. }
+            | SessionEventKind::TurnUsage { .. }
             | SessionEventKind::Error { .. } => {}
         }
         Ok(())

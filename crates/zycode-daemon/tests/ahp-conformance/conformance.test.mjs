@@ -10,7 +10,10 @@
 // command completions. Each action is applied with the official TypeScript reducers; at
 // the end the client's state must equal the host's snapshot. Phase H2: a second client
 // reconnects with an older `serverSeq` and gets the missed actions (`replay`), which bring
-// its state to the host's.
+// its state to the host's. Phase H3: a `bash` call carries VS Code's terminal hint; a folder
+// that zycode does not trust gets the client's trust prompt (`vscode/requestWorkspaceTrust`);
+// and, with the mock engine, a steering message, a file edit read back with `resourceRead`,
+// and the tokens of a turn.
 //
 // Run: `cargo build -p zycode-daemon`, then `npm ci && npm test` in this folder.
 // `ZYCODE_DAEMON_BIN` overrides the path of the daemon binary.
@@ -100,7 +103,8 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
   const ahpToken = readFileSync(join(home, 'daemon', 'ahp.token'), 'utf8').trim();
   const daemonToken = readFileSync(join(home, 'daemon', 'daemon.token'), 'utf8').trim();
 
-  // The person trusts the folder in the zycode app (invariant 9); AHP cannot.
+  // The person trusts the folder in the zycode app (invariant 9). (AHP can only ask the client
+  // to show its trust prompt: phase H3, below.)
   const projectPath = realpathSync(project);
   await controlCall(discovery.ws_port, daemonToken, 'zycode/workspace/trust_set', {
     path: projectPath,
@@ -251,6 +255,10 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
   }
   const start = seen.find((e) => e.action.type === 'chat/toolCallStart').action;
   assert.equal(start.toolName, 'bash');
+  // Phase H3: VS Code shows a `bash` call as a command with its output.
+  assert.equal(start._meta.toolKind, 'terminal');
+  const ready = seen.find((e) => e.action.type === 'chat/toolCallReady').action;
+  assert.equal(JSON.parse(ready.toolInput).command, 'echo hello');
   const seqs = seen.map((e) => e.serverSeq);
   assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));
 
@@ -320,6 +328,66 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
   const now = (await client.subscribe(chatUri)).result.snapshot.state;
   assert.deepEqual(wire(replayed), now);
   assert.equal(now.turns.length, 2);
+
+  // Phase H3 (D5): a folder that zycode does not trust. The host asks the client for its
+  // trust prompt; the person trusts it, and the session starts.
+  const untrusted = join(tmp, 'untrusted');
+  mkdirSync(untrusted);
+  const asked = [];
+  client.setServerRequestHandler(async (method, params) => {
+    asked.push({ method, params });
+    if (method === 'vscode/requestWorkspaceTrust') return { trusted: true };
+    throw new Error(`unexpected ${method}`);
+  });
+  const trustedUri = `ahp-session:/${crypto.randomUUID()}`;
+  await client.request('createSession', {
+    channel: trustedUri,
+    provider: 'zycode',
+    workingDirectories: [pathToFileURL(realpathSync(untrusted)).href],
+  });
+  assert.deepEqual(asked.map((a) => a.method), ['vscode/requestWorkspaceTrust']);
+  assert.equal(asked[0].params.workspace, pathToFileURL(realpathSync(untrusted)).href);
+
+  if (!realAgent) {
+    // Phase H3 with the mock engine: a steering message, a file edit with its two texts, and
+    // the tokens of a turn. The official reducers apply every action.
+    let c3 = (await client.subscribe(chatUri)).result.snapshot.state;
+    const third = client.attachSubscription(chatUri);
+    const actions3 = [];
+    let turnsDone = 0;
+    const thirdDone = (async () => {
+      for await (const ev of third) {
+        if (ev.type !== 'action') continue;
+        assert.equal(ev.params.rejectionReason, undefined, `rejected: ${ev.params.rejectionReason}`);
+        c3 = chatReducer(c3, ev.params.action);
+        actions3.push(ev.params.action);
+        if (ev.params.action.type === 'chat/turnComplete' && ++turnsDone === 3) return;
+      }
+    })();
+    const turn = (text) => client.dispatch(chatUri, {
+      type: 'chat/turnStarted', turnId: crypto.randomUUID(), startedAt: new Date().toISOString(),
+      message: { text, origin: { kind: 'user' } },
+    });
+    turn('/slow go');
+    await waitFor(() => actions3.some((a) => a.type === 'chat/responsePart'), 'the slow turn');
+    client.dispatch(chatUri, {
+      type: 'chat/pendingMessageSet', kind: 'steering', id: 'steer-1',
+      message: { text: 'also this', origin: { kind: 'user' } },
+    });
+    await waitFor(() => turnsDone === 1, 'the end of the steered turn');
+    assert.ok(actions3.some((a) => a.type === 'chat/pendingMessageRemoved' && a.id === 'steer-1'));
+    assert.equal(c3.queuedMessages, undefined);
+    turn('/edit src/a.txt');
+    await waitFor(() => turnsDone === 2, 'the edit turn');
+    turn('/usage');
+    await thirdDone;
+    const editCall = c3.turns.at(-2).responseParts.find((p) => p.kind === 'toolCall').toolCall;
+    const fileEdit = editCall.content.find((c) => c.type === 'fileEdit');
+    const after = await client.request('resourceRead', { channel: chatUri, uri: fileEdit.after.content.uri });
+    assert.equal(after.data, 'one\nb\nthree\nfour\n');
+    assert.equal(c3.turns.at(-1).usage.inputTokens, 1200);
+    assert.deepEqual(wire(c3), (await client.subscribe(chatUri)).result.snapshot.state);
+  }
 
   assert.doesNotMatch(stderr, new RegExp(ahpToken), 'the daemon log never holds the token');
 });

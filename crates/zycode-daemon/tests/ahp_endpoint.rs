@@ -2,7 +2,8 @@
 //! 1. Upgrade rules: path, token (`tkn`, `token`, Bearer; missing or wrong → 401), Origin (403),
 //!    and the owner-only `ahp.token` file that survives a restart.
 //! 2. One full turn with a `bash` permission question answered over AHP.
-//! 3. `createSession` fails closed in an untrusted folder (invariant 9, decision D5).
+//! 3. `createSession` fails closed in an untrusted folder (invariant 9, decision D5): the
+//!    host asks the client for its trust prompt, and only `trusted: true` records trust.
 //! 4. Sessions of other daemon clients appear (D3); a second turn is refused (D4).
 //! 5. What VS Code's Agents window calls before its first prompt: a model to pick,
 //!    `resolveSessionConfig`, the folder picker's `resourceResolve` / `resourceList` inside
@@ -24,6 +25,9 @@
 //!    before the turn exists); a cancel while a question is open; a second cancel and a
 //!    late answer are refused; a question answered by another daemon client or by a second
 //!    AHP connection.
+//! 10. Phase H3: steering and queued messages (D4); the trust prompt (D5); the terminal hint
+//!     and running output of a `bash` call; a file edit's `fileEdit` content and its texts;
+//!     the tokens of a turn (`chat/usage`).
 
 use std::time::Duration;
 
@@ -84,6 +88,11 @@ struct Client {
     /// Notifications read while waiting for a response.
     pending: Vec<Value>,
     client_seq: i64,
+    /// How this client answers the host's `vscode/requestWorkspaceTrust`: `None` answers
+    /// "method not found", as a client without trust prompts does.
+    trust_answer: Option<bool>,
+    /// The requests the host sent to this client.
+    asked: Vec<Value>,
 }
 
 impl Client {
@@ -103,6 +112,8 @@ impl Client {
             next_id: 1,
             pending: Vec::new(),
             client_seq: 0,
+            trust_answer: None,
+            asked: Vec::new(),
         }
     }
 
@@ -130,6 +141,10 @@ impl Client {
             .unwrap();
         loop {
             let msg = self.read().await;
+            if msg.get("method").is_some() && msg.get("id").is_some() {
+                self.answer_host(msg).await;
+                continue;
+            }
             if msg.get("id") == Some(&json!(id)) {
                 return match msg.get("error") {
                     Some(e) => Err(e.clone()),
@@ -138,6 +153,24 @@ impl Client {
             }
             self.pending.push(msg);
         }
+    }
+
+    /// Answer a request of the host.
+    async fn answer_host(&mut self, msg: Value) {
+        let reply = match (msg["method"].as_str(), self.trust_answer) {
+            (Some("vscode/requestWorkspaceTrust"), Some(trusted)) => {
+                json!({ "jsonrpc": "2.0", "id": msg["id"], "result": { "trusted": trusted } })
+            }
+            _ => json!({
+                "jsonrpc": "2.0", "id": msg["id"],
+                "error": { "code": -32601, "message": "Method not found" },
+            }),
+        };
+        self.asked.push(msg);
+        self.ws
+            .send(Message::Text(reply.to_string().into()))
+            .await
+            .unwrap();
     }
 
     async fn dispatch(&mut self, channel: &str, action: Value) {
@@ -340,6 +373,10 @@ async fn ahp_full_turn_with_permission_question() {
     let err = c.call("createSession", create.clone()).await.unwrap_err();
     assert_eq!(err["code"], -32009);
     assert!(err["message"].as_str().unwrap().contains("not trusted"));
+    // D5: the host asked the client for its trust prompt; this client has none.
+    assert_eq!(c.asked.len(), 1, "{:?}", c.asked);
+    assert_eq!(c.asked[0]["method"], "vscode/requestWorkspaceTrust");
+    assert_eq!(c.asked[0]["params"]["workspace"], file_uri(&project));
 
     server
         .state()
@@ -398,7 +435,13 @@ async fn ahp_full_turn_with_permission_question() {
         .find(|e| e["action"]["type"] == "chat/toolCallStart")
         .expect("toolCallStart before toolCallReady");
     assert_eq!(start["action"]["toolName"], "bash");
+    // H3: VS Code shows a `bash` call as a command with its output (`IToolCallMeta`).
+    assert_eq!(start["action"]["_meta"]["toolKind"], "terminal");
+    assert_eq!(start["action"]["_meta"]["language"], "bash");
+    assert!(start["action"]["_meta"]["vscode.terminalWorkingDirectory"].is_string());
     let ready = &seen.last().unwrap()["action"];
+    let input: Value = serde_json::from_str(ready["toolInput"].as_str().unwrap()).unwrap();
+    assert_eq!(input["command"], "ls -la");
     let tool_call_id = ready["toolCallId"].as_str().unwrap().to_owned();
     let option_ids: Vec<_> = ready["options"]
         .as_array()
@@ -426,6 +469,15 @@ async fn ahp_full_turn_with_permission_question() {
         .map(|e| e["action"]["type"].as_str().unwrap().to_owned())
         .collect();
     let pos = |t: &str| types.iter().position(|x| x == t).unwrap_or(usize::MAX);
+    assert!(pos("chat/toolCallConfirmed") < pos("chat/toolCallContentChanged"));
+    assert!(pos("chat/toolCallContentChanged") < pos("chat/toolCallComplete"));
+    let running = &rest[pos("chat/toolCallContentChanged")]["action"];
+    assert!(
+        running["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("$ ls -la")
+    );
     assert!(pos("chat/toolCallConfirmed") < pos("chat/toolCallComplete"));
     assert!(pos("chat/toolCallComplete") < pos("chat/turnComplete"));
     let complete = &rest[pos("chat/toolCallComplete")]["action"];
@@ -1483,5 +1535,322 @@ async fn ahp_h2_a_question_answered_by_another_client() {
         "one answer only"
     );
     assert!(bus.snapshot().await.pending_approvals.is_empty());
+    server.shutdown().await;
+}
+
+fn pending_set(kind: &str, id: &str, text: &str) -> Value {
+    json!({
+        "type": "chat/pendingMessageSet", "kind": kind, "id": id,
+        "message": { "text": text, "origin": { "kind": "user" } },
+    })
+}
+
+fn pending_removed(kind: &str, id: &str) -> Value {
+    json!({ "type": "chat/pendingMessageRemoved", "kind": kind, "id": id })
+}
+
+/// The `chat/turnStarted` that the host sent for a pending message, and the actions up to
+/// the end of that turn.
+async fn host_turn_for(c: &mut Client, pending_id: &str) -> (Value, Vec<Value>) {
+    loop {
+        let seen = c.actions_until("chat/turnStarted").await;
+        let started = seen.last().unwrap().clone();
+        if started["action"]["queuedMessageId"] == pending_id {
+            assert!(started["origin"].is_null(), "the host starts it: {started}");
+            let rest = c.actions_until("chat/turnComplete").await;
+            return (started, rest);
+        }
+    }
+}
+
+#[tokio::test]
+async fn ahp_h3_steering_and_queued_messages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = "ahp-session:/h3-steer";
+    let chat = "ahp-chat:/h3-steer";
+    let (server, _home, mut a) = trusted_server_with_session(&tmp, session).await;
+    a.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+
+    // D4: a steering message during a turn goes to the agent. The agent takes it into the
+    // turn: the host removes it from the pending messages, and no new turn starts.
+    a.dispatch(chat, turn_started("t1", "/slow go")).await;
+    a.actions_until("chat/responsePart").await;
+    a.dispatch(chat, pending_set("steering", "s1", "also this"))
+        .await;
+    let echo = echo_of(&mut a, "chat/pendingMessageSet").await;
+    assert!(echo.get("rejectionReason").is_none(), "{echo}");
+    // The agent has it: the client cannot take it back.
+    a.dispatch(chat, pending_removed("steering", "s1")).await;
+    let echo = echo_of(&mut a, "chat/pendingMessageRemoved").await;
+    assert!(echo.get("rejectionReason").is_some(), "{echo}");
+    let seen = a.actions_until("chat/turnComplete").await;
+    let removed = seen
+        .iter()
+        .position(|e| e["action"]["type"] == "chat/pendingMessageRemoved" && e["origin"].is_null())
+        .expect("the host removes the steering message it used");
+    assert_eq!(seen[removed]["action"]["id"], "s1");
+    let text: String = seen
+        .iter()
+        .filter(|e| e["action"]["type"] == "chat/delta")
+        .map(|e| e["action"]["content"].as_str().unwrap_or("").to_owned())
+        .collect();
+    assert!(text.contains("[steered: also this]"), "{text}");
+
+    // Queued messages wait for the end of the turn and then run in order; one that the
+    // client removed does not run.
+    a.dispatch(chat, turn_started("t2", "/slow wait")).await;
+    a.actions_until("chat/responsePart").await;
+    a.dispatch(chat, pending_set("queued", "q1", "first")).await;
+    a.dispatch(chat, pending_set("queued", "q2", "dropped"))
+        .await;
+    a.dispatch(chat, pending_set("queued", "q3", "second"))
+        .await;
+    a.dispatch(chat, pending_removed("queued", "q2")).await;
+    let echo = echo_of(&mut a, "chat/pendingMessageRemoved").await;
+    assert!(echo.get("rejectionReason").is_none(), "{echo}");
+    let (_, first) = host_turn_for(&mut a, "q1").await;
+    assert!(
+        first.iter().any(
+            |e| e["action"]["content"].as_str() == Some("mock-echo: first")
+                || e["action"]["part"]["content"].as_str() == Some("mock-echo: first")
+        ),
+        "{first:?}"
+    );
+    host_turn_for(&mut a, "q3").await;
+
+    // A steering message that the turn did not use (the agent dropped it at the end)
+    // starts the next turn.
+    a.dispatch(chat, turn_started("t3", "/approve ls")).await;
+    let ready = a.actions_until("chat/toolCallReady").await;
+    let tool_call_id = ready.last().unwrap()["action"]["toolCallId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    a.dispatch(chat, pending_set("steering", "s2", "late"))
+        .await;
+    echo_of(&mut a, "chat/pendingMessageSet").await;
+    a.dispatch(
+        chat,
+        json!({
+            "type": "chat/toolCallConfirmed", "turnId": "t3", "toolCallId": tool_call_id,
+            "approved": true, "confirmed": "user-action", "selectedOptionId": "allow-once",
+        }),
+    )
+    .await;
+    host_turn_for(&mut a, "s2").await;
+
+    // A stopped turn drops its steering messages.
+    a.dispatch(chat, turn_started("t4", "/approve ls")).await;
+    a.actions_until("chat/toolCallReady").await;
+    a.dispatch(chat, pending_set("steering", "s3", "never"))
+        .await;
+    echo_of(&mut a, "chat/pendingMessageSet").await;
+    a.dispatch(
+        chat,
+        json!({ "type": "chat/turnCancelled", "turnId": "t4", "duration": 1 }),
+    )
+    .await;
+    let seen = a.actions_until("chat/pendingMessageRemoved").await;
+    assert_eq!(seen.last().unwrap()["action"]["id"], "s3");
+
+    // In an idle chat a pending message starts a turn at once.
+    for attempt in 0..200 {
+        let id = format!("s4-{attempt}");
+        a.dispatch(chat, pending_set("steering", &id, "now")).await;
+        let started = a.actions_until("chat/turnStarted").await;
+        let started = started.last().unwrap();
+        if started["action"]["queuedMessageId"] == id.as_str() {
+            a.actions_until("chat/turnComplete").await;
+            break;
+        }
+        // The cancelled turn was still stopping: the message waited and ran after it.
+        assert!(attempt < 199, "the idle chat never started the message");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let snap = a
+        .call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    assert_eq!(snap["snapshot"]["state"]["resource"], chat, "{snap}");
+    assert!(
+        snap["snapshot"]["state"]["queuedMessages"].is_null(),
+        "{}",
+        snap["snapshot"]["state"]
+    );
+    let bus = server
+        .state()
+        .get_session_bus("h3-steer")
+        .await
+        .expect("bus");
+    let users: Vec<String> = bus
+        .snapshot()
+        .await
+        .committed_messages
+        .iter()
+        .filter(|m| m.role == "user")
+        .map(|m| m.text.clone())
+        .collect();
+    assert!(
+        !users.iter().any(|t| t == "dropped" || t == "never"),
+        "{users:?}"
+    );
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn ahp_h3_trust_prompt_for_an_untrusted_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let project = tmp.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let server = start(&home).await;
+    let gate = &server.state().workspace_gate;
+    let port = server.discovery().ahp_port.unwrap();
+    let mut c = Client::connect(port, &ahp_token(&home)).await;
+    c.initialize(json!(["ahp-root://"])).await;
+    let create = |id: &str| {
+        json!({
+            "channel": format!("ahp-session:/{id}"), "provider": "zycode",
+            "workingDirectories": [file_uri(&project)],
+        })
+    };
+
+    // The person says no: refused, and the folder stays untrusted.
+    c.trust_answer = Some(false);
+    let err = c
+        .call("createSession", create("trust-no"))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
+    assert!(!gate.is_trusted(&project));
+
+    // The person trusts it: the session starts and the trust is recorded.
+    c.trust_answer = Some(true);
+    c.call("createSession", create("trust-yes")).await.unwrap();
+    assert!(gate.is_trusted(&project));
+    assert_eq!(c.asked.len(), 2);
+
+    // A trusted folder does not ask again.
+    c.call("createSession", create("trust-again"))
+        .await
+        .unwrap();
+    assert_eq!(c.asked.len(), 2);
+
+    // The project changes what it supplies (a new system prompt): the trust is gone and the
+    // host asks again.
+    std::fs::create_dir_all(project.join(".pi")).unwrap();
+    std::fs::write(project.join(".pi/SYSTEM.md"), "be brief\n").unwrap();
+    assert!(!gate.is_trusted(&project));
+    c.trust_answer = None;
+    let err = c
+        .call("createSession", create("trust-changed"))
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32009);
+    assert_eq!(c.asked.len(), 3);
+
+    // A connection that closes while the prompt is open: refused, nothing recorded.
+    let mut d = Client::connect(port, &ahp_token(&home)).await;
+    d.initialize(json!(["ahp-root://"])).await;
+    let frame = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "createSession", "params": create("trust-gone"),
+    });
+    d.ws.send(Message::Text(frame.to_string().into()))
+        .await
+        .unwrap();
+    let asked = d.read().await;
+    assert_eq!(asked["method"], "vscode/requestWorkspaceTrust");
+    drop(d);
+    for _ in 0..100 {
+        if server.state().get_session_bus("trust-gone").await.is_some() {
+            panic!("a session started without an answer");
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!gate.is_trusted(&project));
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn ahp_h3_usage_of_a_turn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = "ahp-session:/h3-usage";
+    let chat = "ahp-chat:/h3-usage";
+    let (server, _home, mut a) = trusted_server_with_session(&tmp, session).await;
+    a.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    a.dispatch(chat, turn_started("u1", "/usage please")).await;
+    let seen = a.actions_until("chat/turnComplete").await;
+    let usage = seen
+        .iter()
+        .find(|e| e["action"]["type"] == "chat/usage")
+        .expect("chat/usage before the end of the turn");
+    assert_eq!(usage["action"]["turnId"], "u1");
+    assert_eq!(usage["action"]["usage"]["inputTokens"], 1200);
+    assert_eq!(usage["action"]["usage"]["outputTokens"], 34);
+    assert_eq!(usage["action"]["usage"]["cacheReadTokens"], 1000);
+    let snap = a
+        .call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    let turns = snap["snapshot"]["state"]["turns"].as_array().unwrap();
+    assert_eq!(turns.last().unwrap()["usage"]["inputTokens"], 1200);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn ahp_h3_file_edits_show_as_a_diff() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = "ahp-session:/h3-edit";
+    let chat = "ahp-chat:/h3-edit";
+    let (server, _home, mut a) = trusted_server_with_session(&tmp, session).await;
+    a.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    a.dispatch(chat, turn_started("e1", "/edit src/a.txt"))
+        .await;
+    let seen = a.actions_until("chat/turnComplete").await;
+    let complete = seen
+        .iter()
+        .find(|e| e["action"]["type"] == "chat/toolCallComplete")
+        .expect("toolCallComplete");
+    let content = complete["action"]["result"]["content"].as_array().unwrap();
+    let edit = content
+        .iter()
+        .find(|c| c["type"] == "fileEdit")
+        .expect("a fileEdit content");
+    // A relative path is in the session's folder.
+    let file = edit["after"]["uri"].as_str().unwrap();
+    assert!(
+        file.starts_with("file://") && file.ends_with("/project/src/a.txt"),
+        "{file}"
+    );
+    assert_eq!(edit["before"]["uri"], file);
+    assert_eq!(edit["diff"], json!({ "added": 2, "removed": 1 }));
+    // Both sides are texts the host keeps; the client reads them with `resourceRead`.
+    let read = |side: &str| json!({ "uri": edit[side]["content"]["uri"] });
+    let before = a.call("resourceRead", read("before")).await.unwrap();
+    assert_eq!(before["data"], "one\na\nthree\n");
+    let after = a.call("resourceRead", read("after")).await.unwrap();
+    assert_eq!(after["data"], "one\nb\nthree\nfour\n");
+    let err = a
+        .call(
+            "resourceRead",
+            json!({ "uri": "zycode-content:/h3-edit/999" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err["code"], -32008, "{err}");
+    let err = a
+        .call("resourceRead", json!({ "uri": "zycode-content:/other/1" }))
+        .await
+        .unwrap_err();
+    assert!(
+        err["message"].as_str().unwrap().contains("not kept"),
+        "{err}"
+    );
     server.shutdown().await;
 }

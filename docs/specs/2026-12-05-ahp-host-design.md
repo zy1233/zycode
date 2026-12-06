@@ -4,7 +4,8 @@ Date: 2026-12-05. Status: decided (section 9, 2026-12-05); phase H0 implemented 
 Linux (section 11); run against the VS Code Agents window on macOS, with the fixes of
 section 12 (2026-12-06); phase H1 implemented and tested on Linux (section 13,
 2026-12-06) and run in the Agents window on macOS (section 14); phase H2 implemented and
-tested on Linux (section 15, 2026-12-06).
+tested on Linux (section 15, 2026-12-06); phase H3 implemented and tested on Linux
+(section 16, 2026-12-06).
 
 Context: [`2026-12-05-vscode-agents-window-research.md`](2026-12-05-vscode-agents-window-research.md)
 (Path A2). The run of Path A1 (gateway) showed that the VS Code Agents window
@@ -154,17 +155,18 @@ with recorded event lists.
 | prompt accepted (`SessionStatusChanged` to `busy`) | `chat/turnStarted` (if the turn came from another client) |
 | `TextDelta` | `chat/responsePart` (first chunk) then `chat/delta` |
 | `ThinkingDelta` | `chat/reasoning` |
-| `ToolStart` | `chat/toolCallStart` only (status pending). Not `toolCallReady` |
+| `ToolStart` | `chat/toolCallStart` only (status pending). Not `toolCallReady`. A `bash` call carries VS Code's terminal hint in `_meta` (section 16) |
 | `ApprovalRequested` | `chat/toolCallReady` with `options` `allow-once`, `reject-once` (zycode's `PERMISSION_OPTIONS`), no `confirmed` |
 | tool runs with no approval (auto, always-approve, read-only tool) | `chat/toolCallReady` with `confirmed: "not-needed"` or `"setting"` |
 | `ToolUpdate` | `chat/toolCallContentChanged` (bounded output tail) |
-| `ToolEnd` | `chat/toolCallComplete` |
+| `ToolEnd` | `chat/toolCallComplete`; a changed file adds a `fileEdit` content (section 16) |
 | `ApprovalResolved` (from another client) | `chat/toolCallConfirmed` echo |
 | `MessageCommitted` (assistant) and status `idle` | `chat/turnComplete` |
 | cancel finished | `chat/turnCancelled` |
 | engine error | `chat/error` with a short message; details stay in the daemon log |
 | `SessionMetaUpdated` | `session/titleChanged`, `session/configChanged`, root summary |
-| usage (when the daemon carries it) | `chat/usage` |
+| `TurnUsage` (the agent's `PromptResponse.usage`) | `chat/usage` (section 16) |
+| `SteerQueued`, `SteerAnnounced`, `SteerCleared` | pending messages: `chat/pendingMessageRemoved` when the agent used one (section 16) |
 
 The daemon must tell "tool runs with no approval" apart from "approval
 pending". Today `ToolStart` comes from the ACP `tool_call` (status `pending`)
@@ -184,10 +186,12 @@ example `bash`) to `tool_call`; the daemon reads it and falls back to
 |---|---|
 | `initialize` | protocol negotiation; returns root state (agent `zycode`, models) |
 | `listSessions` | `zycode/session/list` |
-| `createSession { workingDirectory, ... }` | trust check, then `zycode/session/create`. Untrusted folder: fail closed (section 5) |
+| `createSession { workingDirectory, ... }` | trust check, then `zycode/session/create`. Untrusted folder: the client's trust prompt, else fail closed (section 5, section 16) |
 | `subscribe(ahp-session:/…, ahp-chat:/…)` | `SessionBus::attach` from the snapshot |
 | `chat/turnStarted` (client) | `zycode/session/prompt` |
-| `chat/turnStarted` while a turn runs | `zycode/session/steer` if the client marks it as a deferred or steering turn; else reject (decision D4) |
+| `chat/turnStarted` while a turn runs | rejected |
+| `chat/pendingMessageSet` (steering) while a turn runs | `zycode/session/steer` (decision D4, section 16) |
+| `chat/pendingMessageSet` (queued), or any pending message while the chat is idle | the next turn: the host sends `chat/turnStarted` with `queuedMessageId`, then the prompt (section 16) |
 | `chat/turnCancelled` (client) | `zycode/session/cancel` |
 | `chat/toolCallConfirmed { approved, confirmed, selectedOptionId }` | `zycode/approval/respond`; a second answer gets the AHP rejection |
 | session config change | `set_permission_mode`, `set_thinking_level` (section 13) |
@@ -210,7 +214,8 @@ empty success.
   `zycode` CLI). The host does not read trust from a file inside the project,
   and it does not offer a trust button over AHP in phase 1. Decision D5: from
   H3 the host asks the client to show a trust prompt with VS Code's AHP
-  extension method `vscode/requestWorkspaceTrust` (its contract: section 15).
+  extension method `vscode/requestWorkspaceTrust` (its contract: section 15;
+  built in H3: section 16). Only the client's answer for this folder counts.
 - **Auto mode wording.** Any text the host sends about Auto says what Auto
   does (it guards what a call writes or runs) and no more.
 - **Resource reads.** `resourceList`, `resourceResolve`, `resourceRead` are
@@ -577,3 +582,58 @@ connection, `-32009` as now. Trust still never comes from a file in the project
   reaches that window with a real agent (the mock engine has the same logic and is tested).
 - Windows.
 
+## 16. Phase H3: steering, terminals, file edits, usage, trust prompt (2026-12-06)
+
+**What was built.**
+
+| Item | Choice |
+|---|---|
+| Steering (D4) | A client's `chat/pendingMessageSet` of kind `steering` while a turn runs goes to the agent as `zycode/session/steer`, with the pending message's id as the steer id. When the agent takes it into the turn (`SteerAnnounced`), the host sends `chat/pendingMessageRemoved`. The client cannot remove a steering message that the agent has (the action is rejected, as VS Code's own host does). A steering message that the turn did not use (the agent dropped it at the end, or answered `idle`) waits, and starts the next turn. A stopped turn removes all steering messages; so does an agent answer `aborting` |
+| Queued messages | A `chat/pendingMessageSet` of kind `queued` waits for the end of the turn. When the chat is idle, the host starts the next turn itself: a waiting steering message first, then the queued messages in order (`chat/turnStarted` with `queuedMessageId`, then the prompt with the message's model). A pending message set while the chat is idle starts a turn at once (AHP: the server SHOULD consume it). The client may remove or reorder queued messages. A plain `chat/turnStarted` while a turn runs is still rejected |
+| Terminals | A `bash` call carries VS Code's rendering hint in `chat/toolCallStart._meta`: `toolKind: "terminal"`, `language: "bash"` (the tool runs bash on every platform) and `vscode.terminalWorkingDirectory` (the session's folder). `chat/toolCallReady` carries the call's input (`toolInput`, the ACP `rawInput` as JSON text) for every tool, so VS Code shows the command. While a tool runs, its output so far goes out as `chat/toolCallContentChanged` (text content), at most every 250 ms; the complete output comes with `chat/toolCallComplete`. No terminal channel is offered (no `agenthost-terminal:` resource, no PTY): the output is plain text |
+| File edits (diff view) | The daemon reads the ACP `diff` content of a finished tool call (`path`, `oldText`, `newText`; at most 1 MiB for one file). The host adds a `fileEdit` content to `chat/toolCallComplete`: the file's `file:` URI (a relative path is in the session's folder), and both texts as content references with the URI scheme `zycode-content:/<daemon session id>/<n>`, which `resourceRead` serves. The host keeps these texts in memory, at most 32 MiB for each session, the oldest dropped first; a text no longer kept is `-32008`. `diff` has the lines added and removed (left out when the changed part is too large to count). The `edit` tool sends a patch, not the file, for a file over 256 KiB: such a diff is not shown. A `write` has no old text: it shows as a new file |
+| `write` diff in the agent | Before H3 the ACP `diff` of `write` had the tool's status message ("Successfully wrote ...") as `newText`. It now has the written text (`oldText` absent), up to 256 KiB; a larger write keeps the old form. This changes what every ACP client of the agent gets |
+| Usage | The Python agent fills the ACP `PromptResponse.usage` (marked UNSTABLE in ACP; a client that does not know it ignores it): the sum over the model calls of the prompt, from the numbers of the provider only (a prompt with none has no usage). `inputTokens` does not include cached tokens; they are in `cachedReadTokens` and `cachedWriteTokens`. The daemon sends it as `TurnUsage` before `TurnFinished`; the host sends `chat/usage` with `inputTokens`, `outputTokens`, `cacheReadTokens` and the session's model. The context window (`usage_update`) is not sent: AHP has no field for it, and VS Code reads its context gauge only from a key of another provider |
+| Trust prompt (D5) | `createSession` in a folder that zycode does not trust sends `vscode/requestWorkspaceTrust { workspace }` to the client that called it, and waits at most 10 minutes. On `trusted: true` the daemon records trust for the folder as it is now (its fingerprint), as when the person trusts it in the zycode app, and creates the session. Any other answer, an error (a client without the method answers "method not found"), a closed connection or no answer in time: `-32009`, nothing recorded. The list of folders that VS Code trusts and forwards in its settings is not used. Host-to-client requests are new in H3: the hub numbers them, sends them on the caller's connection, and takes the response by its id |
+
+New daemon events: `ToolStart.raw_input`, `ToolEnd.diffs`, `TurnUsage`. They are internal to
+the daemon (not ACP wire items). Nothing new on the ACP wire is outside standard ACP, so the
+ACP extension registry does not change. The mock engine changed with this: a turn ends by
+dropping the steers it did not use (`SteerCleared`), as the agent reports them; `/edit <path>`
+reports a file edit; `/usage` reports fixed token numbers.
+
+**Caveat (D5).** VS Code answers `trusted: true` without a dialog when it already trusts the
+folder (for example a parent folder that the person trusted in VS Code). So VS Code's trust
+of a folder becomes zycode's trust of it when the Agents window creates a session there.
+The prompt is VS Code's own; its text says that an agent session can read files, run
+commands and make changes in the folder.
+
+**Tests (verified on Linux, 2026-12-06).**
+
+- `ahp_endpoint.rs`:
+  - `ahp_h3_steering_and_queued_messages`: a steering message in a `/slow` turn reaches the agent and is removed when used, and the client cannot take it back; queued messages run in order after the turn, a removed one does not run; a steering message the turn did not use starts the next turn; a stopped turn drops its steering message; a pending message in an idle chat starts a turn at once.
+  - `ahp_h3_trust_prompt_for_an_untrusted_folder`: `false` is refused and records nothing; `true` creates the session and records trust; a trusted folder is not asked again; a changed project (a new `.pi/SYSTEM.md`) is asked again; a connection that closes while the prompt is open gets no session and no trust. The H0 test now also checks that the host asks a client without trust prompts and still refuses.
+  - `ahp_h3_file_edits_show_as_a_diff`: the `fileEdit` content of `/edit`, its file URI in the session's folder, the line counts, and both texts read back with `resourceRead`; an unknown content URI is refused.
+  - `ahp_h3_usage_of_a_turn`: `chat/usage` with the numbers, and the turn in the snapshot keeps them.
+  - The H0 full-turn test also checks the terminal hint, `toolInput`, and the running output.
+- Unit tests: steering answers (`aborting`, `idle`) and the next turn; `resync` keeps pending messages but not a steering message the agent used meanwhile; the terminal hint and `toolInput`; line counts; a patch from `edit` is not shown and a `write` shows as a new file; `TokenUsage` and `FileDiff` read from ACP JSON.
+- Python: `prompt_usage` (sum of the calls, none without numbers); the `PromptResponse` of a prompt with a tool loop has the usage of both calls, and the next prompt counts only its own; the `write` diff has the written text. All tests of `packages/pi-agent-cli` pass (4254 passed, 7 skipped); `ruff check` and `ruff format --check` clean.
+- The conformance test (official TypeScript client and reducers): the terminal hint and `toolInput` of the `bash` call; a session in an untrusted folder after the client's trust prompt (`setServerRequestHandler`); with the mock engine, a steering message, a file edit read back with `resourceRead`, and `chat/usage`, and the client's state equals the host's snapshot. It passes with the mock engine and with the real Python agent (the H3 mock-only part is skipped there).
+- With the real Python agent and the official TypeScript client (a script, not in the repository): a `write` and an `edit` give a `fileEdit` whose texts read back equal the file before and after.
+- Rust workspace: 230 tests pass, `fmt` and `clippy -D warnings` clean.
+
+**Not built in H3.** The AHP changeset catalogue (`session/changesetsChanged`,
+`chat/changesetsChanged` and a subscribable `changeset` channel, for example all changes of a
+session or of a turn): the diff view is for each tool call only. A terminal channel with live
+PTY output (`agenthost-terminal:`), and input to a running command.
+
+**Not verified.**
+
+- The VS Code Agents window after H3 (macOS): how it shows steering and queued messages, the
+  terminal rendering of a `bash` call, the edit pills and diff view (that it reads
+  `zycode-content:` URIs through `resourceRead`), the usage, and the trust dialog.
+- Steering with the real Python agent: the endpoint and conformance tests use the mock engine.
+  The race where a steering message reaches the agent just as its run ends (the agent may
+  hold it and the host may also start a turn with it) is not tested.
+- `chat/usage` with a real provider: the test agent's model gives no numbers.
+- Windows.

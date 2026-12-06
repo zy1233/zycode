@@ -13,11 +13,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, oneshot};
 use zycode_protocol::{
-    BtwResponse, CommittedMessage, ModelChoice, SessionEventKind, SessionStatus, SlashCommand,
-    SteerResponse,
+    BtwResponse, CommittedMessage, FileDiff, ModelChoice, SessionEventKind, SessionStatus,
+    SlashCommand, SteerResponse, TokenUsage,
 };
 
 use crate::lifecycle::now_unix_ms;
+
+/// Most text (before and after together) that one reported file change may carry.
+const MAX_DIFF_BYTES: usize = 1024 * 1024;
 use crate::session_bus::SessionBus;
 
 #[derive(Debug, Error)]
@@ -743,6 +746,9 @@ impl PythonAcpWorker {
                     .and_then(Value::as_str)
                     .unwrap_or("end_turn")
                     .to_owned();
+                if let Some(usage) = val.get("usage").and_then(TokenUsage::from_acp) {
+                    self.bus.emit(SessionEventKind::TurnUsage { usage }).await;
+                }
                 let snap = self.bus.snapshot().await;
                 if let Some(inflight) = snap.in_flight_assistant {
                     self.bus
@@ -1212,6 +1218,7 @@ async fn handle_acp_notification(
                         tool_call_id: id,
                         name,
                         tool_name,
+                        raw_input: update.get("rawInput").cloned(),
                     })
                     .await;
                 }
@@ -1229,9 +1236,14 @@ async fn handle_acp_notification(
                         .and_then(Value::as_str)
                         .unwrap_or("in_progress");
                     if status == "completed" || status == "failed" {
+                        let diffs = update
+                            .get("content")
+                            .map(|c| FileDiff::from_acp_content(c, MAX_DIFF_BYTES))
+                            .unwrap_or_default();
                         bus.emit(SessionEventKind::ToolEnd {
                             tool_call_id: id,
                             status: status.to_owned(),
+                            diffs,
                         })
                         .await;
                     } else if let Some(chunk) = update.get("rawOutput").and_then(Value::as_str) {
@@ -1342,7 +1354,21 @@ impl MockWorker {
         })
     }
 
+    /// Steers the turn did not use: dropped at its end, as the agent reports them
+    /// (`_pi/queue_update` with `clearedSteerIds`).
+    async fn clear_pending_steers(&self) {
+        for st in self.bus.snapshot().await.pending_steers {
+            self.bus
+                .emit(SessionEventKind::SteerCleared {
+                    steer_id: st.steer_id,
+                    reason: "aborted".to_owned(),
+                })
+                .await;
+        }
+    }
+
     async fn finish_cancelled(&self) -> Result<String, EngineError> {
+        self.clear_pending_steers().await;
         self.bus
             .emit(SessionEventKind::TurnFinished {
                 stop_reason: "cancelled".to_owned(),
@@ -1442,6 +1468,7 @@ impl MockWorker {
                         tool_call_id: tool_id.clone(),
                         name: format!("Run {cmd}"),
                         tool_name: Some("bash".to_owned()),
+                        raw_input: Some(json!({ "command": cmd })),
                     })
                     .await;
                 self.bus
@@ -1454,12 +1481,42 @@ impl MockWorker {
                     .emit(SessionEventKind::ToolEnd {
                         tool_call_id: tool_id,
                         status: "completed".to_owned(),
+                        diffs: Vec::new(),
                     })
                     .await;
                 format!("Approved ({decision}) and ran `{cmd}`.")
             } else {
                 format!("Rejected ({decision}) command `{cmd}`.")
             }
+        } else if let Some(path) = text.strip_prefix("/edit ") {
+            // A file edit as the agent reports it (ACP `diff` content): `a` becomes `b` on
+            // the second line. The file itself is not touched.
+            let path = path.trim().to_owned();
+            let tool_id = format!("tc-{}", uuid::Uuid::now_v7());
+            self.bus
+                .emit(SessionEventKind::ToolStart {
+                    tool_call_id: tool_id.clone(),
+                    name: format!("edit {path}"),
+                    tool_name: Some("edit".to_owned()),
+                    raw_input: Some(json!({ "path": path })),
+                })
+                .await;
+            self.bus
+                .emit(SessionEventKind::ToolEnd {
+                    tool_call_id: tool_id,
+                    status: "completed".to_owned(),
+                    diffs: vec![FileDiff {
+                        path: path.clone(),
+                        old_text: Some("one\na\nthree\n".to_owned()),
+                        new_text: "one\nb\nthree\nfour\n".to_owned(),
+                    }],
+                })
+                .await;
+            let msg = format!("Edited {path}.");
+            self.bus
+                .emit(SessionEventKind::TextDelta { delta: msg.clone() })
+                .await;
+            msg
         } else if let Some(body) = text.strip_prefix("/slow ") {
             let body = body.trim();
             let mut acc = String::new();
@@ -1514,6 +1571,18 @@ impl MockWorker {
                 },
             })
             .await;
+        self.clear_pending_steers().await;
+        if text.starts_with("/usage") {
+            // A fixed report, for tests of the usage path.
+            let usage = TokenUsage {
+                input_tokens: 1200,
+                output_tokens: 34,
+                total_tokens: 1234,
+                cache_read_tokens: Some(1000),
+                ..TokenUsage::default()
+            };
+            self.bus.emit(SessionEventKind::TurnUsage { usage }).await;
+        }
         self.bus
             .emit(SessionEventKind::TurnFinished {
                 stop_reason: "end_turn".to_owned(),

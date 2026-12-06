@@ -8,7 +8,9 @@
 //!   bus. All AHP actions get one `serverSeq` order under the hub lock.
 //! - The host never answers a permission question itself (invariant 8): only a client's
 //!   `chat/toolCallConfirmed` becomes `respond_approval`.
-//! - `createSession` in a folder that is not trusted fails (invariant 9, decision D5).
+//! - `createSession` in a folder that is not trusted asks the calling client for its trust
+//!   prompt (`vscode/requestWorkspaceTrust`); only `trusted: true` records trust, else it
+//!   fails (invariant 9, decision D5).
 //!
 //! Design: `docs/specs/2026-12-05-ahp-host-design.md`. One chat per session. Resource commands are read-only
 //! (`ahp/resources.rs`). Phase H1 added the settings pickers, the agent's models, slash
@@ -18,6 +20,9 @@
 //!   sends snapshots. `serverSeq` starts from the clock, so it grows across daemon restarts
 //!   and a client of an earlier run gets snapshots. A reply that carries state (snapshots or
 //!   replayed actions) goes out before any action that follows it.
+//! - Phase H3: pending messages (steering goes to `zycode/session/steer`; queued messages and
+//!   unused steering start the next turn), host-to-client requests (the trust prompt), and
+//!   `resourceRead` of the `zycode-content:` texts behind a tool call's file edits.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
@@ -28,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{
     ErrorResponse, Request as WsRequest, Response as WsResponse,
@@ -40,8 +45,8 @@ use zycode_ahp::ahp_types::state::{RootState, Snapshot, SnapshotState};
 use zycode_ahp::ahp_types::{SUPPORTED_PROTOCOL_VERSIONS, StateAction, negotiate_protocol_version};
 use zycode_ahp::config::{self, ConfigChoice};
 use zycode_ahp::{
-    AGENT_PROVIDER, ClientEffect, Emitted, SessionProjection, agents_json, file_uri, root_state,
-    session_id_from_uri, working_directory_from_uri,
+    AGENT_PROVIDER, CONTENT_SCHEME, ClientEffect, Emitted, SessionProjection, agents_json,
+    file_uri, root_state, session_id_from_uri, working_directory_from_uri,
 };
 use zycode_protocol::{CreateSessionRequest, EventEnvelope, ModelChoice};
 
@@ -60,6 +65,8 @@ const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 const MAX_LOG_ACTIONS: usize = 4096;
 /// Most bytes (serialized envelopes) the replay log keeps.
 const MAX_LOG_BYTES: usize = 16 * 1024 * 1024;
+/// How long the host waits for the person to answer a trust prompt.
+const TRUST_PROMPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 mod resources;
 
@@ -178,6 +185,9 @@ struct HubInner {
     /// less gets snapshots. It moves up when the log drops an action, and to the current
     /// `serverSeq` when a session's state is rebuilt.
     replay_floor: u64,
+    /// Requests the host sent to a client, by JSON-RPC id: the connection and the waiter.
+    requests: HashMap<u64, (u64, oneshot::Sender<Result<Value, Value>>)>,
+    next_request: u64,
 }
 
 /// The AHP host: one per daemon.
@@ -404,7 +414,23 @@ impl AhpHub {
         };
         let id = msg.get("id").cloned();
         let Some(method) = msg.get("method").and_then(Value::as_str) else {
-            // A response from the client: the host sends no requests in H0.
+            // A response to a request of the host (`ask_client`).
+            if let Some(id) = id.as_ref().and_then(Value::as_u64) {
+                let waiter = {
+                    let mut inner = self.lock();
+                    match inner.requests.get(&id) {
+                        Some((conn, _)) if *conn == conn_id => inner.requests.remove(&id),
+                        _ => None,
+                    }
+                };
+                if let Some((_, tx)) = waiter {
+                    let answer = match msg.get("error") {
+                        Some(err) => Err(err.clone()),
+                        None => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
+                    };
+                    let _ = tx.send(answer);
+                }
+            }
             return None;
         };
         if msg.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
@@ -471,6 +497,7 @@ impl AhpHub {
             "completions" => self.completions(&params),
             "resourceResolve" => resources::resolve(&params, self.browse_root.as_deref()),
             "resourceList" => resources::list(&params, self.browse_root.as_deref()),
+            "resourceRead" if is_content_uri(&params) => self.read_content(&params),
             "resourceRead" => resources::read(&params, &self.read_roots(), |path| {
                 self.daemon.workspace_gate.trusted_ancestor(path)
             }),
@@ -680,8 +707,11 @@ impl AhpHub {
             None => ConfigChoice::default(),
         };
         // Invariant 9 / D5: fail closed. The person trusts a folder in the zycode app or
-        // CLI; trust is never read from a file inside the project.
-        if !self.daemon.workspace_gate.is_trusted(Path::new(&cwd)) {
+        // CLI, or in the trust prompt that the client shows when the host asks; trust is
+        // never read from a file inside the project.
+        if !self.daemon.workspace_gate.is_trusted(Path::new(&cwd))
+            && !self.ask_for_trust(conn_id, dir_uri, &cwd).await
+        {
             return Err(RpcFailure::new(
                 codes::PERMISSION_DENIED,
                 "This folder is not trusted. Trust it in the zycode app or CLI, then try again.",
@@ -751,6 +781,86 @@ impl AhpHub {
             broadcast_all(&mut inner, out);
         }
         Ok(Value::Null)
+    }
+
+    /// `resourceRead` of a file text that a session keeps for the diff view of its edits.
+    fn read_content(&self, params: &Value) -> RpcResult {
+        let uri = str_param(params, "uri")?;
+        let session_id = uri
+            .strip_prefix(CONTENT_SCHEME)
+            .and_then(|rest| rest.strip_prefix(":/"))
+            .and_then(|rest| rest.split('/').next())
+            .unwrap_or("");
+        let inner = self.lock();
+        let text = inner
+            .sessions
+            .get(session_id)
+            .and_then(|p| p.content(uri))
+            .ok_or_else(|| RpcFailure::new(codes::NOT_FOUND, "The content is not kept any more"))?;
+        Ok(resources::read_result(params, text.as_bytes().to_vec()))
+    }
+
+    /// D5: ask the client to show its trust prompt for an untrusted folder
+    /// (`vscode/requestWorkspaceTrust`). On `trusted: true` the daemon records trust for the
+    /// folder as it is now (its fingerprint), as when the person trusts it in the zycode app.
+    /// Any other answer, an error, or a closed connection is a refusal.
+    ///
+    /// The list of folders that VS Code trusts and forwards in its settings is not used: only
+    /// this answer, given for this folder, counts.
+    async fn ask_for_trust(&self, conn_id: u64, dir_uri: &str, cwd: &str) -> bool {
+        let answer = self
+            .ask_client(
+                conn_id,
+                "vscode/requestWorkspaceTrust",
+                json!({ "workspace": dir_uri }),
+                TRUST_PROMPT_TIMEOUT,
+            )
+            .await;
+        let trusted = matches!(&answer, Ok(v) if v.get("trusted") == Some(&Value::Bool(true)));
+        tracing::info!(conn = conn_id, trusted, "ahp: trust prompt answered");
+        if !trusted {
+            return false;
+        }
+        match self.daemon.workspace_gate.set_trusted(Path::new(cwd), true) {
+            Ok(_) => true,
+            Err(err) => {
+                tracing::warn!(error = %err, "ahp: could not record trust");
+                false
+            }
+        }
+    }
+
+    /// Send a request to one client and wait for its answer. `Err` holds the client's error,
+    /// or `null` when the connection closed or the time ran out.
+    async fn ask_client(
+        &self,
+        conn_id: u64,
+        method: &str,
+        params: Value,
+        timeout: std::time::Duration,
+    ) -> Result<Value, Value> {
+        let (tx, rx) = oneshot::channel();
+        let id = {
+            let mut inner = self.lock();
+            inner.next_request += 1;
+            let id = inner.next_request;
+            let Some(conn) = inner.conns.get_mut(&conn_id) else {
+                return Err(Value::Null);
+            };
+            conn.send(
+                json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+                    .to_string(),
+            );
+            inner.requests.insert(id, (conn_id, tx));
+            id
+        };
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(answer)) => answer,
+            _ => {
+                self.lock().requests.remove(&id);
+                Err(Value::Null)
+            }
+        }
     }
 
     /// `disposeSession`: close a session that nothing was said in (VS Code disposes a
@@ -947,6 +1057,8 @@ impl AhpHub {
     /// `activeClients`.
     fn forget_connection(&self, conn_id: u64) {
         let mut inner = self.lock();
+        // Its open requests get no answer: their waiters see a closed channel.
+        inner.requests.retain(|_, (conn, _)| *conn != conn_id);
         let Some(conn) = inner.conns.remove(&conn_id) else {
             return;
         };
@@ -1093,6 +1205,29 @@ impl AhpHub {
                 None
             }
             ClientEffect::Cancel => daemon.cancel_session(session_id).await.err(),
+            ClientEffect::Steer { id, text } => {
+                let (queued, reason) = match daemon
+                    .steer_session(session_id, id.clone(), text)
+                    .await
+                {
+                    Ok(r) => (r.queued, r.reason),
+                    Err(err) => {
+                        tracing::warn!(session = %session_id, code = err.code, message = %err.message, "ahp: steer refused");
+                        (false, None)
+                    }
+                };
+                {
+                    let mut inner = self.lock();
+                    let out = match inner.sessions.get_mut(session_id) {
+                        Some(p) => p.on_steer_result(&id, queued, reason.as_deref()),
+                        None => Vec::new(),
+                    };
+                    self.broadcast_emitted(&mut inner, session_id, out);
+                }
+                // Not taken because the turn ended: it starts the next one.
+                self.start_next_queued(session_id);
+                None
+            }
             ClientEffect::Approve {
                 request_id,
                 decision,
@@ -1141,15 +1276,33 @@ impl AhpHub {
     }
 
     /// A daemon call for a client failed: end the client's turn if it is still open.
-    fn client_turn_failed(&self, session_id: &str, err: &zycode_protocol::RpcError) {
+    fn client_turn_failed(self: &Arc<Self>, session_id: &str, err: &zycode_protocol::RpcError) {
         tracing::warn!(session = %session_id, code = err.code, message = %err.message, "ahp: daemon call failed");
-        let mut inner = self.lock();
-        let now = now_unix_ms();
-        let out = match inner.sessions.get_mut(session_id) {
-            Some(p) => p.fail_client_turn("The agent did not accept the request.", now),
-            None => Vec::new(),
+        {
+            let mut inner = self.lock();
+            let now = now_unix_ms();
+            let out = match inner.sessions.get_mut(session_id) {
+                Some(p) => p.fail_client_turn("The agent did not accept the request.", now),
+                None => Vec::new(),
+            };
+            self.broadcast_emitted(&mut inner, session_id, out);
+        }
+        self.start_next_queued(session_id);
+    }
+
+    /// When the session's chat is idle and has pending messages, start a turn with the next
+    /// one (D4: a message sent while a turn runs is steering or waits in the queue).
+    fn start_next_queued(self: &Arc<Self>, session_id: &str) {
+        let effect = {
+            let mut inner = self.lock();
+            let (out, effect) = match inner.sessions.get_mut(session_id) {
+                Some(p) => p.next_queued_turn(now_unix_ms()),
+                None => return,
+            };
+            self.broadcast_emitted(&mut inner, session_id, out);
+            effect
         };
-        self.broadcast_emitted(&mut inner, session_id, out);
+        self.run_effect(session_id.to_owned(), effect);
     }
 
     // ---- sessions -----------------------------------------------------------------------
@@ -1256,16 +1409,24 @@ impl AhpHub {
         tracing::info!(session = %session_id, closed, "ahp: session resynchronised");
     }
 
-    fn on_event(&self, session_id: &str, env: &EventEnvelope) {
-        let mut inner = self.lock();
-        let out = match inner.sessions.get_mut(session_id) {
-            Some(p) => p.apply_event(env),
-            None => return,
-        };
-        if let zycode_protocol::SessionEventKind::SessionMetaUpdated { meta } = &env.event {
-            learn_agent_options(&mut inner, meta);
+    fn on_event(self: &Arc<Self>, session_id: &str, env: &EventEnvelope) {
+        {
+            let mut inner = self.lock();
+            let out = match inner.sessions.get_mut(session_id) {
+                Some(p) => p.apply_event(env),
+                None => return,
+            };
+            if let zycode_protocol::SessionEventKind::SessionMetaUpdated { meta } = &env.event {
+                learn_agent_options(&mut inner, meta);
+            }
+            self.broadcast_emitted(&mut inner, session_id, out);
         }
-        self.broadcast_emitted(&mut inner, session_id, out);
+        if matches!(
+            env.event,
+            zycode_protocol::SessionEventKind::TurnFinished { .. }
+        ) {
+            self.start_next_queued(session_id);
+        }
     }
 
     fn broadcast_emitted(&self, inner: &mut HubInner, session_id: &str, out: Vec<Emitted>) {
@@ -1348,6 +1509,13 @@ fn broadcast_all(inner: &mut HubInner, out: Vec<Emitted>) {
 /// Whether a subscription survives the disposal of `session_uri` (daemon id `session_id`).
 fn inner_channel_alive(subscription: &str, session_uri: &str, session_id: &str) -> bool {
     subscription != session_uri && subscription != zycode_ahp::chat_uri(session_id)
+}
+
+fn is_content_uri(params: &Value) -> bool {
+    params
+        .get("uri")
+        .and_then(Value::as_str)
+        .is_some_and(|u| u.starts_with(&format!("{CONTENT_SCHEME}:")))
 }
 
 fn is_create_session(raw: &str) -> bool {

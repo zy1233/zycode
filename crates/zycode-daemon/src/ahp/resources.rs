@@ -130,12 +130,17 @@ pub(super) fn read(
         ));
     }
     let bytes = std::fs::read(&file).map_err(|e| io_failure(&path, &e))?;
+    Ok(read_result(params, bytes))
+}
+
+/// A `resourceRead` result for `bytes`, in the encoding the client asked for.
+pub(super) fn read_result(params: &Value, bytes: Vec<u8>) -> Value {
     let want_base64 = params.get("encoding").and_then(Value::as_str) == Some("base64");
-    Ok(match (want_base64, String::from_utf8(bytes)) {
+    match (want_base64, String::from_utf8(bytes)) {
         (false, Ok(text)) => json!({ "data": text, "encoding": "utf-8" }),
         (_, Ok(text)) => json!({ "data": base64(text.as_bytes()), "encoding": "base64" }),
         (_, Err(e)) => json!({ "data": base64(e.as_bytes()), "encoding": "base64" }),
-    })
+    }
 }
 
 /// The canonical form of `path` if it is inside `root` (default: the user's home directory).

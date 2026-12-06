@@ -269,6 +269,10 @@ def _partial_content(partial: Any) -> list[Any] | None:
     return [tool_content(text_block(text))]
 
 
+# The largest file text that a ``write`` result carries in its diff (as the edit tool's limit).
+_MAX_WRITE_DIFF_CHARS = 256 * 1024
+
+
 def _result_content(tool_name: str, args: Any, result: Any) -> list[Any] | None:
     details = getattr(result, "details", None) if result is not None else None
     path = None
@@ -276,6 +280,12 @@ def _result_content(tool_name: str, args: Any, result: Any) -> list[Any] | None:
         path = args.get("path")
     if path is None and isinstance(details, dict):
         path = details.get("path")
+    if tool_name == "write" and path and isinstance(args, dict):
+        # The new text of the file is the tool's input; the text it replaced is not known here
+        # (``oldText`` absent, as for a new file).
+        content = args.get("content")
+        if isinstance(content, str) and len(content) <= _MAX_WRITE_DIFF_CHARS:
+            return [tool_diff_content(str(path), content)]
     if tool_name in {"edit", "write"} and path:
         event_details = getattr(result, "event_details", None)
         for source in (event_details, details):

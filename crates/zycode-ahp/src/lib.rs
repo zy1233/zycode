@@ -19,7 +19,7 @@ use serde_json::Value;
 
 pub use ahp;
 pub use ahp_types;
-pub use projection::{ClientEffect, Emitted, SessionProjection};
+pub use projection::{CONTENT_SCHEME, ClientEffect, Emitted, SessionProjection};
 pub use root::{DEFAULT_MODEL_ID, agents_json, root_state};
 
 /// The one AHP agent this host offers.

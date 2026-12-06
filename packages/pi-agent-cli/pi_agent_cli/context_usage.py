@@ -30,7 +30,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from acp.schema import UsageUpdate
+from acp.schema import Usage, UsageUpdate
 
 from pi_agent_core.messages import AssistantMessage
 from pi_agent_harness.compaction import (
@@ -53,6 +53,40 @@ def usage_update(used: int, size: int) -> UsageUpdate:
     context is over the limit. The number is sent as it is.
     """
     return UsageUpdate(session_update="usage_update", used=used, size=size)
+
+
+def prompt_usage(messages: Sequence[object]) -> Usage | None:
+    """The tokens that one prompt used: the ACP ``PromptResponse.usage``, or ``None``.
+
+    ``messages`` are the assistant messages of the prompt's run, one for each model call. A
+    prompt can make many calls (one for each round of tool calls), and each call is paid for:
+    the numbers are the sum over the calls. Only the numbers of the provider are used; a call
+    with none adds nothing, and a prompt with no numbers at all has no usage. (The usage of
+    one message is the per-field maximum of what its stream reported: invariant 6.)
+    """
+    totals = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "reasoning": 0}
+    for message in messages:
+        if not isinstance(message, AssistantMessage):
+            continue
+        usage = message.usage
+        totals["input"] += usage.input
+        totals["output"] += usage.output
+        totals["cacheRead"] += usage.cacheRead
+        totals["cacheWrite"] += usage.cacheWrite
+        totals["reasoning"] += usage.reasoningTokens
+    if totals["input"] <= 0 and totals["output"] <= 0:
+        return None
+    return Usage(
+        input_tokens=totals["input"],
+        output_tokens=totals["output"],
+        total_tokens=totals["input"]
+        + totals["output"]
+        + totals["cacheRead"]
+        + totals["cacheWrite"],
+        cached_read_tokens=totals["cacheRead"] or None,
+        cached_write_tokens=totals["cacheWrite"] or None,
+        thought_tokens=totals["reasoning"] or None,
+    )
 
 
 def _provider_tokens(message: object) -> int:
