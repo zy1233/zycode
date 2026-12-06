@@ -18,6 +18,7 @@ export const zh: Messages = {
     contract: '契约',
     how: '架构',
     features: '功能',
+    apps: '应用',
     install: '安装',
     status: '状态',
     blog: '博客',
@@ -199,10 +200,52 @@ export const zh: Messages = {
       },
     },
   },
+  apps: {
+    eyebrow: '应用',
+    title: '现在有桌面应用，未来做移动端应用。',
+    lead: '桌面应用通过每用户一个守护进程运行同一个智能体；移动端应用目前只是提案。',
+    desktop: {
+      name: 'zycode 桌面应用',
+      badge: `早期 · ${release.version}`,
+      body: '基于 `longbridge/nsh` 构建。每个安装包里都包含应用本身、`zycode-daemon`（每个用户一个守护进程，用来运行智能体会话）以及同版本的 `zycode-agent`，并与终端和编辑器里的智能体共用同一个主目录。',
+      features: [
+        '多工作区与 git worktree 侧边栏，支持会话切换。',
+        '流式对话，支持轮次中途 `steer` 插话与不落盘的 `/btw` 侧边问答。',
+        '审批中心，展示完整参数负载，支持单次允许、始终允许与拒绝。',
+        'Diff 审阅器，在项目获得信任前不会执行任何 `git` 子进程。',
+        '设置面板，包含项目信任管理、初始化向导（选择 `ask`、`auto` 或 `always-approve`；未信任工作区仍从 `ask` 启动），以及移交 `code`、`cursor` 或 `zed` 打开。',
+      ],
+      downloadsTitle: `下载（v${release.version}）`,
+      platforms: {
+        macos: 'macOS（Apple 芯片）',
+        windows: 'Windows x86_64（安装程序）',
+        linux: 'Linux x86_64（GTK 4.14+）',
+      },
+      download: '下载',
+      notes: [
+        '未签名（macOS 构建为 ad hoc 签名）：macOS 和 Windows 首次打开会弹出警告。',
+        '中日韩输入法尚未在真实桌面上验收。',
+        '目前为 Alpha 版本：内容可能调整，欢迎反馈问题；暂不支持自动更新。',
+      ],
+      source: '源码与构建命令',
+    },
+    mobile: {
+      name: 'zycode 移动端',
+      badge: '提案',
+      body: '路线图 Phase 4 规划基于同一套 `longbridge/nsh` 工程构建 iOS 与 Android 客户端，通过远程中继连接到你的守护进程。',
+      points: [
+        '规划支持跨端审批：在手机上查看并批准或拒绝工具调用。',
+        '规划支持通过守护进程远程跟进运行中的智能体会话。',
+        '规划与桌面端共用同一套 `apps/zycode-app` 代码库与 Rust 客户端核心。',
+      ],
+      note: '暂无时间表，设计决策尚未敲定，目前没有可下载的包。',
+      roadmap: '查看路线图',
+    },
+  },
   install: {
     eyebrow: '安装',
     title: '装好，然后选一个模型。',
-    lead: '终端安装包和 VS Code 扩展都已内置智能体；其余方式使用 Python 包。',
+    lead: '终端安装包和 VS Code 扩展都已内置智能体；桌面应用（早期版）见上方「应用」部分；其余方式使用 Python 包。',
     tabListLabel: '安装方式',
     tabs: {
       tui: {

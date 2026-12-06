@@ -2,6 +2,7 @@
 import Base from '../layouts/Base.astro';
 import { homePath, type Locale } from '../i18n';
 import Architecture from './Architecture.astro';
+import Apps from './Apps.astro';
 import Capabilities from './Capabilities.astro';
 import Contract from './Contract.astro';
 import Evidence from './Evidence.astro';
@@ -28,6 +29,7 @@ const { locale } = Astro.props;
     <Contract locale={locale} />
     <Architecture locale={locale} />
     <Capabilities locale={locale} />
+    <Apps locale={locale} />
     <Install locale={locale} />
     <Status locale={locale} />
     <Evidence locale={locale} />
