@@ -458,7 +458,8 @@ implementation choices inside decisions D1 to D7; none is a new decision for the
 **Daemon changes.** `SessionMeta` has three new fields, empty by default and left out of
 the JSON when empty: `models`, `thinking_levels`, `commands`. `DaemonState::set_model` and
 `close_unused_session`. The mock engine offers two models, all thinking levels and two
-commands from its first meta (no extra events).
+commands from its first meta (no extra events). It reports no current model (§19.7: one it
+reported made the desktop app's ADE E2E 4 fail now and then).
 
 **Tests (verified on Linux, 2026-12-06).** `zycode-ahp`: `config.rs` (schema, ids, the
 Auto description, checks), the projection (config follows the daemon, a refused change
@@ -963,6 +964,7 @@ exclusion cannot be saved.
 | `write` diff of the agent | The size limit counts UTF-8 bytes (256 KiB), not characters. Over it, and for a failed `write` or `edit`, the content is a text block with the tool's message, never a `diff` with that message as the file |
 | Usage of a prompt | A second `session/prompt` that the agent refuses as busy no longer empties the list of model calls of the running prompt (`agent.py`; test `test_a_refused_second_prompt_keeps_the_usage_of_the_running_one`) |
 | `ping` | The endpoint answers `ping` before `initialize` too, as AHP says |
+| Mock engine | It no longer reports a current model (`mock-small`). The desktop app's status bar shows the session's model before the configured one, so ADE E2E 4 (it waits for the configured `openai/gpt-4.1` after the setup wizard) failed when the session snapshot came first: once on macOS, once on Linux in this PR's CI. The model list stays |
 | Terminals | At most 32 for each session (test); the exit code of the agent wins; the output cut keeps whole UTF-8 characters (test) |
 | Tests added | The AHP listener binds `127.0.0.1` only (explicit, remembered and OS ports); `resourceResolve` with `followSymlinks: false` outside the boundary is `-32009` for an existing and a missing path; every Python `pyproject.toml` carries the release version |
 | Texts | D2 (the AHP token gives full control; Windows has no access list), the port order (§17), the `write` limit (§16, §19.1), the X12 scope (each tool permission request, not the trust question), `vscode/PACKAGING.md` (five daemon targets), the CHANGELOG (first sentence, `resourceRead`, computer use, the additive daemon events), the `is_trusted` comment, the unused `thiserror` of `zycode-ahp` |

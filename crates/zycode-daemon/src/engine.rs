@@ -51,7 +51,9 @@ const VALID_THINKING_LEVELS: &[&str] = &["max", "xhigh", "high", "medium", "low"
 const MOCK_MODELS: &[(&str, &str)] = &[("mock-small", "Mock small"), ("mock-large", "Mock large")];
 /// What an ACP agent tells right after `session/new`, for the mock engine: its models,
 /// thinking levels and slash commands. Set in the session's first meta, so the mock emits
-/// no events for it.
+/// no events for it. It sets no current model (`meta.model` stays `None`, as before the AHP
+/// host): the desktop app shows the session's model before the configured one, and its
+/// E2E test expects the configured one after the setup wizard.
 pub fn mock_agent_options(meta: &mut zycode_protocol::SessionMeta) {
     meta.models = MOCK_MODELS
         .iter()
@@ -60,7 +62,6 @@ pub fn mock_agent_options(meta: &mut zycode_protocol::SessionMeta) {
             name: (*name).to_owned(),
         })
         .collect();
-    meta.model = Some(MOCK_MODELS[0].0.to_owned());
     meta.thinking_levels = VALID_THINKING_LEVELS
         .iter()
         .map(|l| (*l).to_owned())
