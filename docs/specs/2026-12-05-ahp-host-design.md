@@ -125,17 +125,21 @@ with recorded event lists.
   with 403. A config list can add origins.
 - **D2: which token.** (a) reuse `daemon.token`; (b) a separate
   `<home>/daemon/ahp.token` with the same file rules (0600 on Unix; on Windows
-  no access list is set: the file has the access of its folder).
+  the code sets no access list, so the file has what it inherits from its
+  folder; by reading the code, not run on Windows).
   Recommended: (b). VS Code keeps the token in plain text in `settings.json`
   (`chat.remoteAgentHosts[].connectionToken`); with a separate token the user
   can rotate it without breaking the desktop app.
   Correction (PR review, 2026-12-06): an earlier text said that a leak of the
   settings file does not give control. That is not true. The AHP token gives
-  full control of the agent: its client answers its own trust question, can
-  start a session in `always-approve` in a trusted folder, answers the
-  permission questions, and reads files in trusted folders (also `daemon.token`,
-  if the user trusts the zycode home). The separate file only allows the
-  rotation. Whether `resourceRead` refuses `<home>/daemon` and the trust prompt
+  full control of the agent: its client answers its own trust question, so it
+  can make any folder trusted (also the zycode home, and then read
+  `daemon.token` with `resourceRead`), start a session in `always-approve`
+  there, and answer the permission questions (by reading the code; the review
+  ran the trust and read steps). The endpoint is on loopback only, so a user
+  of the token needs a process on the same machine: the risk is another local
+  user, or a token that leaves the machine with `settings.json` and comes back
+  through a local process. The separate file only allows the rotation. Whether `resourceRead` refuses `<home>/daemon` and the trust prompt
   refuses `/` or the home folder is open for the owner to decide.
 
 ### 4.3 Identity and state
@@ -784,7 +788,7 @@ subscribed to the chat (a script, not in the repository).
 | Check | Result | Matches section 16? |
 |---|---|---|
 | Steering and a queued message | Shown as pending; the steering message goes away when the agent takes it; the queued one runs after the turn (user) | Yes |
-| Terminal (`ls -la`, `sleep 20; echo done`) | Rendered as a terminal call with the command; the permission question, the running output and the result (user) | Yes (see the note in §19.7: the daemon did not read the real agent's running output then, so the output that showed came at the end) |
+| Terminal (`ls -la`, `sleep 20; echo done`) | Rendered as a terminal call with the command; the permission question, the running output and the result (user) | Yes (see the note in §19.7: the daemon of that time read no output of the real agent, also not at the end; where the output that showed came from is not known) |
 | File edits (an `edit` and a `write`) | The turn shows "Edited 2 files … +2 −1" with a pill for each file (`notes.txt +1 −1`, `todo.txt +1 −0`). The `notes.txt` pill opens a side-by-side diff (`line two` → `line 2`); the `todo.txt` pill opens the new file. VS Code's log has no failed `resourceRead` of a `zycode-content:` URI. The **Changes** panel of the session stays empty: it needs the changeset catalogue, which H3 did not build. The user's "diff does not open" was this panel | Yes (the panel is a known gap) |
 | Usage | The window shows no token numbers. The host sends them: the chat's snapshot has `usage` in each of the three turns (`inputTokens`, `outputTokens`, `cacheReadTokens`, `model`). VS Code 1.149 takes `chat/usage` into its own records of model calls; no place in the session view that shows them was found | Host side yes; not shown by the window |
 | Trust (D5) | Choosing a folder that VS Code does not trust shows VS Code's own dialog before any session exists. Cancel: no session, no call to the host. **Trust Folder & Continue**: VS Code trusts the folder, then answers the host's `vscode/requestWorkspaceTrust` with yes and no second dialog; the daemon's trust store (`agent/trust.json`) has both test folders afterwards. The `-32009` refusal was not seen in the window, because this path never sends `createSession` for a folder that VS Code does not trust | Yes; the caveat of section 16 applies to every folder chosen this way |
@@ -942,8 +946,11 @@ Tests: two engine unit tests with the agents' real JSON; the conformance test no
 terminal text and the result preview (`hello`) with the real Python agent, and fails when the
 `_meta` read is removed; a new CI step in `crates-ci.yml` runs the conformance test with the real
 Python agent (`tests/_tool_agent.py`, `bash` call `echo hello`) on Linux. Not run again in the
-Agents window: the V3 row of section 18 ("running output") was seen before this fix, so what
-showed then was probably the output at the end of the call.
+Agents window. The V3 row of section 18 ("the running output and the result") was seen before
+this fix. The daemon of that time (`ea9454a`) read only a string `rawOutput`, and the projection
+takes no tool output from committed messages, so no output of the call reached the window (by
+reading the code). Where the output that the user saw came from is not known (perhaps the agent's
+answer quoted it). Check it again in the window.
 
 **Blocking 2: the Stable fallback.** Two tests in `vscode/test/agents-window.test.ts`: the
 sync exclusion is written before the entry that holds the token, and no entry is written when the
