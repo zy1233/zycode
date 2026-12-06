@@ -7,6 +7,7 @@ import { ChatController } from "./core/chat-controller.js";
 import { agentConfigPath } from "./core/first-run.js";
 import { normalizeRelativePath } from "./core/mentions.js";
 import type { SessionRow } from "./core/session-list.js";
+import { createAgentsWindow } from "./ui/agents-window.js";
 import { createAvatarCommands } from "./ui/avatar-commands.js";
 import { AvatarProvider, normalizeAccountAvatar } from "./ui/avatars.js";
 import { CHAT_VIEW_ID, ChatViewProvider } from "./ui/chat-view.js";
@@ -71,7 +72,12 @@ export function activate(context: vscode.ExtensionContext): void {
     resolveAvatars: (webview) => avatars.resolve(webview),
     pickAvatar: avatarCommands.pickAvatar,
   });
-  const sessions = new SessionsView(chat);
+  // The chat agent starts when a zycode view shows (the chat's "ready", or Past chats), not at
+  // activation: with `onStartupFinished` (for the Agents window), VS Code activates zycode in
+  // every window, and a window that never shows zycode must not start an agent.
+  const sessions = new SessionsView(chat, () => {
+    if (chat.currentStatus === "stopped") void chat.start();
+  });
   context.subscriptions.push(
     avatars,
     view,
@@ -213,7 +219,9 @@ export function activate(context: vscode.ExtensionContext): void {
     );
   }
 
-  void chat.start();
+  // Path B (decision D9): does nothing while `zycode.agentsWindow.enabled` is off.
+  const agentsWindow = createAgentsWindow(context, host.log, () => host.showLog());
+  void agentsWindow.refresh();
 }
 
 export async function deactivate(): Promise<void> {

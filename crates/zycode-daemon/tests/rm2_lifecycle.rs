@@ -364,3 +364,86 @@ fn rm2_python_worker_discover_ignores_untrusted_cwd_venv() {
         "packaged daemon must never pick up a repository's .venv/bin/python"
     );
 }
+
+/// H4: `<home>/daemon/ahp.json` turns the AHP endpoint on for a daemon started without `--ahp`
+/// (as the desktop app and zypi start it), and the next daemon takes the same port.
+#[tokio::test]
+async fn ahp_opt_in_file_serves_ahp_and_keeps_the_port() {
+    use zycode_protocol::{ahp_port_path, ahp_settings_path, ahp_token_path};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let cfg = DaemonConfig {
+        home: Some(home.clone()),
+        idle_timeout: None,
+        use_mock_engine: true,
+        ..DaemonConfig::default()
+    };
+    std::fs::create_dir_all(home.join("daemon")).unwrap();
+
+    // No file: no endpoint.
+    let server = DaemonServer::start(cfg.clone()).await.expect("start");
+    assert_eq!(server.discovery().ahp_port, None);
+    server.shutdown().await;
+
+    // Not a clear yes: no endpoint.
+    for body in [
+        r#"{"enabled": false}"#,
+        r#"{"enabled": "yes"}"#,
+        r#"{"enabled": true, "port": 70000}"#,
+        "not json",
+        "[]",
+    ] {
+        std::fs::write(ahp_settings_path(&home), body).unwrap();
+        let server = DaemonServer::start(cfg.clone()).await.expect("start");
+        assert_eq!(server.discovery().ahp_port, None, "{body}");
+        server.shutdown().await;
+    }
+
+    std::fs::write(ahp_settings_path(&home), r#"{"enabled": true}"#).unwrap();
+    let server = DaemonServer::start(cfg.clone()).await.expect("start");
+    let port = server
+        .discovery()
+        .ahp_port
+        .expect("AHP endpoint from ahp.json");
+    assert_eq!(server.discovery().ahp_path.as_deref(), Some("/ahp"));
+    assert!(ahp_token_path(&home).is_file());
+    let token = std::fs::read_to_string(ahp_token_path(&home)).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(ahp_port_path(&home))
+            .unwrap()
+            .trim(),
+        port.to_string()
+    );
+    server.shutdown().await;
+
+    // The next start: same port, same token, so VS Code's entry stays valid.
+    let server = DaemonServer::start(cfg.clone()).await.expect("restart");
+    assert_eq!(server.discovery().ahp_port, Some(port));
+    assert_eq!(
+        std::fs::read_to_string(ahp_token_path(&home)).unwrap(),
+        token
+    );
+
+    // While that port is taken, a new home with the same remembered port gets another one.
+    let other_home = tmp.path().join("other");
+    std::fs::create_dir_all(other_home.join("daemon")).unwrap();
+    std::fs::write(ahp_settings_path(&other_home), r#"{"enabled": true}"#).unwrap();
+    std::fs::write(ahp_port_path(&other_home), format!("{port}\n")).unwrap();
+    let other = DaemonServer::start(DaemonConfig {
+        home: Some(other_home.clone()),
+        ..cfg.clone()
+    })
+    .await
+    .expect("start other");
+    let other_port = other.discovery().ahp_port.expect("endpoint");
+    assert_ne!(other_port, port);
+    assert_eq!(
+        std::fs::read_to_string(ahp_port_path(&other_home))
+            .unwrap()
+            .trim(),
+        other_port.to_string()
+    );
+    other.shutdown().await;
+    server.shutdown().await;
+}

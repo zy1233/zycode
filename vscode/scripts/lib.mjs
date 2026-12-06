@@ -12,6 +12,35 @@ export const OUT_DIR = path.join(ROOT, "out");
 
 export const TARGETS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64"];
 
+/**
+ * The `zycode-daemon` asset of a release for each target (release.yml, job build-rust). The
+ * release builds no daemon for Intel macOS, so darwin-x64 has none: there the Agents window needs
+ * the setting `zycode.daemonPath`.
+ */
+export const DAEMON_RELEASE_ASSETS = {
+  "linux-x64": "zycode-daemon-linux-x86_64",
+  "linux-arm64": "zycode-daemon-linux-aarch64",
+  "darwin-arm64": "zycode-daemon-macos-arm64",
+  "win32-x64": "zycode-daemon-windows-x86_64.exe",
+};
+
+/** The daemon of this release and those before it serve no AHP, so a VSIX does not bundle them. */
+export const LAST_DAEMON_WITHOUT_AHP = "1.3.0";
+
+/** The proposed API of `vscode.chat.registerRemoteAgentHost` (Agents window, Path B). */
+export const REMOTE_AGENT_HOST_PROPOSAL = "remoteAgentHost";
+
+/** Compares `a.b.c` versions: negative, 0 or positive. */
+export function compareVersions(a, b) {
+  const pa = a.split(".").map(Number);
+  const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 export function readJson(file) {
   return JSON.parse(readFileSync(file, "utf8"));
 }

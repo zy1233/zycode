@@ -5,7 +5,8 @@ Linux (section 11); run against the VS Code Agents window on macOS, with the fix
 section 12 (2026-12-06); phase H1 implemented and tested on Linux (section 13,
 2026-12-06) and run in the Agents window on macOS (section 14); phase H2 implemented and
 tested on Linux (section 15, 2026-12-06); phase H3 implemented and tested on Linux
-(section 16, 2026-12-06).
+(section 16, 2026-12-06); phase H4 (Path B in the VS Code extension) implemented and tested on
+Linux, not yet run in VS Code (section 17, 2026-12-06).
 
 Context: [`2026-12-05-vscode-agents-window-research.md`](2026-12-05-vscode-agents-window-research.md)
 (Path A2). The run of Path A1 (gateway) showed that the VS Code Agents window
@@ -232,6 +233,8 @@ empty success.
 
 ## 6. VS Code extension (Path B, later phase)
 
+Built in H4 (section 17, with decisions D8 to D11). The plan was:
+
 1. The extension starts or finds the daemon (as the desktop app does).
 2. It reads `ahp_port`, `ahp_path` and the AHP token.
 3. If `vscode.chat.registerRemoteAgentHost` exists (proposed API), it
@@ -285,6 +288,13 @@ question and records the answer.
 - **D6.** Folder picker boundary. 已定，the home directory, read-only（用户，2026-12-05）。
 - **D7.** AHP version. 已定，implement against the Rust crates 1.1.0 (AHP
   1.1.0), then check VS Code 1.149（用户，2026-12-05）。
+
+Decisions for H4 (Path B), asked on 2026-12-06:
+
+- **D8.** Where the extension gets `zycode-daemon`. 已定，每个平台的 VSIX 带上 `bin/zycode-daemon`，新设置 `zycode.daemonPath` 可以替换它；打包 pin 随下一个 release（用户，2026-12-06）。
+- **D9.** When the extension serves the Agents window. 已定，opt-in 设置 `zycode.agentsWindow.enabled`，默认关，外加命令 "Use zycode in the Agents window"（用户，2026-12-06）。
+- **D10.** A daemon that already runs without AHP. 已定，在 home 中写 opt-in 文件 `<home>/daemon/ahp.json {enabled:true}`，之后每次 daemon 启动（app、zypi、扩展）都提供 AHP；扩展等这个 daemon 下次启动再连接（用户，2026-12-06）。
+- **D11.** The Stable fallback writes the token into `settings.json`. 已定，用户同意时同时把 `chat.remoteAgentHosts` 加入 `settingsSync.ignoredSettings`；移除时只撤销 zycode 加的部分（用户，2026-12-06）。
 
 ## 10. Not verified
 
@@ -637,3 +647,69 @@ PTY output (`agenthost-terminal:`), and input to a running command.
   hold it and the host may also start a turn with it) is not tested.
 - `chat/usage` with a real provider: the test agent's model gives no numbers.
 - Windows.
+
+## 17. Phase H4: Path B in the VS Code extension (2026-12-06)
+
+Sources: section 6, decisions D8 to D11, and VS Code's source (`microsoft/vscode` `main`,
+2026-12-05): `vscode.proposed.remoteAgentHost.d.ts`, `extensionRemoteAgentHosts.ts`,
+`remoteAgentHostService.ts`, `agentHostUri.ts`.
+
+**What was built.**
+
+| Item | Choice |
+|---|---|
+| Opt-in file (D10) | The daemon reads `<home>/daemon/ahp.json` at start. `{"enabled": true}` turns the AHP endpoint on as `--ahp` does, whichever client starts the daemon; an optional `"port"` asks for a port. Anything else (no file, `false`, not JSON, a bad port) serves no endpoint; a file that is not valid is logged. Only the extension writes the file (owner-only, through a rename), and it keeps other keys |
+| Stable address | VS Code keeps the user's name for a host, and whether the user disconnected it, by its address. The daemon writes the port of its endpoint to `<home>/daemon/ahp.port` and tries it first at the next start (then the port of `ahp.json`, then one from the OS). A port given with `--ahp-port` must be free, as before. The token in `ahp.token` already stays across restarts |
+| Daemon program (D8) | `zycode.daemonPath` (machine scope; an absolute path or a name on `PATH`), else `bin/zycode-daemon` of the package. The extension does not search `PATH` itself. It starts the daemon detached with `--home <home>` and waits at most 10 s for `daemon.json` with `ahp_port`. A daemon started by the extension takes `zycode.agentPath` as `ZYCODE_AGENT_BIN` (no arguments) or `PI_PYTHON` (`-m pi_agent_cli`); other arguments are not passed, and the log says so. A daemon is shared: one that runs already keeps its own agent |
+| Opt-in setting (D9) | `zycode.agentsWindow.enabled`, default `false`, scope `application` (a folder cannot set it). Commands **Use zycode in the Agents window** (sets it, and asks again after an earlier no) and **Stop using zycode in the Agents window** |
+| Activation | `onStartupFinished` is added, so the host is there before the user opens the Agents window. The chat agent no longer starts at activation: it starts when the chat view is ready (as before) or when Past chats shows. With the setting off, a start of VS Code starts no agent and no daemon and writes nothing |
+| Proposed API | `vscode.chat.registerRemoteAgentHost({ name: "zycode", address: "127.0.0.1:<port>/ahp", connectionToken })`. VS Code defines the function also where the extension may not use it, and the call then throws; a throw means "not available". The registration is disposed when the setting is turned off or the extension stops. A published package must not declare a proposed API (`vsce publish` refuses it), so the release VSIX declares none; `package.mjs --proposed-api` makes a `-proposed.vsix` for VS Code Insiders with `--enable-proposed-api zycode.zycode` |
+| Stable fallback (D11) | Without the API, the extension asks (a modal, only in the focused window) before it writes. On yes it first adds `chat.remoteAgentHosts` to `settingsSync.ignoredSettings` (unless it is there), then adds or updates the entry `zycode` in the user setting `chat.remoteAgentHosts`, and keeps the other entries and their order. It records in its global state what it added. A no is remembered; only the command asks again. When the address changes it asks again before it updates its own entry. Off removes only the entry and the sync item that it added |
+| Keep-alive | The extension keeps a WebSocket to the endpoint (Node's `WebSocket`, token in `tkn`). The daemon counts it as a client, so it does not stop for idleness while VS Code runs. When the socket closes, or is not open after 10 s (a socket whose daemon stops during the handshake can stay "connecting" with no event), the extension checks again after 2 s, then 4 s, up to 60 s, and starts the daemon again |
+| Daemon without AHP | A daemon that runs without the endpoint cannot open it. The extension says so once and checks again every 30 s; the daemon's next start serves it (the opt-in file) |
+| Packaging (D8) | `agent-assets.json` can pin `targets.<target>.daemon` (the release asset `zycode-daemon-<platform>`, size, sha256). `pin-agent` pins it only for a release after 1.3.0 (1.3.0 has no AHP endpoint) and for the four targets the release builds; `darwin-x64` has none (the release builds no Intel macOS daemon). The package script downloads and checks it; `check-vsix` checks the exec bit, size and sha256, and refuses a daemon that is not pinned and a proposed API in a release package. `THIRD-PARTY-NOTICES` gets part 4, the Rust crates of the daemon from `cargo metadata --locked` (122 crates today, among them one MPL-2.0 crate, `option-ext`) |
+
+No ACP or AHP wire item is new; `ahp.json` and `ahp.port` are files of the daemon's home.
+
+**Tests (verified on Linux, 2026-12-06).**
+
+- Rust: `rm2_lifecycle.rs` `ahp_opt_in_file_serves_ahp_and_keeps_the_port`: no file, `false`, a
+  string, a bad port, not JSON and an array serve no endpoint; `{"enabled": true}` does, with
+  `ahp.port` written; the next start has the same port and token; a home whose remembered port
+  is taken gets another one. Rust workspace: 231 tests pass, `fmt` and `clippy -D warnings`
+  clean. The AHP conformance test still passes with the mock engine.
+- Extension, `test/agent-host.test.ts`: reading `daemon.json` (none, a dead process, without
+  AHP, a bad token), the address form, the opt-in file (owner-only, other keys kept), the daemon
+  program, the agent variables, the `chat.remoteAgentHosts` and `settingsSync.ignoredSettings`
+  edits, and `ensureEndpoint` (use, report, start and wait, give up). With
+  `ZYCODE_DAEMON_BIN=crates/target/debug/zycode-daemon` two more tests start the real daemon:
+  the endpoint takes the token as `tkn` and refuses another one, the next daemon has the same
+  address and token, and the controller starts the daemon again after it stops, with the
+  registration kept.
+- Extension, `test/agents-window.test.ts`: nothing happens while the setting is off; the API
+  path (registration, keep-alive, no token in the log); a running daemon with no daemon program;
+  a daemon without AHP; the Stable fallback (question, the sync item before the entry, the
+  user's own entries kept, a no remembered, the command asks again, only the focused window
+  asks, a changed address, a refused write); off removes only what zycode added;
+  `openSocket` gives up on a handshake with no answer.
+- Packaging: `test/packaging.test.ts` (the daemon pins, the setting's default and scope,
+  `onStartupFinished`, no proposed API in `package.json`, the crate list of part 4). A real run of
+  `npm run package linux-x64` with a temporary daemon pin (the local debug build in the
+  download cache) and of `--proposed-api`: both VSIX files pass `check-vsix`, each fails the
+  other's check, and without the pin the first one fails ("not pinned").
+- `npm run check` (typecheck, lint, 615 tests) passes.
+
+**Not verified.**
+
+- Any VS Code: the extension was not run in VS Code Stable or Insiders. Not seen: that
+  `registerRemoteAgentHost` works for zycode in Insiders with `--enable-proposed-api`; that the
+  Agents window lists a host that an extension in an editor window registered (the
+  registrations are per window, and whether the Agents window runs zycode's extension host is
+  not known); that `chat.remoteAgentHosts` can be written from an editor window (the setting is
+  registered by the Agents window's code; if an editor window does not know it, the write fails
+  and the extension shows VS Code's error); the modal text.
+- macOS and Windows for the extension's daemon start (detached process, `process.kill(pid, 0)`,
+  the owner-only file mode of `ahp.json` on Windows).
+- A release VSIX with a daemon: no release after 1.3.0 exists yet, so no daemon is pinned and
+  `part 4` of the notices was made only in the run above.
+

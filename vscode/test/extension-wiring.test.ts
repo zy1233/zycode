@@ -106,6 +106,8 @@ describe("extension wiring", () => {
         "zycode.resetUserAvatar",
         "zycode.resetAssistantAvatar",
         "zycode.chooseAssistantPreset",
+        "zycode.connectAgentsWindow",
+        "zycode.disconnectAgentsWindow",
       ]) {
         expect(registered.commands.has(cmd), cmd).toBe(true);
       }

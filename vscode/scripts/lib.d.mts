@@ -4,7 +4,17 @@ export function loadAssets(): {
   tag: string;
   repository: string;
   pythonPackages: string[];
-  targets: Record<string, { asset: string; size: number; sha256: string; program: string }>;
+  targets: Record<
+    string,
+    {
+      asset: string;
+      size: number;
+      sha256: string;
+      program: string;
+      /** The zycode-daemon of the same release (decision D8), when pinned. */
+      daemon?: { asset: string; size: number; sha256: string; program: string };
+    }
+  >;
 };
 export function readSingleTarGzFile(buffer: Buffer): { name: string; mode: number; data: Buffer };
 export function readZip(buffer: Buffer): {
@@ -14,3 +24,7 @@ export function readZip(buffer: Buffer): {
   size: number;
   read(): Buffer;
 }[];
+export const DAEMON_RELEASE_ASSETS: Record<string, string>;
+export const LAST_DAEMON_WITHOUT_AHP: string;
+export const REMOTE_AGENT_HOST_PROPOSAL: string;
+export function compareVersions(a: string, b: string): number;

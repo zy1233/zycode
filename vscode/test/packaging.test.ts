@@ -4,7 +4,7 @@ import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { TARGETS, loadAssets, readSingleTarGzFile, readZip } from "../scripts/lib.mjs";
-import { bundledPackages } from "../scripts/notices.mjs";
+import { bundledPackages, daemonCrates } from "../scripts/notices.mjs";
 import { pinnedAssets } from "../scripts/pin-agent.mjs";
 
 function tarEntry(name: string, type: string, data: Buffer, mode = 0o755): Buffer {
@@ -95,6 +95,38 @@ describe("pin-agent (the agent pins of a release)", () => {
     expect(next.targets["win32-x64"]?.program).toBe("zycode-agent.exe");
   });
 
+  it("pins no daemon for a release whose daemon serves no AHP (1.3.0 and before)", () => {
+    const next = pinnedAssets(current, "1.3.0", [
+      { name: "zycode-agent-linux-x86_64-1.3.0.tar.gz", size: 1, sha256: "c".repeat(64) },
+      { name: "zycode-agent-windows-x86_64-1.3.0.zip", size: 2, sha256: "d".repeat(64) },
+      { name: "zycode-daemon-linux-x86_64", size: 3, sha256: "e".repeat(64) },
+    ]);
+    expect(next.targets["linux-x64"]?.daemon).toBeUndefined();
+  });
+
+  it("pins the daemon of a later release next to the agent (decision D8)", () => {
+    const withMac = {
+      ...current,
+      targets: {
+        ...current.targets,
+        "darwin-x64": { asset: "zycode-agent-darwin-x86_64-1.2.0.tar.gz", size: 3, sha256: "f".repeat(64), program: "zycode-agent" },
+      },
+    };
+    const release = [
+      { name: "zycode-agent-linux-x86_64-1.4.0.tar.gz", size: 1, sha256: "c".repeat(64) },
+      { name: "zycode-agent-windows-x86_64-1.4.0.zip", size: 2, sha256: "d".repeat(64) },
+      { name: "zycode-agent-darwin-x86_64-1.4.0.tar.gz", size: 3, sha256: "1".repeat(64) },
+      { name: "zycode-daemon-linux-x86_64", size: 10, sha256: "e".repeat(64) },
+      { name: "zycode-daemon-windows-x86_64.exe", size: 11, sha256: "2".repeat(64) },
+    ];
+    const next = pinnedAssets(withMac, "1.4.0", release);
+    expect(next.targets["linux-x64"]?.daemon).toEqual({ asset: "zycode-daemon-linux-x86_64", size: 10, sha256: "e".repeat(64), program: "zycode-daemon" });
+    expect(next.targets["win32-x64"]?.daemon?.program).toBe("zycode-daemon.exe");
+    // The release builds no daemon for Intel macOS: no daemon pin, and no error.
+    expect(next.targets["darwin-x64"]?.daemon).toBeUndefined();
+    expect(() => pinnedAssets(withMac, "1.4.0", release.filter((a) => a.name !== "zycode-daemon-linux-x86_64"))).toThrow(/zycode-daemon-linux-x86_64/);
+  });
+
   it("refuses a release that lacks the archive of a target", () => {
     expect(() => pinnedAssets(current, "1.3.0", [{ name: "zycode-agent-linux-x86_64-1.3.0.tar.gz", size: 1, sha256: "c".repeat(64) }])).toThrow(
       /zycode-agent-windows-x86_64-1\.3\.0\.zip/,
@@ -132,6 +164,33 @@ describe("archive readers", () => {
 
   it("refuses data that is not a zip file", () => {
     expect(() => readZip(Buffer.from("not a zip file at all, just text"))).toThrow(/not a zip/);
+  });
+});
+
+describe("daemonCrates (the Rust part of THIRD-PARTY-NOTICES)", () => {
+  it("follows the normal dependencies of the daemon and leaves out the workspace, build and dev crates", () => {
+    const pkg = (id: string, license?: string) => ({ id, name: id.split("@")[0], version: id.split("@")[1], license, repository: `https://x/${id}`, manifest_path: `/r/${id}/Cargo.toml` });
+    const normal = [{ kind: null }];
+    const metadata = {
+      workspace_members: ["zycode-daemon@1", "zycode-protocol@1", "zycode-tui@1"],
+      packages: [pkg("zycode-daemon@1"), pkg("zycode-protocol@1"), pkg("zycode-tui@1"), pkg("serde@1", "MIT OR Apache-2.0"), pkg("cc@1", "MIT"), pkg("tempfile@3", "MIT"), pkg("itoa@1", "MIT"), pkg("ratatui@0", "MIT")],
+      resolve: {
+        nodes: [
+          {
+            id: "zycode-daemon@1",
+            deps: [
+              { pkg: "zycode-protocol@1", dep_kinds: normal },
+              { pkg: "cc@1", dep_kinds: [{ kind: "build" }] },
+              { pkg: "tempfile@3", dep_kinds: [{ kind: "dev" }] },
+            ],
+          },
+          { id: "zycode-protocol@1", deps: [{ pkg: "serde@1", dep_kinds: normal }] },
+          { id: "serde@1", deps: [{ pkg: "itoa@1", dep_kinds: normal }] },
+          { id: "zycode-tui@1", deps: [{ pkg: "ratatui@0", dep_kinds: normal }] },
+        ],
+      },
+    };
+    expect(daemonCrates(metadata).map((c) => `${c.name} ${c.version} ${c.license}`)).toEqual(["itoa 1 MIT", "serde 1 MIT OR Apache-2.0"]);
   });
 });
 
@@ -352,6 +411,18 @@ describe("manifest contributions", () => {
   it("has the view of past chats in the zycode container", () => {
     expect(manifest.contributes.views.zycode.map((v: { id: string }) => v.id)).toEqual(["zycode.chat", "zycode.sessions"]);
     expect(manifest.activationEvents).toContain("onView:zycode.sessions");
+  });
+
+  it("keeps the Agents window off until the user turns it on in user settings", () => {
+    // Decision D9 (2026-12-06): opt-in. onStartupFinished activates zycode in every window; with
+    // the setting off, activation starts no agent and no daemon (test/agents-window.test.ts).
+    const setting = manifest.contributes.configuration.properties["zycode.agentsWindow.enabled"];
+    expect(setting.default).toBe(false);
+    expect(setting.scope).toBe("application");
+    expect(manifest.contributes.configuration.properties["zycode.daemonPath"].scope).toBe("machine");
+    expect(manifest.activationEvents).toContain("onStartupFinished");
+    // A published package declares no proposed API (Marketplace); see scripts/package.mjs.
+    expect(manifest.enabledApiProposals).toBeUndefined();
   });
 
   it("offers ask, auto and always-approve in the setting, with ask as the default", () => {

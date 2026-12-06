@@ -89,6 +89,21 @@ Each message has an avatar. Click an avatar to change it. The Command Palette ha
 
 **The mascots are not logos, and the vendors are not involved.** The built-in mascots are illustrations from the community, made with AI tools and shared on the web. The mascots for OpenAI (GPT), Grok and Qwen are crops of community character illustrations at <https://aigengtu.com/characters> (credit: ZipZipPipe). They are not the logos or the official characters of any company. zycode is not affiliated with, endorsed by, or sponsored by OpenAI, Anthropic, Google, xAI, DeepSeek, Moonshot AI, Alibaba Cloud, or any other maker of an AI model. A mascot only helps you tell the models apart in the chat. The names of the models and of the companies belong to their owners.
 
+## The Agents window (preview)
+
+VS Code's Agents window can use zycode as an agent host. This is off until you turn on `zycode.agentsWindow.enabled` (user settings), or run **zycode: Use zycode in the Agents window**. Then the extension:
+
+1. writes `ahp.json` (`{"enabled": true}`) in the `daemon` folder of the zycode home (`~/.zycode/daemon`), so that every start of `zycode-daemon` serves the Agent Host Protocol (AHP) endpoint, also a start by the zycode app or `zypi`;
+2. uses the daemon that runs, or starts one (`zycode.daemonPath`, else the daemon in the package). The endpoint listens on `127.0.0.1` only, with a token. A daemon keeps the port of its last start when the port is free;
+3. gives VS Code the address and the token. Where VS Code lets extensions add an agent host (the proposed API `remoteAgentHost`: VS Code Insiders with `--enable-proposed-api zycode.zycode` and the `-proposed` package, see PACKAGING.md), the extension adds it, and the host goes away when you turn the setting off or remove the extension. In other VS Code builds it asks first, then adds an entry named `zycode` to your user setting `chat.remoteAgentHosts`. That entry holds the token in plain text in `settings.json`, so with the same yes it adds `chat.remoteAgentHosts` to `settingsSync.ignoredSettings`: Settings Sync then does not copy it to other machines. If you say no, it asks again only when you run the command;
+4. keeps a connection to the daemon while VS Code runs, so that the daemon does not stop for lack of clients, and starts the daemon again when it stops.
+
+A daemon that runs already without the endpoint (the zycode app or `zypi` started it before you turned the setting on) cannot open it. The extension says so and checks again every 30 seconds: the daemon stops by itself when no app, `zypi` or window uses it, and its next start serves the endpoint.
+
+Turn the setting off, or run **zycode: Stop using zycode in the Agents window**: the extension removes the host from VS Code, writes `"enabled": false` to `ahp.json`, and removes the `chat.remoteAgentHosts` entry and the `settingsSync.ignoredSettings` item that it added (only those). A daemon that runs keeps its endpoint until it stops.
+
+The Agents window shows every session of the daemon, also those of the zycode app. zycode keeps its own permission questions and project trust there. For a folder that zycode does not trust, the daemon asks the window for trust before a session starts there; VS Code answers yes by itself for a folder that it already trusts. The package of `darwin-x64` (Intel Mac) has no daemon: set `zycode.daemonPath`. Packages up to 1.16.0 have no daemon at all.
+
 ## Settings
 
 | Setting | Default | Meaning |
@@ -96,6 +111,8 @@ Each message has an avatar. Click an avatar to change it. The Command Palette ha
 | `zycode.agentPath` | empty | A program to run instead of the bundled agent: an absolute path, or a name that is found on `PATH`. |
 | `zycode.agentArgs` | `[]` | Arguments for it. For a Python install: path `python`, arguments `["-m", "pi_agent_cli"]`. |
 | `zycode.permissionMode` | `ask` | The mode of a start: `ask`, `auto` or `always-approve` (see above). User settings only. |
+| `zycode.agentsWindow.enabled` | `false` | Use zycode in the VS Code Agents window (see above). User settings only. |
+| `zycode.daemonPath` | empty | A `zycode-daemon` program for the Agents window, instead of the one in the package: an absolute path, or a name that is found on `PATH`. A machine setting. |
 | `zycode.showThinking` | `true` | Show the thinking blocks of the model (open while the model thinks, closed when it is done). |
 | `zycode.chatFont` | `zycode` | The fonts of the chat: `zycode` (Inter for text and OpenMono for code, shipped with the extension under the SIL Open Font License 1.1) or `editor` (the fonts of VS Code). Characters that Inter or OpenMono lack, CJK among them, come from the fonts of VS Code. |
 | `zycode.autoModelAvatar` | `true` | The `zycode` avatar follows the model of the chat (see Avatars). |
@@ -105,11 +122,11 @@ Each message has an avatar. Click an avatar to change it. The Command Palette ha
 | `zycode.accountAvatar` | `off` | `off`, `github` or `microsoft`: the account whose picture shows as your avatar. Use the command **zycode: Use account picture as avatar** to turn it on (see Avatars). A machine setting. |
 | `zycode.mcpServers` | `[]` | Application-scoped MCP server definitions forwarded in `session/new` and `session/load` (trusted workspaces only). Supports stdio servers and HTTP/SSE servers when the agent advertises support (`mcpCapabilities`). Note: `env` and `headers` values are stored as plain text in `settings.json`. |
 
-`zycode.agentPath`, `zycode.agentArgs` and `zycode.mcpServers` do not read the settings of a folder (`.vscode/settings.json`): a folder must not choose the program or MCP servers that run on your machine. The same is true for `zycode.permissionMode`. The three avatar settings that name a file or an account are machine settings: a folder cannot set them either.
+`zycode.agentPath`, `zycode.agentArgs`, `zycode.daemonPath` and `zycode.mcpServers` do not read the settings of a folder (`.vscode/settings.json`): a folder must not choose the program or MCP servers that run on your machine. The same is true for `zycode.permissionMode` and `zycode.agentsWindow.enabled`. The three avatar settings that name a file or an account are machine settings: a folder cannot set them either.
 
 ## Privacy
 
-The extension has no telemetry and sends nothing to its authors. The agent sends your conversation, and the files that it reads, to the model service that you chose in `agent.toml`. In `auto` mode it also sends some `bash` commands to a model (see Permissions). The extension and the authors see none of it.
+The extension has no telemetry and sends nothing to its authors. With `zycode.agentsWindow.enabled` on, the daemon listens on `127.0.0.1` for the Agents window; it accepts only a connection with its token (`ahp.token` in the daemon folder). The agent sends your conversation, and the files that it reads, to the model service that you chose in `agent.toml`. In `auto` mode it also sends some `bash` commands to a model (see Permissions). The extension and the authors see none of it.
 
 Avatars use the network in two cases only, and both are your choice. If you turn on the account picture (see Avatars), the extension sends the sign-in token of your GitHub account to `api.github.com`, or the token of your Microsoft account to `graph.microsoft.com`, and it downloads the picture. If you set `zycode.userAvatar` or `zycode.assistantAvatar` to an `https://` address, the extension downloads the image from that address. The built-in mascots are in the package and need no network.
 

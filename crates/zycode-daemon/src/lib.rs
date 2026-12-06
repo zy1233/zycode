@@ -30,7 +30,8 @@ use crate::engine::{MockWorker, PythonAcpWorker, PythonWorkerConfig, SessionWork
 use crate::lifecycle::restrict_socket_permissions;
 use crate::lifecycle::{
     DaemonInstanceLock, LifecycleError, allocate_daemon_ipc_endpoint, cleanup_runtime_files,
-    generate_and_write_ahp_token, generate_and_write_token, now_unix_ms, write_discovery_atomic,
+    generate_and_write_ahp_token, generate_and_write_token, now_unix_ms, read_ahp_opt_in,
+    read_remembered_ahp_port, remember_ahp_port, write_discovery_atomic,
 };
 use crate::session_bus::{RingConfig, SessionBus};
 use crate::transport::{serve_ipc_stream, serve_ws_stream};
@@ -574,6 +575,37 @@ impl DaemonState {
     }
 }
 
+/// Bind the AHP listener on `127.0.0.1`. A port set with `--ahp-port` (`explicit`) must be
+/// free. Otherwise the order is: the port asked for, the remembered port of the last
+/// endpoint (so VS Code keeps one address), then a port from the OS.
+async fn bind_ahp_listener(
+    home: &std::path::Path,
+    port: u16,
+    explicit: bool,
+) -> std::io::Result<TcpListener> {
+    if explicit && port != 0 {
+        return TcpListener::bind(("127.0.0.1", port)).await;
+    }
+    let mut tries = Vec::new();
+    if port != 0 {
+        tries.push(port);
+    }
+    if let Some(remembered) = read_remembered_ahp_port(home)
+        && !tries.contains(&remembered)
+    {
+        tries.push(remembered);
+    }
+    for candidate in tries {
+        match TcpListener::bind(("127.0.0.1", candidate)).await {
+            Ok(listener) => return Ok(listener),
+            Err(err) => {
+                tracing::info!(port = candidate, %err, "AHP port not free; trying the next");
+            }
+        }
+    }
+    TcpListener::bind(("127.0.0.1", 0)).await
+}
+
 /// Running `zycode-daemon` server instance holding the single-instance lock and listeners.
 pub struct DaemonServer {
     _lock: DaemonInstanceLock,
@@ -599,13 +631,35 @@ impl DaemonServer {
         let ws_listener = TcpListener::bind(("127.0.0.1", config.ws_port)).await?;
         let ws_port = ws_listener.local_addr()?.port();
 
-        // Optional AHP endpoint (VS Code Agents window): own token file, own port.
-        let ahp_bound = match &config.ahp {
-            Some(ahp_config) => {
+        // Optional AHP endpoint (VS Code Agents window): own token file, own port. On with
+        // `--ahp` (config), or with the user's opt-in in `<home>/daemon/ahp.json`, so that a
+        // daemon that the desktop app or zypi starts serves it too.
+        let ahp_wanted = match &config.ahp {
+            Some(ahp_config) => Some((ahp_config.clone(), true)),
+            None => match read_ahp_opt_in(&home) {
+                Ok(Some(opt_in)) => Some((
+                    ahp::AhpConfig {
+                        port: opt_in.port,
+                        ..Default::default()
+                    },
+                    false,
+                )),
+                Ok(None) => None,
+                Err(reason) => {
+                    tracing::warn!(%reason, "ahp.json is not valid; no AHP endpoint");
+                    None
+                }
+            },
+        };
+        let ahp_bound = match ahp_wanted {
+            Some((ahp_config, explicit)) => {
                 let ahp_token = generate_and_write_ahp_token(&home)?;
-                let listener = TcpListener::bind(("127.0.0.1", ahp_config.port)).await?;
+                let listener = bind_ahp_listener(&home, ahp_config.port, explicit).await?;
                 let port = listener.local_addr()?.port();
-                Some((ahp_config.clone(), ahp_token, listener, port))
+                if let Err(err) = remember_ahp_port(&home, port) {
+                    tracing::warn!(%err, "could not remember the AHP port");
+                }
+                Some((ahp_config, ahp_token, listener, port))
             }
             None => None,
         };
