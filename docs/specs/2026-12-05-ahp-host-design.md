@@ -3,7 +3,8 @@
 Date: 2026-12-05. Status: decided (section 9, 2026-12-05); phase H0 implemented and tested on
 Linux (section 11); run against the VS Code Agents window on macOS, with the fixes of
 section 12 (2026-12-06); phase H1 implemented and tested on Linux (section 13,
-2026-12-06), not yet run in the Agents window.
+2026-12-06) and run in the Agents window on macOS (section 14); phase H2 implemented and
+tested on Linux (section 15, 2026-12-06).
 
 Context: [`2026-12-05-vscode-agents-window-research.md`](2026-12-05-vscode-agents-window-research.md)
 (Path A2). The run of Path A1 (gateway) showed that the VS Code Agents window
@@ -193,7 +194,7 @@ example `bash`) to `tool_call`; the daemon reads it and falls back to
 | `chat/turnStarted` with `message.model` | the agent's `model` config option, then the prompt (section 13) |
 | `disposeSession` | only for a session with no messages: its agent stops and the daemon forgets it. A session with history is kept (section 13) |
 | `fetchTurns` | no older page: the snapshot holds every turn the daemon keeps (section 13) |
-| `reconnect { lastSeenServerSeq }` | replay from the AHP log if the seq is in the window, else snapshots (RM-1 `gap: true`) |
+| `reconnect { lastSeenServerSeq }` | replay from the AHP log if the seq is in the window, else snapshots (RM-1 `gap: true`); section 15 |
 
 Unknown or unsupported methods return JSON-RPC `Method not found`; never an
 empty success.
@@ -207,9 +208,9 @@ empty success.
 - **Project trust (invariant 9).** `createSession` for a folder that is not
   trusted fails with a clear error that says how to trust it (desktop app or
   `zycode` CLI). The host does not read trust from a file inside the project,
-  and it does not offer a trust button over AHP in phase 1. Whether to use
-  VS Code's AHP extension method `vscode/requestWorkspaceTrust` (its direction
-  and contract are not yet read) is decision D5.
+  and it does not offer a trust button over AHP in phase 1. Decision D5: from
+  H3 the host asks the client to show a trust prompt with VS Code's AHP
+  extension method `vscode/requestWorkspaceTrust` (its contract: section 15).
 - **Auto mode wording.** Any text the host sends about Auto says what Auto
   does (it guards what a call writes or runs) and no more.
 - **Resource reads.** `resourceList`, `resourceResolve`, `resourceRead` are
@@ -273,7 +274,9 @@ question and records the answer.
 - **D2.** Token. 已定，a separate `<home>/daemon/ahp.token`（用户，2026-12-05）。
 - **D3.** Shared sessions. 已定，the Agents window shows every daemon session（用户，2026-12-05）。
 - **D4.** A prompt sent while a turn runs. 已定，reject until H3（用户，2026-12-05）。
+  已定，从 H3 起用 steer：一轮运行时收到的 prompt 走 `zycode/session/steer`（用户，2026-12-06）。
 - **D5.** Workspace trust over AHP. 已定，fail closed only in H0–H2（用户，2026-12-05）。
+  已定，H2 之后提示去信任：在未信任的文件夹里 `createSession` 时，host 请 client 显示信任提示（`vscode/requestWorkspaceTrust`，section 15）（用户，2026-12-06）。
 - **D6.** Folder picker boundary. 已定，the home directory, read-only（用户，2026-12-05）。
 - **D7.** AHP version. 已定，implement against the Rust crates 1.1.0 (AHP
   1.1.0), then check VS Code 1.149（用户，2026-12-05）。
@@ -521,3 +524,56 @@ the Agents window.
 **Not verified.** Windows for the `resources.rs` changes (path checks, trusted folders).
 `resourceRead` of a trusted folder in the Agents window. Why the window hides the settings
 pickers of a running session. A second model in the model list.
+
+## 15. Phase H2: reconnect, restart, lag and races (2026-12-06)
+
+**What was built.**
+
+| Item | Choice |
+|---|---|
+| Replay log | The hub keeps the latest action envelopes (at most 4096 actions and 16 MiB) in send order. `reconnect` with a `lastSeenServerSeq` that the log covers returns `{type: "replay", actions, missing}`: the missed actions of the channels the client asks for, and the channels that no longer exist in `missing`. Otherwise `{type: "snapshot", snapshots}` for the channels that exist. Root notifications (`root/sessionAdded`, `root/sessionSummaryChanged`, ...) are not replayed; AHP says a client calls `listSessions` again |
+| `serverSeq` across restarts | AHP has no epoch. The first `serverSeq` of a run is the clock in milliseconds times 1000, so a later run starts above any number an earlier run reached, and a client of the earlier run gets snapshots. The value stays below 2^53 (exact in JavaScript) until about the year 2255. The official TypeScript client keeps the highest `serverSeq` it saw and never lowers it, so a run that started again from 0 would make it replay from a wrong place |
+| Reply order | A reply that carries state (`initialize`, `subscribe`, `reconnect`) goes out before any action that follows it: the connection holds later frames until the reply is sent. Before H2 an action could reach a client before the snapshot it follows |
+| Lagged session events | When the hub misses events of a session (its bus subscription lags), it rebuilds the session's projection from a daemon snapshot. It keeps what clients own: `activeClients`, the draft, the read and archived flags. AHP has no action that replaces a channel's state, so the hub closes each connection subscribed to that session with WebSocket code 1012 (service restart), and moves the replay floor above every number sent so far: their `reconnect` gets snapshots. Other connections stay open |
+| Effects in order | A session's client effects (prompt, cancel, answers, settings) run one after another, in the order of the clients' actions. A prompt's effect ends when its turn has begun, not when it ends |
+| Cancel right after a prompt | Before H2 a `chat/turnCancelled` sent right after `chat/turnStarted` could reach the daemon before the turn existed: the daemon found nothing to cancel, and the turn ran to its end while the window showed it cancelled. Now the cancel waits until the turn has begun (`DaemonState::submit_prompt_with` reports it), and a worker that gets a cancel before it sent `session/prompt` to the agent does not send it and ends the turn as cancelled (the Python worker holds one lock for "check for a cancel, send the prompt" and for "record a cancel") |
+| A question answered elsewhere | Already in H0 (the projection shows another client's answer, and a late answer gets a rejection); H2 adds endpoint tests for an answer from another daemon client and from a second AHP connection |
+
+The mock engine changed with this: `cancel` no longer sends `turn_finished` by itself (the
+turn ends as cancelled at its next step, and only once), and a prompt that starts with
+`/hold` starts 100 ms late and then waits for a cancel, for the race tests.
+
+**Tests (verified on Linux, 2026-12-06).**
+
+- `ahp_endpoint.rs`:
+  - `ahp_h2_reconnect_replays_missed_actions_or_sends_snapshots`: a client goes away, another runs a turn; the reconnect replays the missed actions in order, `missing` lists a gone channel, and the old snapshots plus the replay equal fresh snapshots (applied with the `ahp` reducers); live actions follow. A gap the log does not cover, and a number above the host's, get snapshots. After a daemon restart the old client gets snapshots, and the new run's `serverSeq` is above the old one.
+  - `ahp_h2_lagged_session_events_resync_subscribed_clients`: 5000 events emitted on the bus before the hub's pump runs; the subscribed connection is closed with 1012, a root-only connection stays open, the reconnect gets snapshots, and the next turn works.
+  - `ahp_h2_cancellation_races`: a cancel sent right after a `/hold` prompt ends that turn (the test fails when effects run in parallel, as before H2: the cancelled turn ran); a second cancel, a late answer after a cancel, and a cancel without a turn are refused.
+  - `ahp_h2_a_question_answered_by_another_client`: an answer through the daemon bus (another daemon client) and an answer from a second AHP connection; one answer only, and the first client's late answer is refused.
+- Unit tests: the log drops old actions and raises the replay floor; the first `serverSeq` is below 2^53; `SessionProjection::resync` keeps what clients own; a client cancel that crosses the daemon's normal end of the turn.
+- The conformance test: a second official TypeScript client calls `reconnect` with an older `serverSeq`, gets `replay`, and the TypeScript chat reducer brings the old snapshot to the host's current one. It passes with the mock engine and with the real Python agent.
+- Rust workspace: 219 tests pass, `fmt` and `clippy -D warnings` clean.
+
+**`vscode/requestWorkspaceTrust` (for D5; read in VS Code's source, commit `3dea94f`, not
+yet used).** A request from the host to the client (`src/vs/platform/agentHost/common/agentHostExtensionProtocol.ts`):
+params `{ workspace: <file: URI>, trustedParent?: <file: URI> }`, result `{ trusted: boolean }`.
+The client (`agentHostProtocolClient.ts`) shows VS Code's own trust dialog with the message
+"An agent session will be able to read files, run commands, and make changes in this
+folder." and answers `trusted: true` only when the person trusts it. It needs no capability
+from the client, and VS Code's own host sets no time limit on it. If VS Code already trusts
+the folder (for example a parent folder), it answers `true` without a dialog. Plan for H3:
+`createSession` in a folder that is not trusted sends this request to the client that
+called it; on `true` the daemon records trust for the folder (as the desktop app does, with
+the current fingerprint), then creates the session; on `false`, an error or a closed
+connection, `-32009` as now. Trust still never comes from a file in the project
+(invariant 9). VS Code also sends its own trusted folders to a host in its root config
+(`AgentHostWorkspaceTrustForwarder`); zycode does not take trust from that list.
+
+**Not verified.**
+
+- The Agents window after H2 (macOS): whether it reconnects after a close with 1012, and
+  whether its own client handles `replay` as the official TypeScript client does.
+- The Python worker's path for a cancel that comes before `session/prompt` is sent: no test
+  reaches that window with a real agent (the mock engine has the same logic and is tested).
+- Windows.
+

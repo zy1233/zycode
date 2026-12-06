@@ -1,4 +1,4 @@
-// The zycode daemon's AHP endpoint (phases H0 and H1), driven by the official TypeScript client
+// The zycode daemon's AHP endpoint (phases H0, H1 and H2), driven by the official TypeScript client
 // `@microsoft/agent-host-protocol` — the client library VS Code's Agents window builds on.
 //
 // The test starts the daemon binary with the mock engine and the AHP endpoint, trusts a
@@ -8,7 +8,9 @@
 // settings schema, a session created with settings and the client's `activeClients`
 // entry, the agent's models in the root and on the message, a settings change, and slash
 // command completions. Each action is applied with the official TypeScript reducers; at
-// the end the client's state must equal the host's snapshot.
+// the end the client's state must equal the host's snapshot. Phase H2: a second client
+// reconnects with an older `serverSeq` and gets the missed actions (`replay`), which bring
+// its state to the host's.
 //
 // Run: `cargo build -p zycode-daemon`, then `npm ci && npm test` in this folder.
 // `ZYCODE_DAEMON_BIN` overrides the path of the daemon binary.
@@ -274,6 +276,50 @@ test('one turn with a permission question over AHP', { timeout: 60000 }, async (
   await sleep(200);
   const summariesAfter = rootEvents.filter((e) => e.type === 'sessionSummaryChanged').length;
   assert.equal(summariesAfter, summariesBefore);
+
+  // Phase H2: a client that saw the chat up to `before.fromSeq` reconnects after another
+  // turn and gets the actions it missed.
+  const before = (await client.subscribe(chatUri)).result.snapshot;
+  const second = client.attachSubscription(chatUri);
+  const secondDone = (async () => {
+    for await (const ev of second) {
+      if (ev.type !== 'action') continue;
+      const a = ev.params.action;
+      if (a.type === 'chat/toolCallReady' && a.options) {
+        const allow = a.options.find((o) => o.kind === 'approve');
+        client.dispatch(chatUri, {
+          type: 'chat/toolCallConfirmed', turnId: a.turnId, toolCallId: a.toolCallId,
+          approved: true, confirmed: 'user-action', selectedOptionId: allow.id,
+        });
+      }
+      if (a.type === 'chat/turnComplete' || a.type === 'chat/error') return;
+    }
+  })();
+  client.dispatch(chatUri, {
+    type: 'chat/turnStarted',
+    turnId: crypto.randomUUID(),
+    startedAt: new Date().toISOString(),
+    message: { text: realAgent ? 'Say hello.' : 'hello', origin: { kind: 'user' } },
+  });
+  await secondDone;
+  const other = new AhpClient(
+    await WebSocketTransport.connect(`ws://127.0.0.1:${discovery.ahp_port}${discovery.ahp_path}?tkn=${ahpToken}`),
+  );
+  other.connect();
+  t.after(() => other.shutdown());
+  const resumed = await other.reconnect({
+    clientId: 'conformance-2',
+    lastSeenServerSeq: before.fromSeq,
+    subscriptions: [chatUri],
+  });
+  assert.equal(resumed.type, 'replay');
+  assert.deepEqual(resumed.missing, []);
+  assert.ok(resumed.actions.every((e) => e.serverSeq > before.fromSeq && e.channel === chatUri));
+  let replayed = before.state;
+  for (const env of resumed.actions) replayed = chatReducer(replayed, env.action);
+  const now = (await client.subscribe(chatUri)).result.snapshot.state;
+  assert.deepEqual(wire(replayed), now);
+  assert.equal(now.turns.length, 2);
 
   assert.doesNotMatch(stderr, new RegExp(ahpToken), 'the daemon log never holds the token');
 });

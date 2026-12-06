@@ -81,6 +81,10 @@ struct TurnTrack {
     last_error: Option<String>,
 }
 
+/// The status bits that tell what a chat is doing (`SessionStatus` activity); the higher
+/// bits are flags a client sets (read, archived).
+const ACTIVITY_MASK: u32 = (1 << 5) - 1;
+
 /// The AHP view of one daemon session.
 #[derive(Debug, Clone)]
 pub struct SessionProjection {
@@ -259,8 +263,26 @@ impl SessionProjection {
     /// The session's aggregate status for root summaries (chat activity plus the
     /// session's own read and archive flags).
     pub fn aggregate_status(&self) -> u32 {
-        const ACTIVITY_MASK: u32 = (1 << 5) - 1;
         (self.session.status & !ACTIVITY_MASK) | (self.chat.status & ACTIVITY_MASK)
+    }
+
+    /// Rebuild from a fresh daemon snapshot, after the hub missed some of the session's
+    /// events. What clients own is kept: `activeClients`, the draft, and the status flags
+    /// that are not activity (read, archived). The caller sends no actions for the change:
+    /// its clients get snapshots.
+    pub fn resync(&mut self, snapshot: &SessionStateSnapshot, now_ms: u64) {
+        let mut fresh = Self::from_snapshot(snapshot, Some(&self.session_uri), now_ms);
+        fresh.session.status =
+            (fresh.session.status & ACTIVITY_MASK) | (self.session.status & !ACTIVITY_MASK);
+        fresh.chat.status =
+            (fresh.chat.status & ACTIVITY_MASK) | (self.chat.status & !ACTIVITY_MASK);
+        fresh.session.active_clients = std::mem::take(&mut self.session.active_clients);
+        fresh.chat.draft = self.chat.draft.take();
+        fresh.created_ms = self.created_ms;
+        fresh.modified_ms = fresh.modified_ms.max(self.modified_ms);
+        // Applied to the state only; the clients get snapshots.
+        let _ = fresh.sync_chat_summary();
+        *self = fresh;
     }
 
     /// The catalogue entry of this session (`listSessions`, `root/sessionAdded`).
@@ -1646,6 +1668,30 @@ mod tests {
     }
 
     #[test]
+    fn a_cancel_that_crosses_the_end_of_the_turn() {
+        // The daemon ended the turn normally just as the client cancelled it: the client
+        // saw its cancel, the answer that crossed it is dropped, and the next turn works.
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        let (types, _) = h
+            .client(json!({ "type": "chat/turnCancelled", "turnId": "t1", "duration": 3 }))
+            .unwrap();
+        assert_eq!(types[0], "chat/turnCancelled");
+        assert!(
+            h.event(json!({ "type": "message_committed", "message": {
+                "id": "a1", "role": "assistant", "text": "done", "timestamp_ms": T0 } }))
+                .is_empty()
+        );
+        assert!(
+            h.event(json!({ "type": "turn_finished", "stop_reason": "end_turn" }))
+                .is_empty()
+        );
+        let (types, _) = h.client(user_turn("t2", "next")).unwrap();
+        assert_eq!(types[0], "chat/turnStarted");
+        assert_eq!(h.p.chat.turns.len(), 1, "t1 is kept as cancelled");
+    }
+
+    #[test]
     fn second_turn_is_refused_while_one_runs() {
         let mut h = Harness::new(snapshot(json!({})));
         h.client(user_turn("t1", "go")).unwrap();
@@ -1915,6 +1961,50 @@ mod tests {
         assert!(h.p.remove_active_client("c1").is_empty());
         let out = h.p.set_active_client(entry, "c1").unwrap();
         assert_eq!(h.mirror(out), ["session/activeClientSet"]);
+    }
+
+    #[test]
+    fn resync_takes_the_daemon_state_and_keeps_what_clients_own() {
+        let mut h = Harness::new(snapshot(json!({})));
+        let entry = json!({ "clientId": "c1", "displayName": "VS Code", "tools": [] });
+        h.session_client(
+            "c1",
+            json!({ "type": "session/activeClientSet", "activeClient": entry }),
+        )
+        .unwrap();
+        h.client(json!({ "type": "chat/isReadChanged", "isRead": true }))
+            .unwrap();
+        h.client(json!({ "type": "chat/draftChanged", "draft": { "text": "hi", "origin": { "kind": "user" } } }))
+            .unwrap();
+        let session_uri = h.p.session_uri().to_owned();
+
+        // The events the hub missed made a finished turn.
+        let fresh = snapshot(json!({
+            "snapshot_seq": 40,
+            "committed_messages": [
+                { "id": "u1", "role": "user", "text": "Missed", "timestamp_ms": T0 + 5000 },
+                { "id": "a1", "role": "assistant", "text": "Answer", "timestamp_ms": T0 + 6000 },
+            ],
+        }));
+        h.p.resync(&fresh, T0 + 7000);
+        assert_eq!(h.p.session_uri(), session_uri);
+        assert_eq!(h.p.last_seq(), 40);
+        assert_eq!(h.p.chat.turns.len(), 1);
+        assert_eq!(h.p.session.title, "Missed");
+        assert_eq!(h.p.session.active_clients.len(), 1);
+        assert_eq!(h.p.chat.draft.as_ref().map(|d| d.text.as_str()), Some("hi"));
+        assert_ne!(h.p.chat.status & 32, 0, "still read");
+        assert_eq!(
+            h.p.session.chats[0].status, h.p.chat.status,
+            "the session's chat catalogue follows the chat"
+        );
+        // Events the snapshot already holds are skipped.
+        let old: EventEnvelope = serde_json::from_value(json!({
+            "session_id": "s1", "daemon_epoch": "e1", "seq": 40, "timestamp_ms": T0,
+            "event": { "type": "text_delta", "delta": "again" },
+        }))
+        .unwrap();
+        assert!(h.p.apply_event(&old).is_empty());
     }
 
     #[test]

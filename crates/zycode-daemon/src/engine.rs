@@ -177,11 +177,25 @@ pub enum SessionWorker {
     Mock(Arc<MockWorker>),
 }
 
+/// Sent when a prompt's turn has begun: a `cancel` from then on applies to it.
+pub type TurnStarted = oneshot::Sender<()>;
+
 impl SessionWorker {
     pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
+        self.submit_prompt_with(text, None).await
+    }
+
+    /// `submit_prompt`, and tell `started` when the turn has begun (before it ends): a
+    /// client that cancels right after its prompt waits for this, so the cancel is not
+    /// lost before the turn exists.
+    pub async fn submit_prompt_with(
+        &self,
+        text: String,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
         match self {
-            Self::Python(w) => w.submit_prompt(text).await,
-            Self::Mock(w) => w.submit_prompt(text).await,
+            Self::Python(w) => w.submit_prompt(text, started).await,
+            Self::Mock(w) => w.submit_prompt(text, started).await,
         }
     }
 
@@ -258,6 +272,11 @@ pub struct PythonAcpWorker {
     pending: PendingAcpMap,
     btw_buffers: Arc<Mutex<HashMap<String, String>>>,
     in_turn: Arc<AtomicBool>,
+    /// A `cancel` came during the turn, maybe before its `session/prompt` was sent.
+    cancel_requested: AtomicBool,
+    /// Held while the prompt request is sent and while a cancel is recorded, so a cancel is
+    /// either seen before the request (which is then not sent) or sent after it.
+    prompt_gate: Mutex<()>,
     next_id: AtomicI64,
     _child: Mutex<Child>,
 }
@@ -380,6 +399,8 @@ impl PythonAcpWorker {
             pending: Arc::clone(&pending),
             btw_buffers: Arc::clone(&btw_buffers),
             in_turn: Arc::clone(&in_turn),
+            cancel_requested: AtomicBool::new(false),
+            prompt_gate: Mutex::new(()),
             next_id: AtomicI64::new(1),
             _child: Mutex::new(child),
         });
@@ -577,6 +598,16 @@ impl PythonAcpWorker {
     }
 
     async fn request(&self, method: &str, params: Value) -> Result<Value, EngineError> {
+        let rx = self.send_request(method, params).await?;
+        rx.await.map_err(|_| EngineError::Closed)?
+    }
+
+    /// Send a request; the receiver gets its response.
+    async fn send_request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<oneshot::Receiver<Result<Value, EngineError>>, EngineError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
@@ -590,7 +621,7 @@ impl PythonAcpWorker {
             self.pending.lock().await.remove(&id);
             return Err(err);
         }
-        rx.await.map_err(|_| EngineError::Closed)?
+        Ok(rx)
     }
 
     async fn handle_permission_request(&self, req_id: Value, params: Value) {
@@ -649,9 +680,21 @@ impl PythonAcpWorker {
         let _ = self.send_frame(&resp).await;
     }
 
-    pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
-        self.in_turn.store(true, Ordering::SeqCst);
+    pub async fn submit_prompt(
+        &self,
+        text: String,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
+        {
+            let _gate = self.prompt_gate.lock().await;
+            self.in_turn.store(true, Ordering::SeqCst);
+            // A cancel from before this turn does not apply to it.
+            self.cancel_requested.store(false, Ordering::SeqCst);
+        }
         let _turn_guard = TurnGuard(Arc::clone(&self.in_turn));
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
         self.bus
             .emit(SessionEventKind::SessionStatusChanged {
                 status: SessionStatus::Busy,
@@ -669,15 +712,29 @@ impl PythonAcpWorker {
             })
             .await;
 
-        let result = self
-            .request(
-                "session/prompt",
-                json!({
-                    "sessionId": self.session_id,
-                    "prompt": [{ "type": "text", "text": text }]
-                }),
-            )
-            .await;
+        let sent = {
+            let _gate = self.prompt_gate.lock().await;
+            if self.cancel_requested.swap(false, Ordering::SeqCst) {
+                None
+            } else {
+                Some(
+                    self.send_request(
+                        "session/prompt",
+                        json!({
+                            "sessionId": self.session_id,
+                            "prompt": [{ "type": "text", "text": text }]
+                        }),
+                    )
+                    .await,
+                )
+            }
+        };
+        let result = match sent {
+            // Cancelled before the agent got the prompt: the turn ends here.
+            None => Ok(json!({ "stopReason": "cancelled" })),
+            Some(Ok(rx)) => rx.await.map_err(|_| EngineError::Closed).and_then(|r| r),
+            Some(Err(err)) => Err(err),
+        };
 
         match result {
             Ok(val) => {
@@ -726,6 +783,12 @@ impl PythonAcpWorker {
     }
 
     pub async fn cancel(&self) -> Result<(), EngineError> {
+        {
+            let _gate = self.prompt_gate.lock().await;
+            if self.in_turn.load(Ordering::SeqCst) {
+                self.cancel_requested.store(true, Ordering::SeqCst);
+            }
+        }
         self.bus
             .emit(SessionEventKind::SessionStatusChanged {
                 status: SessionStatus::Aborting,
@@ -1265,14 +1328,44 @@ async fn handle_acp_notification(
 
 pub struct MockWorker {
     bus: Arc<SessionBus>,
+    in_turn: Arc<AtomicBool>,
+    /// A `cancel` came during the turn; the turn ends as cancelled at its next step.
+    cancel_requested: AtomicBool,
 }
 
 impl MockWorker {
     pub fn new(bus: Arc<SessionBus>) -> Arc<Self> {
-        Arc::new(Self { bus })
+        Arc::new(Self {
+            bus,
+            in_turn: Arc::new(AtomicBool::new(false)),
+            cancel_requested: AtomicBool::new(false),
+        })
     }
 
-    pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
+    async fn finish_cancelled(&self) -> Result<String, EngineError> {
+        self.bus
+            .emit(SessionEventKind::TurnFinished {
+                stop_reason: "cancelled".to_owned(),
+            })
+            .await;
+        Ok("cancelled".to_owned())
+    }
+
+    pub async fn submit_prompt(
+        &self,
+        text: String,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
+        if text.starts_with("/hold") {
+            // An agent that is slow to start a turn.
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        self.in_turn.store(true, Ordering::SeqCst);
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        let _turn_guard = TurnGuard(Arc::clone(&self.in_turn));
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
         self.bus
             .emit(SessionEventKind::SessionStatusChanged {
                 status: SessionStatus::Busy,
@@ -1289,6 +1382,19 @@ impl MockWorker {
                 },
             })
             .await;
+        // `/hold`: start late (above), then wait up to 10 s for a cancel, as a turn that
+        // has not reached the agent yet. Tests use it for cancellation races.
+        if text.starts_with("/hold") {
+            for _ in 0..1000 {
+                if self.cancel_requested.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+        if self.cancel_requested.swap(false, Ordering::SeqCst) {
+            return self.finish_cancelled().await;
+        }
         let reply = if let Some(cmd) = text.strip_prefix("/approve ") {
             let cmd = cmd.trim().to_owned();
             let req_id = format!("req-{}", uuid::Uuid::now_v7());
@@ -1358,6 +1464,9 @@ impl MockWorker {
             let body = body.trim();
             let mut acc = String::new();
             for step in 1..=4u8 {
+                if self.cancel_requested.swap(false, Ordering::SeqCst) {
+                    return self.finish_cancelled().await;
+                }
                 let piece = format!("step {step}: {body}\n");
                 acc.push_str(&piece);
                 self.bus
@@ -1413,13 +1522,13 @@ impl MockWorker {
         Ok("end_turn".to_owned())
     }
 
+    /// Cancel the running turn: it ends as cancelled at its next step (an open question is
+    /// answered `cancelled`). Without a turn there is nothing to cancel.
     pub async fn cancel(&self) -> Result<(), EngineError> {
+        if self.in_turn.load(Ordering::SeqCst) {
+            self.cancel_requested.store(true, Ordering::SeqCst);
+        }
         self.bus.cancel_pending_approvals("cancelled").await;
-        self.bus
-            .emit(SessionEventKind::TurnFinished {
-                stop_reason: "cancelled".to_owned(),
-            })
-            .await;
         Ok(())
     }
 

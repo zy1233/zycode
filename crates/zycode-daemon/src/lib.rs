@@ -442,6 +442,21 @@ impl DaemonState {
             .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
     }
 
+    /// `submit_prompt`, telling `started` when the turn has begun (see
+    /// `SessionWorker::submit_prompt_with`).
+    pub async fn submit_prompt_with(
+        &self,
+        session_id: &str,
+        text: String,
+        started: crate::engine::TurnStarted,
+    ) -> Result<String, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .submit_prompt_with(text, Some(started))
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
     pub async fn cancel_session(&self, session_id: &str) -> Result<(), RpcError> {
         let worker = self.clone_worker(session_id).await?;
         worker

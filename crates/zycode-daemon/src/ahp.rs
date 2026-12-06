@@ -10,13 +10,16 @@
 //!   `chat/toolCallConfirmed` becomes `respond_approval`.
 //! - `createSession` in a folder that is not trusted fails (invariant 9, decision D5).
 //!
-//! Design: `docs/specs/2026-12-05-ahp-host-design.md`. No replay on `reconnect` yet (it
-//! returns snapshots, phase H2), one chat per session. Resource commands are read-only
+//! Design: `docs/specs/2026-12-05-ahp-host-design.md`. One chat per session. Resource commands are read-only
 //! (`ahp/resources.rs`). Phase H1 added the settings pickers, the agent's models, slash
 //! command completions, `resourceRead`, `disposeSession` and the session actions of a
 //! client's own `activeClients` entry.
+//! - Phase H2: `reconnect` replays the actions a client missed from a bounded log, else
+//!   sends snapshots. `serverSeq` starts from the clock, so it grows across daemon restarts
+//!   and a client of an earlier run gets snapshots. A reply that carries state (snapshots or
+//!   replayed actions) goes out before any action that follows it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -53,6 +56,10 @@ pub const ROOT_URI: &str = "ahp-root://";
 pub const VSCODE_ORIGIN: &str = "vscode-file://vscode-app";
 /// Largest JSON-RPC frame accepted from a client.
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
+/// Most actions the replay log keeps for `reconnect`.
+const MAX_LOG_ACTIONS: usize = 4096;
+/// Most bytes (serialized envelopes) the replay log keeps.
+const MAX_LOG_BYTES: usize = 16 * 1024 * 1024;
 
 mod resources;
 
@@ -107,6 +114,42 @@ struct Conn {
     initialized: bool,
     client_id: String,
     subscriptions: HashSet<String>,
+    /// Frames held back while a reply with state is on its way (`hold_until_reply`).
+    held: Option<Vec<String>>,
+}
+
+impl Conn {
+    fn send(&mut self, frame: String) {
+        match &mut self.held {
+            Some(held) => held.push(frame),
+            None => {
+                let _ = self.tx.send(frame);
+            }
+        }
+    }
+
+    /// Hold the frames that follow until the reply to the current request is sent, so a
+    /// client sees a snapshot or replay before the actions after it.
+    fn hold_until_reply(&mut self) {
+        self.held.get_or_insert_with(Vec::new);
+    }
+
+    /// Send nothing more, and close the WebSocket so that the client reconnects (an empty
+    /// frame tells the writer to close).
+    fn close_for_resync(&mut self) {
+        self.initialized = false;
+        self.subscriptions.clear();
+        self.held = None;
+        let _ = self.tx.send(String::new());
+    }
+}
+
+/// One action in the replay log.
+struct Logged {
+    seq: u64,
+    channel: String,
+    envelope: Value,
+    bytes: usize,
 }
 
 #[derive(Default)]
@@ -126,6 +169,15 @@ struct HubInner {
     thinking_levels: Vec<String>,
     /// Daemon session id → the summary fields last sent in `root/sessionSummaryChanged`.
     notified: HashMap<String, Value>,
+    /// Daemon session id → the queue of its clients' effects (`run_effects`).
+    effects: HashMap<String, mpsc::UnboundedSender<ClientEffect>>,
+    /// The latest actions, oldest first, for `reconnect`.
+    log: VecDeque<Logged>,
+    log_bytes: usize,
+    /// A client that saw up to this `serverSeq` (or later) can get a replay; one that saw
+    /// less gets snapshots. It moves up when the log drops an action, and to the current
+    /// `serverSeq` when a session's state is rebuilt.
+    replay_floor: u64,
 }
 
 /// The AHP host: one per daemon.
@@ -145,9 +197,14 @@ impl AhpHub {
             token,
             extra_origins: config.extra_origins.clone(),
             browse_root: config.browse_root.clone(),
-            inner: Mutex::new(HubInner {
-                root: Some(root_state(0, &[])),
-                ..HubInner::default()
+            inner: Mutex::new({
+                let base = seq_base();
+                HubInner {
+                    root: Some(root_state(0, &[])),
+                    server_seq: base,
+                    replay_floor: base,
+                    ..HubInner::default()
+                }
             }),
             next_conn: AtomicU64::new(1),
         })
@@ -259,6 +316,16 @@ impl AhpHub {
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         let writer = tokio::spawn(async move {
             while let Some(text) = rx.recv().await {
+                if text.is_empty() {
+                    // `Conn::close_for_resync`: 1012 (service restart) asks the client to
+                    // connect again; its `reconnect` gets snapshots.
+                    let frame = tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                        code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Restart,
+                        reason: "state resynchronised".into(),
+                    };
+                    let _ = write.send(WsMessage::Close(Some(frame))).await;
+                    break;
+                }
                 if write.send(WsMessage::Text(text.into())).await.is_err() {
                     break;
                 }
@@ -272,6 +339,7 @@ impl AhpHub {
                 initialized: false,
                 client_id: String::new(),
                 subscriptions: HashSet::new(),
+                held: None,
             },
         );
 
@@ -286,14 +354,13 @@ impl AhpHub {
                         // take seconds) runs on its own; its reply comes when it is done.
                         if is_create_session(&text) {
                             let hub = Arc::clone(&self);
-                            let tx = tx.clone();
                             tokio::spawn(async move {
-                                if let Some(reply) = hub.handle_frame(conn_id, &text).await {
-                                    let _ = tx.send(reply);
-                                }
+                                let reply = hub.handle_frame(conn_id, &text).await;
+                                hub.send_reply(conn_id, reply);
                             });
-                        } else if let Some(reply) = self.handle_frame(conn_id, &text).await {
-                            let _ = tx.send(reply);
+                        } else {
+                            let reply = self.handle_frame(conn_id, &text).await;
+                            self.send_reply(conn_id, reply);
                         }
                     }
                     Some(Ok(WsMessage::Close(_))) | None | Some(Err(_)) => break,
@@ -310,6 +377,20 @@ impl AhpHub {
     }
 
     // ---- JSON-RPC ---------------------------------------------------------------------
+
+    /// Send a reply (if the request had an id), then the frames held back behind it.
+    fn send_reply(&self, conn_id: u64, reply: Option<String>) {
+        let mut inner = self.lock();
+        let Some(conn) = inner.conns.get_mut(&conn_id) else {
+            return;
+        };
+        if let Some(reply) = reply {
+            let _ = conn.tx.send(reply);
+        }
+        for frame in conn.held.take().unwrap_or_default() {
+            let _ = conn.tx.send(frame);
+        }
+    }
 
     async fn handle_frame(self: &Arc<Self>, conn_id: u64, raw: &str) -> Option<String> {
         let msg: Value = match serde_json::from_str(raw) {
@@ -450,6 +531,7 @@ impl AhpHub {
             c.initialized = true;
             c.client_id = client_id;
             c.subscriptions.extend(initial);
+            c.hold_until_reply();
         }
         drop(inner);
         let home_dir = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
@@ -470,9 +552,17 @@ impl AhpHub {
         Ok(result)
     }
 
-    /// Phase H0: no action log yet, so a reconnect always gets fresh snapshots.
+    /// `reconnect`: the actions the client missed on the channels it was subscribed to,
+    /// when the log still has all of them (`replay`); else a snapshot of each channel
+    /// (`snapshot`). A channel that no longer exists is left out (`missing` in a replay).
     fn reconnect(&self, conn_id: u64, params: &Value) -> RpcResult {
         let client_id = str_param(params, "clientId")?.to_owned();
+        let last_seen = params
+            .get("lastSeenServerSeq")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| {
+                RpcFailure::new(codes::INVALID_PARAMS, "lastSeenServerSeq is required")
+            })?;
         let requested: Vec<String> = params
             .get("subscriptions")
             .and_then(Value::as_array)
@@ -483,20 +573,36 @@ impl AhpHub {
             })
             .unwrap_or_default();
         let mut inner = self.lock();
-        let mut snapshots = Vec::new();
-        let mut kept = HashSet::new();
-        for channel in requested {
-            if let Some(snap) = snapshot_of(&inner, &channel) {
-                snapshots.push(snap);
-                kept.insert(channel);
-            }
-        }
+        let (kept, missing): (Vec<String>, Vec<String>) = requested
+            .into_iter()
+            .partition(|channel| channel_exists(&inner, channel));
+        let kept_set: HashSet<String> = kept.iter().cloned().collect();
+        // `last_seen` above `server_seq`: the client saw an earlier run of the host whose
+        // numbers went further (the clock went back); it cannot be replayed.
+        let replay = last_seen >= inner.replay_floor && last_seen <= inner.server_seq;
+        let result = if replay {
+            let actions: Vec<Value> = inner
+                .log
+                .iter()
+                .filter(|l| l.seq > last_seen && kept_set.contains(&l.channel))
+                .map(|l| l.envelope.clone())
+                .collect();
+            json!({ "type": "replay", "actions": actions, "missing": missing })
+        } else {
+            let snapshots: Vec<Value> = kept
+                .iter()
+                .filter_map(|channel| snapshot_of(&inner, channel))
+                .collect();
+            json!({ "type": "snapshot", "snapshots": snapshots })
+        };
         if let Some(c) = inner.conns.get_mut(&conn_id) {
             c.initialized = true;
             c.client_id = client_id;
-            c.subscriptions = kept;
+            c.subscriptions = kept_set;
+            c.hold_until_reply();
         }
-        Ok(json!({ "type": "snapshot", "snapshots": snapshots }))
+        tracing::info!(conn = conn_id, replay, "ahp: reconnect");
+        Ok(result)
     }
 
     fn subscribe(&self, conn_id: u64, params: &Value) -> RpcResult {
@@ -514,6 +620,7 @@ impl AhpHub {
         })?;
         if let Some(c) = inner.conns.get_mut(&conn_id) {
             c.subscriptions.insert(channel.to_owned());
+            c.hold_until_reply();
         }
         Ok(json!({ "snapshot": snap }))
     }
@@ -689,6 +796,7 @@ impl AhpHub {
             inner.channels.remove(p.chat_uri());
         }
         inner.notified.remove(&session_id);
+        inner.effects.remove(&session_id);
         for c in inner.conns.values_mut() {
             c.subscriptions
                 .retain(|s| inner_channel_alive(s, channel, &session_id));
@@ -699,7 +807,7 @@ impl AhpHub {
             json!({ "type": "root/activeSessionsChanged", "activeSessions": count }),
         );
         notify_root(
-            &inner,
+            &mut inner,
             "root/sessionRemoved",
             json!({ "channel": ROOT_URI, "session": channel }),
         );
@@ -907,14 +1015,14 @@ impl AhpHub {
         match outcome {
             Err(reason) => {
                 let env = next_envelope(&mut inner, &channel, action, Some(origin), Some(reason));
-                broadcast(&inner, &env);
+                broadcast(&mut inner, &env);
             }
             Ok((emitted, effect)) => {
                 let session_id = session_id.unwrap_or_default();
                 for (i, e) in emitted.into_iter().enumerate() {
                     let origin = (i == 0).then(|| origin.clone());
                     let env = next_envelope(&mut inner, &e.channel, e.action, origin, None);
-                    broadcast(&inner, &env);
+                    broadcast(&mut inner, &env);
                 }
                 self.root_summary_changed(&mut inner, &session_id);
                 drop(inner);
@@ -923,70 +1031,125 @@ impl AhpHub {
         }
     }
 
+    /// Queue a client's effect for its session. A session's effects run one after another,
+    /// in the order of the clients' actions; see `apply_effect`.
     fn run_effect(self: &Arc<Self>, session_id: String, effect: ClientEffect) {
-        let hub = Arc::clone(self);
-        tokio::spawn(async move {
-            let daemon = &hub.daemon;
-            let failed = match effect {
-                ClientEffect::None => None,
-                // The prompt call returns when the turn ends; its events come from the bus.
-                ClientEffect::Prompt { text, model } => {
-                    let switched = match model {
-                        Some(model) => daemon.set_model(&session_id, model).await.err(),
-                        None => None,
-                    };
-                    match switched {
-                        Some(err) => Some(err),
-                        None => daemon.submit_prompt(&session_id, text).await.err(),
-                    }
-                }
-                ClientEffect::SetConfig(choice) => {
-                    let mut failed = None;
-                    if let Some(mode) = choice.permission_mode {
-                        failed = daemon.set_permission_mode(&session_id, mode).await.err();
-                    }
-                    if failed.is_none()
-                        && let Some(level) = choice.thinking_level
-                    {
-                        failed = daemon.set_thinking_level(&session_id, level).await.err();
-                    }
-                    if let Some(err) = failed {
-                        // Not a turn: the settings go back to what the daemon has.
-                        tracing::warn!(session = %session_id, code = err.code, message = %err.message, "ahp: settings refused");
-                        let mut inner = hub.lock();
-                        let out = match inner.sessions.get_mut(&session_id) {
-                            Some(p) => p.revert_config(),
-                            None => Vec::new(),
-                        };
-                        broadcast_all(&mut inner, out);
-                    }
-                    None
-                }
-                ClientEffect::Cancel => daemon.cancel_session(&session_id).await.err(),
-                ClientEffect::Approve {
-                    request_id,
-                    decision,
-                } => match daemon.get_session_bus(&session_id).await {
-                    Some(bus) => {
-                        // `false`: another client answered first; its answer is already
-                        // on the bus and the projection shows it.
-                        let _ = bus.respond_approval(&request_id, decision).await;
-                        None
-                    }
+        if matches!(effect, ClientEffect::None) {
+            return;
+        }
+        let inner = self.lock();
+        if let Some(tx) = inner.effects.get(&session_id) {
+            let _ = tx.send(effect);
+        }
+    }
+
+    async fn run_effects(
+        self: Arc<Self>,
+        session_id: String,
+        mut rx: mpsc::UnboundedReceiver<ClientEffect>,
+    ) {
+        while let Some(effect) = rx.recv().await {
+            self.apply_effect(&session_id, effect).await;
+        }
+    }
+
+    /// Make one effect's daemon call. A prompt is done here once its turn has begun (the
+    /// turn goes on by itself), so a cancel that follows it is applied to that turn and is
+    /// not lost before the turn exists.
+    async fn apply_effect(self: &Arc<Self>, session_id: &str, effect: ClientEffect) {
+        let daemon = &self.daemon;
+        let failed = match effect {
+            ClientEffect::None => None,
+            ClientEffect::Prompt { text, model } => {
+                let switched = match model {
+                    Some(model) => daemon.set_model(session_id, model).await.err(),
                     None => None,
-                },
-            };
-            if let Some(err) = failed {
-                tracing::warn!(session = %session_id, code = err.code, message = %err.message, "ahp: daemon call failed");
-                let mut inner = hub.lock();
-                let now = now_unix_ms();
-                let out = match inner.sessions.get_mut(&session_id) {
-                    Some(p) => p.fail_client_turn("The agent did not accept the request.", now),
-                    None => Vec::new(),
                 };
-                hub.broadcast_emitted(&mut inner, &session_id, out);
+                match switched {
+                    Some(err) => Some(err),
+                    None => self.start_prompt(session_id, text).await,
+                }
             }
-        });
+            ClientEffect::SetConfig(choice) => {
+                let mut failed = None;
+                if let Some(mode) = choice.permission_mode {
+                    failed = daemon.set_permission_mode(session_id, mode).await.err();
+                }
+                if failed.is_none()
+                    && let Some(level) = choice.thinking_level
+                {
+                    failed = daemon.set_thinking_level(session_id, level).await.err();
+                }
+                if let Some(err) = failed {
+                    // Not a turn: the settings go back to what the daemon has.
+                    tracing::warn!(session = %session_id, code = err.code, message = %err.message, "ahp: settings refused");
+                    let mut inner = self.lock();
+                    let out = match inner.sessions.get_mut(session_id) {
+                        Some(p) => p.revert_config(),
+                        None => Vec::new(),
+                    };
+                    broadcast_all(&mut inner, out);
+                }
+                None
+            }
+            ClientEffect::Cancel => daemon.cancel_session(session_id).await.err(),
+            ClientEffect::Approve {
+                request_id,
+                decision,
+            } => {
+                if let Some(bus) = daemon.get_session_bus(session_id).await {
+                    // `false`: another client answered first; its answer is already on the
+                    // bus and the projection shows it.
+                    let _ = bus.respond_approval(&request_id, decision).await;
+                }
+                None
+            }
+        };
+        if let Some(err) = failed {
+            self.client_turn_failed(session_id, &err);
+        }
+    }
+
+    /// Start a prompt's turn; return when it has begun. A failure before the turn begins is
+    /// returned; a failure of the turn later ends the client's turn when it comes.
+    async fn start_prompt(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+    ) -> Option<zycode_protocol::RpcError> {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let hub = Arc::clone(self);
+        let id = session_id.to_owned();
+        // The prompt call returns when the turn ends; its events come from the bus.
+        let turn =
+            tokio::spawn(async move { hub.daemon.submit_prompt_with(&id, text, started_tx).await });
+        if started_rx.await.is_ok() {
+            let hub = Arc::clone(self);
+            let id = session_id.to_owned();
+            tokio::spawn(async move {
+                if let Ok(Err(err)) = turn.await {
+                    hub.client_turn_failed(&id, &err);
+                }
+            });
+            return None;
+        }
+        // The call ended before a turn began.
+        match turn.await {
+            Ok(Err(err)) => Some(err),
+            _ => None,
+        }
+    }
+
+    /// A daemon call for a client failed: end the client's turn if it is still open.
+    fn client_turn_failed(&self, session_id: &str, err: &zycode_protocol::RpcError) {
+        tracing::warn!(session = %session_id, code = err.code, message = %err.message, "ahp: daemon call failed");
+        let mut inner = self.lock();
+        let now = now_unix_ms();
+        let out = match inner.sessions.get_mut(session_id) {
+            Some(p) => p.fail_client_turn("The agent did not accept the request.", now),
+            None => Vec::new(),
+        };
+        self.broadcast_emitted(&mut inner, session_id, out);
     }
 
     // ---- sessions -----------------------------------------------------------------------
@@ -1002,6 +1165,7 @@ impl AhpHub {
         // Subscribe first, then take the snapshot: events in between are in `rx` with a
         // sequence at or below the snapshot's, and the projection skips them.
         let (_, mut rx) = bus.attach(None, None).await;
+        let pump_bus = Arc::clone(&bus);
         let snapshot = bus.snapshot().await;
         let now = now_unix_ms();
         {
@@ -1023,6 +1187,9 @@ impl AhpHub {
                 .insert(session_id.to_owned(), summary_changes(&summary));
             let meta = p.meta().clone();
             inner.sessions.insert(session_id.to_owned(), p);
+            let (effect_tx, effect_rx) = mpsc::unbounded_channel();
+            inner.effects.insert(session_id.to_owned(), effect_tx);
+            tokio::spawn(Arc::clone(self).run_effects(session_id.to_owned(), effect_rx));
             let count = inner.sessions.len() as i64;
             apply_root(
                 &mut inner,
@@ -1030,7 +1197,7 @@ impl AhpHub {
             );
             learn_agent_options(&mut inner, &meta);
             notify_root(
-                &inner,
+                &mut inner,
                 "root/sessionAdded",
                 json!({ "channel": ROOT_URI, "summary": summary }),
             );
@@ -1046,15 +1213,47 @@ impl AhpHub {
                     res = rx.recv() => match res {
                         Ok(env) => hub.on_event(&session_id, &env),
                         Err(broadcast::error::RecvError::Lagged(n)) => {
-                            // Phase H2 resynchronises clients; H0 keeps the projection
-                            // going and logs the gap.
-                            tracing::warn!(session = %session_id, missed = n, "ahp: session events lagged");
+                            tracing::warn!(session = %session_id, missed = n, "ahp: session events lagged; resynchronising");
+                            let snapshot = pump_bus.snapshot().await;
+                            hub.resync_session(&session_id, &snapshot);
                         }
                         Err(broadcast::error::RecvError::Closed) => break,
                     },
                 }
             }
         });
+    }
+
+    /// The hub missed events of a session: rebuild its projection from a daemon snapshot.
+    /// AHP has no action that replaces a channel's state, so the connections subscribed to
+    /// the session are closed; they reconnect and get snapshots, because no replay may cross
+    /// this point.
+    fn resync_session(&self, session_id: &str, snapshot: &zycode_protocol::SessionStateSnapshot) {
+        let mut inner = self.lock();
+        let now = now_unix_ms();
+        let (session_uri, chat_uri) = match inner.sessions.get_mut(session_id) {
+            Some(p) => {
+                p.resync(snapshot, now);
+                (p.session_uri().to_owned(), p.chat_uri().to_owned())
+            }
+            None => return,
+        };
+        // A number with no action: every client saw less than the floor (a snapshot made
+        // from now on has it as `fromSeq`), so none gets a replay across the rebuild.
+        inner.server_seq += 1;
+        inner.replay_floor = inner.server_seq;
+        let mut closed = 0;
+        for c in inner.conns.values_mut() {
+            if c.subscriptions.contains(&session_uri) || c.subscriptions.contains(&chat_uri) {
+                c.close_for_resync();
+                closed += 1;
+            }
+        }
+        if let Some(meta) = inner.sessions.get(session_id).map(|p| p.meta().clone()) {
+            learn_agent_options(&mut inner, &meta);
+        }
+        self.root_summary_changed(&mut inner, session_id);
+        tracing::info!(session = %session_id, closed, "ahp: session resynchronised");
     }
 
     fn on_event(&self, session_id: &str, env: &EventEnvelope) {
@@ -1237,23 +1436,95 @@ fn next_envelope(
     }
 }
 
-fn broadcast(inner: &HubInner, env: &ActionEnvelope) {
+/// Send an action to the connections subscribed to its channel, and keep it in the replay
+/// log.
+fn broadcast(inner: &mut HubInner, env: &ActionEnvelope) {
     let Ok(params) = serde_json::to_value(env) else {
         return;
     };
-    let frame = notification("action", params);
-    for c in inner.conns.values() {
+    let frame = notification("action", params.clone());
+    for c in inner.conns.values_mut() {
         if c.initialized && c.subscriptions.contains(&env.channel) {
-            let _ = c.tx.send(frame.clone());
+            c.send(frame.clone());
+        }
+    }
+    let bytes = frame.len();
+    inner.log.push_back(Logged {
+        seq: env.server_seq,
+        channel: env.channel.clone(),
+        envelope: params,
+        bytes,
+    });
+    inner.log_bytes += bytes;
+    while inner.log.len() > MAX_LOG_ACTIONS || inner.log_bytes > MAX_LOG_BYTES {
+        let Some(old) = inner.log.pop_front() else {
+            break;
+        };
+        inner.log_bytes -= old.bytes;
+        inner.replay_floor = inner.replay_floor.max(old.seq);
+    }
+}
+
+fn notify_root(inner: &mut HubInner, method: &str, params: Value) {
+    let frame = notification(method, params);
+    for c in inner.conns.values_mut() {
+        if c.initialized && c.subscriptions.contains(ROOT_URI) {
+            c.send(frame.clone());
         }
     }
 }
 
-fn notify_root(inner: &HubInner, method: &str, params: Value) {
-    let frame = notification(method, params);
-    for c in inner.conns.values() {
-        if c.initialized && c.subscriptions.contains(ROOT_URI) {
-            let _ = c.tx.send(frame.clone());
+/// The first `serverSeq` of this run: the clock in milliseconds times 1000, so a later run
+/// starts above any number an earlier one reached (unless it made 1000 actions a
+/// millisecond). Below 2^53 until about the year 2255, so a JavaScript client reads it
+/// exactly.
+fn seq_base() -> u64 {
+    now_unix_ms().saturating_mul(1000)
+}
+
+/// Whether a channel URI names the root or a session or chat the host has now.
+fn channel_exists(inner: &HubInner, channel: &str) -> bool {
+    channel == ROOT_URI
+        || inner
+            .channels
+            .get(channel)
+            .and_then(|id| inner.sessions.get(id))
+            .is_some_and(|p| p.session_uri() == channel || p.chat_uri() == channel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_drops_old_actions_and_raises_the_replay_floor() {
+        let mut inner = HubInner {
+            server_seq: 100,
+            replay_floor: 100,
+            ..HubInner::default()
+        };
+        let action: StateAction = serde_json::from_value(
+            json!({ "type": "root/activeSessionsChanged", "activeSessions": 1 }),
+        )
+        .unwrap();
+        for _ in 0..MAX_LOG_ACTIONS + 10 {
+            let env = next_envelope(&mut inner, ROOT_URI, action.clone(), None, None);
+            broadcast(&mut inner, &env);
         }
+        assert_eq!(inner.log.len(), MAX_LOG_ACTIONS);
+        // Actions 101..=110 were dropped: a client that saw 110 still gets a replay.
+        assert_eq!(inner.replay_floor, 110);
+        assert_eq!(inner.log.front().unwrap().seq, 111);
+        assert_eq!(
+            inner.log_bytes,
+            inner.log.iter().map(|l| l.bytes).sum::<usize>()
+        );
+    }
+
+    #[test]
+    fn the_first_number_is_exact_in_javascript() {
+        let base = seq_base();
+        assert!(base > 1_700_000_000_000_000);
+        assert!(base < (1u64 << 53));
     }
 }
