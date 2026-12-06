@@ -45,11 +45,15 @@
     "virtualWorkspaces": {
       "supported": false,
       "description": "zycode runs a program on the machine that holds your folder. A virtual workspace has no such folder."
+    },
+    "agentsWindow": {
+      "supported": true
     }
   },
   "activationEvents": [
     "onView:zycode.chat",
-    "onView:zycode.sessions"
+    "onView:zycode.sessions",
+    "onStartupFinished"
   ],
   "main": "./dist/extension.js",
   "contributes": {
@@ -159,6 +163,16 @@
         "command": "zycode.chooseAssistantPreset",
         "title": "Choose built-in zycode avatar",
         "category": "zycode"
+      },
+      {
+        "command": "zycode.connectAgentsWindow",
+        "title": "Use zycode in the Agents window",
+        "category": "zycode"
+      },
+      {
+        "command": "zycode.disconnectAgentsWindow",
+        "title": "Stop using zycode in the Agents window",
+        "category": "zycode"
       }
     ],
     "configuration": {
@@ -178,6 +192,18 @@
           "default": [],
           "scope": "machine",
           "markdownDescription": "Arguments for `#zycode.agentPath#`. For a Python install: path `python`, arguments `[\"-m\", \"pi_agent_cli\"]`."
+        },
+        "zycode.daemonPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Absolute path of a `zycode-daemon` program (or a program name found on `PATH`) for `#zycode.agentsWindow.enabled#`. Leave empty to use the bundled program. The daemon must serve AHP (a release after 1.3.0)."
+        },
+        "zycode.agentsWindow.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "application",
+          "markdownDescription": "Use zycode in the VS Code Agents window. When on, zycode starts `zycode-daemon` with its Agent Host Protocol endpoint on `127.0.0.1` (or uses the daemon that runs), and gives VS Code its address and token. Where VS Code lets extensions add an agent host (Insiders with `--enable-proposed-api zycode.zycode`), zycode adds it. Elsewhere zycode asks before it adds an entry to `#chat.remoteAgentHosts#` (the entry holds the token in plain text) and, with the same yes, adds that setting to `#settingsSync.ignoredSettings#`. It also writes `ahp.json` in the daemon folder of the zycode home, so that a daemon that the zycode app or zypi starts serves the endpoint too. Off: zycode removes what it added. Only your user settings can set it."
         },
         "zycode.permissionMode": {
           "type": "string",

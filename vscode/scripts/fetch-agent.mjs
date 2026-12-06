@@ -6,8 +6,7 @@ import path from "node:path";
 
 import { CACHE_DIR, ROOT, loadAssets, readSingleTarGzFile, readZip, sha256File } from "./lib.mjs";
 
-export function assetUrl(assets, target) {
-  const entry = assets.targets[target];
+export function assetUrl(assets, target, entry = assets.targets[target]) {
   return `https://github.com/${assets.repository}/releases/download/${assets.tag}/${entry.asset}`;
 }
 
@@ -28,16 +27,16 @@ async function download(url, destination) {
   }
 }
 
-/** Returns the path of the verified archive in the cache. */
-export async function fetchArchive(target) {
+/** Returns the path of the verified asset in the cache (the agent's archive, or `entry` such as the daemon). */
+export async function fetchArchive(target, which = (targets) => targets[target]) {
   const assets = loadAssets();
-  const entry = assets.targets[target];
+  const entry = which(assets.targets);
   if (!entry) throw new Error(`no agent asset is pinned for target ${target}`);
   const archive = path.join(CACHE_DIR, assets.tag, entry.asset);
   const verified = async () => existsSync(archive) && statSync(archive).size === entry.size && (await sha256File(archive)) === entry.sha256;
   if (!(await verified())) {
-    console.log(`downloading ${assetUrl(assets, target)}`);
-    await download(assetUrl(assets, target), archive);
+    console.log(`downloading ${assetUrl(assets, target, entry)}`);
+    await download(assetUrl(assets, target, entry), archive);
     if (statSync(archive).size !== entry.size) {
       rmSync(archive, { force: true });
       throw new Error(`${entry.asset}: size is not the pinned ${entry.size}`);
@@ -75,5 +74,12 @@ export async function installAgent(target) {
   const program = path.join(bin, entry.program);
   writeFileSync(program, data);
   if (!target.startsWith("win32")) chmodSync(program, 0o755);
+  if (entry.daemon) {
+    // A release asset that is the program itself (no archive).
+    const daemon = await fetchArchive(target, (targets) => targets[target].daemon);
+    const daemonProgram = path.join(bin, entry.daemon.program);
+    writeFileSync(daemonProgram, readFileSync(daemon));
+    if (!target.startsWith("win32")) chmodSync(daemonProgram, 0o755);
+  }
   return program;
 }

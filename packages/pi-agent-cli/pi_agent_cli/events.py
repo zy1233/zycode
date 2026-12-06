@@ -70,6 +70,12 @@ _tool_call_args: dict[str, Any] = {}
 _MAX_TRACKED_TOOL_CALL_ARGS = 512
 
 
+#: ``_meta`` key of a ``tool_call`` (and of a permission request's ``toolCall``) that holds the
+#: tool's own name, such as ``bash`` (ACP extension X12). ACP has no tool-name field, and the
+#: ``title`` is for people.
+TOOL_NAME_META = "pi/toolName"
+
+
 def _cua_tool_title(name: str, args: dict[str, Any]) -> str:
     target = args.get("target")
     pid = target.get("pid") if isinstance(target, dict) else args.get("pid")
@@ -242,8 +248,8 @@ def project_event(
             raw_input=event.args,
             content=content,
         )
-        if field_meta:
-            start.field_meta = field_meta
+        # X12: the tool's own name; ACP's tool_call has no field for it.
+        start.field_meta = {**(field_meta or {}), TOOL_NAME_META: name}
         yield start
         return
 
@@ -305,7 +311,7 @@ def project_event(
             if text:
                 content_list.append(tool_content(text_block(text)))
         else:
-            content_list = _result_content(name, args, event.result)
+            content_list = _result_content(name, args, event.result, event.is_error)
 
         prog = update_tool_call(
             event.tool_call_id,
@@ -377,13 +383,33 @@ def _partial_content(partial: Any) -> list[Any] | None:
     return [tool_content(text_block(text))]
 
 
-def _result_content(tool_name: str, args: Any, result: Any) -> list[Any] | None:
+# The largest file text, in UTF-8 bytes, that a ``write`` result carries in its diff.
+_MAX_WRITE_DIFF_BYTES = 256 * 1024
+
+
+def _result_content(
+    tool_name: str, args: Any, result: Any, is_error: bool = False
+) -> list[Any] | None:
     details = getattr(result, "details", None) if result is not None else None
     path = None
     if isinstance(args, dict):
         path = args.get("path")
     if path is None and isinstance(details, dict):
         path = details.get("path")
+    if is_error and tool_name in {"edit", "write"}:
+        # A failed edit or write changed nothing that a diff could show: its message only.
+        text = _text_from_result(result)
+        return [tool_content(text_block(text))] if text else None
+    if tool_name == "write" and path and isinstance(args, dict):
+        # The new text of the file is the tool's input; the text it replaced is not known here
+        # (``oldText`` absent, as for a new file).
+        content = args.get("content")
+        if isinstance(content, str):
+            if len(content.encode("utf-8")) <= _MAX_WRITE_DIFF_BYTES:
+                return [tool_diff_content(str(path), content)]
+            # Too large to carry: the tool's message as text, not as the file's text.
+            text = _text_from_result(result)
+            return [tool_content(text_block(text))] if text else None
     if tool_name in {"edit", "write"} and path:
         event_details = getattr(result, "event_details", None)
         for source in (event_details, details):
@@ -543,7 +569,7 @@ def project_message_replay(message: Any) -> Iterator[SessionUpdate]:
                 if tc_id and tc_name:
                     tc_title = tool_title(str(tc_name), tc_args)
                     content = None
-                    replay_tool_meta = dict(replay_meta)
+                    replay_tool_meta = {**replay_meta, TOOL_NAME_META: str(tc_name)}
                     if str(tc_name) == "bash":
                         replay_tool_meta["terminal_info"] = {"terminal_id": str(tc_id)}
                         content = [tool_terminal_ref(str(tc_id))]
@@ -592,7 +618,7 @@ def project_message_replay(message: Any) -> Iterator[SessionUpdate]:
                 if txt:
                     content_list.append(tool_content(text_block(txt)))
             elif tc_name and tc_name in {"edit", "write"}:
-                content_list = _result_content(tc_name, details, message)
+                content_list = _result_content(tc_name, details, message, bool(is_err))
             if not content_list and txt:
                 content_list = [tool_content(text_block(txt))]
             status = "failed" if is_err else "completed"

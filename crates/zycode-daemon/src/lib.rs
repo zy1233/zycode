@@ -1,5 +1,6 @@
 //! Independent `zycode-daemon` background service implementing RM-1, RM-2, RM-3, and RM-7.
 
+pub mod ahp;
 pub mod engine;
 pub mod lifecycle;
 pub mod session_bus;
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use thiserror::Error;
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, broadcast, watch};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
     BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, PROTOCOL_VERSION,
@@ -29,7 +30,8 @@ use crate::engine::{MockWorker, PythonAcpWorker, PythonWorkerConfig, SessionWork
 use crate::lifecycle::restrict_socket_permissions;
 use crate::lifecycle::{
     DaemonInstanceLock, LifecycleError, allocate_daemon_ipc_endpoint, cleanup_runtime_files,
-    generate_and_write_token, now_unix_ms, write_discovery_atomic,
+    generate_and_write_ahp_token, generate_and_write_token, now_unix_ms, read_ahp_opt_in,
+    read_remembered_ahp_port, remember_ahp_port, write_discovery_atomic,
 };
 use crate::session_bus::{RingConfig, SessionBus};
 use crate::transport::{serve_ipc_stream, serve_ws_stream};
@@ -60,6 +62,8 @@ pub struct DaemonConfig {
     pub use_mock_engine: bool,
     /// Command used to spawn `pi-python` ACP workers when `use_mock_engine == false`.
     pub python_worker: PythonWorkerConfig,
+    /// Agent Host Protocol endpoint (`None`: off). See [`ahp`].
+    pub ahp: Option<ahp::AhpConfig>,
 }
 
 impl Default for DaemonConfig {
@@ -71,6 +75,7 @@ impl Default for DaemonConfig {
             ring_config: RingConfig::default(),
             use_mock_engine: false,
             python_worker: PythonWorkerConfig::discover(),
+            ahp: None,
         }
     }
 }
@@ -91,6 +96,8 @@ pub struct DaemonState {
     use_mock_engine: bool,
     python_worker: PythonWorkerConfig,
     sessions: Mutex<HashMap<String, ManagedSession>>,
+    /// Ids of sessions as they are created or loaded (the AHP host follows them).
+    session_added_tx: broadcast::Sender<String>,
     shutdown_tx: watch::Sender<bool>,
     _shutdown_rx: watch::Receiver<bool>,
 }
@@ -115,6 +122,11 @@ impl DaemonState {
     pub async fn wait_shutdown(&self) {
         let mut rx = self.shutdown_tx.subscribe();
         let _ = rx.wait_for(|&shutting_down| shutting_down).await;
+    }
+
+    /// Receive the id of each session created or loaded from now on.
+    pub fn subscribe_session_added(&self) -> broadcast::Receiver<String> {
+        self.session_added_tx.subscribe()
     }
 
     pub async fn get_session_bus(&self, session_id: &str) -> Option<Arc<SessionBus>> {
@@ -199,7 +211,7 @@ impl DaemonState {
         let requested_permission_mode = req.permission_mode.clone();
         self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &canonical_cwd)?;
 
-        let meta = SessionMeta {
+        let mut meta = SessionMeta {
             session_id: session_id.clone(),
             cwd: canonical_cwd.clone(),
             status: SessionStatus::Idle,
@@ -208,14 +220,21 @@ impl DaemonState {
             thinking_level: "off".to_owned(),
             permission_mode: req.permission_mode.unwrap_or_else(|| "ask".to_owned()),
             worktree_path: None,
+            models: Vec::new(),
+            thinking_levels: Vec::new(),
+            commands: Vec::new(),
         };
+        let use_mock = engine_choice == "mock" || self.use_mock_engine;
+        if use_mock {
+            crate::engine::mock_agent_options(&mut meta);
+        }
         let bus = Arc::new(SessionBus::new(
             self.daemon_epoch.clone(),
             meta,
             self.ring_config,
         ));
 
-        let worker = if engine_choice == "mock" || self.use_mock_engine {
+        let worker = if use_mock {
             let mock = MockWorker::new(Arc::clone(&bus));
             if let Some(mode) = requested_permission_mode {
                 mock.set_permission_mode(mode)
@@ -251,6 +270,8 @@ impl DaemonState {
                 slot.insert(ManagedSession { bus, worker });
             }
         }
+        drop(sessions);
+        let _ = self.session_added_tx.send(session_id.clone());
 
         Ok(CreateSessionResponse {
             session_id,
@@ -332,7 +353,7 @@ impl DaemonState {
         let requested_permission_mode = req.permission_mode.clone();
         self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &effective_cwd)?;
 
-        let meta = SessionMeta {
+        let mut meta = SessionMeta {
             session_id: session_id.clone(),
             cwd: effective_cwd.clone(),
             status: SessionStatus::Idle,
@@ -341,7 +362,13 @@ impl DaemonState {
             thinking_level: "off".to_owned(),
             permission_mode: req.permission_mode.unwrap_or_else(|| "ask".to_owned()),
             worktree_path: None,
+            models: Vec::new(),
+            thinking_levels: Vec::new(),
+            commands: Vec::new(),
         };
+        if self.use_mock_engine {
+            crate::engine::mock_agent_options(&mut meta);
+        }
         let bus = Arc::new(SessionBus::new(
             self.daemon_epoch.clone(),
             meta,
@@ -396,6 +423,7 @@ impl DaemonState {
             Entry::Vacant(slot) => {
                 let final_cwd = bus.snapshot().await.session_meta.cwd;
                 slot.insert(ManagedSession { bus, worker });
+                let _ = self.session_added_tx.send(session_id.clone());
                 Ok(zycode_protocol::LoadSessionResponse {
                     session_id,
                     daemon_epoch: self.daemon_epoch.clone(),
@@ -411,6 +439,21 @@ impl DaemonState {
         let worker = self.clone_worker(session_id).await?;
         worker
             .submit_prompt(text)
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
+    /// `submit_prompt`, telling `started` when the turn has begun (see
+    /// `SessionWorker::submit_prompt_with`).
+    pub async fn submit_prompt_with(
+        &self,
+        session_id: &str,
+        text: String,
+        started: crate::engine::TurnStarted,
+    ) -> Result<String, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .submit_prompt_with(text, Some(started))
             .await
             .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
     }
@@ -476,6 +519,39 @@ impl DaemonState {
         })
     }
 
+    /// Choose the session's model: one of the ids in its `SessionMeta::models`.
+    pub async fn set_model(&self, session_id: &str, model: String) -> Result<String, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker.set_model(model).await.map_err(|e| match e {
+            crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
+            other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
+        })
+    }
+
+    /// Close a session that nothing was said in and that no other client follows: its agent
+    /// stops and the daemon forgets it. `max_subscribers` is the number of event
+    /// subscriptions the caller itself holds. Returns `false`, changing nothing, when the
+    /// session has messages, runs a turn, or has other subscribers.
+    pub async fn close_unused_session(
+        &self,
+        session_id: &str,
+        max_subscribers: usize,
+    ) -> Result<bool, RpcError> {
+        let mut guard = self.sessions.lock().await;
+        let managed = guard.get(session_id).ok_or_else(|| {
+            RpcError::new(
+                error_codes::SESSION_NOT_FOUND,
+                format!("session not found: {session_id}"),
+            )
+        })?;
+        if !managed.bus.is_unused().await || managed.bus.subscriber_count() > max_subscribers {
+            return Ok(false);
+        }
+        // Dropping the worker stops the agent process (`kill_on_drop`).
+        guard.remove(session_id);
+        Ok(true)
+    }
+
     async fn clone_session(
         &self,
         session_id: &str,
@@ -497,6 +573,37 @@ impl DaemonState {
     async fn clone_worker(&self, session_id: &str) -> Result<SessionWorker, RpcError> {
         Ok(self.clone_session(session_id).await?.1)
     }
+}
+
+/// Bind the AHP listener on `127.0.0.1`. A port set with `--ahp-port` (`explicit`) must be
+/// free. Otherwise the order is: the port asked for, the remembered port of the last
+/// endpoint (so VS Code keeps one address), then a port from the OS.
+async fn bind_ahp_listener(
+    home: &std::path::Path,
+    port: u16,
+    explicit: bool,
+) -> std::io::Result<TcpListener> {
+    if explicit && port != 0 {
+        return TcpListener::bind(("127.0.0.1", port)).await;
+    }
+    let mut tries = Vec::new();
+    if port != 0 {
+        tries.push(port);
+    }
+    if let Some(remembered) = read_remembered_ahp_port(home)
+        && !tries.contains(&remembered)
+    {
+        tries.push(remembered);
+    }
+    for candidate in tries {
+        match TcpListener::bind(("127.0.0.1", candidate)).await {
+            Ok(listener) => return Ok(listener),
+            Err(err) => {
+                tracing::info!(port = candidate, %err, "AHP port not free; trying the next");
+            }
+        }
+    }
+    TcpListener::bind(("127.0.0.1", 0)).await
 }
 
 /// Running `zycode-daemon` server instance holding the single-instance lock and listeners.
@@ -524,6 +631,39 @@ impl DaemonServer {
         let ws_listener = TcpListener::bind(("127.0.0.1", config.ws_port)).await?;
         let ws_port = ws_listener.local_addr()?.port();
 
+        // Optional AHP endpoint (VS Code Agents window): own token file, own port. On with
+        // `--ahp` (config), or with the user's opt-in in `<home>/daemon/ahp.json`, so that a
+        // daemon that the desktop app or zypi starts serves it too.
+        let ahp_wanted = match &config.ahp {
+            Some(ahp_config) => Some((ahp_config.clone(), true)),
+            None => match read_ahp_opt_in(&home) {
+                Ok(Some(opt_in)) => Some((
+                    ahp::AhpConfig {
+                        port: opt_in.port,
+                        ..Default::default()
+                    },
+                    false,
+                )),
+                Ok(None) => None,
+                Err(reason) => {
+                    tracing::warn!(%reason, "ahp.json is not valid; no AHP endpoint");
+                    None
+                }
+            },
+        };
+        let ahp_bound = match ahp_wanted {
+            Some((ahp_config, explicit)) => {
+                let ahp_token = generate_and_write_ahp_token(&home)?;
+                let listener = bind_ahp_listener(&home, ahp_config.port, explicit).await?;
+                let port = listener.local_addr()?.port();
+                if let Err(err) = remember_ahp_port(&home, port) {
+                    tracing::warn!(%err, "could not remember the AHP port");
+                }
+                Some((ahp_config, ahp_token, listener, port))
+            }
+            None => None,
+        };
+
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = Arc::new(DaemonState {
             home: home.clone(),
@@ -535,6 +675,7 @@ impl DaemonServer {
             use_mock_engine: config.use_mock_engine,
             python_worker: config.python_worker,
             sessions: Mutex::new(HashMap::new()),
+            session_added_tx: broadcast::channel(256).0,
             shutdown_tx,
             _shutdown_rx: shutdown_rx,
         });
@@ -627,6 +768,13 @@ impl DaemonServer {
             }));
         }
 
+        let mut ahp_port = None;
+        if let Some((ahp_config, ahp_token, listener, port)) = ahp_bound {
+            let hub = ahp::AhpHub::new(Arc::clone(&state), ahp_token, &ahp_config);
+            tasks.push(tokio::spawn(hub.run(listener)));
+            ahp_port = Some(port);
+        }
+
         // RM-2 decoupled idle exit task: never exits while active turns, pending approvals, or attached clients exist.
         if let Some(idle_timeout) = config.idle_timeout {
             let idle_state = Arc::clone(&state);
@@ -664,6 +812,8 @@ impl DaemonServer {
             ipc_endpoint,
             ws_port,
             started_at_ms: now_unix_ms(),
+            ahp_port,
+            ahp_path: ahp_port.map(|_| ahp::AHP_PATH.to_owned()),
         };
         write_discovery_atomic(&home, &discovery)?;
 
@@ -715,5 +865,46 @@ impl Drop for DaemonServer {
             task.abort();
         }
         cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn free_port() -> u16 {
+        let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        probe.local_addr().unwrap().port()
+    }
+
+    /// Review of PR 167, finding 3: the AHP endpoint listens on the loopback address only,
+    /// whichever way its port is chosen.
+    #[tokio::test]
+    async fn the_ahp_listener_binds_the_loopback_address_only() {
+        let home = tempfile::tempdir().unwrap();
+        let explicit = free_port();
+        let listener = bind_ahp_listener(home.path(), explicit, true)
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        assert!(addr.ip().is_loopback() && addr.port() == explicit, "{addr}");
+        drop(listener);
+
+        let remembered = free_port();
+        crate::lifecycle::remember_ahp_port(home.path(), remembered).unwrap();
+        let listener = bind_ahp_listener(home.path(), 0, false).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        assert!(
+            addr.ip().is_loopback() && addr.port() == remembered,
+            "{addr}"
+        );
+
+        // The remembered port is taken now: the OS gives one.
+        let other = bind_ahp_listener(home.path(), 0, false).await.unwrap();
+        let addr = other.local_addr().unwrap();
+        assert!(
+            addr.ip().is_loopback() && addr.port() != remembered,
+            "{addr}"
+        );
     }
 }

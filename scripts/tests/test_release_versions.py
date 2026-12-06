@@ -119,6 +119,28 @@ def test_chat_gateway_carries_the_release_version():
     assert f"pi-agent-cli-lc>={_release_version()},<2" in project["dependencies"]
 
 
+# Every Python package of the repository ships with the release. PyPI publish skips a version that
+# exists, so a package left at the old version would be skipped with no error.
+PYTHON_MANIFESTS = sorted(
+    [REPO_ROOT / "pyproject.toml", *(REPO_ROOT / "packages").glob("*/pyproject.toml")]
+)
+
+
+def test_the_python_manifests_are_found():
+    assert len(PYTHON_MANIFESTS) >= 10, PYTHON_MANIFESTS
+
+
+@pytest.mark.parametrize(
+    "manifest", PYTHON_MANIFESTS, ids=lambda p: str(p.parent.relative_to(REPO_ROOT)) or "root"
+)
+def test_python_package_carries_the_release_version(manifest: Path):
+    version = _toml(manifest)["project"]["version"]
+    assert version == _release_version(), (
+        f"{manifest.relative_to(REPO_ROOT)} is {version} but pi-agent-cli-lc is "
+        f"{_release_version()}: PyPI publish would skip it, or ship the wrong release."
+    )
+
+
 def test_no_workflow_sets_grok_version():
     setting = [
         path.name

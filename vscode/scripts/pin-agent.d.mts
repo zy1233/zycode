@@ -3,7 +3,17 @@ export interface AgentAssets {
   tag: string;
   repository: string;
   pythonPackages: string[];
-  targets: Record<string, { asset: string; size: number; sha256: string; program: string }>;
+  targets: Record<
+    string,
+    {
+      asset: string;
+      size: number;
+      sha256: string;
+      program: string;
+      /** The zycode-daemon of the same release (decision D8), when pinned. */
+      daemon?: { asset: string; size: number; sha256: string; program: string };
+    }
+  >;
 }
 export function pinnedAssets(
   current: AgentAssets,

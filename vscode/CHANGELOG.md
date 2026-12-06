@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **zycode in the VS Code Agents window (preview, off by default).** The setting `zycode.agentsWindow.enabled` (user settings) and the commands **zycode: Use zycode in the Agents window** and **zycode: Stop using zycode in the Agents window**. When on, the extension starts `zycode-daemon` with its Agent Host Protocol endpoint (or uses the daemon that runs) and gives VS Code its address and token: with the proposed API `remoteAgentHost` where VS Code allows it, else, after a question, as an entry in `chat.remoteAgentHosts`, with `chat.remoteAgentHosts` added to `settingsSync.ignoredSettings`. Off removes what it added. See the README. The new setting `zycode.daemonPath` names a daemon program; a package bundles the daemon only from the next agent release, for all five targets.
+- With the daemon of agent release 1.4.0, the Agents window also shows the live output of a `bash` call in an output terminal (the command takes no input) and lists the files the agent changed in the session's **Changes** panel, for the session and for each turn.
+- The extension now activates when VS Code starts (`onStartupFinished`), for the Agents window. It starts the chat agent only when a zycode view shows, as before; with the setting off, a start of VS Code starts nothing.
+
 ## 1.16.0
 
 Stable release. It follows 1.14.0 and bundles agent 1.3.0 (1.14.0 had agent 1.2.0). A user of 1.14.0 gets it as an update. It is published after the Release `v1.3.0`: the pins of the agent archives come from that release (`npm run pin-agent -- v1.3.0`), and the publish job refuses a run whose bundled agent is not the release of the repository.

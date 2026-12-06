@@ -1,0 +1,15 @@
+{
+  "name": "zycode-ahp-conformance",
+  "private": true,
+  "description": "The zycode daemon's AHP endpoint, driven by the official TypeScript AHP client.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test conformance.test.mjs"
+  },
+  "devDependencies": {
+    "@microsoft/agent-host-protocol": "1.1.0"
+  }
+}

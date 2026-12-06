@@ -8,7 +8,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 use zycode_protocol::{
-    DaemonDiscovery, daemon_dir, daemon_discovery_path, daemon_lock_path, daemon_token_path,
+    DaemonDiscovery, ahp_port_path, ahp_settings_path, ahp_token_path, daemon_dir,
+    daemon_discovery_path, daemon_lock_path, daemon_token_path,
 };
 
 #[derive(Debug, Error)]
@@ -74,6 +75,86 @@ pub fn generate_and_write_token(home: &Path) -> Result<String, LifecycleError> {
     let path = daemon_token_path(home);
     atomic_write_private(&path, format!("{token}\n").as_bytes())?;
     Ok(token)
+}
+
+/// The AHP endpoint token in `<home>/daemon/ahp.token` (same file rules as `daemon.token`:
+/// 256 bits, written atomically, owner-only).
+///
+/// Unlike `daemon.token`, a valid existing token is kept across daemon restarts: VS Code
+/// keeps it in `chat.remoteAgentHosts`. To rotate it, delete the file and restart the daemon.
+pub fn generate_and_write_ahp_token(home: &Path) -> Result<String, LifecycleError> {
+    ensure_daemon_dir(home)?;
+    let path = ahp_token_path(home);
+    if let Ok(existing) = fs::read_to_string(&path) {
+        let existing = existing.trim();
+        if existing.len() == 64 && existing.bytes().all(|b| b.is_ascii_hexdigit()) {
+            // Write it again so the file rules hold even if someone loosened them.
+            atomic_write_private(&path, format!("{existing}\n").as_bytes())?;
+            return Ok(existing.to_owned());
+        }
+    }
+    let mut raw = [0u8; 32];
+    getrandom::fill(&mut raw).map_err(|e| LifecycleError::Entropy(e.to_string()))?;
+    let token = hex::encode(raw);
+    atomic_write_private(&path, format!("{token}\n").as_bytes())?;
+    Ok(token)
+}
+
+/// The opt-in of `<home>/daemon/ahp.json`: serve AHP, on `port` (`0`: the remembered port,
+/// else one from the OS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AhpOptIn {
+    pub port: u16,
+}
+
+/// Read `<home>/daemon/ahp.json`. `Ok(None)`: no file, or `"enabled"` is not `true`.
+/// `Err`: the file exists but is not valid; the caller logs the reason and serves no AHP
+/// (an endpoint opens only on a clear yes).
+pub fn read_ahp_opt_in(home: &Path) -> Result<Option<AhpOptIn>, String> {
+    let path = ahp_settings_path(home);
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    };
+    let value: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|err| format!("{}: not JSON ({err})", path.display()))?;
+    let Some(object) = value.as_object() else {
+        return Err(format!("{}: not a JSON object", path.display()));
+    };
+    let enabled = match object.get("enabled") {
+        None => false,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(_) => {
+            return Err(format!(
+                "{}: \"enabled\" is not true or false",
+                path.display()
+            ));
+        }
+    };
+    if !enabled {
+        return Ok(None);
+    }
+    let port = match object.get("port") {
+        None | Some(serde_json::Value::Null) => 0,
+        Some(v) => v
+            .as_u64()
+            .and_then(|p| u16::try_from(p).ok())
+            .ok_or_else(|| format!("{}: \"port\" is not a port number", path.display()))?,
+    };
+    Ok(Some(AhpOptIn { port }))
+}
+
+/// The port of the last AHP endpoint (`<home>/daemon/ahp.port`), if the file holds one.
+pub fn read_remembered_ahp_port(home: &Path) -> Option<u16> {
+    let raw = fs::read_to_string(ahp_port_path(home)).ok()?;
+    raw.trim().parse::<u16>().ok().filter(|p| *p != 0)
+}
+
+/// Remember the port of this AHP endpoint for the next daemon start.
+pub fn remember_ahp_port(home: &Path, port: u16) -> Result<(), LifecycleError> {
+    ensure_daemon_dir(home)?;
+    atomic_write_private(&ahp_port_path(home), format!("{port}\n").as_bytes())
 }
 
 /// Constant-time comparison of two authentication tokens.

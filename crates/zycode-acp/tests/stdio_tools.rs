@@ -232,15 +232,23 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
     assert_eq!(params["toolCall"]["title"], "write");
     assert_eq!(params["toolCall"]["kind"], "edit");
     assert_eq!(params["toolCall"]["rawInput"]["path"], "out.txt");
+    // X12: the tool's own name, on the question and on the tool call.
+    assert_eq!(params["toolCall"]["_meta"]["pi/toolName"], "write");
     assert_eq!(params["options"][0]["optionId"], "allow-once");
     assert_eq!(params["options"][1]["optionId"], "reject-once");
 
     let starts = client.updates("tool_call");
     assert_eq!(starts[0]["title"], "write out.txt");
     assert_eq!(starts[0]["status"], "pending");
+    assert_eq!(starts[0]["_meta"]["pi/toolName"], "write");
     let ends = client.updates("tool_call_update");
     let last = ends.last().unwrap();
     assert_eq!(last["status"], "completed");
+    // The diff of a `write` has the text it wrote (no `oldText`), not its status message.
+    assert_eq!(
+        last["content"],
+        json!([{"type": "diff", "path": "out.txt", "newText": "hello\n"}])
+    );
     assert_eq!(
         client.updates("agent_message_chunk").last().unwrap()["content"]["text"],
         "done"
@@ -298,9 +306,11 @@ async fn a_rejected_call_does_not_run() {
     assert!(!home.path().join("work/out.txt").exists());
     let last = client.updates("tool_call_update").last().unwrap().clone();
     assert_eq!(last["status"], "failed");
-    // As in pi-python, an edit or write result shows as a diff of its path, even an error.
-    assert_eq!(last["content"][0]["type"], "diff");
-    assert_eq!(last["content"][0]["newText"], "User denied permission");
+    // As in pi-python: a failed `write` wrote nothing, so it has its message and no diff.
+    assert_eq!(
+        last["content"],
+        json!([{"type": "content", "content": {"type": "text", "text": "User denied permission"}}])
+    );
     assert_eq!(client.close().await, 0);
 }
 
