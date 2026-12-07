@@ -53,16 +53,6 @@ from pi_agent_core.types import (
     TurnStartEvent,
 )
 from pi_agent_core.validation import validate_tool_arguments
-from pi_agent_harness.compaction import (
-    CompactionSettings,
-    collect_entries_for_branch_summary,
-    compact_preparation,
-    create_branch_summary,
-    estimate_context_tokens,
-    prepare_branch_entries,
-    prepare_compaction,
-    should_compact,
-)
 from pi_agent_harness.messages import CustomMessage, harness_convert_to_llm
 from pi_agent_harness.prompt_templates import substitute_args
 from pi_agent_harness.session.file_lock import RUN_WAIT_SECONDS
@@ -79,6 +69,7 @@ from pi_agent_harness.types import (
     BeforeProviderPayloadEvent,
     BeforeProviderRequestEvent,
     CompactionResult,
+    CompactionSettings,
     ContextEvent,
     CustomEntry,
     CustomMessageEntry,
@@ -2159,6 +2150,8 @@ class AgentHarness:
         if not self.compaction.auto_compact or self.phase != "turn":
             return
         try:
+            from pi_agent_harness.compaction import estimate_context_tokens, should_compact
+
             context = await self.session.build_context()
             tokens = estimate_context_tokens(context.messages)
             if should_compact(tokens, self.model.context_window, self.compaction):
@@ -2177,6 +2170,8 @@ class AgentHarness:
         custom_instructions: str | None = None,
         signal: Any | None = None,
     ) -> CompactionResult:
+        from pi_agent_harness.compaction import compact_preparation, prepare_compaction
+
         preparation = prepare_compaction(await self.session.get_branch(), self.compaction)
         if preparation is None:
             raise AgentHarnessError("compaction", "Nothing to compact")
@@ -2279,6 +2274,12 @@ class AgentHarness:
         branch_summary = hook_summary
         summary_text: str | None = None
         if summarize and branch_summary is None:
+            from pi_agent_harness.compaction import (
+                collect_entries_for_branch_summary,
+                create_branch_summary,
+                prepare_branch_entries,
+            )
+
             abandoned = collect_entries_for_branch_summary(
                 await self.session.get_entries(), old_leaf_id, target_id
             )

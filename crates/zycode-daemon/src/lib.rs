@@ -25,7 +25,10 @@ use zycode_protocol::{
     resolve_home,
 };
 
-use crate::engine::{MockWorker, PythonAcpWorker, PythonWorkerConfig, SessionWorker};
+use crate::engine::{
+    EngineError, MockWorker, PreparedPythonChild, PythonAcpWorker, PythonWorkerConfig,
+    SessionWorker, validate_initial_permission_mode,
+};
 #[cfg(unix)]
 use crate::lifecycle::restrict_socket_permissions;
 use crate::lifecycle::{
@@ -96,6 +99,7 @@ pub struct DaemonState {
     use_mock_engine: bool,
     python_worker: PythonWorkerConfig,
     sessions: Mutex<HashMap<String, ManagedSession>>,
+    standby: Mutex<Option<JoinHandle<Result<PreparedPythonChild, EngineError>>>>,
     /// Ids of sessions as they are created or loaded (the AHP host follows them).
     session_added_tx: broadcast::Sender<String>,
     shutdown_tx: watch::Sender<bool>,
@@ -108,6 +112,57 @@ impl DaemonState {
             "mock"
         } else {
             "python"
+        }
+    }
+
+    /// Pre-warm one ACP worker process in the background when using the Python engine.
+    pub async fn ensure_warm_standby(&self) {
+        if self.use_mock_engine || self.is_shutting_down() {
+            return;
+        }
+        let mut guard = self.standby.lock().await;
+        if guard.is_some() || self.is_shutting_down() {
+            return;
+        }
+        let cfg = self.python_worker.clone();
+        let home = self.home.clone();
+        *guard = Some(tokio::spawn(async move {
+            PreparedPythonChild::spawn_and_initialize(&cfg, &home).await
+        }));
+    }
+
+    async fn take_or_spawn_prepared_worker(&self) -> Result<PreparedPythonChild, EngineError> {
+        let standby = self.standby.lock().await.take();
+        if let Some(handle) = standby
+            && let Ok(Ok(mut child)) = handle.await
+        {
+            if child.is_alive_for(&self.home) {
+                return Ok(child);
+            }
+            child.shutdown().await;
+        }
+        PreparedPythonChild::spawn_and_initialize(&self.python_worker, &self.home).await
+    }
+
+    pub async fn clear_standby(&self) {
+        let standby = self.standby.lock().await.take();
+        if let Some(handle) = standby {
+            if handle.is_finished() {
+                if let Ok(Ok(mut prepared)) = handle.await {
+                    prepared.shutdown().await;
+                }
+            } else {
+                handle.abort();
+                let _ = handle.await;
+            }
+        }
+    }
+
+    pub fn abort_standby_sync(&self) {
+        if let Ok(mut guard) = self.standby.try_lock()
+            && let Some(handle) = guard.take()
+        {
+            handle.abort();
         }
     }
 
@@ -243,16 +298,25 @@ impl DaemonState {
             }
             SessionWorker::Mock(mock)
         } else {
-            let py = PythonAcpWorker::start(
-                &self.python_worker,
-                &self.home,
+            validate_initial_permission_mode(requested_permission_mode.as_deref())
+                .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
+            let prepared = self
+                .take_or_spawn_prepared_worker()
+                .await
+                .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            let py = PythonAcpWorker::from_prepared(
+                prepared,
+                &self.python_worker.program,
                 Path::new(&canonical_cwd),
                 session_id.clone(),
                 Arc::clone(&bus),
                 requested_permission_mode.as_deref(),
+                false,
             )
-            .await
-            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            .await;
+            // The standby was taken: make the next one also when the session failed.
+            self.ensure_warm_standby().await;
+            let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             SessionWorker::Python(py)
         };
 
@@ -395,16 +459,25 @@ impl DaemonState {
             }
             SessionWorker::Mock(mock)
         } else {
-            let py = PythonAcpWorker::load(
-                &self.python_worker,
-                &self.home,
+            validate_initial_permission_mode(requested_permission_mode.as_deref())
+                .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
+            let prepared = self
+                .take_or_spawn_prepared_worker()
+                .await
+                .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            let py = PythonAcpWorker::from_prepared(
+                prepared,
+                &self.python_worker.program,
                 Path::new(&effective_cwd),
                 session_id.clone(),
                 Arc::clone(&bus),
                 requested_permission_mode.as_deref(),
+                true,
             )
-            .await
-            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            .await;
+            // The standby was taken: make the next one also when the load failed.
+            self.ensure_warm_standby().await;
+            let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             SessionWorker::Python(py)
         };
 
@@ -675,6 +748,7 @@ impl DaemonServer {
             use_mock_engine: config.use_mock_engine,
             python_worker: config.python_worker,
             sessions: Mutex::new(HashMap::new()),
+            standby: Mutex::new(None),
             session_added_tx: broadcast::channel(256).0,
             shutdown_tx,
             _shutdown_rx: shutdown_rx,
@@ -816,6 +890,7 @@ impl DaemonServer {
             ahp_path: ahp_port.map(|_| ahp::AHP_PATH.to_owned()),
         };
         write_discovery_atomic(&home, &discovery)?;
+        state.ensure_warm_standby().await;
 
         Ok(Self {
             _lock: lock,
@@ -843,6 +918,7 @@ impl DaemonServer {
         for task in self.tasks.drain(..) {
             let _ = task.await;
         }
+        self.state.clear_standby().await;
         self.state.sessions.lock().await.clear();
         cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
     }
@@ -853,6 +929,7 @@ impl DaemonServer {
         for task in self.tasks.drain(..) {
             let _ = task.await;
         }
+        self.state.clear_standby().await;
         self.state.sessions.lock().await.clear();
         cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
     }
@@ -861,6 +938,7 @@ impl DaemonServer {
 impl Drop for DaemonServer {
     fn drop(&mut self) {
         self.state.request_shutdown();
+        self.state.abort_standby_sync();
         for task in &self.tasks {
             task.abort();
         }

@@ -82,4 +82,22 @@ describe("prepareBundledBinary", () => {
   it("does nothing on Windows", async () => {
     expect(await prepareBundledBinary("C:\\nowhere\\agent.exe", "win32")).toBeUndefined();
   });
+
+  it("sets exec bit on zycode-agent and bundled _internal pi-sandbox-child on POSIX", async () => {
+    if (process.platform === "win32") return;
+    const dir = tempDir(dirs, "onedir-bin-");
+    const childDir = path.join(dir, "_internal", "pi_agent_core", "sandbox", "frozen-child");
+    mkdirSync(childDir, { recursive: true });
+    const agent = path.join(dir, "zycode-agent");
+    const child = path.join(childDir, "pi-sandbox-child");
+    writeFileSync(agent, "agent");
+    writeFileSync(child, "child");
+    chmodSync(agent, 0o644);
+    chmodSync(child, 0o644);
+
+    const problem = await prepareBundledBinary(agent, process.platform);
+    expect(problem).toBeUndefined();
+    expect(statSync(agent).mode & 0o111).not.toBe(0);
+    expect(statSync(child).mode & 0o111).not.toBe(0);
+  });
 });

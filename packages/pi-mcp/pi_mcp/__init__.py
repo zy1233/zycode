@@ -44,11 +44,11 @@ def activate(pi: ExtensionAPI) -> None:
     except RuntimeError:  # no harness behind this API (a test, a bare registry)
         servers = ()
 
-    from pi_mcp.manager import Manager
-    from pi_mcp.settings import Settings
-
-    manager = Manager(pi, servers, settings=Settings.from_env())
     if servers:
+        from pi_mcp.manager import Manager
+        from pi_mcp.settings import Settings
+
+        manager = Manager(pi, servers, settings=Settings.from_env())
         pi.claim_client_mcp_servers([server.name for server in servers])
 
         def on_session_start(_event: Any) -> None:
@@ -61,8 +61,16 @@ def activate(pi: ExtensionAPI) -> None:
         pi.add_turn_barrier(manager.wait_started)
         pi.register_cleanup(manager.close)
 
-    async def mcp_command(args: str) -> None:
-        pi.send_message(await manager.command(args))
+        async def mcp_command(args: str) -> None:
+            pi.send_message(await manager.command(args))
+    else:
+
+        async def mcp_command(args: str) -> None:
+            from pi_mcp.manager import Manager
+            from pi_mcp.settings import Settings
+
+            manager = Manager(pi, (), settings=Settings.from_env())
+            pi.send_message(await manager.command(args))
 
     pi.register_command(
         "mcp",

@@ -1,73 +1,151 @@
 """AgentHarness runtime package built on top of pi-agent-core."""
 
-from pi_agent_core.messages import AssistantMessage, ToolResultMessage, UserMessage
-from pi_agent_harness.agent_harness import AgentHarness, BtwContextSnapshot
-from pi_agent_harness.env import LocalExecutionEnv
-from pi_agent_harness.prompt_templates import (
-    load_prompt_templates,
-    parse_command_args,
-    substitute_args,
-)
-from pi_agent_harness.session import (
-    DeferredJsonlSessionStorage,
-    JsonlRepoFs,
-    JsonlSessionPage,
-    JsonlSessionRepo,
-    JsonlSessionStorage,
-    JsonlStorageFs,
-    MemorySessionRepo,
-    MemorySessionStorage,
-    Session,
-    build_session_context,
-    load_jsonl_session_metadata,
-    uuid7,
-)
-from pi_agent_harness.skills import (
-    format_skill_invocation,
-    format_skills_for_system_prompt,
-    load_skills,
-    load_sourced_skills,
-    skill_invocation_command,
-)
-from pi_agent_harness.system_prompt import build_harness_system_prompt
-from pi_agent_harness.types import (
-    ActiveToolsChangeEntry,
-    AgentHarnessError,
-    AgentHarnessResources,
-    AgentHarnessStreamOptions,
-    AgentMessageProtocol,
-    BranchSummaryEntry,
-    BranchSummaryError,
-    CompactionEntry,
-    CompactionError,
-    CompactionPreparation,
-    CompactionResult,
-    CompactionSettings,
-    CustomEntry,
-    CustomMessageEntry,
-    ExecutionEnv,
-    ExecutionError,
-    FileError,
-    FileInfo,
-    FileSystem,
-    JsonlSessionMetadata,
-    LabelEntry,
-    LeafEntry,
-    MessageEntry,
-    ModelChangeEntry,
-    PromptTemplate,
-    SessionContext,
-    SessionError,
-    SessionInfoEntry,
-    SessionMetadata,
-    SessionStorage,
-    SessionTreeEntry,
-    Shell,
-    Skill,
-    SkillDiagnostic,
-    SkillLoadResult,
-    ThinkingLevelChangeEntry,
-)
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pi_agent_core.messages import AssistantMessage, ToolResultMessage, UserMessage
+    from pi_agent_harness.agent_harness import AgentHarness, BtwContextSnapshot
+    from pi_agent_harness.env import LocalExecutionEnv
+    from pi_agent_harness.prompt_templates import (
+        load_prompt_templates,
+        parse_command_args,
+        substitute_args,
+    )
+    from pi_agent_harness.session import (
+        DeferredJsonlSessionStorage,
+        JsonlRepoFs,
+        JsonlSessionPage,
+        JsonlSessionRepo,
+        JsonlSessionStorage,
+        JsonlStorageFs,
+        MemorySessionRepo,
+        MemorySessionStorage,
+        Session,
+        build_session_context,
+        load_jsonl_session_metadata,
+        uuid7,
+    )
+    from pi_agent_harness.skills import (
+        format_skill_invocation,
+        format_skills_for_system_prompt,
+        load_skills,
+        load_sourced_skills,
+        skill_invocation_command,
+    )
+    from pi_agent_harness.system_prompt import build_harness_system_prompt
+    from pi_agent_harness.types import (
+        ActiveToolsChangeEntry,
+        AgentHarnessError,
+        AgentHarnessResources,
+        AgentHarnessStreamOptions,
+        AgentMessageProtocol,
+        BranchSummaryEntry,
+        BranchSummaryError,
+        CompactionEntry,
+        CompactionError,
+        CompactionPreparation,
+        CompactionResult,
+        CompactionSettings,
+        CustomEntry,
+        CustomMessageEntry,
+        ExecutionEnv,
+        ExecutionError,
+        FileError,
+        FileInfo,
+        FileSystem,
+        JsonlSessionMetadata,
+        LabelEntry,
+        LeafEntry,
+        MessageEntry,
+        ModelChangeEntry,
+        PromptTemplate,
+        SessionContext,
+        SessionError,
+        SessionInfoEntry,
+        SessionMetadata,
+        SessionStorage,
+        SessionTreeEntry,
+        Shell,
+        Skill,
+        SkillDiagnostic,
+        SkillLoadResult,
+        ThinkingLevelChangeEntry,
+    )
+
+_EXPORTS: dict[str, tuple[str, str]] = {
+    "AssistantMessage": ("pi_agent_core.messages", "AssistantMessage"),
+    "ToolResultMessage": ("pi_agent_core.messages", "ToolResultMessage"),
+    "UserMessage": ("pi_agent_core.messages", "UserMessage"),
+    "AgentHarness": ("pi_agent_harness.agent_harness", "AgentHarness"),
+    "BtwContextSnapshot": ("pi_agent_harness.agent_harness", "BtwContextSnapshot"),
+    "LocalExecutionEnv": ("pi_agent_harness.env", "LocalExecutionEnv"),
+    "load_prompt_templates": ("pi_agent_harness.prompt_templates", "load_prompt_templates"),
+    "parse_command_args": ("pi_agent_harness.prompt_templates", "parse_command_args"),
+    "substitute_args": ("pi_agent_harness.prompt_templates", "substitute_args"),
+    "DeferredJsonlSessionStorage": ("pi_agent_harness.session", "DeferredJsonlSessionStorage"),
+    "JsonlRepoFs": ("pi_agent_harness.session", "JsonlRepoFs"),
+    "JsonlSessionPage": ("pi_agent_harness.session", "JsonlSessionPage"),
+    "JsonlSessionRepo": ("pi_agent_harness.session", "JsonlSessionRepo"),
+    "JsonlSessionStorage": ("pi_agent_harness.session", "JsonlSessionStorage"),
+    "JsonlStorageFs": ("pi_agent_harness.session", "JsonlStorageFs"),
+    "MemorySessionRepo": ("pi_agent_harness.session", "MemorySessionRepo"),
+    "MemorySessionStorage": ("pi_agent_harness.session", "MemorySessionStorage"),
+    "Session": ("pi_agent_harness.session", "Session"),
+    "build_session_context": ("pi_agent_harness.session", "build_session_context"),
+    "load_jsonl_session_metadata": ("pi_agent_harness.session", "load_jsonl_session_metadata"),
+    "uuid7": ("pi_agent_harness.session", "uuid7"),
+    "format_skill_invocation": ("pi_agent_harness.skills", "format_skill_invocation"),
+    "format_skills_for_system_prompt": (
+        "pi_agent_harness.skills",
+        "format_skills_for_system_prompt",
+    ),
+    "load_skills": ("pi_agent_harness.skills", "load_skills"),
+    "load_sourced_skills": ("pi_agent_harness.skills", "load_sourced_skills"),
+    "skill_invocation_command": ("pi_agent_harness.skills", "skill_invocation_command"),
+    "build_harness_system_prompt": (
+        "pi_agent_harness.system_prompt",
+        "build_harness_system_prompt",
+    ),
+    "ActiveToolsChangeEntry": ("pi_agent_harness.types", "ActiveToolsChangeEntry"),
+    "AgentHarnessError": ("pi_agent_harness.types", "AgentHarnessError"),
+    "AgentHarnessResources": ("pi_agent_harness.types", "AgentHarnessResources"),
+    "AgentHarnessStreamOptions": ("pi_agent_harness.types", "AgentHarnessStreamOptions"),
+    "AgentMessageProtocol": ("pi_agent_harness.types", "AgentMessageProtocol"),
+    "BranchSummaryEntry": ("pi_agent_harness.types", "BranchSummaryEntry"),
+    "BranchSummaryError": ("pi_agent_harness.types", "BranchSummaryError"),
+    "CompactionEntry": ("pi_agent_harness.types", "CompactionEntry"),
+    "CompactionError": ("pi_agent_harness.types", "CompactionError"),
+    "CompactionPreparation": ("pi_agent_harness.types", "CompactionPreparation"),
+    "CompactionResult": ("pi_agent_harness.types", "CompactionResult"),
+    "CompactionSettings": ("pi_agent_harness.types", "CompactionSettings"),
+    "CustomEntry": ("pi_agent_harness.types", "CustomEntry"),
+    "CustomMessageEntry": ("pi_agent_harness.types", "CustomMessageEntry"),
+    "ExecutionEnv": ("pi_agent_harness.types", "ExecutionEnv"),
+    "ExecutionError": ("pi_agent_harness.types", "ExecutionError"),
+    "FileError": ("pi_agent_harness.types", "FileError"),
+    "FileInfo": ("pi_agent_harness.types", "FileInfo"),
+    "FileSystem": ("pi_agent_harness.types", "FileSystem"),
+    "JsonlSessionMetadata": ("pi_agent_harness.types", "JsonlSessionMetadata"),
+    "LabelEntry": ("pi_agent_harness.types", "LabelEntry"),
+    "LeafEntry": ("pi_agent_harness.types", "LeafEntry"),
+    "MessageEntry": ("pi_agent_harness.types", "MessageEntry"),
+    "ModelChangeEntry": ("pi_agent_harness.types", "ModelChangeEntry"),
+    "PromptTemplate": ("pi_agent_harness.types", "PromptTemplate"),
+    "SessionContext": ("pi_agent_harness.types", "SessionContext"),
+    "SessionError": ("pi_agent_harness.types", "SessionError"),
+    "SessionInfoEntry": ("pi_agent_harness.types", "SessionInfoEntry"),
+    "SessionMetadata": ("pi_agent_harness.types", "SessionMetadata"),
+    "SessionStorage": ("pi_agent_harness.types", "SessionStorage"),
+    "SessionTreeEntry": ("pi_agent_harness.types", "SessionTreeEntry"),
+    "Shell": ("pi_agent_harness.types", "Shell"),
+    "Skill": ("pi_agent_harness.types", "Skill"),
+    "SkillDiagnostic": ("pi_agent_harness.types", "SkillDiagnostic"),
+    "SkillLoadResult": ("pi_agent_harness.types", "SkillLoadResult"),
+    "ThinkingLevelChangeEntry": ("pi_agent_harness.types", "ThinkingLevelChangeEntry"),
+}
 
 __all__ = [
     "ActiveToolsChangeEntry",
@@ -134,3 +212,17 @@ __all__ = [
     "substitute_args",
     "uuid7",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    target = _EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    mod_name, attr_name = target
+    value = getattr(importlib.import_module(mod_name), attr_name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

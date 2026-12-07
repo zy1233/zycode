@@ -10,11 +10,6 @@ import asyncio
 from collections.abc import Iterable
 from typing import Literal
 
-import anyio
-import httpx
-from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED
-
 from pi_mcp.redact import one_line, redact
 from pi_mcp.settings import MAX_RESULT_BYTES, REASON_LIMIT
 
@@ -74,6 +69,8 @@ def is_command_not_found(exc: BaseException) -> bool:
 
 
 def _message(leaf: BaseException) -> str:
+    from mcp.shared.exceptions import McpError
+
     return leaf.error.message if isinstance(leaf, McpError) else str(leaf)
 
 
@@ -112,6 +109,11 @@ def connection_lost(exc: BaseException) -> Lost | None:
     server may have done the work, so the call is not repeated. ``None``: an error of another
     kind.
     """
+    import anyio
+    import httpx
+    from mcp.shared.exceptions import McpError
+    from mcp.types import CONNECTION_CLOSED
+
     for leaf in leaves(exc):
         if isinstance(
             leaf,

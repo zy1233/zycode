@@ -24,11 +24,19 @@ export function checkVsix(file, expectedTarget, { proposedApi = false } = {}) {
   const target = assets.targets[expectedTarget];
   if (!target) return [`unknown target ${expectedTarget}`];
   const program = need(`extension/bin/${target.program}`);
+  const binEntries = entries.filter((e) => e.name.startsWith("extension/bin/") && !e.name.endsWith("/"));
+  const totalBinBytes = binEntries.reduce((sum, e) => sum + e.size, 0);
   if (program) {
     if (!expectedTarget.startsWith("win32") && ((program.mode ?? 0) & 0o111) !== 0o111) {
       problems.push(`extension/bin/${target.program} has no exec bit (mode ${(program.mode ?? 0).toString(8)})`);
     }
-    if (program.size < 10 * 1024 * 1024) problems.push(`extension/bin/${target.program} is only ${program.size} bytes`);
+    if (totalBinBytes < 10 * 1024 * 1024) {
+      problems.push(`extension/bin/ payload is only ${totalBinBytes} bytes`);
+    }
+  }
+  const frozenChild = byName.get("extension/bin/_internal/pi_agent_core/sandbox/frozen-child/pi-sandbox-child");
+  if (frozenChild && !expectedTarget.startsWith("win32") && ((frozenChild.mode ?? 0) & 0o111) !== 0o111) {
+    problems.push(`extension/bin/_internal/pi_agent_core/sandbox/frozen-child/pi-sandbox-child has no exec bit (mode ${(frozenChild.mode ?? 0).toString(8)})`);
   }
   for (const other of ["zycode-agent", "zycode-agent.exe"]) {
     if (other !== target.program && byName.has(`extension/bin/${other}`)) problems.push(`extension/bin/${other} is in the wrong platform package`);

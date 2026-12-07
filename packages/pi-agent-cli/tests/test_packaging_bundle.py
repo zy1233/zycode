@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import importlib.util
+import io
+import os
 import sys
 import tarfile
 import zipfile
@@ -210,3 +212,105 @@ def test_cli_needs_the_zypi_file_for_a_bundle(
 
     with pytest.raises(SystemExit, match="--tui-binary"):
         build_mod.main()
+
+
+def _make_onedir_agent(root: Path, *, exe_name: str = "zycode-agent") -> Path:
+    agent_dir = root / "zycode-agent-dir"
+    agent_dir.mkdir(parents=True)
+    entry = agent_dir / exe_name
+    entry.write_bytes(b"#!/bin/sh\necho agent\n")
+    entry.chmod(0o755)
+    frozen_child = (
+        agent_dir / "_internal" / "pi_agent_core" / "sandbox" / "frozen-child" / "pi-sandbox-child"
+    )
+    frozen_child.parent.mkdir(parents=True)
+    frozen_child.write_bytes(b"#!/bin/sh\necho child\n")
+    frozen_child.chmod(0o755)
+    lib_file = agent_dir / "_internal" / "libexample.so"
+    lib_file.write_bytes(b"shared-lib-bytes")
+    lib_file.chmod(0o644)
+    return agent_dir
+
+
+def test_pack_onedir_tar_and_bundle_preserves_internal_tree(tmp_path: Path) -> None:
+    agent_dir = _make_onedir_agent(tmp_path)
+    out_dir = tmp_path / "dist"
+    archive = build_mod.pack(agent_dir, out_dir, "linux-x86_64", "1.2.3")
+    with tarfile.open(archive, "r:gz") as tf:
+        names = set(tf.getnames())
+        assert "zycode-agent" in names
+        assert "_internal/libexample.so" in names
+        assert "_internal/pi_agent_core/sandbox/frozen-child/pi-sandbox-child" in names
+        child_info = tf.getmember("_internal/pi_agent_core/sandbox/frozen-child/pi-sandbox-child")
+        assert child_info.mode & 0o111
+
+    tui = tmp_path / "zypi"
+    tui.write_bytes(b"tui-bin")
+    tui.chmod(0o755)
+
+    bundle = build_mod.bundle_from_agent_archive(tui, archive, out_dir, "linux-x86_64", "1.2.3")
+    with tarfile.open(bundle, "r:gz") as tf:
+        names = set(tf.getnames())
+        assert {"zypi", "zycode-agent", "_internal/libexample.so"} <= names
+        assert "_internal/pi_agent_core/sandbox/frozen-child/pi-sandbox-child" in names
+
+    direct_bundle = build_mod.pack_bundle(
+        tui, agent_dir, tmp_path / "dist-direct", "linux-x86_64", "1.2.3"
+    )
+    with tarfile.open(direct_bundle, "r:gz") as tf:
+        names = set(tf.getnames())
+        assert {"zypi", "zycode-agent", "_internal/libexample.so"} <= names
+
+
+def test_pack_onedir_windows_zip_preserves_internal_tree(tmp_path: Path) -> None:
+    agent_dir = _make_onedir_agent(tmp_path, exe_name="zycode-agent.exe")
+    out_dir = tmp_path / "dist-win"
+    archive = build_mod.pack(agent_dir, out_dir, "windows-x86_64", "1.2.3")
+    with zipfile.ZipFile(archive, "r") as zf:
+        names = set(zf.namelist())
+        assert "zycode-agent.exe" in names
+        assert "_internal/libexample.so" in names
+        assert "_internal/pi_agent_core/sandbox/frozen-child/pi-sandbox-child" in names
+
+
+def test_bundle_from_agent_archive_rejects_unsafe_paths(tmp_path: Path) -> None:
+    tui = tmp_path / "zypi"
+    tui.write_bytes(b"tui-bin")
+    tui.chmod(0o755)
+
+    bad_archive = tmp_path / "bad.tar.gz"
+    with tarfile.open(bad_archive, "w:gz") as tf:
+        info = tarfile.TarInfo("../escape")
+        info.size = 3
+        tf.addfile(info, io.BytesIO(b"bad"))
+
+    with pytest.raises(ValueError, match="Unsafe archive entry path"):
+        build_mod.bundle_from_agent_archive(
+            tui, bad_archive, tmp_path / "out", "linux-x86_64", "1.2.3"
+        )
+
+
+def test_iter_bundle_files_symlinks(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle"
+    (bundle / "_internal" / "Versions" / "3.12").mkdir(parents=True)
+    framework_lib = bundle / "_internal" / "Versions" / "3.12" / "Python.dylib"
+    framework_lib.write_bytes(b"dylib")
+    (bundle / "zycode-agent").write_bytes(b"agent")
+    os.symlink(
+        bundle / "_internal" / "Versions" / "3.12",
+        bundle / "_internal" / "Versions" / "Current",
+    )
+
+    items = build_mod._iter_bundle_files(bundle)
+    rels = {rel for _, rel, _ in items}
+    assert {
+        "zycode-agent",
+        "_internal/Versions/3.12/Python.dylib",
+        "_internal/Versions/Current/Python.dylib",
+    } <= rels
+
+    outside = tmp_path / "outside-secret"
+    outside.write_text("secret", encoding="utf-8")
+    os.symlink(outside, bundle / "_internal" / "leak")
+    with pytest.raises(ValueError, match="outside bundle directory"):
+        build_mod._iter_bundle_files(bundle)

@@ -25,7 +25,7 @@ zycode is a coding agent. This extension puts it in a chat view in VS Code. The 
 ## The first start
 
 1. Open a folder, then open the zycode view.
-2. The first start takes a few seconds. The agent is one file that unpacks itself.
+2. The first start can take a few seconds.
 3. If the agent has no model, the guide opens once by itself, and the chat shows the steps and **Run setup**. Follow the questions in the terminal. When the terminal closes with exit code 0, the extension restarts the agent. Then say hello.
 
 Open the guide again at any time: Command Palette, **zycode: Open the getting-started guide** (or *Welcome: Open Walkthrough*, then *Get started with zycode*).

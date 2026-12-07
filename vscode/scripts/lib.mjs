@@ -71,27 +71,88 @@ export function sha256File(file) {
   });
 }
 
-/** The one regular file of a `.tar.gz`: `{ name, mode, data }`. Fails for any other layout. */
-export function readSingleTarGzFile(buffer) {
+function parsePaxHeaders(data) {
+  const attrs = {};
+  let offset = 0;
+  while (offset < data.length) {
+    const space = data.indexOf(0x20, offset);
+    if (space < 0) break;
+    const len = parseInt(data.subarray(offset, space).toString("ascii"), 10);
+    if (!Number.isFinite(len) || len <= 0 || offset + len > data.length) break;
+    const eq = data.indexOf(0x3d, space + 1);
+    if (eq > space && eq < offset + len) {
+      const key = data.subarray(space + 1, eq).toString("utf8");
+      let valEnd = offset + len;
+      if (data[valEnd - 1] === 0x0a) valEnd -= 1;
+      const val = data.subarray(eq + 1, valEnd).toString("utf8");
+      attrs[key] = val;
+    }
+    offset += len;
+  }
+  return attrs;
+}
+
+function safeArchivePath(raw) {
+  const normalized = raw.replace(/^(?:\.\/)+/, "");
+  if (
+    !normalized ||
+    normalized.startsWith("/") ||
+    normalized.includes("\\") ||
+    normalized.includes("\0") ||
+    normalized.split("/").some((part) => part === "" || part === "." || part === "..")
+  ) {
+    throw new Error(`unsafe archive path: ${JSON.stringify(raw)}`);
+  }
+  return normalized;
+}
+
+/** All regular files of a `.tar.gz`: `{ name, mode, data }[]`. Rejects symlinks and path traversal. */
+export function readTarGzEntries(buffer) {
   const tar = gunzipSync(buffer);
   const files = [];
   let offset = 0;
+  let nextPaxPath;
+  let nextGnuLongName;
   while (offset + 512 <= tar.length) {
     const header = tar.subarray(offset, offset + 512);
     if (header.every((byte) => byte === 0)) break;
-    const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+    const rawName = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
+    const prefix = header.subarray(345, 500).toString("utf8").replace(/\0.*$/, "");
     const sizeText = header.subarray(124, 136).toString("utf8").replace(/\0.*$/, "").trim();
     const mode = parseInt(header.subarray(100, 108).toString("utf8").replace(/\0.*$/, "").trim() || "0", 8);
     const type = String.fromCharCode(header[156] || 48);
     const size = parseInt(sizeText || "0", 8);
     offset += 512;
-    if (type === "0" || type === "\0") {
-      files.push({ name, mode, data: tar.subarray(offset, offset + size) });
-    } else if (type !== "5" && type !== "x" && type !== "g") {
-      throw new Error(`unexpected tar entry type ${JSON.stringify(type)} for ${name}`);
-    }
+    const payload = tar.subarray(offset, offset + size);
     offset += Math.ceil(size / 512) * 512;
+    if (type === "x") {
+      const pax = parsePaxHeaders(payload);
+      if (typeof pax.path === "string") nextPaxPath = pax.path;
+      continue;
+    }
+    if (type === "L") {
+      nextGnuLongName = payload.toString("utf8").replace(/\0+$/, "");
+      continue;
+    }
+    if (type === "g") {
+      continue;
+    }
+    const ustarName = prefix ? `${prefix}/${rawName}` : rawName;
+    const effectiveName = nextPaxPath ?? nextGnuLongName ?? ustarName;
+    nextPaxPath = undefined;
+    nextGnuLongName = undefined;
+    if (type === "0" || type === "\0") {
+      files.push({ name: safeArchivePath(effectiveName), mode, data: payload });
+    } else if (type !== "5") {
+      throw new Error(`unexpected tar entry type ${JSON.stringify(type)} for ${effectiveName}`);
+    }
   }
+  return files;
+}
+
+/** The one regular file of a `.tar.gz`: `{ name, mode, data }`. Fails for any other layout. */
+export function readSingleTarGzFile(buffer) {
+  const files = readTarGzEntries(buffer);
   if (files.length !== 1) throw new Error(`expected one file in the archive, found ${files.length}`);
   return files[0];
 }

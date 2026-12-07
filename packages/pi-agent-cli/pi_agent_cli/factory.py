@@ -134,6 +134,16 @@ def api_key_for_choice(choice: ModelChoice) -> Callable[[str], str | None] | Non
     return api_key_getter(choice.api_key_env, choice.provider or "mock")
 
 
+async def _lazy_langchain_stream(
+    model: Model, context: LlmContext, options: StreamOptions
+) -> AssistantMessageEventStream:
+    """Defer importing LangChain and provider SDKs until the first real LLM request."""
+    import pi_agent_core.adapters.langchain_stream as adapter
+
+    result = adapter.langchain_stream(model, context, options)
+    return await result if inspect.isawaitable(result) else result
+
+
 def default_stream_fn() -> StreamFn:
     import os
 
@@ -141,9 +151,7 @@ def default_stream_fn() -> StreamFn:
         from pi_agent_core.tests.mock_stream import mock_text_stream
 
         return mock_text_stream
-    from pi_agent_core.adapters.langchain_stream import langchain_stream
-
-    return _say_when_no_model(langchain_stream)
+    return _say_when_no_model(_lazy_langchain_stream)
 
 
 def _say_when_no_model(inner: StreamFn) -> StreamFn:

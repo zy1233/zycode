@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import re
 from pathlib import PurePosixPath
-
-from pathspec import PathSpec
+from typing import TYPE_CHECKING
 
 from pi_agent_harness.frontmatter import parse_frontmatter
 from pi_agent_harness.types import FileSystem, Skill, SkillDiagnostic, SkillLoadResult
+
+if TYPE_CHECKING:
+    from pathspec import PathSpec
 
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -121,7 +123,11 @@ async def _load_skill_path(
         return
 
     patterns = [*inherited_patterns, *await _read_ignore_patterns(env, path)]
-    spec = PathSpec.from_lines("gitignore", patterns)
+    spec: PathSpec | None = None
+    if patterns:
+        from pathspec import PathSpec
+
+        spec = PathSpec.from_lines("gitignore", patterns)
     try:
         children = await env.list_dir(path)
     except Exception as exc:
@@ -137,7 +143,7 @@ async def _load_skill_path(
         child_path = _join(path, child.name)
         rel = _relative_to_root(path, child_path)
         match_path = f"{rel}/" if child.kind == "directory" else rel
-        if spec.match_file(match_path):
+        if spec is not None and spec.match_file(match_path):
             continue
         if child.kind == "directory":
             await _load_skill_path(env, child_path, result, patterns)

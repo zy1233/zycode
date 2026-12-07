@@ -10,13 +10,7 @@ import time
 from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Literal, TextIO
-
-import anyio
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-from mcp.shared.exceptions import McpError
-from mcp.types import CONNECTION_CLOSED, Tool
+from typing import TYPE_CHECKING, Any, Literal, TextIO
 
 from pi_agent_core.types import AgentToolResult
 from pi_computer_use.settings import (
@@ -32,12 +26,17 @@ from pi_computer_use.settings import (
 )
 from pi_computer_use.tools import normalize_mcp_result
 
+if TYPE_CHECKING:
+    import anyio
+    from mcp import ClientSession
+    from mcp.types import Tool
+
 logger = logging.getLogger(__name__)
 
 State = Literal["stopped", "starting", "ready", "failed", "dead", "closed"]
 Lost = Literal["unsent", "lost"]
 
-ReadyCallback = Callable[["CuaDriverConnection", dict[str, Tool]], None]
+ReadyCallback = Callable[["CuaDriverConnection", dict[str, "Tool"]], None]
 EventCallback = Callable[["CuaDriverConnection", str, str], None]
 
 
@@ -87,6 +86,8 @@ def is_command_not_found(exc: BaseException) -> bool:
 
 
 def _message(leaf: BaseException) -> str:
+    from mcp.shared.exceptions import McpError
+
     return leaf.error.message if isinstance(leaf, McpError) else str(leaf)
 
 
@@ -114,6 +115,10 @@ def error_text_for_model(exc: BaseException) -> str:
 
 
 def connection_lost(exc: BaseException) -> Lost | None:
+    import anyio
+    from mcp.shared.exceptions import McpError
+    from mcp.types import CONNECTION_CLOSED
+
     for leaf in leaves(exc):
         if isinstance(leaf, anyio.ClosedResourceError | anyio.BrokenResourceError):
             return "unsent"
@@ -165,6 +170,9 @@ async def _open_stdio_session(
     cwd: str | None,
     errlog: TextIO,
 ):
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
     params = StdioServerParameters(command=binary, args=args, env=env, cwd=cwd)
     async with (
         stdio_client(params, errlog=errlog) as (read, write),
@@ -343,6 +351,8 @@ class CuaDriverConnection:
                 gone.set_result(failure)
 
     async def _start_up(self, session: ClientSession, stop: asyncio.Event) -> list[Tool] | None:
+        import anyio
+
         deadline = anyio.current_time() + self.settings.startup_timeout_seconds
         scope = anyio.CancelScope(deadline=deadline)
         watcher = asyncio.get_running_loop().create_task(_cancel_when(stop, scope))
@@ -467,6 +477,8 @@ class CuaDriverConnection:
         session = self._session
         if self.state != "ready" or session is None:
             return
+        import anyio
+
         try:
             with anyio.fail_after(PING_TIMEOUT):
                 await session.send_ping()

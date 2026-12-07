@@ -34,10 +34,12 @@ import socket
 import urllib.request
 from dataclasses import dataclass
 from html import unescape
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import httpx
 from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    import httpx
 
 from pi_agent_core.coding_tools.truncate import (
     DEFAULT_MAX_BYTES,
@@ -54,7 +56,7 @@ MAX_REDIRECTS = 5
 TOTAL_TIMEOUT_S = 30.0
 
 _USER_AGENT = "pi-python/0.1 (web-access extension)"
-_STEP_TIMEOUT = httpx.Timeout(10.0, read=20.0)  # each step; TOTAL_TIMEOUT_S bounds the sum
+_STEP_TIMEOUT: Any = None  # each step; TOTAL_TIMEOUT_S bounds the sum (tests may override)
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".localdomain", ".home.arpa")
 _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
@@ -148,6 +150,8 @@ def _check_url(url: httpx.URL) -> None:
 
 
 def _parse(text: str, base: httpx.URL | None = None) -> httpx.URL:
+    import httpx
+
     try:
         url = httpx.URL(text) if base is None else base.join(text)
     except httpx.InvalidURL:
@@ -210,11 +214,14 @@ async def _routes(url: httpx.URL) -> list[_Route]:
 
 
 def _make_client(proxy: str | None) -> httpx.AsyncClient:
+    import httpx
+
     # An explicit transport switches off httpx's own proxy detection: the proxy is chosen
     # above, where the addresses are. The transport still honours SSL_CERT_FILE / SSL_CERT_DIR.
+    timeout = _STEP_TIMEOUT if _STEP_TIMEOUT is not None else httpx.Timeout(10.0, read=20.0)
     return httpx.AsyncClient(
         transport=httpx.AsyncHTTPTransport(proxy=proxy),
-        timeout=_STEP_TIMEOUT,
+        timeout=timeout,
         follow_redirects=False,
     )
 
@@ -267,6 +274,8 @@ async def _request(url: httpx.URL, route: _Route) -> _Response:
 
 
 async def _get(url: httpx.URL) -> _Response:
+    import httpx
+
     *others, last = await _routes(url)
     for route in others:
         try:
@@ -440,6 +449,8 @@ async def fetch_url_execute(
     signal: Any = None,
     on_update: Any = None,
 ) -> AgentToolResult:
+    import httpx
+
     try:
         return await asyncio.wait_for(_read(params), TOTAL_TIMEOUT_S)
     except _Refused as e:

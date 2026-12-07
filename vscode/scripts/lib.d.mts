@@ -16,6 +16,7 @@ export function loadAssets(): {
     }
   >;
 };
+export function readTarGzEntries(buffer: Buffer): { name: string; mode: number; data: Buffer }[];
 export function readSingleTarGzFile(buffer: Buffer): { name: string; mode: number; data: Buffer };
 export function readZip(buffer: Buffer): {
   name: string;

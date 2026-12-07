@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib.metadata
 import logging
 import re
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
+
+if TYPE_CHECKING:
+    from pi_agent_cli.btw import BtwAbortController
+    from pi_agent_cli.cua_targets import CuaElementIndex
 
 from acp import PROTOCOL_VERSION, RequestError
 from acp.helpers import update_agent_message_text
@@ -55,6 +58,7 @@ from acp.schema import (
 )
 from pydantic import ValidationError
 
+from pi_agent_cli._version import AGENT_NAME, AGENT_TITLE, DISTRIBUTION, installed_version
 from pi_agent_cli.auth_methods import (
     SETUP_METHOD_ID,
     auth_required_error,
@@ -73,13 +77,6 @@ from pi_agent_cli.auto_mode import (
     unknown_judge,
 )
 from pi_agent_cli.auto_reasons import Reason
-from pi_agent_cli.btw import (
-    BTW_MAX_CONCURRENT_PER_SESSION,
-    BtwAbortController,
-    BtwResult,
-    parse_btw_history,
-    run_btw,
-)
 from pi_agent_cli.client_mcp import client_mcp_servers, mcp_extension_installed
 from pi_agent_cli.config import (
     CliConfig,
@@ -96,7 +93,6 @@ from pi_agent_cli.context_usage import (
     turn_context_tokens,
     usage_update,
 )
-from pi_agent_cli.cua_targets import CuaElementIndex
 from pi_agent_cli.events import (
     _user_message_text,
     project_event,
@@ -138,19 +134,6 @@ from pi_agent_cli.permissions import (
     outcome_allows,
     permission_tool_call,
 )
-from pi_agent_cli.session_list import (
-    SESSION_LIST_PAGE_SIZE,
-    decode_cursor,
-    encode_cursor,
-    read_session_previews,
-)
-from pi_agent_cli.trust_prompt import (
-    trust_explanation,
-    trust_options,
-    trust_outcome_grants,
-    trust_tool_call,
-)
-from pi_agent_cli.trust_store import TrustStore
 from pi_agent_core.coding_tools.path_utils import normalize_host_path
 from pi_agent_core.home import dual_home_notice_text, resolve_home
 from pi_agent_core.messages import ImageContent
@@ -169,8 +152,9 @@ from pi_agent_harness.session.file_lock import SessionBusyError
 logger = logging.getLogger(__name__)
 
 # The package this agent ships in. Its version is the version of the release.
-_DISTRIBUTION = "pi-agent-cli-lc"
+_DISTRIBUTION = DISTRIBUTION
 _LITERAL_BTW_RE = re.compile(r"^\s*/btw(?:\s|$)", re.IGNORECASE)
+SESSION_LIST_PAGE_SIZE: int | None = None
 
 
 def _client_supports_btw(capabilities: ClientCapabilities | None) -> bool:
@@ -182,21 +166,10 @@ def _client_supports_btw(capabilities: ClientCapabilities | None) -> bool:
     return isinstance(pi_caps, Mapping) and pi_caps.get("btw") is True
 
 
-def _installed_version() -> str:
-    """The version of the installed package, for ACP ``agentInfo.version``.
-
-    Without package metadata (a checkout that was never installed) the answer is
-    ``0.0.0+unknown``, which is still a valid version.
-    """
-    try:
-        return importlib.metadata.version(_DISTRIBUTION)
-    except importlib.metadata.PackageNotFoundError:
-        return "0.0.0+unknown"
+_installed_version = installed_version
 
 
-_AGENT_INFO = Implementation(
-    name="pi-agent-cli", title="pi-python ACP agent", version=_installed_version()
-)
+_AGENT_INFO = Implementation(name=AGENT_NAME, title=AGENT_TITLE, version=installed_version())
 
 # ACP Session Config Option id for the model selector (``session/set_config_option``).
 MODEL_CONFIG_ID = "model"
@@ -459,6 +432,16 @@ class PiAcpAgent(Agent):
     async def list_sessions(
         self, cwd: str | None = None, cursor: str | None = None, **kwargs: Any
     ) -> ListSessionsResponse:
+        from pi_agent_cli.session_list import (
+            SESSION_LIST_PAGE_SIZE as default_page_size,
+        )
+        from pi_agent_cli.session_list import (
+            decode_cursor,
+            encode_cursor,
+            read_session_previews,
+        )
+
+        limit = SESSION_LIST_PAGE_SIZE if SESSION_LIST_PAGE_SIZE is not None else default_page_size
         after = None
         if cursor is not None:
             try:
@@ -467,9 +450,7 @@ class PiAcpAgent(Agent):
                 raise RequestError.invalid_params(
                     {"cursor": cursor, "reason": "not a cursor this agent issued"}
                 ) from None
-        page = await self._repo.list_page(
-            {"cwd": cwd, "limit": SESSION_LIST_PAGE_SIZE, "after": after}
-        )
+        page = await self._repo.list_page({"cwd": cwd, "limit": limit, "after": after})
         listed = page.sessions
         previews = await asyncio.to_thread(
             read_session_previews, [(item.path, item.createdAt) for item in listed]
@@ -874,6 +855,14 @@ class PiAcpAgent(Agent):
         }
 
     async def _handle_btw(self, params: dict[str, Any]) -> dict[str, Any]:
+        from pi_agent_cli.btw import (
+            BTW_MAX_CONCURRENT_PER_SESSION,
+            BtwAbortController,
+            BtwResult,
+            parse_btw_history,
+            run_btw,
+        )
+
         session_id_raw = params.get("sessionId", params.get("session_id"))
         if not isinstance(session_id_raw, str) or not session_id_raw.strip():
             raise RequestError.invalid_params(
@@ -1603,6 +1592,13 @@ class PiAcpAgent(Agent):
             if not decision.trusted:
                 if not decision.can_ask or decision.fingerprint is None:
                     return  # nothing to put to the user (``never``, unpinnable, nothing gated)
+                from pi_agent_cli.trust_prompt import (
+                    trust_explanation,
+                    trust_options,
+                    trust_outcome_grants,
+                    trust_tool_call,
+                )
+
                 # What the user decides about goes first, as a message: the TUI shows a
                 # request's title and options and nothing else of it. If it cannot be
                 # delivered, nothing is asked (a yes or no about what one was not told).
@@ -1644,6 +1640,8 @@ class PiAcpAgent(Agent):
     ) -> str | None:
         """Save a "yes" against the files it was about. The error text, if that failed: the
         session is trusted regardless, only the next one will have to ask again."""
+        from pi_agent_cli.trust_store import TrustStore
+
         try:
             await asyncio.to_thread(
                 TrustStore(self._home).remember, project, fingerprint, resources=resources
@@ -2025,6 +2023,8 @@ class PiAcpAgent(Agent):
             return
         if getattr(event, "isError", False):
             return
+        from pi_agent_cli.cua_targets import CuaElementIndex
+
         index = self._cua_elements.setdefault(session_id, CuaElementIndex())
         index.record_tool_result(name, getattr(event, "content", None))
 

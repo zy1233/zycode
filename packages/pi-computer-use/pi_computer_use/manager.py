@@ -9,16 +9,8 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mcp.types import Tool
-
 from pi_agent_core.extensions import ToolDefinition
 from pi_agent_core.types import AgentToolResult
-from pi_computer_use.connection import (
-    ConnectionUnavailable,
-    CuaDriverConnection,
-    probe_binary_version,
-    run_cli_doctor,
-)
 from pi_computer_use.context import prune_computer_use_screenshots
 from pi_computer_use.policy import (
     CURATED_CORE_TOOLS,
@@ -41,7 +33,10 @@ from pi_computer_use.settings import (
 from pi_computer_use.tools import normalize_tool_schema
 
 if TYPE_CHECKING:
+    from mcp.types import Tool
+
     from pi_agent_core.extensions import ExtensionAPI
+    from pi_computer_use.connection import CuaDriverConnection
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +116,8 @@ class ComputerUseManager:
             self.start_background()
 
     def _make_connection(self, binary: str) -> CuaDriverConnection:
+        from pi_computer_use.connection import CuaDriverConnection
+
         return CuaDriverConnection(
             binary=binary,
             settings=self._settings,
@@ -365,6 +362,8 @@ class ComputerUseManager:
                 self._connection.start()
                 await self._connection.wait_started()
             else:
+                from pi_computer_use.connection import ConnectionUnavailable
+
                 self._connection.update_binary(binary, self._settings)
                 try:
                     await self._connection.reconnect()
@@ -396,6 +395,8 @@ class ComputerUseManager:
 
         version: str | None = None
         if binary is not None:
+            from pi_computer_use.connection import probe_binary_version
+
             version = await probe_binary_version(binary, build_child_env(self._settings))
 
         conn = self._connection
@@ -484,6 +485,8 @@ class ComputerUseManager:
         if binary is None:
             header.append(f"Binary: not found\n\n{_INSTALL_HINT}")
             return "\n".join(header)
+
+        from pi_computer_use.connection import run_cli_doctor
 
         code, output = await run_cli_doctor(binary, build_child_env(self._settings))
         header.append(f"Binary: {binary} [source: {source}]")
