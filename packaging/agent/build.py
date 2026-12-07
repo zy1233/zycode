@@ -28,7 +28,7 @@ import sys
 import tarfile
 import tomllib
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -36,6 +36,7 @@ CHILD_SCRIPT = ROOT / "pi_agent_core/sandbox/child.py"
 PROGRAM = "zycode-agent"
 # The name of the program inside an agent archive (``pack`` writes the second one on Windows).
 PROGRAM_FILES = (PROGRAM, PROGRAM + ".exe")
+_EXECUTABLE_NAMES = frozenset((*PROGRAM_FILES, "pi-sandbox-child", "pi-sandbox-child.exe"))
 
 
 def target_name() -> str:
@@ -59,8 +60,86 @@ def _pyinstaller(*args: str, env: dict[str, str] | None = None) -> None:
     subprocess.run(command, check=True, cwd=ROOT, env={**os.environ, **(env or {})})
 
 
+def _file_mode(path: Path) -> int:
+    if (
+        path.name in _EXECUTABLE_NAMES
+        or path.suffix in (".so", ".dylib")
+        or ".so." in path.name
+        or os.access(path, os.X_OK)
+    ):
+        return 0o755
+    return 0o644
+
+
+def _iter_bundle_files(root: Path) -> list[tuple[Path, str, int]]:
+    """Collect ``(source_path, archive_relpath, mode)`` for a file or ``--onedir`` directory.
+
+    Symlinks inside a PyInstaller ``--onedir`` directory are dereferenced when their target stays
+    within *root*; symlinks escaping *root* are rejected.
+    """
+    if root.is_file():
+        return [(root, root.name, _file_mode(root))]
+    if not root.is_dir():
+        raise FileNotFoundError(f"Missing agent path: {root}")
+    root_resolved = root.resolve()
+    items: list[tuple[Path, str, int]] = []
+
+    def walk(current_dir: Path, rel_prefix: PurePosixPath, ancestors: frozenset[Path]) -> None:
+        resolved_dir = current_dir.resolve()
+        if not resolved_dir.is_relative_to(root_resolved):
+            raise ValueError(f"Refusing symlink outside bundle directory: {current_dir}")
+        if resolved_dir in ancestors:
+            return
+        next_ancestors = ancestors | {resolved_dir}
+        for child in sorted(current_dir.iterdir(), key=lambda p: p.name):
+            rel = rel_prefix / child.name
+            if child.is_symlink():
+                target = child.resolve()
+                if not target.is_relative_to(root_resolved):
+                    raise ValueError(f"Refusing symlink outside bundle directory: {child}")
+                if target.is_dir():
+                    walk(target, rel, next_ancestors)
+                elif target.is_file():
+                    items.append((target, rel.as_posix(), _file_mode(target)))
+            elif child.is_dir():
+                walk(child, rel, next_ancestors)
+            elif child.is_file():
+                items.append((child, rel.as_posix(), _file_mode(child)))
+
+    walk(root, PurePosixPath("."), frozenset())
+    return items
+
+
+def _safe_archive_relpath(raw_name: str) -> str:
+    cleaned = raw_name.replace("\\", "/")
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned or cleaned.startswith("/"):
+        raise ValueError(f"Unsafe archive entry path: {raw_name!r}")
+    parts = PurePosixPath(cleaned).parts
+    if not parts or any(part in ("", ".", "..") for part in parts):
+        raise ValueError(f"Unsafe archive entry path: {raw_name!r}")
+    return PurePosixPath(*parts).as_posix()
+
+
+def _write_tar_member(tf: tarfile.TarFile, src: Path, arcname: str, mode: int) -> None:
+    info = tf.gettarinfo(str(src), arcname=arcname)
+    info.mode = mode
+    info.uid = info.gid = 0
+    info.uname = info.gname = ""
+    with src.open("rb") as handle:
+        tf.addfile(info, handle)
+
+
+def _write_zip_member(zf: zipfile.ZipFile, src: Path, arcname: str, mode: int) -> None:
+    info = zipfile.ZipInfo(arcname)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    info.external_attr = (mode & 0xFFFF) << 16
+    zf.writestr(info, src.read_bytes())
+
+
 def freeze(work: Path) -> Path:
-    """Freeze the child, then the agent. Returns the agent program."""
+    """Freeze the child, then the agent as ``--onedir``. Returns the agent bundle directory."""
     child_dist = work / "child-dist"
     # `--strip` on Linux for the same reason as `strip=` in the agent's spec (audit RM-16).
     strip = ["--strip"] if sys.platform.startswith("linux") else []
@@ -90,55 +169,61 @@ def freeze(work: Path) -> Path:
         env={"ZYCODE_CHILD_DIR": str(child_dist / "pi-sandbox-child")},
     )
     suffix = ".exe" if os.name == "nt" else ""
-    program = agent_dist / (PROGRAM + suffix)
+    bundle_dir = agent_dist / PROGRAM
+    program = bundle_dir / (PROGRAM + suffix)
     if not program.is_file():
         raise SystemExit(f"PyInstaller did not make {program}")
-    return program
+    return bundle_dir
 
 
-def pack(program: Path, out: Path, target: str, version: str) -> Path:
+def pack(bundle_or_program: Path, out: Path, target: str, version: str) -> Path:
+    out.mkdir(parents=True, exist_ok=True)
     stem = f"{PROGRAM}-{target}-{version}"
-    if os.name == "nt":
+    items = _iter_bundle_files(bundle_or_program)
+    if target.startswith("windows-"):
         archive = out / f"{stem}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.write(program, program.name)
+            for src, arcname, mode in items:
+                _write_zip_member(zf, src, arcname, mode)
     else:
         archive = out / f"{stem}.tar.gz"
         with tarfile.open(archive, "w:gz") as tf:
-            info = tf.gettarinfo(str(program), arcname=program.name)
-            info.mode = 0o755
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            with program.open("rb") as handle:
-                tf.addfile(info, handle)
+            for src, arcname, mode in items:
+                _write_tar_member(tf, src, arcname, mode)
     return archive
 
 
 def pack_bundle(
     tui_program: Path,
-    agent_program: Path,
+    agent_path: Path,
     out: Path,
     target: str,
     version: str,
 ) -> Path:
     out.mkdir(parents=True, exist_ok=True)
-    if target.startswith("windows-"):
-        # A Windows bundle is a .zip of `zypi.exe` and `zycode-agent.exe`: `zypi` looks for the
-        # agent next to itself under that name (tui/.../acp/spawn.rs), and Explorer opens a zip.
+    is_windows = target.startswith("windows-")
+    tui_arc = "zypi.exe" if is_windows else "zypi"
+    if agent_path.is_dir():
+        agent_items = _iter_bundle_files(agent_path)
+    else:
+        agent_arc = "zycode-agent.exe" if is_windows else "zycode-agent"
+        agent_items = [(agent_path, agent_arc, 0o755)]
+
+    if is_windows:
+        # A Windows bundle is a .zip of `zypi.exe`, `zycode-agent.exe`, and `_internal/` (when
+        # present): `zypi` looks for the agent next to itself under that name
+        # (tui/.../acp/spawn.rs), and Explorer opens a zip.
         archive = out / f"zycode-{target}-{version}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-            for prog, arcname in [(tui_program, "zypi.exe"), (agent_program, "zycode-agent.exe")]:
-                zf.write(prog, arcname)
+            _write_zip_member(zf, tui_program, tui_arc, 0o755)
+            for src, arcname, mode in agent_items:
+                _write_zip_member(zf, src, arcname, mode)
         return archive
     archive = out / f"zycode-{target}-{version}.tar.gz"
     with tarfile.open(archive, "w:gz") as tf:
-        for prog, arcname in [(tui_program, "zypi"), (agent_program, "zycode-agent")]:
-            info = tf.gettarinfo(str(prog), arcname=arcname)
-            info.mode = 0o755
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            with prog.open("rb") as handle:
-                tf.addfile(info, handle)
+        _write_tar_member(tf, tui_program, tui_arc, 0o755)
+        for src, arcname, mode in agent_items:
+            _write_tar_member(tf, src, arcname, mode)
     return archive
 
 
@@ -152,33 +237,50 @@ def bundle_from_agent_archive(
     import tempfile
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        tmp_path = Path(tmpdir)
-        extracted_agent: Path | None = None
+        agent_dir = Path(tmpdir) / "agent"
+        agent_dir.mkdir()
+        extracted_program: Path | None = None
         if tarfile.is_tarfile(agent_archive):
             with tarfile.open(agent_archive, "r:*") as tf:
                 for member in tf.getmembers():
-                    # Only a regular file is the program. A directory of that name has no content
-                    # (``extractfile`` gives None for it): skip it, and the error below says that
-                    # the program is not in the archive.
-                    if member.name not in PROGRAM_FILES or not member.isfile():
+                    # Only a regular file is extracted. A directory (including one named
+                    # ``zycode-agent``) has no content (`extractfile` gives None): skip it.
+                    if member.isdir():
                         continue
-                    with (
-                        tf.extractfile(member) as src,
-                        (tmp_path / member.name).open("wb") as dst,
-                    ):
+                    if not member.isfile():
+                        raise ValueError(f"Unsupported non-regular tar entry: {member.name!r}")
+                    rel = _safe_archive_relpath(member.name)
+                    dest = agent_dir / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    src = tf.extractfile(member)
+                    if src is None:
+                        continue
+                    with src, dest.open("wb") as dst:
                         shutil.copyfileobj(src, dst)
-                    extracted_agent = tmp_path / member.name
-                    break
+                    os.chmod(dest, member.mode or _file_mode(dest))
+                    if rel in PROGRAM_FILES:
+                        extracted_program = dest
         elif zipfile.is_zipfile(agent_archive):
             with zipfile.ZipFile(agent_archive, "r") as zf:
-                for name in zf.namelist():
-                    if name in PROGRAM_FILES:
-                        zf.extract(name, tmp_path)
-                        extracted_agent = tmp_path / name
-                        break
-        if not extracted_agent or not extracted_agent.is_file():
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    rel = _safe_archive_relpath(info.filename)
+                    dest = agent_dir / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src, dest.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                    unix_mode = (info.external_attr >> 16) & 0o777
+                    os.chmod(dest, unix_mode or _file_mode(dest))
+                    if rel in PROGRAM_FILES:
+                        extracted_program = dest
+        if not extracted_program or not extracted_program.is_file():
             raise FileNotFoundError(f"zycode-agent not found in archive {agent_archive}")
-        return pack_bundle(tui_program, extracted_agent, out, target, version)
+        has_extra_files = (agent_dir / "_internal").is_dir() or any(
+            p.name not in PROGRAM_FILES for p in agent_dir.iterdir()
+        )
+        agent_input = agent_dir if has_extra_files else extracted_program
+        return pack_bundle(tui_program, agent_input, out, target, version)
 
 
 def main() -> None:
@@ -218,13 +320,19 @@ def main() -> None:
     target, version = target_name(), agent_version()
     shutil.rmtree(args.work, ignore_errors=True)
     args.out.mkdir(parents=True, exist_ok=True)
-    program = freeze(args.work)
-    archive = pack(program, args.out, target, version)
-    # The program next to the archive: the smoke test runs it, and the archive is what is shipped.
-    shutil.copy2(program, args.out / program.name)
+    bundle_dir = freeze(args.work)
+    archive = pack(bundle_dir, args.out, target, version)
+    # Copy the --onedir layout beside the archive: the smoke test runs it, and the archive ships.
+    suffix = ".exe" if os.name == "nt" else ""
+    program_name = PROGRAM + suffix
+    shutil.rmtree(args.out / "_internal", ignore_errors=True)
+    (args.out / program_name).unlink(missing_ok=True)
+    shutil.copytree(bundle_dir, args.out, dirs_exist_ok=True)
+    program = args.out / program_name
+    total_bytes = sum(src.stat().st_size for src, _, _ in _iter_bundle_files(bundle_dir))
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     print(f"target:  {target}")
-    print(f"program: {args.out / program.name} ({program.stat().st_size / 1e6:.1f} MB)")
+    print(f"program: {program} (bundle {total_bytes / 1e6:.1f} MB)")
     print(f"archive: {archive} ({archive.stat().st_size / 1e6:.1f} MB)")
     print(f"sha256:  {digest}")
 

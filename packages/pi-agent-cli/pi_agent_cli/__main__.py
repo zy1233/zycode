@@ -16,15 +16,13 @@ import os
 import signal
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from acp import run_agent
+if TYPE_CHECKING:
+    from pi_agent_cli.agent import PiAcpAgent
+    from pi_agent_cli.headless import HeadlessPromptOverrides
 
-from pi_agent_cli.agent import _AGENT_INFO, PiAcpAgent
-from pi_agent_cli.config import load_local_env
-from pi_agent_cli.extension_trust import TRUST_ENV
-from pi_agent_cli.headless import HeadlessPromptOverrides, resolve_print_prompt, run_print
-from pi_agent_cli.setup_command import run_setup
+_TRUST_ENV = "PI_TRUST_PROJECT_EXTENSIONS"
 
 _PROMPT_CLI_FLAG_NAMES = (
     "system_prompt",
@@ -84,6 +82,8 @@ class _StopRequest:
 
 async def serve(agent: PiAcpAgent) -> None:
     """Serve ``agent`` over stdio until stdin closes or the process is told to stop."""
+    from acp import run_agent
+
     main_task = asyncio.current_task()
     if main_task is not None:
         _StopRequest(main_task).install_signal_handlers()
@@ -146,6 +146,8 @@ async def _print_main(
     running tool is reaped; the exit status is 128 plus the signal number, as a shell reports a
     killed process.
     """
+    from pi_agent_cli.headless import run_print
+
     task = asyncio.current_task()
     if task is None:
         return await run_print(prompt, cwd=cwd, prompt_overrides=prompt_overrides)
@@ -166,6 +168,8 @@ async def _print_main(
 
 
 async def _amain() -> None:
+    from pi_agent_cli.agent import PiAcpAgent
+
     await serve(PiAcpAgent())
 
 
@@ -255,7 +259,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Load extensions from <project>/.pi-python/extensions, which run arbitrary "
-            f"Python (same as {TRUST_ENV}=1). Without it they are skipped unless the "
+            f"Python (same as {_TRUST_ENV}=1). Without it they are skipped unless the "
             "project is listed under [extensions] trusted_projects in agent.toml."
         ),
     )
@@ -265,10 +269,12 @@ def _build_parser() -> argparse.ArgumentParser:
 def _apply_trust_flag(args: argparse.Namespace) -> None:
     """``--trust-project-extensions`` is ``PI_TRUST_PROJECT_EXTENSIONS=1`` for this process."""
     if args.trust_project_extensions:
-        os.environ[TRUST_ENV] = "1"
+        os.environ[_TRUST_ENV] = "1"
 
 
 def _prompt_overrides_from_args(args: argparse.Namespace) -> HeadlessPromptOverrides:
+    from pi_agent_cli.headless import HeadlessPromptOverrides
+
     return HeadlessPromptOverrides(
         system_prompt=args.system_prompt,
         system_prompt_file=args.system_prompt_file,
@@ -355,8 +361,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(raw_argv)
     if args.version:
         # Before anything reads the home: no config, no `local.env`, no setup, no network.
-        print(f"{_AGENT_INFO.name} {_AGENT_INFO.version}")
+        from pi_agent_cli._version import AGENT_NAME, installed_version
+
+        print(f"{AGENT_NAME} {installed_version()}")
         raise SystemExit(0)
+    from pi_agent_cli.config import load_local_env
+
     load_local_env()
     _apply_trust_flag(args)
     headless = any(
@@ -371,8 +381,12 @@ def main(argv: list[str] | None = None) -> None:
         )
         raise SystemExit(2)
     if args.setup:
+        from pi_agent_cli.setup_command import run_setup
+
         raise SystemExit(run_setup())
     if headless:
+        from pi_agent_cli.headless import resolve_print_prompt
+
         try:
             prompt = resolve_print_prompt(
                 print_prompt=args.print_prompt,

@@ -4,7 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { CACHE_DIR, ROOT, loadAssets, readSingleTarGzFile, readZip, sha256File } from "./lib.mjs";
+import { CACHE_DIR, ROOT, loadAssets, readTarGzEntries, readZip, sha256File } from "./lib.mjs";
 
 export function assetUrl(assets, target) {
   const entry = assets.targets[target];
@@ -51,29 +51,52 @@ export async function fetchArchive(target) {
   return archive;
 }
 
-/** Puts the program of `target` in `<ROOT>/bin`, with mode 0755 on POSIX targets. */
+function isSafeAgentEntry(name, program) {
+  if (!name || name.startsWith("/") || name.includes("\\") || name.includes("\0")) return false;
+  if (name.split("/").some((part) => part === "" || part === "." || part === "..")) return false;
+  return name === program || name.startsWith("_internal/");
+}
+
+function isExecutableEntry(name, mode, program) {
+  if (name === program) return true;
+  if ((mode ?? 0) & 0o111) return true;
+  const base = path.posix.basename(name);
+  return base === "pi-sandbox-child" || base.endsWith(".so") || base.includes(".so.") || base.endsWith(".dylib");
+}
+
+/** Puts the program (and optional `_internal/` bundle) of `target` in `<ROOT>/bin`, with mode 0755 on POSIX executables. */
 export async function installAgent(target) {
   const assets = loadAssets();
   const entry = assets.targets[target];
   const archive = await fetchArchive(target);
   const buffer = readFileSync(archive);
-  let data;
+  let files;
   if (entry.asset.endsWith(".tar.gz")) {
-    const file = readSingleTarGzFile(buffer);
-    if (file.name.replace(/^\.\//, "") !== entry.program) throw new Error(`unexpected file ${file.name} in ${entry.asset}`);
-    data = file.data;
+    files = readTarGzEntries(buffer).map((f) => ({ name: f.name, mode: f.mode, data: f.data }));
   } else {
-    const files = readZip(buffer).filter((e) => !e.name.endsWith("/"));
-    if (files.length !== 1 || files[0].name !== entry.program) {
-      throw new Error(`unexpected content in ${entry.asset}: ${files.map((f) => f.name).join(", ")}`);
+    files = readZip(buffer)
+      .filter((e) => !e.name.endsWith("/"))
+      .map((e) => ({ name: e.name.replace(/^\.\//, ""), mode: e.mode, data: e.read() }));
+  }
+  const hasProgram = files.some((f) => f.name === entry.program);
+  if (!hasProgram) {
+    throw new Error(`missing ${entry.program} in ${entry.asset}`);
+  }
+  for (const file of files) {
+    if (!isSafeAgentEntry(file.name, entry.program)) {
+      throw new Error(`unexpected file ${file.name} in ${entry.asset}`);
     }
-    data = files[0].read();
   }
   const bin = path.join(ROOT, "bin");
   rmSync(bin, { recursive: true, force: true });
   mkdirSync(bin, { recursive: true });
-  const program = path.join(bin, entry.program);
-  writeFileSync(program, data);
-  if (!target.startsWith("win32")) chmodSync(program, 0o755);
-  return program;
+  for (const file of files) {
+    const dest = path.join(bin, ...file.name.split("/"));
+    mkdirSync(path.dirname(dest), { recursive: true });
+    writeFileSync(dest, file.data);
+    if (!target.startsWith("win32")) {
+      chmodSync(dest, isExecutableEntry(file.name, file.mode, entry.program) ? 0o755 : 0o644);
+    }
+  }
+  return path.join(bin, entry.program);
 }

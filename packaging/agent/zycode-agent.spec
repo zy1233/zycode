@@ -1,5 +1,8 @@
-# PyInstaller spec of the frozen agent (one file). Run by ``packaging/agent/build.py``, which
+# PyInstaller spec of the frozen agent (one-dir). Run by ``packaging/agent/build.py``, which
 # freezes the workflow script process first and names its folder in ZYCODE_CHILD_DIR.
+#
+# Using --onedir instead of --onefile eliminates per-launch decompression to /tmp/_MEI* and
+# repeated macOS Gatekeeper / Windows Defender scans of extracted binaries on every invocation.
 #
 # Only the OpenAI-format provider is put in. The others (``langchain_anthropic``,
 # ``langchain_deepseek``) are left out on purpose: a frozen build says so when one of them is
@@ -61,17 +64,27 @@ pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.datas,
+    [],
+    exclude_binaries=True,
     name="zycode-agent",
     debug=False,
-    # Linux only: the shared objects of the wheels and of python.org's libpython carry their
-    # debug information and symbol tables (76.8 % of libpython, 91 % of each zstandard module in
-    # the v1.2.0 build; audit RM-16), and the one-file program unpacks all of it at every start.
-    # `strip` keeps `.dynsym`, which is what loading needs. Off on macOS (PyInstaller signs the
-    # binaries there, and they hold no DWARF; it lives in dSYM bundles) and on Windows (PE files
-    # keep their debug information in .pdb files that wheels do not ship).
+    bootloader_ignore_signals=False,
     strip=sys.platform.startswith("linux"),
     upx=False,
     console=True,
+)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    # Linux only: the shared objects of the wheels and of python.org's libpython carry their
+    # debug information and symbol tables (76.8 % of libpython, 91 % of each zstandard module in
+    # the v1.2.0 build; audit RM-16). `strip` keeps `.dynsym`, which is what loading needs.
+    # Off on macOS (PyInstaller signs the binaries there, and they hold no DWARF; it lives in
+    # dSYM bundles) and on Windows (PE files keep their debug information in .pdb files that
+    # wheels do not ship).
+    strip=sys.platform.startswith("linux"),
+    upx=False,
+    name="zycode-agent",
+    contents_directory="_internal",
 )

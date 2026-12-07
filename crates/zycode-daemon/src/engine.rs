@@ -1,11 +1,11 @@
 //! Pluggable Agent Engine layer: `PythonAcpWorker` (driving `pi-python` / `zycode-agent` over ACP stdio)
 //! plus `MockWorker` for deterministic in-process daemon tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Weak};
 
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -211,79 +211,46 @@ impl Drop for TurnGuard {
     }
 }
 
-pub struct PythonAcpWorker {
-    session_id: String,
-    bus: Arc<SessionBus>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigFingerprint {
+    agent_toml: Option<Vec<u8>>,
+    local_env: Option<Vec<u8>>,
+}
+
+pub fn config_fingerprint(home: &Path) -> ConfigFingerprint {
+    ConfigFingerprint {
+        agent_toml: std::fs::read(home.join("agent.toml")).ok(),
+        local_env: std::fs::read(home.join("local.env")).ok(),
+    }
+}
+
+/// Spawned and ACP-`initialize`d child process ready to bind to a session via `session/new` or `session/load`.
+pub struct PreparedPythonChild {
     stdin: Mutex<ChildStdin>,
     pending: PendingAcpMap,
     btw_buffers: Arc<Mutex<HashMap<String, String>>>,
     in_turn: Arc<AtomicBool>,
     next_id: AtomicI64,
-    _child: Mutex<Child>,
+    child: Mutex<Child>,
+    bus_slot: Arc<Mutex<Option<Arc<SessionBus>>>>,
+    worker_ref: Arc<Mutex<Option<Weak<PythonAcpWorker>>>>,
+    replay_thinking: Arc<Mutex<String>>,
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
+    exited: Arc<AtomicBool>,
+    config_fp: ConfigFingerprint,
 }
 
-impl PythonAcpWorker {
-    pub async fn start(
+impl PreparedPythonChild {
+    pub async fn spawn_and_initialize(
         cfg: &PythonWorkerConfig,
         home: &Path,
-        cwd: &Path,
-        session_id: String,
-        bus: Arc<SessionBus>,
-        initial_permission_mode: Option<&str>,
-    ) -> Result<Arc<Self>, EngineError> {
-        Self::start_inner(
-            cfg,
-            home,
-            cwd,
-            session_id,
-            bus,
-            initial_permission_mode,
-            false,
-        )
-        .await
-    }
-
-    pub async fn load(
-        cfg: &PythonWorkerConfig,
-        home: &Path,
-        cwd: &Path,
-        session_id: String,
-        bus: Arc<SessionBus>,
-        initial_permission_mode: Option<&str>,
-    ) -> Result<Arc<Self>, EngineError> {
-        Self::start_inner(
-            cfg,
-            home,
-            cwd,
-            session_id,
-            bus,
-            initial_permission_mode,
-            true,
-        )
-        .await
-    }
-
-    async fn start_inner(
-        cfg: &PythonWorkerConfig,
-        home: &Path,
-        cwd: &Path,
-        session_id: String,
-        bus: Arc<SessionBus>,
-        initial_permission_mode: Option<&str>,
-        load_existing: bool,
-    ) -> Result<Arc<Self>, EngineError> {
-        if let Some(mode) = initial_permission_mode
-            && !VALID_PERMISSION_MODES.contains(&mode)
-        {
-            return Err(EngineError::Rpc {
-                code: zycode_protocol::error_codes::INVALID_PARAMS,
-                message: format!("unknown permission mode: {mode}"),
-            });
-        }
+    ) -> Result<Self, EngineError> {
+        let _ = std::fs::create_dir_all(home);
+        let config_fp = config_fingerprint(home);
 
         let mut cmd = Command::new(&cfg.program);
         cmd.args(&cfg.args)
-            .current_dir(cwd)
+            .current_dir(home)
             .env("ZYCODE_HOME", home)
             .env("PI_HOME", home)
             .stdin(Stdio::piped())
@@ -312,8 +279,8 @@ impl PythonAcpWorker {
             .ok_or_else(|| EngineError::Spawn("missing child stdout".to_owned()))?;
         let stderr = child.stderr.take();
 
-        let stderr_tail: Arc<Mutex<std::collections::VecDeque<String>>> =
-            Arc::new(Mutex::new(std::collections::VecDeque::with_capacity(24)));
+        let stderr_tail: Arc<Mutex<VecDeque<String>>> =
+            Arc::new(Mutex::new(VecDeque::with_capacity(24)));
         if let Some(stderr_pipe) = stderr {
             let tail_buf = Arc::clone(&stderr_tail);
             tokio::spawn(async move {
@@ -332,24 +299,17 @@ impl PythonAcpWorker {
         let btw_buffers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
         let in_turn = Arc::new(AtomicBool::new(false));
         let replay_thinking: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+        let bus_slot: Arc<Mutex<Option<Arc<SessionBus>>>> = Arc::new(Mutex::new(None));
+        let worker_ref: Arc<Mutex<Option<Weak<PythonAcpWorker>>>> = Arc::new(Mutex::new(None));
+        let exited = Arc::new(AtomicBool::new(false));
 
-        let worker = Arc::new(Self {
-            session_id: session_id.clone(),
-            bus: Arc::clone(&bus),
-            stdin: Mutex::new(stdin),
-            pending: Arc::clone(&pending),
-            btw_buffers: Arc::clone(&btw_buffers),
-            in_turn: Arc::clone(&in_turn),
-            next_id: AtomicI64::new(1),
-            _child: Mutex::new(child),
-        });
-
-        let reader_worker = Arc::downgrade(&worker);
+        let reader_worker = Arc::clone(&worker_ref);
         let reader_pending = Arc::clone(&pending);
         let reader_btw = Arc::clone(&btw_buffers);
-        let reader_bus = Arc::clone(&bus);
+        let reader_bus_slot = Arc::clone(&bus_slot);
         let reader_in_turn = Arc::clone(&in_turn);
         let reader_replay_thinking = Arc::clone(&replay_thinking);
+        let reader_exited = Arc::clone(&exited);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -387,18 +347,19 @@ impl PythonAcpWorker {
                     if let Some(req_id) = frame.get("id").cloned() {
                         // Inbound request from agent (e.g. session/request_permission)
                         if method == "session/request_permission"
-                            && let Some(w) = reader_worker.upgrade()
+                            && let Some(w) =
+                                reader_worker.lock().await.as_ref().and_then(Weak::upgrade)
                         {
                             let w_clone = Arc::clone(&w);
                             tokio::spawn(async move {
                                 w_clone.handle_permission_request(req_id, params).await;
                             });
                         }
-                    } else {
+                    } else if let Some(bus) = reader_bus_slot.lock().await.as_ref().cloned() {
                         handle_acp_notification(
                             method,
                             &params,
-                            &reader_bus,
+                            &bus,
                             &reader_btw,
                             &reader_in_turn,
                             &reader_replay_thinking,
@@ -407,9 +368,13 @@ impl PythonAcpWorker {
                     }
                 }
             }
+            reader_exited.store(true, Ordering::SeqCst);
             // Clear any pending approvals and fail remaining RPC waiters when the child exits (Item 4).
             reader_in_turn.store(false, Ordering::SeqCst);
-            reader_bus.cancel_pending_approvals("cancelled").await;
+            let maybe_bus = reader_bus_slot.lock().await.as_ref().cloned();
+            if let Some(bus) = &maybe_bus {
+                bus.cancel_pending_approvals("cancelled").await;
+            }
             let had_pending_calls = {
                 let mut map = reader_pending.lock().await;
                 let had = !map.is_empty();
@@ -418,17 +383,34 @@ impl PythonAcpWorker {
                 }
                 had
             };
-            if !had_pending_calls && reader_bus.is_busy().await {
-                reader_bus
-                    .emit(SessionEventKind::TurnFinished {
-                        stop_reason: "error".to_owned(),
-                    })
-                    .await;
+            if !had_pending_calls
+                && let Some(bus) = &maybe_bus
+                && bus.is_busy().await
+            {
+                bus.emit(SessionEventKind::TurnFinished {
+                    stop_reason: "error".to_owned(),
+                })
+                .await;
             }
         });
 
+        let prepared = Self {
+            stdin: Mutex::new(stdin),
+            pending,
+            btw_buffers,
+            in_turn,
+            next_id: AtomicI64::new(1),
+            child: Mutex::new(child),
+            bus_slot,
+            worker_ref,
+            replay_thinking,
+            stderr_tail,
+            exited,
+            config_fp,
+        };
+
         // ACP initialize + negotiate X9 steer & X10 btw
-        if let Err(err) = worker
+        if let Err(err) = prepared
             .request(
                 "initialize",
                 json!({
@@ -445,8 +427,140 @@ impl PythonAcpWorker {
             )
             .await
         {
-            return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await);
+            return Err(enrich_startup_error(err, &cfg.program, &prepared.stderr_tail).await);
         }
+
+        Ok(prepared)
+    }
+
+    pub fn is_alive_for(&self, home: &Path) -> bool {
+        !self.exited.load(Ordering::SeqCst) && self.config_fp == config_fingerprint(home)
+    }
+
+    pub async fn shutdown(&mut self) {
+        let _ = self.child.lock().await.kill().await;
+    }
+
+    async fn send_frame(&self, frame: &Value) -> Result<(), EngineError> {
+        let mut line = serde_json::to_string(frame)?;
+        line.push('\n');
+        let mut guard = self.stdin.lock().await;
+        guard.write_all(line.as_bytes()).await?;
+        guard.flush().await?;
+        Ok(())
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, EngineError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.insert(id, tx);
+        let frame = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        if let Err(err) = self.send_frame(&frame).await {
+            self.pending.lock().await.remove(&id);
+            return Err(err);
+        }
+        rx.await.map_err(|_| EngineError::Closed)?
+    }
+}
+
+pub struct PythonAcpWorker {
+    session_id: String,
+    bus: Arc<SessionBus>,
+    stdin: Mutex<ChildStdin>,
+    pending: PendingAcpMap,
+    btw_buffers: Arc<Mutex<HashMap<String, String>>>,
+    in_turn: Arc<AtomicBool>,
+    next_id: AtomicI64,
+    _child: Mutex<Child>,
+}
+
+impl PythonAcpWorker {
+    pub async fn start(
+        cfg: &PythonWorkerConfig,
+        home: &Path,
+        cwd: &Path,
+        session_id: String,
+        bus: Arc<SessionBus>,
+        initial_permission_mode: Option<&str>,
+    ) -> Result<Arc<Self>, EngineError> {
+        validate_initial_permission_mode(initial_permission_mode)?;
+        let prepared = PreparedPythonChild::spawn_and_initialize(cfg, home).await?;
+        Self::from_prepared(
+            prepared,
+            &cfg.program,
+            cwd,
+            session_id,
+            bus,
+            initial_permission_mode,
+            false,
+        )
+        .await
+    }
+
+    pub async fn load(
+        cfg: &PythonWorkerConfig,
+        home: &Path,
+        cwd: &Path,
+        session_id: String,
+        bus: Arc<SessionBus>,
+        initial_permission_mode: Option<&str>,
+    ) -> Result<Arc<Self>, EngineError> {
+        validate_initial_permission_mode(initial_permission_mode)?;
+        let prepared = PreparedPythonChild::spawn_and_initialize(cfg, home).await?;
+        Self::from_prepared(
+            prepared,
+            &cfg.program,
+            cwd,
+            session_id,
+            bus,
+            initial_permission_mode,
+            true,
+        )
+        .await
+    }
+
+    pub async fn from_prepared(
+        prepared: PreparedPythonChild,
+        program_name: &str,
+        cwd: &Path,
+        session_id: String,
+        bus: Arc<SessionBus>,
+        initial_permission_mode: Option<&str>,
+        load_existing: bool,
+    ) -> Result<Arc<Self>, EngineError> {
+        validate_initial_permission_mode(initial_permission_mode)?;
+        if prepared.exited.load(Ordering::SeqCst) {
+            return Err(enrich_startup_error(
+                EngineError::Closed,
+                program_name,
+                &prepared.stderr_tail,
+            )
+            .await);
+        }
+
+        let bus_slot = prepared.bus_slot;
+        let worker_ref = prepared.worker_ref;
+        let replay_thinking = prepared.replay_thinking;
+        let stderr_tail = prepared.stderr_tail;
+
+        let worker = Arc::new(Self {
+            session_id: session_id.clone(),
+            bus: Arc::clone(&bus),
+            stdin: prepared.stdin,
+            pending: prepared.pending,
+            btw_buffers: prepared.btw_buffers,
+            in_turn: prepared.in_turn,
+            next_id: prepared.next_id,
+            _child: prepared.child,
+        });
+
+        *bus_slot.lock().await = Some(Arc::clone(&bus));
+        *worker_ref.lock().await = Some(Arc::downgrade(&worker));
 
         // ACP session/new or session/load bound to daemon's chosen session_id.
         let cwd_str = dunce::canonicalize(cwd)
@@ -476,7 +590,7 @@ impl PythonAcpWorker {
                 .await
             {
                 Ok(val) => val,
-                Err(err) => return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await),
+                Err(err) => return Err(enrich_startup_error(err, program_name, &stderr_tail).await),
             }
         } else {
             match worker
@@ -491,7 +605,7 @@ impl PythonAcpWorker {
                 .await
             {
                 Ok(val) => val,
-                Err(err) => return Err(enrich_startup_error(err, &cfg.program, &stderr_tail).await),
+                Err(err) => return Err(enrich_startup_error(err, program_name, &stderr_tail).await),
             }
         };
 
@@ -841,10 +955,22 @@ impl PythonAcpWorker {
     }
 }
 
+pub(crate) fn validate_initial_permission_mode(mode: Option<&str>) -> Result<(), EngineError> {
+    if let Some(mode) = mode
+        && !VALID_PERMISSION_MODES.contains(&mode)
+    {
+        return Err(EngineError::Rpc {
+            code: zycode_protocol::error_codes::INVALID_PARAMS,
+            message: format!("unknown permission mode: {mode}"),
+        });
+    }
+    Ok(())
+}
+
 async fn enrich_startup_error(
     err: EngineError,
     program: &str,
-    stderr_tail: &Mutex<std::collections::VecDeque<String>>,
+    stderr_tail: &Mutex<VecDeque<String>>,
 ) -> EngineError {
     // Allow stderr pipe reader a brief beat to flush final traceback lines on immediate exit.
     tokio::time::sleep(std::time::Duration::from_millis(25)).await;

@@ -27,10 +27,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-import anyio
-from langchain_mcp_adapters.tools import load_mcp_tools
-
-from pi_agent_core.adapters.langchain_tools import from_langchain_tool
 from pi_agent_core.types import AgentTool, AgentToolResult
 from pi_mcp.errors import (
     CallFailed,
@@ -48,6 +44,7 @@ from pi_mcp.settings import CLOSE_GRACE, MAX_AUTO_RECONNECTS, PING_TIMEOUT, Sett
 from pi_mcp.transport import executable_name, open_server_log, open_session
 
 if TYPE_CHECKING:
+    import anyio
     from mcp import ClientSession
 
     from pi_agent_core.extensions import ClientMcpServer
@@ -191,6 +188,9 @@ class ServerConnection:
         caller, outside the scope, so the child process is ended the ordinary way and not while
         a cancellation is going on.
         """
+        import anyio
+        from langchain_mcp_adapters.tools import load_mcp_tools
+
         scope = anyio.CancelScope(deadline=anyio.current_time() + self._settings.startup_timeout)
         watcher = asyncio.get_running_loop().create_task(_cancel_when(stop, scope))
         tools: list[Any] | None = None
@@ -208,6 +208,8 @@ class ServerConnection:
 
     def _publish(self, lc_tools: list[Any]) -> None:
         """Wrap the tools of this session and hand them to the owner, which registers them."""
+        from pi_agent_core.adapters.langchain_tools import from_langchain_tool
+
         inner: dict[str, AgentTool] = {}
         for lc_tool in lc_tools:
             try:
@@ -307,6 +309,8 @@ class ServerConnection:
         session = self._session
         if self.state != "ready" or session is None:
             return
+        import anyio
+
         try:
             with anyio.fail_after(PING_TIMEOUT):
                 await session.send_ping()

@@ -181,12 +181,27 @@ async function smokeSessions(program, dir, project, assets) {
 export async function smokeVsix(file) {
   const assets = loadAssets();
   const entries = readZip(readFileSync(file));
-  const programEntry = entries.find((e) => /^extension\/bin\/zycode-agent(\.exe)?$/.test(e.name));
+  const binEntries = entries.filter((e) => e.name.startsWith("extension/bin/") && !e.name.endsWith("/"));
+  const programEntry = binEntries.find((e) => /^extension\/bin\/zycode-agent(\.exe)?$/.test(e.name));
   if (!programEntry) throw new Error("no agent program in the VSIX");
   const dir = mkdtempSync(path.join(tmpdir(), "zycode-smoke-"));
-  const program = path.join(dir, path.basename(programEntry.name));
-  writeFileSync(program, programEntry.read());
-  chmodSync(program, 0o755);
+  const binDir = path.join(dir, "bin");
+  mkdirSync(binDir, { recursive: true });
+  for (const entry of binEntries) {
+    const rel = entry.name.slice("extension/bin/".length);
+    if (!rel || rel.split("/").some((part) => part === "" || part === "." || part === "..")) {
+      throw new Error(`unsafe VSIX bin entry: ${entry.name}`);
+    }
+    const dest = path.join(binDir, ...rel.split("/"));
+    mkdirSync(path.dirname(dest), { recursive: true });
+    writeFileSync(dest, entry.read());
+    if (process.platform !== "win32") {
+      const mode = (entry.mode ?? 0) & 0o111 ? 0o755 : 0o644;
+      chmodSync(dest, mode);
+    }
+  }
+  const program = path.join(binDir, path.basename(programEntry.name));
+  if (process.platform !== "win32") chmodSync(program, 0o755);
   const project = path.join(dir, "project");
   mkdirSync(project);
   const result = {};

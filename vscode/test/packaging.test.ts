@@ -3,7 +3,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
-import { TARGETS, loadAssets, readSingleTarGzFile, readZip } from "../scripts/lib.mjs";
+import { TARGETS, loadAssets, readSingleTarGzFile, readTarGzEntries, readZip } from "../scripts/lib.mjs";
 import { bundledPackages } from "../scripts/notices.mjs";
 import { pinnedAssets } from "../scripts/pin-agent.mjs";
 
@@ -132,6 +132,61 @@ describe("archive readers", () => {
 
   it("refuses data that is not a zip file", () => {
     expect(() => readZip(Buffer.from("not a zip file at all, just text"))).toThrow(/not a zip/);
+  });
+});
+
+function paxPathRecord(longPath: string): Buffer {
+  const rest = ` path=${longPath}\n`;
+  let total = Buffer.byteLength(rest) + 1;
+  while (Buffer.byteLength(`${total}${rest}`) !== total) {
+    total = Buffer.byteLength(`${total}${rest}`);
+  }
+  return Buffer.from(`${total}${rest}`, "utf8");
+}
+
+function ustarPrefixedEntry(prefix: string, name: string, data: Buffer, mode = 0o644): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, "utf8");
+  header.write(mode.toString(8).padStart(7, "0"), 100, "ascii");
+  header.write(data.length.toString(8).padStart(11, "0"), 124, "ascii");
+  header.write("0", 156, "ascii");
+  header.write(prefix, 345, "utf8");
+  const padded = Buffer.alloc(Math.ceil(data.length / 512) * 512);
+  data.copy(padded);
+  return Buffer.concat([header, padded]);
+}
+
+describe("readTarGzEntries", () => {
+  it("reads --onedir multi-file archives including USTAR prefixes and PAX long paths", () => {
+    const ustarPrefix = "_internal/some/reasonably/deep/package/directory/tree/that/exceeds/normal/short/length";
+    const paxLongPath =
+      "_internal/pi_agent_core/sandbox/frozen-child/" +
+      "nested/very_long_directory_name_to_force_a_pax_extended_header_over_150_chars/" +
+      "pi-sandbox-child";
+    const archive = tarGz(
+      tarEntry("zycode-agent", "0", Buffer.from("agent-bin"), 0o755),
+      tarEntry("_internal/", "5", Buffer.alloc(0), 0o755),
+      ustarPrefixedEntry(ustarPrefix, "module.dylib", Buffer.from("dylib-bytes"), 0o755),
+      tarEntry("PaxHeader", "x", paxPathRecord(paxLongPath), 0o644),
+      tarEntry("_internal/truncated", "0", Buffer.from("child-bin"), 0o755),
+    );
+    const entries = readTarGzEntries(archive);
+    expect(entries.map((e) => e.name)).toEqual([
+      "zycode-agent",
+      `${ustarPrefix}/module.dylib`,
+      paxLongPath,
+    ]);
+    expect(entries[0]?.data.toString()).toBe("agent-bin");
+    expect((entries[0]?.mode ?? 0) & 0o111).toBe(0o111);
+    expect(entries[2]?.data.toString()).toBe("child-bin");
+  });
+
+  it("rejects path traversal and symlinks in tar archives", () => {
+    const traversal = tarGz(tarEntry("../escape", "0", Buffer.from("x"), 0o644));
+    expect(() => readTarGzEntries(traversal)).toThrow(/unsafe archive path/);
+
+    const symlink = tarGz(tarEntry("_internal/link", "2", Buffer.alloc(0), 0o777));
+    expect(() => readTarGzEntries(symlink)).toThrow(/unexpected tar entry type/);
   });
 });
 

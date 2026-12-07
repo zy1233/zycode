@@ -285,10 +285,16 @@ jobs:
             # 7-Zip is on the Windows images; Git Bash has no unzip.
             7z x -y -oagent-download "agent-download/$asset"
             cp agent-download/zycode-agent.exe vscode/bin/zycode-agent.exe
+            if [ -d agent-download/_internal ]; then
+              cp -R agent-download/_internal vscode/bin/_internal
+            fi
           else
             tar -xzf "agent-download/$asset" -C agent-download
             cp agent-download/zycode-agent vscode/bin/zycode-agent
             chmod +x vscode/bin/zycode-agent
+            if [ -d agent-download/_internal ]; then
+              cp -R agent-download/_internal vscode/bin/_internal
+            fi
           fi
           ls -lh vscode/bin/
 
@@ -308,6 +314,10 @@ jobs:
             test -d "$DIST/zycode"
             cp "$DAEMON" "$DIST/zycode/zycode-daemon"
             cp "$AGENT" "$DIST/zycode/zycode-agent"
+            if [ -d vscode/bin/_internal ]; then
+              rm -rf "$DIST/zycode/_internal"
+              cp -R vscode/bin/_internal "$DIST/zycode/_internal"
+            fi
             # The OFL asks that the license goes with the fonts that the app holds.
             mkdir -p "$DIST/zycode/licenses"
             cp apps/zycode-app/assets/fonts/*-OFL.txt "$DIST/zycode/licenses/"
@@ -320,6 +330,11 @@ jobs:
               if [ -d "$app_bundle/Contents/MacOS" ]; then
                 cp "$DAEMON" "$app_bundle/Contents/MacOS/zycode-daemon"
                 cp "$AGENT" "$app_bundle/Contents/MacOS/zycode-agent"
+                if [ -d vscode/bin/_internal ]; then
+                  rm -rf "$app_bundle/Contents/MacOS/_internal"
+                  cp -R vscode/bin/_internal "$app_bundle/Contents/MacOS/_internal"
+                  find "$app_bundle/Contents/MacOS/_internal" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -111 \) -exec codesign --force --sign - {} +
+                fi
                 mkdir -p "$app_bundle/Contents/Resources/licenses"
                 cp apps/zycode-app/assets/fonts/*-OFL.txt "$app_bundle/Contents/Resources/licenses/"
                 chmod +x "$app_bundle/Contents/MacOS/zycode-daemon" "$app_bundle/Contents/MacOS/zycode-agent"
@@ -358,6 +373,12 @@ jobs:
           # Inject zycode-daemon.exe and zycode-agent.exe beside zycode.exe before compiling the Inno Setup installer.
           Copy-Item $daemon (Join-Path $appDir "zycode-daemon.exe") -Force
           Copy-Item $agent (Join-Path $appDir "zycode-agent.exe") -Force
+          $agentInternal = "vscode\bin\_internal"
+          if (Test-Path $agentInternal) {
+            $destInternal = Join-Path $appDir "_internal"
+            if (Test-Path $destInternal) { Remove-Item $destInternal -Recurse -Force }
+            Copy-Item $agentInternal $destInternal -Recurse -Force
+          }
           # The OFL asks that the license goes with the fonts; the installer takes the whole folder.
           $licenses = Join-Path $appDir "licenses"
           New-Item -ItemType Directory -Force -Path $licenses | Out-Null
@@ -408,6 +429,9 @@ jobs:
           if (-not (Test-Path $installedApp)) { throw "zycode.exe missing after install in $smokeDir" }
           if (-not (Test-Path $installedDaemon)) { throw "zycode-daemon.exe missing after install in $smokeDir" }
           if (-not (Test-Path $installedAgent)) { throw "zycode-agent.exe missing after install in $smokeDir" }
+          if ((Test-Path "vscode\bin\_internal") -and -not (Test-Path (Join-Path $smokeDir "_internal"))) {
+            throw "_internal missing after install in $smokeDir"
+          }
           & $installedDaemon --version
           if ($LASTEXITCODE -ne 0) { throw "Installed zycode-daemon.exe --version failed ($LASTEXITCODE)" }
           $uninst = Join-Path $smokeDir "unins000.exe"

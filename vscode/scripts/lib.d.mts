@@ -6,6 +6,7 @@ export function loadAssets(): {
   pythonPackages: string[];
   targets: Record<string, { asset: string; size: number; sha256: string; program: string }>;
 };
+export function readTarGzEntries(buffer: Buffer): { name: string; mode: number; data: Buffer }[];
 export function readSingleTarGzFile(buffer: Buffer): { name: string; mode: number; data: Buffer };
 export function readZip(buffer: Buffer): {
   name: string;

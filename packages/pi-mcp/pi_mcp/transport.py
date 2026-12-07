@@ -21,14 +21,12 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, TextIO
 from urllib.parse import urlsplit
 
-import httpx
-from langchain_mcp_adapters.sessions import create_session
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-
 from pi_mcp.settings import MAX_LOG_BYTES
 
 if TYPE_CHECKING:
+    import httpx
+    from mcp import ClientSession
+
     from pi_agent_core.extensions import ClientMcpServer
 
 _HTTP_TIMEOUT = 30.0
@@ -129,6 +127,8 @@ def direct_client(
     other HTTP clients do. A local MCP server would then be reached through the proxy of the user.
     Redirects stay off, as in the SDK (its transports follow them within the origin).
     """
+    import httpx
+
     kwargs: dict[str, Any] = {
         "timeout": timeout or httpx.Timeout(_HTTP_TIMEOUT, read=_HTTP_READ_TIMEOUT),
         "trust_env": False,
@@ -190,6 +190,9 @@ async def open_session(
     the task that began them.
     """
     if server.transport == "stdio":
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
         params = StdioServerParameters(
             command=server.command, args=list(server.args), env=child_env(server), cwd=cwd
         )
@@ -200,6 +203,8 @@ async def open_session(
         ):
             yield session
         return
+    from langchain_mcp_adapters.sessions import create_session
+
     connection: dict[str, Any] = {"transport": server.transport, "url": server.url}
     if server.headers:
         connection["headers"] = dict(server.headers)

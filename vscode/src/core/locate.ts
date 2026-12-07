@@ -62,10 +62,25 @@ export async function prepareBundledBinary(file: string, platform: NodeJS.Platfo
   if (platform === "win32") return undefined;
   try {
     await chmod(file, 0o755);
-    return undefined;
   } catch (error) {
     return `Could not set the exec bit on ${file}: ${error instanceof Error ? error.message : String(error)}`;
   }
+  const frozenChild = path.posix.join(
+    path.posix.dirname(file),
+    "_internal",
+    "pi_agent_core",
+    "sandbox",
+    "frozen-child",
+    "pi-sandbox-child",
+  );
+  try {
+    await chmod(frozenChild, 0o755);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return `Could not set the exec bit on ${frozenChild}: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  return undefined;
 }
 
 export async function fileExists(file: string): Promise<boolean> {
