@@ -294,9 +294,10 @@ impl DaemonState {
                 requested_permission_mode.as_deref(),
                 false,
             )
-            .await
-            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            .await;
+            // The standby was taken: make the next one also when the session failed.
             self.ensure_warm_standby().await;
+            let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             SessionWorker::Python(py)
         };
 
@@ -446,9 +447,10 @@ impl DaemonState {
                 requested_permission_mode.as_deref(),
                 true,
             )
-            .await
-            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+            .await;
+            // The standby was taken: make the next one also when the load failed.
             self.ensure_warm_standby().await;
+            let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             SessionWorker::Python(py)
         };
 

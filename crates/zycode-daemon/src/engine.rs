@@ -214,12 +214,21 @@ impl Drop for TurnGuard {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigFingerprint {
     agent_toml: Option<Vec<u8>>,
+    /// `config.toml`, which the agent reads in place of a missing `agent.toml` (`load_config`).
+    legacy_config_toml: Option<Vec<u8>>,
     local_env: Option<Vec<u8>>,
 }
 
 pub fn config_fingerprint(home: &Path) -> ConfigFingerprint {
+    let agent_toml = std::fs::read(home.join("agent.toml")).ok();
+    let legacy_config_toml = if agent_toml.is_none() {
+        std::fs::read(home.join("config.toml")).ok()
+    } else {
+        None
+    };
     ConfigFingerprint {
-        agent_toml: std::fs::read(home.join("agent.toml")).ok(),
+        agent_toml,
+        legacy_config_toml,
         local_env: std::fs::read(home.join("local.env")).ok(),
     }
 }

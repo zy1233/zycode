@@ -329,11 +329,22 @@ jobs:
             for app_bundle in "$DIST"/*.app; do
               if [ -d "$app_bundle/Contents/MacOS" ]; then
                 cp "$DAEMON" "$app_bundle/Contents/MacOS/zycode-daemon"
-                cp "$AGENT" "$app_bundle/Contents/MacOS/zycode-agent"
+                rm -rf "$app_bundle/Contents/MacOS/zycode-agent" "$app_bundle/Contents/Resources/zycode-agent"
                 if [ -d vscode/bin/_internal ]; then
-                  rm -rf "$app_bundle/Contents/MacOS/_internal"
-                  cp -R vscode/bin/_internal "$app_bundle/Contents/MacOS/_internal"
-                  find "$app_bundle/Contents/MacOS/_internal" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -111 \) -exec codesign --force --sign - {} +
+                  # A one-folder agent (zycode-agent + _internal/) cannot be in Contents/MacOS: there
+                  # the PyInstaller bootloader uses Contents/Frameworks as its folder and ignores
+                  # _internal/, and codesign refuses data files in a folder for code. The agent goes to
+                  # Contents/Resources (sealed as resources), and Contents/MacOS/zycode-agent is a link
+                  # to it. The bootloader resolves the link and finds _internal/ next to the program.
+                  agent_dir="$app_bundle/Contents/Resources/zycode-agent"
+                  mkdir -p "$agent_dir"
+                  cp "$AGENT" "$agent_dir/zycode-agent"
+                  chmod +x "$agent_dir/zycode-agent"
+                  cp -R vscode/bin/_internal "$agent_dir/_internal"
+                  find "$agent_dir" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -111 \) -exec codesign --force --sign - {} +
+                  ln -s ../Resources/zycode-agent/zycode-agent "$app_bundle/Contents/MacOS/zycode-agent"
+                else
+                  cp "$AGENT" "$app_bundle/Contents/MacOS/zycode-agent"
                 fi
                 mkdir -p "$app_bundle/Contents/Resources/licenses"
                 cp apps/zycode-app/assets/fonts/*-OFL.txt "$app_bundle/Contents/Resources/licenses/"

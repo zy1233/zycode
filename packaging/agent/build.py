@@ -9,11 +9,13 @@ makes one target. Two programs are frozen:
 1. ``pi-sandbox-child``: ``child.py`` of the workflow sandbox, alone, as a one-folder program.
    It has the standard library and nothing else, and it is one process on every platform
    (a one-file program is two on Windows, which the sandbox's Windows job refuses).
-2. ``zycode-agent``: the agent as one file. The folder of 1 is inside it, where the frozen
-   sandbox looks for it (``pi_dynamic_workflows/sandbox/frozen-child``).
+2. ``zycode-agent``: the agent as one folder (PyInstaller ``--onedir``): the program
+   ``zycode-agent`` and its folder ``_internal/``. The folder of 1 is in ``_internal/``, where the
+   frozen sandbox looks for it (``pi_agent_core/sandbox/frozen-child``).
 
 The result is ``zycode-agent-<os>-<arch>-<version>.tar.gz`` (``.zip`` on Windows) with the
-program at the top level of the archive: the form the ACP registry wants (``cmd: ./zycode-agent``).
+program and ``_internal/`` at the top level of the archive: the form the ACP registry wants
+(``cmd: ./zycode-agent``). The program does not start without its ``_internal/`` folder.
 """
 
 from __future__ import annotations

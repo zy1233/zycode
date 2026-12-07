@@ -180,3 +180,11 @@ for name in mod.__all__:
 """
     res = _run_python(code)
     assert res.returncode == 0, res.stderr
+
+
+def test_main_trust_variable_is_the_one_extension_trust_reads() -> None:
+    # `__main__` keeps its own copy so that it does not import `extension_trust` at start.
+    from pi_agent_cli import __main__ as cli_main
+    from pi_agent_cli.extension_trust import TRUST_ENV
+
+    assert cli_main._TRUST_ENV == TRUST_ENV

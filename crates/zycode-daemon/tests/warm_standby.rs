@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use tempfile::TempDir;
-use zycode_daemon::engine::PythonWorkerConfig;
+use zycode_daemon::engine::{PythonWorkerConfig, config_fingerprint};
 use zycode_daemon::{DaemonConfig, DaemonServer};
 use zycode_protocol::{CreateSessionRequest, error_codes};
 
@@ -284,4 +284,23 @@ async fn warm_standby_prewarms_reuses_invalidates_and_cleans_up() {
     #[cfg(unix)]
     wait_for_pid_exit(fourth_pid, Duration::from_secs(3)).await;
     let _ = fourth_pid;
+}
+
+#[test]
+fn config_fingerprint_follows_config_toml_only_without_agent_toml() {
+    let home_dir = TempDir::new().expect("temp home");
+    let home = home_dir.path();
+
+    // Without agent.toml the agent reads config.toml (`load_config`): a change must make the
+    // standby stale.
+    std::fs::write(home.join("config.toml"), "[model]\nid = \"m1\"\n").expect("write config.toml");
+    let before = config_fingerprint(home);
+    std::fs::write(home.join("config.toml"), "[model]\nid = \"m2\"\n").expect("update config.toml");
+    assert_ne!(config_fingerprint(home), before);
+
+    // With agent.toml the agent does not read config.toml (zypi writes it): no change.
+    std::fs::write(home.join("agent.toml"), "[model]\nid = \"m3\"\n").expect("write agent.toml");
+    let with_agent_toml = config_fingerprint(home);
+    std::fs::write(home.join("config.toml"), "[model]\nid = \"m4\"\n").expect("update config.toml");
+    assert_eq!(config_fingerprint(home), with_agent_toml);
 }

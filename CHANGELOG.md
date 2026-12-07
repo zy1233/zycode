@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The agent program is a folder, not one file (`zycode-agent`)**: the agent archive (`zycode-agent-<os>-<arch>-<version>.tar.gz`, `.zip` on Windows), the `zypi` bundles, the VS Code package and the desktop app now hold the program `zycode-agent` and the folder `_internal/` next to it. The program does not start without its `_internal/` folder: to install the agent by hand, copy both and keep them side by side. A start no longer unpacks the agent to a temporary folder. In the macOS app, the agent is in `Contents/Resources/zycode-agent/`, and `Contents/MacOS/zycode-agent` is a link to it.
+
 ## [1.3.0] - 2026-12-04
 
 This is a minor release. New installs keep their files in `~/.zycode`; an existing `~/.pi-python` stays in use until you run the new command `zycode migrate-home`. The agent also has the command name `zycode`. Four parts ship for the first time, as alpha: the desktop app with the daemon `zycode-daemon`, the Rust agent `pi-rust`, and the chat gateway `pi-chat-gateway-py` on PyPI. The release also adds a prebuilt `zypi` for Windows x86_64, smaller Linux downloads, one writer per chat, and fixes from the reviews of the chat gateway. All nine Python packages, the TUI, the crates and the desktop app move to `1.3.0`.
