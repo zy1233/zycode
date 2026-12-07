@@ -414,3 +414,9 @@ What this shows:
 - The five archive URLs answer HTTP 200 without credentials. Each download has the size and the sha256 of the release digest. The Windows program passes `smoke.py --frozen` on Windows (`initialize` took 10.9 s on its first start on that machine; the Linux program of 0.8.0 took about 2.2 s).
 - The registry's own checks pass for the 0.9.0 entry, against the registry `main` at `d4db163`: `build_registry.py --agents zycode` (URL checks on), `verify_agents.py --agent zycode --type binary` and its `--auth-check`. The pull request has two commits; the second one moves the entry to 0.9.0 and changes only `version`, the five `archive` URLs and the five `sha256` values. Nobody has reviewed it yet.
 - A clean install of the seven PyPI packages (Python 3.12, Windows) passes the ACP smoke test.
+
+### 7.4 The release of 1.4.0 (2026-12-07)
+
+The agent is one folder (`--onedir`, #168): the program and `_internal/`. The archives hold no
+links. The record of the release, with the failed macOS desktop job and its repair, is section
+19.8 of `docs/specs/2026-12-05-ahp-host-design.md`.

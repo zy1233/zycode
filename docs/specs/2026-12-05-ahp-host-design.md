@@ -904,15 +904,17 @@ the window creates). Not investigated in this round, not fixed.
 | R2: Intel Mac daemon | `release.yml` job `build-rust` builds `zycode-daemon-macos-x86_64` and `pi-rust-macos-x86_64` on `macos-15-intel` (the image `agent-binaries.yml` uses for the agent). Its Linux jobs run on `ubuntu-22.04` and `ubuntu-22.04-arm`, also the agent's images, and a step fails when a Linux binary's highest `GLIBC_` symbol version is above 2.35 (D13). `vscode/scripts/lib.mjs` maps `darwin-x64` to it, so `pin-agent` pins a daemon for all five targets of a release after 1.3.0 |
 | R1: versions | 1.4.0 (minor: new features, nothing removed): the ten Python packages (with `pi-computer-use-py`, merged from `main`) and their pins and floors, the TUI crates and `tui/Cargo.lock`, the crates of `crates/` and their lock, the desktop app (`nsh.json`, `nsh.lock`, `zycode-nshm` and its lock). `scripts/tests/test_release_versions.py` passes. Not changed: `web/` (it names the published release; change it when 1.4.0 is out), `vscode/package.json` `zycodeAgentVersion` (set by `pin-agent` after the release), the daemon protocol version |
 | R3: CHANGELOG | The root `CHANGELOG.md` `[1.4.0] - 2026-12-07` (renamed from `[Unreleased]`) has the AHP host (H0–H4, F1–F3), the Intel Mac daemon, the `write` diff and usage changes of the agent, and the faster start of #168. The release job takes the section under that heading as the GitHub release notes |
-| R4: the faster start (#168) | 已定，#168（懒加载、PyInstaller `--onedir`、daemon 预热一个 agent 进程）随 1.4.0 一起发布（用户，2026-12-07）。已定，预热进程保持现状：daemon 一启动就预热一个 agent 进程，不等第一个会话（用户，2026-12-07）。The macOS desktop app puts the one-folder agent in `Contents/Resources/zycode-agent/` and a link in `Contents/MacOS/` (in `Contents/MacOS` the PyInstaller bootloader would read `Contents/Frameworks`). Only a tag runs this path: pull requests and dry runs package the pinned one-file 1.3.0 agent. So the macOS job of the `v1.4.0` release is its first test |
+| R4: the faster start (#168) | 已定，#168（懒加载、PyInstaller `--onedir`、daemon 预热一个 agent 进程）随 1.4.0 一起发布（用户，2026-12-07）。已定，预热进程保持现状：daemon 一启动就预热一个 agent 进程，不等第一个会话（用户，2026-12-07）。The macOS desktop app puts the one-folder agent in `Contents/Resources/zycode-agent/` and a link in `Contents/MacOS/` (in `Contents/MacOS` the PyInstaller bootloader would read `Contents/Frameworks`). Only a tag runs this path: pull requests and dry runs package the pinned one-file 1.3.0 agent. So the macOS job of the `v1.4.0` release is its first test. Result: it failed, and a run by hand repaired it (section 19.8) |
 
 Steps left for the person who releases (not done here; no tag, nothing published):
 
 1. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [1.4.0] - <date>` (the release job takes
    the notes from that heading). Done: `## [1.4.0] - 2026-12-07`.
 2. Run the Release workflow by hand (a dry run) and check that `build-rust` gives five daemons,
-   among them `zycode-daemon-macos-x86_64` (the `macos-15-intel` job has not run yet).
-3. Tag `v1.4.0` and push the tag.
+   among them `zycode-daemon-macos-x86_64` (the `macos-15-intel` job has not run yet). Done on
+   `1b15c36` (Release run 47746734005, Agent binaries run 47746737006): five daemons, the Linux
+   daemons need glibc 2.34 at most, and five one-folder agent archives.
+3. Tag `v1.4.0` and push the tag. Done: the user pushed `v1.4.0` (`1b15c36`); section 19.8.
 4. After the release: `npm run pin-agent -- v1.4.0` in `vscode/` (only there: `web/` has no
    such script), the extension's version and changelog, then its publish workflow.
 5. The README "Status" table: a row for the new PyPI package `pi-computer-use-py`, and the macOS
@@ -1029,3 +1031,53 @@ What they changed:
 | D15: setting scope | `machine`; in a remote window (`vscode.env.remoteName`) the controller writes nothing, starts nothing, does not clean up the local machine's state, and says so once (again for the command). Tests: two in `test/agents-window.test.ts` (both fail without the guard), the scope in `test/packaging.test.ts` |
 | D16: uninstall | `vscode:uninstall` runs `dist/uninstall.js` (`src/uninstall.ts`, `src/core/uninstall.ts`; Node built-ins only). For the home of the agent's rule and both default folders, where `ahp.json` exists: `enabled: false` and no `ahp.token`. `check-vsix` needs the file. Tests: `test/uninstall.test.ts` (the clean-up, a home without `ahp.json`, the homes, and the built file run as the hook). Not run: the hook in VS Code |
 | D17: deny-list | None; D2 and its correction above |
+
+### 19.8 The release of 1.4.0 (2026-12-07)
+
+All times are UTC.
+
+| Time | Step |
+|---|---|
+| 06:54 | The user pushed the tag `v1.4.0` (`1b15c36`). `Release` (run 47767577334) started at 06:55. |
+| 07:00 | `Pre-release tests` passed (5 minutes). |
+| 07:02 to 07:05 | The five `build-rust` jobs passed. |
+| 07:26 | `Publish to PyPI` and `GitHub Release` finished, 31 minutes after the tag. The slowest job was the TUI build for macOS arm64 (25 minutes 30 seconds). |
+| 07:26 | `Agent binaries` (run 47771826776) started by `workflow_run`. |
+| 07:37 | `Attach to the release` uploaded the five one-folder agent archives. |
+| 07:48 | `Desktop app / macos-latest` failed (below). Linux (07:58) and Windows (08:21) passed, but `attach` needs all three apps, so it uploaded none. |
+| 08:21 | The repair run of `Desktop App (NSH)` (run 47775833341) started: by hand, with the workflow file of `f11ce1d` and the code of `1b15c36`. It waited for the first run (the same concurrency group). |
+| 08:58 | The three jobs passed, and `attach` uploaded the three apps. The release has 48 assets. |
+
+**What failed.** `codesign --force --sign -` on
+`.../frozen-child/_internal/Python.framework/Python` stopped with "bundle format is ambiguous
+(could be app or framework)". The agent archive holds no links (`_iter_bundle_files` in
+`packaging/agent/build.py` dereferences them). So each `Python.framework` in it has copies where
+macOS has links (`Python`, `Resources`, `Versions/Current`). The agent and its frozen child each
+have such a framework.
+
+**The repair** (`f11ce1d`, `desktop-app.yml`). In the app copy, the step makes the framework links
+again, signs each framework as a bundle, and signs the other binaries one by one. After
+`codesign --verify --deep --strict`, it starts `Contents/MacOS/zycode-agent --version`. In the
+repair run this printed `pi-agent-cli 1.4.0` on the arm64 runner: macOS accepts the signatures,
+and the bootloader finds `_internal/` through the link. A run of `desktop-app.yml` by hand with
+`tag`, `ref` and `version` is now the repair path for the desktop apps of a release. It takes the
+agent archive of the release and does not build the agent again.
+
+What this shows:
+
+- A pull request and a dry run did not test the one-folder agent in the macOS app, because they
+  packaged the pinned one-file 1.3.0 agent. After `pin-agent -- v1.4.0`, `fetch-agent.mjs` puts
+  the 1.4.0 program and its `_internal/` in `vscode/bin`, so their macOS job runs this path too.
+- PyPI and the release were up 1 hour 32 minutes before the desktop apps.
+
+Not verified:
+
+- A person who opens the macOS app (Gatekeeper and quarantine; the app has an ad-hoc signature
+  only), and the Linux app and the Windows installer on a real computer.
+- The R2 upload of the repair run: the step ended with success; the objects in R2 were not read.
+
+Open (not decided): links in the macOS agent archive. With the links, the macOS download would be
+about 10 to 12 MiB smaller (now about 52 MiB), the unpacked folder 45 MiB smaller, and the
+frameworks complete. But `readTarGzEntries` (`vscode/scripts/lib.mjs`, with a test) and
+`bundle_from_agent_archive` (`build.py`) refuse links on purpose, and each ACP registry client on
+macOS would have to unpack links, which is not known. Recommendation: no change for now.
