@@ -19,6 +19,9 @@ fn test_meta(session_id: &str) -> SessionMeta {
         thinking_level: "medium".to_owned(),
         permission_mode: "ask".to_owned(),
         worktree_path: None,
+        models: Vec::new(),
+        thinking_levels: Vec::new(),
+        commands: Vec::new(),
     }
 }
 

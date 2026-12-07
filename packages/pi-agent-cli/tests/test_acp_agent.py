@@ -625,7 +625,8 @@ def test_project_event_bash_lifecycle_terminal_meta():
         "terminal_info": {
             "terminal_id": "bash_123",
             "cwd": "/workspace/proj",
-        }
+        },
+        "pi/toolName": "bash",
     }
     assert u_start.content[0].type == "terminal"
     assert u_start.content[0].terminal_id == "bash_123"
@@ -707,6 +708,41 @@ def test_project_event_bash_lifecycle_terminal_meta():
     )
 
 
+@pytest.mark.parametrize(
+    ("text", "is_error", "expected"),
+    [
+        ("done\n", False, 0),
+        ("x\n\nCommand exited with code 3", True, 3),
+        # The tool stopped the command: it has no code of its own. X6 sends an integer,
+        # so 1 (review 45: a known limit; Zed's handling of null is not verified).
+        ("start\n\nCommand timed out after 1 seconds", True, 1),
+        ("start\n\nCommand aborted", True, 1),
+    ],
+)
+def test_the_bash_exit_code_is_the_tools_or_1(text: str, is_error: bool, expected):
+    from pi_agent_cli.events import project_message_replay
+    from pi_agent_core.messages import ToolResultMessage
+    from pi_agent_core.types import AgentToolResult, ToolExecutionEndEvent
+
+    end = ToolExecutionEndEvent(
+        tool_call_id="b1",
+        tool_name="bash",
+        result=AgentToolResult(content=[{"type": "text", "text": text}], details=None),
+        is_error=is_error,
+    )
+    (live,) = project_event(end)
+    assert live.field_meta["terminal_exit"] == {"terminal_id": "b1", "exit_code": expected}
+    replayed = ToolResultMessage(
+        toolCallId="b1",
+        toolName="bash",
+        content=[{"type": "text", "text": text}],
+        isError=is_error,
+    )
+    (replay,) = project_message_replay(replayed)
+    assert replay.field_meta["terminal_exit"] == {"terminal_id": "b1", "exit_code": expected}
+    assert replay.status == ("failed" if is_error else "completed")
+
+
 def test_project_message_replay_bash():
     from pi_agent_cli.events import project_message_replay
     from pi_agent_core.messages import AssistantMessage, ToolResultMessage
@@ -727,6 +763,7 @@ def test_project_message_replay_bash():
     assert u_tc.session_update == "tool_call"
     assert u_tc.title == "pytest -v"
     assert u_tc.field_meta.get("terminal_info") == {"terminal_id": "tc_replay_bash"}
+    assert u_tc.field_meta.get("pi/toolName") == "bash"
 
     result_msg = ToolResultMessage(
         toolCallId="tc_replay_bash",
@@ -1547,6 +1584,85 @@ def test_project_event_edit_without_event_texts_falls_back_to_the_patch():
     assert update.content[0].old_text is None
 
 
+def test_project_event_write_diff_has_the_written_text():
+    """The diff of ``write`` carries the file text, not the tool's status message."""
+    from pi_agent_core.types import (
+        AgentToolResult,
+        ToolExecutionEndEvent,
+        ToolExecutionStartEvent,
+    )
+
+    def run(call_id: str, content: str, is_error: bool = False) -> Any:
+        start_ev = ToolExecutionStartEvent(
+            tool_call_id=call_id, tool_name="write", args={"path": "a.txt", "content": content}
+        )
+        list(project_event(start_ev))
+        message = "Is a directory: a.txt" if is_error else "Successfully wrote 6 bytes to a.txt"
+        end_ev = ToolExecutionEndEvent(
+            tool_call_id=call_id,
+            tool_name="write",
+            result=AgentToolResult(content=[{"type": "text", "text": message}], details=None),
+            is_error=is_error,
+        )
+        (update,) = list(project_event(end_ev))
+        return update.content[0]
+
+    block = run("write_1", "hello\n")
+    assert block.type == "diff"
+    assert (block.path, block.new_text, block.old_text) == ("a.txt", "hello\n", None)
+    # Review of PR 167, findings 23 and 25. Too large to carry: the status message as text,
+    # never as the file's text. The limit counts UTF-8 bytes, not characters.
+    from pi_agent_cli.events import _MAX_WRITE_DIFF_BYTES
+
+    block = run("write_2", "x" * (_MAX_WRITE_DIFF_BYTES + 1))
+    assert block.type == "content"
+    assert block.content.text.startswith("Successfully wrote")
+    block = run("write_3", "é" * (_MAX_WRITE_DIFF_BYTES // 2 + 1))
+    assert block.type == "content"
+    block = run("write_4", "é" * (_MAX_WRITE_DIFF_BYTES // 2))
+    assert block.type == "diff"
+    # A failed write wrote nothing: its message, no diff.
+    block = run("write_5", "hello\n", is_error=True)
+    assert block.type == "content"
+    assert block.content.text == "Is a directory: a.txt"
+
+
+@pytest.mark.parametrize("tool", ["edit", "write"])
+def test_a_failed_edit_or_write_has_its_message_and_no_diff(tool: str):
+    """Review 48e: live and in a replay, a failed call wrote nothing: no ``diff``."""
+    from pi_agent_cli.events import project_message_replay
+    from pi_agent_core.messages import ToolResultMessage
+    from pi_agent_core.types import (
+        AgentToolResult,
+        ToolExecutionEndEvent,
+        ToolExecutionStartEvent,
+    )
+
+    args = {"path": "a.txt", "oldText": "a", "newText": "b", "content": "b\n"}
+    message = "Could not find the text in a.txt"
+    details = {"diff": "-a\n+b", "path": "a.txt", "oldText": "a", "newText": "b"}
+    list(project_event(ToolExecutionStartEvent(tool_call_id="f1", tool_name=tool, args=args)))
+    end = ToolExecutionEndEvent(
+        tool_call_id="f1",
+        tool_name=tool,
+        result=AgentToolResult(content=[{"type": "text", "text": message}], details=details),
+        is_error=True,
+    )
+    (live,) = project_event(end)
+    assert [b.type for b in live.content] == ["content"]
+    assert live.content[0].content.text == message
+    replayed = ToolResultMessage(
+        toolCallId="f1",
+        toolName=tool,
+        content=[{"type": "text", "text": message}],
+        details=details,
+        isError=True,
+    )
+    (replay,) = project_message_replay(replayed)
+    assert [b.type for b in replay.content] == ["content"]
+    assert replay.status == "failed"
+
+
 def test_project_event_caps_tool_call_args():
     from pi_agent_cli import events as events_mod
     from pi_agent_core.types import ToolExecutionStartEvent
@@ -1570,3 +1686,23 @@ def test_project_event_caps_tool_call_args():
     finally:
         events_mod._tool_call_args.clear()
         events_mod._tool_call_args.update(saved)
+
+
+def test_tool_calls_carry_the_tool_name_in_meta():
+    """X12: ``_meta["pi/toolName"]`` names the tool on each ``tool_call`` and on the
+    ``toolCall`` of a permission request (ACP has no tool-name field; ``title`` is for
+    people)."""
+    from pi_agent_core.types import ToolExecutionStartEvent
+
+    start = list(
+        project_event(
+            ToolExecutionStartEvent(tool_call_id="r1", tool_name="read", args={"path": "a.txt"})
+        )
+    )
+    assert start[0].session_update == "tool_call"
+    assert start[0].field_meta == {"pi/toolName": "read"}
+
+    asked = permission_tool_call("c1", "write", {"path": "a.txt"})
+    assert asked.field_meta == {"pi/toolName": "write"}
+    wire = asked.model_dump(by_alias=True, exclude_none=True)
+    assert wire["_meta"] == {"pi/toolName": "write"}

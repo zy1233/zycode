@@ -3,10 +3,13 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { loadAssets, loadManifest, readZip, sha256Buffer } from "./lib.mjs";
+import { REMOTE_AGENT_HOST_PROPOSAL, loadAssets, loadManifest, readZip, sha256Buffer } from "./lib.mjs";
 
-/** Returns a list of problems. Empty means the file is as promised. */
-export function checkVsix(file, expectedTarget) {
+/**
+ * Returns a list of problems. Empty means the file is as promised. `proposedApi`: the VSIX for
+ * VS Code Insiders, which declares the proposed API of the Agents window (never published).
+ */
+export function checkVsix(file, expectedTarget, { proposedApi = false } = {}) {
   const assets = loadAssets();
   const manifest = loadManifest();
   const entries = readZip(readFileSync(file));
@@ -38,6 +41,21 @@ export function checkVsix(file, expectedTarget) {
   for (const other of ["zycode-agent", "zycode-agent.exe"]) {
     if (other !== target.program && byName.has(`extension/bin/${other}`)) problems.push(`extension/bin/${other} is in the wrong platform package`);
   }
+  // The daemon of the Agents window (decision D8): exactly the pinned one, or none.
+  const daemonProgram = target.daemon?.program;
+  if (daemonProgram) {
+    const daemon = need(`extension/bin/${daemonProgram}`);
+    if (daemon) {
+      if (!expectedTarget.startsWith("win32") && ((daemon.mode ?? 0) & 0o111) !== 0o111) {
+        problems.push(`extension/bin/${daemonProgram} has no exec bit (mode ${(daemon.mode ?? 0).toString(8)})`);
+      }
+      if (daemon.size !== target.daemon.size) problems.push(`extension/bin/${daemonProgram} is ${daemon.size} bytes, the pin says ${target.daemon.size}`);
+      else if (sha256Buffer(daemon.read()) !== target.daemon.sha256) problems.push(`extension/bin/${daemonProgram} is not the pinned file`);
+    }
+  }
+  for (const other of ["zycode-daemon", "zycode-daemon.exe"]) {
+    if (other !== daemonProgram && byName.has(`extension/bin/${other}`)) problems.push(`extension/bin/${other} is not pinned for ${expectedTarget}`);
+  }
   for (const name of [
     "extension/LICENSE.txt",
     "extension/THIRD-PARTY-NOTICES",
@@ -46,6 +64,7 @@ export function checkVsix(file, expectedTarget) {
     "extension/package.json",
     "extension/dist/extension.js",
     "extension/dist/webview.js",
+    "extension/dist/uninstall.js",
     "extension/media/chat.css",
     "extension/media/fonts/Inter-Regular.woff2",
     "extension/media/fonts/Inter-Bold.woff2",
@@ -99,7 +118,17 @@ export function checkVsix(file, expectedTarget) {
   if (packed) {
     const inner = JSON.parse(packed.read().toString("utf8"));
     if (inner.zycodeAgentVersion !== assets.version) problems.push(`package.json zycodeAgentVersion ${inner.zycodeAgentVersion} != pin ${assets.version}`);
+    const proposals = inner.enabledApiProposals ?? [];
+    if (proposedApi) {
+      if (JSON.stringify(proposals) !== JSON.stringify([REMOTE_AGENT_HOST_PROPOSAL])) {
+        problems.push(`the Insiders package must declare only ${REMOTE_AGENT_HOST_PROPOSAL}, it declares ${JSON.stringify(proposals)}`);
+      }
+    } else if (proposals.length > 0) {
+      problems.push(`a release package declares no proposed API (Marketplace), this one declares ${JSON.stringify(proposals)}`);
+    }
   }
+  const declared = /Microsoft\.VisualStudio\.Code\.EnabledApiProposals"\s+Value="([^"]*)"/.exec(vsixManifest)?.[1] ?? "";
+  if (!proposedApi && declared !== "") problems.push(`the manifest declares proposed APIs: ${declared}`);
   return problems;
 }
 
@@ -115,7 +144,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.error("usage: node scripts/check-vsix.mjs <file.vsix> [target]");
     process.exit(2);
   }
-  const problems = checkVsix(file, target);
+  const problems = checkVsix(file, target, { proposedApi: /-proposed\.vsix$/.test(file) });
   if (problems.length > 0) {
     console.error(`${file}:\n  ${problems.join("\n  ")}`);
     process.exit(1);

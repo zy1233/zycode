@@ -13,10 +13,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, oneshot};
 use zycode_protocol::{
-    BtwResponse, CommittedMessage, SessionEventKind, SessionStatus, SteerResponse,
+    BtwResponse, CommittedMessage, FileDiff, ModelChoice, SessionEventKind, SessionStatus,
+    SlashCommand, SteerResponse, TokenUsage,
 };
 
 use crate::lifecycle::now_unix_ms;
+
+/// Most text (before and after together) that one reported file change may carry.
+const MAX_DIFF_BYTES: usize = 1024 * 1024;
 use crate::session_bus::SessionBus;
 
 #[derive(Debug, Error)]
@@ -43,6 +47,39 @@ pub struct PythonWorkerConfig {
 
 const VALID_PERMISSION_MODES: &[&str] = &["ask", "auto", "always-approve"];
 const VALID_THINKING_LEVELS: &[&str] = &["max", "xhigh", "high", "medium", "low", "minimal", "off"];
+/// The models the mock engine offers, `(id, name)`.
+const MOCK_MODELS: &[(&str, &str)] = &[("mock-small", "Mock small"), ("mock-large", "Mock large")];
+/// What an ACP agent tells right after `session/new`, for the mock engine: its models,
+/// thinking levels and slash commands. Set in the session's first meta, so the mock emits
+/// no events for it. It sets no current model (`meta.model` stays `None`, as before the AHP
+/// host): the desktop app shows the session's model before the configured one, and its
+/// E2E test expects the configured one after the setup wizard.
+pub fn mock_agent_options(meta: &mut zycode_protocol::SessionMeta) {
+    meta.models = MOCK_MODELS
+        .iter()
+        .map(|(id, name)| ModelChoice {
+            id: (*id).to_owned(),
+            name: (*name).to_owned(),
+        })
+        .collect();
+    meta.thinking_levels = VALID_THINKING_LEVELS
+        .iter()
+        .map(|l| (*l).to_owned())
+        .collect();
+    meta.commands = MOCK_COMMANDS
+        .iter()
+        .map(|(name, description)| SlashCommand {
+            name: (*name).to_owned(),
+            description: (*description).to_owned(),
+        })
+        .collect();
+}
+
+/// The slash commands the mock engine offers, `(name, description)`.
+const MOCK_COMMANDS: &[(&str, &str)] = &[
+    ("approve", "Ask about a shell command"),
+    ("compact", "Compact the conversation"),
+];
 
 impl PythonWorkerConfig {
     /// Discover `zycode-agent` or `pi_agent_cli` Python interpreter in priority order:
@@ -144,11 +181,25 @@ pub enum SessionWorker {
     Mock(Arc<MockWorker>),
 }
 
+/// Sent when a prompt's turn has begun: a `cancel` from then on applies to it.
+pub type TurnStarted = oneshot::Sender<()>;
+
 impl SessionWorker {
     pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
+        self.submit_prompt_with(text, None).await
+    }
+
+    /// `submit_prompt`, and tell `started` when the turn has begun (before it ends): a
+    /// client that cancels right after its prompt waits for this, so the cancel is not
+    /// lost before the turn exists.
+    pub async fn submit_prompt_with(
+        &self,
+        text: String,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
         match self {
-            Self::Python(w) => w.submit_prompt(text).await,
-            Self::Mock(w) => w.submit_prompt(text).await,
+            Self::Python(w) => w.submit_prompt(text, started).await,
+            Self::Mock(w) => w.submit_prompt(text, started).await,
         }
     }
 
@@ -195,6 +246,13 @@ impl SessionWorker {
             Self::Mock(w) => w.set_thinking_level(level).await,
         }
     }
+
+    pub async fn set_model(&self, model: String) -> Result<String, EngineError> {
+        match self {
+            Self::Python(w) => w.set_model(model).await,
+            Self::Mock(w) => w.set_model(model).await,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -238,6 +296,9 @@ pub struct PreparedPythonChild {
     stdin: Mutex<ChildStdin>,
     pending: PendingAcpMap,
     btw_buffers: Arc<Mutex<HashMap<String, String>>>,
+    /// Steers sent to the agent whose answer has not arrived, by steer id. See
+    /// [`SteersInFlight`].
+    steers_in_flight: SteersInFlight,
     in_turn: Arc<AtomicBool>,
     next_id: AtomicI64,
     child: Mutex<Child>,
@@ -306,6 +367,7 @@ impl PreparedPythonChild {
 
         let pending: PendingAcpMap = Arc::new(Mutex::new(HashMap::new()));
         let btw_buffers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
+        let steers_in_flight: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
         let in_turn = Arc::new(AtomicBool::new(false));
         let replay_thinking: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         let bus_slot: Arc<Mutex<Option<Arc<SessionBus>>>> = Arc::new(Mutex::new(None));
@@ -319,6 +381,7 @@ impl PreparedPythonChild {
         let reader_in_turn = Arc::clone(&in_turn);
         let reader_replay_thinking = Arc::clone(&replay_thinking);
         let reader_exited = Arc::clone(&exited);
+        let reader_steers = Arc::clone(&steers_in_flight);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -372,6 +435,7 @@ impl PreparedPythonChild {
                             &reader_btw,
                             &reader_in_turn,
                             &reader_replay_thinking,
+                            &reader_steers,
                         )
                         .await;
                     }
@@ -407,6 +471,7 @@ impl PreparedPythonChild {
             stdin: Mutex::new(stdin),
             pending,
             btw_buffers,
+            steers_in_flight,
             in_turn,
             next_id: AtomicI64::new(1),
             child: Mutex::new(child),
@@ -483,7 +548,15 @@ pub struct PythonAcpWorker {
     stdin: Mutex<ChildStdin>,
     pending: PendingAcpMap,
     btw_buffers: Arc<Mutex<HashMap<String, String>>>,
+    /// Steers sent to the agent whose answer has not arrived, by steer id. See
+    /// [`SteersInFlight`].
+    steers_in_flight: SteersInFlight,
     in_turn: Arc<AtomicBool>,
+    /// A `cancel` came during the turn, maybe before its `session/prompt` was sent.
+    cancel_requested: AtomicBool,
+    /// Held while the prompt request is sent and while a cancel is recorded, so a cancel is
+    /// either seen before the request (which is then not sent) or sent after it.
+    prompt_gate: Mutex<()>,
     next_id: AtomicI64,
     _child: Mutex<Child>,
 }
@@ -563,7 +636,10 @@ impl PythonAcpWorker {
             stdin: prepared.stdin,
             pending: prepared.pending,
             btw_buffers: prepared.btw_buffers,
+            steers_in_flight: prepared.steers_in_flight,
             in_turn: prepared.in_turn,
+            cancel_requested: AtomicBool::new(false),
+            prompt_gate: Mutex::new(()),
             next_id: prepared.next_id,
             _child: prepared.child,
         });
@@ -660,6 +736,16 @@ impl PythonAcpWorker {
     }
 
     async fn request(&self, method: &str, params: Value) -> Result<Value, EngineError> {
+        let rx = self.send_request(method, params).await?;
+        rx.await.map_err(|_| EngineError::Closed)?
+    }
+
+    /// Send a request; the receiver gets its response.
+    async fn send_request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<oneshot::Receiver<Result<Value, EngineError>>, EngineError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(id, tx);
@@ -673,7 +759,7 @@ impl PythonAcpWorker {
             self.pending.lock().await.remove(&id);
             return Err(err);
         }
-        rx.await.map_err(|_| EngineError::Closed)?
+        Ok(rx)
     }
 
     async fn handle_permission_request(&self, req_id: Value, params: Value) {
@@ -732,9 +818,21 @@ impl PythonAcpWorker {
         let _ = self.send_frame(&resp).await;
     }
 
-    pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
-        self.in_turn.store(true, Ordering::SeqCst);
+    pub async fn submit_prompt(
+        &self,
+        text: String,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
+        {
+            let _gate = self.prompt_gate.lock().await;
+            self.in_turn.store(true, Ordering::SeqCst);
+            // A cancel from before this turn does not apply to it.
+            self.cancel_requested.store(false, Ordering::SeqCst);
+        }
         let _turn_guard = TurnGuard(Arc::clone(&self.in_turn));
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
         self.bus
             .emit(SessionEventKind::SessionStatusChanged {
                 status: SessionStatus::Busy,
@@ -752,15 +850,29 @@ impl PythonAcpWorker {
             })
             .await;
 
-        let result = self
-            .request(
-                "session/prompt",
-                json!({
-                    "sessionId": self.session_id,
-                    "prompt": [{ "type": "text", "text": text }]
-                }),
-            )
-            .await;
+        let sent = {
+            let _gate = self.prompt_gate.lock().await;
+            if self.cancel_requested.swap(false, Ordering::SeqCst) {
+                None
+            } else {
+                Some(
+                    self.send_request(
+                        "session/prompt",
+                        json!({
+                            "sessionId": self.session_id,
+                            "prompt": [{ "type": "text", "text": text }]
+                        }),
+                    )
+                    .await,
+                )
+            }
+        };
+        let result = match sent {
+            // Cancelled before the agent got the prompt: the turn ends here.
+            None => Ok(json!({ "stopReason": "cancelled" })),
+            Some(Ok(rx)) => rx.await.map_err(|_| EngineError::Closed).and_then(|r| r),
+            Some(Err(err)) => Err(err),
+        };
 
         match result {
             Ok(val) => {
@@ -769,6 +881,9 @@ impl PythonAcpWorker {
                     .and_then(Value::as_str)
                     .unwrap_or("end_turn")
                     .to_owned();
+                if let Some(usage) = val.get("usage").and_then(TokenUsage::from_acp) {
+                    self.bus.emit(SessionEventKind::TurnUsage { usage }).await;
+                }
                 let snap = self.bus.snapshot().await;
                 if let Some(inflight) = snap.in_flight_assistant {
                     self.bus
@@ -809,6 +924,12 @@ impl PythonAcpWorker {
     }
 
     pub async fn cancel(&self) -> Result<(), EngineError> {
+        {
+            let _gate = self.prompt_gate.lock().await;
+            if self.in_turn.load(Ordering::SeqCst) {
+                self.cancel_requested.store(true, Ordering::SeqCst);
+            }
+        }
         self.bus
             .emit(SessionEventKind::SessionStatusChanged {
                 status: SessionStatus::Aborting,
@@ -879,13 +1000,36 @@ impl PythonAcpWorker {
         Ok(level)
     }
 
+    /// ACP `session/set_config_option` with `configId: "model"`. The agent checks the id.
+    pub async fn set_model(&self, model: String) -> Result<String, EngineError> {
+        let resp = self
+            .request(
+                "session/set_config_option",
+                json!({
+                    "sessionId": self.session_id,
+                    "configId": "model",
+                    "value": model
+                }),
+            )
+            .await?;
+        if let Some(opts) = resp.get("configOptions").and_then(Value::as_array) {
+            apply_config_options(opts, &self.bus).await;
+        }
+        self.bus.set_model(Some(model.clone())).await;
+        Ok(model)
+    }
+
     pub async fn steer(
         &self,
         steer_id: String,
         text: String,
     ) -> Result<SteerResponse, EngineError> {
+        self.steers_in_flight
+            .lock()
+            .await
+            .insert(steer_id.clone(), false);
         // ACP extension wire name carries leading underscore (`_pi/session/steer`, register X9).
-        let val = self
+        let answer = self
             .request(
                 "_pi/session/steer",
                 json!({
@@ -894,22 +1038,8 @@ impl PythonAcpWorker {
                     "prompt": [{ "type": "text", "text": text }]
                 }),
             )
-            .await?;
-        let queued = val.get("queued").and_then(Value::as_bool).unwrap_or(false);
-        let reason = val.get("reason").and_then(Value::as_str).map(str::to_owned);
-        if queued {
-            self.bus
-                .emit(SessionEventKind::SteerQueued {
-                    steer_id: steer_id.clone(),
-                    preview: text,
-                })
-                .await;
-        }
-        Ok(SteerResponse {
-            queued,
-            steer_id,
-            reason,
-        })
+            .await;
+        steer_answered(&self.steers_in_flight, &self.bus, steer_id, text, answer).await
     }
 
     pub async fn ask_btw(
@@ -1006,6 +1136,22 @@ async fn apply_session_new_metadata(resp: &Value, bus: &SessionBus) {
 }
 
 async fn apply_config_options(opts: &[Value], bus: &SessionBus) {
+    let mut thinking_levels = Vec::new();
+    for opt in opts {
+        let id = opt.get("id").and_then(Value::as_str).unwrap_or("");
+        let cat = opt.get("category").and_then(Value::as_str).unwrap_or("");
+        if id == "model" || cat == "model" {
+            let models = select_options(opt)
+                .into_iter()
+                .map(|(id, name)| ModelChoice { id, name })
+                .collect();
+            bus.set_models(models).await;
+        } else if id == "thinking_level" || cat == "thought_level" {
+            thinking_levels = select_options(opt).into_iter().map(|(v, _)| v).collect();
+        }
+    }
+    // An agent that offers no thinking level (reasoning off) leaves the option out.
+    bus.set_thinking_levels(thinking_levels).await;
     for opt in opts {
         let id = opt.get("id").and_then(Value::as_str).unwrap_or("");
         let cat = opt.get("category").and_then(Value::as_str).unwrap_or("");
@@ -1022,6 +1168,132 @@ async fn apply_config_options(opts: &[Value], bus: &SessionBus) {
     }
 }
 
+/// `(value, name)` of each option of an ACP select config option (flat or grouped).
+fn select_options(opt: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut push = |o: &Value| {
+        if let Some(value) = o.get("value").and_then(Value::as_str) {
+            let name = o.get("name").and_then(Value::as_str).unwrap_or(value);
+            out.push((value.to_owned(), name.to_owned()));
+        }
+    };
+    for o in opt
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        match o.get("options").and_then(Value::as_array) {
+            Some(group) => group.iter().for_each(&mut push),
+            None => push(o),
+        }
+    }
+    out
+}
+
+/// The commands of an ACP `available_commands_update`, without a leading `/`.
+fn slash_commands(update: &Value) -> Vec<SlashCommand> {
+    update
+        .get("availableCommands")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let name = c
+                .get("name")
+                .and_then(Value::as_str)?
+                .trim_start_matches('/');
+            (!name.is_empty()).then(|| SlashCommand {
+                name: name.to_owned(),
+                description: c
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Whether ACP tool call content holds a `terminal` item (the call's output is in a terminal,
+/// and its text block repeats it).
+fn has_terminal_content(update: &Value) -> bool {
+    update
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|items| {
+            items
+                .iter()
+                .any(|i| i.get("type").and_then(Value::as_str) == Some("terminal"))
+        })
+}
+
+/// The text blocks of ACP tool call content (`{"type": "content", "content": {"type":
+/// "text", "text": ...}}`), joined by line breaks.
+fn acp_content_text(content: &Value) -> String {
+    let Some(items) = content.as_array() else {
+        return String::new();
+    };
+    items
+        .iter()
+        .filter(|i| i.get("type").and_then(Value::as_str) == Some("content"))
+        .filter_map(|i| i.get("content"))
+        .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|c| c.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Steers sent to the agent whose answer the daemon has not read yet, by steer id: `true`
+/// once the agent announced or dropped the steer. The agent can do that before the daemon
+/// reads its answer, and the daemon must then not report the steer as queued.
+type SteersInFlight = Arc<Mutex<HashMap<String, bool>>>;
+
+/// Send the agent's end of a steer (`SteerAnnounced`, `SteerCleared`), and mark the steer
+/// when its answer is not read yet.
+async fn steer_finished(steers: &SteersInFlight, bus: &SessionBus, event: SessionEventKind) {
+    let mut in_flight = steers.lock().await;
+    if let SessionEventKind::SteerAnnounced { steer_id }
+    | SessionEventKind::SteerCleared { steer_id, .. } = &event
+        && let Some(finished) = in_flight.get_mut(steer_id)
+    {
+        *finished = true;
+    }
+    bus.emit(event).await;
+}
+
+/// Read the agent's answer to a steer. Holds the in-flight lock while `SteerQueued` is sent:
+/// the reader sends the agent's `SteerAnnounced` or `SteerCleared` for this steer either before
+/// (and marks it) or after.
+async fn steer_answered(
+    steers: &SteersInFlight,
+    bus: &SessionBus,
+    steer_id: String,
+    text: String,
+    answer: Result<Value, EngineError>,
+) -> Result<SteerResponse, EngineError> {
+    let mut in_flight = steers.lock().await;
+    let finished = in_flight.remove(&steer_id).unwrap_or(false);
+    let val = answer?;
+    let queued = val.get("queued").and_then(Value::as_bool).unwrap_or(false);
+    let reason = val.get("reason").and_then(Value::as_str).map(str::to_owned);
+    // A steer that the agent used or dropped before its answer was read is not pending:
+    // `SteerQueued` after its end left it pending in the session for good.
+    if queued && !finished {
+        bus.emit(SessionEventKind::SteerQueued {
+            steer_id: steer_id.clone(),
+            preview: text,
+        })
+        .await;
+    }
+    drop(in_flight);
+    Ok(SteerResponse {
+        queued,
+        steer_id,
+        reason,
+    })
+}
+
 async fn handle_acp_notification(
     method: &str,
     params: &Value,
@@ -1029,6 +1301,7 @@ async fn handle_acp_notification(
     btw_buffers: &Mutex<HashMap<String, String>>,
     in_turn: &AtomicBool,
     replay_thinking: &Mutex<String>,
+    steers: &SteersInFlight,
 ) {
     match method {
         "session/update" => {
@@ -1054,9 +1327,13 @@ async fn handle_acp_notification(
                         && let Some(steer_id) =
                             update.pointer("/_meta/pi~1steerId").and_then(Value::as_str)
                     {
-                        bus.emit(SessionEventKind::SteerAnnounced {
-                            steer_id: steer_id.to_owned(),
-                        })
+                        steer_finished(
+                            steers,
+                            bus,
+                            SessionEventKind::SteerAnnounced {
+                                steer_id: steer_id.to_owned(),
+                            },
+                        )
                         .await;
                     } else if is_replay
                         && let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
@@ -1152,9 +1429,17 @@ async fn handle_acp_notification(
                         .and_then(Value::as_str)
                         .unwrap_or("tool")
                         .to_owned();
+                    // ACP extension X12: the tool's own name, when the agent sends it.
+                    let tool_name = update
+                        .get("_meta")
+                        .and_then(|m| m.get(zycode_protocol::ACP_TOOL_NAME_META))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
                     bus.emit(SessionEventKind::ToolStart {
                         tool_call_id: id,
                         name,
+                        tool_name,
+                        raw_input: update.get("rawInput").cloned(),
                     })
                     .await;
                 }
@@ -1171,16 +1456,60 @@ async fn handle_acp_notification(
                         .get("status")
                         .and_then(Value::as_str)
                         .unwrap_or("in_progress");
-                    if status == "completed" || status == "failed" {
+                    // Output as the agents send it: a shell command's new output in
+                    // `_meta.terminal_output.data` (each update, the final one too); other
+                    // tools' text in the final `content`. A string `rawOutput` is the form of
+                    // older clients' tests.
+                    let meta = update.get("_meta");
+                    let terminal_data = meta
+                        .and_then(|m| m.pointer("/terminal_output/data"))
+                        .and_then(Value::as_str);
+                    let finished = status == "completed" || status == "failed";
+                    let chunk = match terminal_data {
+                        Some(data) => Some(data.to_owned()),
+                        None if finished && !has_terminal_content(update) => {
+                            update.get("content").map(acp_content_text)
+                        }
+                        None if !finished => update
+                            .get("rawOutput")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned),
+                        None => None,
+                    };
+                    if let Some(chunk) = chunk.filter(|c| !c.is_empty()) {
+                        bus.emit(SessionEventKind::ToolUpdate {
+                            tool_call_id: id.clone(),
+                            chunk,
+                        })
+                        .await;
+                    }
+                    if finished {
+                        // A failed call changed nothing that the agent can vouch for.
+                        let diffs = if status == "completed" {
+                            update
+                                .get("content")
+                                .map(|c| FileDiff::from_acp_content(c, MAX_DIFF_BYTES))
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        let exit_code = meta
+                            .and_then(|m| m.pointer("/terminal_exit/exit_code"))
+                            .and_then(Value::as_i64);
+                        let output = if has_terminal_content(update) {
+                            update
+                                .get("content")
+                                .map(acp_content_text)
+                                .filter(|t| !t.is_empty())
+                        } else {
+                            None
+                        };
                         bus.emit(SessionEventKind::ToolEnd {
                             tool_call_id: id,
                             status: status.to_owned(),
-                        })
-                        .await;
-                    } else if let Some(chunk) = update.get("rawOutput").and_then(Value::as_str) {
-                        bus.emit(SessionEventKind::ToolUpdate {
-                            tool_call_id: id,
-                            chunk: chunk.to_owned(),
+                            diffs,
+                            exit_code,
+                            output,
                         })
                         .await;
                     }
@@ -1189,6 +1518,9 @@ async fn handle_acp_notification(
                     if let Some(opts) = update.get("configOptions").and_then(Value::as_array) {
                         apply_config_options(opts, bus).await;
                     }
+                }
+                "available_commands_update" => {
+                    bus.set_commands(slash_commands(update)).await;
                 }
                 "current_mode_update" => {
                     if let Some(mode) = update.get("currentModeId").and_then(Value::as_str) {
@@ -1213,10 +1545,14 @@ async fn handle_acp_notification(
                     if let Some(steer_id) = id_val.as_str()
                         && !steer_id.is_empty()
                     {
-                        bus.emit(SessionEventKind::SteerCleared {
-                            steer_id: steer_id.to_owned(),
-                            reason: reason.clone(),
-                        })
+                        steer_finished(
+                            steers,
+                            bus,
+                            SessionEventKind::SteerCleared {
+                                steer_id: steer_id.to_owned(),
+                                reason: reason.clone(),
+                            },
+                        )
                         .await;
                     }
                 }
@@ -1268,14 +1604,58 @@ async fn handle_acp_notification(
 
 pub struct MockWorker {
     bus: Arc<SessionBus>,
+    in_turn: Arc<AtomicBool>,
+    /// A `cancel` came during the turn; the turn ends as cancelled at its next step.
+    cancel_requested: AtomicBool,
 }
 
 impl MockWorker {
     pub fn new(bus: Arc<SessionBus>) -> Arc<Self> {
-        Arc::new(Self { bus })
+        Arc::new(Self {
+            bus,
+            in_turn: Arc::new(AtomicBool::new(false)),
+            cancel_requested: AtomicBool::new(false),
+        })
     }
 
-    pub async fn submit_prompt(&self, text: String) -> Result<String, EngineError> {
+    /// Steers the turn did not use: dropped at its end, as the agent reports them
+    /// (`_pi/queue_update` with `clearedSteerIds`).
+    async fn clear_pending_steers(&self) {
+        for st in self.bus.snapshot().await.pending_steers {
+            self.bus
+                .emit(SessionEventKind::SteerCleared {
+                    steer_id: st.steer_id,
+                    reason: "aborted".to_owned(),
+                })
+                .await;
+        }
+    }
+
+    async fn finish_cancelled(&self) -> Result<String, EngineError> {
+        self.clear_pending_steers().await;
+        self.bus
+            .emit(SessionEventKind::TurnFinished {
+                stop_reason: "cancelled".to_owned(),
+            })
+            .await;
+        Ok("cancelled".to_owned())
+    }
+
+    pub async fn submit_prompt(
+        &self,
+        text: String,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
+        if text.starts_with("/hold") {
+            // An agent that is slow to start a turn.
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        self.in_turn.store(true, Ordering::SeqCst);
+        self.cancel_requested.store(false, Ordering::SeqCst);
+        let _turn_guard = TurnGuard(Arc::clone(&self.in_turn));
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
         self.bus
             .emit(SessionEventKind::SessionStatusChanged {
                 status: SessionStatus::Busy,
@@ -1292,6 +1672,19 @@ impl MockWorker {
                 },
             })
             .await;
+        // `/hold`: start late (above), then wait up to 10 s for a cancel, as a turn that
+        // has not reached the agent yet. Tests use it for cancellation races.
+        if text.starts_with("/hold") {
+            for _ in 0..1000 {
+                if self.cancel_requested.load(Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+        if self.cancel_requested.swap(false, Ordering::SeqCst) {
+            return self.finish_cancelled().await;
+        }
         let reply = if let Some(cmd) = text.strip_prefix("/approve ") {
             let cmd = cmd.trim().to_owned();
             let req_id = format!("req-{}", uuid::Uuid::now_v7());
@@ -1307,7 +1700,21 @@ impl MockWorker {
                     req_id.clone(),
                     "bash".to_owned(),
                     cmd.clone(),
-                    json!({ "command": cmd, "tool": "bash" }),
+                    // The ACP `session/request_permission` shape the real worker forwards.
+                    json!({
+                        "command": cmd,
+                        "tool": "bash",
+                        "toolCall": {
+                            "toolCallId": tool_id,
+                            "title": format!("Run {cmd}"),
+                            "rawInput": { "command": cmd },
+                            "_meta": { "pi/toolName": "bash" },
+                        },
+                        "options": [
+                            { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+                            { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" },
+                        ],
+                    }),
                 )
                 .await;
             let decision = rx.await.unwrap_or_else(|_| "cancelled".to_owned());
@@ -1323,7 +1730,9 @@ impl MockWorker {
                 self.bus
                     .emit(SessionEventKind::ToolStart {
                         tool_call_id: tool_id.clone(),
-                        name: "bash".to_owned(),
+                        name: format!("Run {cmd}"),
+                        tool_name: Some("bash".to_owned()),
+                        raw_input: Some(json!({ "command": cmd })),
                     })
                     .await;
                 self.bus
@@ -1336,16 +1745,53 @@ impl MockWorker {
                     .emit(SessionEventKind::ToolEnd {
                         tool_call_id: tool_id,
                         status: "completed".to_owned(),
+                        diffs: Vec::new(),
+                        exit_code: Some(0),
+                        output: None,
                     })
                     .await;
                 format!("Approved ({decision}) and ran `{cmd}`.")
             } else {
                 format!("Rejected ({decision}) command `{cmd}`.")
             }
+        } else if let Some(path) = text.strip_prefix("/edit ") {
+            // A file edit as the agent reports it (ACP `diff` content): `a` becomes `b` on
+            // the second line. The file itself is not touched.
+            let path = path.trim().to_owned();
+            let tool_id = format!("tc-{}", uuid::Uuid::now_v7());
+            self.bus
+                .emit(SessionEventKind::ToolStart {
+                    tool_call_id: tool_id.clone(),
+                    name: format!("edit {path}"),
+                    tool_name: Some("edit".to_owned()),
+                    raw_input: Some(json!({ "path": path })),
+                })
+                .await;
+            self.bus
+                .emit(SessionEventKind::ToolEnd {
+                    tool_call_id: tool_id,
+                    status: "completed".to_owned(),
+                    diffs: vec![FileDiff {
+                        path: path.clone(),
+                        old_text: Some("one\na\nthree\n".to_owned()),
+                        new_text: "one\nb\nthree\nfour\n".to_owned(),
+                    }],
+                    exit_code: None,
+                    output: None,
+                })
+                .await;
+            let msg = format!("Edited {path}.");
+            self.bus
+                .emit(SessionEventKind::TextDelta { delta: msg.clone() })
+                .await;
+            msg
         } else if let Some(body) = text.strip_prefix("/slow ") {
             let body = body.trim();
             let mut acc = String::new();
             for step in 1..=4u8 {
+                if self.cancel_requested.swap(false, Ordering::SeqCst) {
+                    return self.finish_cancelled().await;
+                }
                 let piece = format!("step {step}: {body}\n");
                 acc.push_str(&piece);
                 self.bus
@@ -1393,6 +1839,18 @@ impl MockWorker {
                 },
             })
             .await;
+        self.clear_pending_steers().await;
+        if text.starts_with("/usage") {
+            // A fixed report, for tests of the usage path.
+            let usage = TokenUsage {
+                input_tokens: 1200,
+                output_tokens: 34,
+                total_tokens: 1234,
+                cache_read_tokens: Some(1000),
+                ..TokenUsage::default()
+            };
+            self.bus.emit(SessionEventKind::TurnUsage { usage }).await;
+        }
         self.bus
             .emit(SessionEventKind::TurnFinished {
                 stop_reason: "end_turn".to_owned(),
@@ -1401,13 +1859,13 @@ impl MockWorker {
         Ok("end_turn".to_owned())
     }
 
+    /// Cancel the running turn: it ends as cancelled at its next step (an open question is
+    /// answered `cancelled`). Without a turn there is nothing to cancel.
     pub async fn cancel(&self) -> Result<(), EngineError> {
+        if self.in_turn.load(Ordering::SeqCst) {
+            self.cancel_requested.store(true, Ordering::SeqCst);
+        }
         self.bus.cancel_pending_approvals("cancelled").await;
-        self.bus
-            .emit(SessionEventKind::TurnFinished {
-                stop_reason: "cancelled".to_owned(),
-            })
-            .await;
         Ok(())
     }
 
@@ -1431,6 +1889,17 @@ impl MockWorker {
         }
         self.bus.set_thinking_level(level.clone()).await;
         Ok(level)
+    }
+
+    pub async fn set_model(&self, model: String) -> Result<String, EngineError> {
+        if !MOCK_MODELS.iter().any(|(id, _)| *id == model) {
+            return Err(EngineError::Rpc {
+                code: zycode_protocol::error_codes::INVALID_PARAMS,
+                message: format!("unknown model: {model}"),
+            });
+        }
+        self.bus.set_model(Some(model.clone())).await;
+        Ok(model)
     }
 
     pub async fn steer(
@@ -1484,5 +1953,346 @@ impl MockWorker {
             stop_reason: "end_turn".to_owned(),
             error: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_options_read_flat_and_grouped_options() {
+        let flat = json!({ "id": "model", "options": [
+            { "value": "a", "name": "Model A" },
+            { "value": "b" },
+        ]});
+        assert_eq!(
+            select_options(&flat),
+            vec![
+                ("a".to_owned(), "Model A".to_owned()),
+                ("b".to_owned(), "b".to_owned())
+            ]
+        );
+        let grouped = json!({ "id": "model", "options": [
+            { "group": "g", "name": "G", "options": [{ "value": "c", "name": "C" }] },
+        ]});
+        assert_eq!(
+            select_options(&grouped),
+            vec![("c".to_owned(), "C".to_owned())]
+        );
+    }
+
+    #[test]
+    fn slash_commands_drop_the_slash_and_empty_names() {
+        let update = json!({ "availableCommands": [
+            { "name": "/compact", "description": "Compact" },
+            { "name": "help" },
+            { "name": "" },
+        ]});
+        let names: Vec<_> = slash_commands(&update)
+            .into_iter()
+            .map(|c| (c.name, c.description))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("compact".to_owned(), "Compact".to_owned()),
+                ("help".to_owned(), String::new())
+            ]
+        );
+    }
+
+    /// The mock engine lists its models but reports no current model, so a client shows the
+    /// configured model (ADE E2E 4 waits for it after the setup wizard; review 48f).
+    #[test]
+    fn the_mock_engine_lists_models_and_reports_no_current_model() {
+        let mut meta = bare_meta();
+        mock_agent_options(&mut meta);
+        assert_eq!(meta.model, None);
+        let ids: Vec<&str> = meta.models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["mock-small", "mock-large"]);
+    }
+
+    fn bare_meta() -> zycode_protocol::SessionMeta {
+        zycode_protocol::SessionMeta {
+            session_id: "s".to_owned(),
+            cwd: "/tmp".to_owned(),
+            status: zycode_protocol::SessionStatus::Idle,
+            engine: "python-acp".to_owned(),
+            model: None,
+            thinking_level: "off".to_owned(),
+            permission_mode: "ask".to_owned(),
+            worktree_path: None,
+            models: Vec::new(),
+            thinking_levels: Vec::new(),
+            commands: Vec::new(),
+        }
+    }
+
+    fn steer_bus() -> SessionBus {
+        SessionBus::new(
+            "epoch".to_owned(),
+            bare_meta(),
+            crate::session_bus::RingConfig::default(),
+        )
+    }
+
+    async fn notify(bus: &SessionBus, steers: &SteersInFlight, method: &str, params: Value) {
+        handle_acp_notification(
+            method,
+            &params,
+            bus,
+            &Mutex::new(HashMap::new()),
+            &AtomicBool::new(true),
+            &Mutex::new(String::new()),
+            steers,
+        )
+        .await;
+    }
+
+    /// F3: the agent drops a steer at the end of its run before the daemon reads the answer
+    /// that queued it. The steer must not stay pending in the session.
+    #[tokio::test]
+    async fn a_steer_cleared_before_its_answer_is_not_left_pending() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        steers.lock().await.insert("st-1".to_owned(), false);
+        notify(
+            &bus,
+            &steers,
+            "_pi/queue_update",
+            json!({ "sessionId": "s", "clearedSteerIds": ["st-1"] }),
+        )
+        .await;
+        let answer = steer_answered(
+            &steers,
+            &bus,
+            "st-1".to_owned(),
+            "also check the tests".to_owned(),
+            Ok(json!({ "queued": true })),
+        )
+        .await
+        .unwrap();
+        assert!(answer.queued);
+        assert!(bus.snapshot().await.pending_steers.is_empty());
+        assert!(steers.lock().await.is_empty());
+    }
+
+    /// F3: the agent uses a steer before the daemon reads the answer that queued it.
+    #[tokio::test]
+    async fn a_steer_announced_before_its_answer_is_not_left_pending() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        steers.lock().await.insert("st-2".to_owned(), false);
+        notify(
+            &bus,
+            &steers,
+            "session/update",
+            json!({ "sessionId": "s", "update": {
+                "sessionUpdate": "user_message_chunk",
+                "content": { "type": "text", "text": "also check the tests" },
+                "_meta": { "pi/steered": true, "pi/steerId": "st-2" }
+            }}),
+        )
+        .await;
+        steer_answered(
+            &steers,
+            &bus,
+            "st-2".to_owned(),
+            "also check the tests".to_owned(),
+            Ok(json!({ "queued": true })),
+        )
+        .await
+        .unwrap();
+        assert!(bus.snapshot().await.pending_steers.is_empty());
+    }
+
+    /// The usual order: the answer comes first, so the steer is pending until the agent
+    /// uses or drops it.
+    #[tokio::test]
+    async fn a_steer_answered_first_is_pending_until_cleared() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        steers.lock().await.insert("st-3".to_owned(), false);
+        steer_answered(
+            &steers,
+            &bus,
+            "st-3".to_owned(),
+            "later".to_owned(),
+            Ok(json!({ "queued": true })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bus.snapshot().await.pending_steers.len(), 1);
+        notify(
+            &bus,
+            &steers,
+            "_pi/queue_update",
+            json!({ "sessionId": "s", "clearedSteerIds": ["st-3"] }),
+        )
+        .await;
+        assert!(bus.snapshot().await.pending_steers.is_empty());
+    }
+
+    /// A refused steer (the run ended) is never pending, and a failed request leaves no
+    /// in-flight entry.
+    #[tokio::test]
+    async fn a_refused_or_failed_steer_is_not_pending() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        steers.lock().await.insert("st-4".to_owned(), false);
+        let answer = steer_answered(
+            &steers,
+            &bus,
+            "st-4".to_owned(),
+            "x".to_owned(),
+            Ok(json!({ "queued": false, "reason": "idle" })),
+        )
+        .await
+        .unwrap();
+        assert!(!answer.queued);
+        assert_eq!(answer.reason.as_deref(), Some("idle"));
+        steers.lock().await.insert("st-5".to_owned(), false);
+        let failed = steer_answered(
+            &steers,
+            &bus,
+            "st-5".to_owned(),
+            "x".to_owned(),
+            Err(EngineError::Closed),
+        )
+        .await;
+        assert!(failed.is_err());
+        assert!(bus.snapshot().await.pending_steers.is_empty());
+        assert!(steers.lock().await.is_empty());
+    }
+
+    async fn events_of(bus: &SessionBus, steps: Vec<Value>) -> Vec<SessionEventKind> {
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        let (_, mut rx) = bus.attach(None, None).await;
+        for update in steps {
+            notify(
+                bus,
+                &steers,
+                "session/update",
+                json!({ "sessionId": "s", "update": update }),
+            )
+            .await;
+        }
+        let mut out = Vec::new();
+        while let Ok(env) = rx.try_recv() {
+            out.push(env.event.clone());
+        }
+        out
+    }
+
+    /// Finding 1 of the review of PR 167: the agents send a shell command's output in
+    /// `_meta.terminal_output.data` and its exit code in `_meta.terminal_exit`, never as a
+    /// string `rawOutput`. JSON as `pi_agent_cli/events.py` and `zycode-acp` write it.
+    #[tokio::test]
+    async fn shell_output_and_exit_code_come_from_the_terminal_meta() {
+        let bus = steer_bus();
+        let terminal = json!({ "type": "terminal", "terminalId": "c1" });
+        let text = |t: &str| json!({ "type": "content", "content": { "type": "text", "text": t } });
+        let events = events_of(
+            &bus,
+            vec![
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c1",
+                    "status": "in_progress", "content": [terminal, text("one\n")],
+                    "_meta": { "terminal_output": { "terminal_id": "c1", "data": "one\n" } } }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c1",
+                    "status": "failed",
+                    "content": [terminal, text("one\ntwo\nCommand exited with code 3")],
+                    "rawOutput": { "content": [] },
+                    "_meta": {
+                        "terminal_output": { "terminal_id": "c1",
+                            "data": "two\nCommand exited with code 3" },
+                        "terminal_exit": { "terminal_id": "c1", "exit_code": 3 } } }),
+                // All output went out while it ran: the final update has the text again in
+                // its content, and no new part. The text must not come twice (review 48d).
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c2",
+                    "status": "in_progress", "content": [terminal, text("hello\n")],
+                    "_meta": { "terminal_output": { "terminal_id": "c2", "data": "hello\n" } } }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c2",
+                    "status": "completed", "content": [terminal, text("hello\n")],
+                    "_meta": { "terminal_exit": { "terminal_id": "c2", "exit_code": 0 } } }),
+                // Another agent's form: a string `rawOutput` while the call runs (48c).
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c3",
+                    "status": "in_progress", "rawOutput": "raw part" }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c3",
+                    "status": "completed" }),
+            ],
+        )
+        .await;
+        let kinds: Vec<_> = events
+            .iter()
+            .map(|e| match e {
+                SessionEventKind::ToolUpdate {
+                    tool_call_id,
+                    chunk,
+                } => format!("{tool_call_id} update {chunk:?}"),
+                SessionEventKind::ToolEnd {
+                    tool_call_id,
+                    status,
+                    exit_code,
+                    output,
+                    ..
+                } => format!("{tool_call_id} end {status} {exit_code:?} {output:?}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "c1 update \"one\\n\"",
+                "c1 update \"two\\nCommand exited with code 3\"",
+                "c1 end failed Some(3) Some(\"one\\ntwo\\nCommand exited with code 3\")",
+                "c2 update \"hello\\n\"",
+                "c2 end completed Some(0) Some(\"hello\\n\")",
+                "c3 update \"raw part\"",
+                "c3 end completed None None",
+            ]
+        );
+    }
+
+    /// Other tools have their text in the final `content` only; a failed call reports no
+    /// file change (finding 23), even with a `diff` block.
+    #[tokio::test]
+    async fn tool_text_comes_from_the_final_content_and_a_failed_write_changes_nothing() {
+        let bus = steer_bus();
+        let events = events_of(
+            &bus,
+            vec![
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "r1",
+                    "status": "completed",
+                    "content": [{ "type": "content",
+                        "content": { "type": "text", "text": "line 1\nline 2" } }] }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "w1",
+                    "status": "failed",
+                    "content": [{ "type": "diff", "path": "/tmp/x", "newText": "a\n" }] }),
+            ],
+        )
+        .await;
+        match &events[..] {
+            [
+                SessionEventKind::ToolUpdate { chunk, .. },
+                SessionEventKind::ToolEnd {
+                    status: read_status,
+                    ..
+                },
+                SessionEventKind::ToolEnd {
+                    status,
+                    diffs,
+                    exit_code,
+                    ..
+                },
+            ] => {
+                assert_eq!(chunk, "line 1\nline 2");
+                assert_eq!(read_status, "completed");
+                assert_eq!(status, "failed");
+                assert!(diffs.is_empty());
+                assert_eq!(*exit_code, None);
+            }
+            other => panic!("unexpected events: {other:?}"),
+        }
     }
 }

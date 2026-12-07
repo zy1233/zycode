@@ -12,7 +12,7 @@
 ## 0. Summary
 
 - **What is here.** Eight items. Four have a standard equivalent and stay as legacy items: X1, X4, X7 and X8. Four have none: X2, X3, X5 and X6.
-- **Who reads what.** The agent reads X1, X2, X7 and X8. The pager reads X4 and X5. The VS Code extension (`vscode/`) sends X1 and X8, and reads X3 and X5. Zed reads X6. No code in this repository reads X6.
+- **Who reads what.** The agent reads X1, X2, X7 and X8. The pager reads X4 and X5. The VS Code extension (`vscode/`) sends X1 and X8, and reads X3 and X5. Zed reads X6; in this repository the VS Code extension and the daemon `zycode-daemon` read it too.
 - **The gap.** No item is negotiated in `initialize` (rule 5). No item that has a Rust party has its type in `pi-acp-lib` (rule 4). Section 4 has the facts. The owner decided on 2026-11-05 that rules 4 and 5 apply to new items only (section 7), so the eight items stay as they are. This document changes no behaviour.
 - **Not in the register.** The pager sends and reads keys that the agent does not use (section 5). They are not part of the contract.
 
@@ -56,6 +56,7 @@ For an item that is in use and fails a rule, `docs/DESIGN.md` section 8.5 says: 
 | X9 | `pi/session/steer` (with `pi/queue_update`, `_meta["pi/steered"]`, `_meta["pi/steerId"]`) | request + notifications | bidirectional | in use (Pre-Refactor spec 2026-11-26) |
 | X10 | `pi/session/btw`, `pi/session/btw_cancel`, `pi/btw_update` | requests + notification | bidirectional | in use (Pre-Refactor spec 2026-11-26) |
 | X11 | One writer per chat: the error `session_in_use`, and `_meta["pi/synced"]` on the replay of what another process wrote | error data + key in `session/update` | agent to client | in use (2026-11-29; audit item RM-12) |
+| X12 | `_meta["pi/toolName"]`: the tool's own name | key in `tool_call` and in the `toolCall` of each tool `session/request_permission` (not the project-trust question) | agent to client | in use (2026-12-05; AHP host, phase H0) |
 
 Registered in another spec: the terminal login (`clientCapabilities.auth.terminal`, `_meta["terminal-auth"]`, the authentication method `pi-setup`). Zed defines the first two. The spec `docs/specs/2026-10-28-acp-terminal-auth-setup-design.md` (section 3.2) describes all three. They are not repeated here.
 
@@ -121,15 +122,15 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 - **Wire.** Keys in the `_meta` of `tool_call` and `tool_call_update` notifications, agent to client. Only the `bash` tool has them. The convention is Zed's. It is not ACP's and not ours. Zed reads the keys in `crates/agent_servers/src/acp.rs` (repository `zed-industries/zed`) and shows a read-only terminal.
 - **Schema, live.**
   - `tool_call`, status `pending`: `terminal_info = {"terminal_id": <tool call id>, "cwd": <string>}`. `cwd` is present when the agent knows it. The `content` has a `terminal` item with the same id.
-  - `tool_call_update`, status `in_progress`: `terminal_output = {"terminal_id": <id>, "data": <text that is new since the last update>}`. The agent sends it only when there is new text.
+  - `tool_call_update`, status `in_progress`: `terminal_output = {"terminal_id": <id>, "data": <text that is new since the last update>}`. The agent sends it only when there is new text. Limit: the `bash` tool's running updates are a window of the last 2000 lines or 50 KiB of the output. While the output fits in the window, `data` is exactly the new text. After the window starts to move, the agent cannot know where the new text starts, so `data` is not exact: a client that appends the parts shows a garbled middle. The final `content` (and `terminal_output` on replay) has the tool's final text, which is correct. A fix in the agent needs a design of its own (the window can drop the last newline, so the size of the new text is not known to one character).
   - `tool_call_update`, status `completed` or `failed`: `terminal_exit = {"terminal_id": <id>, "exit_code": <integer>}`, and `terminal_output` when some text is not sent yet.
 - **Schema, replay.** The replayed `tool_call` has `terminal_info` with no `cwd`. The replayed result has `terminal_output` with the whole text, and `terminal_exit`. All of them also have `isReplay` (X5).
-- **`exit_code`.** It is 0 when the call is not an error. Otherwise it is the `exit_code` that the tool gives, or else the number in the text `Command exited with code N`, or else 1. The agent never sends `signal`.
+- **`exit_code`.** It is 0 when the call is not an error. Otherwise it is the `exit_code` that the tool gives, or else the number in the text `Command exited with code N`, or else 1. The fallback 1 also covers a command that the tool stopped (a timeout, an abort): such a command has no exit code, but the agent sends 1 because Zed reads an integer and how Zed reads `null` was not checked. The agent never sends `signal`. The Rust agent (`pi-rust`, `crates/zycode-acp/src/projection.rs`) uses the same rule.
 - **Text.** Each update also has the output text in `content`. A client that ignores the keys shows the same output.
 - **Capability.** Zed sends `clientCapabilities._meta.terminal_output = true`. The agent does not read it. It sends the keys to every client.
 - **Sent by.** `project_event` and `project_message_replay` in `events.py`.
-- **Read by.** Zed, which is outside this repository. No code in this repository reads these keys. The pager does not.
-- **Tests.** `test_acp_agent.py` (`test_project_event_bash_lifecycle_terminal_meta`, `test_project_message_replay_bash`).
+- **Read by.** Zed, which is outside this repository. The VS Code extension (`vscode/src/core/tool-calls.ts`: it appends `terminal_output.data` and reads `exit_code` when it is a number). The daemon `zycode-daemon` (`engine.rs`: `terminal_output.data` becomes its `tool_update` event, `terminal_exit.exit_code` the `exit_code` of `tool_end`; the final text of a call with a terminal goes to the `output` of `tool_end`, so the AHP result does not depend on the parts). The pager does not.
+- **Tests.** `test_acp_agent.py` (`test_project_event_bash_lifecycle_terminal_meta`, `test_project_message_replay_bash`, `test_the_bash_exit_code_is_the_tools_or_1`); `crates/zycode-acp/src/projection.rs` (`the_bash_exit_code_is_the_tools_or_1`); the daemon's `shell_output_and_exit_code_come_from_the_terminal_meta` (`engine.rs`).
 - **Status.** In use. ACP has the `terminal/*` methods, but with them the client runs the command. Here the agent runs it, so there is no standard equivalent. No decision in the plan names this item.
 
 ### X7. `_meta.yoloMode` and `_meta.autoMode`
@@ -186,6 +187,17 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 - **Limits.** The lock is advisory: an agent of an older version does not take it. Such an agent can still fork a chat that this one writes too; this agent never appends to a file that grew under it. A chat that has no file yet (a new session before its first message) has no lock file either: the first message that is written takes the lock, and a turn that began before it holds it to its end (`DeferredJsonlSessionStorage.hold`). Before that fix (review of PR 158, finding 7), the first turn of a new chat held the file only around each single write.
 - **Status.** In use. Rule 1: ACP has no notion of a writer of a session. Rule 4: no Rust party (the pager reads the message only). Rule 5: announced in `initialize`; a client that knows nothing of it sees an error with a readable message, and history marked as X5 history.
 
+### X12. `_meta["pi/toolName"]` (the tool's own name)
+
+- **Wire.** A key in the `_meta` of each `tool_call` notification (live and replayed), and in the `_meta` of the `toolCall` of each tool permission request (`session/request_permission`; not the project-trust question, which has no tool), agent to client. The value is the tool's name as the agent knows it, for example `bash`, `edit` or `read`. The other `_meta` keys of the message stay (X5, X6).
+- **Why.** ACP's `ToolCall` has `title` (for people, for example `ls -la`) and `kind` (a coarse group), but no tool name. A client that maps a call to its own tool UI needs the name: the AHP host gives it to VS Code as `toolName` (`docs/specs/2026-12-05-ahp-host-design.md` section 4.4).
+- **Capability.** Announced by the agent in the `initialize` response: `_meta["pi/capabilities"]["toolName"] = true`. The client sends nothing for it.
+- **Type.** The key is the constant `ACP_TOOL_NAME_META` in `crates/zycode-protocol/src/snapshot.rs`, and `TOOL_NAME_META` in `events.py`.
+- **Sent by.** Python agent: `project_event` and `project_message_replay` in `events.py`, `permission_tool_call` in `permissions.py`. Rust agent: `tool_call_start` in `crates/zycode-acp/src/projection.rs`, `ask_permission` in `crates/zycode-acp/src/agent.rs`.
+- **Read by.** `zycode-daemon` (`engine.rs`: `SessionEventKind::ToolStart.tool_name`), and through it `zycode-ahp` (`projection.rs`), which also reads it from the permission request. With no key, both fall back to the `title`. The pager, VS Code and Zed do not read it.
+- **Tests.** `test_acp_agent.py` (`test_tool_calls_carry_the_tool_name_in_meta`, `test_project_event_bash_lifecycle_terminal_meta`, `test_project_message_replay_bash`), `test_steer_and_btw.py` (the capability), `crates/zycode-acp/tests/stdio_tools.rs`, `crates/zycode-ahp` unit tests, `crates/zycode-daemon/tests/ahp_endpoint.rs`.
+- **Status.** In use. Rule 1: ACP v1 has no tool-name field. Rule 4: one constant in `zycode-protocol`, next to the daemon's wire types. Rule 5: announced in `initialize`; a client that does not know the key ignores it.
+
 ## 4. The admission check
 
 Each cell says how the item stands against the five rules. "Harmless" means: a client that does not know the item ignores it, and the agent works without it.
@@ -203,6 +215,7 @@ Each cell says how the item stands against the five rules. "Harmless" means: a c
 | X9 | meets: ACP v1 has no mid-turn steer or queue notification | yes | yes | yes (`extensions/steer.rs`) | negotiated (`_meta["pi/capabilities"]["steer"]`); harmless |
 | X10 | meets: ACP v1 has no ephemeral read-only side-chat channel | yes | yes | yes (`extensions/btw.rs`) | negotiated (`_meta["pi/capabilities"]["btw"]`); harmless |
 | X11 | meets: ACP has no notion of a writer of a session | yes | yes | no Rust party | announced (`_meta["pi/capabilities"]["singleWriter"]`); harmless (a readable error; replays are X5 history) |
+| X12 | meets: ACP v1 has no tool-name field | yes | yes | yes (`ACP_TOOL_NAME_META` in `zycode-protocol`) | announced (`_meta["pi/capabilities"]["toolName"]`); harmless |
 
 Result. Four items fail rule 1 (X1, X4, X7, X8). Each of them has a decision that keeps it (section 3). Six items have a Rust party (X1, X2, X4, X5, X7, X8) and none of them has its type in `pi-acp-lib`. No item is negotiated in `initialize`: the `initialize` response of the agent has no `_meta` (plan item 1.P5). Rule 3 is met by this document. The owner decided on 2026-11-05 that rules 4 and 5 apply to new items only (section 7), so the gap in rules 4 and 5 does not change any item.
 

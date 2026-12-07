@@ -19,9 +19,22 @@ export class SessionsView implements vscode.TreeDataProvider<SessionRow>, vscode
   private readonly subscription: { dispose(): void };
   private readonly timer: NodeJS.Timeout;
 
-  constructor(private readonly controller: ChatController) {
+  constructor(
+    private readonly controller: ChatController,
+    onVisible?: () => void,
+  ) {
     this.view = vscode.window.createTreeView(SESSIONS_VIEW_ID, { treeDataProvider: this });
-    this.subscription = controller.onSessionsChanged(() => this.update());
+    const sessions = controller.onSessionsChanged(() => this.update());
+    const visibility = this.view.onDidChangeVisibility?.((event) => {
+      if (event.visible) onVisible?.();
+    });
+    this.subscription = {
+      dispose: () => {
+        sessions.dispose();
+        visibility?.dispose();
+      },
+    };
+    if (this.view.visible) onVisible?.();
     // The text "5m ago" goes stale while nothing changes.
     this.timer = setInterval(() => {
       if (this.view.visible && this.getChildren().length > 0) {

@@ -1,6 +1,11 @@
 // Makes the VSIX of one target, or of all five.
 //   node scripts/package.mjs linux-x64
 //   node scripts/package.mjs all
+//   node scripts/package.mjs linux-x64 --proposed-api
+// `--proposed-api` makes `zycode-<target>-<version>-proposed.vsix` for VS Code Insiders: its
+// package.json declares the proposed API of the Agents window (`remoteAgentHost`), which VS Code
+// gives zycode only with `--enable-proposed-api zycode.zycode`. The Marketplace does not take such a
+// package, so never publish it; the release packages declare no proposed API.
 // See docs/specs/2026-11-04-vscode-extension-design.md, section 11. Run on Linux: the exec bit of the
 // binary survives in the VSIX only when the package is made there.
 import { execFileSync } from "node:child_process";
@@ -9,7 +14,7 @@ import path from "node:path";
 
 import { checkVsix, describeVsix } from "./check-vsix.mjs";
 import { installAgent } from "./fetch-agent.mjs";
-import { OUT_DIR, REPO_ROOT, ROOT, TARGETS, formatSize, loadAssets, loadManifest } from "./lib.mjs";
+import { OUT_DIR, REMOTE_AGENT_HOST_PROPOSAL, REPO_ROOT, ROOT, TARGETS, formatSize, loadAssets, loadManifest } from "./lib.mjs";
 import { buildNotices } from "./notices.mjs";
 
 function run(command, args) {
@@ -23,7 +28,7 @@ function vsceCommand() {
   return [process.execPath, bin];
 }
 
-export async function packageTarget(target, { prebuilt = false } = {}) {
+export async function packageTarget(target, { prebuilt = false, proposedApi = false } = {}) {
   const manifest = loadManifest();
   const assets = loadAssets();
   if (!assets.targets[target]) throw new Error(`unknown target ${target} (known: ${TARGETS.join(", ")})`);
@@ -32,11 +37,20 @@ export async function packageTarget(target, { prebuilt = false } = {}) {
   copyFileSync(path.join(REPO_ROOT, "LICENSE"), path.join(ROOT, "LICENSE"));
   writeFileSync(path.join(ROOT, "THIRD-PARTY-NOTICES"), buildNotices().text);
   mkdirSync(OUT_DIR, { recursive: true });
-  const out = path.join(OUT_DIR, `zycode-${target}-${manifest.version}.vsix`);
+  const out = path.join(OUT_DIR, `zycode-${target}-${manifest.version}${proposedApi ? "-proposed" : ""}.vsix`);
   rmSync(out, { force: true });
   const [node, vsce] = vsceCommand();
-  run(node, [vsce, "package", "--target", target, "--no-dependencies", "--out", out]);
-  const problems = checkVsix(out, target);
+  const manifestFile = path.join(ROOT, "package.json");
+  const original = readFileSync(manifestFile, "utf8");
+  if (proposedApi) {
+    writeFileSync(manifestFile, `${JSON.stringify({ ...JSON.parse(original), enabledApiProposals: [REMOTE_AGENT_HOST_PROPOSAL] }, null, 2)}\n`);
+  }
+  try {
+    run(node, [vsce, "package", "--target", target, "--no-dependencies", "--out", out]);
+  } finally {
+    if (proposedApi) writeFileSync(manifestFile, original);
+  }
+  const problems = checkVsix(out, target, { proposedApi });
   if (problems.length > 0) throw new Error(`${out} is not as promised:\n  ${problems.join("\n  ")}`);
   return describeVsix(out);
 }
@@ -46,15 +60,17 @@ async function main() {
     console.error("Package on Linux (or WSL): a VSIX made on Windows has no exec bit on the binary.");
     process.exit(1);
   }
-  const arg = process.argv[2];
+  const args = process.argv.slice(2);
+  const proposedApi = args.includes("--proposed-api");
+  const arg = args.find((a) => !a.startsWith("--"));
   if (!arg) {
-    console.error(`usage: node scripts/package.mjs <${TARGETS.join("|")}|all>`);
+    console.error(`usage: node scripts/package.mjs <${TARGETS.join("|")}|all> [--proposed-api]`);
     process.exit(2);
   }
   const targets = arg === "all" ? TARGETS : [arg];
   const results = [];
   for (const [index, target] of targets.entries()) {
-    results.push({ target, ...(await packageTarget(target, { prebuilt: index > 0 })) });
+    results.push({ target, ...(await packageTarget(target, { prebuilt: index > 0, proposedApi })) });
   }
   writeFileSync(path.join(OUT_DIR, "SHA256SUMS"), mergeSums(results));
   console.log("\nFiles for a hand upload:");

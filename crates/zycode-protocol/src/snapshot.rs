@@ -12,6 +12,11 @@ pub const DEFAULT_RING_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// Maximum retained tail bytes per running tool's live output in `SessionStateSnapshot` (64 KiB).
 pub const MAX_RUNNING_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
 
+/// ACP extension X12: the `_meta` key of a `tool_call` (and of a permission request's
+/// `toolCall`) that names the tool itself, such as `bash`. ACP has no tool-name field, and
+/// the `title` is for people. Register: `docs/specs/2026-11-05-acp-extension-registry.md`.
+pub const ACP_TOOL_NAME_META: &str = "pi/toolName";
+
 /// Default committed message window size in `SessionStateSnapshot`.
 pub const DEFAULT_COMMITTED_WINDOW: usize = 200;
 
@@ -91,6 +96,32 @@ pub struct SessionMeta {
     pub permission_mode: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_path: Option<String>,
+    /// The models the agent offers (the options of its ACP `model` config option). Empty
+    /// until the agent tells.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelChoice>,
+    /// The thinking levels the agent offers (its ACP `thinking_level` config option). Empty
+    /// when the agent offers none (for example, reasoning is off in its configuration).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thinking_levels: Vec<String>,
+    /// The slash commands the agent offers (ACP `available_commands_update`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<SlashCommand>,
+}
+
+/// One model the agent offers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ModelChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// One slash command the agent offers, without the leading `/`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SlashCommand {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 
 fn default_thinking_level() -> String {
@@ -114,6 +145,69 @@ pub struct SessionStateSnapshot {
     pub session_meta: SessionMeta,
 }
 
+/// The tokens one prompt used, as the agent reports them (the ACP `PromptResponse.usage`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct TokenUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_write_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thought_tokens: Option<u64>,
+}
+
+impl TokenUsage {
+    /// Read the ACP `usage` object; `None` when it is missing or has no numbers.
+    pub fn from_acp(usage: &Value) -> Option<Self> {
+        let n = |key: &str| usage.get(key).and_then(Value::as_u64);
+        let parsed = Self {
+            input_tokens: n("inputTokens")?,
+            output_tokens: n("outputTokens")?,
+            total_tokens: n("totalTokens").unwrap_or(0),
+            cache_read_tokens: n("cachedReadTokens"),
+            cache_write_tokens: n("cachedWriteTokens"),
+            thought_tokens: n("thoughtTokens"),
+        };
+        (parsed.input_tokens > 0 || parsed.output_tokens > 0).then_some(parsed)
+    }
+}
+
+/// One file a tool call changed: the ACP `diff` tool call content.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileDiff {
+    /// As the agent sent it; it can be relative to the session's folder.
+    pub path: String,
+    /// The text before the change; `None` for a new file or when the agent does not know it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_text: Option<String>,
+    pub new_text: String,
+}
+
+impl FileDiff {
+    /// The `diff` items of an ACP tool call `content` list. Items too large to carry
+    /// (`max_bytes` for old and new text together) are left out.
+    pub fn from_acp_content(content: &Value, max_bytes: usize) -> Vec<Self> {
+        content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|c| c.get("type").and_then(Value::as_str) == Some("diff"))
+            .filter_map(|c| {
+                let diff = Self {
+                    path: c.get("path")?.as_str()?.to_owned(),
+                    old_text: c.get("oldText").and_then(Value::as_str).map(str::to_owned),
+                    new_text: c.get("newText")?.as_str()?.to_owned(),
+                };
+                let size = diff.new_text.len() + diff.old_text.as_ref().map_or(0, String::len);
+                (size <= max_bytes && !diff.path.is_empty()).then_some(diff)
+            })
+            .collect()
+    }
+}
+
 /// Strongly typed session events emitted on the daemon event bus.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -132,7 +226,15 @@ pub enum SessionEventKind {
     },
     ToolStart {
         tool_call_id: String,
+        /// Display title of the call (the ACP `title`).
         name: String,
+        /// The tool's own name (`bash`, `edit`, ...) from the agent's `_meta["pi/toolName"]`
+        /// (ACP extension X12), when the agent sends it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_name: Option<String>,
+        /// The call's arguments (the ACP `rawInput`), when the agent sends them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        raw_input: Option<Value>,
     },
     ToolUpdate {
         tool_call_id: String,
@@ -141,6 +243,18 @@ pub enum SessionEventKind {
     ToolEnd {
         tool_call_id: String,
         status: String,
+        /// The files the call changed, as the agent reports them (ACP `diff` content).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        diffs: Vec<FileDiff>,
+        /// The exit code of a shell command, when the agent reports one
+        /// (`_meta.terminal_exit.exit_code` of the final `tool_call_update`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exit_code: Option<i64>,
+        /// The final text of a call that streams to a terminal (the text blocks of the final
+        /// `content`), when the agent sends one. The streamed parts can differ from it: the
+        /// agent's `bash` tool sends a window of its last output, not every part.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
     },
     MessageCommitted {
         message: CommittedMessage,
@@ -172,6 +286,10 @@ pub enum SessionEventKind {
         stop_reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+    },
+    /// The tokens of the prompt that is ending; comes just before its `TurnFinished`.
+    TurnUsage {
+        usage: TokenUsage,
     },
     TurnFinished {
         stop_reason: String,
@@ -233,5 +351,45 @@ pub fn attach_needs_snapshot(
             ep != current_epoch || seq.saturating_add(1) < oldest_seq || seq > latest_seq
         }
         _ => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn token_usage_reads_the_acp_usage() {
+        let usage = TokenUsage::from_acp(&json!({
+            "inputTokens": 1200, "outputTokens": 34, "totalTokens": 2234,
+            "cachedReadTokens": 1000,
+        }))
+        .unwrap();
+        assert_eq!(usage.input_tokens, 1200);
+        assert_eq!(usage.cache_read_tokens, Some(1000));
+        assert_eq!(usage.cache_write_tokens, None);
+        // No numbers, or none that count: no usage.
+        assert!(TokenUsage::from_acp(&json!({})).is_none());
+        assert!(TokenUsage::from_acp(&json!({ "inputTokens": 0, "outputTokens": 0 })).is_none());
+        assert!(TokenUsage::from_acp(&json!({ "inputTokens": -1, "outputTokens": 3 })).is_none());
+    }
+
+    #[test]
+    fn file_diffs_from_acp_content() {
+        let content = json!([
+            { "type": "content", "content": { "type": "text", "text": "x" } },
+            { "type": "diff", "path": "/p/a.txt", "oldText": "a\n", "newText": "b\n" },
+            { "type": "diff", "path": "b.txt", "newText": "new\n" },
+            { "type": "diff", "path": "big.txt", "oldText": "0123456789", "newText": "x" },
+            { "type": "diff", "newText": "no path" },
+        ]);
+        let diffs = FileDiff::from_acp_content(&content, 10);
+        assert_eq!(diffs.len(), 2);
+        assert_eq!(diffs[0].old_text.as_deref(), Some("a\n"));
+        assert_eq!(
+            (diffs[1].path.as_str(), diffs[1].old_text.as_ref()),
+            ("b.txt", None)
+        );
     }
 }

@@ -299,7 +299,8 @@ impl Agent {
                 "version": env!("CARGO_PKG_VERSION"),
             },
             // One writer per chat (X11): `session_in_use`, and `pi/synced` replays.
-            "_meta": {"pi/capabilities": {"singleWriter": true}},
+            // X12: tool calls name their tool in `_meta["pi/toolName"]`.
+            "_meta": {"pi/capabilities": {"singleWriter": true, "toolName": true}},
         })
     }
 
@@ -943,6 +944,7 @@ impl Agent {
                     "kind": tool_kind(name),
                     "status": "pending",
                     "rawInput": args,
+                    "_meta": { (zycode_protocol::ACP_TOOL_NAME_META): name },
                 },
                 "options": [
                     {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},

@@ -13,6 +13,12 @@ pub struct DaemonDiscovery {
     pub ipc_endpoint: String,
     pub ws_port: u16,
     pub started_at_ms: u64,
+    /// Port of the Agent Host Protocol endpoint, when the daemon serves one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahp_port: Option<u16>,
+    /// HTTP path of the AHP WebSocket endpoint (`/ahp`), with `ahp_port`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ahp_path: Option<String>,
 }
 
 /// `zycode/daemon/handshake` request (carries 256-bit hex `daemon.token`).

@@ -185,6 +185,27 @@ pub fn daemon_token_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("daemon.token")
 }
 
+/// `<home>/daemon/ahp.token`: the token of the AHP endpoint. It is separate from
+/// `daemon.token` so that the user can rotate it without breaking the desktop app. It gives
+/// full control of the agent all the same (trust prompts, sessions, permission answers), so
+/// keep it as secret as `daemon.token`.
+pub fn ahp_token_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("ahp.token")
+}
+
+/// `<home>/daemon/ahp.json`: the user's opt-in for the AHP endpoint (`{"enabled": true}`,
+/// optional `"port"`). With it, every daemon start serves AHP, whichever client starts the
+/// daemon. The VS Code extension writes it when the user turns on its Agents window setting.
+pub fn ahp_settings_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("ahp.json")
+}
+
+/// `<home>/daemon/ahp.port`: the port of the last AHP endpoint, which the next daemon tries
+/// first, so that the address that VS Code keeps stays the same across restarts.
+pub fn ahp_port_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("ahp.port")
+}
+
 /// Safe byte ceiling for Unix Domain Socket paths (`sockaddr_un.sun_path` is 104 bytes on
 /// macOS — 103 chars + NUL — and 108 bytes on Linux).
 pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 96;
