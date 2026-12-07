@@ -389,7 +389,8 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   platform's answer to a wrong Secret was probed once with fake credentials (2026-12-03: code
   853000, and the socket stays open). Not tried: the loss of a connection to the real platform
   (its close codes, its heartbeat timeout, a long outage), and a Bot ID and Secret that it
-  accepts.
+  accepts. The steps to try it by hand are in
+  [docs/handoff/2026-12-07-wecom-connection-manual-test.md](https://github.com/zy1233/zycode/blob/main/docs/handoff/2026-12-07-wecom-connection-manual-test.md).
 - One writer per session (X11) is tested with real agent processes on Linux and macOS, and live
   on macOS with VS Code (extension 1.14.0 with the agent of this tree) against the gateway, both
   ways. Not with `zypi`, and not on Windows (the lock is `msvcrt.locking` there). An
