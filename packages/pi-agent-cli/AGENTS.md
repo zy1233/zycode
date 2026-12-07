@@ -238,4 +238,4 @@ The agent must reap the tools it is running when its client goes away: the TUI c
 | `permission_modes.py` | The permission mode on the ACP wire: the `mode` option, `modes`, and the legacy `_meta` flags and notification |
 | `session_list.py` | `session/list` display data: first-user-message title and file-mtime `updated_at` (bounded read), `SESSION_LIST_PAGE_SIZE`, the opaque `nextCursor` (`encode_cursor` / `decode_cursor`) |
 | `create_harness.py` | Harness-level system prompt, coding tool wiring |
-| `benchmarks/` | Pelican benchmark suite, evaluator, Docker runner |
+| `benchmarks/` | Pelican benchmark suite, evaluator, Docker runner. `benchmarks/pelican_complex/`: the complex Pelican benchmark (`python -m pi_agent_cli.benchmarks.pelican_complex`): prompt, rubric, answer key, hidden reference pictures that are read only when a picture is scored (`docs/benchmarks/PELICAN-COMPLEX.md`) |

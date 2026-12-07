@@ -330,6 +330,7 @@ The TUI is a vendored fork of [xai-org/grok-build](https://github.com/xai-org/gr
 | [Windows notes](WINDOWS.md) | Windows/WSL2 setup guide |
 | [Benchmark report](benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30-task evaluation |
 | [Pelican benchmark](benchmarks/PELCAN-BICYCLE.md) | Foundation SVG smoke test |
+| [Pelican complex benchmark](benchmarks/PELICAN-COMPLEX.md) | Model benchmark: one long SVG prompt, a rubric, and hidden reference pictures |
 | [P0 TUI spike](AUDIT/SPIKE-P0-GROK-TUI.md) | grok pager `x.ai/*` strip inventory |
 | [Runtime-removal plan](PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md) | What was taken out of the TUI, and what is next |
 | [TUI baseline](baselines/tui.md) | Test counts, gates, call-graph tools and PTY checks for `zypi` |
