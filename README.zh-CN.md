@@ -37,7 +37,7 @@
   - `zycode.zycode`（[`vscode/`](vscode/README.md)）：VS Code / Open VSX 扩展，提供侧边聊天视图，并已内置 `zycode-agent` 可执行文件。
   - 任意支持 ACP 的编辑器或客户端（例如 [Zed](#在-zed-中使用自定义智能体) 或 [DeepSeek Harness](docs/DEEPSEEK-HARNESS.md)）。
 - **编程智能体（`pi-agent-cli-lc`）**（[`packages/pi-agent-cli/`](packages/pi-agent-cli/README.md)）：标准 ACP stdio 智能体与无界面 `-p` 命令行工具，同时打包为独立二进制 `zycode-agent`。
-- **扩展包**：按需安装的 Python 扩展，包括联网搜索与抓取（[`pi-web-access-py`](packages/pi-web-access/README.md)）、目标规划（[`pi-goal-x-py`](packages/pi-goal-x/README.md)）、子智能体工作流编排（[`pi-dynamic-workflows-py`](packages/pi-dynamic-workflows/README.md)）、代码模式（[`pi-codemode-py`](packages/pi-codemode/README.md)）和编辑器 MCP 桥接（[`pi-mcp-py`](packages/pi-mcp/README.md)）。
+- **扩展包**：按需安装的 Python 扩展，包括联网搜索与抓取（[`pi-web-access-py`](packages/pi-web-access/README.md)）、目标规划（[`pi-goal-x-py`](packages/pi-goal-x/README.md)）、子智能体工作流编排（[`pi-dynamic-workflows-py`](packages/pi-dynamic-workflows/README.md)）、代码模式（[`pi-codemode-py`](packages/pi-codemode/README.md)）、编辑器 MCP 桥接（[`pi-mcp-py`](packages/pi-mcp/README.md)）和桌面计算机操作（[`pi-computer-use-py`](packages/pi-computer-use/README.md)）。
 - **底层 Python SDK**：忠实移植自 `pi-agent-core` 的轻量核心，LangChain 仅作为 `StreamFn` 边界适配层使用。完整底层文档已拆分至对应目录：
   - [`pi_agent_core/README.md`](pi_agent_core/README.md)：核心 Agent Loop、事件协议、LangChain / MCP 工具适配、结构化输出、护栏钩子、内置编程工具与 pi 概念映射。
   - [`packages/pi-agent-harness/README.md`](packages/pi-agent-harness/README.md)：`AgentHarness`、树状会话存储、上下文压缩、自定义消息、技能模板与 `LocalExecutionEnv`。
@@ -56,10 +56,11 @@
 | `pi-dynamic-workflows-py` | **稳定** | [PyPI](https://pypi.org/project/pi-dynamic-workflows-py/) |
 | `pi-mcp-py` | **稳定** | [PyPI](https://pypi.org/project/pi-mcp-py/)（自 0.6.0 起） |
 | `pi-codemode-py` | **稳定** | [PyPI](https://pypi.org/project/pi-codemode-py/)（自 1.1.0 起） |
+| `pi-computer-use-py` | **Alpha** | [PyPI](https://pypi.org/project/pi-computer-use-py/)（自 1.4.0 起；可选的 `cua-driver` 桌面自动化，默认关闭；macOS、Windows 与 Linux 上针对真实 `cua-driver` 的实机 GUI 自动化尚未验收） |
 | `pi-chat-gateway-py`（`zycode-chat`） | **Alpha** | [PyPI](https://pypi.org/project/pi-chat-gateway-py/)（自 1.3.0 起；飞书 / Lark、Slack 与企业微信；Slack 与企业微信尚未在真实的工作区或租户中运行过） |
 | `zycode` 桌面应用（含 `zycode-daemon`） | **Alpha** | [zycode.dev](https://zycode.dev/zh/#apps)（`dl.zycode.dev`，最新版）· [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64、macOS arm64、Windows x86_64 安装程序；未签名；中日韩输入法尚未在真实桌面上验收） |
-| `zycode-daemon` | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64） |
-| `pi-rust`（Rust 版 ACP 智能体） | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；暂无 Auto 模式、技能、MCP、`workflow` 与 `codemode`） |
+| `zycode-daemon` | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64 与可选的 VS Code Agents 窗口 AHP 端点） |
+| `pi-rust`（Rust 版 ACP 智能体） | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64；暂无 Auto 模式、技能、MCP、`workflow` 与 `codemode`） |
 
 ## 核心特性
 
@@ -76,10 +77,11 @@
   - 详见 [TUI 与编程智能体指南](docs/TUI-AND-CODE-AGENT.md)。
 - **VS Code 扩展（`zycode.zycode`）**
   - 内置聊天视图、非只读工具审批卡片、`write`/`edit` 的 **Show diff** 差异预览、**Past chats** 历史会话列表、新手引导、权限模式菜单（**Ask** / **Auto** / **Always approve**）、**Thinking** 思考等级菜单，以及 **Context** 上下文用量条（在 `agent.toml` 中设置 `context_window` 后显示）。
+  - 支持可选的 VS Code Agents 窗口预览（`zycode.agentsWindow.enabled`，默认关闭，自 `1.18.0` 起内置 `zycode-daemon`）与可选的计算机操作设置（`zycode.computerUse.*`，默认关闭）。
   - 覆盖五个平台并内置 `zycode-agent`，详见 [`vscode/README.md`](vscode/README.md)。
 - **内置编程工具与 Python 扩展**
   - 内置七个编程工具：`read`、`edit`、`write`、`bash`、`grep`、`find`、`ls`，具备与 pi 一致的截断策略与分页提示（详见 [`pi_agent_core/README.md`](pi_agent_core/README.md#built-in-coding-tools)）。
-  - 可选扩展：联网搜索与抓取（`pi-web-access-py`）、目标规划（`pi-goal-x-py`）、子进程隔离工作流（`pi-dynamic-workflows-py`）、代码模式与延迟工具发现（`pi-codemode-py`），以及 MCP 桥接（`pi-mcp-py`，连接 ACP 客户端传入的 `stdio`/`http`/`sse` 服务器，工具名统一为 `mcp__<server>__<tool>`）。
+  - 可选扩展：联网搜索与抓取（`pi-web-access-py`）、目标规划（`pi-goal-x-py`）、子进程隔离工作流（`pi-dynamic-workflows-py`）、代码模式与延迟工具发现（`pi-codemode-py`）、MCP 桥接（`pi-mcp-py`，连接 ACP 客户端传入的 `stdio`/`http`/`sse` 服务器，工具名统一为 `mcp__<server>__<tool>`），以及桌面计算机操作（`pi-computer-use-py`，alpha，基于 `cua-driver`，默认关闭）。
   - 加载失败的扩展会被跳过并在会话启动时向用户报告，不会静默消失。
   - **macOS 上的 `workflow` 限制：** 脚本子进程在 macOS 上没有内核级内存与进程数上限（CI 在 `macos-15` 与 `macos-15-intel` 上实测确认），仅依赖进程内审计钩子；Linux 与 Windows 具备内核限制。在 macOS 上请保持 `ask` 模式（`auto` 同样会在每次 `workflow` 调用前询问）。详见 [`packages/pi-dynamic-workflows/README.md#macos-weaker-limits`](packages/pi-dynamic-workflows/README.md#macos-weaker-limits)。
 - **三种权限模式（`ask`、`auto`、`always-approve`）**
@@ -99,17 +101,18 @@
 
 ```bash
 # 方式一：完整独立包（内置 zypi 与 zycode-agent，无需安装 Python）
-# 以下为 Linux x86_64 示例；其他平台为 zycode-linux-aarch64-1.3.0.tar.gz 与 zycode-darwin-aarch64-1.3.0.tar.gz。
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.3.0/zycode-linux-x86_64-1.3.0.tar.gz
-tar -xzf zycode.tar.gz
-sudo mv zypi zycode-agent /usr/local/bin/
+# 以下为 Linux x86_64 示例；其他平台为 zycode-linux-aarch64-1.4.0.tar.gz 与 zycode-darwin-aarch64-1.4.0.tar.gz。
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.4.0/zycode-linux-x86_64-1.4.0.tar.gz
+sudo mkdir -p /usr/local/lib/zycode
+sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
+sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
 
 # 在终端中配置模型与 API 密钥，随后启动：
 zypi --setup
 zypi
 ```
 
-独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.3.0`），而非 `latest`。
+独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.4.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。
 
 ```bash
 # 方式二：单独使用 zypi 二进制 + pip 安装的 Python 智能体
@@ -122,7 +125,7 @@ export PI_PYTHON=python3
 zypi --setup
 ```
 
-Windows x86_64（从 1.3.0 起）：从 [GitHub Releases](https://github.com/zy1233/zycode/releases) 下载 `zycode-windows-x86_64-<版本>.zip`，把 `zypi.exe` 与 `zycode-agent.exe` 解压到同一个文件夹，先运行 `zypi.exe --setup`，再运行 `zypi.exe`。CI 会在 Windows 上构建它并跑单元测试；还没有人在真实的 Windows 终端里用过它，遇到问题请反馈。1.2.0 没有 Windows 版 `zypi`：请从源码构建，或使用 WSL2。
+Windows x86_64（从 1.3.0 起）：从 [GitHub Releases](https://github.com/zy1233/zycode/releases) 下载 `zycode-windows-x86_64-<版本>.zip`，把 `zypi.exe`、`zycode-agent.exe` 与 `_internal/`（1.4.0 起）解压到同一个文件夹，先运行 `zypi.exe --setup`，再运行 `zypi.exe`。CI 会在 Windows 上构建它并跑单元测试；还没有人在真实的 Windows 终端里用过它，遇到问题请反馈。1.2.0 没有 Windows 版 `zypi`：请从源码构建，或使用 WSL2。
 
 也可从源码构建 `zypi`（需 Rust 工具链；Linux、macOS 与原生 Windows 上都能构建）：
 
@@ -186,6 +189,7 @@ pip install pi-web-access-py          # 联网搜索与网页抓取
 pip install pi-goal-x-py              # 目标驱动规划（/goal）
 pip install pi-dynamic-workflows-py   # 子智能体工作流编排
 pip install pi-mcp-py                 # 连接 ACP 编辑器传入的 MCP 服务器
+pip install pi-computer-use-py        # 基于 cua-driver 的桌面计算机操作（alpha；默认关闭）
 pip install "pi-chat-gateway-py[feishu]"  # 在飞书 / Lark 中使用智能体（alpha；或 [slack]、[wecom]）
 ```
 
@@ -202,6 +206,7 @@ pip install -e "./packages/pi-web-access"
 pip install -e "./packages/pi-goal-x"
 pip install -e "./packages/pi-dynamic-workflows"
 pip install -e "./packages/pi-mcp"
+pip install -e "./packages/pi-computer-use"
 ```
 
 </details>
@@ -211,8 +216,8 @@ pip install -e "./packages/pi-mcp"
 自 1.3.0 起，每个版本还附带下列文件。它们是 alpha 版：行为可能变化，遇到问题请反馈。
 
 - **桌面应用**：`zycode-desktop-linux-x86_64-<版本>.tar.gz`、`zycode-desktop-macos-arm64-<版本>.tar.gz` 与 `zycode-desktop-windows-x86_64-<版本>-setup.exe`。每个文件都包含应用、`zycode-daemon` 和同一版本的 `zycode-agent`。最新版也可直接从 [`zycode.dev`](https://zycode.dev/zh/#apps)（`dl.zycode.dev`）下载。文件没有签名：macOS 与 Windows 首次打开时会显示警告。应用与智能体使用同一个主目录。源码与命令见 [`apps/zycode-app/README.md`](apps/zycode-app/README.md)。
-- **`zycode-daemon`**：`zycode-daemon-<平台>`（Windows 为 `.exe`）。每个用户一个 daemon，为桌面应用运行智能体会话。它先找自身目录下的 `zycode-agent`，否则运行 `python -m pi_agent_cli`（`PI_PYTHON`）；`ZYCODE_AGENT_BIN` 可指定其他智能体程序。
-- **`pi-rust`**：`pi-rust-<平台>`（Windows 为 `.exe`），Rust 版智能体（stdio ACP，与 `zycode-agent` 相同）。它读取同一份 `agent.toml`、`local.env` 与会话文件。暂无 Auto 模式（`auto` 按 `ask` 处理）、技能、MCP、`workflow` 与 `codemode`。在 `zypi` 中试用：设置 `PI_AGENT_COMMAND=/path/to/pi-rust`（CI 用 `zypi` 客户端的 stdio 契约测试过它；尚无人在 `zypi` 中实际使用）。与 Python 版的差异见 [`docs/specs/2026-12-03-pi-rust-v1-plan.md`](docs/specs/2026-12-03-pi-rust-v1-plan.md) §6。
+- **`zycode-daemon`**：`zycode-daemon-<平台>`（Windows 为 `.exe`；自 1.4.0 起含 `macos-x86_64`）。每个用户一个 daemon，为桌面应用运行智能体会话、常驻预热一个 Python 智能体进程，并自 1.4.0 起提供可选的 AHP 端点以接入 VS Code Agents 窗口。它先找自身目录下的 `zycode-agent`，否则运行 `python -m pi_agent_cli`（`PI_PYTHON`）；`ZYCODE_AGENT_BIN` 可指定其他智能体程序。
+- **`pi-rust`**：`pi-rust-<平台>`（Windows 为 `.exe`；自 1.4.0 起含 `macos-x86_64`），Rust 版智能体（stdio ACP，与 `zycode-agent` 相同）。它读取同一份 `agent.toml`、`local.env` 与会话文件。暂无 Auto 模式（`auto` 按 `ask` 处理）、技能、MCP、`workflow` 与 `codemode`。在 `zypi` 中试用：设置 `PI_AGENT_COMMAND=/path/to/pi-rust`（CI 用 `zypi` 客户端的 stdio 契约测试过它；尚无人在 `zypi` 中实际使用）。与 Python 版的差异见 [`docs/specs/2026-12-03-pi-rust-v1-plan.md`](docs/specs/2026-12-03-pi-rust-v1-plan.md) §6。
 
 ### 其他 ACP 客户端（DeepSeek Harness）
 
@@ -257,7 +262,7 @@ cd vscode && npm run check
 
 ## 路线图
 
-核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.3.0` 稳定版，VS Code 扩展 `1.16.0`（内置 agent `1.3.0`）已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
+核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.4.0` 稳定版，VS Code 扩展 `1.18.0`（内置 agent 与 daemon `1.4.0`）已就绪，待发布至 VS Code Marketplace 与 Open VSX（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
 
 完整计划见 [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md)。所有步骤都没有时间表。在第 2 阶段的对比结论出来之前，Python 版 agent 持续维护。
 
@@ -266,7 +271,7 @@ cd vscode && npm run check
 | Pre-Refactor | 对话中途**引导**（`steer`：回合运行时再发一条消息）与 **`/btw`** 侧边聊天（问一个不写入主对话的临时问题） | **已发布**（2026-11-27）：agent 与 `zypi` `1.2.0`，VS Code 扩展 `1.14.0` |
 | 第 0 阶段 | 仓库已改名为 `zy1233/zycode`。改名后，发布到 PyPI、Open VSX、Marketplace 与官网均正常 | **已完成**（2026-11-27） |
 | 第 0 阶段 | 配置目录 `~/.zycode`（回退到 `~/.pi-python`）与 `zycode migrate-home` 命令（审计 RM-7）、`tests/conformance/` 黄金测试集 | 1.3.0 **已发布** |
-| 第 0 阶段 | 9 个 PyPI 包改用 Trusted Publishing | 计划中 |
+| 第 0 阶段 | 10 个 PyPI 包改用 Trusted Publishing | 计划中 |
 | 第 1 阶段 | 共享守护进程与桌面应用，底层运行 Python 版 agent | 1.3.0 发布 **alpha** 版 |
 | 第 2 阶段 | Rust 引擎（`pi-rust`），并发布与 Python 版 agent 的对比；结论决定 Rust 引擎是否成为默认引擎 | 1.3.0 发布 `pi-rust` v1 **alpha** 版；对比尚未发布 |
 | 第 0 阶段 | Windows x86_64 的 `zypi` 预编译版（审计 RM-15）：原生 Windows 能构建，CI 在 Windows 上跑单元测试，Release 流程会构建它 | 仓库内**已完成**（2026-12-01）；从 1.3.0 起发布 |

@@ -1,6 +1,6 @@
 # TUI & Code-Agent Guide
 
-> **Status: Stable (1.3.0)** — The TUI (`zypi`) and coding agent (`pi_agent_cli` / `zycode-agent`) are production ready.
+> **Status: Stable (1.4.0)** — The TUI (`zypi`) and coding agent (`pi_agent_cli` / `zycode-agent`) are production ready.
 
 This document covers how to install, configure, and use the pi-python coding agent — both the headless Python CLI and the full-screen Rust TUI.
 
@@ -54,15 +54,16 @@ Download the complete bundle `zycode-<target>-<version>.tar.gz` from [GitHub Rel
 
 ```bash
 # Linux x86_64
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.3.0/zycode-linux-x86_64-1.3.0.tar.gz
-tar -xzf zycode.tar.gz
-sudo mv zypi zycode-agent /usr/local/bin/
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.4.0/zycode-linux-x86_64-1.4.0.tar.gz
+sudo mkdir -p /usr/local/lib/zycode
+sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
+sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
 
 # Initial setup in terminal
 zypi --setup
 ```
 
-The targets are `linux-x86_64`, `linux-aarch64` and `darwin-aarch64` (macOS with Apple silicon). The bundle holds two files: `zypi` and `zycode-agent`. `zypi` starts the agent that is next to it. The `Release` workflow builds `zypi`, and then the `Agent binaries` workflow packs the bundles. The bundles appear on the release page when the `Agent binaries` workflow has finished, which is after the release itself.
+The targets are `linux-x86_64`, `linux-aarch64` and `darwin-aarch64` (macOS with Apple silicon). From 1.4.0, the bundle holds `zypi`, `zycode-agent`, and `_internal/` (a one-folder build: keep `_internal/` next to `zycode-agent`; `zypi` follows the symlink to find it; remove any older `/usr/local/bin/zycode-agent`). The `Release` workflow builds `zypi`, and then the `Agent binaries` workflow packs the bundles. The bundles appear on the release page when the `Agent binaries` workflow has finished, which is after the release itself.
 
 ### 2. Python packages (optional / dev)
 

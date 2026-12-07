@@ -157,7 +157,7 @@ export const en: Messages = {
     },
     linkAcp: 'ACP over stdio',
     linkModels: 'HTTPS',
-    extensionsList: ['web access', 'goal planning', 'workflows', 'code mode', 'MCP'],
+    extensionsList: ['web access', 'goal planning', 'workflows', 'code mode', 'MCP', 'computer use'],
     licenseNote:
       'The Python packages use the MIT license. `zypi` is a fork of grok-build with all `x.ai` vendor extensions removed. It keeps the Apache-2.0 license.',
   },
@@ -254,8 +254,9 @@ export const en: Messages = {
         codeLabel: 'bash',
         code: `# 1. Download the bundle: the terminal UI and the agent in one archive (Linux x86_64, no Python needed)
 curl -L -o zycode.tar.gz ${links.repo}/releases/download/${release.tag}/zycode-linux-x86_64-${release.version}.tar.gz
-tar -xzf zycode.tar.gz
-sudo mv zypi zycode-agent /usr/local/bin/
+sudo mkdir -p /usr/local/lib/zycode
+sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
+sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
 
 # 2. Choose a provider, a model and a key
 zypi --setup
@@ -263,11 +264,11 @@ zypi --setup
 # 3. Start it in your project
 zypi`,
         notes: [
-          'The bundle holds two programs: `zypi` and `zycode-agent`. `zypi` starts the agent that is next to it, or on your `PATH`.',
+          'The bundle holds `zypi`, `zycode-agent`, and `_internal/` (from 1.4.0, keep `_internal/` next to `zycode-agent`; `zypi` follows the symlink to find it; remove any older `/usr/local/bin/zycode-agent` first).',
           `For Linux on ARM, use the file \`zycode-linux-aarch64-${release.version}.tar.gz\`. For macOS with Apple silicon, use \`zycode-darwin-aarch64-${release.version}.tar.gz\`. CI builds the macOS file. A person has not run it yet. It is not signed.`,
           'The Linux binary needs glibc 2.39 or newer (Ubuntu 24.04 or later).',
           'Do you already have the agent from pip (`pip install pi-agent-cli-lc`)? Then download only `zypi` (the file `zypi-linux-x86_64`), and run `export PI_PYTHON=python3` before you start it. `zypi` starts `python -m pi_agent_cli` only when you set `PI_PYTHON`.',
-          'Windows x86_64 gets its own bundle from 1.3.0: `zycode-windows-x86_64-<version>.zip` with `zypi.exe` and `zycode-agent.exe` (put both in one folder). CI builds it and runs its unit tests on Windows. A person has not run it in a real Windows terminal yet. It is not signed. For an earlier release, build `zypi` from source or run it in WSL2.',
+          'Windows x86_64 gets its own bundle from 1.3.0: `zycode-windows-x86_64-<version>.zip` with `zypi.exe`, `zycode-agent.exe`, and `_internal/` from 1.4.0 (unpack all into one folder). CI builds it and runs its unit tests on Windows. A person has not run it in a real Windows terminal yet. It is not signed. For an earlier release, build `zypi` from source or run it in WSL2.',
         ],
       },
       vscode: {
@@ -279,7 +280,7 @@ code --install-extension ${links.vscodeExtensionId}`,
         notes: [
           `The extension \`${links.vscodeExtensionId}\` puts the zycode agent in a chat view in VS Code. It has the agent program inside, so you do not install the Python agent first. Install it from the [Visual Studio Marketplace](${links.vscodeMarketplace}). For VSCodium and other editors that use Open VSX, install it from [Open VSX](${links.openVsx}).`,
           'The extension is published on both registries for five platforms: `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64` and `win32-x64`.',
-          'The chat view asks a question for each tool call that is not read-only. It has a **Show diff** button for `write` and `edit`, a getting-started guide, a Past chats view, a mode menu (Ask, Auto and Always approve) and a Thinking menu.',
+          'The chat view asks a question for each tool call that is not read-only. It has a **Show diff** button for `write` and `edit`, a getting-started guide, a Past chats view, a mode menu (Ask, Auto and Always approve) and a Thinking menu. Optional opt-in previews: VS Code Agents window (`zycode.agentsWindow.enabled`, off by default, bundles `zycode-daemon` from 1.18.0) and computer use (`zycode.computerUse.*`, off by default).',
           'Auto is not a sandbox. It guards what a call writes or runs. It does not guard what a call reads or sends. Use a container or a virtual machine if you need a boundary.',
           'The bundled agent is not code-signed, and it has only the OpenAI-format provider. The project owner tested the install of 1.0.0 and the update from 0.1.0 to 1.0.0 on Windows (2026-11-12). On 2026-11-17 he ran 1.4.0 on Windows with a real model: the max level is usable, and the Context row shows after context_window is set in agent.toml. The rest of the Windows flow (the first-run setup in a terminal, the unsigned agent on other machines or under an antivirus), all macOS flows, and Linux in a real VS Code are not verified.',
         ],
@@ -347,10 +348,11 @@ PI_USE_MOCK=1 python -m pi_agent_cli -p "hello" --cwd .`,
       workflows: 'Workflows',
       mcp: 'MCP servers that the editor passes',
       codemode: 'Programmatic tool orchestration and deferred tool discovery',
+      computerUse: 'Optional desktop automation via cua-driver (from 1.4.0, off by default). Live GUI automation against real cua-driver on macOS, Windows, and Linux has not been signed off.',
       chatGateway: 'Use the agent from Feishu / Lark, Slack or WeCom (from 1.3.0). Slack and WeCom have not run against a live workspace or tenant.',
       desktop: 'Desktop app with the daemon and the agent inside (from 1.3.0: Linux x86_64, macOS arm64, Windows x86_64). Not signed. CJK input is not signed off on a real desktop.',
-      daemon: 'One process per user that runs the agent sessions for the desktop app (from 1.3.0: Linux x86_64 and aarch64, macOS arm64, Windows x86_64)',
-      piRust: 'The agent in Rust, over stdio ACP (from 1.3.0, same platforms as the daemon). No Auto mode, skills, MCP, workflow or codemode yet.',
+      daemon: 'One process per user that runs the agent sessions for the desktop app (from 1.3.0: Linux x86_64 and aarch64, macOS arm64, Windows x86_64; macOS x86_64 and opt-in AHP endpoint for the VS Code Agents window from 1.4.0)',
+      piRust: 'The agent in Rust, over stdio ACP (from 1.3.0, same platforms as the daemon including macOS x86_64 from 1.4.0). No Auto mode, skills, MCP, workflow or codemode yet.',
     },
     next: 'Next: see the [roadmap](https://github.com/zy1233/zycode#roadmap). It has no dates. Some base work is planned. A prebuilt `zypi` for Windows x86_64 is done in the repository and ships from 1.3.0. A shared daemon with a desktop app, and the Rust engine `pi-rust`, ship as alpha from 1.3.0; the comparison of the Rust engine with the Python agent is not published. A mobile app is a proposal only. There is no macOS x86_64 build of `zypi` and no automatic update.',
   },

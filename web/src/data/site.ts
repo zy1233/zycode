@@ -9,7 +9,7 @@ export const repo = 'https://github.com/zy1233/zycode';
  * The download commands name a tag, not "latest", because the file name holds the version:
  * after the next release, "latest" would point to a release that has no file of that name.
  */
-export const release = { version: '1.3.0', tag: 'v1.3.0' } as const;
+export const release = { version: '1.4.0', tag: 'v1.4.0' } as const;
 
 /**
  * Base URL for packaged app installers on GitHub Releases (fallback when DESKTOP_DOWNLOAD_BASE="").
@@ -111,6 +111,7 @@ export const packages: PackageInfo[] = [
   { id: 'workflows', name: 'pi-dynamic-workflows-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-dynamic-workflows-py/' }] },
   { id: 'mcp', name: 'pi-mcp-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-mcp-py/' }] },
   { id: 'codemode', name: 'pi-codemode-py', level: 'stable', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-codemode-py/' }] },
+  { id: 'computerUse', name: 'pi-computer-use-py', level: 'alpha', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-computer-use-py/' }] },
   { id: 'chatGateway', name: 'pi-chat-gateway-py', level: 'alpha', sources: [{ where: 'pypi', href: 'https://pypi.org/project/pi-chat-gateway-py/' }] },
   {
     id: 'desktop',

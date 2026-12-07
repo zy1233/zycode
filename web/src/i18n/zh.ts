@@ -157,7 +157,7 @@ export const zh: Messages = {
     },
     linkAcp: '经 stdio 的 ACP',
     linkModels: 'HTTPS',
-    extensionsList: ['联网访问', '目标规划', '工作流', '代码模式', 'MCP'],
+    extensionsList: ['联网访问', '目标规划', '工作流', '代码模式', 'MCP', '计算机操作'],
     licenseNote:
       'Python 包使用 MIT 许可。`zypi` 是 grok-build 的分支，已删除所有 `x.ai` 厂商扩展，保持 Apache-2.0 许可。',
   },
@@ -254,8 +254,9 @@ export const zh: Messages = {
         codeLabel: 'bash',
         code: `# 1. 下载安装包：终端界面和智能体在同一个压缩包里（Linux x86_64，无需 Python）
 curl -L -o zycode.tar.gz ${links.repo}/releases/download/${release.tag}/zycode-linux-x86_64-${release.version}.tar.gz
-tar -xzf zycode.tar.gz
-sudo mv zypi zycode-agent /usr/local/bin/
+sudo mkdir -p /usr/local/lib/zycode
+sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
+sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
 
 # 2. 选择提供方、模型和密钥
 zypi --setup
@@ -263,11 +264,11 @@ zypi --setup
 # 3. 在你的项目目录里启动
 zypi`,
         notes: [
-          '安装包里有两个程序：`zypi` 和 `zycode-agent`。`zypi` 会启动放在它旁边（或在 `PATH` 里）的智能体。',
+          '安装包里包含 `zypi`、`zycode-agent` 和 `_internal/`（自 1.4.0 起，`_internal/` 必须留在 `zycode-agent` 旁边；`zypi` 会跟随软链接找到它；请先删除旧版 `/usr/local/bin/zycode-agent`）。',
           `ARM 上的 Linux 使用文件 \`zycode-linux-aarch64-${release.version}.tar.gz\`。Apple 芯片的 macOS 使用 \`zycode-darwin-aarch64-${release.version}.tar.gz\`。macOS 的文件由 CI 构建，还没有人实际运行过，也没有签名。`,
           'Linux 二进制需要 glibc 2.39 或更高版本（Ubuntu 24.04 或更新）。',
           '已经用 pip 装了智能体（`pip install pi-agent-cli-lc`）？那就只下载 `zypi`（文件 `zypi-linux-x86_64`），并在启动前运行 `export PI_PYTHON=python3`。只有设置了 `PI_PYTHON`，`zypi` 才会去启动 `python -m pi_agent_cli`。',
-          'Windows x86_64 从 1.3.0 起有自己的安装包：`zycode-windows-x86_64-<版本>.zip`，里面是 `zypi.exe` 和 `zycode-agent.exe`（把两个放在同一个文件夹里）。CI 会在 Windows 上构建它并跑单元测试，还没有人在真实的 Windows 终端里运行过，也没有签名。更早的版本请从源码构建 `zypi`，或在 WSL2 中运行。',
+          'Windows x86_64 从 1.3.0 起有自己的安装包：`zycode-windows-x86_64-<版本>.zip`，里面是 `zypi.exe`、`zycode-agent.exe` 与 `_internal/`（自 1.4.0 起；请全部解压到同一个文件夹里）。CI 会在 Windows 上构建它并跑单元测试，还没有人在真实的 Windows 终端里运行过，也没有签名。更早的版本请从源码构建 `zypi`，或在 WSL2 中运行。',
         ],
       },
       vscode: {
@@ -279,7 +280,7 @@ code --install-extension ${links.vscodeExtensionId}`,
         notes: [
           `扩展 \`${links.vscodeExtensionId}\` 把 zycode 智能体放进 VS Code 的聊天视图。它自带智能体程序，所以不必先安装 Python 智能体。请从 [Visual Studio Marketplace](${links.vscodeMarketplace}) 安装。VSCodium 和其他使用 Open VSX 的编辑器，请从 [Open VSX](${links.openVsx}) 安装。`,
           '扩展已在两个注册表上发布，覆盖五个平台：`linux-x64`、`linux-arm64`、`darwin-arm64`、`darwin-x64` 和 `win32-x64`。',
-          '对每个非只读的工具调用，聊天视图都会提问。它有用于 `write` 和 `edit` 的 **Show diff** 按钮、新手引导、Past chats 视图、模式菜单（Ask、Auto 和 Always approve）以及 Thinking 菜单。',
+          '对每个非只读的工具调用，聊天视图都会提问。它有用于 `write` 和 `edit` 的 **Show diff** 按钮、新手引导、Past chats 视图、模式菜单（Ask、Auto 和 Always approve）以及 Thinking 菜单。可选预览功能：VS Code Agents 窗口（`zycode.agentsWindow.enabled`，默认关闭，自 1.18.0 起内置 `zycode-daemon`）与计算机操作（`zycode.computerUse.*`，默认关闭）。',
           'Auto 不是沙箱。它管住调用写入或运行的内容，不管调用读取或发送的内容。需要边界时，请使用容器或虚拟机。',
           '内置的智能体没有代码签名，并且只有 OpenAI 格式的提供方。项目所有者在 Windows 上测试了 1.0.0 的安装，以及从 0.1.0 到 1.0.0 的更新（2026-11-12）。2026-11-17，他在 Windows 上用真实模型运行了 1.4.0：max 等级可用；在 agent.toml 中设置 context_window 后，Context 行会显示。Windows 上的其余流程（在终端中进行首次运行设置、未签名的智能体在其他机器上或在杀毒软件下的表现）、所有 macOS 流程，以及 Linux 上真实 VS Code 中的使用，都尚未验证。',
         ],
@@ -347,10 +348,11 @@ PI_USE_MOCK=1 python -m pi_agent_cli -p "hello" --cwd .`,
       workflows: '工作流',
       mcp: '编辑器传入的 MCP 服务器',
       codemode: '代码编排工具调用与按需延迟工具发现',
+      computerUse: '可选的 cua-driver 桌面自动化（自 1.4.0 起，默认关闭）。macOS、Windows 与 Linux 上针对真实 cua-driver 的实机 GUI 自动化尚未验收。',
       chatGateway: '在飞书 / Lark、Slack 或企业微信中使用智能体（自 1.3.0 起）。Slack 与企业微信尚未在真实的工作区或租户中运行过。',
       desktop: '桌面应用，内含 daemon 与智能体（自 1.3.0 起：Linux x86_64、macOS arm64、Windows x86_64）。未签名。中日韩输入法尚未在真实桌面上验收。',
-      daemon: '每个用户一个进程，为桌面应用运行智能体会话（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64）',
-      piRust: 'Rust 版智能体，stdio ACP（自 1.3.0 起，平台与 daemon 相同）。暂无 Auto 模式、技能、MCP、workflow 与 codemode。',
+      daemon: '每个用户一个进程，为桌面应用运行智能体会话（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64 与可选的 VS Code Agents 窗口 AHP 端点）',
+      piRust: 'Rust 版智能体，stdio ACP（自 1.3.0 起，平台与 daemon 相同，自 1.4.0 起含 macOS x86_64）。暂无 Auto 模式、技能、MCP、workflow 与 codemode。',
     },
     next: '下一步：见[路线图](https://github.com/zy1233/zycode/blob/main/README.zh-CN.md#路线图)，没有日期。部分基础工作已列入计划；Windows x86_64 预编译版 `zypi` 已在仓库中完成，从 1.3.0 起发布；共享守护进程与桌面应用、Rust 引擎 `pi-rust` 自 1.3.0 起以 alpha 版发布，Rust 引擎与 Python 版的对比尚未发布；移动端应用目前只是提案。不做 `zypi` 的 macOS x86_64 版本，也不做自动更新。',
   },
