@@ -1,12 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.18.0 (2026-12-07)
+
+Stable release. It follows 1.16.0 and bundles agent 1.4.0 and `zycode-daemon` 1.4.0 (1.16.0 had agent 1.3.0 and no daemon). A user of 1.16.0 gets it as an update.
 
 ### New
 
-- **zycode in the VS Code Agents window (preview, off by default).** The setting `zycode.agentsWindow.enabled` (a machine setting: Settings Sync does not copy it; a remote window starts nothing for the Agents window) and the commands **zycode: Use zycode in the Agents window** and **zycode: Stop using zycode in the Agents window**. When on, the extension starts `zycode-daemon` with its Agent Host Protocol endpoint (or uses the daemon that runs) and gives VS Code its address and token: with the proposed API `remoteAgentHost` where VS Code allows it, else, after a question, as an entry in `chat.remoteAgentHosts`, with `chat.remoteAgentHosts` added to `settingsSync.ignoredSettings`. Off removes what it added. An uninstall turns the endpoint off in the zycode home and deletes its token, so the daemon makes a new one at its next start; the `chat.remoteAgentHosts` entry stays in `settings.json` (VS Code does not let an uninstall change settings). See the README. The new setting `zycode.daemonPath` names a daemon program; a package bundles the daemon only from the next agent release, for all five targets.
-- With the daemon of agent release 1.4.0, the Agents window also shows the live output of a `bash` call in an output terminal (the command takes no input) and lists the files the agent changed in the session's **Changes** panel, for the session and for each turn.
+- **zycode in the VS Code Agents window (preview, off by default).** The setting `zycode.agentsWindow.enabled` (a machine setting: Settings Sync does not copy it; a remote window starts nothing for the Agents window) and the commands **zycode: Use zycode in the Agents window** and **zycode: Stop using zycode in the Agents window**. When on, the extension starts `zycode-daemon` with its Agent Host Protocol endpoint (or uses the daemon that runs) and gives VS Code its address and token: with the proposed API `remoteAgentHost` where VS Code allows it, else, after a question, as an entry in `chat.remoteAgentHosts`, with `chat.remoteAgentHosts` added to `settingsSync.ignoredSettings`. Off removes what it added. An uninstall turns the endpoint off in the zycode home and deletes its token, so the daemon makes a new one at its next start; the `chat.remoteAgentHosts` entry stays in `settings.json` (VS Code does not let an uninstall change settings). See the README. The package bundles `zycode-daemon` 1.4.0 for all five targets; `zycode.daemonPath` names another daemon program.
+- With the bundled `zycode-daemon` 1.4.0, the Agents window also shows the live output of a `bash` call in an output terminal (the command takes no input) and lists the files the agent changed in the session's **Changes** panel, for the session and for each turn.
 - The extension now activates when VS Code starts (`onStartupFinished`), for the Agents window. It starts the chat agent only when a zycode view shows, as before; with the setting off, a start of VS Code starts nothing.
+- **Computer use (`zycode.computerUse.*`, optional, off by default).** 16 application/machine-scoped settings configure desktop automation via `cua-driver` (`pi-computer-use-py`, bundled in agent 1.4.0, off by default). Use `/computer-use [status|on|off|reconnect|doctor|exposure <curated|deferred|all>]` to inspect or toggle it live. Read-only observation tools send screenshots to your model service without prompting in `ask` mode unless `zycode.computerUse.textOnly` is on, while session JSONL files and ACP updates store placeholders. Requires `cua-driver` installed on your machine.
+
+### Changed
+
+- **Bundles `zycode-agent` 1.4.0 and `zycode-daemon` 1.4.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was `zycode-agent` 1.3.0 with no daemon). The bundled agent is now a one-folder build (`zycode-agent` + `_internal/`) with lazy imports for faster startup (no unpacking on start), and `write` diffs now carry the written text (up to 256 KiB of UTF-8). The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 
 ## 1.16.0
 

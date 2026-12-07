@@ -11,6 +11,7 @@
 // sha256 again when it downloads an archive.
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { DAEMON_RELEASE_ASSETS, LAST_DAEMON_WITHOUT_AHP, ROOT, compareVersions, readJson, sha256Buffer } from "./lib.mjs";
 
@@ -86,7 +87,7 @@ async function releaseAssets(release, tag) {
   return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const tag = process.argv[2] ?? "";
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
     console.error("usage: node scripts/pin-agent.mjs v<major>.<minor>.<patch>");
