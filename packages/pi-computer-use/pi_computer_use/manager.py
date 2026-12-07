@@ -47,7 +47,7 @@ _INSTALL_HINT = (
     '  macOS / Linux: /bin/bash -c "$(curl -fsSL https://cua.ai/driver/install.sh)"\n'
     "  Windows (PS):  irm https://cua.ai/driver/install.ps1 | iex\n"
     '  Python wheel:  pip install "pi-computer-use-py[bundled]" (or pip install cua-driver)\n'
-    "Or set [computer_use].command in ~/.pi-python/agent.toml or PI_CUA_DRIVER_CMD."
+    "Or set [computer_use].command in ~/.zycode/agent.toml or PI_CUA_DRIVER_CMD."
 )
 
 _SAFE_SESSION_RE = re.compile(r"[^a-zA-Z0-9_.-]")

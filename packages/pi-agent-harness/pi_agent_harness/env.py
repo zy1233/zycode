@@ -55,16 +55,19 @@ class LocalExecutionEnv:
         if isinstance(content, bytes):
             await asyncio.to_thread(target.write_bytes, content)
         else:
-            await asyncio.to_thread(target.write_text, content, encoding="utf-8")
+            # newline="\n": write the text as it is, like Node's writeFile. Text mode alone turns
+            # "\n" into CRLF on Windows, and a pi v3 session file has LF line ends.
+            await asyncio.to_thread(target.write_text, content, encoding="utf-8", newline="\n")
 
     async def append_file(self, path: str | Path, content: str | bytes) -> None:
         target = self._resolve(path)
         await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
         mode = "ab" if isinstance(content, bytes) else "a"
-        encoding = None if isinstance(content, bytes) else "utf-8"
+        # Binary mode takes no encoding and no newline argument. See write_file for newline.
+        text_args = {} if isinstance(content, bytes) else {"encoding": "utf-8", "newline": "\n"}
 
         def append() -> None:
-            with target.open(mode, encoding=encoding) as fh:
+            with target.open(mode, **text_args) as fh:
                 fh.write(content)
 
         await asyncio.to_thread(append)

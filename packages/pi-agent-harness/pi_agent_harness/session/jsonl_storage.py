@@ -62,7 +62,9 @@ class _PathJsonlStorageFs:
             if isinstance(content, bytes):
                 p.write_bytes(content)
             else:
-                p.write_text(content, encoding="utf-8")
+                # newline="\n": the file has LF line ends on every system. Text mode alone
+                # writes CRLF on Windows, and the pi v3 JSONL format is LF.
+                p.write_text(content, encoding="utf-8", newline="\n")
 
         await asyncio.to_thread(write)
 
@@ -71,7 +73,8 @@ class _PathJsonlStorageFs:
             p = Path(path)
             p.parent.mkdir(parents=True, exist_ok=True)
             mode = "ab" if isinstance(content, bytes) else "a"
-            kwargs = {} if isinstance(content, bytes) else {"encoding": "utf-8"}
+            # newline="\n": see write_file. An appended line has an LF end on Windows too.
+            kwargs = {} if isinstance(content, bytes) else {"encoding": "utf-8", "newline": "\n"}
             with p.open(mode, **kwargs) as f:
                 f.write(content)
 

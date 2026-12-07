@@ -363,22 +363,45 @@ AGENTS_MAX_BYTES = 6144
 
 
 def test_root_agent_instructions_stay_short():
-    size = len((REPO / "AGENTS.md").read_bytes())
+    # Count LF line ends. With ``core.autocrlf`` a Windows checkout has CRLF (one more byte per
+    # line), and CI has LF. The limit is for the text, not for the checkout.
+    size = len((REPO / "AGENTS.md").read_bytes().replace(b"\r\n", b"\n"))
     assert size <= AGENTS_MAX_BYTES, (
         f"AGENTS.md is {size} bytes (limit {AGENTS_MAX_BYTES}). Turn the new rule into a test, "
         "a lint or a type in this file instead of text."
     )
 
 
+def _repository_files() -> list[Path]:
+    """The files that belong to the repository: the tracked ones, and the new ones that git does
+    not ignore.
+
+    A file that git ignores is not part of the repository, so it cannot add an instruction file.
+    Example: ``.pi-eval/`` keeps the workspaces of the evaluation runs, and each one holds the
+    ``AGENTS.md`` or ``CLAUDE.md`` of the project under test.
+    """
+    try:
+        listed = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+            cwd=REPO,
+            capture_output=True,
+            check=True,
+        ).stdout.decode("utf-8")
+    except (OSError, subprocess.CalledProcessError):
+        # No git, or no git checkout: look at the files on the disk.
+        skipped = {".git", "node_modules", "target"}
+        return [
+            p
+            for p in REPO.rglob("*")
+            if not (skipped & set(p.relative_to(REPO).parts))
+            and not p.relative_to(REPO).parts[0].startswith(".venv")
+        ]
+    return [REPO / name for name in listed.split("\0") if name and (REPO / name).is_file()]
+
+
 def test_agent_instruction_files_are_only_the_known_ones():
     names = {"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules"}
-    found = sorted(
-        _rel(p)
-        for p in REPO.rglob("*")
-        if (p.name in names or p.suffix == ".mdc")
-        and not ({".git", "node_modules", "target"} & set(p.relative_to(REPO).parts))
-        and not p.relative_to(REPO).parts[0].startswith(".venv")
-    )
+    found = sorted(_rel(p) for p in _repository_files() if p.name in names or p.suffix == ".mdc")
     # Kept by the user's decision (2026-12-04): the Cursor rules (for the Cursor agent only)
     # and the CLI's own AGENTS.md.
     known = [

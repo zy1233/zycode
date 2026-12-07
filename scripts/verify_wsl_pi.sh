@@ -2,7 +2,7 @@
 # End-to-end: Linux pi spawns Windows venv Python and completes ACP initialize.
 set -euo pipefail
 
-export PI_HOME="${PI_HOME:-/mnt/c/Users/c1055/.pi-python}"
+export PI_HOME="${PI_HOME:-/mnt/c/Users/c1055/.zycode}"
 export PI_USE_MOCK=1
 
 PI_BIN="${PI_BIN:-$HOME/grok-build-target/release/pi}"
