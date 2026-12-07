@@ -7,7 +7,8 @@ name: Desktop App (NSH)
 # Release: the Agent binaries workflow calls this one (`workflow_call`) with the tag of a release,
 # after it has attached the agent archives to that release. Then each app holds the agent program
 # of the same release (not the pin in vscode/agent-assets.json), and the `attach` job adds the
-# packaged apps to the GitHub Release.
+# packaged apps to the GitHub Release. A run by hand with the same `tag`, `ref` and `version`
+# repairs a release whose apps failed: it takes the agent archive that the release has.
 
 on:
   pull_request:
@@ -31,6 +32,23 @@ on:
     inputs:
       sync_r2_tag:
         description: "Optional: copy the desktop apps of an existing release tag (for example v1.3.0) to Cloudflare R2, without a build"
+        required: false
+        default: ""
+        type: string
+      # To repair a release whose desktop apps failed: the same three inputs as the call from
+      # Agent binaries. The apps take the agent archive that the release already has.
+      tag:
+        description: "Optional: tag of an existing release that gets the packaged apps (for example v1.4.0)"
+        required: false
+        default: ""
+        type: string
+      ref:
+        description: "With tag: the commit or ref to build (the tag)"
+        required: false
+        default: ""
+        type: string
+      version:
+        description: "With tag: the version of the release (the tag without the v)"
         required: false
         default: ""
         type: string
@@ -341,7 +359,27 @@ jobs:
                   cp "$AGENT" "$agent_dir/zycode-agent"
                   chmod +x "$agent_dir/zycode-agent"
                   cp -R vscode/bin/_internal "$agent_dir/_internal"
-                  find "$agent_dir" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -111 \) -exec codesign --force --sign - {} +
+                  # The agent archive holds no links, so each *.framework in it has copies where
+                  # macOS has links (Python, Resources, Versions/Current), and codesign refuses the
+                  # folder as "ambiguous". Make the links again and sign each framework as a bundle;
+                  # sign the other binaries one by one.
+                  while IFS= read -r -d '' fw; do
+                    ver=""
+                    for v in "$fw"/Versions/*; do
+                      [ "$(basename "$v")" = Current ] || ver="$(basename "$v")"
+                    done
+                    test -n "$ver"
+                    rm -rf "$fw/Versions/Current"
+                    ln -s "$ver" "$fw/Versions/Current"
+                    for entry in "$fw"/*; do
+                      name="$(basename "$entry")"
+                      [ "$name" = Versions ] && continue
+                      rm -rf "$entry"
+                      ln -s "Versions/Current/$name" "$fw/$name"
+                    done
+                    codesign --force --sign - "$fw"
+                  done < <(find "$agent_dir" -type d -name '*.framework' -prune -print0)
+                  find "$agent_dir" -type f -not -path '*.framework/*' \( -name '*.so' -o -name '*.dylib' -o -perm -111 \) -exec codesign --force --sign - {} +
                   ln -s ../Resources/zycode-agent/zycode-agent "$app_bundle/Contents/MacOS/zycode-agent"
                 else
                   cp "$AGENT" "$app_bundle/Contents/MacOS/zycode-agent"
@@ -352,6 +390,11 @@ jobs:
                 # Re-sign bundle ad-hoc after injecting daemon + agent so Apple Silicon does not SIGKILL.
                 codesign --force --deep --sign - "$app_bundle"
                 codesign --verify --deep --strict "$app_bundle"
+                if [ -d "$app_bundle/Contents/Resources/zycode-agent/_internal" ]; then
+                  # Start the agent through the link: macOS accepts the signatures, and the
+                  # bootloader finds _internal/ next to the program.
+                  "$app_bundle/Contents/MacOS/zycode-agent" --version
+                fi
                 APP_NAMES+=("$(basename "$app_bundle")")
               fi
             done
