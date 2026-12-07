@@ -31,6 +31,7 @@ class Fake {
   hostsSetting = true;
   answer: string | undefined = ADD_ENTRY;
   focused = true;
+  remote: string | undefined = undefined;
   ensureResult: EnsureResult = { kind: "ready", endpoint: ENDPOINT, started: true };
 
   deps(): AgentsWindowDeps {
@@ -70,6 +71,7 @@ class Fake {
       },
       showLog: () => undefined,
       focused: () => this.focused,
+      remoteName: () => this.remote,
       openSocket: (url, onOpen, onClose) => {
         const socket = { url, open: onOpen, close: onClose, closed: false };
         this.sockets.push(socket);
@@ -347,6 +349,45 @@ describe("AgentsWindow", () => {
       expect(fake.notes.at(-1)).toContain("not a registered configuration");
       expect(fake.state.get(STATE_KEYS.entry)).toBeUndefined();
     });
+  });
+
+  it("starts nothing and writes nothing in a remote window, and says so once", async () => {
+    // Decision of the user (2026-12-07, review finding 22): the extension host of a remote window
+    // runs on the remote machine; the Agents window there is not built or tested.
+    const fake = new Fake();
+    fake.remote = "ssh-remote";
+    fake.writeDaemon({ pid: process.pid, daemon_epoch: "e1", ahp_port: 8445, ahp_path: "/ahp" });
+    const window = new AgentsWindow(fake.deps());
+    await window.refresh();
+    await window.refresh();
+    expect(fake.ensured).toEqual([]);
+    expect(fake.registered).toEqual([]);
+    expect(fake.sockets).toEqual([]);
+    expect(fake.asked).toEqual([]);
+    expect(fake.user.size).toBe(0);
+    expect(fake.state.size).toBe(0);
+    expect(() => readFileSync(daemonFiles(fake.home).ahpSettings)).toThrow();
+    expect(fake.notes).toHaveLength(1);
+    expect(fake.notes[0]).toMatch(/local window only.*\(ssh-remote\)/);
+    // The command says it again.
+    await window.refresh(true);
+    expect(fake.notes).toHaveLength(2);
+  });
+
+  it("does not clean up the local machine's state from a remote window", async () => {
+    const fake = new Fake();
+    fake.state.set(STATE_KEYS.optIn, true);
+    fake.state.set(STATE_KEYS.entry, "127.0.0.1:8445/ahp");
+    fake.user.set("chat.remoteAgentHosts", [{ name: "zycode", address: "127.0.0.1:8445/ahp", connectionToken: TOKEN }]);
+    fake.settings.enabled = false;
+    fake.remote = "wsl";
+    const window = new AgentsWindow(fake.deps());
+    await window.refresh();
+    expect(fake.state.get(STATE_KEYS.optIn)).toBe(true);
+    expect(fake.state.get(STATE_KEYS.entry)).toBe("127.0.0.1:8445/ahp");
+    expect(fake.user.get("chat.remoteAgentHosts")).toHaveLength(1);
+    expect(() => readFileSync(daemonFiles(fake.home).ahpSettings)).toThrow();
+    expect(fake.notes).toEqual([]);
   });
 
   it("removes the registration when turned off", async () => {

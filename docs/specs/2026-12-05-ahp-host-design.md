@@ -139,8 +139,9 @@ with recorded event lists.
   ran the trust and read steps). The endpoint is on loopback only, so a user
   of the token needs a process on the same machine: the risk is another local
   user, or a token that leaves the machine with `settings.json` and comes back
-  through a local process. The separate file only allows the rotation. Whether `resourceRead` refuses `<home>/daemon` and the trust prompt
-  refuses `/` or the home folder is open for the owner to decide.
+  through a local process. The separate file only allows the rotation. Decided
+  (section 9, 2026-12-07): D2 stays (b) for that reason, and `resourceRead` and
+  the trust prompt get no deny-list (review finding 6).
 
 ### 4.3 Identity and state
 
@@ -291,6 +292,7 @@ question and records the answer.
 
 - **D1.** Where the host lives. 已定，Option 1：in `zycode-daemon`（用户，2026-12-05）。
 - **D2.** Token. 已定，a separate `<home>/daemon/ahp.token`（用户，2026-12-05）。
+  已定，维持 (b)，理由更正：AHP token 与 `daemon.token` 实际上同样给出 agent 的完全控制权；独立文件的价值是可以单独轮换（删文件，重启 daemon）和单独关闭（`ahp.json`），都不影响桌面 app，卸载清理也靠它（用户，2026-12-07）。
 - **D3.** Shared sessions. 已定，the Agents window shows every daemon session（用户，2026-12-05）。
 - **D4.** A prompt sent while a turn runs. 已定，reject until H3（用户，2026-12-05）。
   已定，从 H3 起用 steer：一轮运行时收到的 prompt 走 `zycode/session/steer`（用户，2026-12-06）。
@@ -306,6 +308,17 @@ Decisions for H4 (Path B), asked on 2026-12-06:
 - **D9.** When the extension serves the Agents window. 已定，opt-in 设置 `zycode.agentsWindow.enabled`，默认关，外加命令 "Use zycode in the Agents window"（用户，2026-12-06）。
 - **D10.** A daemon that already runs without AHP. 已定，在 home 中写 opt-in 文件 `<home>/daemon/ahp.json {enabled:true}`，之后每次 daemon 启动（app、zypi、扩展）都提供 AHP；扩展等这个 daemon 下次启动再连接（用户，2026-12-06）。
 - **D11.** The Stable fallback writes the token into `settings.json`. 已定，用户同意时同时把 `chat.remoteAgentHosts` 加入 `settingsSync.ignoredSettings`；移除时只撤销 zycode 加的部分（用户，2026-12-06）。
+
+Decisions on the items that the review of the pull request left to the owner (section 19.7),
+asked on 2026-12-07. The user took the recommendation for each, except D12, where the user chose
+the simple way:
+
+- **D12.** `turn_usage` and `PROTOCOL_VERSION` (review findings 29 and 44). 已定，保持 `PROTOCOL_VERSION` 0.1.0，不为旧版客户端做兼容，只把 CHANGELOG 对旧版桌面 app 的影响写准确：产品目前只有用户自己在用（用户，2026-12-07）。
+- **D13.** The glibc floor of the Linux daemon (finding 5). 已定，Release 的 `build-rust` 在 `ubuntu-22.04` 和 `ubuntu-22.04-arm` 上构建 Linux 的 `zycode-daemon` 与 `pi-rust`（与 agent 同一镜像），并检查最高的 `GLIBC_` 版本不超过 2.35（用户，2026-12-07）。
+- **D14.** `publish-pypi` and the Rust builds (finding 10). 已定，`publish-pypi` 依赖与 `github-release` 相同的全部构建 job（用户，2026-12-07）。
+- **D15.** The scope of `zycode.agentsWindow.enabled` (finding 22). 已定，改为 `machine` scope，并且在 remote 窗口中不启动 host、不改任何东西，只提示一次（用户，2026-12-07）。
+- **D16.** What an uninstall removes (finding 21). 已定，`vscode:uninstall` 把 `ahp.json` 写成 `enabled: false` 并删除 `ahp.token`；`chat.remoteAgentHosts` 条目由 README 说明手动删除（用户，2026-12-07）。
+- **D17.** A deny-list for `resourceRead` and the trust prompt (finding 6, policy). 已定，本 PR 不加：AHP token 已等于 agent 的完全控制权，黑名单不构成边界，而且 ACP 的信任提示也没有这类规则；以后若做，做成 ACP 与 AHP 共用的信任目标规则，单独 PR（用户，2026-12-07）。
 
 ## 10. Not verified
 
@@ -674,7 +687,7 @@ Sources: section 6, decisions D8 to D11, and VS Code's source (`microsoft/vscode
 | Opt-in file (D10) | The daemon reads `<home>/daemon/ahp.json` at start. `{"enabled": true}` turns the AHP endpoint on as `--ahp` does, whichever client starts the daemon; an optional `"port"` asks for a port. Anything else (no file, `false`, not JSON, a bad port) serves no endpoint; a file that is not valid is logged. Only the extension writes the file (owner-only, through a rename), and it keeps other keys |
 | Stable address | VS Code keeps the user's name for a host, and whether the user disconnected it, by its address. The daemon writes the port of its endpoint to `<home>/daemon/ahp.port` and tries it at the next start: first the port of `ahp.json` (when it names one), then the remembered port, then one from the OS. A port given with `--ahp-port` must be free, as before. The token in `ahp.token` already stays across restarts |
 | Daemon program (D8) | `zycode.daemonPath` (machine scope; an absolute path or a name on `PATH`), else `bin/zycode-daemon` of the package. The extension does not search `PATH` itself. It starts the daemon detached with `--home <home>` and waits at most 10 s for `daemon.json` with `ahp_port`. A daemon started by the extension takes `zycode.agentPath` as `ZYCODE_AGENT_BIN` (no arguments) or `PI_PYTHON` (`-m pi_agent_cli`); other arguments are not passed, and the log says so. A daemon is shared: one that runs already keeps its own agent |
-| Opt-in setting (D9) | `zycode.agentsWindow.enabled`, default `false`, scope `application` (a folder cannot set it). Commands **Use zycode in the Agents window** (sets it, and asks again after an earlier no) and **Stop using zycode in the Agents window** |
+| Opt-in setting (D9) | `zycode.agentsWindow.enabled`, default `false`, scope `machine` (D15, 2026-12-07; it was `application`): a folder cannot set it, Settings Sync does not copy it, and a remote window does not take the local value. In a remote window the controller writes and starts nothing and says so once. Commands **Use zycode in the Agents window** (sets it, and asks again after an earlier no) and **Stop using zycode in the Agents window** |
 | Activation | `onStartupFinished` is added, so the host is there before the user opens the Agents window. The chat agent no longer starts at activation: it starts when the chat view is ready (as before) or when Past chats shows. With the setting off, a start of VS Code starts no agent and no daemon and writes nothing |
 | Proposed API | `vscode.chat.registerRemoteAgentHost({ name: "zycode", address: "127.0.0.1:<port>/ahp", connectionToken })`. VS Code defines the function also where the extension may not use it, and the call then throws; a throw means "not available". The registration is disposed when the setting is turned off or the extension stops. A published package must not declare a proposed API (`vsce publish` refuses it), so the release VSIX declares none; `package.mjs --proposed-api` makes a `-proposed.vsix` for VS Code Insiders with `--enable-proposed-api zycode.zycode` |
 | Stable fallback (D11) | Without the API, the extension asks (a modal, only in the focused window) before it writes. On yes it first adds `chat.remoteAgentHosts` to `settingsSync.ignoredSettings` (unless it is there), then adds or updates the entry `zycode` in the user setting `chat.remoteAgentHosts`, and keeps the other entries and their order. It records in its global state what it added. A no is remembered; only the command asks again. When the address changes it asks again before it updates its own entry. Off removes only the entry and the sync item that it added |
@@ -888,7 +901,7 @@ the window creates). Not investigated in this round, not fixed.
 
 | Item | Choice |
 |---|---|
-| R2: Intel Mac daemon | `release.yml` job `build-rust` builds `zycode-daemon-macos-x86_64` and `pi-rust-macos-x86_64` on `macos-15-intel` (the image `agent-binaries.yml` uses for the agent). `vscode/scripts/lib.mjs` maps `darwin-x64` to it, so `pin-agent` pins a daemon for all five targets of a release after 1.3.0 |
+| R2: Intel Mac daemon | `release.yml` job `build-rust` builds `zycode-daemon-macos-x86_64` and `pi-rust-macos-x86_64` on `macos-15-intel` (the image `agent-binaries.yml` uses for the agent). Its Linux jobs run on `ubuntu-22.04` and `ubuntu-22.04-arm`, also the agent's images, and a step fails when a Linux binary's highest `GLIBC_` symbol version is above 2.35 (D13). `vscode/scripts/lib.mjs` maps `darwin-x64` to it, so `pin-agent` pins a daemon for all five targets of a release after 1.3.0 |
 | R1: versions | 1.4.0 (minor: new features, nothing removed): the ten Python packages (with `pi-computer-use-py`, merged from `main`) and their pins and floors, the TUI crates and `tui/Cargo.lock`, the crates of `crates/` and their lock, the desktop app (`nsh.json`, `nsh.lock`, `zycode-nshm` and its lock). `scripts/tests/test_release_versions.py` passes. Not changed: `web/` (it names the published release; change it when 1.4.0 is out), `vscode/package.json` `zycodeAgentVersion` (set by `pin-agent` after the release), the daemon protocol version |
 | R3: CHANGELOG | The root `CHANGELOG.md` `[Unreleased]` has the AHP host (H0–H4, F1–F3), the Intel Mac daemon, and the `write` diff and usage changes of the agent. Its first sentence goes into the GitHub release notes as it is |
 
@@ -975,11 +988,12 @@ exclusion cannot be saved.
 Python agent. Python: 7302 passed, 22 skipped; `ruff check` and `ruff format --check` clean.
 `npm run check` in `vscode/`: 623 tests pass. Not verified: Windows, macOS, the Agents window.
 
-**Open for the owner (not changed).** The glibc floor of the Linux daemon in the VSIX; whether
+**Open for the owner (not changed in round 1).** The glibc floor of the Linux daemon in the VSIX; whether
 `resourceRead` refuses `<home>/daemon` and the trust prompt refuses `/` or the home folder (D2
 above); a raise of the daemon `PROTOCOL_VERSION` for the additive events; the scope of
 `zycode.agentsWindow.enabled` (application or machine); what an uninstall removes; whether
-`publish-pypi` waits for `build-rust` in `release.yml`.
+`publish-pypi` waits for `build-rust` in `release.yml`. Decided on 2026-12-07: section 9 (D2, D12
+to D17) and "The owner's decisions" below.
 
 **Round 2 of the review (2026-12-06).** The second review found nothing that blocks the release
 and nine smaller items (42–50). Each claim was checked before a change.
@@ -1002,3 +1016,15 @@ the daemon's unit tests 17, `ahp_endpoint.rs` 15, `zycode-acp` 11 and `stdio_too
 and with the real Python agent. The 3000-line run of item 42 with the real Python agent, the
 daemon and the official client. Python: 7308 passed, 22 skipped; `ruff check` and
 `ruff format --check` clean. Not verified: Windows, macOS, the Agents window, Zed.
+
+**The owner's decisions (2026-12-07).** Section 9 has the decisions (D2 again, D12 to D17).
+What they changed:
+
+| Item | Change |
+|---|---|
+| D12: `turn_usage` | No code change; `PROTOCOL_VERSION` stays 0.1.0. A check of the old client found more than finding 44 said: the desktop app 1.3.0 does use `apply_event` (`client_bridge.rs` reports a gap, and `store.ts` attaches again with the last `seq`). The daemon's replay ring holds `turn_usage` too, so the new attach fails to parse, and that session gets no live events until the app restarts. Run (the `zycode-protocol` of `v1.3.0`): a `turn_usage` frame and an `AttachResponse` whose `events` hold one both fail to parse; the same usage as an extra field of `turn_finished` parses. The app part is read, not run. The CHANGELOG now says this and names the 1.4.0 desktop app |
+| D13: glibc | `build-rust` runs its Linux jobs on `ubuntu-22.04` and `ubuntu-22.04-arm`; the step "Check the glibc floor (Linux)" reads `objdump -T` of `zycode-daemon` and `pi-rust` and fails above 2.35 (weak references count). Run on a local release build (Ubuntu 24.04, glibc 2.39): the step fails at the floor 2.35 (`pidfd_spawnp` and `pidfd_getpid`, `GLIBC_2.39`, weak) and passes at 2.39. Not run: a build on the 22.04 images (the Release dry run does it). `vscode/README.md` names the daemon with the agent (glibc 2.35) |
+| D14: `publish-pypi` | It needs the same build jobs as `github-release` |
+| D15: setting scope | `machine`; in a remote window (`vscode.env.remoteName`) the controller writes nothing, starts nothing, does not clean up the local machine's state, and says so once (again for the command). Tests: two in `test/agents-window.test.ts` (both fail without the guard), the scope in `test/packaging.test.ts` |
+| D16: uninstall | `vscode:uninstall` runs `dist/uninstall.js` (`src/uninstall.ts`, `src/core/uninstall.ts`; Node built-ins only). For the home of the agent's rule and both default folders, where `ahp.json` exists: `enabled: false` and no `ahp.token`. `check-vsix` needs the file. Tests: `test/uninstall.test.ts` (the clean-up, a home without `ahp.json`, the homes, and the built file run as the hook). Not run: the hook in VS Code |
+| D17: deny-list | None; D2 and its correction above |

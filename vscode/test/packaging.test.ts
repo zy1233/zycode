@@ -455,9 +455,12 @@ describe("manifest contributions", () => {
   it("keeps the Agents window off until the user turns it on in user settings", () => {
     // Decision D9 (2026-12-06): opt-in. onStartupFinished activates zycode in every window; with
     // the setting off, activation starts no agent and no daemon (test/agents-window.test.ts).
+    // Scope `machine` (user's decision, 2026-12-07, review finding 22): the opt-in writes ahp.json
+    // and starts a daemon on this machine, so Settings Sync must not copy it to other machines,
+    // and a remote window must not take the local value. A folder cannot set it either.
     const setting = manifest.contributes.configuration.properties["zycode.agentsWindow.enabled"];
     expect(setting.default).toBe(false);
-    expect(setting.scope).toBe("application");
+    expect(setting.scope).toBe("machine");
     expect(manifest.contributes.configuration.properties["zycode.daemonPath"].scope).toBe("machine");
     expect(manifest.activationEvents).toContain("onStartupFinished");
     // A published package declares no proposed API (Marketplace); see scripts/package.mjs.

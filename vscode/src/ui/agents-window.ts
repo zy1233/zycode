@@ -69,6 +69,7 @@ export function createAgentsWindow(context: vscode.ExtensionContext, log: Logger
     },
     showLog,
     focused: () => vscode.window.state?.focused !== false,
+    remoteName: () => vscode.env.remoteName,
     openSocket,
   });
   context.subscriptions.push(
@@ -85,6 +86,12 @@ export function createAgentsWindow(context: vscode.ExtensionContext, log: Logger
       }
     }),
     vscode.commands.registerCommand("zycode.connectAgentsWindow", async () => {
+      // A remote window starts nothing (core/agents-window.ts), and where VS Code writes a
+      // machine setting from there is not tested: the command only says why, and writes nothing.
+      if (vscode.env.remoteName) {
+        await window.refresh(true);
+        return;
+      }
       const config = vscode.workspace.getConfiguration("zycode");
       if (config.get<boolean>(AGENTS_WINDOW_SETTING, false) !== true) {
         // The configuration event runs the refresh too; refresh() does not overlap itself.
@@ -93,6 +100,10 @@ export function createAgentsWindow(context: vscode.ExtensionContext, log: Logger
       await window.refresh(true);
     }),
     vscode.commands.registerCommand("zycode.disconnectAgentsWindow", async () => {
+      if (vscode.env.remoteName) {
+        await window.refresh(true);
+        return;
+      }
       await vscode.workspace.getConfiguration("zycode").update(AGENTS_WINDOW_SETTING, false, vscode.ConfigurationTarget.Global);
       await window.refresh();
     }),

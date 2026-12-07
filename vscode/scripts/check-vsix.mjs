@@ -56,6 +56,7 @@ export function checkVsix(file, expectedTarget, { proposedApi = false } = {}) {
     "extension/package.json",
     "extension/dist/extension.js",
     "extension/dist/webview.js",
+    "extension/dist/uninstall.js",
     "extension/media/chat.css",
     "extension/media/fonts/Inter-Regular.woff2",
     "extension/media/fonts/Inter-Bold.woff2",

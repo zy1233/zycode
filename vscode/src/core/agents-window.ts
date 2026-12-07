@@ -16,6 +16,11 @@
  *
  * Off: remove the registration, write `enabled: false` to `ahp.json`, and remove what zycode
  * added to the user settings. A daemon that runs keeps its endpoint until it stops.
+ *
+ * A remote window (Remote-SSH, WSL, a dev container): the extension runs on the remote machine,
+ * where a daemon would listen on that machine's loopback. That case is not built or tested, so
+ * there the controller writes nothing and starts nothing (decision of the user, 2026-12-07; the
+ * setting has `machine` scope, so a remote window does not take the local value anyway).
  */
 
 import {
@@ -96,6 +101,8 @@ export interface AgentsWindowDeps {
   showLog(): void;
   /** Whether this window has the focus: only the focused window asks. */
   focused(): boolean;
+  /** `vscode.env.remoteName`: set in a remote window (`ssh-remote`, `wsl`, ...). Missing means local. */
+  remoteName?(): string | undefined;
   /** Open a WebSocket to the endpoint; `onClose` when it closes or cannot open. */
   openSocket?(url: string, onOpen: () => void, onClose: () => void): KeepAlive | undefined;
   ensure?(options: EnsureOptions): Promise<EnsureResult>;
@@ -164,6 +171,19 @@ export class AgentsWindow {
   private async apply(fromCommand: boolean): Promise<void> {
     if (this.disposed) return;
     const settings = this.deps.settings();
+    const remote = this.deps.remoteName?.();
+    if (remote) {
+      // Not even the clean-up of turnOff(): the files and settings of this extension's state
+      // belong to the local machine, and this extension host runs on another one.
+      if (settings.enabled || fromCommand) {
+        if (fromCommand) this.lastProblem = undefined;
+        this.problem(
+          `zycode: the Agents window can use zycode from a local window only. This window runs on a remote machine (${remote}), so zycode starts no daemon here and changes nothing.`,
+          "info",
+        );
+      }
+      return;
+    }
     if (!settings.enabled) {
       await this.turnOff();
       return;

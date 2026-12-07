@@ -25,6 +25,20 @@ saveMeta(
   }),
 );
 
+// The `vscode:uninstall` hook (package.json). Node built-ins and src/core only: no npm package,
+// so scripts/notices.mjs has nothing to add for it.
+saveMeta(
+  "uninstall",
+  await build({
+    ...common,
+    entryPoints: ["src/uninstall.ts"],
+    outfile: "dist/uninstall.js",
+    platform: "node",
+    format: "cjs",
+    target: "node20",
+  }),
+);
+
 saveMeta(
   "webview",
   await build({

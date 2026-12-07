@@ -91,7 +91,7 @@ Each message has an avatar. Click an avatar to change it. The Command Palette ha
 
 ## The Agents window (preview)
 
-VS Code's Agents window can use zycode as an agent host. This is off until you turn on `zycode.agentsWindow.enabled` (user settings), or run **zycode: Use zycode in the Agents window**. Then the extension:
+VS Code's Agents window can use zycode as an agent host. This is off until you turn on `zycode.agentsWindow.enabled` (user settings), or run **zycode: Use zycode in the Agents window**. It is a machine setting: Settings Sync does not copy it to your other machines, and you turn it on on each machine where you want it. It works from a local window only: in a remote window (Remote-SSH, WSL, a container) zycode starts no daemon for the Agents window and tells you so. Then the extension:
 
 1. writes `ahp.json` (`{"enabled": true}`) in the `daemon` folder of the zycode home (`~/.zycode/daemon`), so that every start of `zycode-daemon` serves the Agent Host Protocol (AHP) endpoint, also a start by the zycode app or `zypi`;
 2. uses the daemon that runs, or starts one (`zycode.daemonPath`, else the daemon in the package). The endpoint listens on `127.0.0.1` only, with a token. A daemon keeps the port of its last start when the port is free;
@@ -102,6 +102,8 @@ A daemon that runs already without the endpoint (the zycode app or `zypi` starte
 
 Turn the setting off, or run **zycode: Stop using zycode in the Agents window**: the extension removes the host from VS Code, writes `"enabled": false` to `ahp.json`, and removes the `chat.remoteAgentHosts` entry and the `settingsSync.ignoredSettings` item that it added (only those). zycode in the Agents window removes them; if that window is not open, it does so the next time it opens. A daemon that runs keeps its endpoint until it stops.
 
+Uninstall: when VS Code restarts after you remove the extension, zycode writes `"enabled": false` to `ahp.json` and deletes `ahp.token` in the `daemon` folder of the zycode home (`ZYCODE_HOME` or `PI_HOME` when the restarted VS Code has it, and always `~/.zycode` and `~/.pi-python`). The next start of the daemon serves no endpoint and makes a new token, so a `chat.remoteAgentHosts` entry that stays in `settings.json` no longer works. VS Code does not let an uninstall change settings: remove that entry (named `zycode`) and the `settingsSync.ignoredSettings` item by hand, or turn the setting off in the Agents window before you remove the extension. A daemon that runs keeps its endpoint until it stops. A disable is not an uninstall: it changes nothing, so turn the setting off first.
+
 The Agents window shows every session of the daemon, also those of the zycode app. zycode keeps its own permission questions and project trust there. For a folder that zycode does not trust, the daemon asks the window for trust before a session starts there; VS Code answers yes by itself for a folder that it already trusts. Packages up to 1.16.0 have no daemon: there, set `zycode.daemonPath`.
 
 ## Settings
@@ -111,7 +113,7 @@ The Agents window shows every session of the daemon, also those of the zycode ap
 | `zycode.agentPath` | empty | A program to run instead of the bundled agent: an absolute path, or a name that is found on `PATH`. |
 | `zycode.agentArgs` | `[]` | Arguments for it. For a Python install: path `python`, arguments `["-m", "pi_agent_cli"]`. |
 | `zycode.permissionMode` | `ask` | The mode of a start: `ask`, `auto` or `always-approve` (see above). User settings only. |
-| `zycode.agentsWindow.enabled` | `false` | Use zycode in the VS Code Agents window (see above). User settings only. |
+| `zycode.agentsWindow.enabled` | `false` | Use zycode in the VS Code Agents window (see above). A machine setting: user settings only, and Settings Sync does not copy it. |
 | `zycode.daemonPath` | empty | A `zycode-daemon` program for the Agents window, instead of the one in the package: an absolute path, or a name that is found on `PATH`. A machine setting. |
 | `zycode.showThinking` | `true` | Show the thinking blocks of the model (open while the model thinks, closed when it is done). |
 | `zycode.chatFont` | `zycode` | The fonts of the chat: `zycode` (Inter for text and OpenMono for code, shipped with the extension under the SIL Open Font License 1.1) or `editor` (the fonts of VS Code). Characters that Inter or OpenMono lack, CJK among them, come from the fonts of VS Code. |
@@ -135,7 +137,7 @@ Avatars use the network in two cases only, and both are your choice. If you turn
 
 - The bundled agent is **not code-signed**. On macOS and Windows the system can warn when it starts.
 - The bundled agent has only the OpenAI-format provider (and services that speak that format). For the Anthropic or DeepSeek provider, install the Python agent and set `zycode.agentPath`.
-- On Linux the bundled agent needs glibc 2.35 or newer. There is no package for Alpine (musl), 32-bit ARM, or Windows on ARM.
+- On Linux the bundled agent and the bundled `zycode-daemon` need glibc 2.35 or newer (the release checks the daemon). There is no package for Alpine (musl), 32-bit ARM, or Windows on ARM.
 - When an agent advertises a live `thinking_level` config option (`session/set_config_option`), switching the thinking level happens live without restarting. The bundled agent advertises it. Agents up to 1.0.1 (a `zycode.agentPath` program) do not, so for them a change still edits one line of `agent.toml` and restarts the agent (the chat is opened again; a running answer must end first; Always approve is off again after the restart).
 - The **Context** row shows only when the agent sends the standard ACP message `usage_update`. The bundled agent sends it for a model that has `context_window` in `agent.toml` (a whole number of tokens, in `[model]` or in an entry of `[[models]]`). For a model with no `context_window`, the row does not show. The agent sends no cost, so the **Cost** line does not show with it. Part of the count is an estimate (the tool results of a turn, and the whole count after a compaction), and the next model call gives an exact number. A `context_window` that is too small can show more than 100 %. The extension does not count tokens and does not guess the size of the window. How this was found is in [the investigation record](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-11-13-agent-context-usage.md).
 - One chat at a time (open a past chat to switch). Slash commands (`/`), model switching (`/model` and the header Model menu when multiple models are configured), `@` file, folder, and selection references, and image attachments (paste or drag-and-drop, up to 4 images when the agent advertises `promptCapabilities.image`) are supported.

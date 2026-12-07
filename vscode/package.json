@@ -202,8 +202,8 @@
         "zycode.agentsWindow.enabled": {
           "type": "boolean",
           "default": false,
-          "scope": "application",
-          "markdownDescription": "Use zycode in the VS Code Agents window. When on, zycode starts `zycode-daemon` with its Agent Host Protocol endpoint on `127.0.0.1` (or uses the daemon that runs), and gives VS Code its address and token. Where VS Code lets extensions add an agent host (Insiders with `--enable-proposed-api zycode.zycode`), zycode adds it. Elsewhere zycode asks before it adds an entry to `#chat.remoteAgentHosts#` (the entry holds the token in plain text) and, with the same yes, adds that setting to `#settingsSync.ignoredSettings#`. It also writes `ahp.json` in the daemon folder of the zycode home, so that a daemon that the zycode app or zypi starts serves the endpoint too. Off: zycode removes what it added. Only your user settings can set it."
+          "scope": "machine",
+          "markdownDescription": "Use zycode in the VS Code Agents window. When on, zycode starts `zycode-daemon` with its Agent Host Protocol endpoint on `127.0.0.1` (or uses the daemon that runs), and gives VS Code its address and token. Where VS Code lets extensions add an agent host (Insiders with `--enable-proposed-api zycode.zycode`), zycode adds it. Elsewhere zycode asks before it adds an entry to `#chat.remoteAgentHosts#` (the entry holds the token in plain text) and, with the same yes, adds that setting to `#settingsSync.ignoredSettings#`. It also writes `ahp.json` in the daemon folder of the zycode home, so that a daemon that the zycode app or zypi starts serves the endpoint too. Off: zycode removes what it added. A machine setting: only your user settings on this machine can set it, and Settings Sync does not copy it. In a remote window (Remote-SSH, WSL, a container) zycode starts nothing for the Agents window."
         },
         "zycode.permissionMode": {
           "type": "string",
@@ -670,6 +670,7 @@
     ]
   },
   "scripts": {
+    "vscode:uninstall": "node ./dist/uninstall.js",
     "build": "node esbuild.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p src/webview/tsconfig.json",
     "lint": "eslint .",
