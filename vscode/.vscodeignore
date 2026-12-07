@@ -1,6 +1,7 @@
 **
 !dist/extension.js
 !dist/webview.js
+!dist/uninstall.js
 !bin/**
 !media/chat.css
 !media/fonts/**

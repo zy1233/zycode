@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 zycode-protocol.workspace = true
+zycode-ahp.workspace = true
 dunce.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true

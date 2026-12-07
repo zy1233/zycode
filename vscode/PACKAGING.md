@@ -20,6 +20,12 @@ The script does this for each target:
 
 The files in `out/` are ready for a hand upload. Do not edit them.
 
+## The daemon and the Insiders package (Agents window)
+
+From the first agent release after 1.3.0, `npm run pin-agent` also pins the `zycode-daemon` asset of the release for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64` and `win32-x64` (`targets.<target>.daemon` in `agent-assets.json`; `darwin-x64` takes `zycode-daemon-macos-x86_64`, built from 1.4.0). Releases up to 1.3.0 have a daemon without the AHP endpoint, so no daemon is pinned for them. With a daemon pin, step 1 also downloads the daemon and checks its sha256, step 2 adds part 4 to `THIRD-PARTY-NOTICES` (the Rust crates of the daemon, from `cargo metadata --locked`, so cargo must be installed; package from the release tag), and step 4 checks `extension/bin/zycode-daemon` (exec bit, size, sha256). A VSIX with a daemon that is not pinned fails the check.
+
+`npm run package <target> -- --proposed-api` makes `out/zycode-<target>-<version>-proposed.vsix`. Its `package.json` declares the proposed API `remoteAgentHost`, with which the extension adds its agent host to VS Code by itself. VS Code allows it only when it is started with `--enable-proposed-api zycode.zycode` (Insiders; VS Code 1.149 Stable on macOS allowed it too, see section 18 of `docs/specs/2026-12-05-ahp-host-design.md`). The Marketplace does not take an extension that declares a proposed API (`vsce publish` refuses it), so never publish this file: it is for a hand install in Insiders. The release packages declare no proposed API, and the check refuses one that does.
+
 ## Test a VSIX
 
 ```

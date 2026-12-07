@@ -10,6 +10,8 @@ Record: ``docs/specs/2026-11-13-agent-context-usage.md``. The rules under test:
   ``session/resume`` the count is read from the saved history, but only a number that is still
   true: a number from before a compaction is not.
 * A window that is declared reaches compaction, and the limits of compaction fit small windows.
+* The ``usage`` of a ``PromptResponse`` is the sum over the model calls of the prompt, from the
+  numbers of the provider only; a prompt with no numbers has none.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from pi_agent_cli.agent import PiAcpAgent
 from pi_agent_cli.config import MAX_CONTEXT_WINDOW, CliConfig, ModelChoice, load_config
 from pi_agent_cli.context_usage import (
     estimated_context_tokens,
+    prompt_usage,
     stored_context_tokens,
     turn_context_tokens,
     usage_update,
@@ -512,6 +515,73 @@ async def test_each_turn_of_a_tool_loop_reports_the_count_of_its_end(tmp_path):
     assert first.used > 1_000 + 100 - 1
     assert second.used == 1_500
     assert script.calls == 2
+
+
+def test_the_usage_of_a_prompt_is_the_sum_of_its_model_calls():
+    first = _assistant(0)
+    first.usage = Usage(input=1_000, output=20, cacheRead=800, reasoningTokens=5)
+    second = _assistant(0)
+    second.usage = Usage(input=1_100, output=30, cacheWrite=50)
+    usage = prompt_usage([first, None, second])
+    assert usage is not None
+    assert (usage.input_tokens, usage.output_tokens) == (2_100, 50)
+    assert (usage.cached_read_tokens, usage.cached_write_tokens) == (800, 50)
+    assert usage.thought_tokens == 5
+    # The cache numbers are parts of the input (LangChain's count), not added to the total.
+    assert usage.total_tokens == 2_100 + 50
+
+
+def test_a_prompt_with_no_numbers_has_no_usage():
+    assert prompt_usage([]) is None
+    assert prompt_usage([_assistant(0)]) is None
+
+
+@pytest.mark.asyncio
+async def test_the_prompt_response_has_the_usage_of_all_its_calls(tmp_path):
+    (tmp_path / "notes.txt").write_text("x" * 40, encoding="utf-8")
+    script = Script(
+        Step(total=1_000, tool=("read", {"path": "notes.txt"})),
+        Step(total=1_500, text="done"),
+        Step(total=0, text="again"),
+    )
+    agent, _ = make_agent(tmp_path, script)
+    session_id = (await agent.new_session(cwd=str(tmp_path))).session_id
+    response = await agent.prompt(session_id=session_id, prompt=[text_block("hello")])
+    assert response.usage is not None
+    assert response.usage.input_tokens == 2_500
+    # The next prompt counts its own calls only: this one has no numbers, so no usage.
+    response = await agent.prompt(session_id=session_id, prompt=[text_block("more")])
+    assert response.usage is None
+    assert script.calls == 3
+
+
+@pytest.mark.asyncio
+async def test_a_refused_second_prompt_keeps_the_usage_of_the_running_one(tmp_path):
+    (tmp_path / "notes.txt").write_text("x" * 40, encoding="utf-8")
+    script = Script(
+        Step(total=1_000, tool=("read", {"path": "notes.txt"})),
+        Step(total=1_500, tool=("read", {"path": "notes.txt"})),
+        Step(total=2_000, text="done"),
+    )
+    refused: list[BaseException] = []
+
+    async def model(model: Model, context: Any, options: Any = None):
+        if script.calls == 2 and not refused:
+            # A second prompt arrives while the first runs its third model call.
+            try:
+                await agent.prompt(session_id=session_id, prompt=[text_block("again")])
+            except Exception as exc:  # the refusal is what this test needs
+                refused.append(exc)
+        return await script(model, context, options)
+
+    agent, _ = make_agent(tmp_path, model)
+    session_id = (await agent.new_session(cwd=str(tmp_path))).session_id
+    response = await agent.prompt(session_id=session_id, prompt=[text_block("hello")])
+
+    assert len(refused) == 1, "the second prompt must be refused while the first runs"
+    assert response.usage is not None
+    assert response.usage.input_tokens == 1_000 + 1_500 + 2_000
+    assert script.calls == 3
 
 
 @pytest.mark.asyncio

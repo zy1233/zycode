@@ -10,7 +10,7 @@
 //! - Preserves corrupt or future-version `trust.json` aside as `trust.json.corrupt` before writing,
 //!   and fails closed without overwriting if the existing file is unreadable.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -507,6 +507,32 @@ impl TrustedRepoGate {
     /// Number of `git` subprocesses actually spawned by this gate (for RM-3 conformance assertions).
     pub fn git_spawn_count(&self) -> u64 {
         self.git_spawn_count.load(Ordering::SeqCst)
+    }
+
+    /// The nearest folder at or above `path` that is trusted now (its saved fingerprint
+    /// still matches), if any. `path` should be canonical. Only the folders on the way up
+    /// that are in the trust store get a fingerprint check.
+    pub fn trusted_ancestor(&self, path: &Path) -> Option<PathBuf> {
+        let store_path = trust_store_path(&self.home);
+        let TrustLoadOutcome::Ok(projects) = load_trust_projects(&store_path) else {
+            return None;
+        };
+        let saved: HashMap<String, String> = projects
+            .iter()
+            .filter_map(|(saved_path, entry)| {
+                let fp = entry
+                    .as_object()?
+                    .get("fingerprint")?
+                    .as_str()
+                    .filter(|s| !s.is_empty())?;
+                Some((canonical_project_key(Path::new(saved_path)), fp.to_owned()))
+            })
+            .collect();
+        path.ancestors().find_map(|folder| {
+            let expected = saved.get(&canonical_project_key(folder))?;
+            let (current, _) = compute_project_fingerprint(&self.home, folder)?;
+            (&current == expected).then(|| folder.to_path_buf())
+        })
     }
 
     /// Fail-closed check against `<home>/agent/trust.json` AND live project resource fingerprint.

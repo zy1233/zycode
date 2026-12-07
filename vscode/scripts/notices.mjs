@@ -1,10 +1,11 @@
 // Writes THIRD-PARTY-NOTICES: part 1 is the Python distributions in the agent binary, part 2 the
-// npm packages that esbuild bundled into dist/. See docs/specs/2026-11-04-vscode-extension-design.md, section 11.
+// npm packages that esbuild bundled into dist/, part 3 the fonts, and part 4 (when a daemon is
+// pinned, decision D8) the Rust crates in zycode-daemon. See docs/specs/2026-11-04-vscode-extension-design.md, section 11.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { CACHE_DIR, ROOT, loadAssets, readJson } from "./lib.mjs";
+import { CACHE_DIR, REPO_ROOT, ROOT, loadAssets, readJson } from "./lib.mjs";
 
 // Distributions whose license text is not in their metadata. Each one was read by a person.
 // name (lower case) -> reviewed license. A distribution that is "UNKNOWN" and not here fails the build.
@@ -89,6 +90,50 @@ function npmPackages() {
   return out;
 }
 
+/**
+ * The crates that `zycode-daemon` links, from `cargo metadata`: the normal dependencies (not build
+ * or dev ones) of the daemon, followed through the resolve graph, without the workspace's own
+ * crates (MIT, this repository). The set is for all platforms, so it can hold a crate that one
+ * platform's binary does not have.
+ */
+export function daemonCrates(metadata, rootName = "zycode-daemon") {
+  const workspace = new Set(metadata.workspace_members);
+  const packages = new Map(metadata.packages.map((p) => [p.id, p]));
+  const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
+  const root = metadata.packages.find((p) => p.name === rootName && workspace.has(p.id));
+  if (!root) throw new Error(`${rootName} is not a member of the workspace`);
+  const seen = new Set([root.id]);
+  const queue = [root.id];
+  while (queue.length > 0) {
+    const node = nodes.get(queue.shift());
+    for (const dep of node?.deps ?? []) {
+      if (!dep.dep_kinds.some((kind) => kind.kind === null)) continue;
+      if (seen.has(dep.pkg)) continue;
+      seen.add(dep.pkg);
+      queue.push(dep.pkg);
+    }
+  }
+  return [...seen]
+    .filter((id) => !workspace.has(id))
+    .map((id) => packages.get(id))
+    .map((p) => ({ name: p.name, version: p.version, license: p.license ?? (p.license_file ? `see ${p.license_file}` : "UNKNOWN"), home: p.repository ?? "", dir: path.dirname(p.manifest_path) }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.version.localeCompare(b.version));
+}
+
+function rustCrates() {
+  const json = execFileSync(
+    "cargo",
+    ["metadata", "--format-version", "1", "--locked", "--manifest-path", path.join(REPO_ROOT, "crates", "Cargo.toml")],
+    { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  return daemonCrates(JSON.parse(json)).map((crate) => ({
+    ...crate,
+    files: readdirSync(crate.dir)
+      .filter((f) => /^(licen[cs]e|copying|notice)/i.test(f))
+      .map((f) => ({ name: f, text: readFileSync(path.join(crate.dir, f), "utf8") })),
+  }));
+}
+
 function section(entry) {
   const lines = [`${entry.name} ${entry.version}`, `License: ${entry.license}`];
   if (entry.home) lines.push(entry.home);
@@ -113,7 +158,9 @@ export function buildNotices() {
   const assets = loadAssets();
   const python = pythonDistributions(assets);
   const npm = npmPackages();
-  const unknown = [...python, ...npm].filter((d) => d.license === "UNKNOWN" && !REVIEWED_LICENSES[d.name.toLowerCase()]);
+  const withDaemon = Object.values(assets.targets).some((target) => target.daemon);
+  const rust = withDaemon ? rustCrates() : [];
+  const unknown = [...python, ...npm, ...rust].filter((d) => d.license === "UNKNOWN" && !REVIEWED_LICENSES[d.name.toLowerCase()]);
   if (unknown.length > 0) {
     throw new Error(`license is UNKNOWN for: ${unknown.map((d) => d.name).join(", ")}. Review each one and add it to REVIEWED_LICENSES in scripts/notices.mjs.`);
   }
@@ -151,9 +198,23 @@ export function buildNotices() {
       "",
       readFileSync(path.join(ROOT, "media", "fonts", font.license), "utf8").trimEnd(),
     ]),
+    ...(withDaemon
+      ? [
+          "",
+          rule,
+          `PART 4. The daemon program in bin/ (zycode-daemon ${assets.version}, a Rust build), for the Agents window`,
+          rule,
+          "",
+          "The list is made from Cargo.lock of this repository at packaging time; package from the release tag.",
+          "It holds the crates of all platforms, so a platform's binary can have fewer.",
+          "The source of each crate, unchanged, is on crates.io at the version shown (https://crates.io/crates/<name>/<version>).",
+          "For a crate under MPL-2.0 that is where its Source Code Form is available (MPL-2.0, section 3.2).",
+          ...rust.flatMap((d) => ["", "-".repeat(78), section(d)]),
+        ]
+      : []),
     "",
   ];
-  return { text: parts.join("\n"), python: python.length, npm: npm.length };
+  return { text: parts.join("\n"), python: python.length, npm: npm.length, rust: rust.length };
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

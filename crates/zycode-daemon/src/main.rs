@@ -47,6 +47,24 @@ async fn main() -> ExitCode {
                     };
                 }
             }
+            "--ahp" => {
+                cfg.ahp.get_or_insert_with(Default::default);
+            }
+            "--ahp-port" => {
+                if let Some(val) = args.next()
+                    && let Ok(port) = val.parse::<u16>()
+                {
+                    cfg.ahp.get_or_insert_with(Default::default).port = port;
+                }
+            }
+            "--ahp-origin" => {
+                if let Some(val) = args.next() {
+                    cfg.ahp
+                        .get_or_insert_with(Default::default)
+                        .extra_origins
+                        .push(val);
+                }
+            }
             "--mock-engine" => {
                 cfg.use_mock_engine = true;
             }
@@ -75,6 +93,7 @@ async fn main() -> ExitCode {
                 epoch = %server.discovery().daemon_epoch,
                 ipc = %server.discovery().ipc_endpoint,
                 ws_port = server.discovery().ws_port,
+                ahp_port = ?server.discovery().ahp_port,
                 "zycode-daemon listening"
             );
             let st = server.state();

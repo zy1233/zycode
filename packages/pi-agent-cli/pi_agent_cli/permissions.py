@@ -32,7 +32,7 @@ from acp.schema import AllowedOutcome, DeniedOutcome, PermissionOption, ToolCall
 
 from pi_agent_cli.auto_reasons import Reason, sentence
 from pi_agent_cli.config import PermissionMode
-from pi_agent_cli.events import tool_kind
+from pi_agent_cli.events import TOOL_NAME_META, tool_kind
 
 PERMISSION_OPTIONS = [
     PermissionOption(option_id="allow-once", name="Allow once", kind="allow_once"),
@@ -119,6 +119,7 @@ def permission_tool_call(
         kind=tool_kind(tool_name),  # type: ignore[arg-type]
         status="pending",
         raw_input=raw_input,
+        field_meta={TOOL_NAME_META: tool_name},
     )
 
 
