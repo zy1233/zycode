@@ -903,12 +903,13 @@ the window creates). Not investigated in this round, not fixed.
 |---|---|
 | R2: Intel Mac daemon | `release.yml` job `build-rust` builds `zycode-daemon-macos-x86_64` and `pi-rust-macos-x86_64` on `macos-15-intel` (the image `agent-binaries.yml` uses for the agent). Its Linux jobs run on `ubuntu-22.04` and `ubuntu-22.04-arm`, also the agent's images, and a step fails when a Linux binary's highest `GLIBC_` symbol version is above 2.35 (D13). `vscode/scripts/lib.mjs` maps `darwin-x64` to it, so `pin-agent` pins a daemon for all five targets of a release after 1.3.0 |
 | R1: versions | 1.4.0 (minor: new features, nothing removed): the ten Python packages (with `pi-computer-use-py`, merged from `main`) and their pins and floors, the TUI crates and `tui/Cargo.lock`, the crates of `crates/` and their lock, the desktop app (`nsh.json`, `nsh.lock`, `zycode-nshm` and its lock). `scripts/tests/test_release_versions.py` passes. Not changed: `web/` (it names the published release; change it when 1.4.0 is out), `vscode/package.json` `zycodeAgentVersion` (set by `pin-agent` after the release), the daemon protocol version |
-| R3: CHANGELOG | The root `CHANGELOG.md` `[Unreleased]` has the AHP host (H0–H4, F1–F3), the Intel Mac daemon, and the `write` diff and usage changes of the agent. Its first sentence goes into the GitHub release notes as it is |
+| R3: CHANGELOG | The root `CHANGELOG.md` `[1.4.0] - 2026-12-07` (renamed from `[Unreleased]`) has the AHP host (H0–H4, F1–F3), the Intel Mac daemon, the `write` diff and usage changes of the agent, and the faster start of #168. The release job takes the section under that heading as the GitHub release notes |
+| R4: the faster start (#168) | 已定，#168（懒加载、PyInstaller `--onedir`、daemon 预热一个 agent 进程）随 1.4.0 一起发布（用户，2026-12-07）。已定，预热进程保持现状：daemon 一启动就预热一个 agent 进程，不等第一个会话（用户，2026-12-07）。The macOS desktop app puts the one-folder agent in `Contents/Resources/zycode-agent/` and a link in `Contents/MacOS/` (in `Contents/MacOS` the PyInstaller bootloader would read `Contents/Frameworks`). Only a tag runs this path: pull requests and dry runs package the pinned one-file 1.3.0 agent. So the macOS job of the `v1.4.0` release is its first test |
 
 Steps left for the person who releases (not done here; no tag, nothing published):
 
 1. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [1.4.0] - <date>` (the release job takes
-   the notes from that heading).
+   the notes from that heading). Done: `## [1.4.0] - 2026-12-07`.
 2. Run the Release workflow by hand (a dry run) and check that `build-rust` gives five daemons,
    among them `zycode-daemon-macos-x86_64` (the `macos-15-intel` job has not run yet).
 3. Tag `v1.4.0` and push the tag.

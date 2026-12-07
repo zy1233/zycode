@@ -5,9 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.0] - 2026-12-07
 
-This is a minor release. It adds zycode as an agent host of the VS Code Agents window (preview, off by default): the daemon speaks the Agent Host Protocol (AHP), and the VS Code extension connects the two. The design and the test runs are in `docs/specs/2026-12-05-ahp-host-design.md`.
+This is a minor release. It adds zycode as an agent host of the VS Code Agents window (preview, off by default): the daemon speaks the Agent Host Protocol (AHP), and the VS Code extension connects the two. The design and the test runs are in `docs/specs/2026-12-05-ahp-host-design.md`. The agent also starts faster: the agent program is a folder and no longer unpacks itself at each start, the Python packages load their large dependencies only when they are first used, and the daemon keeps one agent process ready for the next session.
 
 ### Added
 
@@ -24,6 +24,8 @@ This is a minor release. It adds zycode as an agent host of the VS Code Agents w
 ### Changed
 
 - **The agent program is a folder, not one file (`zycode-agent`)**: the agent archive (`zycode-agent-<os>-<arch>-<version>.tar.gz`, `.zip` on Windows), the `zypi` bundles, the VS Code package and the desktop app now hold the program `zycode-agent` and the folder `_internal/` next to it. The program does not start without its `_internal/` folder: to install the agent by hand, copy both and keep them side by side. A start no longer unpacks the agent to a temporary folder. In the macOS app, the agent is in `Contents/Resources/zycode-agent/`, and `Contents/MacOS/zycode-agent` is a link to it.
+- **The Python packages load large modules late (`pi-agent-core`, `pi-agent-harness`, `pi-agent-cli`, `pi-mcp`, `pi-web-access`, `pi-computer-use-py`)**: LangChain and the provider SDKs, the MCP SDK, `httpx`, `anyio`, `pathspec` and the compaction code load when they are first used, not at import. `zycode-agent --version` loads none of them. The names that the packages export do not change.
+- **The daemon keeps one agent process ready (`zycode-daemon`)**: with the Python engine, the daemon starts one agent and sends it ACP `initialize` when the daemon starts and after each session create or load, and the next session uses that process. When `agent.toml` or `local.env` changed (or `config.toml`, when there is no `agent.toml`), the daemon stops the waiting process and starts a new one. So a running daemon has, as a rule, one agent process more than it has sessions. The agent process now starts in the home folder; each session still gives the agent its own folder (`cwd`).
 - **The Linux `zycode-daemon` and `pi-rust` need glibc 2.35, not 2.39 (Release)**: the Release workflow builds them on Ubuntu 22.04 (x86_64 and arm64), the images of the agent program, because the VS Code package bundles the daemon next to that agent. 1.3.0 built them on Ubuntu 24.04. `zypi` is unchanged (glibc 2.39).
 - **PyPI waits for every build (Release)**: the PyPI upload of a tag now needs the same builds as the GitHub release, so a failed build stops both. PyPI never takes a file name twice.
 - **New version numbers**: the ten Python packages (with the new `pi-computer-use-py`), their `==` pins and `>=` floors, the TUI crates, the crates of `crates/` and the desktop app are `1.4.0`. The daemon protocol version (`PROTOCOL_VERSION`) does not change.

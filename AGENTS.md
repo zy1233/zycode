@@ -37,7 +37,7 @@ AgentMessage[] → transform_context() → convert_to_llm() → LangChain BaseMe
 | `packages/pi-codemode/` | `codemode` and `tool_search` extension | `@earendil-works/pi-codemode` |
 | `packages/pi-mcp/` | Optional MCP client extension (core, harness and CLI have none) | — |
 | `packages/pi-chat-gateway/` | Use the agent from Feishu, Slack or WeCom (alpha) | — |
-| `packaging/agent/` | One-file agent executables and their smoke test | — |
+| `packaging/agent/` | One-folder agent programs and their smoke test | — |
 | `crates/zycode-{core,llm,tools,harness,acp}` | `pi-rust`: the Rust port of the loop, sessions and ACP agent (plan `docs/specs/2026-12-03-pi-rust-v1-plan.md`) | `pi-python` |
 | `tui/` | Rust TUI `zypi` | — |
 | `vscode/` | VS Code extension `zycode.zycode` (an ACP client) | — |

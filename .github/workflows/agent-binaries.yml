@@ -1,6 +1,7 @@
 name: Agent binaries
 
-# Builds the agent as one executable per platform (PyInstaller, one file) for the ACP registry
+# Builds the agent as one program per platform (PyInstaller, one folder: the program and
+# `_internal/`) for the ACP registry
 # `binary` entry, tests each on its own platform, and attaches the archives to the GitHub
 # Release of the tag. See docs/specs/2026-10-31-agent-binaries.md.
 #
