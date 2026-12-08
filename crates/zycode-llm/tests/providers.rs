@@ -446,3 +446,176 @@ fn google_hosts_pick_the_gemini_format_except_for_gemini_2_5() {
     m.base_url = Some("https://my-gateway.example/v1".into());
     assert_eq!(thinking_format(&m), ThinkingFormat::Openai);
 }
+
+// Structured output (Invariant 7): the instruction goes into the system prompt of every
+// format; only the OpenAI format sends `response_format`, and only without tools.
+
+fn schema() -> Value {
+    json!({"type": "object", "properties": {"name": {"type": "string"}, "age": {"type": "integer"}}, "required": ["name", "age"]})
+}
+
+fn instruction() -> String {
+    zycode_core::structured::schema_instruction(&schema())
+}
+
+fn with_schema() -> StreamOptions {
+    StreamOptions {
+        response_schema: Some(schema()),
+        ..Default::default()
+    }
+}
+
+fn openai_text(text: &str) -> String {
+    let mut body = sse_data(&[
+        json!({"choices": [{"delta": {"content": text}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+    ]);
+    body.push_str("data: [DONE]\n\n");
+    body
+}
+
+fn no_tools() -> LlmContext {
+    LlmContext {
+        tools: vec![],
+        ..context()
+    }
+}
+
+#[tokio::test]
+async fn structured_output_on_the_openai_format_binds_and_parses() {
+    let (url, seen) =
+        fake_server(vec![(200, openai_text("{\"name\": \"Ada\", \"age\": 36}"))]).await;
+    let mut model = Model::new("openai", "gpt-x");
+    model.base_url = Some(url);
+    let (_, message) = collect(&OpenAiStream::new(), &model, no_tools(), with_schema()).await;
+
+    assert_eq!(
+        message.structured_output,
+        Some(json!({"name": "Ada", "age": 36}))
+    );
+    let body = &seen.lock().unwrap()[0].body;
+    assert_eq!(
+        body["response_format"],
+        json!({"type": "json_schema", "json_schema": {"name": "response", "schema": schema()}})
+    );
+    assert_eq!(
+        body["messages"][0],
+        json!({"role": "system", "content": format!("sys\n\n{}", instruction())})
+    );
+}
+
+#[tokio::test]
+async fn structured_output_with_tools_uses_the_instruction_only() {
+    let (url, seen) =
+        fake_server(vec![(200, openai_text("{\"name\": \"Ada\", \"age\": 36}"))]).await;
+    let mut model = Model::new("deepseek", "deepseek-chat");
+    model.base_url = Some(url);
+    let (_, message) = collect(&OpenAiStream::new(), &model, context(), with_schema()).await;
+
+    assert_eq!(
+        message.structured_output,
+        Some(json!({"name": "Ada", "age": 36}))
+    );
+    let body = &seen.lock().unwrap()[0].body;
+    assert!(body.get("tools").is_some());
+    assert!(body.get("response_format").is_none(), "{body}");
+    assert!(
+        body["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .ends_with(&instruction())
+    );
+}
+
+#[tokio::test]
+async fn structured_output_that_is_not_json_is_none() {
+    let (url, _) = fake_server(vec![(200, openai_text("I cannot answer in JSON, sorry."))]).await;
+    let mut model = Model::new("openai", "gpt-x");
+    model.base_url = Some(url);
+    let (_, message) = collect(&OpenAiStream::new(), &model, no_tools(), with_schema()).await;
+    assert_eq!(message.stop_reason, StopReason::Stop);
+    assert_eq!(message.structured_output, None);
+    assert_eq!(
+        message.content[0].as_text(),
+        Some("I cannot answer in JSON, sorry.")
+    );
+}
+
+#[tokio::test]
+async fn without_a_schema_nothing_changes() {
+    let (url, seen) = fake_server(vec![(200, openai_text("{\"a\": 1}"))]).await;
+    let mut model = Model::new("openai", "gpt-x");
+    model.base_url = Some(url);
+    let (_, message) = collect(
+        &OpenAiStream::new(),
+        &model,
+        no_tools(),
+        StreamOptions::default(),
+    )
+    .await;
+    assert_eq!(message.structured_output, None);
+    let body = &seen.lock().unwrap()[0].body;
+    assert!(body.get("response_format").is_none());
+    assert_eq!(
+        body["messages"][0],
+        json!({"role": "system", "content": "sys"})
+    );
+}
+
+#[tokio::test]
+async fn structured_output_on_anthropic_is_the_instruction_and_a_fenced_answer_parses() {
+    let body = sse_events(&[
+        (
+            "content_block_delta",
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "```json\n{\"name\": \"Bob\", "}}),
+        ),
+        (
+            "content_block_delta",
+            json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "\"age\": 7}\n```"}}),
+        ),
+        (
+            "message_delta",
+            json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        ),
+        ("message_stop", json!({"type": "message_stop"})),
+    ]);
+    let (url, seen) = fake_server(vec![(200, body)]).await;
+    let mut model = Model::new("anthropic", "claude-x");
+    model.base_url = Some(url);
+    let ctx = LlmContext {
+        system_prompt: None,
+        ..no_tools()
+    };
+    let (_, message) = collect(&AnthropicStream::default(), &model, ctx, with_schema()).await;
+
+    assert_eq!(
+        message.structured_output,
+        Some(json!({"name": "Bob", "age": 7}))
+    );
+    let body = &seen.lock().unwrap()[0].body;
+    assert!(body.get("response_format").is_none());
+    assert_eq!(body["system"][0]["text"], instruction());
+}
+
+#[tokio::test]
+async fn structured_output_on_gemini_is_the_instruction_and_a_tool_turn_is_not_parsed() {
+    let body = sse_data(&[
+        json!({"candidates": [{"content": {"role": "model", "parts": [{"text": "{\"x\": 1}"}, {"functionCall": {"name": "read", "args": {"path": "a"}}}]}, "finishReason": "STOP"}]}),
+    ]);
+    let (url, seen) = fake_server(vec![(200, body)]).await;
+    let mut model = Model::new("google_genai", "gemini-3-pro");
+    model.base_url = Some(format!("{url}/v1beta"));
+    let (_, message) = collect(&GeminiStream::default(), &model, context(), with_schema()).await;
+
+    assert_eq!(message.stop_reason, StopReason::ToolUse);
+    assert_eq!(
+        message.structured_output, None,
+        "a tool turn is not the answer"
+    );
+    let body = &seen.lock().unwrap()[0].body;
+    assert_eq!(
+        body["systemInstruction"]["parts"][0]["text"],
+        format!("sys\n\n{}", instruction())
+    );
+    assert!(body.get("response_format").is_none());
+}

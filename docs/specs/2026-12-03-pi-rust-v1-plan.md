@@ -58,15 +58,15 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 
 没有验证：Windows 与 macOS（本机不能下载 Windows target；靠 `crates-ci.yml`）、真实模型。
 
-### M2.1 配置与真实模型（进行中）
+### M2.1 配置与真实模型（代码完成，2026-12-08）
 
 - [x] `agent.toml` 的 `[model]`、`[[models]]`、`local.env`（M2.0 已做）。
 - [x] `transform_messages`：工具调用 id 规范化（`call_` / `toolu_`）、思考降级、去图片；三种格式都先经过它。
 - [x] Anthropic Messages API（`provider = "anthropic"`）：`budget_tokens` 按级别，`max_tokens = budget + 8192`；`signature` 往返；系统提示词与滑动断点的 Prompt Caching；连续的工具结果合并为一条 user 消息；`refusal` 记为失败，ACP 停止原因为 `refusal`。
 - [x] Gemini：OpenAI 兼容层的 `thinking_format = "gemini"`（`extra_body.google.thinking_config`；Google 的主机自动选用，Gemini 2.5 除外；`<thought>` 标签拆分）；原生 Gemini API（`provider = "google_genai"`，也认 `google`、`gemini`）：`thinkingConfig`（Gemini 3 用 `thinkingLevel`，2.x 用 `thinkingBudget`）、函数调用的 `thoughtSignature` 往返、`SAFETY` 等结束原因记为失败。
 - [x] 重试：408、429、500、502、503、504、529 在首字节前重试，读 `Retry-After`（与 Python 的 `_RETRYABLE_STATUS` 相同）。
-- [x] DeepSeek 官方 API（2026-12-08，`zycode-llm/src/openai.rs`）：没有 `base_url`（再看 `DEEPSEEK_API_BASE`）或主机在 `deepseek.com` 上时是官方 API，否则是网关。官方 API：思考关闭（或模型不推理）时发 `thinking: {"type": "disabled"}`，打开时发 `{"type": "enabled"}` 与 `reasoning_effort`（`xhigh` 以下都是 `high`，`xhigh` 与 `max` 是 `max`）；网关不发思考参数。默认端点 `https://api.deepseek.com/v1`。回放：官方 API 总是回放，别的端点在模型条目的 `replay_reasoning = true` 时回放；每条 assistant 消息带 `reasoning_content`（没有思考时是空字符串），有工具调用的消息 `content` 是 `""` 而不是 `null`。降级：端点在第一个数据块之前回答 400 或 422 且文字里有 `reasoning_content` 时，立即不带思考再问一次（不算重试）；这次成功后，本进程对这个端点与模型不再回放，并记一条警告。官方 API 不降级。测试：`openai.rs` 的单元测试、`tests/openai_stream.rs` 的假服务器测试（拒绝、别的 400、再次拒绝、不回放）、6 个新的 provider 向量。没有验证：真实的 DeepSeek 官方 API（没有 key）。
-- [ ] 结构化输出（Invariant 7）。
+- [x] DeepSeek 官方 API（2026-12-08，`zycode-llm/src/openai.rs`）：没有 `base_url`（再看 `DEEPSEEK_API_BASE`）或主机在 `deepseek.com` 上时是官方 API，否则是网关。官方 API：思考关闭（或模型不推理）时发 `thinking: {"type": "disabled"}`，打开时发 `{"type": "enabled"}` 与 `reasoning_effort`（`xhigh` 以下都是 `high`，`xhigh` 与 `max` 是 `max`）；网关不发思考参数。默认端点 `https://api.deepseek.com/v1`。回放：官方 API 总是回放，别的端点在模型条目的 `replay_reasoning = true` 时回放；每条 assistant 消息带 `reasoning_content`（没有思考时是空字符串），有工具调用的消息 `content` 是 `""` 而不是 `null`。降级：端点在第一个数据块之前回答 400 或 422 且文字里有 `reasoning_content` 时，立即不带思考再问一次（不算重试）；这次成功后，本进程对这个端点与模型不再回放，并记一条警告。官方 API 不降级。测试：`openai.rs` 的单元测试、`tests/openai_stream.rs` 的假服务器测试（拒绝、别的 400、再次拒绝、不回放）、6 个新的 provider 向量。没有验证：真实的 DeepSeek 官方 API（没有 key）；结构化输出也没有用真实模型试过。
+- [x] 结构化输出（Invariant 7，2026-12-08）：`StreamOptions::response_schema` 与 `AgentLoopConfig::response_schema`（循环把它交给每次 LLM 调用）。三种格式都把 schema 指令加在系统提示词后面（`zycode-core/src/structured.rs`；文字与 `json.dumps` 的分隔符与 Python 逐字节相同）；OpenAI 格式（`openai`、`deepseek`）在请求没有工具时再发 `response_format`（`json_schema`，不带 `strict`）。以 `stop` 结束的消息，其文字解析为 `structured_output`（去掉 markdown 围栏；不是 JSON 时为空并记警告）；有工具调用的消息不解析。不同：Python 接受 pydantic 类并用它校验、补默认值，`pi-rust` 只接受 JSON schema，不校验（与 Python 给 dict 时相同）。ACP 不传 schema，所以这只是库的功能。测试：`zycode-core` 的单元测试与 `tests/agent_loop.rs`，`zycode-llm/tests/providers.rs` 的 6 项。
 - [x] 真实模型的端到端检查：脚本 `scripts/pi_rust_real_check.py`（经 ACP 驱动 `pi-rust` 与 Python agent，任务 `tools` / `edit` / `resume` / `cancel` / `cross`；`--self-test` 用内置假模型，2026-12-03 两个 agent 10/10 通过）。步骤见 `docs/handoff/2026-12-03-pi-rust-real-model-check.md`；结果见下面的"真实模型检查"。
 - [x] TLS 根证书：`SSL_CERT_FILE`，否则 `SSL_CERT_DIR`，替换内置根证书（与 httpx 的 `trust_env` 相同）；都没有设时用 `webpki-roots`（与 certifi 同为 Mozilla 根证书）。真实模型检查发现了这个错误：重签 TLS 的代理后面，`pi-rust` 的每个请求都失败（`UnknownIssuer`），Python agent 正常。请求失败的文字现在带上原因链（`zycode-llm/src/http.rs`，测试 `crates/zycode-llm/tests/tls_roots.rs`）。
 

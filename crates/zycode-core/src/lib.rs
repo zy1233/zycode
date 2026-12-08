@@ -8,6 +8,7 @@ pub mod events;
 pub mod messages;
 pub mod model;
 pub mod stream;
+pub mod structured;
 pub mod tool;
 pub mod validation;
 

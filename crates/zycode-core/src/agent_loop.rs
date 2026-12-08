@@ -189,6 +189,8 @@ pub struct AgentLoopConfig {
     /// Wall-clock limit of one tool call; a timeout is an error result the model sees.
     pub tool_timeout: Option<Duration>,
     pub max_retries: Option<u32>,
+    /// A JSON schema for the answers (Invariant 7): it goes to every LLM call of the run.
+    pub response_schema: Option<Value>,
 }
 
 impl AgentLoopConfig {
@@ -204,6 +206,7 @@ impl AgentLoopConfig {
             max_turns: None,
             tool_timeout: None,
             max_retries: None,
+            response_schema: None,
         }
     }
 }
@@ -474,6 +477,7 @@ async fn stream_assistant_response(
         max_retries: config.max_retries.unwrap_or(2),
         temperature: None,
         max_tokens: None,
+        response_schema: config.response_schema.clone(),
     };
     let mut stream = config
         .stream_fn

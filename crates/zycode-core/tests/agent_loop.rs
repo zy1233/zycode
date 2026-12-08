@@ -25,6 +25,7 @@ enum Reply {
 struct Scripted {
     replies: Mutex<Vec<Reply>>,
     seen: Mutex<Vec<LlmContext>>,
+    schemas: Mutex<Vec<Option<Value>>>,
 }
 
 impl Scripted {
@@ -33,6 +34,7 @@ impl Scripted {
         Arc::new(Self {
             replies: Mutex::new(replies),
             seen: Mutex::new(Vec::new()),
+            schemas: Mutex::new(Vec::new()),
         })
     }
 }
@@ -43,9 +45,10 @@ impl StreamFn for Scripted {
         &self,
         model: &Model,
         context: LlmContext,
-        _options: StreamOptions,
+        options: StreamOptions,
     ) -> AssistantStream {
         self.seen.lock().unwrap().push(context);
+        self.schemas.lock().unwrap().push(options.response_schema);
         let reply = self
             .replies
             .lock()
@@ -589,4 +592,33 @@ async fn a_hook_that_panics_gives_an_error_result() {
         );
         assert_eq!(events.names().last().unwrap(), "agent_end");
     }
+}
+
+#[tokio::test]
+async fn invariant_7_the_response_schema_goes_to_every_llm_call() {
+    let llm = Scripted::new(vec![
+        Reply::Calls(vec![("a", "sleep", json!({"ms": 1}))]),
+        Reply::Text("{}"),
+    ]);
+    let mut config = AgentLoopConfig::new(Model::new("mock", "mock"), llm.clone());
+    let schema = json!({"type": "object"});
+    config.response_schema = Some(schema.clone());
+    run_agent_loop(
+        prompt("go"),
+        &context(vec![Arc::new(Sleeper)]),
+        &config,
+        &Recorder::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *llm.schemas.lock().unwrap(),
+        vec![Some(schema.clone()), Some(schema)]
+    );
+    // The loop does not touch the system prompt: the stream function adds the instruction.
+    assert_eq!(
+        llm.seen.lock().unwrap()[0].system_prompt.as_deref(),
+        Some("sys")
+    );
 }

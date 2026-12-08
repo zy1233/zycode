@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use zycode_core::model::ThinkingFormat;
 use zycode_core::stream::{LlmContext, PartialBuilder, StreamOptions};
+use zycode_core::structured;
 use zycode_core::{
     AssistantMessageEvent, AssistantStream, ContentBlock, Message, Model, StopReason, StreamFn,
     ThinkingLevel, Usage, UserContent,
@@ -264,8 +265,19 @@ pub fn convert_messages(model: &Model, context: &LlmContext) -> Vec<Value> {
 /// of them), and one with tool calls has `""` as its content, not `null`
 /// (`apply_reasoning_replay`).
 pub fn convert_messages_with(model: &Model, context: &LlmContext, replay: bool) -> Vec<Value> {
+    convert_messages_for(model, context, context.system_prompt.as_deref(), replay)
+}
+
+/// The `messages` of the request with `system` as the system prompt (the context's, or the
+/// context's with the schema instruction of structured output).
+fn convert_messages_for(
+    model: &Model,
+    context: &LlmContext,
+    system: Option<&str>,
+    replay: bool,
+) -> Vec<Value> {
     let mut out = Vec::new();
-    if let Some(system) = context.system_prompt.as_deref()
+    if let Some(system) = system
         && !system.is_empty()
     {
         out.push(json!({"role": "system", "content": system}));
@@ -397,12 +409,31 @@ pub fn request_body_with(
 ) -> Value {
     let mut body = Map::new();
     body.insert("model".into(), model.model_id.clone().into());
+    let system = structured::system_prompt(context, options);
     body.insert(
         "messages".into(),
-        Value::Array(convert_messages_with(model, context, replay)),
+        Value::Array(convert_messages_for(
+            model,
+            context,
+            system.as_deref(),
+            replay,
+        )),
     );
     body.insert("stream".into(), true.into());
     body.insert("stream_options".into(), json!({"include_usage": true}));
+    if let Some(schema) = &options.response_schema
+        && context.tools.is_empty()
+    {
+        // No `strict: true`: OpenAI's strict mode refuses many valid schemas (one without
+        // `additionalProperties: false`, for example); the instruction and the parse cover
+        // the rest. Not with tools: the Python agent then streams through the SDK's parse
+        // helper, which refuses tools that are not strict, so it leaves `response_format`
+        // out there and `pi-rust` does the same.
+        body.insert(
+            "response_format".into(),
+            json!({"type": "json_schema", "json_schema": {"name": "response", "schema": schema}}),
+        );
+    }
     if !context.tools.is_empty() {
         let tools: Vec<Value> = context
             .tools
@@ -626,6 +657,7 @@ async fn run(
     tx: UnboundedSender<AssistantMessageEvent>,
 ) {
     let mut b = PartialBuilder::new(&model);
+    b.parse_structured_output(options.response_schema.is_some());
     b.start();
     send_all(&mut b, &tx);
     let replay = replays_reasoning(&model, options.reasoning);
