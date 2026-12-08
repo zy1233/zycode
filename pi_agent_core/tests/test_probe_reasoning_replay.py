@@ -366,13 +366,18 @@ class TestTheRun:
 class _Inner:
     base_url = "http://inner.example.test/v1"
 
-    def __init__(self, error: BaseException | None = None) -> None:
+    def __init__(self, error: BaseException | None = None, answer: str = "stream") -> None:
         self.error = error
+        self.answer = answer
 
     async def create(self, **payload: Any) -> str:
         if self.error is not None:
             raise self.error
-        return "stream"
+        return self.answer
+
+    @property
+    def with_raw_response(self) -> _Inner:
+        return _Inner(self.error, "raw")
 
 
 class TestTheRecorder:
@@ -407,6 +412,47 @@ class TestTheRecorder:
         assert [r.number for r in recorder.requests] == [1, 2]
         assert recorder.requests[0].error is None
         assert recorder.requests[1].error is failing.error
+
+    async def test_it_records_both_calls_of_the_agents_own_client(self):
+        # ``openai_native`` sends with ``with_raw_response.create``; LangChain with ``create``.
+        from pi_agent_core.adapters.sdk_passthrough import PassthroughCompletions
+
+        recorder = probe.Recorder()
+        client = recorder.wrap(PassthroughCompletions(_Inner()))
+        failing = recorder.wrap(PassthroughCompletions(_Inner(ValueError("boom"))))
+        messages = [{"role": "assistant", "content": "a", "reasoning_content": "abc"}]
+
+        assert isinstance(client, PassthroughCompletions)
+        assert await client.with_raw_response.create(messages=messages) == "raw"
+        assert await client.create(messages=messages) == "stream"
+        with pytest.raises(ValueError, match="boom"):
+            await failing.with_raw_response.create(messages=[])
+
+        first, second, third = recorder.requests
+        assert [r.number for r in recorder.requests] == [1, 2, 3]
+        assert (first.thinking_messages, first.thinking_chars) == (1, 3)
+        assert (second.thinking_messages, second.thinking_chars) == (1, 3)
+        assert first.error is None and second.error is None
+        assert isinstance(third.error, ValueError)
+
+    def test_a_fake_client_does_not_become_the_agents_own(self):
+        from pi_agent_core.adapters.sdk_passthrough import PassthroughCompletions
+
+        assert not isinstance(probe.Recorder().wrap(_Inner()), PassthroughCompletions)
+
+    def test_the_agents_requests_keep_their_path(self, monkeypatch: pytest.MonkeyPatch):
+        # The probe runs the agent's code: a chat model with the recorder still takes the path
+        # without LangChain messages, as the agent's own chat model does.
+        from pi_agent_core import Model
+        from pi_agent_core.adapters.openai_native import LANGCHAIN_STREAM_ENV, native_request
+
+        monkeypatch.delenv(LANGCHAIN_STREAM_ENV, raising=False)
+        for provider in ("openai", "deepseek"):
+            model = Model(provider=provider, model_id="m", base_url=GATEWAY_URL)
+            with probe.recording(probe.Recorder()):
+                chat = probe.ls_mod.resolve_chat_model(model, "sk-test")
+            assert isinstance(chat.async_client, probe._RecordingClient)
+            assert native_request(chat, model, {}) is not None
 
 
 # ---------------------------------------------------------------------------

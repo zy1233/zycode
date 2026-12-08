@@ -250,9 +250,11 @@ class StreamOptions:
     retry_base_delay: float = 1.0
     retry_max_delay: float = 30.0
     # Observability hooks (mirror pi's onPayload/onResponse). on_payload receives
-    # the outgoing request description before the LLM call; on_response receives
-    # the final AssistantMessage. Sync or async; exceptions propagate as error
-    # events (not swallowed), matching pi.
+    # the outgoing request description before the LLM call (its "messages" are
+    # dicts of the OpenAI format for the openai and deepseek providers, LangChain
+    # messages for the others); on_response receives the final AssistantMessage.
+    # Sync or async; exceptions propagate as error events (not swallowed),
+    # matching pi.
     on_payload: Callable[[dict[str, Any]], Any] | None = None
     on_response: Callable[[AssistantMessage], Any] | None = None
     # Structured output (audit #7): a JSON schema dict or pydantic BaseModel

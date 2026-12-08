@@ -8,7 +8,8 @@ Usage: python bench_acp.py <scenario> [key=value ...]   (scenarios as in bench_i
 
 standby=1 starts the agent as zycode-daemon starts its warm standby (ZYCODE_WARM_STANDBY=1), and
 idle=<seconds> waits that long between initialize and session/new, as a standby waits for a
-session.
+session. langchain=1 sets PI_LANGCHAIN_STREAM=1 for the agent: the request then goes through
+LangChain messages and astream(), not through openai_native.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ AGENT_CMD = OPTS.get("agent", f"{sys.executable} -m pi_agent_cli").split()
 PROFILE = OPTS.get("profile")
 STANDBY = OPTS.get("standby") == "1"
 IDLE = float(OPTS.get("idle", "0"))
+LANGCHAIN_STREAM = OPTS.get("langchain") == "1"
 
 
 def scenario_env() -> dict[str, str]:
@@ -118,6 +120,8 @@ async def one_run(port: int) -> dict:
         env.update({"PI_HOME": str(home), "FAKE_LLM_KEY": "sk-fake", "NO_PROXY": "127.0.0.1"})
         if STANDBY:
             env["ZYCODE_WARM_STANDBY"] = "1"
+        if LANGCHAIN_STREAM:
+            env["PI_LANGCHAIN_STREAM"] = "1"
         cmd = list(AGENT_CMD)
         if PROFILE:
             cmd = [sys.executable, "-m", "cProfile", "-o", PROFILE, "-m", "pi_agent_cli"]

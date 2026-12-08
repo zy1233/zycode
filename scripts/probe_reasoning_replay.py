@@ -53,6 +53,7 @@ from pydantic import BaseModel, Field
 
 from pi_agent_core import AgentContext, AgentLoopConfig, Model, run_agent_loop
 from pi_agent_core.adapters.langchain_convert import default_convert_to_llm
+from pi_agent_core.adapters.sdk_passthrough import PassthroughCompletions
 from pi_agent_core.messages import UserMessage
 from pi_agent_core.tools import SimpleTool
 from pi_agent_core.types import AgentToolResult
@@ -192,18 +193,19 @@ class Recorder:
     def __init__(self) -> None:
         self.requests: list[Request] = []
 
-    def wrap(self, client: Any) -> _RecordingClient:
-        return _RecordingClient(client, self)
+    def wrap(self, client: Any) -> _RecordingCreate | _RecordingClient:
+        """*client* with each request written down.
 
+        The adapter sends a request through ``openai_native`` only when ``async_client`` is a
+        ``PassthroughCompletions``. The wrapped client is one when *client* is one, so the
+        request takes the path that it takes without the recorder.
+        """
+        if isinstance(client, PassthroughCompletions):
+            return _RecordingClient(client, self)
+        return _RecordingCreate(client, self)
 
-class _RecordingClient:
-    """Stands in for ``async_client`` of a chat model: records a request, then makes it."""
-
-    def __init__(self, inner: Any, recorder: Recorder) -> None:
-        self._inner = inner
-        self._recorder = recorder
-
-    async def create(self, **payload: Any) -> Any:
+    def add(self, payload: dict[str, Any]) -> Request:
+        """Write down the request of *payload*, the keyword arguments of ``create``."""
         assistant = [
             message
             for message in payload.get("messages") or []
@@ -211,12 +213,24 @@ class _RecordingClient:
         ]
         marked = [message for message in assistant if "reasoning_content" in message]
         request = Request(
-            number=len(self._recorder.requests) + 1,
+            number=len(self.requests) + 1,
             thinking_messages=len(marked),
             thinking_chars=sum(len(str(m["reasoning_content"] or "")) for m in marked),
             assistant_messages=len(assistant),
         )
-        self._recorder.requests.append(request)
+        self.requests.append(request)
+        return request
+
+
+class _RecordingCreate:
+    """Stands in for an SDK object with ``create``: records a request, then makes it."""
+
+    def __init__(self, inner: Any, recorder: Recorder) -> None:
+        self._inner = inner
+        self._recorder = recorder
+
+    async def create(self, **payload: Any) -> Any:
+        request = self._recorder.add(payload)
         try:
             return await self._inner.create(**payload)
         except Exception as exc:
@@ -225,6 +239,26 @@ class _RecordingClient:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inner, name)
+
+
+class _RecordingClient(PassthroughCompletions):
+    """Stands in for the ``PassthroughCompletions`` of a chat model: records a request, then
+    makes it.
+
+    The adapter sends through ``openai_native`` with ``with_raw_response.create``, and through
+    LangChain with ``create``. Both calls are written down.
+    """
+
+    def __init__(self, inner: Any, recorder: Recorder) -> None:
+        super().__init__(inner)
+        self._recording = _RecordingCreate(inner, recorder)
+
+    def create(self, **payload: Any) -> Any:
+        return self._recording.create(**payload)
+
+    @property
+    def with_raw_response(self) -> _RecordingCreate:
+        return _RecordingCreate(self._inner.with_raw_response, self._recording._recorder)
 
 
 @contextlib.contextmanager

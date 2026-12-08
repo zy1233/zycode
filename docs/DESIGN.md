@@ -13,7 +13,7 @@
 | 项 | 说明 |
 |---|---|
 | 定位 | 非官方 Python 移植，忠实复现 pi 的 agent 循环语义，最终目标是构建完整的 Coding Agent CLI |
-| LLM 层 | LangChain `BaseChatModel.astream()`，不移植 pi-ai 多厂商 registry |
+| LLM 层 | LangChain `BaseChatModel.astream()`，不移植 pi-ai 多厂商 registry。openai 与 deepseek 的请求不建 LangChain 消息：`openai_native` 把消息直接转成 OpenAI dict，用 LangChain 建好的 SDK client 发送（§4.4） |
 | 核心原则 | **忠实移植 pi 循环语义**；**LangChain 仅作 StreamFn 边界适配**——工具执行、turn 管理、事件协议均在 `agent_loop.py`，不委托 LangChain agents/ToolNode |
 
 ---
@@ -42,6 +42,7 @@
 ├─────────────────────────────────────────────────────────────────┤
 │                        LangChain Adapter                        │
 │  langchain_stream · langchain_convert · resolve_chat_model      │
+│  openai_native: OpenAI dicts to the SDK (openai, deepseek)      │
 │  OpenAI / Anthropic / DeepSeek / init_chat_model                │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -72,6 +73,7 @@ AgentMessage[] → transform_context() → convert_to_llm() → transform_messag
 | `pi_agent_core/validation.py` | Pydantic 参数校验（替代 pi 的 TypeBox） | — |
 | `pi_agent_core/queues.py` | steering / follow-up 消息队列 | — |
 | `pi_agent_core/adapters/langchain_stream.py` | `StreamFn`：LangChain `astream()` → pi 事件 | `packages/ai/src/stream.ts` |
+| `pi_agent_core/adapters/openai_native.py` | openai / deepseek 的请求不建 LangChain 消息：pi 消息 → OpenAI dict，SDK 的 chunk dict → delta。client、请求参数、超时、错误映射和 usage 仍用 LangChain 的 | `pi-ai` OpenAI Completions provider |
 | `pi_agent_core/adapters/langchain_convert.py` | pi ⇄ LangChain 消息互转 | `packages/ai/src/stream.ts` |
 | `pi_agent_core/adapters/langchain_tools.py` | LangChain `BaseTool` → `AgentTool` 适配 | 无（Python 特有） |
 | `pi_agent_core/coding_tools/` | 7 个内置编码工具 + 截断/路径/互斥公共设施 | `packages/coding-agent/src/core/tools/` |
@@ -132,6 +134,10 @@ agent_start → turn_start → message_start(user) → message_end(user)
 
 - **`langchain_stream.py`**：`StreamFn` 实现——`resolve_chat_model(model)` 构造 `ChatOpenAI`/`ChatAnthropic`/`ChatDeepSeek`（或 `init_chat_model` 通用路径）；`bind_tools` 绑定工具 schema；`astream` 流式映射 `text_delta`/`toolcall_delta`/`done`/`error`
 - **`langchain_convert.py`**：pi `Message` ⇄ LangChain `BaseMessage` 双向转换；system prompt 注入；tool call id/content 规范化
+- **`openai_native.py`**：provider 为 `openai` 或 `deepseek` 时，`langchain_stream` 不建 LangChain 消息，也不让 LangChain 解析流。原因：3,000 条消息的历史，LangChain 转换和建请求每次 LLM 调用要约 180 ms；流的每个 chunk 都先变成 pydantic 对象再 dump 回 dict。
+  - LangChain 仍做的事：`resolve_chat_model` 的 chat model 建 SDK client（base URL、key、代理、重试）；`_get_request_payload([])` 给出请求参数；`bind_tools` 给出工具格式；`stream_chunk_timeout` 与开流超时；错误映射；`_create_usage_metadata`。
+  - `openai_native` 做的事：pi 消息直接转成 OpenAI dict，再按 LangChain 的顺序做最后一步（o 系列模型的 `developer` 角色、DeepSeek 的内容展平、`reasoning_content` 回放）；SDK 返回的 chunk dict 直接转成 delta。在测试的各种模型、回复和错误下，请求体与 LangChain 路径逐字节相同，事件也相同（`test_openai_native.py`）。
+  - 走回 LangChain 路径的情况：环境变量 `PI_LANGCHAIN_STREAM=1`；LangSmith tracing 打开；结构化输出且没有工具（`response_format`）；LangChain 会改用 Responses API 的模型；chat model 不是 `BaseChatOpenAI`，或它的 `async_client` 不是 `sdk_passthrough` 包好的 client（例如测试替身）；`on_payload` 返回的 messages 不是 dict。
 
 ---
 
@@ -171,7 +177,7 @@ messages → normalize_tool_call_ids → downgrade_thinking → strip_unsupporte
 - **`before_llm_call(context, budget)`**：ContextBudget token 信号——压缩钩子挂载点
 - **`after_llm_call(context, message)`**：tripwire on raise（内容审查等）
 - **`on_agent_end(context, messages)`**：run 结束后收尾
-- **`on_payload` / `on_response`**：观测裸请求/响应
+- **`on_payload` / `on_response`**：观测裸请求/响应。`on_payload` 收到的 `messages`：openai / deepseek 是 OpenAI 格式的 dict（与 pi 的 `onPayload` 相同），其他 provider 是 LangChain 消息（§4.4）
 - 每个事件携带 `run_id` / 1-based `turn_id`
 
 ### 5.6 结构化输出

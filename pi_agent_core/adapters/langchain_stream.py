@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 
 from pi_agent_core.adapters.deepseek_replay import replaying_chat_deepseek
 from pi_agent_core.adapters.langchain_convert import agent_tool_to_lc_schema, convert_to_langchain
+from pi_agent_core.adapters.openai_native import NativeRequest, native_request, openai_messages
+from pi_agent_core.adapters.openai_native import preload as preload_native
 from pi_agent_core.adapters.openai_reasoning import (
     GOOGLE_THOUGHT_FLAG,
     ThoughtTagSplitter,
@@ -654,10 +656,12 @@ def preload_chat_model(provider: str) -> None:
     provider = provider.lower()
     if provider == "openai":
         reasoning_chat_openai()
+        preload_native()
     elif provider == "anthropic":
         import langchain_anthropic  # noqa: F401
     elif provider == "deepseek":
         replaying_chat_deepseek()
+        preload_native()
     else:
         from langchain.chat_models import init_chat_model  # noqa: F401
 
@@ -710,8 +714,6 @@ async def langchain_stream(
                     f"{system_prompt}\n\n{instruction}" if system_prompt else instruction
                 )
 
-            lc_messages = convert_to_langchain(transformed, system_prompt, model)
-
             tools = context.tools or []
             schemas: list[dict] = []
             if tools:
@@ -749,6 +751,22 @@ async def langchain_stream(
                         "json_schema": {"name": "response", "schema": response_schema},
                     }
                 )
+                native: NativeRequest | None = None
+            else:
+                # ``openai`` and ``deepseek`` without LangChain messages (``openai_native``),
+                # when that gives the same request. ``bind_tools`` put the tools in the kwargs
+                # of the binding.
+                native = native_request(
+                    base_chat, model, getattr(chat, "kwargs", None) if chat is not base_chat else {}
+                )
+
+            lc_messages: Any = None
+            wire_messages: list[dict[str, Any]] = []
+            thinking_of: dict[int, str] = {}
+            if native is None:
+                lc_messages = convert_to_langchain(transformed, system_prompt, model)
+            else:
+                wire_messages, thinking_of = openai_messages(transformed, system_prompt, model)
 
             if signal is not None and getattr(signal, "aborted", False):
                 raise _Aborted()
@@ -759,7 +777,7 @@ async def langchain_stream(
                         "provider": model.provider,
                         "model": model.model_id,
                         "system_prompt": system_prompt,
-                        "messages": lc_messages,
+                        "messages": lc_messages if native is None else wire_messages,
                         "tools": schemas,
                         "reasoning": options.reasoning,
                         "response_schema": response_schema,
@@ -773,7 +791,18 @@ async def langchain_stream(
                         if "system_prompt" in payload:
                             system_prompt = payload["system_prompt"]
                         if "messages" in payload:
-                            lc_messages = payload["messages"]
+                            replaced = payload["messages"]
+                            if native is None:
+                                lc_messages = replaced
+                            elif isinstance(replaced, list) and all(
+                                isinstance(entry, dict) for entry in replaced
+                            ):
+                                wire_messages = replaced
+                            else:
+                                # LangChain messages from a hook: the request goes through
+                                # LangChain, which can send them.
+                                native = None
+                                lc_messages = replaced
 
             text_index = 0
             tool_calls_acc: dict[int, dict] = {}
@@ -950,7 +979,17 @@ async def langchain_stream(
                 while True:
                     got_chunk = False
                     try:
-                        async for chunk in chat.astream(lc_messages):
+                        if native is None:
+                            source: Any = chat.astream(lc_messages)
+                        else:
+                            source = native.stream(
+                                native.finish(
+                                    wire_messages,
+                                    thinking_of,
+                                    replay=getattr(base_chat, "replay_reasoning", False) is True,
+                                )
+                            )
+                        async for chunk in source:
                             got_chunk = True
                             # Poll-based abort for signals without wait_aborted support.
                             if signal is not None and getattr(signal, "aborted", False):
