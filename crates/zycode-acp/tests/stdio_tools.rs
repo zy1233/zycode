@@ -1813,3 +1813,362 @@ async fn a_full_context_is_compacted_at_the_end_of_a_turn() {
     assert_eq!(used[3], 605);
     assert_eq!(client.close().await, 0);
 }
+
+/// Read lines (or look at what came already) until a message that `what` accepts.
+async fn wait_for(client: &mut Client, within: Duration, what: impl Fn(&Value) -> bool) -> Value {
+    if let Some(found) = client.seen.iter().find(|m| what(m)) {
+        return found.clone();
+    }
+    loop {
+        let line = tokio::time::timeout(within, client.stdout.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("the message did not come in {within:?}"))
+            .unwrap()
+            .unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        client.seen.push(message.clone());
+        if what(&message) {
+            return message;
+        }
+    }
+}
+
+/// The params of each notification `method` that came, in order.
+fn notifications(client: &Client, method: &str) -> Vec<Value> {
+    client
+        .seen
+        .iter()
+        .filter(|m| m["method"] == method && m.get("id").is_none())
+        .map(|m| m["params"].clone())
+        .collect()
+}
+
+fn is_tool_call(message: &Value) -> bool {
+    message["method"] == "session/update"
+        && message["params"]["update"]["sessionUpdate"] == "tool_call"
+}
+
+/// A model whose first answer is a `bash` call of `command`, then the other `bodies`.
+async fn bash_then(command: &str, bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let args = json!({"command": command}).to_string();
+    let mut all = vec![sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_b", "function": {"name": "bash", "arguments": args}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ])];
+    all.extend(bodies);
+    fake_model(all).await
+}
+
+/// A client that opted into `/btw` (or not), with a new session in `home`.
+async fn session_for(client: &mut Client, home: &Path, btw: bool) -> String {
+    let caps = json!({"_meta": {"pi/capabilities": {"steer": true, "btw": btw}}});
+    let init = client
+        .call(
+            "initialize",
+            json!({"protocolVersion": 1, "clientCapabilities": caps}),
+        )
+        .await;
+    let ours = &init["result"]["_meta"]["pi/capabilities"];
+    assert_eq!(ours["steer"], true, "{init}");
+    assert_eq!(ours["btw"], true, "{init}");
+    let new = client
+        .call("session/new", json!({"cwd": home, "mcpServers": []}))
+        .await;
+    new["result"]["sessionId"].as_str().unwrap().to_string()
+}
+
+/// Send `session/prompt` with `id` and do not wait for its answer.
+async fn start_prompt(client: &mut Client, id: i64, session: &str, text: &str) {
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt",
+            "params": {"sessionId": session, "prompt": [{"type": "text", "text": text}]}}),
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn a_steer_reaches_the_model_at_the_next_turn_boundary() {
+    let (url, requests) = bash_then("sleep 2", vec![text_reply("steered answer")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    let session = session_for(&mut client, home.path(), false).await;
+    start_prompt(&mut client, 99, &session, "go").await;
+    wait_for(&mut client, Duration::from_secs(10), is_tool_call).await;
+
+    let steer_text = "  also\nsay hi  ";
+    let steer = client
+        .call(
+            "_pi/session/steer",
+            json!({"sessionId": session, "steerId": "st-1",
+                "prompt": [{"type": "text", "text": steer_text}]}),
+        )
+        .await;
+    assert_eq!(
+        steer["result"],
+        json!({"sessionId": session, "steerId": "st-1", "queued": true, "queueLength": 1})
+    );
+    let answer = answer_of(&mut client, 99, Duration::from_secs(20)).await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+
+    // The model gets the steer after the tool result, in the next call of the same prompt.
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    let messages = requests[1]["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert_eq!(messages[n - 2]["role"], "tool");
+    assert_eq!(user_texts_of(&requests[1]).last().unwrap(), steer_text);
+
+    // The queue as the client sees it: the steer waits, then the model takes it.
+    assert_eq!(
+        notifications(&client, "_pi/queue_update"),
+        vec![
+            json!({"sessionId": session, "steer": [{"steerId": "st-1", "preview": "also say hi"}],
+                "clearedByAbort": false}),
+            json!({"sessionId": session, "steer": [], "clearedByAbort": false}),
+        ]
+    );
+    // The client shows the steer where it went in.
+    let steered: Vec<Value> = client
+        .updates("user_message_chunk")
+        .into_iter()
+        .filter(|u| u["_meta"]["pi/steered"] == true)
+        .collect();
+    assert_eq!(steered.len(), 1);
+    assert_eq!(steered[0]["_meta"]["pi/steerId"], "st-1");
+    assert_eq!(steered[0]["content"]["text"], steer_text);
+    // The file has it, after the tool result.
+    let entries = session_entries(home.path());
+    let roles: Vec<&str> = entries
+        .iter()
+        .filter_map(|e| e["message"]["role"].as_str())
+        .collect();
+    assert_eq!(
+        roles,
+        ["user", "assistant", "toolResult", "user", "assistant"]
+    );
+
+    // After the prompt, a steer is a new prompt.
+    let late = client
+        .call(
+            "_pi/session/steer",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "late"}]}),
+        )
+        .await;
+    assert_eq!(late["result"]["queued"], false);
+    assert_eq!(late["result"]["reason"], "idle");
+    assert!(
+        late["result"]["steerId"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_cancel_drops_the_waiting_steers_and_says_which() {
+    let (url, requests) = slow_bash_model().await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    let session = session_for(&mut client, home.path(), false).await;
+    start_prompt(&mut client, 99, &session, "go").await;
+    wait_for(&mut client, Duration::from_secs(10), is_tool_call).await;
+    let steer = client
+        .call(
+            "_pi/session/steer",
+            json!({"sessionId": session, "steerId": "st-x",
+                "prompt": [{"type": "text", "text": "never seen"}]}),
+        )
+        .await;
+    assert_eq!(steer["result"]["queued"], true, "{steer}");
+    client
+        .send(json!({"jsonrpc": "2.0", "method": "session/cancel",
+            "params": {"sessionId": session}}))
+        .await;
+    let answer = answer_of(&mut client, 99, Duration::from_secs(10)).await;
+    assert_eq!(answer["result"]["stopReason"], "cancelled", "{answer}");
+    wait_for(&mut client, Duration::from_secs(5), |m| {
+        m["method"] == "_pi/queue_update" && m["params"]["clearedByAbort"] == true
+    })
+    .await;
+    assert_eq!(
+        notifications(&client, "_pi/queue_update"),
+        vec![
+            json!({"sessionId": session, "steer": [{"steerId": "st-x", "preview": "never seen"}],
+                "clearedByAbort": false}),
+            json!({"sessionId": session, "steer": [], "clearedByAbort": false}),
+            json!({"sessionId": session, "steer": [], "clearedByAbort": true,
+                "clearedSteerIds": ["st-x"]}),
+        ]
+    );
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    let file = std::fs::read_to_string(session_file(home.path())).unwrap();
+    assert!(!file.contains("never seen"));
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_side_question_is_answered_while_a_turn_runs_and_is_not_written() {
+    let side = sse(&[
+        json!({"choices": [{"delta": {"content": "side "}}]}),
+        json!({"choices": [{"delta": {"content": "answer"}, "finish_reason": "stop"}]}),
+    ]);
+    let (url, requests) = bash_then("sleep 3", vec![side, text_reply("after")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    let session = session_for(&mut client, home.path(), true).await;
+    // A client that opted in gets `/btw` in its commands.
+    let commands = wait_for(&mut client, Duration::from_secs(5), |m| {
+        m["params"]["update"]["sessionUpdate"] == "available_commands_update"
+    })
+    .await;
+    let names: Vec<&str> = commands["params"]["update"]["availableCommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    assert_eq!(names, ["btw"]);
+
+    start_prompt(&mut client, 99, &session, "go").await;
+    wait_for(&mut client, Duration::from_secs(10), is_tool_call).await;
+    let btw = client
+        .call(
+            "_pi/session/btw",
+            json!({"sessionId": session, "btwId": "b-1",
+                "prompt": [{"type": "text", "text": "what is 2+2?"}]}),
+        )
+        .await;
+    assert_eq!(
+        btw["result"],
+        json!({"sessionId": session, "btwId": "b-1", "stopReason": "end_turn", "error": null})
+    );
+    // The answer came while the turn still runs.
+    assert!(!client.seen.iter().any(|m| m["id"] == 99));
+    let updates = notifications(&client, "_pi/btw_update");
+    let kinds: Vec<(&str, &str)> = updates
+        .iter()
+        .map(|u| (u["kind"].as_str().unwrap(), u["delta"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("text_delta", "side "),
+            ("text_delta", "answer"),
+            ("done", "")
+        ]
+    );
+    assert_eq!(updates[2]["stopReason"], "end_turn");
+
+    let answer = answer_of(&mut client, 99, Duration::from_secs(20)).await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 3);
+    // The side call: the chat so far and the question, and no tools.
+    let side_call = &requests[1];
+    assert!(side_call["tools"].as_array().is_none_or(Vec::is_empty));
+    let texts = user_texts_of(side_call);
+    assert_eq!(texts[0], "go");
+    assert!(texts.last().unwrap().contains("what is 2+2?"));
+    // The main chat never sees it, and the file does not have it.
+    assert!(!requests[2].to_string().contains("what is 2+2?"));
+    let file = std::fs::read_to_string(session_file(home.path())).unwrap();
+    assert!(!file.contains("what is 2+2?") && !file.contains("side answer"));
+    assert_eq!(client.close().await, 0);
+}
+
+/// A model that takes each request and never answers.
+async fn silent_model() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn side_questions_have_a_limit_and_btw_cancel_ends_one() {
+    let url = silent_model().await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "always-approve");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    let session = session_for(&mut client, home.path(), true).await;
+    let ask = |id: i64, btw: &str| {
+        json!({"jsonrpc": "2.0", "id": id, "method": "_pi/session/btw",
+            "params": {"sessionId": session, "btwId": btw,
+                "prompt": [{"type": "text", "text": "slow?"}]}})
+    };
+    client.send(ask(50, "b-1")).await;
+    client.send(ask(51, "b-2")).await;
+    let reason = |answer: &Value| answer["error"]["data"]["reason"].clone();
+    let third = client
+        .call(
+            "_pi/session/btw",
+            json!({"sessionId": session, "btwId": "b-3",
+                "prompt": [{"type": "text", "text": "and this?"}]}),
+        )
+        .await;
+    assert_eq!(
+        reason(&third),
+        "too many concurrent btw requests",
+        "{third}"
+    );
+    let again = client
+        .call(
+            "_pi/session/btw",
+            json!({"sessionId": session, "btwId": "b-1",
+                "prompt": [{"type": "text", "text": "again"}]}),
+        )
+        .await;
+    assert_eq!(reason(&again), "btwId is already in flight", "{again}");
+    let no_id = client
+        .call(
+            "_pi/session/btw",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "x"}]}),
+        )
+        .await;
+    assert_eq!(reason(&no_id), "btwId is required", "{no_id}");
+
+    for (id, btw) in [(50, "b-1"), (51, "b-2")] {
+        let cancel = client
+            .call(
+                "_pi/session/btw_cancel",
+                json!({"sessionId": session, "btwId": btw}),
+            )
+            .await;
+        assert_eq!(
+            cancel["result"],
+            json!({"sessionId": session, "btwId": btw, "cancelled": true})
+        );
+        let answer = answer_of(&mut client, id, Duration::from_secs(5)).await;
+        assert_eq!(
+            answer["result"],
+            json!({"sessionId": session, "btwId": btw, "stopReason": "cancelled", "error": null})
+        );
+    }
+    // The slots are free again.
+    client.send(ask(52, "b-4")).await;
+    let cancel = client
+        .call(
+            "_pi/session/btw_cancel",
+            json!({"sessionId": session, "btwId": "b-4"}),
+        )
+        .await;
+    assert_eq!(cancel["result"]["cancelled"], true);
+    let answer = answer_of(&mut client, 52, Duration::from_secs(5)).await;
+    assert_eq!(answer["result"]["stopReason"], "cancelled", "{answer}");
+    let done: Vec<Value> = notifications(&client, "_pi/btw_update")
+        .into_iter()
+        .filter(|u| u["kind"] == "done")
+        .collect();
+    assert_eq!(done.len(), 3);
+    assert!(done.iter().all(|u| u["stopReason"] == "cancelled"));
+    assert_eq!(client.close().await, 0);
+}

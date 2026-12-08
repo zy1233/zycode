@@ -151,6 +151,23 @@ async fn serve(home: std::path::PathBuf) -> i32 {
                     conn.respond(id, result);
                 });
             }
+            (Some(method), Some(id)) if method == "_pi/session/btw" => {
+                // X10: the checks and the slot before the next line is read; the side chat
+                // runs while other requests (a prompt, `btw_cancel`) are read.
+                let run = match agent.start_btw(&params) {
+                    Ok(run) => run,
+                    Err(e) => {
+                        conn.respond(id, Err(e));
+                        continue;
+                    }
+                };
+                let agent = agent.clone();
+                let conn = conn.clone();
+                prompts.spawn(async move {
+                    let result = agent.run_btw(run).await;
+                    conn.respond(id, result);
+                });
+            }
             (Some(method), Some(id)) if method == "session/set_config_option" => {
                 // It can wait for the chat lock (2 s at most); the reader goes on meanwhile, as
                 // each request is a task of its own in Python (review finding 29).

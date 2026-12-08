@@ -142,8 +142,88 @@ pub struct AgentConfig {
     pub trust_project_extensions: bool,
     pub trusted_projects: Vec<String>,
     pub default_project_trust: Option<DefaultProjectTrust>,
+    /// `[btw]`: the `/btw` side chat (register item X10).
+    pub btw: BtwConfig,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
+}
+
+/// `[btw]` of `agent.toml` (`BtwConfig`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BtwConfig {
+    /// The id of a `[model]` / `[[models]]` entry; empty: the session's model.
+    pub model: String,
+    /// `inherit`: the session's thinking level; else none.
+    pub inherit_thinking: bool,
+    pub timeout_seconds: f64,
+}
+
+pub const DEFAULT_BTW_TIMEOUT_SECONDS: f64 = 120.0;
+const MIN_BTW_TIMEOUT_SECONDS: f64 = 5.0;
+const MAX_BTW_TIMEOUT_SECONDS: f64 = 600.0;
+
+impl Default for BtwConfig {
+    fn default() -> Self {
+        Self {
+            model: String::new(),
+            inherit_thinking: false,
+            timeout_seconds: DEFAULT_BTW_TIMEOUT_SECONDS,
+        }
+    }
+}
+
+/// `_btw_config`: an entry that is not valid falls back to the default and leaves a note.
+fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
+    let mut config = BtwConfig::default();
+    let table = match value {
+        None => return config,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("btw in agent.toml is not a table, and it is ignored.".into());
+            return config;
+        }
+    };
+    for key in table.keys() {
+        if !["model", "thinking", "timeout_seconds"].contains(&key.as_str()) {
+            notes.push(format!(
+                "The key \"{key}\" in [btw] is not known, and it is ignored."
+            ));
+        }
+    }
+    match table.get("model") {
+        None => {}
+        Some(Toml::String(model)) => config.model = model.trim().to_string(),
+        Some(_) => {
+            notes.push("model in [btw] must be a string. The agent uses the session model.".into())
+        }
+    }
+    if let Some(raw) = table.get("thinking") {
+        match raw.as_str().map(|t| t.trim().to_lowercase()).as_deref() {
+            Some("off") => {}
+            Some("inherit") => config.inherit_thinking = true,
+            _ => notes.push(
+                "thinking in [btw] must be \"off\" or \"inherit\". The agent uses \"off\".".into(),
+            ),
+        }
+    }
+    if let Some(raw) = table.get("timeout_seconds") {
+        let seconds = match raw {
+            Toml::Integer(n) => Some(*n as f64),
+            Toml::Float(f) => Some(*f),
+            _ => None,
+        };
+        match seconds {
+            Some(s) if (MIN_BTW_TIMEOUT_SECONDS..=MAX_BTW_TIMEOUT_SECONDS).contains(&s) => {
+                config.timeout_seconds = s
+            }
+            _ => notes.push(format!(
+                "timeout_seconds in [btw] must be a number from {} to {}. The agent uses {} seconds.",
+                MIN_BTW_TIMEOUT_SECONDS as i64, MAX_BTW_TIMEOUT_SECONDS as i64,
+                DEFAULT_BTW_TIMEOUT_SECONDS as i64
+            )),
+        }
+    }
+    config
 }
 
 /// A session with `max_turns` of this many or more compacts by itself (`factory.py`).
@@ -521,6 +601,13 @@ pub fn load_config(home: &Path) -> AgentConfig {
             "always" => Some(DefaultProjectTrust::Always),
             _ => None,
         });
+    let btw = read_btw(table.get("btw"), &mut notes);
+    if !btw.model.is_empty() && !models.iter().any(|m| m.id == btw.model) {
+        notes.push(format!(
+            "model in [btw] is \"{}\", which is not the id of a model in [model] or [[models]]. /btw falls back to the session model.",
+            btw.model
+        ));
+    }
     AgentConfig {
         home: home.to_path_buf(),
         models,
@@ -541,6 +628,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         trust_project_extensions: as_bool(extensions.get("trust_project_extensions"), false),
         trusted_projects: string_list(extensions.get("trusted_projects"), true),
         default_project_trust,
+        btw,
         notes,
     }
 }
@@ -763,5 +851,35 @@ id = "c"
             );
             assert!(settings.auto_compact && settings.enabled);
         }
+    }
+    /// `[btw]` as `pi-python` reads it, with the same notes.
+    #[test]
+    fn the_btw_table_is_read_with_notes() {
+        let config = config_of(
+            "[model]\nprovider = \"openai\"\nid = \"big\"\n[[models]]\nprovider = \"openai\"\nid = \"small\"\n[btw]\nmodel = \"small\"\nthinking = \"inherit\"\ntimeout_seconds = 45\n",
+        );
+        assert_eq!(
+            config.btw,
+            BtwConfig {
+                model: "small".into(),
+                inherit_thinking: true,
+                timeout_seconds: 45.0
+            }
+        );
+        assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let config = config_of(
+            "[model]\nprovider = \"openai\"\nid = \"big\"\n[btw]\nthinking = \"max\"\ntimeout_seconds = 1\nunknown_key = true\nmodel = \"nope\"\n",
+        );
+        assert_eq!(config.btw.timeout_seconds, 120.0);
+        assert!(!config.btw.inherit_thinking);
+        assert_eq!(
+            config.notes,
+            vec![
+                "The key \"unknown_key\" in [btw] is not known, and it is ignored.",
+                "thinking in [btw] must be \"off\" or \"inherit\". The agent uses \"off\".",
+                "timeout_seconds in [btw] must be a number from 5 to 600. The agent uses 120 seconds.",
+                "model in [btw] is \"nope\", which is not the id of a model in [model] or [[models]]. /btw falls back to the session model.",
+            ]
+        );
     }
 }

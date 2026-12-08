@@ -1,6 +1,7 @@
 //! `zycode-acp`: the stdio ACP agent of `pi-rust` (port of `pi_agent_cli`).
 
 pub mod agent;
+pub mod btw;
 pub mod config;
 pub mod context_usage;
 pub mod git_context;
