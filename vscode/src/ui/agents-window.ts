@@ -38,6 +38,11 @@ function settings(): AgentsWindowSettings {
   };
 }
 
+/** VS Code 1.149 registers `chat.remoteAgentHosts` only in the Agents window (default `[]`). */
+function inAgentsWindow(): boolean {
+  return vscode.workspace.getConfiguration().inspect(REMOTE_AGENT_HOSTS_SETTING)?.defaultValue !== undefined;
+}
+
 /** Path B with the `vscode` module. */
 export function createAgentsWindow(context: vscode.ExtensionContext, log: Logger, showLog: () => void): AgentsWindow {
   const window = new AgentsWindow({
@@ -56,7 +61,7 @@ export function createAgentsWindow(context: vscode.ExtensionContext, log: Logger
     state: context.globalState,
     register: (host) => registerWithApi(log, host),
     // A registered setting has a default (`[]`); in an editor window of VS Code 1.149 it has none.
-    hostsSettingHere: () => vscode.workspace.getConfiguration().inspect(REMOTE_AGENT_HOSTS_SETTING)?.defaultValue !== undefined,
+    hostsSettingHere: inAgentsWindow,
     readUserSetting: (key) => vscode.workspace.getConfiguration().inspect(key)?.globalValue,
     writeUserSetting: async (key, value) => {
       await vscode.workspace.getConfiguration().update(key, value, vscode.ConfigurationTarget.Global);
@@ -71,11 +76,30 @@ export function createAgentsWindow(context: vscode.ExtensionContext, log: Logger
     focused: () => vscode.window.state?.focused !== false,
     remoteName: () => vscode.env.remoteName,
     openSocket,
+    windowFolder: () =>
+      inAgentsWindow() ? undefined : vscode.workspace.workspaceFolders?.find((folder) => folder.uri.scheme === "file")?.uri.fsPath,
+    pickFolder: async (start) => {
+      const picked = await vscode.window.showOpenDialog({
+        canSelectFiles: false,
+        canSelectFolders: true,
+        canSelectMany: false,
+        title: "Folder for zycode in the Agents window",
+        openLabel: "Use this folder",
+        ...(start ? { defaultUri: vscode.Uri.file(start) } : {}),
+      });
+      const uri = picked?.[0];
+      return uri?.scheme === "file" ? uri.fsPath : undefined;
+    },
+    reloadWindow: () => void vscode.commands.executeCommand("workbench.action.reloadWindow"),
   });
   context.subscriptions.push(
     { dispose: () => window.dispose() },
     vscode.window.onDidChangeWindowState((state) => {
       if (state.focused) window.onFocus();
+    }),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => window.rememberWindowFolder()),
+    vscode.commands.registerCommand("zycode.chooseAgentsWindowFolder", async () => {
+      await window.chooseFolder();
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (

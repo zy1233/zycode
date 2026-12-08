@@ -93,8 +93,9 @@ pub struct AhpConfig {
     pub port: u16,
     /// Origins accepted in addition to none and [`VSCODE_ORIGIN`].
     pub extra_origins: Vec<String>,
-    /// The folder that `resourceResolve` and `resourceList` may show (decision D6). `None`:
-    /// the user's home directory.
+    /// The folder that `resourceResolve` and `resourceList` show in place of the user's home
+    /// directory (decision D6; tests). `None`: the home directory. Trusted folders, the
+    /// folders of sessions and the recorded start folder are shown in both cases.
     pub browse_root: Option<std::path::PathBuf>,
 }
 
@@ -497,8 +498,12 @@ impl AhpHub {
             "fetchTurns" => self.fetch_turns(&params),
             "resolveSessionConfig" => Ok(self.resolve_session_config(&params)),
             "completions" => self.completions(&params),
-            "resourceResolve" => resources::resolve(&params, self.browse_root.as_deref()),
-            "resourceList" => resources::list(&params, self.browse_root.as_deref()),
+            "resourceResolve" => resources::resolve(&params, &self.browse_roots(), |path| {
+                self.daemon.workspace_gate.trusted_ancestor(path)
+            }),
+            "resourceList" => resources::list(&params, &self.browse_roots(), |path| {
+                self.daemon.workspace_gate.trusted_ancestor(path)
+            }),
             "resourceRead" if is_content_uri(&params) => self.read_content(&params),
             "resourceRead" => resources::read(&params, &self.read_roots(), |path| {
                 self.daemon.workspace_gate.trusted_ancestor(path)
@@ -563,7 +568,11 @@ impl AhpHub {
             c.hold_until_reply();
         }
         drop(inner);
-        let home_dir = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        // Where the Agents window's folder picker starts: the folder that the VS Code
+        // extension recorded (the one an editor window has open, or the one the user chose
+        // in the extension's folder dialog), else the home directory.
+        let home_dir = resources::start_folder(&self.daemon.home)
+            .or_else(resources::home_dir)
             .map(|h| file_uri(&h.to_string_lossy()));
         let mut result = json!({
             "protocolVersion": version,
@@ -1042,6 +1051,17 @@ impl AhpHub {
             })
             .collect();
         Ok(json!({ "items": items }))
+    }
+
+    /// The folders that the folder picker (`resourceResolve`, `resourceList`) may show besides
+    /// trusted folders (decision D6, changed on 2026-12-08): the home directory (or
+    /// `AhpConfig::browse_root`), the working directories of the daemon's sessions, and the
+    /// start folder that the VS Code extension recorded.
+    fn browse_roots(&self) -> Vec<std::path::PathBuf> {
+        let mut roots = self.read_roots();
+        roots.extend(self.browse_root.clone().or_else(resources::home_dir));
+        roots.extend(resources::start_folder(&self.daemon.home));
+        roots
     }
 
     /// The folders `resourceRead` may read besides trusted folders: the working directories

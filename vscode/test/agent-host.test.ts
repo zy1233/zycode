@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
@@ -18,6 +19,7 @@ import {
   withoutHostEntry,
   withoutIgnoredSetting,
   writeOptIn,
+  writeStartFolder,
 } from "../src/core/agent-host.js";
 import { AgentsWindow, openSocket } from "../src/core/agents-window.js";
 import { RecordingLog, tempDir } from "./helpers.js";
@@ -301,6 +303,58 @@ describe.skipIf(!DAEMON_BIN)("with the real daemon", () => {
     expect(hostAddress(second.endpoint)).toBe(hostAddress(first.endpoint));
     expect(second.endpoint.token).toBe(first.endpoint.token);
     await stop(second.endpoint.pid);
+  }, 60_000);
+
+  /** One JSON-RPC exchange after another on one socket: the results (or errors) in order. */
+  async function rpc(url: string, calls: { method: string; params: unknown }[]): Promise<unknown[]> {
+    return await new Promise<unknown[]>((resolve, reject) => {
+      const socket = new WebSocket(url);
+      const answers: unknown[] = [];
+      const send = () => {
+        const call = calls[answers.length];
+        socket.send(JSON.stringify({ jsonrpc: "2.0", id: answers.length + 1, method: call?.method, params: call?.params }));
+      };
+      socket.onopen = send;
+      socket.onerror = () => reject(new Error("socket error"));
+      socket.onmessage = (event) => {
+        const frame = JSON.parse(String(event.data)) as { id?: number; result?: unknown; error?: unknown };
+        if (frame.id !== answers.length + 1) return;
+        answers.push(frame.error === undefined ? frame.result : { error: frame.error });
+        if (answers.length === calls.length) {
+          socket.close();
+          resolve(answers);
+        } else {
+          send();
+        }
+      };
+    });
+  }
+
+  it("sends the start folder that the extension recorded, and lets the folder picker show it", async () => {
+    const home = tempDir(dirs, "real-start");
+    const folder = realpathSync(tempDir(dirs, "real-start-folder"));
+    mkdirSync(path.join(folder, "sub"));
+    writeOptIn(home, true);
+    writeStartFolder(home, folder);
+    const spawner = (command: string, args: string[], env: NodeJS.ProcessEnv) => {
+      spawn(command, [...args, "--mock-engine"], { detached: true, stdio: "ignore", env }).unref();
+    };
+    const started = await ensureEndpoint({ home, daemonCommand: path.resolve(DAEMON_BIN!), extraEnv: {}, timeoutMs: 15_000, spawner });
+    expect(started.kind).toBe("ready");
+    if (started.kind !== "ready") return;
+    try {
+      const uri = pathToFileURL(folder).href;
+      const [init, list] = await rpc(endpointUrl(started.endpoint), [
+        { method: "initialize", params: { channel: "ahp-root://", protocolVersions: ["1.1.0"], clientId: "t", initialSubscriptions: [] } },
+        { method: "resourceList", params: { channel: "ahp-root://", uri } },
+      ]);
+      expect(decodeURIComponent((init as { defaultDirectory: string }).defaultDirectory).toLowerCase()).toBe(
+        decodeURIComponent(uri).toLowerCase(),
+      );
+      expect(list).toEqual({ entries: [{ name: "sub", type: "directory" }] });
+    } finally {
+      await stop(started.endpoint.pid);
+    }
   }, 60_000);
 
   it("the Agents window controller starts the daemon, keeps a connection, and starts it again after it stops", async () => {

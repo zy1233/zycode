@@ -118,6 +118,7 @@ describe("extension wiring", () => {
         "zycode.chooseAssistantPreset",
         "zycode.connectAgentsWindow",
         "zycode.disconnectAgentsWindow",
+        "zycode.chooseAgentsWindowFolder",
       ]) {
         expect(registered.commands.has(cmd), cmd).toBe(true);
       }

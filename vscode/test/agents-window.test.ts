@@ -1,9 +1,24 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { daemonFiles, type EnsureOptions, type EnsureResult, type RemoteAgentHostEntry } from "../src/core/agent-host.js";
-import { ADD_ENTRY, AgentsWindow, STATE_KEYS, openSocket, type AgentsWindowDeps, type AgentsWindowSettings } from "../src/core/agents-window.js";
+import {
+  daemonFiles,
+  readStartFolder,
+  writeStartFolder,
+  type EnsureOptions,
+  type EnsureResult,
+  type RemoteAgentHostEntry,
+} from "../src/core/agent-host.js";
+import {
+  ADD_ENTRY,
+  AgentsWindow,
+  RELOAD_WINDOW,
+  STATE_KEYS,
+  openSocket,
+  type AgentsWindowDeps,
+  type AgentsWindowSettings,
+} from "../src/core/agents-window.js";
 import { RecordingLog, tempDir } from "./helpers.js";
 
 const dirs: string[] = [];
@@ -33,6 +48,11 @@ class Fake {
   focused = true;
   remote: string | undefined = undefined;
   ensureResult: EnsureResult = { kind: "ready", endpoint: ENDPOINT, started: true };
+  windowFolder: string | undefined = undefined;
+  picked: string | undefined = undefined;
+  pickStarts: (string | undefined)[] = [];
+  noteChoice: string | undefined = undefined;
+  reloads = 0;
 
   deps(): AgentsWindowDeps {
     return {
@@ -65,9 +85,9 @@ class Fake {
         this.asked.push(message);
         return this.answer;
       },
-      notify: async (_level, text) => {
+      notify: async (_level, text, ...buttons) => {
         this.notes.push(text);
-        return undefined;
+        return buttons.includes(this.noteChoice ?? "") ? this.noteChoice : undefined;
       },
       showLog: () => undefined,
       focused: () => this.focused,
@@ -84,6 +104,14 @@ class Fake {
       ensure: async (options) => {
         this.ensured.push(options);
         return this.ensureResult;
+      },
+      windowFolder: () => this.windowFolder,
+      pickFolder: async (start) => {
+        this.pickStarts.push(start);
+        return this.picked;
+      },
+      reloadWindow: () => {
+        this.reloads += 1;
       },
       setTimer: (callback, ms) => {
         const timer = { callback, ms, disposed: false };
@@ -388,6 +416,110 @@ describe("AgentsWindow", () => {
     expect(fake.user.get("chat.remoteAgentHosts")).toHaveLength(1);
     expect(() => readFileSync(daemonFiles(fake.home).ahpSettings)).toThrow();
     expect(fake.notes).toEqual([]);
+  });
+
+  describe("the start folder of the folder picker", () => {
+    it("records the local folder of the focused editor window, only while the setting is on", async () => {
+      const fake = new Fake();
+      fake.windowFolder = "/work/project";
+      fake.settings.enabled = false;
+      const window = new AgentsWindow(fake.deps());
+      await window.refresh();
+      window.rememberWindowFolder();
+      expect(readStartFolder(fake.home)).toBeUndefined();
+
+      fake.settings.enabled = true;
+      await window.refresh();
+      expect(readStartFolder(fake.home)).toBe("/work/project");
+      const file = daemonFiles(fake.home).ahpFolder;
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ folder: "/work/project" });
+      if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+
+      // Another window got the focus: the window used last wins.
+      fake.windowFolder = "/work/other";
+      window.onFocus();
+      expect(readStartFolder(fake.home)).toBe("/work/other");
+      // A window without the focus, or with no local folder (the Agents window), writes nothing.
+      fake.focused = false;
+      fake.windowFolder = "/work/third";
+      window.rememberWindowFolder();
+      fake.focused = true;
+      fake.windowFolder = undefined;
+      window.onFocus();
+      expect(readStartFolder(fake.home)).toBe("/work/other");
+    });
+
+    it("writes nothing from a remote window", async () => {
+      const fake = new Fake();
+      fake.remote = "ssh-remote";
+      fake.windowFolder = "/home/me/project";
+      fake.picked = "/home/me/project";
+      const window = new AgentsWindow(fake.deps());
+      await window.refresh();
+      window.onFocus();
+      await window.chooseFolder();
+      expect(readStartFolder(fake.home)).toBeUndefined();
+      expect(fake.pickStarts).toEqual([]);
+      expect(fake.notes.at(-1)).toMatch(/local window only.*\(ssh-remote\)/);
+    });
+
+    it("the command records the folder chosen in the system's dialog", async () => {
+      const fake = new Fake();
+      fake.hostsSetting = false;
+      fake.windowFolder = "/work/project";
+      fake.picked = "/data/elsewhere";
+      const window = new AgentsWindow(fake.deps());
+      await window.refresh();
+      await window.chooseFolder();
+      // The dialog starts in the recorded folder.
+      expect(fake.pickStarts).toEqual(["/work/project"]);
+      expect(readStartFolder(fake.home)).toBe("/data/elsewhere");
+      // In an editor window it says when it takes effect, and reloads nothing.
+      expect(fake.notes.at(-1)).toContain("starts in /data/elsewhere the next time the Agents window connects");
+      expect(fake.reloads).toBe(0);
+
+      // Cancelled: nothing changes.
+      fake.picked = undefined;
+      await window.chooseFolder();
+      expect(fake.pickStarts.at(-1)).toBe("/data/elsewhere");
+      expect(readStartFolder(fake.home)).toBe("/data/elsewhere");
+    });
+
+    it("in the Agents window the command offers to reload it", async () => {
+      const fake = new Fake();
+      fake.picked = "/data/project";
+      fake.noteChoice = RELOAD_WINDOW;
+      const window = new AgentsWindow(fake.deps());
+      await window.refresh();
+      await window.chooseFolder();
+      expect(readStartFolder(fake.home)).toBe("/data/project");
+      expect(fake.notes.at(-1)).toContain("Reload the Agents window now?");
+      expect(fake.reloads).toBe(1);
+      fake.noteChoice = undefined;
+      fake.picked = "/data/project2";
+      await window.chooseFolder();
+      expect(fake.reloads).toBe(1);
+    });
+
+    it("the command asks to turn the setting on first", async () => {
+      const fake = new Fake();
+      fake.settings.enabled = false;
+      fake.picked = "/data/project";
+      await new AgentsWindow(fake.deps()).chooseFolder();
+      expect(fake.pickStarts).toEqual([]);
+      expect(readStartFolder(fake.home)).toBeUndefined();
+      expect(fake.notes.at(-1)).toContain("Use zycode in the Agents window");
+    });
+
+    it("writes the file only when the folder changes, and refuses a relative path", () => {
+      const home = tempDir(dirs, "start-folder");
+      expect(writeStartFolder(home, "/a")).toBe(true);
+      expect(writeStartFolder(home, "/a")).toBe(false);
+      expect(writeStartFolder(home, "/b")).toBe(true);
+      expect(() => writeStartFolder(home, "relative")).toThrow(/absolute/);
+      writeFileSync(daemonFiles(home).ahpFolder, "not json");
+      expect(readStartFolder(home)).toBeUndefined();
+    });
   });
 
   it("removes the registration when turned off", async () => {

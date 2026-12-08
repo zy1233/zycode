@@ -6,7 +6,8 @@ section 12 (2026-12-06); phase H1 implemented and tested on Linux (section 13,
 2026-12-06) and run in the Agents window on macOS (section 14); phase H2 implemented and
 tested on Linux (section 15, 2026-12-06); phase H3 implemented and tested on Linux
 (section 16, 2026-12-06); phase H4 (Path B in the VS Code extension) implemented and tested on
-Linux, not yet run in VS Code (section 17, 2026-12-06).
+Linux, not yet run in VS Code (section 17, 2026-12-06); the folder picker's start folder and
+wider boundary implemented and tested on Linux, not yet run in VS Code (section 20, 2026-12-08).
 
 Context: [`2026-12-05-vscode-agents-window-research.md`](2026-12-05-vscode-agents-window-research.md)
 (Path A2). The run of Path A1 (gateway) showed that the VS Code Agents window
@@ -236,8 +237,10 @@ empty success.
   file reads: the working directories of the daemon's sessions, and the
   folders that the user trusted (the daemon's trust store, with a fingerprint
   that still matches; section 14). Boundary for
-  the folder picker (directory listing only): the user's home directory
-  (decision D6). No write, delete or rename commands.
+  the folder picker (directory listing only): the user's home directory,
+  trusted folders and the working directories of sessions (decision D6, as
+  changed on 2026-12-08), and the recorded start folder (section 20). No
+  write, delete or rename commands.
 - **One writer per session file (invariant 10).** The host writes nothing to
   session files; the agent does, through the daemon's one worker per session.
 - **Errors.** No provider stderr, keys or internal addresses in AHP payloads;
@@ -299,6 +302,8 @@ question and records the answer.
 - **D5.** Workspace trust over AHP. 已定，fail closed only in H0–H2（用户，2026-12-05）。
   已定，H2 之后提示去信任：在未信任的文件夹里 `createSession` 时，host 请 client 显示信任提示（`vscode/requestWorkspaceTrust`，section 15）（用户，2026-12-06）。
 - **D6.** Folder picker boundary. 已定，the home directory, read-only（用户，2026-12-05）。
+  已定，改为 home + 已信任的文件夹 + 会话的工作目录，仍只读，以修复 home 之外的真实路径在 VS Code 里显示"不存在"（用户，2026-12-08；section 20）。
+  已定，起始文件夹（`ahp-folder.json`）也算进浏览范围（用户，2026-12-08；section 20）。
 - **D7.** AHP version. 已定，implement against the Rust crates 1.1.0 (AHP
   1.1.0), then check VS Code 1.149（用户，2026-12-05）。
 
@@ -916,10 +921,15 @@ Steps left for the person who releases (not done here; no tag, nothing published
    daemons need glibc 2.34 at most, and five one-folder agent archives.
 3. Tag `v1.4.0` and push the tag. Done: the user pushed `v1.4.0` (`1b15c36`); section 19.8.
 4. After the release: `npm run pin-agent -- v1.4.0` in `vscode/` (only there: `web/` has no
-   such script), the extension's version and changelog, then its publish workflow.
+   such script), the extension's version and changelog, then its publish workflow. Done: `69eb124`
+   pinned `v1.4.0` (with `pi-computer-use-py==1.4.0`) and prepared `1.18.0`, and publish run
+   `47790074174` on `main` (`9d5b06c`) published all five targets to Open VSX and Marketplace
+   (`vscode/RELEASING.md`).
 5. The README "Status" table: a row for the new PyPI package `pi-computer-use-py`, and the macOS
    x86_64 builds of `zycode-daemon` and `pi-rust`. Then `web/src/data/site.ts` to 1.4.0 by hand;
-   the `web/` claims must equal that table (AGENTS.md).
+   the `web/` claims must equal that table (AGENTS.md). Done: `9d5b06c` updated the READMEs, docs,
+   and `web/`; `Web CI` (`47789536680`) and Cloudflare `Workers Builds: zycode-web` succeeded, and
+   `https://zycode.dev/` and `https://zycode.dev/zh/` serve `1.4.0`.
 
 ### 19.6 Tests and what is not verified
 
@@ -1047,6 +1057,8 @@ All times are UTC.
 | 07:48 | `Desktop app / macos-latest` failed (below). Linux (07:58) and Windows (08:21) passed, but `attach` needs all three apps, so it uploaded none. |
 | 08:21 | The repair run of `Desktop App (NSH)` (run 47775833341) started: by hand, with the workflow file of `f11ce1d` and the code of `1b15c36`. It waited for the first run (the same concurrency group). |
 | 08:58 | The three jobs passed, and `attach` uploaded the three apps. The release has 48 assets. |
+| 09:24 | `69eb124` (VS Code `1.18.0`, pinned `v1.4.0` agent + daemon) and `9d5b06c` (README, docs, and `web/` `1.4.0`) pushed to `main`. `Web CI` (`47789536680`) and Cloudflare `Workers Builds: zycode-web` passed and deployed `zycode.dev`. |
+| 09:27 to 09:34 | `VS Code extension` publish run `47790074174` on `main` (`9d5b06c`) built all five VSIX files (with `cargo metadata --locked` part 4 notices), passed `smoke-vsix` on `linux-x64`, and published `1.18.0` via OIDC to Open VSX (`09:33:19Z`–`09:33:36Z`) and Marketplace (`lastUpdated` `09:41:19Z`–`09:43:16Z`). |
 
 **What failed.** `codesign --force --sign -` on
 `.../frozen-child/_internal/Python.framework/Python` stopped with "bundle format is ambiguous
@@ -1081,3 +1093,67 @@ about 10 to 12 MiB smaller (now about 52 MiB), the unpacked folder 45 MiB smalle
 frameworks complete. But `readTarGzEntries` (`vscode/scripts/lib.mjs`, with a test) and
 `bundle_from_agent_archive` (`build.py`) refuse links on purpose, and each ACP registry client on
 macOS would have to unpack links, which is not known. Recommendation: no change for now.
+
+## 20. The folder picker: start folder and boundary (2026-12-08)
+
+The user reported two faults in the Agents window: after a switch to zycode, the folder that
+VS Code has open is not used; and zycode's folder picker takes only a typed path, and a real
+path shows as "does not exist". The user also asked for a dialog to choose the folder.
+
+**Causes (read in VS Code 1.149.0, `fd90a6d`; not run in the window).**
+
+- The picker for a remote agent host is VS Code's `SimpleFileDialog` (a quick pick with a path
+  box), with `availableFileSystems: [vscode-agent-host]` only, so it has no "Show Local" button
+  and no system dialog (`remoteAgentHostSessionsProvider.ts` `_browseForFolder`). Each path goes
+  to the host as `resourceResolve` and `resourceList`. Any error, `-32009` included, shows as "The
+  path does not exist" or "Please enter a path that exists" (`simpleFileDialog.ts`). With D6 as
+  first decided, every folder outside the home directory got `-32009`. VS Code also maps `~` to
+  the root of the host's file system, which is outside the home directory too.
+- A remote host's provider resolves only its own `vscode-agent-host:` folders
+  (`resolveWorkspace`, `_isOnThisHost`), so a local `file:` folder selected for another agent is
+  not carried over to zycode, also when the host runs on the same machine. zycode cannot change
+  that. What zycode controls is `initialize.defaultDirectory`, where the picker starts. VS Code
+  reads it at `initialize` only (`_applyInitializeResult`, `setConnection`); it was the home
+  directory.
+
+**What was built.**
+
+| Item | What it does |
+|---|---|
+| Boundary (D6 changed, user) | `resourceResolve` and `resourceList` show the home directory (or `AhpConfig::browse_root`), the trusted folder at or above the path (`TrustedRepoGate::trusted_ancestor`, the same lookup as `resourceRead`), the working directories of the daemon's sessions, and the start folder. Canonical paths, links followed before the check; a missing path is "not found" only inside the boundary. `resourceRead` is unchanged |
+| Start folder | `<home>/daemon/ahp-folder.json` `{"folder": "<absolute path>"}`, owner-only, written by the extension. The daemon uses it when it is an absolute path of an existing folder (at most 64 KiB of JSON); `initialize` sends it as `defaultDirectory`, else the home directory. It is not trust: `createSession` there still needs trust (D5) |
+| Extension: the folder of the editor window | While `zycode.agentsWindow.enabled` is on, in a local window that has the focus: at a refresh, at focus, and when the workspace folders change, the first `file:` workspace folder is written to `ahp-folder.json` (no write when it is the same). The Agents window writes nothing (it is told apart by `chat.remoteAgentHosts` being registered, as in section 18). The last window wins |
+| Extension: the dialog | Command `zycode.chooseAgentsWindowFolder` ("Choose the folder for the Agents window..."): `vscode.window.showOpenDialog` for one folder, starting in the start folder, and the choice is written to `ahp-folder.json`. In the Agents window it offers **Reload window** (`workbench.action.reloadWindow`), because VS Code reads `defaultDirectory` only when it connects. In a remote window, or with the setting off, it says why and writes nothing |
+
+The start folder in the folder picker's boundary. The user chose home, trusted folders and the
+folders of sessions; the start folder was added in this change so that the picker can open a
+folder outside the home directory that is not yet trusted. It is a folder that the user opened in
+VS Code or chose in the dialog, and only its names and metadata are shown.
+已定，起始文件夹也算进文件夹选择器的浏览范围（用户，2026-12-08）。
+
+**Limits.** The user still confirms the folder in the picker once: VS Code gives no way for a
+host to select a session folder or to show the system dialog in its picker. A start folder
+recorded while the Agents window is connected applies at its next connection. A folder outside
+the boundary still shows as "does not exist": that text is VS Code's.
+
+**Tests (verified on Linux, 2026-12-08).** Rust: `ahp_endpoint.rs`
+`ahp_folder_picker_shows_trusted_session_and_start_folders` (refused before trust; a trusted
+folder and its sub-folder, not its parent; a session's folder after its trust is revoked; the
+start folder and `defaultDirectory` on the next connection; a record that names no existing
+absolute folder is ignored), and the unit tests
+`the_folder_picker_refuses_a_link_out_of_its_boundary` and
+`the_start_folder_is_an_existing_absolute_folder` in `resources.rs`. `cargo test -p
+zycode-daemon -p zycode-ahp -p zycode-protocol`, `cargo fmt` and `cargo clippy --workspace
+--all-targets -D warnings` pass. Extension: `agents-window.test.ts` (the folder of the focused
+window, only with the setting on; nothing from an unfocused window, the Agents window or a remote
+window; the dialog command, its start folder, cancel, the reload offer in the Agents window, the
+setting off; one write per change, owner-only, a relative path refused) and `agent-host.test.ts`
+with the real daemon (`ZYCODE_DAEMON_BIN=../crates/target/debug/zycode-daemon`): the folder that
+the extension records is the daemon's `defaultDirectory`, and `resourceList` lists it although
+it is outside the home directory. `npm run check` passes.
+
+**Not verified.** The Agents window itself (VS Code on macOS or Windows): that the picker opens
+in the start folder, that a trusted folder outside the home directory can be picked, the system
+dialog of the command, and the reload. Windows and macOS for the Rust changes (paths, links,
+drive letters). Which folders VS Code gives the extension in the Agents window: the extension
+writes nothing there, so this does not change the result.

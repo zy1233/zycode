@@ -1,7 +1,9 @@
-//! Read-only resource commands (design section 5, decision D6).
+//! Read-only resource commands (design section 5, decision D6 as changed on 2026-12-08).
 //!
 //! - `resourceResolve` and `resourceList` (VS Code's remote folder picker): metadata and
-//!   directory entries inside the user's home directory, or `AhpConfig::browse_root`.
+//!   directory entries inside the user's home directory (or `AhpConfig::browse_root`), a
+//!   folder that the user trusted, the working directory of a daemon session, or the start
+//!   folder that the VS Code extension recorded (`<home>/daemon/ahp-folder.json`).
 //! - `resourceRead`: the contents of a file inside the working directory of a daemon
 //!   session, or inside a folder that the user trusted (the daemon's trust store, with a
 //!   fingerprint that still matches). VS Code reads a folder's `.mcp.json`,
@@ -18,8 +20,13 @@ use zycode_ahp::{file_uri, working_directory_from_uri};
 use super::{RpcFailure, RpcResult, codes, str_param};
 
 /// `resourceResolve { uri, followSymlinks? }`: the type and size of one entry, with its
-/// canonical URI when symlinks are followed (the default).
-pub(super) fn resolve(params: &Value, root: Option<&Path>) -> RpcResult {
+/// canonical URI when symlinks are followed (the default). The boundary is `roots` (see
+/// `AhpHub::browse_roots`) and the trusted folder that `trusted` gives for the path.
+pub(super) fn resolve(
+    params: &Value,
+    roots: &[PathBuf],
+    trusted: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> RpcResult {
     let uri = str_param(params, "uri")?;
     let path = local_path(uri)?;
     let follow = params
@@ -27,7 +34,7 @@ pub(super) fn resolve(params: &Value, root: Option<&Path>) -> RpcResult {
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let (canonical, meta) = if follow {
-        let canonical = within_root(&path, root)?;
+        let canonical = within(&path, &with_trusted(&path, roots, trusted), outside_browse)?;
         let meta = std::fs::metadata(&canonical).map_err(|e| io_failure(&path, &e))?;
         (Some(canonical), meta)
     } else {
@@ -40,7 +47,11 @@ pub(super) fn resolve(params: &Value, root: Option<&Path>) -> RpcResult {
             ));
         }
         let parent = path.parent().unwrap_or(&path);
-        within_root(parent, root)?;
+        within(
+            parent,
+            &with_trusted(parent, roots, trusted),
+            outside_browse,
+        )?;
         let meta = std::fs::symlink_metadata(&path).map_err(|e| io_failure(&path, &e))?;
         (None, meta)
     };
@@ -55,10 +66,15 @@ pub(super) fn resolve(params: &Value, root: Option<&Path>) -> RpcResult {
     Ok(out)
 }
 
-/// `resourceList { uri }`: the names and types of a directory's entries.
-pub(super) fn list(params: &Value, root: Option<&Path>) -> RpcResult {
+/// `resourceList { uri }`: the names and types of a directory's entries, inside the same
+/// boundary as [`resolve`].
+pub(super) fn list(
+    params: &Value,
+    roots: &[PathBuf],
+    trusted: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> RpcResult {
     let path = local_path(str_param(params, "uri")?)?;
-    let dir = within_root(&path, root)?;
+    let dir = within(&path, &with_trusted(&path, roots, trusted), outside_browse)?;
     if !dir.is_dir() {
         return Err(RpcFailure::new(
             codes::NOT_FOUND,
@@ -100,17 +116,7 @@ pub(super) fn read(
     trusted: impl FnOnce(&Path) -> Option<PathBuf>,
 ) -> RpcResult {
     let path = local_path(str_param(params, "uri")?)?;
-    let mut roots: Vec<PathBuf> = roots
-        .iter()
-        .filter_map(|r| dunce::canonicalize(r).ok())
-        .collect();
-    // The trusted folder is looked up from the canonical path, so a link inside a trusted
-    // folder that points out of it does not make its target readable.
-    let canonical = dunce::canonicalize(&path).unwrap_or_else(|_| canonical_missing(&path));
-    if let Some(folder) = trusted(&canonical).and_then(|f| dunce::canonicalize(f).ok()) {
-        roots.push(folder);
-    }
-    let file = within(&path, &roots, || {
+    let file = within(&path, &with_trusted(&path, roots, trusted), || {
         RpcFailure::new(
             codes::PERMISSION_DENIED,
             "Only files inside a trusted folder or the working directory of a session can be read",
@@ -143,14 +149,24 @@ pub(super) fn read_result(params: &Value, bytes: Vec<u8>) -> Value {
     }
 }
 
-/// The canonical form of `path` if it is inside `root` (default: the user's home directory).
-fn within_root(path: &Path, root: Option<&Path>) -> Result<PathBuf, RpcFailure> {
-    let home = root
-        .map(Path::to_path_buf)
-        .or_else(home_dir)
-        .and_then(|h| dunce::canonicalize(h).ok())
-        .ok_or_else(|| RpcFailure::new(codes::PERMISSION_DENIED, "No home directory"))?;
-    within(path, &[home], outside_root)
+/// `roots` in canonical form (a root that does not exist is dropped), and the trusted folder
+/// that `trusted` gives for `path`. The trusted folder is looked up from the canonical path,
+/// so a link inside a trusted folder that points out of it does not make its target
+/// available.
+fn with_trusted(
+    path: &Path,
+    roots: &[PathBuf],
+    trusted: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = roots
+        .iter()
+        .filter_map(|r| dunce::canonicalize(r).ok())
+        .collect();
+    let canonical = dunce::canonicalize(path).unwrap_or_else(|_| canonical_missing(path));
+    if let Some(folder) = trusted(&canonical).and_then(|f| dunce::canonicalize(f).ok()) {
+        roots.push(folder);
+    }
+    roots
 }
 
 /// The canonical form of `path` if it is inside one of `roots` (canonical paths).
@@ -177,11 +193,31 @@ fn within(
     }
 }
 
-fn outside_root() -> RpcFailure {
+fn outside_browse() -> RpcFailure {
     RpcFailure::new(
         codes::PERMISSION_DENIED,
-        "Only folders inside the home directory can be browsed",
+        "Only the home directory, trusted folders, the folders of sessions and the start folder can be browsed",
     )
+}
+
+/// Largest `ahp-folder.json` that is read; the file holds one path.
+const MAX_FOLDER_RECORD_BYTES: u64 = 64 * 1024;
+
+/// The start folder that the VS Code extension recorded in `<home>/daemon/ahp-folder.json`
+/// (`{"folder": "<absolute path>"}`), in canonical form. `None` when the file is missing or
+/// malformed, or the folder is not an absolute path of an existing directory.
+pub(super) fn start_folder(home: &Path) -> Option<PathBuf> {
+    let file = zycode_protocol::ahp_folder_path(home);
+    if std::fs::metadata(&file).ok()?.len() > MAX_FOLDER_RECORD_BYTES {
+        return None;
+    }
+    let value: Value = serde_json::from_slice(&std::fs::read(&file).ok()?).ok()?;
+    let folder = PathBuf::from(value.get("folder")?.as_str()?);
+    if !folder.is_absolute() {
+        return None;
+    }
+    let canonical = dunce::canonicalize(&folder).ok()?;
+    canonical.is_dir().then_some(canonical)
 }
 
 /// Standard base64 with padding.
@@ -236,7 +272,7 @@ fn canonical_missing(path: &Path) -> PathBuf {
     normal
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub(super) fn home_dir() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from)
 }
 
@@ -303,6 +339,65 @@ mod tests {
             let r = read(&json!({ "uri": uri }), &roots, |_| None);
             assert_eq!(code_of(r), codes::NOT_FOUND, "{}", missing.display());
         }
+    }
+
+    /// The folder picker follows links before its check: a link in a root or a trusted folder
+    /// that points out of them is refused, and the trusted folder is found from the link's
+    /// target, not from the link.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_picker_refuses_a_link_out_of_its_boundary() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let trusted = tmp.path().join("trusted");
+        let elsewhere = tmp.path().join("elsewhere");
+        for dir in [&root, &trusted, &elsewhere] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(&elsewhere, root.join("out")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, trusted.join("out")).unwrap();
+        let canonical_trusted = dunce::canonicalize(&trusted).unwrap();
+        let only_trusted = |p: &Path| p.starts_with(&canonical_trusted).then(|| trusted.clone());
+        let uri = |p: PathBuf| json!({ "uri": zycode_ahp::file_uri(&p.to_string_lossy()) });
+        let roots = [root.clone()];
+        assert!(list(&uri(root.clone()), &roots, only_trusted).is_ok());
+        assert!(list(&uri(trusted.clone()), &roots, only_trusted).is_ok());
+        for link in [root.join("out"), trusted.join("out")] {
+            let r = list(&uri(link.clone()), &roots, only_trusted);
+            assert_eq!(code_of(r), codes::PERMISSION_DENIED, "{}", link.display());
+            let r = resolve(&uri(link.join("missing")), &roots, only_trusted);
+            assert_eq!(code_of(r), codes::PERMISSION_DENIED, "{}", link.display());
+        }
+    }
+
+    #[test]
+    fn the_start_folder_is_an_existing_absolute_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let folder = tmp.path().join("start");
+        std::fs::create_dir_all(home.join("daemon")).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("f.txt"), "").unwrap();
+        assert_eq!(start_folder(&home), None);
+        let record = zycode_protocol::ahp_folder_path(&home);
+        let write = |v: Value| std::fs::write(&record, v.to_string()).unwrap();
+        write(json!({ "folder": folder.to_string_lossy() }));
+        assert_eq!(
+            start_folder(&home),
+            Some(dunce::canonicalize(&folder).unwrap())
+        );
+        for bad in [
+            json!({ "folder": "start" }),
+            json!({ "folder": folder.join("f.txt").to_string_lossy() }),
+            json!({ "folder": folder.join("missing").to_string_lossy() }),
+            json!({ "folder": 1 }),
+            json!(["x"]),
+        ] {
+            write(bad.clone());
+            assert_eq!(start_folder(&home), None, "{bad}");
+        }
+        std::fs::write(&record, "not json").unwrap();
+        assert_eq!(start_folder(&home), None);
     }
 
     /// A link inside the root that points out of it: a missing file behind it is
