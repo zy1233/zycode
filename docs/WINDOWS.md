@@ -24,8 +24,8 @@ uv pip install --python .venv -e ".[dev]" -e "./packages/pi-agent-harness" -e ".
 2. Copy the example config:
 
 ```powershell
-New-Item -ItemType Directory -Force $env:USERPROFILE\.pi-python
-Copy-Item packages\pi-agent-cli\agent.example.toml $env:USERPROFILE\.pi-python\agent.toml
+New-Item -ItemType Directory -Force $env:USERPROFILE\.zycode
+Copy-Item packages\pi-agent-cli\agent.example.toml $env:USERPROFILE\.zycode\agent.toml
 # Leave config.toml empty (TUI/grok) or use packages\pi-agent-cli\config.toml.example
 ```
 
@@ -100,7 +100,7 @@ CARGO_TARGET_DIR=$HOME/grok-build-target cargo build -p pi-pager-bin --release
 
 Build the target dir on the Linux filesystem (`~/grok-build-target`), not under `/mnt/d`, for acceptable compile times.
 
-Before running the TUI from WSL against a Windows venv, put this in `%USERPROFILE%\.pi-python\agent.toml` (Windows `D:/` paths are auto-translated to `/mnt/d/…` when the Linux `zypi` binary runs under WSL):
+Before running the TUI from WSL against a Windows venv, put this in `%USERPROFILE%\.zycode\agent.toml` (Windows `D:/` paths are auto-translated to `/mnt/d/…` when the Linux `zypi` binary runs under WSL):
 
 ```toml
 [agent]
@@ -140,7 +140,7 @@ Set `ZYCODE_HOME` (or `PI_HOME`), or place config under `%USERPROFILE%\.zycode`.
 After the TUI or headless agent works, run the SVG smoke test (same Python agent path):
 
 ```powershell
-. $env:USERPROFILE\.pi-python\local.env.ps1
+. $env:USERPROFILE\.zycode\local.env.ps1
 d:\work\pi-python\.venv-tui\Scripts\python.exe d:\work\pi-python\scripts\smoke_pelican.py
 ```
 
