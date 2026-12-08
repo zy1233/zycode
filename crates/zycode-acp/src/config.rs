@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use toml::Value as Toml;
 use zycode_core::model::ThinkingFormat;
 use zycode_core::{Model, ThinkingLevel};
+use zycode_harness::compaction::CompactionSettings;
 
 /// The provider of a configuration with no model; also the name of the scripted test model.
 pub const MOCK_PROVIDER: &str = "mock";
@@ -120,6 +121,9 @@ pub struct AgentConfig {
     pub permission: PermissionMode,
     pub thinking_level: ThinkingLevel,
     pub max_turns: Option<u32>,
+    /// `auto_compact`: whether the agent compacts by itself; `None` lets
+    /// [`AgentConfig::auto_compact_enabled`] decide.
+    pub auto_compact: Option<bool>,
     /// `[skills] paths` (or `dirs`): folders of skills; a relative entry is the project's.
     pub skills_dirs: Vec<String>,
     /// `[skills] include_builtin`.
@@ -142,9 +146,46 @@ pub struct AgentConfig {
     pub notes: Vec<String>,
 }
 
+/// A session with `max_turns` of this many or more compacts by itself (`factory.py`).
+pub const AUTO_COMPACT_MIN_TURNS: u32 = 30;
+
+/// `compaction_settings`: the defaults keep 16,384 tokens free and the last 20,000 tokens as
+/// they are, which fits a window of about 64,000 tokens or more. For a choice with a declared
+/// window the two numbers are cut to a quarter and a third of it; a choice with no window
+/// keeps the defaults (its window is the placeholder of the core).
+pub fn compaction_settings(choice: &ModelChoice, auto_compact: bool) -> CompactionSettings {
+    let defaults = CompactionSettings::default();
+    match choice.context_window {
+        None => CompactionSettings {
+            auto_compact,
+            ..defaults
+        },
+        Some(window) => CompactionSettings {
+            auto_compact,
+            reserve_tokens: defaults.reserve_tokens.min(window / 4).max(1),
+            keep_recent_tokens: defaults.keep_recent_tokens.min(window / 3).max(1),
+            ..defaults
+        },
+    }
+}
+
 impl AgentConfig {
     pub fn agent_toml(&self) -> PathBuf {
         self.home.join("agent.toml")
+    }
+
+    /// `auto_compact_enabled`: `auto_compact` decides when it is set; else compaction is on
+    /// for a session with `max_turns` of [`AUTO_COMPACT_MIN_TURNS`] or more, and for a model
+    /// with a declared `context_window`. A model with no window does not compact by itself:
+    /// the agent does not guess a window.
+    pub fn auto_compact_enabled(&self, choice: &ModelChoice) -> bool {
+        if let Some(on) = self.auto_compact {
+            return on;
+        }
+        if self.max_turns.is_some_and(|n| n >= AUTO_COMPACT_MIN_TURNS) {
+            return true;
+        }
+        choice.context_window.is_some()
     }
 
     pub fn default_choice(&self) -> &ModelChoice {
@@ -431,6 +472,16 @@ pub fn load_config(home: &Path) -> AgentConfig {
         Some(Toml::Integer(n)) if *n > 0 => Some(*n as u32),
         _ => None,
     };
+    let auto_compact = match table.get("auto_compact") {
+        None => None,
+        Some(Toml::Boolean(b)) => Some(*b),
+        Some(_) => {
+            notes.push(
+                "auto_compact in agent.toml must be true or false, and it is ignored.".into(),
+            );
+            None
+        }
+    };
     let empty = toml::Table::new();
     let skills = sub_table(&table, "skills").unwrap_or(&empty);
     let prompt = sub_table(&table, "prompt").unwrap_or(&empty);
@@ -476,6 +527,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         permission,
         thinking_level,
         max_turns,
+        auto_compact,
         skills_dirs,
         include_builtin_skills,
         no_context_files: as_bool(prompt.get("no_context_files"), false),
@@ -674,5 +726,42 @@ id = "c"
         );
         assert_eq!(parse_local_env_line("# c"), None);
         assert_eq!(parse_local_env_line("novalue"), None);
+    }
+    /// `auto_compact_enabled` and `compaction_settings` give what `pi-python` gives.
+    #[test]
+    fn auto_compaction_and_its_limits_follow_the_window() {
+        let model = "[model]\nprovider = \"openai\"\nid = \"m\"\n";
+        let cases = [
+            ("auto_compact = false\n", "context_window = 2000\n", false),
+            ("max_turns = 30\n", "", true),
+            ("max_turns = 29\n", "", false),
+            ("", "context_window = 2000\n", true),
+            ("auto_compact = 1\n", "", false),
+        ];
+        for (top, window, on) in cases {
+            let config = config_of(&format!("{top}{model}{window}"));
+            let choice = config.default_choice().clone();
+            assert_eq!(config.auto_compact_enabled(&choice), on, "{top}{window}");
+        }
+        let noted = config_of(&format!("auto_compact = 1\n{model}"));
+        assert!(noted.notes.contains(
+            &"auto_compact in agent.toml must be true or false, and it is ignored.".into()
+        ));
+        for (window, reserve, keep) in [
+            (None, 16_384, 20_000),
+            (Some(2000), 500, 666),
+            (Some(100_000), 16_384, 20_000),
+            (Some(3), 1, 1),
+        ] {
+            let mut choice = config_of(model).default_choice().clone();
+            choice.context_window = window;
+            let settings = compaction_settings(&choice, true);
+            assert_eq!(
+                (settings.reserve_tokens, settings.keep_recent_tokens),
+                (reserve, keep),
+                "{window:?}"
+            );
+            assert!(settings.auto_compact && settings.enabled);
+        }
     }
 }

@@ -14,12 +14,17 @@ use zycode_core::{
     ExecutionMode, LoopError, Message, StopReason, StreamFn, ThinkingLevel, ToolAnnotations,
     UserContent, UserMessage, run_agent_loop,
 };
+use zycode_harness::compaction::{
+    CompactionSettings, compact_preparation, estimate_context_tokens, prepare_compaction,
+    should_compact,
+};
 use zycode_harness::skills::{Skill, expand_skill_command};
 use zycode_harness::{Session, SessionRepo, convert_to_llm, decode_cursor, encode_cursor};
 
-use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, load_config};
+use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, compaction_settings, load_config};
 use crate::context_usage::{
-    prompt_usage, stored_context_tokens, turn_context_tokens, usage_update,
+    estimated_context_tokens, prompt_usage, stored_context_tokens, turn_context_tokens,
+    usage_update,
 };
 use crate::git_context::{budget, format_git_status, snapshot_git_context};
 use crate::projection::{Projector, project_replay, tool_kind};
@@ -1267,15 +1272,17 @@ impl Agent {
             messages,
             tools: tools.clone(),
         };
-        let mut loop_config = AgentLoopConfig::new(model, stream_fn);
+        let mut loop_config = AgentLoopConfig::new(model, stream_fn.clone());
         loop_config.thinking_level = Some(level);
         loop_config.api_key = choice.api_key();
         loop_config.session_id = Some(state.id.clone());
         loop_config.max_turns = config.max_turns;
         loop_config.tool_execution = ExecutionMode::Parallel;
+        let compacted = Arc::new(AtomicBool::new(false));
         loop_config.hooks = Arc::new(TurnHooks {
             agent: self.clone(),
             state: state.clone(),
+            compacted: compacted.clone(),
         });
         let sink = TurnSink {
             agent: self.clone(),
@@ -1283,6 +1290,14 @@ impl Agent {
             projector: Mutex::new(Projector::default()),
             last_stop: Mutex::new((StopReason::Stop, None)),
             calls: Mutex::new(Vec::new()),
+            compaction: CompactionRun {
+                settings: compaction_settings(&choice, config.auto_compact_enabled(&choice)),
+                model: loop_config.model.clone(),
+                stream_fn: stream_fn.clone(),
+                api_key: loop_config.api_key.clone(),
+                signal: token.clone(),
+            },
+            compacted,
         };
         let result = run_agent_loop(
             vec![Message::User(user)],
@@ -1488,10 +1503,32 @@ impl StreamFn for NoModel {
 struct TurnHooks {
     agent: Arc<Agent>,
     state: Arc<SessionState>,
+    /// Set by the sink when a compaction changed the history at the end of a turn.
+    compacted: Arc<AtomicBool>,
 }
 
 #[async_trait]
 impl LoopHooks for TurnHooks {
+    /// `prepare_next_turn`: after a compaction, the next turn sees the history as the session
+    /// file has it now (the summary and the kept messages).
+    async fn prepare_next_turn(
+        &self,
+        ctx: zycode_core::agent_loop::TurnContext<'_>,
+    ) -> Option<zycode_core::agent_loop::TurnUpdate> {
+        if !self.compacted.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        let messages = self.state.inner.lock().await.messages.clone();
+        Some(zycode_core::agent_loop::TurnUpdate {
+            context: Some(AgentContext {
+                system_prompt: ctx.context.system_prompt.clone(),
+                messages,
+                tools: ctx.context.tools.clone(),
+            }),
+            ..Default::default()
+        })
+    }
+
     async fn before_tool_call(
         &self,
         ctx: BeforeToolCallContext<'_>,
@@ -1529,6 +1566,98 @@ struct TurnSink {
     last_stop: Mutex<(StopReason, Option<String>)>,
     /// The assistant message of each turn: one for each model call (`_prompt_calls`).
     calls: Mutex<Vec<zycode_core::AssistantMessage>>,
+    compaction: CompactionRun,
+    compacted: Arc<AtomicBool>,
+}
+
+/// What the compaction at the end of a turn uses: the turn's model and stream, its key and
+/// its cancel token.
+struct CompactionRun {
+    settings: CompactionSettings,
+    model: zycode_core::Model,
+    stream_fn: Arc<dyn StreamFn>,
+    api_key: Option<String>,
+    signal: CancellationToken,
+}
+
+impl TurnSink {
+    /// `_maybe_auto_compact`: when the context is near the window, the model summarizes the
+    /// older part and a `compaction` entry replaces it. Best effort, as in Python: a failure
+    /// is logged and the session goes on as it was. One difference: a summary call that fails
+    /// writes nothing (`pi-python` writes the empty text of the failed call as the summary).
+    async fn maybe_auto_compact(&self) {
+        let run = &self.compaction;
+        // A cancelled turn has no model call left to make (Python's call fails at once).
+        if !run.settings.auto_compact || run.signal.is_cancelled() {
+            return;
+        }
+        let preparation = {
+            let inner = self.state.inner.lock().await;
+            // A turn that a failed write stopped writes nothing more.
+            if inner.write_error.is_some() {
+                return;
+            }
+            let tokens = estimate_context_tokens(&inner.file.build_context().messages);
+            if !should_compact(tokens, Some(run.model.context_window), &run.settings) {
+                return;
+            }
+            prepare_compaction(&inner.file.branch(), &run.settings)
+        };
+        let Some(preparation) = preparation else {
+            tracing::warn!(session = %self.state.id, "auto-compaction skipped: nothing to compact");
+            return;
+        };
+        let options = zycode_core::stream::StreamOptions {
+            api_key: run.api_key.clone(),
+            signal: run.signal.clone(),
+            session_id: None,
+            reasoning: None,
+            max_retries: 2,
+            temperature: None,
+            max_tokens: None,
+            response_schema: None,
+        };
+        let result = compact_preparation(
+            &preparation,
+            run.stream_fn.as_ref(),
+            &run.model,
+            None,
+            options,
+        )
+        .await;
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                tracing::warn!(session = %self.state.id, %error, "auto-compaction failed (best effort); skipping");
+                return;
+            }
+        };
+        let estimate = {
+            let mut inner = self.state.inner.lock().await;
+            if let Err(error) = inner.file.append_compaction(
+                &result.summary,
+                &result.first_kept_entry_id,
+                result.tokens_before,
+                &result.details,
+            ) {
+                tracing::warn!(session = %self.state.id, %error, "auto-compaction failed (best effort); skipping");
+                return;
+            }
+            let context = inner.file.build_context().messages;
+            inner.messages = convert_to_llm(&context);
+            estimated_context_tokens(&context)
+        };
+        self.compacted.store(true, Ordering::SeqCst);
+        tracing::info!(session = %self.state.id, tokens_before = result.tokens_before, "compacted the context");
+        // `_context_after_compaction`: only a session that has a count has one to correct.
+        let corrected = {
+            let mut used = self.state.context_used.lock().unwrap();
+            used.as_mut().map(|used| *used = estimate).is_some()
+        };
+        if corrected {
+            self.agent.send_context_use(&self.state);
+        }
+    }
 }
 
 /// The ACP stop reason of the last assistant message (`agent._stop_reason`).
@@ -1586,6 +1715,7 @@ impl EventSink for TurnSink {
             if let Message::Assistant(a) = message {
                 self.calls.lock().unwrap().push(a.clone());
             }
+            self.maybe_auto_compact().await;
         }
         if let AgentEventKind::MessageEnd { message } = &event.kind {
             if let Message::Assistant(a) = message {

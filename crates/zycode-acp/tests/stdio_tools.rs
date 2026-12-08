@@ -1698,3 +1698,118 @@ async fn no_window_no_usage_update() {
     assert_eq!(sent.last().unwrap(), "/skill:other do it");
     assert_eq!(client.close().await, 0);
 }
+
+/// A write call whose reply carries `usage`.
+fn write_call_with_usage(path: &str, content: &str, usage: Value) -> String {
+    let args = json!({"path": path, "content": content}).to_string();
+    sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_w", "function": {"name": "write", "arguments": args}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        json!({"choices": [], "usage": usage}),
+    ])
+}
+
+/// `_maybe_auto_compact` at the end of a turn: a context near the window (2,000 tokens: the
+/// limit is 2,000 − 500) is summarized by the model, a `compaction` entry keeps the last user
+/// turn, the next turn of the same run sees the summary (`prepare_next_turn`), and the client
+/// gets the corrected count.
+#[tokio::test]
+async fn a_full_context_is_compacted_at_the_end_of_a_turn() {
+    let long_a = "A".repeat(3000);
+    let long_b = "B".repeat(3000);
+    let (url, requests) = fake_model(vec![
+        reply_with_usage(
+            "one",
+            json!({"prompt_tokens": 790, "completion_tokens": 10}),
+        ),
+        write_call_with_usage(
+            "out.txt",
+            "x",
+            json!({"prompt_tokens": 1580, "completion_tokens": 20}),
+        ),
+        text_reply("SUMMARY TEXT"),
+        reply_with_usage("two", json!({"prompt_tokens": 600, "completion_tokens": 5})),
+    ])
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("agent.toml"),
+        format!(
+            "permission = \"always-approve\"\n[model]\nprovider = \"openai\"\nid = \"fake-model\"\nbase_url = \"{url}\"\napi_key_env = \"FAKE_KEY\"\ncontext_window = 2000\n[git]\nenabled = false\n"
+        ),
+    )
+    .unwrap();
+    let work = home.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+
+    // 800 tokens: under the limit, nothing happens.
+    prompt(&mut client, &session, &long_a).await;
+    assert_eq!(requests.lock().unwrap().len(), 1);
+    // 1,600 tokens and a tool result: over the limit.
+    let answer = prompt(&mut client, &session, &long_b).await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn");
+    let seen = requests.lock().unwrap().clone();
+    assert_eq!(seen.len(), 4, "turn, tool turn, summary, next turn");
+    assert_eq!(
+        system_prompt_of(&seen[2]),
+        zycode_harness::compaction::COMPACTION_SYSTEM_PROMPT
+    );
+    let summarized = user_texts_of(&seen[2]).join("\n");
+    // A user text goes in up to 2,000 characters, as in Python.
+    assert!(
+        summarized.contains(&format!("[User]: {}\n", &long_a[..2000])),
+        "the old turn is summarized"
+    );
+    assert!(!summarized.contains("BBBB"), "the kept turn is not");
+    // The turn after the tool call sees the summary and the kept turn, not the old turn.
+    let next = user_texts_of(&seen[3]);
+    assert_eq!(
+        next[0],
+        format!(
+            "{}SUMMARY TEXT\n",
+            zycode_harness::session::COMPACTION_SUMMARY_PREFIX
+        )
+    );
+    assert_eq!(next[1], long_b);
+    assert!(!next.contains(&long_a));
+
+    let entries = session_entries(home.path());
+    let compaction = entries
+        .iter()
+        .find(|e| e["type"] == "compaction")
+        .expect("a compaction entry");
+    let kept = entries
+        .iter()
+        .find(|e| e["type"] == "message" && e["message"]["content"][0]["text"] == long_b.as_str())
+        .unwrap();
+    assert_eq!(compaction["firstKeptEntryId"], kept["id"]);
+    assert!(
+        compaction["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("SUMMARY TEXT")
+    );
+    assert!(compaction["tokensBefore"].as_u64().unwrap() > 1500);
+    assert!(compaction.get("fromHook").is_none());
+
+    // The counts: each turn's, then the estimate after the compaction, then the last turn's.
+    let used: Vec<u64> = client
+        .updates("usage_update")
+        .iter()
+        .map(|u| u["used"].as_u64().unwrap())
+        .collect();
+    assert_eq!(used.len(), 4, "{used:?}");
+    assert_eq!(used[0], 800);
+    assert!(used[1] > 1600, "{used:?}");
+    assert!(used[2] < 1500, "{used:?}");
+    assert_eq!(used[3], 605);
+    assert_eq!(client.close().await, 0);
+}

@@ -789,6 +789,22 @@ impl Session {
         self.append("message", fields)
     }
 
+    /// `append_compaction` (a summary written by the model: no `fromHook`).
+    pub fn append_compaction(
+        &mut self,
+        summary: &str,
+        first_kept_entry_id: &str,
+        tokens_before: u64,
+        details: &Value,
+    ) -> Result<String, SessionError> {
+        let mut fields = Map::new();
+        fields.insert("summary".into(), summary.into());
+        fields.insert("firstKeptEntryId".into(), first_kept_entry_id.into());
+        fields.insert("tokensBefore".into(), tokens_before.into());
+        fields.insert("details".into(), details.clone());
+        self.append("compaction", fields)
+    }
+
     pub fn append_model_change(
         &mut self,
         provider: &str,
