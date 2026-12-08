@@ -410,17 +410,22 @@ cmdkey /list | Select-String zycode
 | 用例 | 内容 | 结果 | 备注 |
 |---|---|---|---|
 | 自动 | 3.1 到 3.4 | 通过 | 数字见第 3 节 |
-| T0 | 冒烟 | 部分 | 日志证实：步骤 1 连接成功（`connected to WeCom`）；收到消息后启动了 agent（两次）；按 Ctrl+C 退出时日志干净。没有记录：配对、`/help`、卡片内容、退出码 |
+| T0 | 冒烟 | 部分 | 日志证实：步骤 1 连接成功（`connected to WeCom`）；收到消息后启动了 agent（两次）；按 Ctrl+C 退出时日志干净。没有记录：配对、`/help`、退出码。卡片的显示见表后的说明 |
 | T1 | 错误的 Secret | 部分 | 步骤 3 通过：真实平台返回 853000，日志有 SDK 的一行和网关的 ERROR（`Trying again in 60 s`）。步骤 4 没做（41 秒后用正确的 Secret 重启了网关）。步骤 5 通过：`Authentication successful`，`connected to WeCom` |
 | T2 | 断网后恢复 | 通过，有一处记录 | 方法 B。13:34:41 连接被关闭，13:36:18 恢复（97 秒），网关没有重启。等待 1、2、4、8、16、30、30 秒。恢复后的新消息启动了 agent。日志里有 asyncio 的 ERROR 和 `Traceback`，见 T2 的「第一次实测」。没有走到 SDK 的心跳超时（有代理） |
 | T3 | 顶替 | 没做 | |
 | T4 | 启动时没有网络 | 没做 | |
-| T5 | 真实模型（可选） | 部分 | 同 T0。审批卡片、按钮和流式卡片在企业微信里的显示，没有记录 |
+| T5 | 真实模型（可选） | 部分 | 同 T0。卡片、按钮和审批在企业微信里的显示，见表后的说明（所有者的报告，不是日志里的内容） |
 | T6 | 长时间运行（可选） | 没做 | 但日志显示 10:58:38 到 13:34:41（2 小时 36 分钟）没有 `is down` 行，期间没有按小时发消息 |
+
+项目所有者在测试之后另外报告了企业微信客户端里看到的内容。这不是日志里的内容，各步骤也没有逐条记录；没有记录用的是桌面端还是手机端，也没有记录按钮的颜色。
+
+- 卡片、按钮和审批的显示：正常。
+- 一个小问题：审批文件修改时显示了全文。设计文档（`docs/specs/2026-11-28-chat-gateway-design.md` 第 6.1 节）要的是路径加 diff 摘要。这个 PR 没有改它。
 
 1. 把上面的结果表贴到 PR 评论里。失败的用例，附上日志。
 2. 全部通过时，把 PR 从 Draft 改为 Ready for review。
 3. README 和 CHANGELOG 已按 2026-12-08 的结果更新。再做用例之后，更新这两处，写明在真实平台上又试了什么、什么时候试的：
-   - `packages/pi-chat-gateway/README.md` 的 "Not verified" 里 "WeCom, the connection" 一条。
+   - `packages/pi-chat-gateway/README.md` 的 "Not verified" 里 "WeCom, the connection" 和 "WeCom, what the client shows" 两条。
    - `CHANGELOG.md` 里同一个条目末尾的 **Tried on the real platform** 和 **Not verified**。
 4. 推送前运行 ruff：`.venv\Scripts\ruff.exe check .` 和 `.venv\Scripts\ruff.exe format --check .`（规则见 `.cursor/rules/pre-push-ruff.mdc`）。

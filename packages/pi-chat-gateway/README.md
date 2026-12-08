@@ -14,10 +14,11 @@ Design: [docs/specs/2026-11-28-chat-gateway-design.md](https://github.com/zy1233
 Status: alpha, on PyPI from 1.3.0 (`pi-chat-gateway-py`, released with the agent). It is tested against the real agent with a fake chat
 platform, and each adapter is tested with hand-built events and a fake SDK client. Feishu was run
 against a live tenant on macOS on 2026-11-29 (see [Live check](#live-check-2026-11-29)). Slack has
-not met a live workspace yet. WeCom met a live tenant on 2026-12-08, for the connection: the
-sign-in, incoming messages, and the loss and recovery of the connection (Windows). How the WeCom
-client shows what the bot sends is not recorded yet. What that leaves open is under
-[Not verified](#not-verified).
+not met a live workspace yet. WeCom met a live tenant on 2026-12-08 (Windows). The sign-in,
+incoming messages, and the loss and recovery of the connection were tried. The project owner also
+used the bot in the WeCom client and reported that the turn cards, the buttons and the approvals
+look normal. One small fault: the approval of a file change shows the whole text. What stays open
+is under [Not verified](#not-verified).
 
 ## What it does
 
@@ -369,13 +370,12 @@ after the turn card was posted, so it stood below the answer; and it counted tur
 What the two reviews of PR 158 left open (none of it blocks personal mode) is kept in
 [`docs/AUDIT/REVIEW-PR158-FOLLOWUPS-2026-11-30.md`](https://github.com/zy1233/zycode/blob/main/docs/AUDIT/REVIEW-PR158-FOLLOWUPS-2026-11-30.md).
 
-- **Slack has not run against a live workspace, and WeCom has run against a live tenant for its
-  connection only** (see the bullet "WeCom, the connection" below). The adapters follow the
-  platforms' docs as read on 2026-11-29, and are tested with hand-built events and fake clients.
-  Open: the manifest above, the Socket Mode envelopes, Block Kit and `mrkdwn` as Slack shows them,
-  `chat.update` limits in a busy workspace; WeCom's stream and template-card bodies, the button
-  styles (taken as 1 primary, 2 plain, 3 danger), Markdown as the clients show it, whether stream
-  updates count against the 30 a minute, a group's `chatid` and @mention text.
+- **Slack has not run against a live workspace. WeCom has run against a live tenant for its
+  connection and for what its client shows** (see the two WeCom bullets below). The adapters
+  follow the platforms' docs as read on 2026-11-29, and are tested with hand-built events and fake
+  clients. Open: the manifest above, the Socket Mode envelopes, Block Kit and `mrkdwn` as Slack
+  shows them, `chat.update` limits in a busy workspace; for WeCom, whether stream updates count
+  against the 30 a minute, and a group's `chatid` and @mention text.
 - The credential manager on a real machine: the tests use one in memory (none of them may touch
   the runner's own). Credential Manager on Windows was tried by hand on 2026-12-03: `setup`
   stores, `status` and `run` read, a delete removes, and several entries under the service
@@ -413,6 +413,14 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   outage of hours, a take-over by a second gateway, and a start with no network. The steps to
   try them by hand are in
   [docs/handoff/2026-12-07-wecom-connection-manual-test.md](https://github.com/zy1233/zycode/blob/main/docs/handoff/2026-12-07-wecom-connection-manual-test.md).
+- WeCom, what the client shows: after the run above, the project owner reported that the turn
+  cards, the buttons and the approvals look normal in the WeCom client (Windows gateway; a live
+  tenant; a real model). That is the owner's report: the steps were not recorded. It does not
+  say which app was used (desktop or phone), and it does not name the button colours (the styles
+  are taken as 1 primary, 2 plain, 3 danger). One fault was found: the approval of a file change
+  shows the whole text. By the code, that is the new text of `write`, and the old and new text
+  of `edit`. The design asks for the path and a diff summary (design doc, section 6.1). That is
+  not built yet.
 - One writer per session (X11) is tested with real agent processes on Linux and macOS, and live
   on macOS with VS Code (extension 1.14.0 with the agent of this tree) against the gateway, both
   ways. Not with `zypi`, and not on Windows (the lock is `msvcrt.locking` there). An
