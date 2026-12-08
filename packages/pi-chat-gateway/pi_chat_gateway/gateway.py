@@ -14,8 +14,10 @@ import contextlib
 import logging
 import os
 import time
+import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 from acp.helpers import image_block, text_block
@@ -27,11 +29,12 @@ from .agent_env import agent_environment, login_shell_environment
 from .approvals import ApprovalBroker, Pending, TapResult
 from .audit import AuditLog
 from .backend import AgentPool, AgentProcess, resolve_agent_command
-from .commands import parse_command
+from .commands import BUTTON_COMMANDS, Command, parse_command
 from .config import GatewayConfig, ProjectConfig, all_secret_values
 from .identity import Authorizer, Pairing, PairResult, Sender
 from .platforms.base import ActionReply, Chat, InboundAction, InboundMessage, PlatformAdapter
-from .render.cards import Button, Card, notice_card
+from .projects import FolderError, is_direct_child, make_folder, valid_name
+from .render.cards import Button, Card, help_card, notice_card
 from .render.text import Redactor, preview, sanitize
 from .runner import Services, SessionRunner, TurnSlots, is_recent
 from .store import Binding, BindingKey, Store
@@ -240,8 +243,51 @@ class Gateway:
             return BindingKey(chat.platform, chat.chat_id, "")
         return BindingKey(chat.platform, chat.chat_id, chat.thread_id or message.message_id)
 
+    # -- projects ------------------------------------------------------------------------------
+
+    def projects(self) -> tuple[ProjectConfig, ...]:
+        """The projects of chat.toml, then the ones that the chat made (``/project new``)."""
+        return (*self.config.projects, *self._chat_projects())
+
+    def project(self, name: str) -> ProjectConfig | None:
+        """A project by its name: chat.toml first (the exact name), then the chat's own."""
+        found = self.config.project(name)
+        if found is not None or not name:
+            return found
+        wanted = name.lower()
+        return next((p for p in self._chat_projects() if p.name.lower() == wanted), None)
+
+    def _chat_projects(self) -> list[ProjectConfig]:
+        """The projects that the chat made and that are still there.
+
+        Each call looks at the folder again. A folder that is gone, or that a link now replaces,
+        is not a project; a name that chat.toml has takes the place of the chat's own.
+        """
+        root = self.config.projects_root
+        if root is None:
+            return []
+        taken = {p.name.lower() for p in self.config.projects}
+        return [
+            ProjectConfig(name, Path(path))
+            for name, path in self.store.chat_projects()
+            if name.lower() not in taken and is_direct_child(root, Path(path))
+        ]
+
     def _names(self) -> str:
-        return ", ".join(p.name for p in self.config.projects)
+        return ", ".join(p.name for p in self.projects())
+
+    def _remembered_project(self, chat: Chat, key: BindingKey) -> ProjectConfig | None:
+        """The project of a direct chat when it says none: its last choice, the one in its
+        binding, or the only one there is."""
+        chosen = self.project(self._dm_projects.get((chat.platform, chat.chat_id), ""))
+        if chosen is not None:
+            return chosen
+        binding = self.store.binding(key)
+        bound = self.project(binding.project) if binding is not None else None
+        if bound is not None:
+            return bound
+        projects = self.projects()
+        return projects[0] if len(projects) == 1 else None
 
     async def _project_for(
         self, adapter: PlatformAdapter, message: InboundMessage, key: BindingKey, command: Any
@@ -250,12 +296,10 @@ class Gateway:
         if not chat.is_dm:
             channel = self.config.channel(chat.platform, chat.chat_id)
             return (self.config.project(channel.project) if channel else None), message
-        binding = self.store.binding(key)
-        chosen = self._dm_projects.get((chat.platform, chat.chat_id))
         text = message.text.strip()
         if text.startswith("#"):
             name, _, rest = text[1:].partition(" ")
-            project = self.config.project(name)
+            project = self.project(name)
             if project is not None:
                 runner = self.runners.get(key)
                 if runner is not None and runner.busy and runner.project.name != project.name:
@@ -264,13 +308,10 @@ class Gateway:
                     return None, message
                 self._dm_projects[(chat.platform, chat.chat_id)] = project.name
                 return project, _with_text(message, rest.strip())
-        if chosen:
-            return self.config.project(chosen), message
-        if binding is not None and self.config.project(binding.project) is not None:
-            return self.config.project(binding.project), message
-        if len(self.config.projects) == 1:
-            return self.config.projects[0], message
-        if command is not None and command.name in ("help", "project"):
+        remembered = self._remembered_project(chat, key)
+        if remembered is not None:
+            return remembered, message
+        if command is not None and command.name == "help":
             return None, message
         await adapter.send_card(
             chat, notice_card(self.t, self.t("choose_project", names=self._names()))
@@ -282,13 +323,13 @@ class Gateway:
     ) -> tuple[SessionRunner | None, InboundMessage]:
         """The runner of the chat or thread, and the message without a leading ``#project``."""
         key = self._key_for(message)
-        if command is not None and command.name == "project":
-            await self._choose_project(adapter, message, key, command.arg)
+        if command is not None and command.name in ("project", "projects"):
+            await self._project_command(adapter, message, key, command)
             return None, message
         project, message = await self._project_for(adapter, message, key, command)
         if project is None:
             if command is not None and command.name == "help":
-                await adapter.send_card(message.chat, notice_card(self.t, self.t("help")))
+                await adapter.send_card(message.chat, self._help_card(message.chat, key, ()))
             return None, message
         runner = self.runners.get(key)
         if runner is None or runner.project.name != project.name:
@@ -302,16 +343,64 @@ class Gateway:
             self.runners[key] = runner
         return runner, message
 
+    async def _tell(
+        self, adapter: PlatformAdapter, chat: Chat, key: str, *, color: str = "grey", **values: Any
+    ) -> None:
+        """A notice that the gateway itself writes (no runner is needed for it)."""
+        text = self.t(key, **values)
+        await adapter.send_card(chat, notice_card(self.t, text, redact=self.redact, color=color))
+
+    async def _project_command(
+        self, adapter: PlatformAdapter, message: InboundMessage, key: BindingKey, command: Command
+    ) -> None:
+        """``/project`` and ``/projects``: list the projects, pick one, make one or forget one."""
+        chat = message.chat
+        if not chat.is_dm:
+            await self._tell_fixed_project(adapter, chat)
+            return
+        arg = command.arg.strip()
+        if command.name == "projects" or not arg:
+            await self._list_projects(adapter, chat, key)
+            return
+        verb, _, rest = arg.partition(" ")
+        verb, rest = verb.lower(), rest.strip()
+        # A project that chat.toml names "new" is still picked by its name.
+        if self.project(arg) is None and verb in ("new", "remove", "rm", "delete"):
+            if not rest:
+                await self._tell(adapter, chat, "project_usage")
+            elif verb == "new":
+                await self._new_project(adapter, message, key, rest)
+            else:
+                await self._remove_project(adapter, message, rest)
+            return
+        await self._choose_project(adapter, message, key, arg)
+
+    async def _tell_fixed_project(self, adapter: PlatformAdapter, chat: Chat) -> None:
+        channel = self.config.channel(chat.platform, chat.chat_id)
+        await self._tell(adapter, chat, "project_fixed", name=channel.project if channel else "")
+
+    async def _list_projects(self, adapter: PlatformAdapter, chat: Chat, key: BindingKey) -> None:
+        current = self._remembered_project(chat, key)
+        made = self._chat_projects()
+        lines = []
+        for project in (*self.config.projects, *made):
+            marks = []
+            if current is not None and project.name == current.name:
+                marks.append(self.t("project_mark_current"))
+            if project in made:
+                marks.append(self.t("project_mark_chat"))
+            lines.append(f"- {project.name} {' '.join(marks)}".rstrip())
+        text = self.t("projects_list", lines="\n".join(lines)) + "\n\n" + self.t("project_usage")
+        await adapter.send_card(chat, notice_card(self.t, text, redact=self.redact))
+
     async def _choose_project(
         self, adapter: PlatformAdapter, message: InboundMessage, key: BindingKey, name: str
     ) -> None:
         chat = message.chat
         if not chat.is_dm:
-            channel = self.config.channel(chat.platform, chat.chat_id)
-            fixed = channel.project if channel else ""
-            await adapter.send_card(chat, notice_card(self.t, self.t("project_fixed", name=fixed)))
+            await self._tell_fixed_project(adapter, chat)
             return
-        project = self.config.project(name.strip())
+        project = self.project(name.strip())
         if project is None:
             await adapter.send_card(
                 chat,
@@ -330,18 +419,108 @@ class Gateway:
             self.store.put_binding(Binding(key, project.name, "", binding.created_at, time.time()))
         await adapter.send_card(chat, notice_card(self.t, self.t("project_set", name=project.name)))
 
+    async def _new_project(
+        self, adapter: PlatformAdapter, message: InboundMessage, key: BindingKey, name: str
+    ) -> None:
+        """``/project new <name>``: a folder of that name under ``projects_root``, as a project.
+
+        The chat gives a name and never a path (design §4.4). Only the owner may do this; in a
+        direct chat that is everyone who gets this far, and the check is made again here.
+        """
+        chat = message.chat
+        sender = Sender(message.platform, message.tenant, message.sender_id)
+        if not self.auth.is_owner(sender):
+            self.audit.write(
+                "refused", platform=sender.platform, user=sender.user_id, command="project new"
+            )
+            return
+        root = self.config.projects_root
+        if root is None:
+            await self._tell(adapter, chat, "project_new_off", color="orange")
+            return
+        if not valid_name(name):
+            await self._tell(adapter, chat, "project_name_bad", color="orange")
+            return
+        if any(p.name.lower() == name.lower() for p in self.projects()):
+            await self._tell(adapter, chat, "project_exists", color="orange", name=name)
+            return
+        for old, _ in self.store.chat_projects():
+            if old.lower() == name.lower():
+                # A registration whose folder is gone (or is not a project any more): the new
+                # project takes its name.
+                self.store.remove_chat_project(old)
+        try:
+            made = await asyncio.to_thread(make_folder, root, name)
+        except FolderError as exc:
+            await self._tell(adapter, chat, exc.key, color="orange", name=name, error=exc.detail)
+            return
+        if not self.store.add_chat_project(name, str(made.path), time.time()):
+            await self._tell(adapter, chat, "project_exists", color="orange", name=name)
+            return
+        self.audit.write(
+            "project_created",
+            platform=sender.platform,
+            user=sender.user_id,
+            project=name,
+            created=made.created,
+        )
+        await self._tell(
+            adapter,
+            chat,
+            "project_created" if made.created else "project_adopted",
+            color="green",
+            name=name,
+        )
+        await self._choose_project(adapter, message, key, name)
+
+    async def _remove_project(
+        self, adapter: PlatformAdapter, message: InboundMessage, name: str
+    ) -> None:
+        """``/project remove <name>``: forget a project that the chat made.
+
+        Only the registration goes. The folder and its files stay: the chat can make a
+        project, never delete data. A project of chat.toml is not the chat's to remove.
+        """
+        chat = message.chat
+        sender = Sender(message.platform, message.tenant, message.sender_id)
+        if not self.auth.is_owner(sender):
+            self.audit.write(
+                "refused", platform=sender.platform, user=sender.user_id, command="project remove"
+            )
+            return
+        wanted = name.lower()
+        if any(p.name.lower() == wanted for p in self.config.projects):
+            await self._tell(adapter, chat, "project_remove_config", color="orange", name=name)
+            return
+        stored = next((n for n, _ in self.store.chat_projects() if n.lower() == wanted), None)
+        if stored is None:
+            await self._tell(adapter, chat, "project_remove_unknown", color="orange", name=name)
+            return
+        if self._project_busy(stored):
+            await self._tell(adapter, chat, "project_in_use", color="orange", name=stored)
+            return
+        self.store.remove_chat_project(stored)
+        for runner_key in [k for k, r in self.runners.items() if r.project.name == stored]:
+            runner = self.runners.pop(runner_key)
+            if runner.session_id:
+                self.router.forget(runner.session_id)
+        for chat_key, chosen in list(self._dm_projects.items()):
+            if chosen == stored:
+                del self._dm_projects[chat_key]
+        self.store.forget_project_bindings(stored)
+        await self.pool.drop(stored)
+        self.audit.write(
+            "project_removed", platform=sender.platform, user=sender.user_id, project=stored
+        )
+        await self._tell(adapter, chat, "project_removed", color="green", name=stored)
+
     async def _command(
         self, runner: SessionRunner, sender: Sender, name: str, arg: str, message: InboundMessage
     ) -> None:
         owner = self.auth.is_owner(sender)
         runner.anchor = message.message_id
         if name == "help":
-            text = self.t("help")
-            if runner.commands:
-                text += "\n" + self.t(
-                    "help_agent_commands", commands=" ".join("/" + c for c in runner.commands)
-                )
-            await runner.notify(text)
+            await runner.send(self._help_card(runner.chat, runner.key, runner.commands))
         elif name == "status":
             await runner.status()
         elif name == "btw":
@@ -352,8 +531,10 @@ class Gateway:
             self.audit.write("refused", platform=sender.platform, user=sender.user_id, command=name)
         elif name == "new":
             await runner.new_session()
-        elif name == "resume":
+        elif name == "sessions" or (name == "resume" and not arg):
             await self._resume_list(runner)
+        elif name == "resume":
+            await self._resume_number(runner, arg)
         elif name == "mode":
             await runner.set_mode(arg)
         elif name == "model":
@@ -368,19 +549,28 @@ class Gateway:
             await runner.notify(self.t("agent_failed", error=str(exc)), color="red")
             return
         if not sessions:
+            runner.listed = []
             await runner.notify(self.t("resume_none"))
             return
         now = time.time()
-        lines, buttons = [], []
+        lines, buttons, listed = [], [], []
         for index, info in enumerate(sessions[:RESUME_LIST_LIMIT], start=1):
             # The first words of a session from anywhere (VS Code, another chat): the rules of
             # posted text apply (review of PR 158, finding 12).
             raw = preview(getattr(info, "title", None) or info.session_id, 60)
             title = sanitize(raw, self.redact)
-            recent = (
-                self.t("resume_recent") if is_recent(getattr(info, "updated_at", None), now) else ""
+            tags = " ".join(
+                tag
+                for tag in (
+                    self.t("resume_current") if info.session_id == runner.session_id else "",
+                    self.t("resume_recent")
+                    if is_recent(getattr(info, "updated_at", None), now)
+                    else "",
+                )
+                if tag
             )
-            lines.append(f"{index}. {title} {recent}".rstrip())
+            lines.append(f"{index}. {title} {tags}".rstrip())
+            listed.append((info.session_id, title))
             buttons.append(
                 Button(
                     label=f"{self.t('resume_button')} {index}",
@@ -393,13 +583,40 @@ class Gateway:
                     },
                 )
             )
+        runner.listed = listed
         card = Card(
             title=f"{self.t('title')} · {self.t('resume_title')}",
             color="blue",
             blocks=("\n".join(lines),),
             buttons=tuple(buttons),
+            note=self.t("resume_hint"),
         )
         await runner.send(card)
+
+    async def _resume_number(self, runner: SessionRunner, arg: str) -> None:
+        """``/resume <number>``: the session that had this number on the last ``/sessions``."""
+        listed = runner.listed
+        if not listed:
+            await runner.notify(self.t("resume_no_list"), color="orange")
+            return
+        number = int(arg) if arg.isascii() and arg.isdigit() else 0
+        if not 1 <= number <= len(listed):
+            await runner.notify(
+                self.t("resume_bad_number", number=arg, count=len(listed)), color="orange"
+            )
+            return
+        session_id, title = listed[number - 1]
+        await runner.resume(session_id, title)
+
+    def _help_card(self, chat: Chat, key: BindingKey, agent_commands: Iterable[str]) -> Card:
+        return help_card(
+            self.t,
+            chat_id=key.chat_id,
+            thread_key=key.thread_key,
+            is_dm=chat.is_dm,
+            agent_commands=agent_commands,
+            redact=self.redact,
+        )
 
     async def _blocks(
         self, runner: SessionRunner, adapter: PlatformAdapter, message: InboundMessage
@@ -445,6 +662,8 @@ class Gateway:
             return self._tap_approval(sender, action)
         if kind == "resume":
             return await self._tap_resume(sender, action)
+        if kind == "cmd":
+            return self._tap_command(sender, action)
         return ActionReply()
 
     def _tap_approval(self, sender: Sender, action: InboundAction) -> ActionReply:
@@ -480,6 +699,36 @@ class Gateway:
             return ActionReply(toast=self.t("approval_gone"), level="warning")
         self._spawn(runner.resume(value.get("s", ""), value.get("x", "")))
         return ActionReply(toast=self.t("approval_ok"), level="success")
+
+    def _tap_command(self, sender: Sender, action: InboundAction) -> ActionReply:
+        """A tap on a button of the help card runs that command, as if the person typed it.
+
+        The command goes through ``on_message``, so it passes the same gate as typed text: the
+        person must be allowed to talk in that chat, and an owner-only command still is.
+        """
+        value = action.value
+        name, chat_id, thread = value.get("n"), value.get("c"), value.get("k")
+        # The value comes back from the platform: take only what has the shape of ours.
+        if name not in BUTTON_COMMANDS or not isinstance(chat_id, str) or not chat_id:
+            return ActionReply()
+        is_dm = value.get("d") == "1"
+        if not self.auth.may_talk(sender, chat_id, is_dm=is_dm):
+            return ActionReply(toast=self.t("approval_forbidden"), level="error")
+        thread_id = thread if isinstance(thread, str) and not is_dm else ""
+        event = action.event_id or uuid.uuid4().hex
+        message = InboundMessage(
+            platform=action.platform,
+            tenant=action.tenant,
+            chat=Chat(action.platform, chat_id, is_dm, thread_id),
+            # The card is a message of the chat: a reply to it lands in the same thread.
+            message_id=action.message_id or f"tap-{event}",
+            sender_id=action.actor_id,
+            text=f"/{name}",
+            event_id=f"cmd:{event}",
+            mentions_bot=True,  # a tap is addressed to the bot
+        )
+        self._spawn(self.on_message(message))
+        return ActionReply(toast=self.t("tap_command_ok"), level="success")
 
     def _runner_of(self, pending: Pending) -> SessionRunner | None:
         key = pending.session_key

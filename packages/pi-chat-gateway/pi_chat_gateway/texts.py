@@ -66,9 +66,37 @@ _ZH: Final[dict[str, str]] = {
     "unknown_project": "没有这个项目：{name}。可选：{names}",
     "project_set": "项目：{name}。之后的消息在这个项目里开新会话。",
     "project_fixed": "这个群绑定的项目是 {name}，不能切换。",
+    "projects_list": "项目：\n{lines}",
+    "project_mark_current": "（当前）",
+    "project_mark_chat": "（聊天里新建）",
+    "project_usage": "用法：/project <名字> 切换；/project new <名字> 新建；/project remove <名字> 取消登记。",
+    "project_new_off": (
+        "聊天里不能新建项目。要打开它，请在本机 chat.toml 的 [gateway] 里设置 "
+        "projects_root（一个已有的文件夹），再重启网关。"
+    ),
+    "project_name_bad": (
+        "项目名只能用字母、数字、下划线和短横线，以字母或数字开头，最长 40 个字符；"
+        "new、remove 这类词不能用。"
+    ),
+    "project_exists": "已经有叫 {name} 的项目。",
+    "project_created": "已新建项目 {name}。",
+    "project_adopted": "项目根目录下已经有叫 {name} 的文件夹，已把它登记为项目。",
+    "project_path_bad": (
+        "没有登记 {name}：项目根目录下的这个名字不是一个普通文件夹"
+        "（它可能是文件，或是指向别处的链接）。"
+    ),
+    "project_create_failed": "没有新建项目 {name}：{error}",
+    "project_removed": "已取消登记项目 {name}。它的文件夹和里面的文件都没有动。",
+    "project_remove_config": "{name} 写在 chat.toml 里，聊天里不能取消登记。要去掉它，请在本机改 chat.toml。",
+    "project_remove_unknown": "聊天里新建的项目中没有 {name}。",
+    "project_in_use": "项目 {name} 里有任务在运行，请等它结束后再取消登记。",
     "resume_title": "选择要恢复的会话",
     "resume_none": "这个项目还没有会话。",
     "resume_recent": "（10 分钟内有改动，可能正在别处使用）",
+    "resume_current": "（当前）",
+    "resume_hint": "也可以发 /resume <序号> 恢复。",
+    "resume_no_list": "先发 /sessions 看会话列表，再用 /resume <序号> 恢复。",
+    "resume_bad_number": "没有第 {number} 个会话。可选：1 到 {count}。",
     "resume_button": "恢复",
     "resume_done": "已恢复会话：{title}",
     "resume_failed": "没有恢复这个会话：{error}",
@@ -96,11 +124,26 @@ _ZH: Final[dict[str, str]] = {
     "state_idle": "空闲",
     "state_busy": "运行中",
     "session_none": "（还没有）",
+    "help_title": "命令",
+    "help_hint": "点下面的按钮，或直接发命令：",
     "help": (
         "直接发消息就是给 agent 派任务；任务进行中再发一条会作为补充（steer）交给它。\n"
-        "/new 开新会话 · /project <名字> 选项目 · /resume 恢复会话 · /stop 停止\n"
+        "/new 开新会话 · /sessions 会话列表 · /resume <序号> 恢复会话 · /stop 停止\n"
+        "/projects 项目列表 · /project <名字> 选项目 · /project new <名字> 新建 · "
+        "/project remove <名字> 取消登记\n"
         "/btw <问题> 旁路提问（不进入会话） · /mode ask|auto · /model · /thinking · /status"
     ),
+    "btn_cmd_new": "新会话",
+    "btn_cmd_stop": "停止",
+    "btn_cmd_status": "状态",
+    "btn_cmd_sessions": "会话列表",
+    "btn_cmd_projects": "项目列表",
+    "btn_cmd_model": "模型",
+    "tap_command_ok": "已发送",
+    "slash_not_here": (
+        "这个命令要在和应用的私聊里用。在频道里，先 @ 本应用，再写命令，例如：@应用 /status"
+    ),
+    "slash_unknown": "不认识的命令：{command}",
     "help_agent_commands": "agent 的命令：{commands}",
     "pair_ok": "已配对：你是这个机器人的所有者。",
     "pair_bad": "配对码不对或已过期。请在本机运行 zycode-chat pair 取一个新的。",
@@ -178,9 +221,42 @@ _EN: Final[dict[str, str]] = {
     "unknown_project": "No such project: {name}. Choices: {names}",
     "project_set": "Project: {name}. The next message starts a session there.",
     "project_fixed": "This group is bound to the project {name}; it cannot change.",
+    "projects_list": "Projects:\n{lines}",
+    "project_mark_current": "(current)",
+    "project_mark_chat": "(made in the chat)",
+    "project_usage": (
+        "Usage: /project <name> switches; /project new <name> makes one; "
+        "/project remove <name> forgets one."
+    ),
+    "project_new_off": (
+        "The chat cannot make projects. To allow it, set projects_root (a folder that exists) "
+        "under [gateway] in chat.toml on the machine, and restart the gateway."
+    ),
+    "project_name_bad": (
+        "A project name has letters, digits, _ and - only, starts with a letter or a digit, "
+        "and has 40 characters at most. Words such as new and remove are not allowed."
+    ),
+    "project_exists": "A project named {name} exists already.",
+    "project_created": "Made the project {name}.",
+    "project_adopted": "The project root has a folder named {name} already. It is now a project.",
+    "project_path_bad": (
+        "{name} was not made a project: in the project root, that name is not a plain folder "
+        "(it may be a file, or a link that leads elsewhere)."
+    ),
+    "project_create_failed": "Could not make the project {name}: {error}",
+    "project_removed": "Forgot the project {name}. Its folder and the files in it are untouched.",
+    "project_remove_config": (
+        "{name} is in chat.toml. The chat cannot forget it; edit chat.toml on the machine."
+    ),
+    "project_remove_unknown": "No project that the chat made is called {name}.",
+    "project_in_use": "A task runs in the project {name}. Forget it after the task ends.",
     "resume_title": "Pick a session to resume",
     "resume_none": "This project has no sessions yet.",
     "resume_recent": "(changed in the last 10 minutes: it may be open elsewhere)",
+    "resume_current": "(current)",
+    "resume_hint": "You can also send /resume <number>.",
+    "resume_no_list": "Send /sessions for the list first, then /resume <number>.",
+    "resume_bad_number": "There is no session {number}. Choose 1 to {count}.",
     "resume_button": "Resume",
     "resume_done": "Resumed: {title}",
     "resume_failed": "Could not resume the session: {error}",
@@ -214,13 +290,30 @@ _EN: Final[dict[str, str]] = {
     "state_idle": "idle",
     "state_busy": "running",
     "session_none": "(none yet)",
+    "help_title": "Commands",
+    "help_hint": "Tap a button, or send a command:",
     "help": (
         "Send a message to give the agent a task; a message sent while it works is added to "
         "the task (steer).\n"
-        "/new new session · /project <name> pick a project · /resume resume · /stop stop\n"
+        "/new new session · /sessions list the sessions · /resume <number> resume one · "
+        "/stop stop\n"
+        "/projects list the projects · /project <name> pick one · /project new <name> make one "
+        "· /project remove <name> forget one\n"
         "/btw <question> side question (not saved) · /mode ask|auto · /model · /thinking · "
         "/status"
     ),
+    "btn_cmd_new": "New",
+    "btn_cmd_stop": "Stop",
+    "btn_cmd_status": "Status",
+    "btn_cmd_sessions": "Sessions",
+    "btn_cmd_projects": "Projects",
+    "btn_cmd_model": "Model",
+    "tap_command_ok": "Sent",
+    "slash_not_here": (
+        "Use this command in a direct message with the app. In a channel, mention the app "
+        "first, then write the command, for example: @app /status"
+    ),
+    "slash_unknown": "Unknown command: {command}",
     "help_agent_commands": "Commands of the agent: {commands}",
     "pair_ok": "Paired: you are the owner of this bot.",
     "pair_bad": "Wrong or expired code. Run zycode-chat pair on the machine for a new one.",

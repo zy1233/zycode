@@ -31,7 +31,8 @@ from pi_chat_gateway.platforms.wecom import (
     parse_message,
     template_card,
 )
-from pi_chat_gateway.render.cards import Button, Card
+from pi_chat_gateway.render.cards import Button, Card, help_card
+from pi_chat_gateway.texts import Texts
 
 
 def _frame(body: dict, req_id: str = "req1") -> dict:
@@ -738,3 +739,74 @@ async def test_the_matcher_fits_the_real_error_of_websockets():
         assert wecom._websockets_noise(_loop_context(error))
     else:
         pytest.skip("websockets raises nothing here any more")
+
+
+# -- the /help card ----------------------------------------------------------------------------
+#
+# What these tests cannot show: how the WeCom clients draw this card, and whether its buttons
+# stay tappable after one tap (the platform's docs do not say).
+
+
+def _tap_frame(key: str, task_id: str = "zy1", req_id: str = "req9") -> dict:
+    return {
+        "cmd": "aibot_event_callback",
+        "headers": {"req_id": req_id},
+        "body": {
+            "msgid": f"e-{req_id}",
+            "aibotid": "bot1",
+            "chattype": "single",
+            "from": {"userid": "zhang"},
+            "event": {
+                "eventtype": "template_card_event",
+                "template_card_event": {"event_key": key, "task_id": task_id},
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_the_help_card_fits_a_template_card_and_each_button_comes_back(language: str):
+    # A long list of the agent's commands: it must not push a button off the card.
+    agent_commands = [f"skill:{'a-long-name-' * 4}{i}" for i in range(80)]
+    card = help_card(
+        Texts(language), chat_id="zhang", thread_key="", is_dm=True, agent_commands=agent_commands
+    )
+    body = template_card(card, "zy1")
+    buttons = body["button_list"]
+    assert len(buttons) == len(card.buttons) == 6, "no button is cut"
+    assert all(0 < len(b["text"]) <= 10 and len(b["key"].encode()) <= 1024 for b in buttons)
+    assert len({b["key"] for b in buttons}) == len(buttons), "each button has its own key"
+    assert 0 < len(body["main_title"]["title"]) <= 26 and len(body["sub_title_text"]) <= 112
+    assert len(markdown_of(card).encode()) <= 20_000
+    for button, expected in zip(buttons, card.buttons, strict=True):
+        action = parse_card_event(_tap_frame(button["key"]), platform_id="w")
+        assert dict(action.value) == expected.value
+        assert (action.chat_id, action.value["a"]) == ("zhang", "cmd")
+
+
+async def test_a_tap_on_the_help_card_runs_the_command_and_the_card_stays(caplog):
+    seen: list = []
+
+    class Sink:
+        async def on_message(self, message):
+            seen.append(message)
+
+        async def on_action(self, action):
+            seen.append(action)
+            return ActionReply(toast="sent", level="success")
+
+    adapter, client, _, _ = await _adapter(Sink())
+    await _say(client)
+    card = help_card(Texts("en"), chat_id="zhang", thread_key="", is_dm=True)
+    task_id = await adapter.send_card(Chat("w", "zhang", True), card)
+    text, buttons = client.calls[-2:]
+    assert text[2]["msgtype"] == "markdown" and "/status" in text[2]["markdown"]["content"]
+    body = buttons[2]["template_card"]
+    assert body["task_id"] == task_id and len(body["button_list"]) == 6
+    with caplog.at_level(logging.WARNING):
+        await client.handlers["event.template_card_event"](
+            _tap_frame(body["button_list"][2]["key"], task_id)
+        )
+    assert dict(seen[-1].value) == card.buttons[2].value
+    assert [c[0] for c in client.calls if c[0] == "update"] == [], "a command is not a decision"
+    assert caplog.records == [], "and nothing went wrong in the adapter"

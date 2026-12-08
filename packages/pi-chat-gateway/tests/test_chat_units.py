@@ -31,6 +31,7 @@ from pi_chat_gateway.logs import (
     open_private_log,
     scrub,
 )
+from pi_chat_gateway.projects import FolderError, is_direct_child, make_folder, valid_name
 from pi_chat_gateway.render.cards import approval_cards, request_text, turn_card
 from pi_chat_gateway.render.text import REDACTED, Redactor, sanitize, split_markdown, utf8_len
 from pi_chat_gateway.render.view import TurnView
@@ -133,6 +134,29 @@ def test_credentials_must_have_the_required_keys(home: Path, project: Path):
     write_private_file(home / "chat" / "credentials.toml", '[feishu-cn]\napp_id = "cli_x"\n')
     with pytest.raises(ConfigError, match="app_secret"):
         load_credentials(config)
+
+
+def test_the_chat_makes_no_projects_unless_a_root_is_set(home: Path, project: Path):
+    assert parse_config(_config_data(project), home=home).projects_root is None
+    assert parse_config(_config_data(project, projects_root=""), home=home).projects_root is None
+
+
+def test_the_projects_root_is_an_absolute_folder_that_exists(
+    home: Path, project: Path, tmp_path: Path
+):
+    root = tmp_path / "root"
+    root.mkdir()
+    config = parse_config(_config_data(project, projects_root=str(root)), home=home)
+    assert config.projects_root == root.resolve()
+    with pytest.raises(ConfigError, match="absolute"):
+        parse_config(_config_data(project, projects_root="relative/root"), home=home)
+    with pytest.raises(ConfigError, match="not a directory"):
+        parse_config(_config_data(project, projects_root=str(root / "missing")), home=home)
+    (tmp_path / "file").write_text("x", "utf-8")
+    with pytest.raises(ConfigError, match="not a directory"):
+        parse_config(_config_data(project, projects_root=str(tmp_path / "file")), home=home)
+    with pytest.raises(ConfigError, match="projects_root"):
+        parse_config(_config_data(project, projects_root=5), home=home)
 
 
 # -- pairing and authorization -----------------------------------------------------------------
@@ -238,6 +262,119 @@ def test_store_keeps_bindings(home: Path):
     key = BindingKey("p", "oc_1", "om_root")
     store.put_binding(Binding(key, "demo", "sess-1", 1.0, 2.0))
     assert Store(home).binding(key).session_id == "sess-1"
+
+
+def test_store_keeps_the_projects_that_the_chat_made(home: Path):
+    store = Store(home)
+    assert store.chat_projects() == []
+    assert store.add_chat_project("alpha", "/r/alpha", 1.0)
+    assert not store.add_chat_project("ALPHA", "/r/other", 2.0), "names ignore case"
+    assert store.add_chat_project("beta", "/r/beta", 3.0)
+    assert Store(home).chat_projects() == [("alpha", "/r/alpha"), ("beta", "/r/beta")]
+    assert not store.remove_chat_project("gamma")
+    assert store.remove_chat_project("ALPHA")
+    assert Store(home).chat_projects() == [("beta", "/r/beta")]
+    assert store.add_chat_project("Alpha", "/r/alpha2", 4.0), "a removed name is free again"
+
+
+def test_store_forgets_the_bindings_of_a_project_and_no_other(home: Path):
+    from pi_chat_gateway.store import Binding
+
+    store = Store(home)
+    one, two, three = (
+        BindingKey("p", "oc_1", ""),
+        BindingKey("p", "oc_2", ""),
+        BindingKey("p", "oc_3", "t"),
+    )
+    store.put_binding(Binding(one, "alpha", "s1", 1.0, 2.0))
+    store.put_binding(Binding(two, "demo", "s2", 1.0, 2.0))
+    store.put_binding(Binding(three, "alpha", "s3", 1.0, 2.0))
+    store.forget_project_bindings("alpha")
+    assert store.binding(one) is None and store.binding(three) is None
+    assert store.binding(two).session_id == "s2"
+
+
+# -- projects made in the chat --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name", ["alpha", "A", "a1", "my-project", "my_project", "9lives", "x" * 40]
+)
+def test_a_plain_name_is_a_project_name(name: str):
+    assert valid_name(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        " ",
+        "x" * 41,
+        "-dash",
+        "_under",
+        ".hidden",
+        "a.b",
+        "a b",
+        "a/b",
+        "a\\b",
+        "..",
+        "abc\n",
+        "\uff41\uff42\uff43",  # full-width letters
+        "\u0663",  # an Arabic-Indic digit, which ``\d`` would take
+        "na\u00efve",
+        "new",
+        "Remove",
+        "list",
+        "con",
+        "NUL",
+        "com1",
+        "LPT9",
+    ],
+)
+def test_anything_else_is_not_a_project_name(name: str):
+    assert not valid_name(name)
+
+
+def test_a_folder_is_made_or_taken_and_never_outside_the_root(tmp_path: Path):
+    root = tmp_path / "root"
+    root.mkdir()
+    made = make_folder(root, "alpha")
+    assert made.created and made.path == (root / "alpha").resolve() and made.path.is_dir()
+    again = make_folder(root, "alpha")
+    assert not again.created and again.path == made.path
+    for bad in ("../x", "a/b", "", ".", ".."):
+        with pytest.raises(FolderError) as bad_name:
+            make_folder(root, bad)
+        assert bad_name.value.key == "project_name_bad"
+    assert [p.name for p in root.iterdir()] == ["alpha"], "nothing else was made"
+    assert not (tmp_path / "x").exists()
+    (root / "file").write_text("x", "utf-8")
+    with pytest.raises(FolderError) as not_a_folder:
+        make_folder(root, "file")
+    assert not_a_folder.value.key == "project_path_bad"
+    assert (root / "file").read_text("utf-8") == "x", "the file is untouched"
+
+
+def test_no_parent_is_made_for_a_folder(tmp_path: Path):
+    root = tmp_path / "gone"
+    with pytest.raises(FolderError) as failed:
+        make_folder(root, "alpha")
+    assert failed.value.key == "project_create_failed" and failed.value.detail
+    assert not root.exists()
+
+
+def test_a_direct_child_is_a_folder_right_under_the_root(tmp_path: Path):
+    root = tmp_path / "root"
+    (root / "a" / "deep").mkdir(parents=True)
+    (root / "file").write_text("x", "utf-8")
+    assert is_direct_child(root, root / "a")
+    assert is_direct_child(root, root / "a" / ".." / "a")
+    assert is_direct_child(root / ".." / "root", root / "a"), "the root is read with its links"
+    assert not is_direct_child(root, root / "a" / "deep")
+    assert not is_direct_child(root, root), "the root is not its own child"
+    assert not is_direct_child(root, root / "file")
+    assert not is_direct_child(root, root / "missing")
+    assert not is_direct_child(root, tmp_path), "the parent of the root"
 
 
 # -- trust --------------------------------------------------------------------------------------

@@ -131,6 +131,9 @@ class SessionRunner:
         self._approval_titles: dict[str, str] = {}
         self._synced = 0  # user messages of another process that the agent took in (X11)
         self._synced_task: asyncio.Task[None] | None = None
+        # (session id, title) of the list that the last ``/sessions`` showed, so that
+        # ``/resume 3`` means the session that was number 3 on that list.
+        self.listed: list[tuple[str, str]] = []
 
     # -- sending -------------------------------------------------------------------------------
 

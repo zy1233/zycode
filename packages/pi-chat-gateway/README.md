@@ -44,9 +44,15 @@ shows a diff (not yet seen in the WeCom client). What stays open is under
   queued, ✅ when the model read it, ❌ with a note when the turn ended first.
 - **`/btw`.** A side question answered in its own card from a copy of the session, never saved
   in it (`pi/session/btw`).
-- **Commands:** `/new`, `/project <name>`, `/resume`, `/stop`, `/btw <question>` (`/btw end`),
-  `/mode ask|auto`, `/model`, `/thinking`, `/status`, `/help`. Any other `/command` goes to the
-  agent (its `/skill:<name>` commands, say).
+- **Commands.** `/help` lists them, with a button for each command that needs no argument. A
+  tap runs the command in that chat. Sessions: `/new`, `/sessions` (the sessions of the
+  project, newest first, with a **Resume** button for each; `/resume` alone shows the same list),
+  `/resume <number>` (a number of that list), `/stop`, `/status`. Projects: `/projects`,
+  `/project <name>` (switch), `/project new <name>` and `/project remove <name>` (see
+  [Projects from the chat](#projects-from-the-chat)). Others: `/btw <question>` (`/btw end`),
+  `/mode ask|auto`, `/model`, `/thinking`. Any other `/command` goes to the agent (its
+  `/skill:<name>` commands, say). Slack reads a message that starts with `/` as a command of its
+  own: see [Slack](#slack).
 - **Groups (optional).** A group listed under `[[channels]]` is bound to one project. Mention the
   bot to start; each mention starts a thread with its own session. Approvals of group sessions
   go to the owner's direct chat.
@@ -138,6 +144,7 @@ does not guard what a call reads.
 
 4. Run `zycode-chat run`, then `zycode-chat pair` in another terminal and send the code it prints
    to the bot in a direct chat: `/pair ABCD-EFGH`. The code is good for 10 minutes and one use.
+   On Slack, send `/zycode-pair ABCD-EFGH` (see [Slack](#slack)).
 
 To run it as a service, start `zycode-chat run` from a systemd user unit, a launchd agent or a
 Windows scheduled task. With `env = "login-shell"` (the default on Linux and macOS) the agents get
@@ -180,9 +187,24 @@ this manifest and install the app:
   "display_information": {"name": "zycode"},
   "features": {
     "bot_user": {"display_name": "zycode", "always_online": true},
-    "app_home": {"messages_tab_enabled": true, "messages_tab_read_only_enabled": false}
+    "app_home": {"messages_tab_enabled": true, "messages_tab_read_only_enabled": false},
+    "slash_commands": [
+      {"command": "/zycode-pair", "description": "Pair this chat with the gateway (the code of zycode-chat pair)", "should_escape": false, "usage_hint": "<code>"},
+      {"command": "/zycode-new", "description": "Start a new session in the current project", "should_escape": false},
+      {"command": "/zycode-sessions", "description": "List the sessions of the current project", "should_escape": false},
+      {"command": "/zycode-resume", "description": "Resume a session of the list", "should_escape": false, "usage_hint": "[number]"},
+      {"command": "/zycode-project", "description": "Pick a project, or create or remove one", "should_escape": false, "usage_hint": "[name | new <name> | remove <name>]"},
+      {"command": "/zycode-projects", "description": "List the projects", "should_escape": false},
+      {"command": "/zycode-stop", "description": "Stop the task that runs", "should_escape": false},
+      {"command": "/zycode-btw", "description": "Ask a side question that the session does not keep", "should_escape": false, "usage_hint": "<question> | end"},
+      {"command": "/zycode-mode", "description": "Show or change the permission mode", "should_escape": false, "usage_hint": "[ask | auto]"},
+      {"command": "/zycode-model", "description": "Show or change the model", "should_escape": false, "usage_hint": "[value]"},
+      {"command": "/zycode-thinking", "description": "Show or change the thinking level", "should_escape": false, "usage_hint": "[value]"},
+      {"command": "/zycode-status", "description": "Show the project, the session, the mode and the state", "should_escape": false},
+      {"command": "/zycode-help", "description": "List the commands", "should_escape": false}
+    ]
   },
-  "oauth_config": {"scopes": {"bot": ["app_mentions:read", "chat:write", "im:history",
+  "oauth_config": {"scopes": {"bot": ["app_mentions:read", "chat:write", "commands", "im:history",
     "im:write", "reactions:write", "files:read"]}},
   "settings": {
     "event_subscriptions": {"bot_events": ["app_mention", "message.im"]},
@@ -196,6 +218,23 @@ this manifest and install the app:
 Then **Basic Information > App-Level Tokens**: generate one with the scope `connections:write`
 (`xapp-...`); **OAuth & Permissions**: the Bot User OAuth Token (`xoxb-...`). `setup` asks for
 both. Invite the app to a channel that you list under `[[channels]]` (its id starts with `C`).
+
+**An app that you made with an earlier manifest** has no slash commands. Add the bot scope
+`commands` (**OAuth & Permissions**), add the commands (**Slash Commands**, or paste the manifest
+above again in **App Manifest**), and install the app to the workspace again: Slack asks for that
+after a change of scopes. The gateway works without the commands, but then a command needs a
+space before the slash (below).
+
+**Commands in Slack.** Slack reads a message that starts with `/` as a command of its own. A
+command that no app has gets an error from Slack, and the text does not reach the gateway. So a
+plain `/new` in a direct message does not work. There are two ways:
+
+- Use the command of the app: type `/`, and Slack lists `/zycode-new`, `/zycode-status` and the
+  others as you type. The gateway takes these in the direct message with the app only. Slack
+  allows no command in a thread, and the session of a channel is a thread. In a channel,
+  mention the app and write the command in the text: `@zycode /status`. A command of the app that
+  someone types in a channel gets a hint that only that person sees.
+- Put a space before the slash: ` /new`. Slack then sends it as a plain message.
 
 How the gateway uses Slack: a direct message to the app, or an @mention in a bound channel,
 which starts a thread (the thread is the session). Cards are Block Kit messages (a header,
@@ -225,6 +264,9 @@ How the gateway uses WeCom, by the platform's rules (its long-connection docs, r
   its own instead.
 - No reactions: a steer that is queued gets a line. No threads: a group has one current session,
   as a direct chat has (`/new` starts the next one).
+- No list of commands: WeCom has none. `/help` answers with the commands as Markdown, then a
+  card with six buttons (new session, stop, status, sessions, projects, model). A tap runs the
+  command as if you had typed it, and the card is not changed afterwards.
 - Images in direct chats are downloaded and decrypted by the SDK; WeCom sends none from groups.
 
 The adapter keeps the connection, not the SDK. SDK 1.0.2 does not connect again after a normal
@@ -261,6 +303,7 @@ show_thinking = false
 env = "login-shell"              # login-shell | inherit
 language = "zh"                  # zh | en
 credential_store = "auto"        # auto | keyring | file (rule 4)
+# projects_root = "/home/me/work/chat-projects"   # a folder that exists; see "Projects from the chat"
 
 [[projects]]
 name = "zycode"
@@ -291,10 +334,10 @@ approvers = []                   # besides the owner, who may approve there
 ```
 
 The gateway keeps its own state in `~/.zycode/chat/`: `state.sqlite` (the owner, the pairing
-codes as hashes, which chat maps to which session, the ids of handled events, and the ids of the
-cards that still change; no message text), `audit.log` (pairings, approvals, refusals) and
-`logs/` (the gateway's log and each agent's stderr, all mode 600). The conversations stay in the
-agent's session files. If the gateway stops while a turn runs or an approval waits (a crash, a
+codes as hashes, which chat maps to which session, the ids of handled events, the ids of the
+cards that still change, and the projects that the chat made; no message text), `audit.log`
+(pairings, approvals, refusals, projects made and forgotten) and `logs/` (the gateway's log and
+each agent's stderr, all mode 600). The conversations stay in the agent's session files. If the gateway stops while a turn runs or an approval waits (a crash, a
 killed process, a reboot), the turn and the request end with it; when it starts again, it marks
 those cards **interrupted**, so that no card asks for an answer that nothing waits for.
 
@@ -302,6 +345,38 @@ those cards **interrupted**, so that no card asks for an answer that nothing wai
 requests stay at INFO, and every line, tracebacks included, passes a filter that removes the
 credentials and the `access_key`, `ticket` and token parameters of a URL. The WeCom SDK logs
 through it too, without its DEBUG lines (which print every frame it receives).
+
+## Projects from the chat
+
+By default the chat can only pick a project that `chat.toml` lists. To let the owner make
+projects from the chat, set `projects_root` under `[gateway]` to an absolute path of a folder that
+exists, and restart the gateway. Use a folder that you made for this. Then, in a direct chat with
+the bot:
+
+- `/project new <name>` makes the folder `<name>` inside the root (or takes a folder of that
+  name that is there already), registers it as a project, and switches to it.
+- `/project remove <name>` forgets a project that the chat made.
+- `/projects` lists all the projects, and marks the current one and the ones that the chat made.
+
+The rules:
+
+- The chat gives a name and never a path. A name has letters, digits, `_` and `-`, starts with a
+  letter or a digit, and has 40 characters at most. The words `new`, `remove` and the like, and
+  the names of devices on Windows (`con`, `nul` and so on), are not allowed.
+- Only in a direct chat, where only the owner is heard. The gateway checks the owner once more
+  before it makes or forgets a project (a failed check is a `refused` line in the audit log). A
+  group keeps the project of its channel: `/project` there only names it.
+- The folder must be a plain folder directly inside the root. A file and a symbolic link are
+  refused (also a link to another folder of the root). So is any other link that leads out of
+  the root, a Windows junction say. The gateway looks at the folder again each time it uses the
+  project: one that is gone, or that a link now replaces, is no project.
+- `remove` forgets the project only. It never deletes the folder or a file. It does not remove a
+  project of `chat.toml` (edit that file on the machine), and it does not remove a project in
+  which a task runs.
+- The chat makes no trust decision for a project. A folder that you had there already may hold
+  extensions, skills or prompt files: they wait for trust on the machine (rule 2).
+- The audit log has a `project_created` line and a `project_removed` line. The projects that the
+  chat made are in `state.sqlite`, not in `chat.toml`.
 
 ## Live check (2026-11-29)
 
@@ -381,6 +456,15 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   clients. Open: the manifest above, the Socket Mode envelopes, Block Kit and `mrkdwn` as Slack
   shows them, `chat.update` limits in a busy workspace; for WeCom, whether stream updates count
   against the 30 a minute, and a group's `chatid` and @mention text.
+- The commands that were added on 2026-12-08 (`/sessions`, `/resume <number>`, `/projects`,
+  `/project new`, `/project remove`, the `/help` card and its buttons, and the Slack slash
+  commands). They are tested with a fake platform, real agents and hand-built events. Not tried
+  on a live platform: any of them; a tap on a button of the `/help` card on Feishu, Slack and
+  WeCom; on WeCom, whether the buttons of that card stay tappable after one tap (the docs do not
+  say); on Slack, that the workspace lists the commands of the manifest, that a plain `/new` does
+  not reach the app, and that a space before the slash makes it a message. The checks of a
+  project folder ran on Windows (symbolic links and a junction) and on Linux (symbolic links).
+  They did not run on macOS.
 - The credential manager on a real machine: the tests use one in memory (none of them may touch
   the runner's own). Credential Manager on Windows was tried by hand on 2026-12-03: `setup`
   stores, `status` and `run` read, a delete removes, and several entries under the service

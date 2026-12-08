@@ -107,6 +107,9 @@ class GatewayConfig:
     # Where the credentials are: "auto" (the credential manager, else the file), "keyring"
     # (the credential manager only) or "file" (``<home>/chat/credentials.toml`` only).
     credential_store: str = "auto"
+    # The one folder in which ``/project new <name>`` makes a folder. None: the chat makes no
+    # project. The chat gives a name, never a path (``projects.py``).
+    projects_root: Path | None = None
 
     def project(self, name: str) -> ProjectConfig | None:
         return next((p for p in self.projects if p.name == name), None)
@@ -207,6 +210,7 @@ def parse_config(
         language=language,
         update_interval=interval,
         credential_store=store,
+        projects_root=_projects_root(gateway, source),
     )
     _check_references(config, source)
     return config
@@ -368,6 +372,21 @@ def _project(item: Mapping[str, Any], source: str) -> ProjectConfig:
     if not path.is_dir():
         raise ConfigError(f"{source}: the path of project {name!r} is not a directory: {path}")
     return ProjectConfig(name=name, path=path.resolve())
+
+
+def _projects_root(gateway: Mapping[str, Any], source: str) -> Path | None:
+    raw = _str(gateway, "projects_root", "", source)
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        raise ConfigError(
+            f"{source}: projects_root must be an absolute path (it is {raw!r}). "
+            "The chat can only name a project, never a path."
+        )
+    if not path.is_dir():
+        raise ConfigError(f"{source}: projects_root is not a directory: {path}")
+    return path.resolve()
 
 
 def _platform(item: Mapping[str, Any], source: str) -> PlatformConfig:

@@ -330,6 +330,12 @@ class AgentPool:
             del self._agents[name]
             await agent.close()
 
+    async def drop(self, name: str) -> None:
+        """Stop the agent of the project *name*, if one runs (the project is gone)."""
+        agent = self._agents.pop(name, None)
+        if agent is not None:
+            await agent.close()
+
     async def close_all(self) -> None:
         agents, self._agents = list(self._agents.values()), {}
         await asyncio.gather(*(agent.close() for agent in agents), return_exceptions=True)

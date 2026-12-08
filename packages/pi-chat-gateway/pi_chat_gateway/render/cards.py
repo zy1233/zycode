@@ -7,10 +7,11 @@ that came from the agent is passed through ``sanitize`` here, so no adapter can 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..commands import BUTTON_COMMANDS
 from ..texts import Texts
 from .diff import diff_lines, read_edits
 from .text import Redactor, guard, preview, sanitize, split_markdown, tail, utf8_len
@@ -304,4 +305,37 @@ def notice_card(
         color=color,
         blocks=(body,),
         summary=preview(body, 60),
+    )
+
+
+def help_card(
+    t: Texts,
+    *,
+    chat_id: str,
+    thread_key: str,
+    is_dm: bool,
+    agent_commands: Iterable[str] = (),
+    redact: Redactor | None = None,
+) -> Card:
+    """The commands as text, and a button for each one that needs no argument.
+
+    A tap comes back as ``a="cmd"`` with the name of the command; ``Gateway._tap_command`` runs
+    it as if the person had typed it. The value names the chat and the thread, so that the
+    command lands where the card is. The names of the agent's commands come from the agent:
+    they are sanitized like any other text of the agent.
+    """
+    text = t("help")
+    names = " ".join("/" + name for name in agent_commands)
+    if names:
+        text += "\n" + t("help_agent_commands", commands=names)
+    where = {"a": "cmd", "c": chat_id, "k": thread_key, "d": "1" if is_dm else "0"}
+    return Card(
+        title=f"{t('title')} · {t('help_title')}",
+        color="blue",
+        blocks=(sanitize(t("help_hint"), redact), sanitize(text, redact)),
+        buttons=tuple(
+            Button(label=t(f"btn_cmd_{name}"), value={**where, "n": name})
+            for name in BUTTON_COMMANDS
+        ),
+        summary=t("help_title"),
     )

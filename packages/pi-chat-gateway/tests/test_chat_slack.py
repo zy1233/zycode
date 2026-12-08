@@ -6,25 +6,33 @@ envelopes look like this there, and the scopes of the README's manifest are enou
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("slack_sdk")
 
+from pi_chat_gateway.commands import COMMANDS, NATIVE_PREFIX
 from pi_chat_gateway.config import PlatformConfig
 from pi_chat_gateway.platforms.base import ActionReply, Chat, ImageRef
+from pi_chat_gateway.platforms.kinds import SLACK_STEPS
 from pi_chat_gateway.platforms.slack import (
     LIVE_INTERVAL,
     MAX_BLOCKS,
     SlackAdapter,
     blocks_of,
+    manifest_commands,
     mrkdwn,
     parse_action,
     parse_event,
+    parse_slash,
 )
-from pi_chat_gateway.render.cards import Button, Card
+from pi_chat_gateway.render.cards import Button, Card, help_card
+from pi_chat_gateway.texts import Texts
 
 BOT = "UBOT"
 
@@ -175,10 +183,12 @@ class _Web:
 class _Socket:
     def __init__(self) -> None:
         self.acks: list[str] = []
+        self.responses: list = []
         self.socket_mode_request_listeners: list = []
 
     async def send_socket_mode_response(self, response) -> None:
         self.acks.append(response.envelope_id)
+        self.responses.append(response)
 
     async def connect(self) -> None:
         return None
@@ -267,3 +277,190 @@ def test_a_section_stays_within_3000_characters_after_the_escape():
 def test_the_notification_text_cannot_mention_anyone():
     _, text = blocks_of(Card(title="t", summary="<!channel> look <@U1>"))
     assert "<" not in text and "&lt;!channel&gt;" in text
+
+
+# -- slash commands -----------------------------------------------------------------------------
+#
+# What these tests cannot show: that a live workspace lists the commands of the manifest, sends
+# this envelope for them, and takes the acknowledgement as an answer that only the sender sees.
+
+
+def _slash(command: str = "/zycode-new", text: str = "", channel: str = "D1", **extra) -> dict:
+    return {
+        "team_id": "T1",
+        "channel_id": channel,
+        "user_id": "U1",
+        "command": command,
+        "text": text,
+        "trigger_id": "trig9",
+        "response_url": "https://hooks.slack.com/commands/T1/1/x",
+        **extra,
+    }
+
+
+def test_a_slash_command_is_the_message_that_the_person_would_have_typed():
+    message = parse_slash(_slash("/zycode-project", "new alpha"), platform_id="s")
+    assert message.text == "/project new alpha"
+    assert message.chat == Chat("s", "D1", True, "")
+    assert (message.sender_id, message.tenant) == ("U1", "T1")
+    assert message.event_id == "cmd:trig9" and message.mentions_bot
+    assert message.message_id == "D1:cmd-trig9"
+    for command, text, typed in (
+        ("/zycode-new", "", "/new"),
+        ("/zycode-status", "   ", "/status"),
+        ("/zycode-btw", "  why?  ", "/btw why?"),
+        ("/zycode-mode", "auto", "/mode auto"),
+        ("/ZYCODE-Help", "", "/help"),
+        ("/status", "", "/status"),  # a workspace that registered the bare name
+    ):
+        assert parse_slash(_slash(command, text), platform_id="s").text == typed
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        _slash(channel="C1"),  # a channel: its session is a thread, and a thread takes no command
+        _slash(channel="G1"),  # a private channel, or a direct message with several people
+        _slash(channel=""),
+        _slash("/zycode-nope"),  # none of ours
+        _slash("/deploy"),  # the command of another app
+        _slash("/zycode-"),
+        _slash(user_id=""),
+    ],
+)
+def test_what_the_gateway_does_not_take_as_a_command_is_not_handed_over(payload):
+    assert parse_slash(payload, platform_id="s") is None
+
+
+class _Sink:
+    """What the gateway is to the adapter: it keeps what it gets, and it has its words."""
+
+    def __init__(self, language: str = "en") -> None:
+        self.t = Texts(language)
+        self.messages: list = []
+
+    async def on_message(self, message) -> None:
+        self.messages.append(message)
+
+    async def on_action(self, action) -> ActionReply:
+        return ActionReply()
+
+
+async def _send_slash(adapter: SlackAdapter, payload: dict, envelope_id: str = "env7") -> None:
+    request = SimpleNamespace(type="slash_commands", envelope_id=envelope_id, payload=payload)
+    await adapter._on_request(None, request)
+    await asyncio.gather(*adapter._tasks)
+
+
+async def test_a_command_of_ours_is_acknowledged_with_no_text_and_then_handed_over():
+    adapter, _, socket = _adapter()
+    sink = _Sink()
+    await adapter.start(sink)
+    await _send_slash(adapter, _slash("/zycode-status"))
+    (response,) = socket.responses
+    assert response.envelope_id == "env7"
+    assert response.payload is None, "its answer is a card in the chat, not this reply"
+    assert [m.text for m in sink.messages] == ["/status"]
+
+
+async def test_a_slash_command_is_acknowledged_before_the_gateway_hears_of_it():
+    adapter, _, socket = _adapter()
+    acknowledged: list[int] = []
+
+    class Sink(_Sink):
+        async def on_message(self, message) -> None:
+            acknowledged.append(len(socket.responses))
+
+    await adapter.start(Sink())
+    await _send_slash(adapter, _slash())
+    assert acknowledged == [1], "Slack wants the acknowledgement within 3 seconds"
+
+
+@pytest.mark.parametrize("language", ["en", "zh"])
+@pytest.mark.parametrize(
+    ("payload", "key"),
+    [
+        (_slash(channel="C1"), "slash_not_here"),
+        (_slash(channel="G1"), "slash_not_here"),
+        (_slash("/zycode-nope"), "slash_unknown"),
+        (_slash("/deploy"), "slash_unknown"),
+    ],
+)
+async def test_a_command_that_the_gateway_does_not_take_gets_a_hint_that_only_the_sender_sees(
+    payload: dict, key: str, language: str
+):
+    adapter, _, socket = _adapter()
+    sink = _Sink(language)
+    await adapter.start(sink)
+    await _send_slash(adapter, payload)
+    (response,) = socket.responses
+    assert response.payload == {
+        "response_type": "ephemeral",  # "in_channel" would show it to everyone
+        "text": sink.t(key, command=payload["command"]),
+    }
+    assert sink.messages == []
+
+
+async def test_the_hint_cannot_mention_anyone():
+    adapter, _, socket = _adapter()
+    await adapter.start(_Sink())
+    await _send_slash(adapter, _slash("/zycode-<!channel>"))
+    (response,) = socket.responses
+    assert "<" not in response.payload["text"] and "&lt;!channel&gt;" in response.payload["text"]
+
+
+async def test_a_command_without_a_gateway_to_hear_it_is_still_acknowledged():
+    adapter, _, socket = _adapter()
+    await _send_slash(adapter, _slash("/zycode-nope"))
+    (response,) = socket.responses
+    assert response.payload["response_type"] == "ephemeral"
+    assert "/zycode-nope" in response.payload["text"], "the words of the default language"
+
+
+def test_the_manifest_has_one_slash_command_for_each_gateway_command():
+    entries = manifest_commands()
+    assert [e["command"] for e in entries] == [f"/{NATIVE_PREFIX}{c.name}" for c in COMMANDS]
+    assert len(entries) <= 50, "the most that an app may have"
+    for entry in entries:
+        assert re.fullmatch(r"/[a-z0-9_-]{1,31}", entry["command"]), "32 characters at most"
+        assert 0 < len(entry["description"]) <= 2000
+        assert len(entry.get("usage_hint", "")) <= 1000
+        assert entry["should_escape"] is False, "else Slack turns @name into <@U...>"
+        assert set(entry) <= {"command", "description", "usage_hint", "should_escape"}, (
+            "no url: Socket Mode delivers the commands"
+        )
+
+
+README = Path(__file__).resolve().parents[1] / "README.md"
+
+
+def _readme_manifest() -> dict:
+    text = README.read_text("utf-8")
+    section = text[text.index("### Slack") :]
+    match = re.search(r"```json\n(.*?)\n```", section, re.S)
+    assert match, "the Slack section of the README shows the manifest"
+    return json.loads(match.group(1))
+
+
+def test_the_manifest_of_the_readme_is_the_one_that_the_adapter_expects():
+    manifest = _readme_manifest()
+    assert manifest["features"]["slash_commands"] == manifest_commands()
+    scopes = manifest["oauth_config"]["scopes"]["bot"]
+    assert "commands" in scopes, "slash commands need this scope"
+    assert manifest["settings"]["socket_mode_enabled"] is True
+    assert manifest["features"]["app_home"]["messages_tab_read_only_enabled"] is False
+    named = f"{', '.join(scopes[:-1])} and {scopes[-1]}"
+    assert named in " ".join(SLACK_STEPS.split()), "the steps of setup name the same scopes"
+
+
+def test_the_help_card_has_buttons_that_come_back_as_commands():
+    card = help_card(Texts("en"), chat_id="D1", thread_key="", is_dm=True)
+    blocks, _ = blocks_of(card)
+    assert blocks[-1]["type"] == "actions"
+    buttons = blocks[-1]["elements"]
+    assert len(buttons) == len(card.buttons) == 6
+    assert len({b["action_id"] for b in buttons}) == len(buttons)
+    assert all(len(b["text"]["text"]) <= 75 and len(b["value"]) <= 2000 for b in buttons)
+    action = parse_action(_tap(json.loads(buttons[2]["value"])), platform_id="s")
+    assert dict(action.value) == card.buttons[2].value
+    assert action.value["a"] == "cmd" and action.chat_id == "D1"
