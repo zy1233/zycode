@@ -65,7 +65,7 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 - [x] Anthropic Messages API（`provider = "anthropic"`）：`budget_tokens` 按级别，`max_tokens = budget + 8192`；`signature` 往返；系统提示词与滑动断点的 Prompt Caching；连续的工具结果合并为一条 user 消息；`refusal` 记为失败，ACP 停止原因为 `refusal`。
 - [x] Gemini：OpenAI 兼容层的 `thinking_format = "gemini"`（`extra_body.google.thinking_config`；Google 的主机自动选用，Gemini 2.5 除外；`<thought>` 标签拆分）；原生 Gemini API（`provider = "google_genai"`，也认 `google`、`gemini`）：`thinkingConfig`（Gemini 3 用 `thinkingLevel`，2.x 用 `thinkingBudget`）、函数调用的 `thoughtSignature` 往返、`SAFETY` 等结束原因记为失败。
 - [x] 重试：408、429、500、502、503、504、529 在首字节前重试，读 `Retry-After`（与 Python 的 `_RETRYABLE_STATUS` 相同）。
-- [ ] DeepSeek 官方 API：关闭时明确发 `thinking: disabled`，开启时回放 `reasoning_content`；`replay_reasoning` 与 400/422 降级（Invariant 5 的其余部分）。
+- [x] DeepSeek 官方 API（2026-12-08，`zycode-llm/src/openai.rs`）：没有 `base_url`（再看 `DEEPSEEK_API_BASE`）或主机在 `deepseek.com` 上时是官方 API，否则是网关。官方 API：思考关闭（或模型不推理）时发 `thinking: {"type": "disabled"}`，打开时发 `{"type": "enabled"}` 与 `reasoning_effort`（`xhigh` 以下都是 `high`，`xhigh` 与 `max` 是 `max`）；网关不发思考参数。默认端点 `https://api.deepseek.com/v1`。回放：官方 API 总是回放，别的端点在模型条目的 `replay_reasoning = true` 时回放；每条 assistant 消息带 `reasoning_content`（没有思考时是空字符串），有工具调用的消息 `content` 是 `""` 而不是 `null`。降级：端点在第一个数据块之前回答 400 或 422 且文字里有 `reasoning_content` 时，立即不带思考再问一次（不算重试）；这次成功后，本进程对这个端点与模型不再回放，并记一条警告。官方 API 不降级。测试：`openai.rs` 的单元测试、`tests/openai_stream.rs` 的假服务器测试（拒绝、别的 400、再次拒绝、不回放）、6 个新的 provider 向量。没有验证：真实的 DeepSeek 官方 API（没有 key）。
 - [ ] 结构化输出（Invariant 7）。
 - [x] 真实模型的端到端检查：脚本 `scripts/pi_rust_real_check.py`（经 ACP 驱动 `pi-rust` 与 Python agent，任务 `tools` / `edit` / `resume` / `cancel` / `cross`；`--self-test` 用内置假模型，2026-12-03 两个 agent 10/10 通过）。步骤见 `docs/handoff/2026-12-03-pi-rust-real-model-check.md`；结果见下面的"真实模型检查"。
 - [x] TLS 根证书：`SSL_CERT_FILE`，否则 `SSL_CERT_DIR`，替换内置根证书（与 httpx 的 `trust_env` 相同）；都没有设时用 `webpki-roots`（与 certifi 同为 Mozilla 根证书）。真实模型检查发现了这个错误：重签 TLS 的代理后面，`pi-rust` 的每个请求都失败（`UnknownIssuer`），Python agent 正常。请求失败的文字现在带上原因链（`zycode-llm/src/http.rs`，测试 `crates/zycode-llm/tests/tls_roots.rs`）。
@@ -92,7 +92,7 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 - 思考内容：OpenRouter 在 `reasoning` 字段返回（不是 `reasoning_content`），并且流式返回：`tools` 任务里 `pi-rust` 收到 24 / 54 个 `agent_thought_chunk`，Python 收到 39 / 63 个（DeepSeek / Qwen）。两个 agent 都发 `reasoning_effort`，OpenRouter 接受。
 - 网络密钥：`pi-rust` 不发 `Authorization` 头，Python 发占位值 `key-added-by-proxy`；两者都成功，所以代理会替换已有的 `Authorization` 头。
 - 没有检查：OpenAI、Anthropic、Gemini 的模型（这个 key 不能用）；原生 Anthropic 与 Gemini API（没有这些厂商的 key）。
-- 验收：`tests/conformance/providers/` 的向量全过。Rust 的消费者是 `crates/zycode-llm/tests/conformance.rs`（2026-12-08）：12 个向量里 11 个通过；没有通过的是 `deepseek_official_off_explicitly_disables`（上面 DeepSeek 官方 API 一项），测试里列为已知缺口。缺口通过时、出现测试不认识的键时，测试失败。Python 测试里另外两项（`StreamFn` 不抛异常、`reasoning_content` 的 400 降级）不是向量，没有 Rust 对应项。
+- 验收：`tests/conformance/providers/` 的向量全过。Rust 的消费者是 `crates/zycode-llm/tests/conformance.rs`（2026-12-08）：18 个向量全部通过，已知缺口表是空的。缺口通过时、出现测试不认识的键时，测试失败。Python 测试里另外两项不是向量：`StreamFn` 不抛异常在 Rust 里由类型保证（流只发事件）；`reasoning_content` 的 400/422 降级由 `crates/zycode-llm/tests/openai_stream.rs` 测试。
 
 ### M2.2 权限与工具契约
 
@@ -145,7 +145,7 @@ PI_ACP_CONTRACT_COMMAND="$PWD/target/release/pi-rust" \
 | 2 | 系统提示词 | 没有 pi 文档的几行（`pi-rust` 不带文档）、技能、`<git_status>`、`SYSTEM.md` / `APPEND_SYSTEM.md` 与 `agent.toml` 的提示词设置 | M2.3 |
 | 3 | 权限模式 | 没有 Auto。`agent.toml` 的 `auto`、`_meta.autoMode`、`pi/yolo_mode_changed` 的 `auto` 都按 `ask` 处理（fail closed，与 9b 同向）；`mode` 选项与 `availableModes` 列 `ask`，当前模式不是 `ask` 时也列当前模式（Python 的 `_listed`） | M2.4 |
 | 4 | 扩展项 | 没有 X9 steer、X10 `/btw`；`initialize` 的 `pi/capabilities` 只有 `singleWriter` 与 `toolName`（X12），客户端据此关掉 X9 与 X10。有 X1 `pi/session/delete` 与 X11 单写者锁（见第 16 项）。客户端在 `session/new` / `session/load` / `session/resume` 给的 `mcpServers` 不连接；会话建好后（回答之后）发一条提示，只列名字（`mcp_notice.py` 的文字，去掉安装 `pi-mcp-py` 的建议：`pi-rust` 不能装 Python 扩展） | M2.3 |
-| 5 | Provider | 有 OpenAI 格式（`openai`，以及当作网关的 `deepseek`）、Anthropic、Gemini（OpenAI 兼容层与原生 API）。还没有 DeepSeek 官方 API 的 `thinking: disabled`、`reasoning_content` 回放与降级 | M2.1 |
+| 5 | Provider | 有 OpenAI 格式（`openai`；`deepseek` 的官方 API 与网关）、Anthropic、Gemini（OpenAI 兼容层与原生 API）。DeepSeek 的思考参数、`reasoning_content` 回放与降级与 Python 相同（见 M2.1）。不同：`pi-rust` 自己把消息转成请求，所以没有 Python 的保护“LangChain 的消息与请求条目数不同时不回放”；警告的文字不同 | 接受 |
 | 10 | Gemini 原生 API | `pi-python` 只经 LangChain 的 `init_chat_model` 访问 `google_genai`，不发思考参数；`pi-rust` 按 Invariant 5 发 `thinkingConfig`。工具参数的 schema 只留 Gemini 接受的键；失败的工具结果发 `{"error": …}`，其他发 `{"output": …}`；密钥读 `GOOGLE_API_KEY`，再读 `GEMINI_API_KEY` | 接受 |
 | 11 | Gemini 签名 | OpenAI 兼容层上，`pi-rust` 记下 `tool_calls[].extra_content.google.thought_signature` 并原样发回（存为工具调用的 `thoughtSignature`，pi-ai 的字段名；Python 读这类会话时保留该键）。`pi-python` 不发回 | 接受 |
 | 12 | Anthropic | 关闭思考且调用方未给值时 `max_tokens` 为 8192（LangChain 按模型选值）；没有 `signature` 的思考块（来自别的 provider）不发；失败消息里的工具调用、空的文本块不发（API 会拒绝）。`pi-python` 照发，会得到 400 | 接受 |

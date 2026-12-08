@@ -5,8 +5,9 @@
 //! translates each one to what `pi-rust` sends or reads on the wire:
 //!
 //! - `thinking_gating`: the request body of `request_body` (OpenAI format or Anthropic). A
-//!   LangChain keyword argument is a key at the root of the body; `extra_body` merges into
-//!   the root too (the OpenAI SDK does the same).
+//!   LangChain keyword argument is a key at the root of the body, and the keys of its
+//!   `extra_body` are keys at the root too (the OpenAI SDK merges them there). The body of
+//!   `pi-rust` is already the wire, so only the expected arguments are merged.
 //! - `usage_accumulation`: a stream from a fake server in the vector's `format`. A chunk is
 //!   LangChain `usage_metadata`; Anthropic's wire `input_tokens` excludes the cached tokens,
 //!   so the translation takes them out again.
@@ -30,10 +31,7 @@ use zycode_llm::{AnthropicStream, OpenAiStream, anthropic, openai};
 
 /// Vectors that `pi-rust` does not pass yet, with the plan item that closes each one
 /// (`docs/specs/2026-12-03-pi-rust-v1-plan.md`).
-const GAPS: &[(&str, &str)] = &[(
-    "deepseek_official_off_explicitly_disables",
-    "M2.1: the DeepSeek official API (`thinking: disabled` when thinking is off)",
-)];
+const GAPS: &[(&str, &str)] = &[];
 
 fn vectors() -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -124,20 +122,22 @@ fn check_thinking(vec: &Value) -> Result<(), String> {
         Some(zycode_llm::Format::OpenAi) => openai::request_body(&model, &context, &options),
         other => return Err(format!("no request body for format {other:?}")),
     };
-    // The body with `extra_body` merged into the root, as the OpenAI SDK sends it.
-    let mut root: Map<String, Value> = body.as_object().unwrap().clone();
-    if let Some(Value::Object(extra)) = root.remove("extra_body") {
-        root.extend(extra);
-    }
+    let root = body.as_object().unwrap();
     if let Some(expected) = vec.get("expected_kwargs") {
-        for (key, value) in expected.as_object().unwrap() {
+        // The keyword arguments as the OpenAI SDK sends them: `extra_body` merged into the
+        // root.
+        let mut wire: Map<String, Value> = expected.as_object().unwrap().clone();
+        if let Some(Value::Object(extra)) = wire.remove("extra_body") {
+            wire.extend(extra);
+        }
+        for (key, value) in &wire {
             if root.get(key) != Some(value) {
                 return Err(format!("{key}: want {value}, body has {:?}", root.get(key)));
             }
         }
         let extra: Vec<&str> = THINKING_KEYS
             .into_iter()
-            .filter(|k| body.get(*k).is_some() && !expected.as_object().unwrap().contains_key(*k))
+            .filter(|k| root.contains_key(*k) && !wire.contains_key(*k))
             .collect();
         if !extra.is_empty() {
             return Err(format!("unexpected thinking keys {extra:?} in {body}"));
@@ -170,6 +170,12 @@ fn check_thinking(vec: &Value) -> Result<(), String> {
 
 #[test]
 fn thinking_gating_vectors() {
+    // The Python consumer removes it; a test here cannot (another thread may read the
+    // environment), and with it the DeepSeek vectors without `base_url` mean another endpoint.
+    assert!(
+        std::env::var_os("DEEPSEEK_API_BASE").is_none(),
+        "unset DEEPSEEK_API_BASE: the vectors assume DeepSeek's default endpoint"
+    );
     let vectors = vectors();
     let section = vectors["thinking_gating"].as_array().unwrap();
     let all: Vec<String> = section
