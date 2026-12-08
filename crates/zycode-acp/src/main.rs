@@ -40,6 +40,23 @@ fn main() {
     std::process::exit(code);
 }
 
+/// The mock model of `PI_USE_MOCK=1`. `PI_TEST_TOOL_CALL` (the JSON of
+/// `packages/pi-agent-cli/tests/_tool_agent.py`) makes it call one tool in each turn that has
+/// no tool result yet; the tool tests over stdio use it. A value that does not parse is
+/// reported and the mock model answers as usual.
+fn mock_stream() -> zycode_llm::MockStream {
+    let Ok(text) = std::env::var("PI_TEST_TOOL_CALL") else {
+        return zycode_llm::MockStream::new();
+    };
+    match zycode_llm::mock::ScriptedCall::parse(&text) {
+        Ok(call) => zycode_llm::MockStream::with_tool_call(call),
+        Err(error) => {
+            tracing::error!(%error, "PI_TEST_TOOL_CALL is not a tool call; it is not used");
+            zycode_llm::MockStream::new()
+        }
+    }
+}
+
 async fn serve(home: std::path::PathBuf) -> i32 {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -56,7 +73,7 @@ async fn serve(home: std::path::PathBuf) -> i32 {
     let conn = Arc::new(Connection::new(tx));
     let mock = std::env::var("PI_USE_MOCK").as_deref() == Ok("1");
     let stream_fn: Arc<dyn StreamFn> = if mock {
-        Arc::new(zycode_llm::MockStream)
+        Arc::new(mock_stream())
     } else {
         Arc::new(zycode_llm::ProviderRouter::default())
     };

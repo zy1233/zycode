@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Cross-language provider adapter contract vectors (Invariants 4-7, thinking gating, usage max, cross-provider transform_messages).",
+  "description": "Cross-language provider adapter contract vectors (Invariants 4-7, thinking gating, usage max, cross-provider transform_messages). Usage chunks are LangChain usage_metadata (input_tokens includes the cached tokens); format names the wire format a consumer that reads the provider's own stream must build from them.",
   "thinking_gating": [
     {
       "id": "openai_reasoning_false_never_injects",
@@ -60,6 +60,7 @@
   "usage_accumulation": [
     {
       "id": "anthropic_complementary_split",
+      "format": "anthropic",
       "chunks": [
         {
           "input_tokens": 200,
@@ -77,6 +78,7 @@
     },
     {
       "id": "vllm_cumulative_snapshots_take_per_field_max",
+      "format": "openai",
       "chunks": [
         {"input_tokens": 12, "output_tokens": 1, "total_tokens": 13, "output_token_details": {"reasoning": 0}},
         {"input_tokens": 12, "output_tokens": 2, "total_tokens": 14, "output_token_details": {"reasoning": 1}},

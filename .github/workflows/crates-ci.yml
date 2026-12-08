@@ -4,8 +4,10 @@ name: Daemon & Protocol Crates CI
 # and the Phase 2 pi-rust crates (zycode-core, -llm, -tools, -harness, -acp).
 # Enforces formatting, clippy (-D warnings), RM-1/RM-2/RM-3/RM-7 conformance & integration tests
 # across Linux, macOS, and Windows, plus real pi-python ACP worker E2E on Linux and the shared
-# ACP stdio contract and the single-writer checks (X11, also with pi-python on the same chat) run
-# against the pi-rust binary on Linux. On Linux the official TypeScript AHP client also drives the
+# ACP stdio contract, the tool calls over stdio (permission and cancel; not Auto, which pi-rust
+# does not have yet) and the single-writer checks (X11, also with pi-python on the same chat) run
+# against the pi-rust binary on Linux. The Rust tests also read tests/conformance/providers and
+# tests/conformance/coding_tools. On Linux the official TypeScript AHP client also drives the
 # daemon's AHP endpoint (VS Code Agents window; docs/specs/2026-12-05-ahp-host-design.md).
 
 on:
@@ -17,8 +19,11 @@ on:
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
       - "tests/conformance/jsonl_v3/**"
+      - "tests/conformance/providers/**"
+      - "tests/conformance/coding_tools/**"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
+      - "packages/pi-agent-cli/tests/test_acp_stdio_tools.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/file_lock.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/jsonl_storage.py"
       - ".github/workflows/crates-ci.yml"
@@ -31,8 +36,11 @@ on:
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
       - "tests/conformance/jsonl_v3/**"
+      - "tests/conformance/providers/**"
+      - "tests/conformance/coding_tools/**"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
+      - "packages/pi-agent-cli/tests/test_acp_stdio_tools.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/file_lock.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/jsonl_storage.py"
       - ".github/workflows/crates-ci.yml"
@@ -108,13 +116,14 @@ jobs:
         # Every test binary runs, also after one fails (a Windows failure hid the rest once).
         run: cargo test --workspace --no-fail-fast
 
-      - name: ACP stdio contract and single writer against pi-rust (Linux)
+      - name: ACP stdio contract, tool calls and single writer against pi-rust (Linux)
         if: matrix.os == 'ubuntu-24.04'
         shell: bash
         run: |
           cargo build --manifest-path crates/Cargo.toml --bin pi-rust
           PI_ACP_CONTRACT_COMMAND="$PWD/crates/target/debug/pi-rust" \
             python -m pytest packages/pi-agent-cli/tests/test_acp_stdio_contract.py \
+            packages/pi-agent-cli/tests/test_acp_stdio_tools.py \
             packages/pi-agent-cli/tests/test_acp_single_writer.py -v -p no:cacheprovider
 
       - name: Setup Node for the AHP conformance test (Linux)

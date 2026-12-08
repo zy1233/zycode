@@ -12,8 +12,8 @@ This suite defines the **shared contract surface** that both `pi-python` and fut
 | [`jsonl_v3/`](jsonl_v3/) | **JSONL v3** bidirectional byte compatibility, tree branching, compaction, extra-field preservation | Python (`pi-agent-harness`), future `zycode-harness` |
 | [`auto_mode/`](auto_mode/) | **Auto Mode** floor rules & red-team corpus (Invariants 8, 9b–9d; references `packages/pi-agent-cli/tests/data/auto_corpus`) | Python (`pi-agent-cli`), future `zycode-safety` |
 | [`acp/`](acp/) | **Standard ACP** + `X9` `steer` + `X10` `/btw` over real stdio (`PI_ACP_CONTRACT_COMMAND`) | Python (`pi-agent-cli`), frozen `zycode-agent`, future `zycode-acp` |
-| [`coding_tools/`](coding_tools/) | **7 built-in coding tools** (`read`/`write`/`edit`/`bash`/`grep`/`find`/`ls`) boundaries & Invariant 8 `ToolAnnotations` | Python (`pi_agent_core`), future `zycode-tools` |
-| [`providers/`](providers/) | **Provider adapters**: Invariants 4–7, thinking gating, `reasoning_content` 400 downgrade cache, cross-provider `transform_messages` | Python (`pi_agent_core`), future `zycode-llm` |
+| [`coding_tools/`](coding_tools/) | **7 built-in coding tools** (`read`/`write`/`edit`/`bash`/`grep`/`find`/`ls`) boundaries & Invariant 8 `ToolAnnotations` | Python (`test_coding_tools_conformance.py`), Rust (`crates/zycode-tools/tests/conformance.rs`) |
+| [`providers/`](providers/) | **Provider adapters**: Invariants 4–7, thinking gating, `reasoning_content` 400 downgrade cache, cross-provider `transform_messages` | Python (`test_provider_conformance.py`), Rust (`crates/zycode-llm/tests/conformance.rs`; known gaps listed in its `GAPS`) |
 | [`mcp/`](mcp/) | **MCP** `ClientMcpServer` hand-over, `mcp__<server>__<tool>` naming, deferred exposure | Python (`pi-agent-cli` / `pi-mcp`), future `zycode-mcp` |
 | [`daemon/`](daemon/) | **RM-1** `daemon_epoch` + `event_seq` + `gap: true` `SessionStateSnapshot` overflow & **RM-3** `zycode/workspace/*` Project Trust gate (0 `git` subprocesses on untrusted repos) | Python trust gates today; Phase 1 `zycode-daemon` & `zycode-client` |
 | [`benchmarks/bench_agent.py`](benchmarks/bench_agent.py) | **RM-5** cold vs warm startup (5-run median) & session listing benchmark harness aligned with §4.1 Route A thresholds | `pi-python`, frozen `zycode-agent`, future `pi-rust` |
@@ -25,6 +25,9 @@ This suite defines the **shared contract surface** that both `pi-python` and fut
 ```bash
 # Python conformance suite (also part of root pytest / ci.yml)
 .venv/bin/pytest tests/conformance -v
+
+# Rust consumers of providers/ and coding_tools/ (also part of crates-ci.yml)
+(cd crates && cargo test -p zycode-llm --test conformance && cargo test -p zycode-tools --test conformance)
 
 # Rust RM-7 home-dir conformance vectors (also part of tui-ci.yml / tui_baseline.toml)
 (cd tui && cargo test -p pi-home)
