@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **The folder picker of the Agents window (AHP)**: `resourceResolve` and `resourceList` also show folders the user trusted (the daemon's trust store, with a fingerprint that still matches), the working directories of the daemon's sessions, and the start folder in `<home>/daemon/ahp-folder.json`; before, only the home directory. A real folder outside the home directory, such as one on another drive, no longer shows as "does not exist" in VS Code once it is trusted or has a session. Still read-only names and metadata; `resourceRead` keeps its boundary. Links are followed before the check.
+- **The folder picker starts in the folder you work in (AHP)**: `initialize` sends the start folder in `ahp-folder.json` as `defaultDirectory` (else the home directory). The VS Code extension writes that file: the local folder of the editor window that had the focus last, or the folder chosen with its new folder dialog. VS Code reads `defaultDirectory` when it connects to the host.
+
 ## [1.4.0] - 2026-12-07
 
 This is a minor release. It adds zycode as an agent host of the VS Code Agents window (preview, off by default): the daemon speaks the Agent Host Protocol (AHP), and the VS Code extension connects the two. The design and the test runs are in `docs/specs/2026-12-05-ahp-host-design.md`. The agent also starts faster: the agent program is a folder and no longer unpacks itself at each start, the Python packages load their large dependencies only when they are first used, and the daemon keeps one agent process ready for the next session.

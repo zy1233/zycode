@@ -17,6 +17,12 @@
  * Off: remove the registration, write `enabled: false` to `ahp.json`, and remove what zycode
  * added to the user settings. A daemon that runs keeps its endpoint until it stops.
  *
+ * The start folder (`ahp-folder.json`): VS Code's Agents window does not carry a local folder over
+ * to a remote agent host, and its folder picker for zycode starts in the host's
+ * `defaultDirectory`. So an editor window with the focus records its local folder there, and the
+ * command "Choose the folder for the Agents window" records a folder from the system's folder
+ * dialog. The last one wins. The daemon reads it when the Agents window connects.
+ *
  * A remote window (Remote-SSH, WSL, a dev container): the extension runs on the remote machine,
  * where a daemon would listen on that machine's loopback. That case is not built or tested, so
  * there the controller writes nothing and starts nothing (decision of the user, 2026-12-07; the
@@ -37,12 +43,14 @@ import {
   hasHostEntry,
   hostAddress,
   probeDaemon,
+  readStartFolder,
   resolveDaemonCommand,
   withHostEntry,
   withIgnoredSetting,
   withoutHostEntry,
   withoutIgnoredSetting,
   writeOptIn,
+  writeStartFolder,
 } from "./agent-host.js";
 import type { Logger } from "./host.js";
 
@@ -60,6 +68,7 @@ export const STATE_KEYS = {
 
 export const ADD_ENTRY = "Add to settings";
 export const SHOW_LOG = "Show log";
+export const RELOAD_WINDOW = "Reload window";
 
 export interface AgentsWindowSettings {
   enabled: boolean;
@@ -107,6 +116,15 @@ export interface AgentsWindowDeps {
   openSocket?(url: string, onOpen: () => void, onClose: () => void): KeepAlive | undefined;
   ensure?(options: EnsureOptions): Promise<EnsureResult>;
   setTimer?(callback: () => void, ms: number): { dispose(): void };
+  /**
+   * The local folder of this editor window (the first `file:` workspace folder). `undefined` in
+   * the Agents window, whose folders are its sessions', and in a window with no local folder.
+   */
+  windowFolder?(): string | undefined;
+  /** The system's folder dialog, starting in `start`. Returns the chosen local folder. */
+  pickFolder?(start: string | undefined): Promise<string | undefined>;
+  /** Reload this window (offered in the Agents window, so that it connects to zycode again). */
+  reloadWindow?(): void;
 }
 
 const FIRST_RETRY_MS = 2_000;
@@ -159,7 +177,73 @@ export class AgentsWindow {
 
   /** The window got the focus: a question that waited for it is asked now. */
   onFocus(): void {
+    this.rememberWindowFolder();
     if (this.pendingOffer) void this.refresh();
+  }
+
+  /**
+   * The local folder of this editor window becomes the start folder of the Agents window's
+   * folder picker for zycode. Only while the setting is on, in a local window that has the focus
+   * (so the window the user worked in last wins).
+   */
+  rememberWindowFolder(): void {
+    if (this.disposed || this.deps.remoteName?.() || !this.deps.settings().enabled || !this.deps.focused()) return;
+    const folder = this.deps.windowFolder?.();
+    if (folder) this.recordStartFolder(folder);
+  }
+
+  /**
+   * The command "Choose the folder for the Agents window": the system's folder dialog, and the
+   * chosen folder becomes the start folder. VS Code reads the start folder when it connects to
+   * the host, so in the Agents window the command offers to reload it.
+   */
+  async chooseFolder(): Promise<void> {
+    const remote = this.deps.remoteName?.();
+    if (remote) {
+      void this.deps.notify(
+        "info",
+        `zycode: the Agents window can use zycode from a local window only. This window runs on a remote machine (${remote}).`,
+      );
+      return;
+    }
+    if (!this.deps.settings().enabled) {
+      void this.deps.notify("info", 'zycode: zycode is not in the Agents window. Run "zycode: Use zycode in the Agents window" first.');
+      return;
+    }
+    if (!this.deps.pickFolder) return;
+    const home = this.deps.home();
+    const folder = await this.deps.pickFolder(readStartFolder(home) ?? this.deps.windowFolder?.());
+    if (!folder || this.disposed) return;
+    if (!this.recordStartFolder(folder)) {
+      void this.deps.notify("error", `zycode: could not record the folder in ${home}/daemon.`, SHOW_LOG).then((choice) => {
+        if (choice === SHOW_LOG) this.deps.showLog();
+      });
+      return;
+    }
+    if (this.hostsSettingHere() && this.deps.reloadWindow) {
+      const choice = await this.deps.notify(
+        "info",
+        `zycode: the Agents window's folder picker for zycode starts in ${folder} after the Agents window connects to zycode again. Reload the Agents window now?`,
+        RELOAD_WINDOW,
+      );
+      if (choice === RELOAD_WINDOW) this.deps.reloadWindow();
+      return;
+    }
+    void this.deps.notify(
+      "info",
+      `zycode: the Agents window's folder picker for zycode starts in ${folder} the next time the Agents window connects to zycode (open it, or reload it if it is open).`,
+    );
+  }
+
+  /** Write the start folder. Returns `false` when it could not be written. */
+  private recordStartFolder(folder: string): boolean {
+    try {
+      if (writeStartFolder(this.deps.home(), folder)) this.deps.log.info(`Agents window: the folder picker starts in ${folder}`);
+      return true;
+    } catch (error) {
+      this.deps.log.warn(`Agents window: could not record the start folder: ${message(error)}`);
+      return false;
+    }
   }
 
   dispose(): void {
@@ -196,6 +280,7 @@ export class AgentsWindow {
       this.problem(`zycode: could not write the opt-in file in ${home}/daemon: ${message(error)}`);
       return;
     }
+    this.rememberWindowFolder();
 
     let result: EnsureResult;
     const probe = probeDaemon(home);
