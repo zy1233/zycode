@@ -10,6 +10,7 @@ members = [
     "zycode-tools",
     "zycode-harness",
     "zycode-acp",
+    "zycode-safety",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ zycode-core = { path = "zycode-core" }
 zycode-llm = { path = "zycode-llm" }
 zycode-tools = { path = "zycode-tools" }
 zycode-harness = { path = "zycode-harness" }
+zycode-safety = { path = "zycode-safety" }
 async-trait = "0.1"
 # Agent Host Protocol: wire types and the official reducers (AHP 1.1.0).
 ahp-types = "=1.1.0"

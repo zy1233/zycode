@@ -2485,6 +2485,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "zycode-safety"
+version = "1.4.0"
+dependencies = [
+ "dunce",
+ "libc",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "zycode-tools"
 version = "1.4.0"
 dependencies = [

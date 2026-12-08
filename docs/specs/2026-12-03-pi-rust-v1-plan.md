@@ -114,6 +114,8 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 ### M2.4 Auto 与 MCP
 
 - `zycode-safety`：Auto 规则与 fail-closed 模型步骤（Invariants 9b–9d），过 `tests/conformance/auto_mode/` 的语料。
+- [x] Auto 规则（2026-12-08，`crates/zycode-safety`）：`auto_rules.py` 与 `auto_reasons.py` 的移植（`rules.rs`、`shell.rs`、`bash.rs`、`reasons.rs`）。规则 id、原因、ALLOW / ASK / JUDGE 与 floor 都与 Python 相同；规则的代码出错时（panic）回答 ASK `pipeline.internal_error`。为了对同一个调用给出同一个回答，Python 的字符串、路径与 Unicode 规则也移植了：`fnmatch` 的类与范围（`pyglob.rs`）、Python 3.13 的 `posixpath` / `ntpath`（`pypath.rs`，规则用主机的那一种，测试可以选）、`realpath`（`realfs.rs`）、`str.isspace` / `isdecimal` / `isdigit` / `isalpha`、`casefold`、`re.IGNORECASE` 与 `\d`（任何文字的十进制数字）（`pyuni.rs`；表由 `scripts/gen_pyuni_tables.py` 从 Python 生成）。`tests/conformance/auto_mode/rules_parity.json`（`scripts/auto_rules_parity.py` 生成）记录 Python 的回答：语料、Auto 测试里各表的字符串及其组合、种子随机命令与路径、Unicode 边界情况，共 7854 个调用（126 个规则 id），另有 2000 个注释判断、2000 个 `fnmatch`、3000 个路径函数。Python 测试 `test_rules_parity_fixture_is_current` 在 `auto_rules.py` 改了而文件没有重新生成时失败。验证：Linux 上全部行与 15 个 floor 向量都与 Python 相同；`realpath` 在一棵带链接（含循环）的树上与 Python 相同；变异检查（去掉 `disguise`、注释判断的空白、`timeout 0`、`IGNORECASE`）各使测试失败（`IGNORECASE` 一项先没有被发现，补了 Unicode 边界情况之后被发现）。Windows 代码只做了 `clippy`（`x86_64-pc-windows-msvc`），没有在 Windows 或 macOS 上运行；Windows 的 `realpath` 是简化版（最长存在部分的最终路径加其余部分），没有与 Python 对比。已知不同：小写与 NFKC 来自 Rust（Unicode 16 / 18），Python 3.13 是 Unicode 15.1，只对之后加入的字符可能不同。
+- [ ] 模型步骤（`auto_classifier.py`）、`AutoSession`（`auto_mode.py`：审计记录 `pi.auto_decision`、`/auto-log`、上下文检查）与 `pi-rust` 权限模式的接入（§6 第 3 项）。
 - `zycode-mcp`：stdio / HTTP / SSE 客户端，延迟暴露。
 
 ### M2.5 Daemon 接入与对比门禁
