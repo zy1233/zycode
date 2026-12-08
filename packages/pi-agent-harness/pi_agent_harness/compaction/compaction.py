@@ -10,6 +10,8 @@ from pi_agent_core.types import LlmContext, Model, StreamFn, StreamOptions
 from pi_agent_harness.messages import BashExecutionMessage, BranchSummaryMessage, CustomMessage
 from pi_agent_harness.session.session import build_session_context
 from pi_agent_harness.types import (
+    BranchSummaryError,
+    CompactionError,
     CompactionPreparation,
     CompactionResult,
     MessageEntry,
@@ -55,6 +57,15 @@ async def compact_preparation(
 ) -> CompactionResult:
     prompt = build_compaction_prompt(preparation, custom_instructions)
     message = await complete_simple(stream_fn, model, prompt, options)
+    # The text of a failed call is not a summary: written, it would replace the old context with
+    # nothing (pi's ``generateSummary`` throws). The caller writes nothing.
+    if message.stopReason == "aborted":
+        raise CompactionError("aborted", "Compaction cancelled")
+    if message.stopReason == "error":
+        raise CompactionError(
+            "summarization_failed",
+            f"Summarization failed: {message.errorMessage or 'Unknown error'}",
+        )
     summary = _assistant_text(message).strip()
     if preparation.splitTurnSummary:
         summary = f"{summary}\n\n{preparation.splitTurnSummary}".strip()
@@ -80,6 +91,13 @@ async def create_branch_summary(
         return None
     prompt = build_branch_summary_prompt(messages, custom_instructions)
     message = await complete_simple(stream_fn, model, prompt, options)
+    # As pi's ``generateBranchSummary``: no summary, and the tree does not move.
+    if message.stopReason == "aborted":
+        raise BranchSummaryError("aborted", "Tree navigation cancelled")
+    if message.stopReason == "error":
+        raise BranchSummaryError(
+            "summarization_failed", message.errorMessage or "Summarization failed"
+        )
     summary = BRANCH_SUMMARY_PREAMBLE + _assistant_text(message).strip()
     return CompactionResult(
         summary=summary,

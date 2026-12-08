@@ -7,7 +7,7 @@ import pytest
 from pi_agent_core.event_stream import AssistantMessageEventStream
 from pi_agent_core.messages import AssistantMessage, ToolResultMessage, UserMessage
 from pi_agent_core.tests.mock_stream import _base_partial, mock_text_stream
-from pi_agent_core.types import DoneEvent, Model, StartEvent, StreamOptions
+from pi_agent_core.types import DoneEvent, ErrorEvent, Model, StartEvent, StreamOptions
 from pi_agent_harness import AgentHarness, MemorySessionStorage, Session
 from pi_agent_harness.compaction import (
     CompactionSettings,
@@ -608,3 +608,153 @@ def test_estimate_message_tokens_uses_flat_image_estimate():
     )
     assert estimate_message_tokens(msg) == 10 + IMAGE_TOKEN_ESTIMATE
     assert IMAGE_TOKEN_ESTIMATE == 1200
+
+
+def _failed_summary_stream(stop_reason: str, text: str = "", error: str | None = "boom"):
+    """A summary call that fails the way a real ``StreamFn`` fails: an ``error`` event, never a
+    raise (Invariant 4). ``text`` is what the model sent before the failure."""
+
+    async def stream(model: Model, context, options: StreamOptions | None = None):
+        out = AssistantMessageEventStream()
+        partial = _base_partial(model, [{"type": "text", "text": text}] if text else [])
+        partial.stopReason = stop_reason
+        partial.errorMessage = error
+        out.push(StartEvent(partial=partial.model_copy(deep=True)))
+        out.push(
+            ErrorEvent(
+                partial=partial.model_copy(deep=True), reason=stop_reason, error_message=error
+            )
+        )
+        out.set_final_message(partial)
+        out.end()
+        return out
+
+    return stream
+
+
+async def _two_turn_session() -> tuple[Session, int]:
+    session = await _memory_session()
+    await session.append_message(UserMessage(content="old request", timestamp=1))
+    await session.append_message(UserMessage(content="kept request", timestamp=2))
+    await session.append_message(
+        AssistantMessage(content=[{"type": "text", "text": "kept answer"}], timestamp=3)
+    )
+    return session, len(await session.get_entries())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("partial_text", ["", "half a summ"])
+async def test_a_failed_summary_call_writes_no_compaction(partial_text):
+    """The text of a failed call is not a summary: nothing is written, and the old context stays
+    (pi's ``generateSummary`` throws ``Summarization failed: …``)."""
+    session, count = await _two_turn_session()
+    harness = AgentHarness(
+        session=session,
+        model=_model(),
+        stream_fn=_failed_summary_stream("error", partial_text, "provider said no"),
+        compaction=CompactionSettings(keep_recent_tokens=5),
+    )
+    events: list[str] = []
+    harness.subscribe(lambda event, signal=None: events.append(event.type))
+
+    with pytest.raises(AgentHarnessError) as exc_info:
+        await harness.compact()
+
+    assert exc_info.value.code == "compaction"
+    assert str(exc_info.value) == "Summarization failed: provider said no"
+    assert len(await session.get_entries()) == count
+    assert "session_compact" not in events
+    assert harness.phase == "idle"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_summary_call_with_no_error_text_says_unknown_error():
+    session, count = await _two_turn_session()
+    harness = AgentHarness(
+        session=session,
+        model=_model(),
+        stream_fn=_failed_summary_stream("error", error=None),
+        compaction=CompactionSettings(keep_recent_tokens=5),
+    )
+    with pytest.raises(AgentHarnessError, match=r"^Summarization failed: Unknown error$"):
+        await harness.compact()
+    assert len(await session.get_entries()) == count
+
+
+@pytest.mark.asyncio
+async def test_an_aborted_summary_call_writes_no_compaction():
+    session, count = await _two_turn_session()
+    harness = AgentHarness(
+        session=session,
+        model=_model(),
+        stream_fn=_failed_summary_stream("aborted", "half", None),
+        compaction=CompactionSettings(keep_recent_tokens=5),
+    )
+    with pytest.raises(AgentHarnessError, match=r"^Compaction cancelled$") as exc_info:
+        await harness.compact()
+    assert exc_info.value.code == "compaction"
+    assert len(await session.get_entries()) == count
+
+
+@pytest.mark.asyncio
+async def test_a_failed_auto_compaction_writes_nothing_and_the_turn_ends_well(caplog):
+    """The real failure of a provider (an ``error`` event) at the end of a turn: the turn's answer
+    stays, no compaction entry is written, a warning is logged."""
+    import logging
+
+    session = await _memory_session()
+    await session.append_message(UserMessage(content="old " * 200, timestamp=1))
+    calls = 0
+    failed = _failed_summary_stream("error", "", "rate limited")
+
+    async def stream_fn(model, context, options=None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return await mock_text_stream(model, context, options)
+        return await failed(model, context, options)
+
+    harness = AgentHarness(
+        session=session,
+        model=_model(context_window=50),
+        stream_fn=stream_fn,
+        compaction=CompactionSettings(reserve_tokens=10, keep_recent_tokens=1, auto_compact=True),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="pi_agent_harness.agent_harness"):
+        result = await harness.prompt("new request")
+
+    assert result.role == "assistant"
+    assert calls == 2
+    entries = await session.get_entries()
+    assert not any(isinstance(entry, CompactionEntry) for entry in entries)
+    assert any("Auto-compaction failed" in record.message for record in caplog.records)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stop_reason", "message"),
+    [("error", "provider said no"), ("aborted", "Tree navigation cancelled")],
+)
+async def test_a_failed_branch_summary_neither_writes_nor_moves(stop_reason, message):
+    """pi's ``navigateTree`` moves nothing when the branch summary fails or is aborted."""
+    session = await _memory_session()
+    root_id = await session.append_message(UserMessage(content="root", timestamp=1))
+    branch_a = await session.append_message(UserMessage(content="branch a", timestamp=2))
+    await session.move_to(root_id)
+    branch_b = await session.append_message(UserMessage(content="branch b", timestamp=3))
+    count = len(await session.get_entries())
+    harness = AgentHarness(
+        session=session,
+        model=_model(),
+        stream_fn=_failed_summary_stream(stop_reason, "half", "provider said no"),
+    )
+
+    with pytest.raises(AgentHarnessError) as exc_info:
+        await harness.navigate_tree(branch_a, {"summarize": True})
+
+    assert exc_info.value.code == "branch_summary"
+    assert str(exc_info.value) == message
+    assert await session.get_leaf_id() == branch_b
+    assert len(await session.get_entries()) == count
+    assert harness.phase == "idle"
