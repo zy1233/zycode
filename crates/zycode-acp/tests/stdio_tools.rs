@@ -96,6 +96,7 @@ impl Client {
 
     fn spawn_with_env(home: &Path, permission_answer: Value, env: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_pi-rust"))
+            .env_remove("PI_TRUST_PROJECT_EXTENSIONS")
             .envs(env.iter().copied())
             .env("PI_HOME", home)
             .env_remove("ZYCODE_HOME")
@@ -1255,5 +1256,242 @@ async fn a_damaged_line_from_another_writer_stops_the_next_turn() {
     assert!(details.contains("is missing entry id"), "{failed}");
     assert_eq!(std::fs::read(&path).unwrap(), data, "nothing is appended");
     assert_eq!(requests.lock().unwrap().len(), 1, "no model request");
+    assert_eq!(client.close().await, 0);
+}
+
+/// A project with a prompt file of its own, and a client that answers questions with
+/// `answer`: its session id after `session/new`.
+async fn project_session(
+    answer: Value,
+    env: &[(&str, &str)],
+) -> (Client, tempfile::TempDir, std::path::PathBuf, String) {
+    let (url, _requests) = fake_model(vec![text_reply("done"), text_reply("again")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "ask");
+    let work = home.path().join("work");
+    std::fs::create_dir_all(work.join(".pi")).unwrap();
+    std::fs::write(work.join(".pi/SYSTEM.md"), "project prompt\n").unwrap();
+    let mut client = Client::spawn_with_env(home.path(), answer, env);
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    (client, home, work, session)
+}
+
+fn agent_texts(client: &Client, session: &str) -> Vec<String> {
+    client
+        .seen
+        .iter()
+        .filter(|m| {
+            m["method"] == "session/update"
+                && m["params"]["sessionId"] == session
+                && m["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+        })
+        .map(|m| {
+            m["params"]["update"]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_project_question_comes_after_the_response_and_a_yes_is_remembered() {
+    // Invariant 9: the project's prompt file waits for trust. The question goes out after the
+    // response of `session/new`, and the first prompt waits for the answer.
+    let (mut client, home, work, session) = project_session(
+        json!({"outcome": "selected", "optionId": "trust-project"}),
+        &[],
+    )
+    .await;
+    let answer = prompt(&mut client, &session, "hi").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    let response_at = client
+        .seen
+        .iter()
+        .position(|m| m.get("method").is_none() && m["result"]["sessionId"] == session)
+        .unwrap();
+    let explained_at = client
+        .seen
+        .iter()
+        .position(|m| {
+            m["params"]["update"]["content"]["text"]
+                .as_str()
+                .is_some_and(|t| t.starts_with("This project wants to load resources of its own."))
+        })
+        .expect("the explanation");
+    let asked_at = client
+        .seen
+        .iter()
+        .position(|m| m["method"] == "session/request_permission")
+        .expect("the question");
+    let first_reply_at = client
+        .seen
+        .iter()
+        .position(|m| m["params"]["update"]["content"]["text"] == "done")
+        .expect("the turn's text");
+    assert!(response_at < explained_at && explained_at < asked_at && asked_at < first_reply_at);
+    let question = &client.seen[asked_at]["params"];
+    assert_eq!(question["sessionId"], session);
+    assert_eq!(
+        question["toolCall"]["title"],
+        "loading this project's prompt files"
+    );
+    assert_eq!(question["options"][0]["optionId"], "dont-trust-project");
+    assert_eq!(question["options"][1]["optionId"], "trust-project");
+    // Trusted: no notice about left-out resources.
+    assert!(
+        !agent_texts(&client, &session)
+            .iter()
+            .any(|t| t.starts_with("Skipped project resources")),
+    );
+    let store: Value = serde_json::from_str(
+        &std::fs::read_to_string(home.path().join("agent/trust.json")).unwrap(),
+    )
+    .unwrap();
+    let key = std::fs::canonicalize(&work).unwrap();
+    let record = &store["projects"][key.to_str().unwrap()];
+    assert!(
+        record["fingerprint"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    assert_eq!(record["resources"], json!(["prompt: .pi/SYSTEM.md"]));
+
+    // A second session in the same unchanged project is not asked again.
+    client.seen.clear();
+    let second = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let second = second["result"]["sessionId"].as_str().unwrap().to_string();
+    let again = prompt(&mut client, &second, "hi").await;
+    assert_eq!(again["result"]["stopReason"], "end_turn", "{again}");
+    assert!(
+        !client
+            .seen
+            .iter()
+            .any(|m| m["method"] == "session/request_permission")
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn a_declined_project_runs_without_its_files_and_says_so() {
+    let (mut client, home, work, session) = project_session(
+        json!({"outcome": "selected", "optionId": "dont-trust-project"}),
+        &[],
+    )
+    .await;
+    let answer = prompt(&mut client, &session, "hi").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    client.call("session/list", json!({})).await;
+    let texts = agent_texts(&client, &session);
+    let notice = texts
+        .iter()
+        .find(|t| t.starts_with("Skipped project resources ("))
+        .unwrap_or_else(|| panic!("{texts:?}"));
+    assert!(
+        notice.contains(".pi/SYSTEM.md") || notice.contains(".pi\\SYSTEM.md"),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("you chose not to trust this project"),
+        "{notice}"
+    );
+    let posix = work.display().to_string().replace('\\', "/");
+    assert!(
+        notice.contains(&format!("add \"{posix}\" to `trusted_projects`")),
+        "{notice}"
+    );
+    assert!(!home.path().join("agent/trust.json").exists());
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn cancel_ends_a_prompt_that_waits_for_the_project_question() {
+    let (mut client, _home, _work, session) =
+        project_session(json!({"outcome": "cancelled"}), &[]).await;
+    // The question is out and not answered: this client reads it but says nothing.
+    client.next_id += 1;
+    let id = client.next_id;
+    client
+        .send(json!({"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": {"sessionId": session, "prompt": [{"type": "text", "text": "hi"}]}}))
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    client
+        .send(
+            json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}),
+        )
+        .await;
+    let answer = answer_of(&mut client, id, Duration::from_secs(10)).await;
+    assert_eq!(answer["result"]["stopReason"], "cancelled", "{answer}");
+    assert!(
+        client
+            .seen
+            .iter()
+            .any(|m| m["method"] == "session/request_permission")
+    );
+    // No model request was made: the turn never started.
+    assert!(
+        !agent_texts(&client, &session).iter().any(|t| t == "done"),
+        "the turn ran"
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn the_trust_override_asks_nothing() {
+    let (mut client, _home, _work, session) = project_session(
+        json!({"outcome": "cancelled"}),
+        &[("PI_TRUST_PROJECT_EXTENSIONS", "1")],
+    )
+    .await;
+    let answer = prompt(&mut client, &session, "hi").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    assert!(
+        !client
+            .seen
+            .iter()
+            .any(|m| m["method"] == "session/request_permission")
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn python_extensions_alone_are_not_asked_about() {
+    // pi-rust loads no Python extension: a question about them would change nothing here.
+    let (url, _requests) = fake_model(vec![text_reply("done")]).await;
+    let home = tempfile::tempdir().unwrap();
+    agent_toml(home.path(), &url, "ask");
+    let work = home.path().join("work");
+    std::fs::create_dir_all(work.join(".pi-python/extensions")).unwrap();
+    std::fs::write(work.join(".pi-python/extensions/ext.py"), "x = 1\n").unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let answer = prompt(&mut client, &session, "hi").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    assert!(
+        !client
+            .seen
+            .iter()
+            .any(|m| m["method"] == "session/request_permission")
+    );
+    assert!(
+        agent_texts(&client, &session)
+            .iter()
+            .all(|t| !t.starts_with("Skipped"))
+    );
     assert_eq!(client.close().await, 0);
 }

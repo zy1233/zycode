@@ -5,3 +5,4 @@ pub mod config;
 pub mod projection;
 pub mod rpc;
 pub mod system_prompt;
+pub mod trust;

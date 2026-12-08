@@ -105,6 +105,14 @@ impl ModelChoice {
     }
 }
 
+/// `default_project_trust` of `[extensions]`: what to do about a project nobody vouched for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultProjectTrust {
+    Ask,
+    Never,
+    Always,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
     pub home: PathBuf,
@@ -112,6 +120,24 @@ pub struct AgentConfig {
     pub permission: PermissionMode,
     pub thinking_level: ThinkingLevel,
     pub max_turns: Option<u32>,
+    /// `[skills] paths` (or `dirs`): folders of skills; a relative entry is the project's.
+    pub skills_dirs: Vec<String>,
+    /// `[skills] include_builtin`.
+    pub include_builtin_skills: bool,
+    /// `[prompt]`.
+    pub no_context_files: bool,
+    pub custom_system_prompt: Option<String>,
+    pub custom_system_prompt_file: Option<String>,
+    pub append_system_prompt: Option<String>,
+    pub append_system_prompt_file: Option<String>,
+    /// `[git]`: the `<git_status>` block of the system prompt.
+    pub git_enabled: bool,
+    pub git_timeout_seconds: f64,
+    pub git_max_status_lines: i64,
+    /// `[extensions]`: project trust (Invariant 9).
+    pub trust_project_extensions: bool,
+    pub trusted_projects: Vec<String>,
+    pub default_project_trust: Option<DefaultProjectTrust>,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
 }
@@ -128,6 +154,83 @@ impl AgentConfig {
     pub fn choice(&self, id: &str) -> Option<&ModelChoice> {
         self.models.iter().find(|m| m.id == id)
     }
+}
+
+/// `_as_bool`: a TOML boolean, or a string that says yes (`1`, `true`, `yes`, `on`).
+fn as_bool(value: Option<&Toml>, default: bool) -> bool {
+    match value {
+        None => default,
+        Some(Toml::Boolean(b)) => *b,
+        Some(Toml::String(s)) => matches!(
+            s.trim().to_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
+        Some(Toml::Integer(n)) => *n != 0,
+        Some(Toml::Float(f)) => *f != 0.0,
+        Some(_) => true,
+    }
+}
+
+/// `_as_float`: a number, or a string that holds one.
+fn as_float(value: Option<&Toml>, default: f64) -> f64 {
+    match value {
+        Some(Toml::Float(f)) => *f,
+        Some(Toml::Integer(n)) => *n as f64,
+        Some(Toml::Boolean(b)) => f64::from(u8::from(*b)),
+        Some(Toml::String(s)) => s.trim().parse().unwrap_or(default),
+        _ => default,
+    }
+}
+
+/// `_as_int`: a whole number, a float (cut toward zero), or a string that holds a whole
+/// number.
+fn as_int(value: Option<&Toml>, default: i64) -> i64 {
+    match value {
+        Some(Toml::Integer(n)) => *n,
+        Some(Toml::Float(f)) if f.is_finite() => f.trunc() as i64,
+        Some(Toml::Boolean(b)) => i64::from(*b),
+        Some(Toml::String(s)) => s.trim().parse().unwrap_or(default),
+        _ => default,
+    }
+}
+
+/// `_optional_str`: the text of a value, trimmed; nothing when it is empty.
+fn optional_str(value: Option<&Toml>) -> Option<String> {
+    let text = match value? {
+        Toml::String(s) => s.trim().to_string(),
+        Toml::Integer(n) => n.to_string(),
+        Toml::Float(f) => f.to_string(),
+        Toml::Boolean(b) => if *b { "True" } else { "False" }.to_string(),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// The strings of a TOML list, each as Python's `str(item)` gives it, without empty ones.
+fn string_list(value: Option<&Toml>, trim: bool) -> Vec<String> {
+    let Some(Toml::Array(items)) = value else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let text = match item {
+                Toml::String(s) => s.clone(),
+                Toml::Integer(n) => n.to_string(),
+                Toml::Float(f) => f.to_string(),
+                Toml::Boolean(b) => if *b { "True" } else { "False" }.to_string(),
+                _ => return None,
+            };
+            if text.trim().is_empty() {
+                return None;
+            }
+            Some(if trim { text.trim().to_string() } else { text })
+        })
+        .collect()
+}
+
+fn sub_table<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Table> {
+    table.get(key).and_then(Toml::as_table)
 }
 
 fn str_key(table: &toml::Table, key: &str) -> Option<String> {
@@ -328,12 +431,64 @@ pub fn load_config(home: &Path) -> AgentConfig {
         Some(Toml::Integer(n)) if *n > 0 => Some(*n as u32),
         _ => None,
     };
+    let empty = toml::Table::new();
+    let skills = sub_table(&table, "skills").unwrap_or(&empty);
+    let prompt = sub_table(&table, "prompt").unwrap_or(&empty);
+    let git = sub_table(&table, "git").unwrap_or(&empty);
+    let extensions = sub_table(&table, "extensions").unwrap_or(&empty);
+    // `paths or dirs`: an empty or false `paths` falls through to `dirs`; a value that is not
+    // a list gives no folders.
+    let truthy = |v: &Toml| match v {
+        Toml::Array(a) => !a.is_empty(),
+        Toml::String(s) => !s.is_empty(),
+        Toml::Table(t) => !t.is_empty(),
+        Toml::Boolean(b) => *b,
+        Toml::Integer(n) => *n != 0,
+        Toml::Float(f) => *f != 0.0,
+        Toml::Datetime(_) => true,
+    };
+    let skills_dirs = match skills.get("paths").filter(|v| truthy(v)) {
+        Some(paths) => string_list(Some(paths), false),
+        None => string_list(skills.get("dirs"), false),
+    };
+    let include_builtin_skills = match skills.get("include_builtin") {
+        None => true,
+        Some(Toml::Boolean(b)) => *b,
+        Some(_) => {
+            notes.push(
+                "include_builtin in [skills] must be true or false, and it is ignored.".into(),
+            );
+            true
+        }
+    };
+    let default_project_trust = extensions
+        .get("default_project_trust")
+        .and_then(Toml::as_str)
+        .and_then(|v| match v.trim().to_lowercase().as_str() {
+            "ask" => Some(DefaultProjectTrust::Ask),
+            "never" => Some(DefaultProjectTrust::Never),
+            "always" => Some(DefaultProjectTrust::Always),
+            _ => None,
+        });
     AgentConfig {
         home: home.to_path_buf(),
         models,
         permission,
         thinking_level,
         max_turns,
+        skills_dirs,
+        include_builtin_skills,
+        no_context_files: as_bool(prompt.get("no_context_files"), false),
+        custom_system_prompt: optional_str(prompt.get("custom_system_prompt")),
+        custom_system_prompt_file: optional_str(prompt.get("custom_system_prompt_file")),
+        append_system_prompt: optional_str(prompt.get("append_system_prompt")),
+        append_system_prompt_file: optional_str(prompt.get("append_system_prompt_file")),
+        git_enabled: as_bool(git.get("enabled"), true),
+        git_timeout_seconds: as_float(git.get("timeout_seconds"), 2.0),
+        git_max_status_lines: as_int(git.get("max_status_lines"), 40),
+        trust_project_extensions: as_bool(extensions.get("trust_project_extensions"), false),
+        trusted_projects: string_list(extensions.get("trusted_projects"), true),
+        default_project_trust,
         notes,
     }
 }

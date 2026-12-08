@@ -17,9 +17,15 @@ fn main() {
         println!("{AGENT_NAME} {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    if let Some(other) = args.first() {
-        eprintln!("{AGENT_NAME}: unknown argument {other} (pi-rust speaks ACP on stdio)");
-        std::process::exit(2);
+    for arg in &args {
+        if arg == "--trust-project-extensions" {
+            // As in `pi-python`: `PI_TRUST_PROJECT_EXTENSIONS=1` for this process. Set before
+            // any thread starts.
+            unsafe { std::env::set_var(zycode_acp::trust::TRUST_ENV, "1") };
+        } else {
+            eprintln!("{AGENT_NAME}: unknown argument {arg} (pi-rust speaks ACP on stdio)");
+            std::process::exit(2);
+        }
     }
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)

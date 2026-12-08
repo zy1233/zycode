@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -19,6 +20,12 @@ use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, load_config};
 use crate::projection::{Projector, project_replay, tool_kind};
 use crate::rpc::{Connection, RpcError, RpcResult};
 use crate::system_prompt::{build_system_prompt, discover_context_files};
+use crate::trust::{
+    NoticeReason, ProjectTrustDecision, TrustReason, TrustStore, decide_project_trust,
+    notice_reason, project_key, realpath, skipped_project_resources, trust_explanation,
+    trust_options, trust_outcome_grants, trust_tool_call, unsaved_trust_notice,
+    untrusted_project_notice,
+};
 
 pub const AGENT_NAME: &str = "pi-rust";
 pub const SESSION_LIST_PAGE_SIZE: usize = 50;
@@ -40,6 +47,72 @@ struct SessionState {
     thinking: Mutex<ThinkingLevel>,
     /// One permission question at a time per session.
     asking: tokio::sync::Mutex<()>,
+    trust: SessionTrust,
+}
+
+/// One session's standing on its project's prompt files and skills (`_SessionTrust`).
+///
+/// The project's files are hashed when the session opens. When the answer is the user's to
+/// give, the question goes out after the response of `session/new` (or load or resume), and
+/// `settled` is cancelled once it is closed: answered, or never to be asked. A prompt waits
+/// for that (or for its own cancel).
+struct SessionTrust {
+    trusted: AtomicBool,
+    /// Why things were left out, for the notice (`None`: nothing was, or nothing to explain).
+    why: Mutex<Option<NoticeReason>>,
+    /// Cancelled once the question is closed: an event, not a cancel.
+    settled: CancellationToken,
+    /// Why a "yes" could not be saved (it holds for this session regardless).
+    save_error: Mutex<Option<String>>,
+    /// The task that asks; stopped when the session is replaced or closed.
+    task: Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+impl SessionTrust {
+    fn new(decision: &ProjectTrustDecision) -> Self {
+        let settled = CancellationToken::new();
+        // Only a question that `pi-rust` puts keeps the session unsettled (Python:
+        // `decision.can_ask`): a question about Python extensions alone changes nothing here.
+        if !decision.pi_rust_asks() {
+            settled.cancel();
+        }
+        Self {
+            trusted: AtomicBool::new(decision.trusted()),
+            why: Mutex::new(notice_reason(decision)),
+            settled,
+            save_error: Mutex::new(None),
+            task: Mutex::new(None),
+        }
+    }
+
+    fn trusted(&self) -> bool {
+        self.trusted.load(Ordering::SeqCst)
+    }
+
+    fn set_why(&self, why: Option<NoticeReason>) {
+        *self.why.lock().unwrap() = why;
+    }
+
+    /// `_drop_trust`: a question still open is withdrawn, and a prompt that waits for it is
+    /// let go (it ends as cancelled: its turn token is cancelled with the session).
+    fn end(&self) {
+        if let Some(task) = self.task.lock().unwrap().take() {
+            task.abort();
+        }
+        self.settled.cancel();
+    }
+}
+
+/// What a session that was just set up sends after the response (`_deferred_session_setup`).
+struct Setup {
+    state: Arc<SessionState>,
+    /// The settings of `agent.toml` that were not used (once per session in this process).
+    notes: Option<String>,
+    /// The MCP servers of the client that are not connected (once per session).
+    ignored_mcp: Option<String>,
+    /// Whether to tell which project resources were left out (not when an earlier setup of
+    /// the same open session still asks: that one tells).
+    trust_notices: bool,
 }
 
 /// A registered turn of `session/prompt`. Dropping it frees the session for the next prompt:
@@ -85,8 +158,10 @@ pub struct Agent {
     sessions: Mutex<HashMap<String, Arc<SessionState>>>,
     /// Ids of open sessions that have no file yet: taken, though no file says so.
     reserved: Mutex<HashSet<String>>,
-    /// Notices that go out after the response that set their session up: (session id, text).
-    notices: Mutex<Vec<(String, String)>>,
+    /// Sessions whose setup goes on after the response that set them up.
+    setups: Mutex<Vec<Setup>>,
+    /// One question about trusting a project at a time, per project.
+    project_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The sessions that got their notices in this process: once per session, as Python.
     noticed: Mutex<HashSet<String>>,
     stream_fn: Arc<dyn StreamFn>,
@@ -188,7 +263,8 @@ impl Agent {
             repo: SessionRepo::new(sessions_dir),
             sessions: Mutex::new(HashMap::new()),
             reserved: Mutex::new(HashSet::new()),
-            notices: Mutex::new(Vec::new()),
+            setups: Mutex::new(Vec::new()),
+            project_locks: Mutex::new(HashMap::new()),
             noticed: Mutex::new(HashSet::new()),
             stream_fn,
             mock,
@@ -234,7 +310,7 @@ impl Agent {
                 Ok(self.initialize())
             }
             "authenticate" => Ok(json!({})),
-            "session/new" => self.new_session(params),
+            "session/new" => self.new_session(params).await,
             "session/load" => self.load_session(params, true).await,
             "session/resume" => self.load_session(params, false).await,
             "session/close" => self.close_session(params).await,
@@ -387,7 +463,13 @@ impl Agent {
         }
     }
 
-    fn register(&self, file: Session, cwd: PathBuf, params: &Value) -> Arc<SessionState> {
+    fn register(
+        &self,
+        file: Session,
+        cwd: PathBuf,
+        params: &Value,
+        trust: &ProjectTrustDecision,
+    ) -> Arc<SessionState> {
         let config = self.config();
         let context = file.build_context();
         // A saved model and level come back if they are still offered.
@@ -419,14 +501,34 @@ impl Agent {
             model_id: Mutex::new(model_id),
             thinking: Mutex::new(saved_level.unwrap_or(config.thinking_level)),
             asking: tokio::sync::Mutex::new(()),
+            trust: SessionTrust::new(trust),
         });
         let old = self.sessions.lock().unwrap().insert(id, state.clone());
-        if let Some(old) = old
-            && let Some(token) = old.run.lock().unwrap().as_ref()
-        {
-            token.cancel();
+        if let Some(old) = old {
+            // Binding again: a question still open is for the old one.
+            old.trust.end();
+            if let Some(token) = old.run.lock().unwrap().as_ref() {
+                token.cancel();
+            }
         }
         state
+    }
+
+    /// Decide about a project on a blocking thread: that reads and hashes files, which on
+    /// the async threads would stall every other session and the client's traffic.
+    async fn decide_trust(&self, cwd: &Path) -> ProjectTrustDecision {
+        let config = self.config();
+        let cwd = cwd.to_path_buf();
+        tokio::task::spawn_blocking(move || decide_project_trust(&config, &cwd))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "deciding about the project failed");
+                ProjectTrustDecision {
+                    reason: TrustReason::Unpinnable,
+                    resources: Vec::new(),
+                    fingerprint: None,
+                }
+            })
     }
 
     fn id_taken(&self, id: &str) -> bool {
@@ -435,7 +537,7 @@ impl Agent {
             || self.repo.has_session(id)
     }
 
-    fn new_session(&self, params: Value) -> RpcResult {
+    async fn new_session(&self, params: Value) -> RpcResult {
         let cwd = str_param(&params, "cwd")
             .ok_or_else(|| RpcError::invalid_params(json!({"reason": "cwd is required"})))?
             .to_string();
@@ -458,13 +560,14 @@ impl Agent {
                 id
             }
         };
+        let trust = self.decide_trust(Path::new(&cwd)).await;
         let file = self
             .repo
             .create(&id, &cwd, true)
             .map_err(|e| RpcError::internal(e.to_string()))?;
         self.reserved.lock().unwrap().insert(id.clone());
-        let state = self.register(file, PathBuf::from(&cwd), &params);
-        self.queue_session_notices(&state.id, &params);
+        let state = self.register(file, PathBuf::from(&cwd), &params, &trust);
+        self.queue_setup(&state, &params);
         Ok(self.session_response(&state, true))
     }
 
@@ -502,7 +605,8 @@ impl Agent {
                     .repo
                     .open(&meta)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
-                let state = self.register(file, PathBuf::from(&meta.cwd), &params);
+                let trust = self.decide_trust(Path::new(&meta.cwd)).await;
+                let state = self.register(file, PathBuf::from(&meta.cwd), &params, &trust);
                 if replay {
                     let messages = {
                         let inner = state.inner.try_lock().expect("a new state is free");
@@ -531,17 +635,18 @@ impl Agent {
                 match existing {
                     Some(state) => state,
                     None => {
+                        let trust = self.decide_trust(Path::new(&cwd)).await;
                         let file = self
                             .repo
                             .create(&id, &cwd, true)
                             .map_err(|e| RpcError::internal(e.to_string()))?;
                         self.reserved.lock().unwrap().insert(id.clone());
-                        self.register(file, PathBuf::from(&cwd), &params)
+                        self.register(file, PathBuf::from(&cwd), &params, &trust)
                     }
                 }
             }
         };
-        self.queue_session_notices(&state.id, &params);
+        self.queue_setup(&state, &params);
         Ok(self.session_response(&state, false))
     }
 
@@ -550,6 +655,7 @@ impl Agent {
         let state = self.sessions.lock().unwrap().remove(&id);
         self.reserved.lock().unwrap().remove(&id);
         if let Some(state) = state {
+            state.trust.end();
             self.stop_run(&state).await?;
         }
         Ok(json!({}))
@@ -581,6 +687,7 @@ impl Agent {
         let state = self.sessions.lock().unwrap().remove(&id);
         self.reserved.lock().unwrap().remove(&id);
         if let Some(state) = state {
+            state.trust.end();
             self.stop_run(&state).await?;
         }
         if let Some(meta) = &metadata {
@@ -704,57 +811,213 @@ impl Agent {
         Ok(json!({}))
     }
 
-    /// The notices of a session that is set up (`_deferred_session_setup`): the settings of
-    /// `agent.toml` that were not used, and the MCP servers of the client that are not
-    /// connected. They go out after the response ([`Agent::send_notices`]): a client knows the
-    /// session only from the response on (zed-industries/zed#60199).
-    fn queue_session_notices(&self, session_id: &str, params: &Value) {
-        if !self.noticed.lock().unwrap().insert(session_id.to_string()) {
-            return;
+    /// Queue the rest of a session's setup (`_schedule_deferred_setup`): the question about
+    /// trusting the project, then the notices. The settings of `agent.toml` that were not used
+    /// and the MCP servers of the client that are not connected are told once per session in
+    /// this process. All of it goes out after the response ([`Agent::send_notices`]): a client
+    /// knows the session only from the response on (zed-industries/zed#60199), and a request
+    /// to the client is no different.
+    fn queue_setup(&self, state: &Arc<SessionState>, params: &Value) {
+        let mut setup = Setup {
+            state: state.clone(),
+            notes: None,
+            ignored_mcp: None,
+            trust_notices: true,
+        };
+        if self.noticed.lock().unwrap().insert(state.id.clone()) {
+            let notes = self.config().notes;
+            if !notes.is_empty() {
+                setup.notes = Some(config_notes_message(&notes));
+            }
+            let names: Vec<String> = params
+                .get("mcpServers")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|server| {
+                    server
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("(no name)")
+                        .to_string()
+                })
+                .collect();
+            if let Some(text) = ignored_mcp_servers_notice(&names) {
+                tracing::warn!(
+                    count = names.len(),
+                    session = %state.id,
+                    names = %names.join(", "),
+                    "ignoring the MCP servers the client passed"
+                );
+                setup.ignored_mcp = Some(text);
+            }
         }
-        let mut texts = Vec::new();
-        let notes = self.config().notes;
-        if !notes.is_empty() {
-            texts.push(config_notes_message(&notes));
-        }
-        let names: Vec<String> = params
-            .get("mcpServers")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|server| {
-                server
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("(no name)")
-                    .to_string()
-            })
-            .collect();
-        if let Some(text) = ignored_mcp_servers_notice(&names) {
-            tracing::warn!(
-                count = names.len(),
-                session = session_id,
-                names = %names.join(", "),
-                "ignoring the MCP servers the client passed"
-            );
-            texts.push(text);
-        }
-        if !texts.is_empty() {
-            let mut queued = self.notices.lock().unwrap();
-            queued.extend(texts.into_iter().map(|t| (session_id.to_string(), t)));
+        self.setups.lock().unwrap().push(setup);
+    }
+
+    /// Go on with the setups that wait for the response of `session/new`, `session/load` or
+    /// `session/resume`. Call it after that response is written. A session whose project
+    /// question is open gets a task that asks it and then sends the notices (the answer can
+    /// take long); the notices of any other session go out here, before the next request is
+    /// read.
+    pub fn send_notices(self: &Arc<Self>) {
+        let setups = std::mem::take(&mut *self.setups.lock().unwrap());
+        for mut setup in setups {
+            let state = setup.state.clone();
+            if state.trust.settled.is_cancelled() {
+                self.finish_setup(&setup);
+                continue;
+            }
+            let mut task = state.trust.task.lock().unwrap();
+            if task.is_some() {
+                // A load of a session that is open, while its first setup still asks.
+                drop(task);
+                setup.trust_notices = false;
+                self.finish_setup(&setup);
+                continue;
+            }
+            let agent = self.clone();
+            let handle = tokio::spawn(async move {
+                agent.settle_project_trust(&setup.state).await;
+                agent.finish_setup(&setup);
+            });
+            *task = Some(handle.abort_handle());
         }
     }
 
-    /// Send the notices that wait for the response of `session/new`, `session/load` or
-    /// `session/resume`. Call it after that response is written.
-    pub fn send_notices(&self) {
-        let queued = std::mem::take(&mut *self.notices.lock().unwrap());
-        for (session_id, text) in queued {
+    /// The notices of a setup, in Python's order: unused settings, the project resources that
+    /// were left out, MCP servers.
+    fn finish_setup(&self, setup: &Setup) {
+        let say = |text: &str| {
             self.update(
-                &session_id,
-                crate::projection::chunk("agent_message_chunk", &text, None),
-            );
+                &setup.state.id,
+                crate::projection::chunk("agent_message_chunk", text, None),
+            )
+        };
+        if let Some(text) = &setup.notes {
+            say(text);
         }
+        if setup.trust_notices {
+            for text in self.untrusted_project_notices(&setup.state) {
+                say(&text);
+            }
+        }
+        if let Some(text) = &setup.ignored_mcp {
+            say(text);
+        }
+    }
+
+    /// `_notify_untrusted_project`: which prompt files and skills were left out because the
+    /// project is untrusted, and how to enable them; and if a "yes" could not be saved, that
+    /// it will have to be given again.
+    fn untrusted_project_notices(&self, state: &SessionState) -> Vec<String> {
+        let config = self.config();
+        let mut texts = Vec::new();
+        let skipped = skipped_project_resources(&config, &state.cwd, state.trust.trusted());
+        let why = *state.trust.why.lock().unwrap();
+        if let Some(text) =
+            untrusted_project_notice(&skipped, &state.cwd, &config.agent_toml(), why)
+        {
+            texts.push(text);
+        }
+        if let Some(error) = state.trust.save_error.lock().unwrap().as_deref() {
+            texts.push(unsaved_trust_notice(
+                error,
+                &state.cwd,
+                &config.agent_toml(),
+            ));
+        }
+        texts
+    }
+
+    /// `_settle_project_trust`: put the question to the user and act on the answer. Whatever
+    /// happens, the session ends up settled, so a prompt held back by the question goes on:
+    /// with the project's resources on a yes, without them otherwise (also when asking
+    /// failed: the session is still useful).
+    async fn settle_project_trust(&self, state: &SessionState) {
+        let _settle = state.trust.settled.clone().drop_guard();
+        if let Err(error) = self.ask_about_project(state).await {
+            tracing::warn!(cwd = %state.cwd.display(), %error, "could not ask about trusting the project");
+            state.trust.set_why(Some(NoticeReason::Unasked));
+        }
+    }
+
+    /// `_ask_about_project`: decide afresh and, when it is the user's call, ask; trust the
+    /// session on a yes. The session becomes trusted only at the end, after the answer was
+    /// checked against what is on disk now.
+    async fn ask_about_project(&self, state: &SessionState) -> Result<(), String> {
+        let project = realpath(&state.cwd);
+        // One question per project at a time: sessions opened together in one directory would
+        // otherwise stack identical dialogs, and the later ones can then use the answer.
+        let lock = self
+            .project_locks
+            .lock()
+            .unwrap()
+            .entry(project_key(&project))
+            .or_default()
+            .clone();
+        let _one = lock.lock().await;
+        // Afresh: another session may have answered meanwhile, and the files may have changed.
+        let decision = self.decide_trust(&state.cwd).await;
+        state.trust.set_why(notice_reason(&decision));
+        if !decision.trusted() {
+            if !decision.pi_rust_asks() {
+                return Ok(()); // nothing to put to the user (`never`, unpinnable, nothing gated)
+            }
+            // What the user decides about goes first, as a message: the TUI shows a request's
+            // title and options and nothing else of it.
+            self.update(
+                &state.id,
+                crate::projection::chunk(
+                    "agent_message_chunk",
+                    &trust_explanation(&project, &decision),
+                    None,
+                ),
+            );
+            let answer = self
+                .conn
+                .request(
+                    "session/request_permission",
+                    json!({
+                        "sessionId": state.id,
+                        "toolCall": trust_tool_call(&project, &decision),
+                        "options": trust_options(),
+                    }),
+                )
+                .await;
+            let result = match answer {
+                None => return Err("the client went away".into()),
+                Some(Err(error)) => return Err(format!("{} ({})", error.message, error.code)),
+                Some(Ok(result)) => result,
+            };
+            if !trust_outcome_grants(result.get("outcome")) {
+                state.trust.set_why(Some(NoticeReason::Declined));
+                return Ok(());
+            }
+            // The dialog can stay open for long, and the answer is about what it described.
+            let current = self.decide_trust(&state.cwd).await;
+            if current.fingerprint != decision.fingerprint {
+                state.trust.set_why(Some(NoticeReason::Modified));
+                return Ok(());
+            }
+            let store = TrustStore::new(&self.config().home);
+            let fingerprint = decision.fingerprint.clone().unwrap_or_default();
+            let described: Vec<String> = decision.resources.iter().map(|r| r.describe()).collect();
+            let path = project.clone();
+            let saved = tokio::task::spawn_blocking(move || {
+                store.remember(&path, &fingerprint, &described)
+            })
+            .await
+            .map_err(|e| std::io::Error::other(e.to_string()))
+            .and_then(|r| r);
+            if let Err(error) = saved {
+                tracing::warn!(project = %project.display(), %error, "could not save the trust decision");
+                *state.trust.save_error.lock().unwrap() = Some(error.to_string());
+            }
+        }
+        state.trust.set_why(None);
+        state.trust.trusted.store(true, Ordering::SeqCst);
+        Ok(())
     }
 
     fn update(&self, session_id: &str, update: Value) {
@@ -815,6 +1078,16 @@ impl Agent {
     async fn run_turn_unguarded(self: &Arc<Self>, turn: Turn) -> RpcResult {
         let token = turn.token.clone();
         let state = turn.state.clone();
+        // Until the user has answered the question about the project, nothing of it is
+        // loaded, and a prompt would run without it (and then again with it, differently).
+        // `session/cancel`, and a load or close of the session, end the wait as cancelled.
+        tokio::select! {
+            _ = state.trust.settled.cancelled() => {}
+            _ = token.cancelled() => {}
+        }
+        if token.is_cancelled() {
+            return Ok(json!({"stopReason": "cancelled"}));
+        }
         // One writer per session file (X11): the turn holds the file from start to end, after it
         // took in what another process wrote.
         let path = turn.state.inner.lock().await.file.path().to_path_buf();

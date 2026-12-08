@@ -105,6 +105,7 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 
 - Compaction、X1 `pi/session/delete`、X9 steer、X10 `/btw`、X11 单写者锁（Invariant 10）、Project Trust（Invariant 9）、Skills。
 - 已做：`thinking_level_change` / `model_change` 的保存与恢复（`set_config_option` 写入，`session/load` 恢复）；系统提示词里的 `AGENTS.md` / `CLAUDE.md`（`system_prompt.rs`）。
+- [x] 项目信任（Invariant 9，2026-12-08，`zycode-acp/src/trust.rs`）：与 `pi_agent_cli` 的 `extension_trust.py`、`trust_fingerprint.py`、`trust_store.py`、`trust_prompt.py` 相同。门控的项目内容、指纹（`sha256:`，同一棵测试树在两种语言里得到同一个值，测试 `the_fingerprint_is_the_one_pi_python_computes`）、`<home>/agent/trust.json`（版本 1，两种 agent 读写同一个文件）、决定的顺序（`PI_TRUST_PROJECT_EXTENSIONS` / `--trust-project-extensions`、`default_project_trust`、`trusted_projects`、保存的指纹）、问题的文字与选项（没有“允许一次”）都相同。问题在 `session/new` / `load` / `resume` 回答之后发出，先发说明文字，再发 `session/request_permission`；同一项目一次只问一个；回答后重新计算指纹，文件变了就不信任；第一个 prompt 等问题结束，`session/cancel` 使它以 `cancelled` 结束。没有信任时发“Skipped project resources”提示，保存失败时发 `unsaved_trust_notice`。不同（§6 第 9 项）：只有项目带 `pi-rust` 自己会读的内容（提示词文件、技能）时才问。验证：Linux 上单元测试与 stdio 测试通过；变异检查（prompt 不等问题）使两项 stdio 测试失败。
 
 ### M2.4 Auto 与 MCP
 
@@ -159,4 +160,4 @@ PI_ACP_CONTRACT_COMMAND="$PWD/target/release/pi-rust" \
 | 17 | panic | 工具、`before_tool_call` 或 `after_tool_call` 的 panic 变成一条错误结果（`Tool <name> panicked: …`），模型可以再试，与 Python 捕获 `Exception` 的三处相同；回合本身的 panic 回答 `-32603`，会话不会一直 `busy` | 接受 |
 | 18 | `agent.toml` | 读法与 `config.py` 相同：模型 id 是 `id`，否则 `model_id`；`[model]` 没给的 `provider`、`model_id`、`base_url`、`api_key_env` 取顶层的同名键（旧文件的平铺写法）。没用上的值在每个会话建好后提示一次（`config_notes_message` 的文字；同一进程里再次 `load` 或 `resume` 同一个会话不再提示，与 Python 相同）。TOML 写错的提示只给行号、列号和原因，不带那一行的原文（那一行可能有 key）。不同：TOML 写错时 Python 在启动时退出（traceback），`pi-rust` 用 mock 模型启动并提示；模型条目里的 `model = "…"` 两边都不读，`pi-rust` 多提示一句；`permission = "auto"` 提示 `pi-rust` 没有 Auto、用 `ask`；只有 Python 有的设置（`[auto]`、`[codemode]`、`[btw]`、`[prompt]` 等）不提示。没有模型时的文字不提 `--setup`（`pi-rust` 没有这个参数） | 接受 |
 | 19 | 工具调用 id 的新后缀 | 别的格式的 id（例如 `chatcmpl-tool-…`、`functions.read:0`）改成 `call_` / `toolu_` 时，后缀是原 id 的 SHA-256 的前 24 个十六进制字符，所以每次请求的前缀相同，provider 的 prompt cache 可以用（`docs/benchmarks/RUNTIME-SPEED.md` 的 7.1.2）。PR #174 给 `pi-python` 做同样的改动；它合并之前，`main` 上的 Python 用随机后缀 | PR #174 合并后相同 |
-| 9 | 项目信任 | 没有信任问题：`pi-rust` 现在不读任何受信任门控的项目内容（扩展、技能、`.pi/SYSTEM.md`），也不在会话开始时运行 `git`。加入这些内容时必须同时加上信任门（Invariant 9） | M2.3 |
+| 9 | 项目信任 | 决定、指纹、`trust.json` 与问题都与 Python 相同（M2.3）。不同：`pi-rust` 不加载 Python 扩展与保存的工作流，所以项目只带这两样时不问，也不提示（`pi-python` 打开这个项目时会问）；“Skipped project resources” 提示只列提示词文件与技能 | 接受 |

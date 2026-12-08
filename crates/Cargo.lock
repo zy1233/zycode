@@ -2192,10 +2192,12 @@ name = "zycode-acp"
 version = "1.4.0"
 dependencies = [
  "async-trait",
+ "dirs",
  "dunce",
  "futures",
  "regex",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-util",
