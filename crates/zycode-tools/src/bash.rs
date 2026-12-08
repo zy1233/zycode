@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ContentBlock, ToolResult};
 
+use crate::process::{ProcessTreeKiller, which};
 use crate::req_str;
 use crate::truncate::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationResult, format_size, truncate_tail,
@@ -44,11 +45,50 @@ pub struct BashTool {
     pub shell_path: Option<PathBuf>,
 }
 
-/// The shell and the arguments before the command.
-pub fn shell_config(shell_path: Option<&Path>) -> Result<(PathBuf, Vec<String>), String> {
+/// The shell, the arguments before the command, and how the command gets to it
+/// (`ShellConfig`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellConfig {
+    pub shell: PathBuf,
+    pub args: Vec<String>,
+    /// The command goes to the shell's stdin, not into its arguments.
+    pub command_on_stdin: bool,
+}
+
+/// The old WSL `bash.exe` of `System32` (`_is_legacy_wsl_bash_path`): it breaks the
+/// arguments, so it reads the command from stdin.
+pub fn is_legacy_wsl_bash_path(path: &Path) -> bool {
+    let normalized = path.to_string_lossy().replace('/', "\\").to_lowercase();
+    let Some(rest) = normalized.get(1..) else {
+        return false;
+    };
+    normalized.as_bytes()[0].is_ascii_lowercase()
+        && (rest == ":\\windows\\system32\\bash.exe" || rest == ":\\windows\\sysnative\\bash.exe")
+}
+
+fn bash_shell_config(shell: PathBuf) -> ShellConfig {
+    if is_legacy_wsl_bash_path(&shell) {
+        return ShellConfig {
+            shell,
+            args: vec!["-s".into()],
+            command_on_stdin: true,
+        };
+    }
+    ShellConfig {
+        shell,
+        args: vec!["-c".into()],
+        command_on_stdin: false,
+    }
+}
+
+/// The shell (`get_shell_config`): the given path, else bash, else the platform's own. On
+/// Windows: Git Bash in its usual folders, then `bash` on `PATH` (with `PATHEXT`, so
+/// `bash.exe`), then `cmd /c` (pi stops with an error there; `pi-python` and `pi-rust` keep
+/// the tool usable).
+pub fn shell_config(shell_path: Option<&Path>) -> Result<ShellConfig, String> {
     if let Some(path) = shell_path {
         if path.exists() {
-            return Ok((path.to_path_buf(), vec!["-c".into()]));
+            return Ok(bash_shell_config(path.to_path_buf()));
         }
         return Err(format!("Custom shell path not found: {}", path.display()));
     }
@@ -57,29 +97,30 @@ pub fn shell_config(shell_path: Option<&Path>) -> Result<(PathBuf, Vec<String>),
             if let Some(base) = std::env::var_os(key) {
                 let candidate = Path::new(&base).join("Git").join("bin").join("bash.exe");
                 if candidate.exists() {
-                    return Ok((candidate, vec!["-c".into()]));
+                    return Ok(bash_shell_config(candidate));
                 }
             }
         }
         if let Some(bash) = which("bash") {
-            return Ok((bash, vec!["-c".into()]));
+            return Ok(bash_shell_config(bash));
         }
-        return Ok((PathBuf::from("cmd"), vec!["/c".into()]));
+        return Ok(ShellConfig {
+            shell: PathBuf::from("cmd"),
+            args: vec!["/c".into()],
+            command_on_stdin: false,
+        });
     }
     if Path::new("/bin/bash").exists() {
-        return Ok((PathBuf::from("/bin/bash"), vec!["-c".into()]));
+        return Ok(bash_shell_config(PathBuf::from("/bin/bash")));
     }
     if let Some(bash) = which("bash") {
-        return Ok((bash, vec!["-c".into()]));
+        return Ok(bash_shell_config(bash));
     }
-    Ok((PathBuf::from("sh"), vec!["-c".into()]))
-}
-
-fn which(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(program))
-        .find(|p| p.is_file())
+    Ok(ShellConfig {
+        shell: PathBuf::from("sh"),
+        args: vec!["-c".into()],
+        command_on_stdin: false,
+    })
 }
 
 /// Decodes UTF-8 in pieces; a broken sequence becomes U+FFFD.
@@ -388,19 +429,6 @@ fn resolve_timeout(value: Option<f64>) -> Result<Option<f64>, String> {
     Ok(Some(t))
 }
 
-#[cfg(unix)]
-fn kill_tree(pid: Option<u32>) {
-    if let Some(pid) = pid {
-        // The shell leads its own process group, so the whole tree goes.
-        unsafe {
-            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-        }
-    }
-}
-
-#[cfg(not(unix))]
-fn kill_tree(_pid: Option<u32>) {}
-
 type Shared = Arc<Mutex<OutputAccumulator>>;
 type Flag = Arc<std::sync::atomic::AtomicBool>;
 
@@ -492,7 +520,21 @@ impl AgentTool for BashTool {
         if signal.is_cancelled() {
             return Err("Command aborted".into());
         }
-        let (shell, shell_args) = shell_config(self.shell_path.as_deref())?;
+        let shell = shell_config(self.shell_path.as_deref())?;
+        self.run(&shell, command, timeout, signal, on_update).await
+    }
+}
+
+impl BashTool {
+    /// Run `command` with `shell`; the arguments are already checked.
+    async fn run(
+        &self,
+        shell: &ShellConfig,
+        command: String,
+        timeout: Option<f64>,
+        signal: CancellationToken,
+        on_update: UpdateSink,
+    ) -> Result<ToolResult, String> {
         if !self.cwd.exists() {
             return Err(format!(
                 "Working directory does not exist: {}\nCannot execute bash commands.",
@@ -503,27 +545,47 @@ impl AgentTool for BashTool {
         // One pipe for stdout and stderr keeps their order.
         let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
         let writer2 = writer.try_clone().map_err(|e| e.to_string())?;
-        let mut cmd = tokio::process::Command::new(&shell);
-        cmd.args(&shell_args)
-            .arg(&command)
+        let mut cmd = tokio::process::Command::new(&shell.shell);
+        cmd.args(&shell.args)
             .current_dir(&self.cwd)
-            .stdin(Stdio::null())
+            .stdin(if shell.command_on_stdin {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::from(writer))
             .stderr(Stdio::from(writer2));
+        if !shell.command_on_stdin {
+            cmd.arg(&command);
+        }
         for var in SESSION_VARS {
             cmd.env_remove(var);
         }
+        // A group of its own (Unix), so the whole tree can be killed; no console window of
+        // its own (Windows), where a Job Object holds the tree instead.
         #[cfg(unix)]
         cmd.process_group(0);
+        #[cfg(windows)]
+        cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let killer = ProcessTreeKiller::new(&child);
         // Drop the parent's copies of the write end (held by `cmd`), so the pipe ends with the
         // children.
         drop(cmd);
-        let pid = child.id();
 
         let output = Arc::new(Mutex::new(OutputAccumulator::default()));
         let dirty = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let pump = spawn_pump(reader, output.clone(), dirty.clone())?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // The pump already reads the output, so a long command cannot block on a full
+            // output pipe while it is written.
+            let bytes = command.clone().into_bytes();
+            tokio::spawn(async move {
+                use tokio::io::AsyncWriteExt as _;
+                let _ = stdin.write_all(&bytes).await;
+                let _ = stdin.shutdown().await;
+            });
+        }
 
         let flush = |output: &Arc<Mutex<OutputAccumulator>>| {
             if !dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -565,7 +627,7 @@ impl AgentTool for BashTool {
         let exit_code = match ending {
             Ending::Exited(code) => code,
             _ => {
-                kill_tree(pid);
+                killer.kill();
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 None
@@ -702,6 +764,85 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(e, "Command aborted");
+    }
+
+    #[test]
+    fn legacy_wsl_bash_reads_the_command_from_stdin() {
+        for (path, legacy) in [
+            (r"C:\Windows\System32\bash.exe", true),
+            ("c:/windows/sysnative/BASH.EXE", true),
+            (r"D:\WINDOWS\system32\bash.exe", true),
+            (r"C:\Program Files\Git\bin\bash.exe", false),
+            (r"C:\Windows\System32\wsl.exe", false),
+            (r"\\server\c$\Windows\System32\bash.exe", false),
+            (r"C:\Windows\System32\bash.exe.bak", false),
+            ("/bin/bash", false),
+            ("", false),
+        ] {
+            assert_eq!(is_legacy_wsl_bash_path(Path::new(path)), legacy, "{path}");
+        }
+        let config = bash_shell_config(PathBuf::from(r"C:\Windows\System32\bash.exe"));
+        assert_eq!(config.args, ["-s"]);
+        assert!(config.command_on_stdin);
+        let config = bash_shell_config(PathBuf::from("/bin/bash"));
+        assert_eq!(config.args, ["-c"]);
+        assert!(!config.command_on_stdin);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_can_go_to_the_shell_through_stdin() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = ShellConfig {
+            shell: PathBuf::from("/bin/sh"),
+            args: vec!["-s".into()],
+            command_on_stdin: true,
+        };
+        // Larger than a pipe buffer: the write must not wait for the shell to finish.
+        let command = format!("echo from-stdin; echo $# # {}", "x".repeat(300_000));
+        let r = tool(dir.path())
+            .run(&shell, command, None, CancellationToken::new(), noop())
+            .await
+            .unwrap();
+        assert_eq!(r.content[0].as_text(), Some("from-stdin\n0\n"));
+    }
+
+    /// The shell's own tree, background children included, ends on a timeout. A background
+    /// loop writes a counter; after the timeout the counter must stop. On Windows this needs
+    /// a bash (Git Bash on the CI runners) and checks the Job Object.
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn a_timeout_ends_a_background_child_too() {
+        let shell = shell_config(None).unwrap();
+        if shell.args != ["-c"] {
+            eprintln!("no bash ({}): skipped", shell.shell.display());
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let t = BashTool {
+            cwd: dir.path().to_path_buf(),
+            shell_path: None,
+        };
+        let e = t
+            .execute(
+                "1",
+                json!({
+                    "command": "(i=0; while true; do i=$((i+1)); echo $i > tick.txt; sleep 0.1; done) & sleep 30",
+                    "timeout": 1.5,
+                }),
+                CancellationToken::new(),
+                Arc::new(|_| {}),
+            )
+            .await
+            .unwrap_err();
+        assert!(e.ends_with("Command timed out after 1.5 seconds"), "{e}");
+        let tick = dir.path().join("tick.txt");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let first = std::fs::read_to_string(&tick).unwrap();
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let second = std::fs::read_to_string(&tick).unwrap();
+        assert!(!first.trim().is_empty());
+        assert_eq!(first, second, "the background loop still runs");
     }
 
     #[test]

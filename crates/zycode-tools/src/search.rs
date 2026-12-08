@@ -284,6 +284,8 @@ async fn search_rg(
         .stderr(Stdio::piped())
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to run ripgrep: {e}"))?;
@@ -419,13 +421,6 @@ fn format_matches(
     (out, truncated_any)
 }
 
-fn which(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|p| p.is_file())
-}
-
 #[async_trait]
 impl AgentTool for GrepTool {
     fn name(&self) -> &str {
@@ -476,7 +471,7 @@ impl AgentTool for GrepTool {
         let rg = if self.force_fallback {
             None
         } else {
-            which("rg")
+            crate::process::which("rg")
         };
         let (matches, limit_reached) = match rg {
             Some(rg) => search_rg(&rg, &params, &root, limit, &signal).await?,
