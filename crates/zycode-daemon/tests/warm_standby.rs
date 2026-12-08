@@ -204,6 +204,7 @@ async fn warm_standby_prewarms_reuses_invalidates_and_cleans_up() {
             cwd: work_dir.path().to_string_lossy().into_owned(),
             engine: None,
             permission_mode: Some("bogus".to_owned()),
+            ..Default::default()
         })
         .await
         .expect_err("bogus permission mode must fail");
@@ -224,6 +225,7 @@ async fn warm_standby_prewarms_reuses_invalidates_and_cleans_up() {
             cwd: work_dir.path().to_string_lossy().into_owned(),
             engine: None,
             permission_mode: Some("ask".to_owned()),
+            ..Default::default()
         })
         .await
         .expect("create sess-1");
@@ -267,6 +269,7 @@ async fn warm_standby_prewarms_reuses_invalidates_and_cleans_up() {
             cwd: work_dir.path().to_string_lossy().into_owned(),
             engine: None,
             permission_mode: Some("ask".to_owned()),
+            ..Default::default()
         })
         .await
         .expect("create sess-2");

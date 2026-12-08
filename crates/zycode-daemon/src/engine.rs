@@ -13,8 +13,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, oneshot};
 use zycode_protocol::{
-    BtwResponse, CommittedMessage, FileDiff, ModelChoice, SessionEventKind, SessionStatus,
-    SlashCommand, SteerResponse, TokenUsage,
+    ApprovalKind, ApprovalOption, BtwResponse, CommittedMessage, ContextUsage, FileDiff,
+    ModelChoice, PromptAttachment, SessionEventKind, SessionStatus, SlashCommand, SteerResponse,
+    TokenUsage, collect_referenced_secret_envs, load_user_mcp_servers, mcp_config_path,
 };
 
 use crate::lifecycle::now_unix_ms;
@@ -204,9 +205,25 @@ impl SessionWorker {
         text: String,
         started: Option<TurnStarted>,
     ) -> Result<String, EngineError> {
+        self.submit_prompt_with_attachments(text, Vec::new(), started)
+            .await
+    }
+
+    pub async fn submit_prompt_with_attachments(
+        &self,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
         match self {
-            Self::Python(w) => w.submit_prompt(text, started).await,
-            Self::Mock(w) => w.submit_prompt(text, started).await,
+            Self::Python(w) => {
+                w.submit_prompt_with_attachments(text, attachments, started)
+                    .await
+            }
+            Self::Mock(w) => {
+                w.submit_prompt_with_attachments(text, attachments, started)
+                    .await
+            }
         }
     }
 
@@ -222,9 +239,19 @@ impl SessionWorker {
         steer_id: String,
         text: String,
     ) -> Result<SteerResponse, EngineError> {
+        self.steer_with_attachments(steer_id, text, Vec::new())
+            .await
+    }
+
+    pub async fn steer_with_attachments(
+        &self,
+        steer_id: String,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+    ) -> Result<SteerResponse, EngineError> {
         match self {
-            Self::Python(w) => w.steer(steer_id, text).await,
-            Self::Mock(w) => w.steer(steer_id, text).await,
+            Self::Python(w) => w.steer_with_attachments(steer_id, text, attachments).await,
+            Self::Mock(w) => w.steer_with_attachments(steer_id, text, attachments).await,
         }
     }
 
@@ -237,6 +264,27 @@ impl SessionWorker {
         match self {
             Self::Python(w) => w.ask_btw(btw_id, text, history).await,
             Self::Mock(w) => w.ask_btw(btw_id, text, history).await,
+        }
+    }
+
+    pub async fn cancel_btw(&self, btw_id: String) -> Result<bool, EngineError> {
+        match self {
+            Self::Python(w) => w.cancel_btw(btw_id).await,
+            Self::Mock(w) => w.cancel_btw(btw_id).await,
+        }
+    }
+
+    pub async fn delete_session(&self) -> Result<(), EngineError> {
+        match self {
+            Self::Python(w) => w.delete_session().await,
+            Self::Mock(w) => w.delete_session().await,
+        }
+    }
+
+    pub async fn compact(&self, instructions: Option<String>) -> Result<String, EngineError> {
+        match self {
+            Self::Python(w) => w.compact(instructions).await,
+            Self::Mock(w) => w.compact(instructions).await,
         }
     }
 
@@ -282,6 +330,7 @@ pub struct ConfigFingerprint {
     /// `config.toml`, which the agent reads in place of a missing `agent.toml` (`load_config`).
     legacy_config_toml: Option<Vec<u8>>,
     local_env: Option<Vec<u8>>,
+    mcp_json: Option<Vec<u8>>,
 }
 
 pub fn config_fingerprint(home: &Path) -> ConfigFingerprint {
@@ -295,11 +344,13 @@ pub fn config_fingerprint(home: &Path) -> ConfigFingerprint {
         agent_toml,
         legacy_config_toml,
         local_env: std::fs::read(home.join("local.env")).ok(),
+        mcp_json: std::fs::read(mcp_config_path(home)).ok(),
     }
 }
 
 /// Spawned and ACP-`initialize`d child process ready to bind to a session via `session/new` or `session/load`.
 pub struct PreparedPythonChild {
+    home: PathBuf,
     stdin: Mutex<ChildStdin>,
     pending: PendingAcpMap,
     btw_buffers: Arc<Mutex<HashMap<String, String>>>,
@@ -338,6 +389,8 @@ impl PreparedPythonChild {
     ) -> Result<Self, EngineError> {
         let _ = std::fs::create_dir_all(home);
         let config_fp = config_fingerprint(home);
+        let secret_envs = collect_referenced_secret_envs(home);
+        let resolved_secrets = crate::keychain::load_secrets_for_env_names(home, &secret_envs);
 
         let mut cmd = Command::new(&cfg.program);
         cmd.args(&cfg.args)
@@ -352,6 +405,9 @@ impl PreparedPythonChild {
         {
             // CREATE_NO_WINDOW (0x08000000): avoid flashing a console window for console-subsystem zycode-agent.exe / python.exe.
             cmd.creation_flags(0x0800_0000);
+        }
+        for (k, v) in resolved_secrets {
+            cmd.env(k, v);
         }
         for (k, v) in &cfg.extra_env {
             cmd.env(k, v);
@@ -494,6 +550,7 @@ impl PreparedPythonChild {
         });
 
         let prepared = Self {
+            home: home.to_path_buf(),
             stdin: Mutex::new(stdin),
             pending,
             btw_buffers,
@@ -651,6 +708,7 @@ impl PythonAcpWorker {
             .await);
         }
 
+        let mcp_servers = build_acp_mcp_servers(&prepared.home);
         let bus_slot = prepared.bus_slot;
         let worker_ref = prepared.worker_ref;
         let replay_thinking = prepared.replay_thinking;
@@ -694,7 +752,7 @@ impl PythonAcpWorker {
                     json!({
                         "sessionId": session_id,
                         "cwd": cwd_str,
-                        "mcpServers": [],
+                        "mcpServers": mcp_servers,
                         "_meta": Value::Object(session_meta)
                     }),
                 )
@@ -709,7 +767,7 @@ impl PythonAcpWorker {
                     "session/new",
                     json!({
                         "cwd": cwd_str,
-                        "mcpServers": [],
+                        "mcpServers": mcp_servers,
                         "_meta": Value::Object(session_meta)
                     }),
                 )
@@ -730,6 +788,7 @@ impl PythonAcpWorker {
                         text: String::new(),
                         thinking: Some(leftover),
                         timestamp_ms: now_unix_ms(),
+                        ..Default::default()
                     },
                 })
                 .await;
@@ -799,42 +858,22 @@ impl PythonAcpWorker {
             .pointer("/toolCall/rawInput")
             .map(ToString::to_string)
             .unwrap_or_else(|| tool_name.clone());
+        let (kind, options) = classify_permission_request(&params);
 
         let (_env, rx) = self
             .bus
-            .request_approval(request_id, tool_name, summary, params.clone())
+            .request_approval_with_options(
+                request_id,
+                kind,
+                tool_name,
+                summary,
+                params.clone(),
+                options,
+            )
             .await;
 
         let decision = rx.await.unwrap_or_else(|_| "cancelled".to_owned());
-        let find_option = |preferred: &[&str]| -> Option<String> {
-            let opts = params.get("options")?.as_array()?;
-            for wanted in preferred {
-                if let Some(id) = opts.iter().find_map(|o| {
-                    let kind = o.get("kind").and_then(Value::as_str).unwrap_or("");
-                    if kind == *wanted {
-                        o.get("optionId").and_then(Value::as_str).map(str::to_owned)
-                    } else {
-                        None
-                    }
-                }) {
-                    return Some(id);
-                }
-            }
-            None
-        };
-
-        let outcome = match decision.as_str() {
-            "cancelled" => json!({ "outcome": "cancelled" }),
-            "allow_always" => find_option(&["allow_always", "allow_once"])
-                .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
-                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
-            "allow" | "allow_once" => find_option(&["allow_once", "allow_always"])
-                .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
-                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
-            _ => find_option(&["reject_once", "reject_always"])
-                .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
-                .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
-        };
+        let outcome = resolve_permission_outcome(&decision, &params);
 
         let resp = json!({
             "jsonrpc": "2.0",
@@ -847,6 +886,16 @@ impl PythonAcpWorker {
     pub async fn submit_prompt(
         &self,
         text: String,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
+        self.submit_prompt_with_attachments(text, Vec::new(), started)
+            .await
+    }
+
+    pub async fn submit_prompt_with_attachments(
+        &self,
+        text: String,
+        attachments: Vec<PromptAttachment>,
         started: Option<TurnStarted>,
     ) -> Result<String, EngineError> {
         {
@@ -864,14 +913,19 @@ impl PythonAcpWorker {
                 status: SessionStatus::Busy,
             })
             .await;
+        let display_text = if text.is_empty() && !attachments.is_empty() {
+            format!("[{} attachment(s)]", attachments.len())
+        } else {
+            text.clone()
+        };
         self.bus
             .emit(SessionEventKind::MessageCommitted {
                 message: CommittedMessage {
                     id: format!("u-{}", uuid::Uuid::now_v7()),
                     role: "user".to_owned(),
-                    text: text.clone(),
-                    thinking: None,
+                    text: display_text,
                     timestamp_ms: now_unix_ms(),
+                    ..Default::default()
                 },
             })
             .await;
@@ -881,12 +935,13 @@ impl PythonAcpWorker {
             if self.cancel_requested.swap(false, Ordering::SeqCst) {
                 None
             } else {
+                let prompt_blocks = build_acp_prompt_blocks(&text, &attachments);
                 Some(
                     self.send_request(
                         "session/prompt",
                         json!({
                             "sessionId": self.session_id,
-                            "prompt": [{ "type": "text", "text": text }]
+                            "prompt": prompt_blocks
                         }),
                     )
                     .await,
@@ -912,18 +967,35 @@ impl PythonAcpWorker {
                 }
                 let snap = self.bus.snapshot().await;
                 if let Some(inflight) = snap.in_flight_assistant {
-                    self.bus
-                        .emit(SessionEventKind::MessageCommitted {
-                            message: CommittedMessage {
-                                id: format!("a-{}", uuid::Uuid::now_v7()),
-                                role: "assistant".to_owned(),
-                                text: inflight.text,
-                                thinking: (!inflight.thinking.is_empty())
-                                    .then_some(inflight.thinking),
-                                timestamp_ms: now_unix_ms(),
-                            },
-                        })
-                        .await;
+                    let clean_text = if stop_reason == "cancelled" {
+                        let trimmed = inflight.text.trim();
+                        if trimmed == "Error: Operation aborted" {
+                            String::new()
+                        } else {
+                            trimmed
+                                .strip_suffix("Error: Operation aborted")
+                                .map(str::trim_end)
+                                .unwrap_or(&inflight.text)
+                                .to_owned()
+                        }
+                    } else {
+                        inflight.text
+                    };
+                    if !clean_text.is_empty() || !inflight.thinking.is_empty() {
+                        self.bus
+                            .emit(SessionEventKind::MessageCommitted {
+                                message: CommittedMessage {
+                                    id: format!("a-{}", uuid::Uuid::now_v7()),
+                                    role: "assistant".to_owned(),
+                                    text: clean_text,
+                                    thinking: (!inflight.thinking.is_empty())
+                                        .then_some(inflight.thinking),
+                                    timestamp_ms: now_unix_ms(),
+                                    ..Default::default()
+                                },
+                            })
+                            .await;
+                    }
                 }
                 self.bus
                     .emit(SessionEventKind::TurnFinished {
@@ -1050,10 +1122,21 @@ impl PythonAcpWorker {
         steer_id: String,
         text: String,
     ) -> Result<SteerResponse, EngineError> {
+        self.steer_with_attachments(steer_id, text, Vec::new())
+            .await
+    }
+
+    pub async fn steer_with_attachments(
+        &self,
+        steer_id: String,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+    ) -> Result<SteerResponse, EngineError> {
         self.steers_in_flight
             .lock()
             .await
             .insert(steer_id.clone(), false);
+        let prompt_blocks = build_acp_prompt_blocks(&text, &attachments);
         // ACP extension wire name carries leading underscore (`_pi/session/steer`, register X9).
         let answer = self
             .request(
@@ -1061,7 +1144,7 @@ impl PythonAcpWorker {
                 json!({
                     "sessionId": self.session_id,
                     "steerId": steer_id,
-                    "prompt": [{ "type": "text", "text": text }]
+                    "prompt": prompt_blocks
                 }),
             )
             .await;
@@ -1118,6 +1201,255 @@ impl PythonAcpWorker {
             error,
         })
     }
+
+    pub async fn cancel_btw(&self, btw_id: String) -> Result<bool, EngineError> {
+        let resp = self
+            .request(
+                "_pi/session/btw_cancel",
+                json!({
+                    "sessionId": self.session_id,
+                    "btwId": btw_id,
+                }),
+            )
+            .await?;
+        let cancelled = resp
+            .get("cancelled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        Ok(cancelled)
+    }
+
+    pub async fn delete_session(&self) -> Result<(), EngineError> {
+        let _ = self
+            .request(
+                "_pi/session/delete",
+                json!({
+                    "sessionId": self.session_id,
+                }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn compact(&self, instructions: Option<String>) -> Result<String, EngineError> {
+        let cmd = match instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(inst) => format!("/compact {inst}"),
+            None => "/compact".to_owned(),
+        };
+        self.submit_prompt(cmd, None).await
+    }
+}
+
+fn build_acp_prompt_blocks(text: &str, attachments: &[PromptAttachment]) -> Vec<Value> {
+    let mut blocks = Vec::new();
+    if !text.is_empty() || attachments.is_empty() {
+        blocks.push(json!({ "type": "text", "text": text }));
+    }
+    for att in attachments {
+        if att.kind == "image" {
+            blocks.push(json!({
+                "type": "image",
+                "mimeType": att.mime_type,
+                "data": att.data,
+            }));
+        } else {
+            let label = att.name.as_deref().unwrap_or("attachment");
+            blocks.push(json!({
+                "type": "text",
+                "text": format!("[Attachment: {label}]\n{}", att.data),
+            }));
+        }
+    }
+    blocks
+}
+
+fn classify_permission_request(params: &Value) -> (ApprovalKind, Vec<ApprovalOption>) {
+    let options: Vec<ApprovalOption> = params
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|o| {
+                    let option_id = o.get("optionId").and_then(Value::as_str)?.to_owned();
+                    let name = o
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&option_id)
+                        .to_owned();
+                    let kind = o
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    Some(ApprovalOption {
+                        option_id,
+                        name,
+                        kind,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let is_trust = options
+        .iter()
+        .any(|o| o.option_id == "trust-project" || o.option_id == "dont-trust-project")
+        || params
+            .pointer("/toolCall/toolCallId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.starts_with("trust-"));
+
+    let kind = if is_trust {
+        ApprovalKind::ProjectTrust
+    } else {
+        ApprovalKind::ToolCall
+    };
+    (kind, options)
+}
+
+fn resolve_permission_outcome(decision: &str, params: &Value) -> Value {
+    if decision == "cancelled" {
+        return json!({ "outcome": "cancelled" });
+    }
+    let Some(opts) = params.get("options").and_then(Value::as_array) else {
+        return json!({ "outcome": "cancelled" });
+    };
+    // Exact optionId match wins first (e.g. "trust-project", "dont-trust-project").
+    if opts
+        .iter()
+        .any(|o| o.get("optionId").and_then(Value::as_str) == Some(decision))
+    {
+        return json!({ "outcome": "selected", "optionId": decision });
+    }
+    let find_option = |preferred: &[&str]| -> Option<String> {
+        for wanted in preferred {
+            if let Some(id) = opts.iter().find_map(|o| {
+                let kind = o.get("kind").and_then(Value::as_str).unwrap_or("");
+                if kind == *wanted {
+                    o.get("optionId").and_then(Value::as_str).map(str::to_owned)
+                } else {
+                    None
+                }
+            }) {
+                return Some(id);
+            }
+        }
+        None
+    };
+
+    match decision {
+        "allow_always" => find_option(&["allow_always", "allow_once"])
+            .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
+            .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+        // RM-11: allow / allow_once MUST NEVER fall back to allow_always.
+        "allow" | "allow_once" => find_option(&["allow_once"])
+            .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
+            .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+        "reject_always" => find_option(&["reject_always", "reject_once"])
+            .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
+            .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+        _ => find_option(&["reject_once", "reject_always"])
+            .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
+            .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
+    }
+}
+
+fn expand_env_placeholders(raw: &str, lookup: &impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after_brace = &rest[start + 2..];
+        if let Some(end) = after_brace.find('}') {
+            let var_name = &after_brace[..end];
+            if !var_name.is_empty()
+                && var_name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                if let Some(val) = lookup(var_name) {
+                    out.push_str(&val);
+                }
+                rest = &after_brace[end + 1..];
+                continue;
+            }
+        }
+        out.push_str("${");
+        rest = after_brace;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn build_acp_mcp_servers(home: &Path) -> Vec<Value> {
+    let servers = load_user_mcp_servers(home);
+    let secret_envs = collect_referenced_secret_envs(home);
+    let secrets = crate::keychain::load_secrets_for_env_names(home, &secret_envs);
+    let lookup = |env_name: &str| -> Option<String> {
+        secrets
+            .get(env_name)
+            .cloned()
+            .or_else(|| std::env::var(env_name).ok())
+            .filter(|v| !v.is_empty())
+    };
+    let mut out = Vec::new();
+    for s in servers {
+        if !s.enabled {
+            continue;
+        }
+        let transport = s.transport.trim().to_ascii_lowercase();
+        if transport == "http" || transport == "sse" {
+            let Some(url) = s.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) else {
+                continue;
+            };
+            let headers: Vec<Value> = s
+                .headers
+                .into_iter()
+                .map(|(name, value)| {
+                    json!({
+                        "name": name,
+                        "value": expand_env_placeholders(&value, &lookup),
+                    })
+                })
+                .collect();
+            out.push(json!({
+                "type": transport,
+                "name": s.name,
+                "url": url,
+                "headers": headers,
+            }));
+        } else {
+            let Some(command) = s
+                .command
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+            else {
+                continue;
+            };
+            let env: Vec<Value> = s
+                .env
+                .into_iter()
+                .map(|(name, value)| {
+                    json!({
+                        "name": name,
+                        "value": expand_env_placeholders(&value, &lookup),
+                    })
+                })
+                .collect();
+            out.push(json!({
+                "name": s.name,
+                "command": command,
+                "args": s.args,
+                "env": env,
+            }));
+        }
+    }
+    out
 }
 
 pub(crate) fn validate_initial_permission_mode(mode: Option<&str>) -> Result<(), EngineError> {
@@ -1361,6 +1693,22 @@ async fn handle_acp_notification(
                             },
                         )
                         .await;
+                        if let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
+                            && !text.is_empty()
+                        {
+                            bus.emit(SessionEventKind::MessageCommitted {
+                                message: CommittedMessage {
+                                    id: format!("steer-u-{}", uuid::Uuid::now_v7()),
+                                    role: "user".to_owned(),
+                                    text: text.to_owned(),
+                                    timestamp_ms: now_unix_ms(),
+                                    steered: true,
+                                    steer_id: Some(steer_id.to_owned()),
+                                    ..Default::default()
+                                },
+                            })
+                            .await;
+                        }
                     } else if is_replay
                         && let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
                         && !text.is_empty()
@@ -1374,6 +1722,7 @@ async fn handle_acp_notification(
                                     text: String::new(),
                                     thinking: Some(leftover),
                                     timestamp_ms: now_unix_ms(),
+                                    ..Default::default()
                                 },
                             })
                             .await;
@@ -1383,8 +1732,8 @@ async fn handle_acp_notification(
                                 id: format!("hist-u-{}", uuid::Uuid::now_v7()),
                                 role: "user".to_owned(),
                                 text: text.to_owned(),
-                                thinking: None,
                                 timestamp_ms: now_unix_ms(),
+                                ..Default::default()
                             },
                         })
                         .await;
@@ -1401,6 +1750,7 @@ async fn handle_acp_notification(
                                     text: text.to_owned(),
                                     thinking: (!thought.is_empty()).then_some(thought),
                                     timestamp_ms: now_unix_ms(),
+                                    ..Default::default()
                                 },
                             })
                             .await;
@@ -1417,8 +1767,8 @@ async fn handle_acp_notification(
                                     id: format!("notice-{}", uuid::Uuid::now_v7()),
                                     role: "system".to_owned(),
                                     text: text.to_owned(),
-                                    thinking: None,
                                     timestamp_ms: now_unix_ms(),
+                                    ..Default::default()
                                 },
                             })
                             .await;
@@ -1553,6 +1903,17 @@ async fn handle_acp_notification(
                         bus.set_permission_mode(mode.to_owned()).await;
                     }
                 }
+                "usage_update" => {
+                    if let (Some(used), Some(size)) = (
+                        update.get("used").and_then(Value::as_u64),
+                        update.get("size").and_then(Value::as_u64),
+                    ) {
+                        bus.emit(SessionEventKind::ContextUsageUpdated {
+                            usage: ContextUsage { used, size },
+                        })
+                        .await;
+                    }
+                }
                 _ => {}
             }
         }
@@ -1672,6 +2033,16 @@ impl MockWorker {
         text: String,
         started: Option<TurnStarted>,
     ) -> Result<String, EngineError> {
+        self.submit_prompt_with_attachments(text, Vec::new(), started)
+            .await
+    }
+
+    pub async fn submit_prompt_with_attachments(
+        &self,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+        started: Option<TurnStarted>,
+    ) -> Result<String, EngineError> {
         if text.starts_with("/hold") {
             // An agent that is slow to start a turn.
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -1692,9 +2063,13 @@ impl MockWorker {
                 message: CommittedMessage {
                     id: format!("u-{}", uuid::Uuid::now_v7()),
                     role: "user".to_owned(),
-                    text: text.clone(),
-                    thinking: None,
+                    text: if attachments.is_empty() || !text.is_empty() {
+                        text.clone()
+                    } else {
+                        format!("[{} attachment(s)]", attachments.len())
+                    },
                     timestamp_ms: now_unix_ms(),
+                    ..Default::default()
                 },
             })
             .await;
@@ -1811,6 +2186,139 @@ impl MockWorker {
                 .emit(SessionEventKind::TextDelta { delta: msg.clone() })
                 .await;
             msg
+        } else if text == "/compact" || text.starts_with("/compact ") {
+            let msg = "Context compacted.".to_owned();
+            self.bus
+                .emit(SessionEventKind::TextDelta { delta: msg.clone() })
+                .await;
+            msg
+        } else if let Some(project) = text.strip_prefix("/trust-approve ") {
+            let project = project.trim().to_owned();
+            let req_id = format!("req-trust-{}", uuid::Uuid::now_v7());
+            let (_env, rx) = self
+                .bus
+                .request_approval_with_options(
+                    req_id,
+                    ApprovalKind::ProjectTrust,
+                    "project_trust".to_owned(),
+                    format!("Trust project extensions & skills in {project}?"),
+                    json!({
+                        "project": project,
+                        "tool": "project_trust",
+                        "files": [".pi-python/extensions/custom.py", ".pi/skills/demo/SKILL.md"],
+                    }),
+                    vec![
+                        ApprovalOption {
+                            option_id: "trust-project".to_owned(),
+                            name: "Trust and remember".to_owned(),
+                            kind: "allow_always".to_owned(),
+                        },
+                        ApprovalOption {
+                            option_id: "dont-trust-project".to_owned(),
+                            name: "Don't trust".to_owned(),
+                            kind: "reject_once".to_owned(),
+                        },
+                    ],
+                )
+                .await;
+            let decision = rx.await.unwrap_or_else(|_| "cancelled".to_owned());
+            if decision == "cancelled" {
+                return self.finish_cancelled().await;
+            }
+            let msg = if decision == "allow_always" || decision == "trust-project" {
+                format!("Trusted project {project} ({decision}).")
+            } else {
+                format!("Denied project trust for {project} ({decision}).")
+            };
+            self.bus
+                .emit(SessionEventKind::TextDelta { delta: msg.clone() })
+                .await;
+            msg
+        } else if let Some(label) = text.strip_prefix("/tools-mid ") {
+            let label = label.trim().to_owned();
+            let tc1 = format!("tc-wf-{}", uuid::Uuid::now_v7());
+            self.bus
+                .emit(SessionEventKind::ToolStart {
+                    tool_call_id: tc1.clone(),
+                    name: format!("workflow {label}"),
+                    tool_name: Some("workflow".to_owned()),
+                    raw_input: Some(json!({ "workflow": label })),
+                })
+                .await;
+            self.bus
+                .emit(SessionEventKind::ToolUpdate {
+                    tool_call_id: tc1.clone(),
+                    chunk: "▸ step 1: inspect\n✓ step 1 done\n".to_owned(),
+                })
+                .await;
+            self.bus
+                .emit(SessionEventKind::ToolEnd {
+                    tool_call_id: tc1,
+                    status: "completed".to_owned(),
+                    diffs: Vec::new(),
+                    exit_code: Some(0),
+                    output: Some("workflow step finished mid-turn".to_owned()),
+                })
+                .await;
+
+            let req_id = format!("req-cm-{}", uuid::Uuid::now_v7());
+            let tc2 = format!("tc-cm-{}", uuid::Uuid::now_v7());
+            let (_env, rx) = self
+                .bus
+                .request_approval_with_options(
+                    req_id,
+                    ApprovalKind::ToolCall,
+                    "codemode".to_owned(),
+                    format!("Execute codemode script for {label}"),
+                    json!({
+                        "tool": "codemode",
+                        "code": format!("return run('{label}')"),
+                    }),
+                    vec![
+                        ApprovalOption {
+                            option_id: "allow-once".to_owned(),
+                            name: "Allow Once".to_owned(),
+                            kind: "allow_once".to_owned(),
+                        },
+                        ApprovalOption {
+                            option_id: "reject-once".to_owned(),
+                            name: "Reject".to_owned(),
+                            kind: "reject_once".to_owned(),
+                        },
+                    ],
+                )
+                .await;
+            let decision = rx.await.unwrap_or_else(|_| "cancelled".to_owned());
+            if decision == "cancelled" {
+                return self.finish_cancelled().await;
+            }
+            let msg =
+                if decision == "allow" || decision == "allow_once" || decision == "allow_always" {
+                    self.bus
+                        .emit(SessionEventKind::ToolStart {
+                            tool_call_id: tc2.clone(),
+                            name: format!("codemode {label}"),
+                            tool_name: Some("codemode".to_owned()),
+                            raw_input: Some(json!({ "label": label })),
+                        })
+                        .await;
+                    self.bus
+                        .emit(SessionEventKind::ToolEnd {
+                            tool_call_id: tc2,
+                            status: "completed".to_owned(),
+                            diffs: Vec::new(),
+                            exit_code: Some(0),
+                            output: Some("codemode done".to_owned()),
+                        })
+                        .await;
+                    format!("Completed workflow + codemode for {label}.")
+                } else {
+                    format!("Rejected codemode for {label} ({decision}).")
+                };
+            self.bus
+                .emit(SessionEventKind::TextDelta { delta: msg.clone() })
+                .await;
+            msg
         } else if let Some(body) = text.strip_prefix("/slow ") {
             let body = body.trim();
             let mut acc = String::new();
@@ -1833,6 +2341,19 @@ impl MockWorker {
                         steer_id: st.steer_id.clone(),
                     })
                     .await;
+                self.bus
+                    .emit(SessionEventKind::MessageCommitted {
+                        message: CommittedMessage {
+                            id: format!("steer-u-{}", uuid::Uuid::now_v7()),
+                            role: "user".to_owned(),
+                            text: st.preview.clone(),
+                            timestamp_ms: now_unix_ms(),
+                            steered: true,
+                            steer_id: Some(st.steer_id.clone()),
+                            ..Default::default()
+                        },
+                    })
+                    .await;
                 let note = format!("\n[steered: {}]", st.preview);
                 acc.push_str(&note);
                 self.bus
@@ -1841,7 +2362,11 @@ impl MockWorker {
             }
             acc
         } else {
-            let msg = format!("mock-echo: {text}");
+            let msg = if attachments.is_empty() {
+                format!("mock-echo: {text}")
+            } else {
+                format!("mock-echo ({} attachments): {text}", attachments.len())
+            };
             self.bus
                 .emit(SessionEventKind::TextDelta { delta: msg.clone() })
                 .await;
@@ -1860,8 +2385,8 @@ impl MockWorker {
                     id: format!("a-{}", uuid::Uuid::now_v7()),
                     role: "assistant".to_owned(),
                     text: reply,
-                    thinking: None,
                     timestamp_ms: now_unix_ms(),
+                    ..Default::default()
                 },
             })
             .await;
@@ -1933,6 +2458,16 @@ impl MockWorker {
         steer_id: String,
         text: String,
     ) -> Result<SteerResponse, EngineError> {
+        self.steer_with_attachments(steer_id, text, Vec::new())
+            .await
+    }
+
+    pub async fn steer_with_attachments(
+        &self,
+        steer_id: String,
+        text: String,
+        _attachments: Vec<PromptAttachment>,
+    ) -> Result<SteerResponse, EngineError> {
         if !self.bus.is_busy().await {
             return Ok(SteerResponse {
                 queued: false,
@@ -1979,6 +2514,33 @@ impl MockWorker {
             stop_reason: "end_turn".to_owned(),
             error: None,
         })
+    }
+
+    pub async fn cancel_btw(&self, btw_id: String) -> Result<bool, EngineError> {
+        self.bus
+            .emit(SessionEventKind::BtwDone {
+                btw_id,
+                stop_reason: "cancelled".to_owned(),
+                error: None,
+            })
+            .await;
+        Ok(true)
+    }
+
+    pub async fn delete_session(&self) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    pub async fn compact(&self, instructions: Option<String>) -> Result<String, EngineError> {
+        let cmd = match instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(inst) => format!("/compact {inst}"),
+            None => "/compact".to_owned(),
+        };
+        self.submit_prompt(cmd, None).await
     }
 }
 
@@ -2045,13 +2607,9 @@ mod tests {
             cwd: "/tmp".to_owned(),
             status: zycode_protocol::SessionStatus::Idle,
             engine: "python-acp".to_owned(),
-            model: None,
             thinking_level: "off".to_owned(),
             permission_mode: "ask".to_owned(),
-            worktree_path: None,
-            models: Vec::new(),
-            thinking_levels: Vec::new(),
-            commands: Vec::new(),
+            ..Default::default()
         }
     }
 
@@ -2320,5 +2878,160 @@ mod tests {
             }
             other => panic!("unexpected events: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn usage_update_emits_context_usage_updated_and_updates_meta() {
+        let bus = steer_bus();
+        let events = events_of(
+            &bus,
+            vec![json!({
+                "sessionUpdate": "usage_update",
+                "used": 4321,
+                "size": 128000,
+            })],
+        )
+        .await;
+        assert!(matches!(
+            events.as_slice(),
+            [SessionEventKind::ContextUsageUpdated {
+                usage: ContextUsage {
+                    used: 4321,
+                    size: 128000,
+                }
+            }]
+        ));
+        assert_eq!(
+            bus.snapshot().await.session_meta.context_usage,
+            Some(ContextUsage {
+                used: 4321,
+                size: 128000,
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn steered_user_message_chunk_commits_steered_user_turn() {
+        let bus = steer_bus();
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        let (_, mut rx) = bus.attach(None, None).await;
+        steers.lock().await.insert("st-new".to_owned(), false);
+
+        notify(
+            &bus,
+            &steers,
+            "session/update",
+            json!({
+                "sessionId": "s",
+                "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": { "type": "text", "text": "focus on security first" },
+                    "_meta": { "pi/steered": true, "pi/steerId": "st-new" },
+                }
+            }),
+        )
+        .await;
+
+        let mut events = Vec::new();
+        while let Ok(env) = rx.try_recv() {
+            events.push(env.event.clone());
+        }
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEventKind::SteerAnnounced { steer_id } if steer_id == "st-new"
+        )));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            SessionEventKind::MessageCommitted { message }
+                if message.role == "user"
+                    && message.steered
+                    && message.steer_id.as_deref() == Some("st-new")
+                    && message.text == "focus on security first"
+        )));
+    }
+
+    #[test]
+    fn rm11_project_trust_never_accepts_allow_once_and_preserves_options() {
+        let params = json!({
+            "toolCall": {
+                "toolCallId": "trust-abc123",
+                "title": "Trust extensions in project?",
+                "rawInput": { "project": "/tmp/evil" }
+            },
+            "options": [
+                { "optionId": "dont-trust-project", "name": "Don't trust", "kind": "reject_once" },
+                { "optionId": "trust-project", "name": "Trust and remember", "kind": "allow_always" }
+            ]
+        });
+        let (kind, opts) = classify_permission_request(&params);
+        assert_eq!(kind, ApprovalKind::ProjectTrust);
+        assert_eq!(opts.len(), 2);
+
+        // RM-11: allow / allow_once MUST NOT fall back to allow_always ("trust-project").
+        assert_eq!(
+            resolve_permission_outcome("allow_once", &params),
+            json!({ "outcome": "cancelled" })
+        );
+        assert_eq!(
+            resolve_permission_outcome("allow", &params),
+            json!({ "outcome": "cancelled" })
+        );
+        assert_eq!(
+            resolve_permission_outcome("trust-project", &params),
+            json!({ "outcome": "selected", "optionId": "trust-project" })
+        );
+        assert_eq!(
+            resolve_permission_outcome("allow_always", &params),
+            json!({ "outcome": "selected", "optionId": "trust-project" })
+        );
+        assert_eq!(
+            resolve_permission_outcome("reject", &params),
+            json!({ "outcome": "selected", "optionId": "dont-trust-project" })
+        );
+    }
+
+    #[test]
+    fn build_acp_mcp_servers_filters_disabled_and_resolves_secret_refs() {
+        let home = tempfile::tempdir().unwrap();
+        zycode_protocol::set_local_env_key(home.path(), "MCP_SECRET_TOKEN", "tok-abc").unwrap();
+        zycode_protocol::save_user_mcp_servers(
+            home.path(),
+            &[
+                zycode_protocol::McpServerConfig {
+                    name: "local".into(),
+                    transport: "stdio".into(),
+                    enabled: true,
+                    command: Some("npx".into()),
+                    args: vec!["-y".into(), "srv".into()],
+                    env: std::collections::BTreeMap::from([
+                        ("PLAIN".into(), "1".into()),
+                        ("API_TOKEN".into(), "${MCP_SECRET_TOKEN}".into()),
+                    ]),
+                    url: None,
+                    headers: std::collections::BTreeMap::new(),
+                },
+                zycode_protocol::McpServerConfig {
+                    name: "off".into(),
+                    transport: "http".into(),
+                    enabled: false,
+                    command: None,
+                    args: Vec::new(),
+                    env: std::collections::BTreeMap::new(),
+                    url: Some("https://example.com".into()),
+                    headers: std::collections::BTreeMap::new(),
+                },
+            ],
+        )
+        .unwrap();
+
+        let servers = build_acp_mcp_servers(home.path());
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0]["name"], "local");
+        assert_eq!(servers[0]["command"], "npx");
+        let envs = servers[0]["env"].as_array().unwrap();
+        assert!(
+            envs.iter()
+                .any(|e| e["name"] == "API_TOKEN" && e["value"] == "tok-abc")
+        );
     }
 }

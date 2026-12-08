@@ -43,7 +43,8 @@ pub fn workspace_method_allowed_when_untrusted(method: &str) -> Option<bool> {
         | methods::WORKSPACE_LIST
         | methods::WORKSPACE_REMOVE
         | methods::WORKSPACE_TRUST_STATUS
-        | methods::WORKSPACE_TRUST_SET => Some(true),
+        | methods::WORKSPACE_TRUST_SET
+        | methods::WORKSPACE_LIST_FILES => Some(true),
 
         methods::WORKSPACE_WORKTREE_CREATE
         | methods::WORKSPACE_WORKTREE_LIST
@@ -52,8 +53,11 @@ pub fn workspace_method_allowed_when_untrusted(method: &str) -> Option<bool> {
         | methods::WORKSPACE_GIT_STATUS
         | methods::WORKSPACE_GIT_DIFF
         | methods::WORKSPACE_STAGE
+        | methods::WORKSPACE_UNSTAGE
+        | methods::WORKSPACE_REVERT
         | methods::WORKSPACE_COMMIT
-        | methods::WORKSPACE_PUSH => Some(false),
+        | methods::WORKSPACE_PUSH
+        | methods::WORKSPACE_CREATE_PR => Some(false),
 
         _ => None,
     }

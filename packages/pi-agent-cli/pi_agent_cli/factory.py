@@ -294,6 +294,8 @@ async def load_session_resources(
         result = await load_skills(env, paths)
         for skill in result.skills:
             by_name[skill.name] = skill
+    for disabled in getattr(config, "disabled_skills", ()):
+        by_name.pop(disabled, None)
     if not by_name:
         return AgentHarnessResources()
     return AgentHarnessResources(skills=sorted(by_name.values(), key=lambda skill: skill.name))

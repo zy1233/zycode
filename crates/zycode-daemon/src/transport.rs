@@ -17,11 +17,15 @@ use tokio_tungstenite::tungstenite::handshake::server::{
     ErrorResponse, Request as WsRequest, Response as WsResponse,
 };
 use zycode_protocol::{
-    ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest, BtwRequest,
-    CreateSessionRequest, CreateSessionResponse, DaemonStatusResponse, DrainAndRestartRequest,
-    DrainAndRestartResponse, HandshakeRequest, HandshakeResponse, PROTOCOL_VERSION, PromptRequest,
-    RpcError, RpcNotification, RpcRequest, RpcResponse, SteerRequest, error_codes, methods,
-    protocol_versions_compatible,
+    AgentConfigUpdateRequest, ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest,
+    BtwCancelRequest, BtwRequest, CompactSessionRequest, CreateSessionRequest,
+    CreateSessionResponse, DaemonStatusResponse, DrainAndRestartRequest, DrainAndRestartResponse,
+    HandoffOpenRequest, HandshakeRequest, HandshakeResponse, HistoryPageRequest, McpServerConfig,
+    PROTOCOL_VERSION, PromptRequest, RpcError, RpcNotification, RpcRequest, RpcResponse,
+    SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest, WorkspaceListFilesRequest,
+    WorkspaceRevertRequest, collect_referenced_secret_envs, discover_skills_metadata, error_codes,
+    inspect_agent_config, inspect_agent_config_document, load_user_mcp_servers, methods,
+    protocol_versions_compatible, save_agent_config_update, save_user_mcp_servers,
 };
 
 use crate::DaemonState;
@@ -155,22 +159,92 @@ where
     state.attached_clients.fetch_sub(1, Ordering::SeqCst);
 }
 
-/// Handle one Localhost WebSocket connection, enforcing constant-time `Authorization: Bearer <token>`
-/// during the HTTP upgrade handshake (rejecting unauthorized origins/clients with HTTP 401).
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed.contains('@') || trimmed.contains('/') {
+        return false;
+    }
+    if let Some(after) = trimmed.strip_prefix("[::1]") {
+        return after.is_empty()
+            || after
+                .strip_prefix(':')
+                .is_some_and(|port| !port.is_empty() && port.parse::<u16>().is_ok());
+    }
+    let host_only = match trimmed.split_once(':') {
+        Some((h, port)) => {
+            if port.is_empty() || port.parse::<u16>().is_err() {
+                return false;
+            }
+            h
+        }
+        None => trimmed.as_str(),
+    };
+    matches!(host_only, "127.0.0.1" | "localhost")
+}
+
+fn is_allowed_ws_origin(origin: &str) -> bool {
+    let trimmed = origin.trim().to_ascii_lowercase();
+    if trimmed.is_empty() || trimmed == "null" {
+        return false;
+    }
+    if trimmed.starts_with("app://") || trimmed.starts_with("nsh://") {
+        return true;
+    }
+    let Some(rest) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    is_loopback_host(authority)
+}
+
+fn validate_ws_upgrade_headers(
+    headers: &tokio_tungstenite::tungstenite::http::HeaderMap,
+    expected_token: &str,
+) -> Result<
+    (),
+    (
+        tokio_tungstenite::tungstenite::http::StatusCode,
+        &'static str,
+    ),
+> {
+    use tokio_tungstenite::tungstenite::http::StatusCode;
+
+    if let Some(host_val) = headers.get("host") {
+        let host_ok = host_val.to_str().is_ok_and(is_loopback_host);
+        if !host_ok {
+            return Err((StatusCode::FORBIDDEN, "forbidden host"));
+        }
+    }
+    if let Some(origin_val) = headers.get("origin") {
+        let origin_ok = origin_val.to_str().is_ok_and(is_allowed_ws_origin);
+        if !origin_ok {
+            return Err((StatusCode::FORBIDDEN, "forbidden origin"));
+        }
+    }
+    let auth = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "));
+    match auth {
+        Some(tok) if constant_time_token_eq(tok.trim(), expected_token) => Ok(()),
+        _ => Err((StatusCode::UNAUTHORIZED, "unauthorized")),
+    }
+}
+
+/// Handle one Localhost WebSocket connection, enforcing RM-19 loopback `Host`/`Origin` and
+/// constant-time `Authorization: Bearer <token>` during the HTTP upgrade handshake.
 pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
     let expected_token = state.token.clone();
     #[allow(clippy::result_large_err)]
     let auth_cb = move |req: &WsRequest, resp: WsResponse| -> Result<WsResponse, ErrorResponse> {
-        let auth = req
-            .headers()
-            .get("authorization")
-            .and_then(|v| v.to_str().ok())
-            .and_then(|s| s.strip_prefix("Bearer "));
-        match auth {
-            Some(tok) if constant_time_token_eq(tok.trim(), &expected_token) => Ok(resp),
-            _ => {
-                let mut err = ErrorResponse::new(Some("unauthorized".to_owned()));
-                *err.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED;
+        match validate_ws_upgrade_headers(req.headers(), &expected_token) {
+            Ok(()) => Ok(resp),
+            Err((status, msg)) => {
+                let mut err = ErrorResponse::new(Some(msg.to_owned()));
+                *err.status_mut() = status;
                 Err(err)
             }
         }
@@ -439,8 +513,18 @@ async fn dispatch_authenticated(
 
         methods::SESSION_PROMPT => {
             let parsed: PromptRequest = parse_params(req.params)?;
-            let stop_reason = state.submit_prompt(&parsed.session_id, parsed.text).await?;
+            let stop_reason = state
+                .submit_prompt_with_attachments(&parsed.session_id, parsed.text, parsed.attachments)
+                .await?;
             Ok(json!({ "session_id": parsed.session_id, "stop_reason": stop_reason }))
+        }
+
+        methods::SESSION_HISTORY_PAGE => {
+            let parsed: HistoryPageRequest = parse_params(req.params)?;
+            let page = state
+                .history_page(&parsed.session_id, parsed.before_index, parsed.limit)
+                .await?;
+            Ok(serde_json::to_value(page).unwrap())
         }
 
         methods::SESSION_CANCEL => {
@@ -449,10 +533,35 @@ async fn dispatch_authenticated(
             Ok(json!({ "cancelled": true }))
         }
 
+        methods::SESSION_CLOSE => {
+            let session_id = req_string(&req.params, "session_id")?;
+            let closed = state.close_session(&session_id).await?;
+            Ok(json!({ "closed": closed, "session_id": session_id }))
+        }
+
+        methods::SESSION_DELETE => {
+            let session_id = req_string(&req.params, "session_id")?;
+            let deleted = state.delete_session(&session_id).await?;
+            Ok(json!({ "deleted": deleted, "session_id": session_id }))
+        }
+
+        methods::SESSION_COMPACT => {
+            let parsed: CompactSessionRequest = parse_params(req.params)?;
+            let stop_reason = state
+                .compact_session(&parsed.session_id, parsed.instructions)
+                .await?;
+            Ok(json!({ "session_id": parsed.session_id, "stop_reason": stop_reason }))
+        }
+
         methods::SESSION_STEER => {
             let parsed: SteerRequest = parse_params(req.params)?;
             let resp = state
-                .steer_session(&parsed.session_id, parsed.steer_id, parsed.text)
+                .steer_session_with_attachments(
+                    &parsed.session_id,
+                    parsed.steer_id,
+                    parsed.text,
+                    parsed.attachments,
+                )
                 .await?;
             Ok(serde_json::to_value(resp).unwrap())
         }
@@ -470,6 +579,14 @@ async fn dispatch_authenticated(
             Ok(serde_json::to_value(resp).unwrap())
         }
 
+        methods::SESSION_BTW_CANCEL => {
+            let parsed: BtwCancelRequest = parse_params(req.params)?;
+            let cancelled = state
+                .cancel_btw(&parsed.session_id, parsed.btw_id.unwrap_or_default())
+                .await?;
+            Ok(json!({ "cancelled": cancelled }))
+        }
+
         methods::SESSION_SET_PERMISSION_MODE => {
             let session_id = req_string(&req.params, "session_id")?;
             let mode = req_string(&req.params, "mode")?;
@@ -482,6 +599,13 @@ async fn dispatch_authenticated(
             let level = req_string(&req.params, "level")?;
             let applied = state.set_thinking_level(&session_id, level).await?;
             Ok(json!({ "session_id": session_id, "level": applied }))
+        }
+
+        methods::SESSION_SET_MODEL => {
+            let session_id = req_string(&req.params, "session_id")?;
+            let model = req_string(&req.params, "model")?;
+            let applied = state.set_model(&session_id, model).await?;
+            Ok(json!({ "session_id": session_id, "model": applied }))
         }
 
         methods::APPROVAL_RESPOND => {
@@ -511,13 +635,14 @@ async fn dispatch_authenticated(
             let path = req_string(&req.params, "path")?;
             let rec = state
                 .workspace_gate
-                .register_workspace(Path::new(&path))
+                .register_workspace_async(Path::new(&path))
+                .await
                 .map_err(map_ws_err)?;
             Ok(serde_json::to_value(rec).unwrap())
         }
 
         methods::WORKSPACE_LIST => {
-            let list = state.workspace_gate.list_workspaces();
+            let list = state.workspace_gate.list_workspaces_async().await;
             Ok(json!({ "workspaces": list }))
         }
 
@@ -525,14 +650,18 @@ async fn dispatch_authenticated(
             let path = req_string(&req.params, "path")?;
             let removed = state
                 .workspace_gate
-                .remove_workspace(Path::new(&path))
+                .remove_workspace_async(Path::new(&path))
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "removed": removed }))
         }
 
         methods::WORKSPACE_TRUST_STATUS => {
             let path = req_string(&req.params, "path")?;
-            let trusted = state.workspace_gate.is_trusted(Path::new(&path));
+            let trusted = state
+                .workspace_gate
+                .is_trusted_async(Path::new(&path))
+                .await;
             Ok(json!({ "path": path, "trusted": trusted }))
         }
 
@@ -547,7 +676,8 @@ async fn dispatch_authenticated(
                 })?;
             let now_trusted = state
                 .workspace_gate
-                .set_trusted(Path::new(&path), trusted)
+                .set_trusted_async(Path::new(&path), trusted)
+                .await
                 .map_err(map_ws_err)?;
             Ok(json!({ "path": path, "trusted": now_trusted }))
         }
@@ -647,6 +777,42 @@ async fn dispatch_authenticated(
             Ok(json!({ "staged": true }))
         }
 
+        methods::WORKSPACE_UNSTAGE => {
+            let path = req_string(&req.params, "path")?;
+            let files: Vec<String> = req
+                .params
+                .get("paths")
+                .or_else(|| req.params.get("files"))
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            state
+                .workspace_gate
+                .unstage(Path::new(&path), &files)
+                .await
+                .map_err(map_ws_err)?;
+            Ok(json!({ "unstaged": true }))
+        }
+
+        methods::WORKSPACE_REVERT => {
+            let parsed: WorkspaceRevertRequest = parse_params(req.params)?;
+            state
+                .workspace_gate
+                .revert(
+                    Path::new(&parsed.path),
+                    &parsed.files,
+                    parsed.include_untracked,
+                )
+                .await
+                .map_err(map_ws_err)?;
+            Ok(json!({ "reverted": true }))
+        }
+
         methods::WORKSPACE_COMMIT => {
             let path = req_string(&req.params, "path")?;
             let message = req_string(&req.params, "message")?;
@@ -670,11 +836,183 @@ async fn dispatch_authenticated(
             Ok(json!({ "output": out }))
         }
 
-        methods::CONFIG_GET => Ok(json!({
-            "home": PathBuf::from(&state.home).to_string_lossy(),
-            "daemon_epoch": state.daemon_epoch,
-            "engine_default": state.default_engine_name(),
-        })),
+        methods::WORKSPACE_CREATE_PR => {
+            let parsed: WorkspaceCreatePrRequest = parse_params(req.params)?;
+            let resp = state
+                .workspace_gate
+                .create_pr(
+                    Path::new(&parsed.path),
+                    &parsed.title,
+                    &parsed.body,
+                    parsed.base.as_deref(),
+                    parsed.draft,
+                )
+                .await
+                .map_err(map_ws_err)?;
+            Ok(serde_json::to_value(resp).unwrap())
+        }
+
+        methods::WORKSPACE_LIST_FILES => {
+            let parsed: WorkspaceListFilesRequest = parse_params(req.params)?;
+            let files = state
+                .workspace_gate
+                .list_files(
+                    Path::new(&parsed.path),
+                    parsed.query.as_deref(),
+                    parsed.limit.unwrap_or(500),
+                )
+                .await
+                .map_err(map_ws_err)?;
+            Ok(json!({ "files": files }))
+        }
+
+        methods::CONFIG_GET => {
+            let home = state.home.clone();
+            let (doc, overview, secret_statuses) = tokio::task::spawn_blocking(move || {
+                let doc = inspect_agent_config_document(&home);
+                let overview = inspect_agent_config(&home);
+                let envs = collect_referenced_secret_envs(&home);
+                let statuses: Vec<_> = envs
+                    .iter()
+                    .map(|name| crate::keychain::secret_status(&home, name))
+                    .collect();
+                (doc, overview, statuses)
+            })
+            .await
+            .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?;
+
+            Ok(json!({
+                "home": PathBuf::from(&state.home).to_string_lossy(),
+                "daemon_epoch": state.daemon_epoch,
+                "engine_default": state.default_engine_name(),
+                "document": doc,
+                "overview": overview,
+                "secret_statuses": secret_statuses,
+            }))
+        }
+
+        methods::CONFIG_UPDATE => {
+            let parsed: AgentConfigUpdateRequest = parse_params(req.params)?;
+            let home = state.home.clone();
+            let doc = tokio::task::spawn_blocking(move || save_agent_config_update(&home, &parsed))
+                .await
+                .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?
+                .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e))?;
+            state.invalidate_warm_standby().await;
+            Ok(serde_json::to_value(doc).unwrap())
+        }
+
+        methods::CONFIG_SECRET_SET => {
+            let env_name = req_string(&req.params, "env_name")?;
+            let value = req_string(&req.params, "value")?;
+            let home = state.home.clone();
+            let env_for_closure = env_name.clone();
+            let backend = tokio::task::spawn_blocking(move || {
+                crate::keychain::set_secret(&home, &env_for_closure, &value)
+            })
+            .await
+            .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?
+            .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e))?;
+            state.invalidate_warm_standby().await;
+            Ok(json!({
+                "saved": true,
+                "env_name": env_name,
+                "backend": backend,
+            }))
+        }
+
+        methods::CONFIG_SECRET_DELETE => {
+            let env_name = req_string(&req.params, "env_name")?;
+            let home = state.home.clone();
+            let env_for_closure = env_name.clone();
+            tokio::task::spawn_blocking(move || {
+                crate::keychain::delete_secret(&home, &env_for_closure)
+            })
+            .await
+            .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?
+            .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e))?;
+            state.invalidate_warm_standby().await;
+            Ok(json!({
+                "deleted": true,
+                "env_name": env_name,
+            }))
+        }
+
+        methods::CONFIG_MCP_LIST => {
+            let home = state.home.clone();
+            let servers = tokio::task::spawn_blocking(move || load_user_mcp_servers(&home))
+                .await
+                .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?;
+            Ok(json!({ "servers": servers }))
+        }
+
+        methods::CONFIG_MCP_SAVE => {
+            let servers_val = req.params.get("servers").cloned().unwrap_or(req.params);
+            let servers: Vec<McpServerConfig> = parse_params(servers_val)?;
+            let home = state.home.clone();
+            let saved = tokio::task::spawn_blocking(move || save_user_mcp_servers(&home, &servers))
+                .await
+                .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?
+                .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e))?;
+            state.invalidate_warm_standby().await;
+            Ok(json!({ "servers": saved }))
+        }
+
+        methods::CONFIG_SKILLS_LIST => {
+            let cwd = req
+                .params
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            // RM-3: NEVER load project-relative skills unless workspace is explicitly trusted.
+            let trusted_ws = match cwd {
+                Some(ref p) if state.workspace_gate.is_trusted_async(Path::new(p)).await => {
+                    Some(PathBuf::from(p))
+                }
+                _ => None,
+            };
+            let home = state.home.clone();
+            let (config, skills) = tokio::task::spawn_blocking(move || {
+                let doc = inspect_agent_config_document(&home);
+                let builtin_root = discover_builtin_skills_dir();
+                let discovered =
+                    discover_skills_metadata(&home, trusted_ws.as_deref(), builtin_root.as_deref());
+                (doc.skills, discovered)
+            })
+            .await
+            .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?;
+            Ok(json!({ "skills": skills, "config": config }))
+        }
+
+        methods::CONFIG_SKILLS_UPDATE => {
+            let skills_val = req.params.get("skills").cloned().unwrap_or(req.params);
+            let skills: SkillsConfigSummary = parse_params(skills_val)?;
+            let home = state.home.clone();
+            let req_update = AgentConfigUpdateRequest {
+                permission: None,
+                thinking_level: None,
+                auto_compact: None,
+                daemon_idle_timeout_secs: None,
+                primary_model: None,
+                models: None,
+                skills: Some(skills),
+            };
+            let doc =
+                tokio::task::spawn_blocking(move || save_agent_config_update(&home, &req_update))
+                    .await
+                    .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?
+                    .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e))?;
+            state.invalidate_warm_standby().await;
+            Ok(serde_json::to_value(doc.skills).unwrap())
+        }
+
+        methods::HANDOFF_OPEN => {
+            let parsed: HandoffOpenRequest = parse_params(req.params)?;
+            let opened = state.handoff_open(parsed).await?;
+            Ok(json!({ "opened": opened }))
+        }
 
         other => Err(RpcError::new(
             error_codes::METHOD_NOT_FOUND,
@@ -713,6 +1051,55 @@ fn map_ws_err(err: WorkspaceError) -> RpcError {
         ),
         other => RpcError::new(error_codes::INTERNAL_ERROR, other.to_string()),
     }
+}
+
+/// Discover built-in skills root without consulting `current_dir()` or compile-time
+/// `CARGO_MANIFEST_DIR` (Item-9 security contract, matching `dev_monorepo_venv_from_exe`).
+fn discover_builtin_skills_dir() -> Option<PathBuf> {
+    if let Ok(env_dir) = std::env::var("ZYCODE_BUILTIN_SKILLS_DIR") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    discover_builtin_skills_dir_for_exe(&exe)
+}
+
+fn discover_builtin_skills_dir_for_exe(exe_path: &Path) -> Option<PathBuf> {
+    if let Some(exe_dir) = exe_path.parent() {
+        for rel in [
+            "builtin_skills",
+            "resources/builtin_skills",
+            "../Resources/builtin_skills",
+        ] {
+            let candidate = exe_dir.join(rel);
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+        }
+    }
+    let mut cur = exe_path.parent()?;
+    while let Some(parent) = cur.parent() {
+        if cur.file_name().and_then(|n| n.to_str()) == Some("target")
+            && parent.file_name().and_then(|n| n.to_str()) == Some("crates")
+            && let Some(repo_root) = parent.parent()
+        {
+            let candidate = repo_root
+                .join("packages")
+                .join("pi-agent-cli")
+                .join("pi_agent_cli")
+                .join("builtin_skills");
+            if candidate.is_dir() {
+                return Some(candidate);
+            }
+        }
+        cur = parent;
+    }
+    None
 }
 
 #[cfg(test)]
@@ -783,5 +1170,54 @@ mod tests {
         assert_eq!(state.attached_clients.load(Ordering::SeqCst), 0);
 
         server.shutdown().await;
+    }
+
+    #[test]
+    fn rm19_ws_host_and_origin_validation_enforces_loopback_and_app_schemes() {
+        use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderValue, StatusCode};
+
+        let mut headers = HeaderMap::new();
+        headers.insert("host", HeaderValue::from_static("127.0.0.1:8787"));
+        headers.insert("origin", HeaderValue::from_static("nsh://dev.zycode.app"));
+        headers.insert(
+            "authorization",
+            HeaderValue::from_static("Bearer secret-tok"),
+        );
+        assert!(validate_ws_upgrade_headers(&headers, "secret-tok").is_ok());
+
+        let mut app_origin = headers.clone();
+        app_origin.insert("origin", HeaderValue::from_static("app://zycode"));
+        assert!(validate_ws_upgrade_headers(&app_origin, "secret-tok").is_ok());
+
+        let mut evil_origin = headers.clone();
+        evil_origin.insert("origin", HeaderValue::from_static("https://evil.example"));
+        assert_eq!(
+            validate_ws_upgrade_headers(&evil_origin, "secret-tok"),
+            Err((StatusCode::FORBIDDEN, "forbidden origin"))
+        );
+
+        let mut userinfo_trick = headers.clone();
+        userinfo_trick.insert(
+            "origin",
+            HeaderValue::from_static("http://127.0.0.1@evil.example"),
+        );
+        assert_eq!(
+            validate_ws_upgrade_headers(&userinfo_trick, "secret-tok"),
+            Err((StatusCode::FORBIDDEN, "forbidden origin"))
+        );
+
+        let mut evil_host = headers.clone();
+        evil_host.insert("host", HeaderValue::from_static("evil.example:8787"));
+        assert_eq!(
+            validate_ws_upgrade_headers(&evil_host, "secret-tok"),
+            Err((StatusCode::FORBIDDEN, "forbidden host"))
+        );
+
+        let mut bad_auth = headers;
+        bad_auth.insert("authorization", HeaderValue::from_static("Bearer wrong"));
+        assert_eq!(
+            validate_ws_upgrade_headers(&bad_auth, "secret-tok"),
+            Err((StatusCode::UNAUTHORIZED, "unauthorized"))
+        );
     }
 }

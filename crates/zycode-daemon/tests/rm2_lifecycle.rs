@@ -158,6 +158,7 @@ async fn rm2_decoupled_idle_exit_waits_for_busy_turn_and_pending_approval() {
             session_id: Some("busy-sess".to_owned()),
             engine: Some("mock".to_owned()),
             permission_mode: None,
+            ..Default::default()
         })
         .await
         .expect("create session");
@@ -292,6 +293,7 @@ async fn rm2_duplicate_session_id_is_rejected_without_replacing_existing() {
         session_id: Some("dup-sess".to_owned()),
         engine: Some("mock".to_owned()),
         permission_mode: Some("auto".to_owned()),
+        ..Default::default()
     })
     .await
     .expect("first create_session");
@@ -302,6 +304,7 @@ async fn rm2_duplicate_session_id_is_rejected_without_replacing_existing() {
             session_id: Some("dup-sess".to_owned()),
             engine: Some("mock".to_owned()),
             permission_mode: Some("ask".to_owned()),
+            ..Default::default()
         })
         .await
         .expect_err("duplicate session_id must be rejected");

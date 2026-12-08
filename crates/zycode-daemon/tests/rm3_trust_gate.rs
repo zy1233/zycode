@@ -418,6 +418,7 @@ async fn rm3_always_approve_requires_trusted_workspace() {
             session_id: None,
             engine: Some("mock".to_owned()),
             permission_mode: Some("always-approve".to_owned()),
+            ..Default::default()
         })
         .await
         .expect_err("untrusted create_session(always-approve) must fail");
@@ -441,6 +442,7 @@ async fn rm3_always_approve_requires_trusted_workspace() {
             session_id: None,
             engine: Some("mock".to_owned()),
             permission_mode: Some("ask".to_owned()),
+            ..Default::default()
         })
         .await
         .expect("create ask session");
@@ -473,4 +475,41 @@ async fn rm3_always_approve_requires_trusted_workspace() {
     );
 
     server.shutdown().await;
+}
+
+#[tokio::test]
+async fn rm3_untrusted_unstage_revert_pr_fail_closed_while_list_files_spawns_zero_git() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("untrusted-repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("hello.txt"), "hi\n").unwrap();
+
+    let gate = zycode_daemon::workspace::TrustedRepoGate::new(home);
+    assert!(!gate.is_trusted_async(&repo).await);
+
+    assert!(matches!(
+        gate.unstage(&repo, &["hello.txt".to_owned()]).await,
+        Err(zycode_daemon::workspace::WorkspaceError::UntrustedProject(
+            _
+        ))
+    ));
+    assert!(matches!(
+        gate.revert(&repo, &["hello.txt".to_owned()], true).await,
+        Err(zycode_daemon::workspace::WorkspaceError::UntrustedProject(
+            _
+        ))
+    ));
+    assert!(matches!(
+        gate.create_pr(&repo, "PR title", "body", None, false).await,
+        Err(zycode_daemon::workspace::WorkspaceError::UntrustedProject(
+            _
+        ))
+    ));
+    let listed = gate
+        .list_files(&repo, None, 100)
+        .await
+        .expect("pure FS list_files");
+    assert_eq!(listed, vec!["hello.txt".to_owned()]);
+    assert_eq!(gate.git_spawn_count(), 0);
 }

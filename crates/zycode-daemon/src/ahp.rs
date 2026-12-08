@@ -720,7 +720,11 @@ impl AhpHub {
         // Invariant 9 / D5: fail closed. The person trusts a folder in the zycode app or
         // CLI, or in the trust prompt that the client shows when the host asks; trust is
         // never read from a file inside the project.
-        if !self.daemon.workspace_gate.is_trusted(Path::new(&cwd))
+        if !self
+            .daemon
+            .workspace_gate
+            .is_trusted_async(Path::new(&cwd))
+            .await
             && !self.ask_for_trust(conn_id, dir_uri, &cwd).await
         {
             return Err(RpcFailure::new(
@@ -748,6 +752,7 @@ impl AhpHub {
                 engine: None,
                 // The daemon checks it again: `always-approve` needs a trusted folder.
                 permission_mode: choice.permission_mode.clone(),
+                ..Default::default()
             })
             .await;
         if let Err(err) = created {
@@ -832,7 +837,12 @@ impl AhpHub {
         if !trusted {
             return false;
         }
-        match self.daemon.workspace_gate.set_trusted(Path::new(cwd), true) {
+        match self
+            .daemon
+            .workspace_gate
+            .set_trusted_async(Path::new(cwd), true)
+            .await
+        {
             Ok(_) => true,
             Err(err) => {
                 tracing::warn!(error = %err, "ahp: could not record trust");

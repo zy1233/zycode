@@ -357,6 +357,7 @@ class CliConfig:
     replay_reasoning: bool = False
     skills_dirs: tuple[str, ...] = ()
     include_builtin_skills: bool = True
+    disabled_skills: tuple[str, ...] = ()
     agent_command: str | None = None
     no_context_files: bool = False
     custom_system_prompt: str | None = None
@@ -646,6 +647,16 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
             "include_builtin in [skills] must be true or false, and it is ignored."
         )
 
+    raw_disabled = skills.get("disabled") or []
+    disabled_skills: tuple[str, ...] = ()
+    disabled_skills_note: str | None = None
+    if isinstance(raw_disabled, list):
+        disabled_skills = tuple(str(item).strip() for item in raw_disabled if str(item).strip())
+    elif raw_disabled is not None:
+        disabled_skills_note = (
+            "disabled in [skills] must be a list of skill names, and it is ignored."
+        )
+
     supports_images_raw = model.get("supports_images")
     if supports_images_raw is None:
         supports_images_raw = data.get("supports_images")
@@ -750,6 +761,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
             compact_note,
             compact_window_note,
             include_builtin_note,
+            disabled_skills_note,
         )
         if note is not None
     ]
@@ -782,6 +794,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         replay_reasoning=replay_reasoning,
         skills_dirs=skills_dirs,
         include_builtin_skills=include_builtin_skills,
+        disabled_skills=disabled_skills,
         agent_command=agent_command,
         no_context_files=bool(prompt.get("no_context_files", False)),
         custom_system_prompt=_optional_str(prompt.get("custom_system_prompt")),
