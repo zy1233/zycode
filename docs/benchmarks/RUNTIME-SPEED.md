@@ -11,6 +11,7 @@ PR #168 使启动更快（lazy import、`--onedir`、daemon warm standby）。�
 3. 所以，即使 agent 和工具的时间都变为零，第一个 prompt 最多快 1.11–1.14 倍，后面的 prompt 最多快约 1.05 倍（Amdahl 定律）。
 4. agent 内部的一些部分可以快很多。本分支的 3 个改动使长会话中每次 LLM 调用的 agent 开销降低约一半（adapter 层 55–57%，harness 层 48%），使 tool schema 的时间降为 1/13。用假 LLM 测量，每个 prompt 有 20 次 LLM 调用时，ACP prompt 时间降低约 55%。
 5. 要使真实任务明显变快，必须减少 LLM 的时间：更少的 LLM 调用、更短的上下文、稳定的请求前缀（provider 的 prompt cache）、更快的模型。见第 7 节。
+6. 第二轮（第 10 节）做了第 7 节的 7.1.1–7.1.3 和 7.2.5–7.2.7。最大的一项：openai 和 deepseek 的请求不再经过 LangChain 消息（7.2.7）。用假 LLM 与基线比较，1,000 条历史时每次 LLM 调用的 agent 时间（adapter 层）从 271 ms 降到 21 ms（13 倍），2,000 个 token 的流从 477 ms 降到 112 ms（4.3 倍）。第 1–3 条不变：真实任务的 wall time 主要是 LLM 的时间。
 
 ## 2. 测量方法
 
@@ -128,7 +129,7 @@ bash 工具有一个约 20 ms 的下限。原因：`wait_exit` 每 20 ms 查询�
 
 真实任务（同一个 endpoint，本分支，2 次）：两次都修好了 bug，prompt 2 的测试都通过。prompt 1：wall 10.17–12.32 s，agent CPU 9.5–10.5%。prompt 2：wall 4.58–5.47 s，agent CPU 1.8%。wall time 的差别小于 LLM 自身的波动（prompt 2 的 LLM 调用数为 3–4 次）。所以本文不声称真实任务的 wall time 有改善。
 
-实验，未提交：bash `wait_exit` 的轮询从 1 ms 开始，每次加倍，最多 20 ms：
+实验（第一轮未提交；第二轮已提交，见 10.6）：bash `wait_exit` 的轮询从 1 ms 开始，每次加倍，最多 20 ms：
 
 | 命令 | 原生 | 工具（现在） | 工具（退避轮询） |
 |---|---:|---:|---:|
@@ -140,19 +141,19 @@ bash 工具有一个约 20 ms 的下限。原因：`wait_exit` 每 20 ms 查询�
 
 ### 7.1 LLM 侧（影响最大）
 
-1. **减少 LLM 调用。** prompt 1 用了 6–7 次 LLM 调用，每次 1.1–2 s。去掉一次调用，就省去一次首 token 延迟和一次输出时间。方法：让模型在一个 turn 中发出多个相互独立的 tool call（harness 已能并行执行它们；Auto 模式按设计逐个执行），在 system prompt 中要求批量读取。未测量。
-2. **使请求前缀稳定**（provider 的 prompt cache）。`transform.normalize_tool_call_ids` 给一些 tool call id（例如 `chatcmpl-tool-…`、`functions.read:0`、`tool_0`）加一个随机后缀，每次调用的后缀都不同。所以同一段历史在每次请求中可以有不同的前缀。在测试的一条路由上，cache 命中和首 token 延迟没有变化。其他 provider 未验证。建议：用原 id 的 hash 作为后缀，使它稳定。风险低。
-3. **缩短上下文。** 更早压缩，截短大的工具输出。这减少 prefill 时间。未测量。
+1. **减少 LLM 调用。** prompt 1 用了 6–7 次 LLM 调用，每次 1.1–2 s。去掉一次调用，就省去一次首 token 延迟和一次输出时间。方法：让模型在一个 turn 中发出多个相互独立的 tool call（harness 已能并行执行它们；Auto 模式按设计逐个执行），在 system prompt 中要求批量读取。未测量。**第二轮：** 已做，测量看不出差别，见 10.2。
+2. **使请求前缀稳定**（provider 的 prompt cache）。`transform.normalize_tool_call_ids` 给一些 tool call id（例如 `chatcmpl-tool-…`、`functions.read:0`、`tool_0`）加一个随机后缀，每次调用的后缀都不同。所以同一段历史在每次请求中可以有不同的前缀。在测试的一条路由上，cache 命中和首 token 延迟没有变化。其他 provider 未验证。建议：用原 id 的 hash 作为后缀，使它稳定。风险低。**第二轮：** 已做，见 10.3。
+3. **缩短上下文。** 更早压缩，截短大的工具输出。这减少 prefill 时间。未测量。**第二轮：** 更早压缩已做（Claude Code 的默认阈值），见 10.4；截短工具输出未做（用户决定）。
 4. **更快的模型或 provider。** 这不在 agent 的范围内。
 
 ### 7.2 agent 侧（对 wall time 影响小，对 CPU 和长会话影响大）
 
-5. **第一个 prompt 的约 1 s import。** 只在 daemon 的 warm standby 子进程中，于空闲时在后台 import LLM SDK（例如用 daemon 设置的一个环境变量开启）。普通 ACP 客户端的启动不变，`test_startup_imports` 的契约不变。需要决定，也需要在 Windows 和 macOS 的打包 agent 上测试。
-6. **bash 退避轮询。** 每个短命令约省 20 ms。这是进程相关的改动：AGENTS.md 要求在 Linux 和 Windows 上都运行测试。所以本分支没有提交它。
-7. **原生 OpenAI 格式的 `StreamFn`**（对 openai 和 deepseek 不经过 LangChain）。它去掉 LangChain 的消息转换和每个 chunk 的 SDK pydantic 对象。可去掉的部分在 3,000 条历史时约 180 ms（转为 LangChain 33 ms + LangChain payload 148 ms，见 4.1）。新转换自己的耗时未测量。这与"LangChain 是 `StreamFn` 边界"的设计有关，需要决定。
-8. **增量构造请求。** 按消息对象缓存转换结果，使每次调用的开销与新消息数成正比，而不与历史长度成正比。transform 依赖目标模型，hook 可以替换上下文，所以实现复杂。未测量。
-9. **ACP delta 合并。** 把一个短时间窗（例如 16 ms）内的文本 delta 合并为一个 `session/update`。这减少 JSON-RPC 通知数，但改变线上时序（仍是标准 ACP）。需要决定。未测量。
-10. **session context 缓存。** `build_session_context` 每个 turn 重新验证每条消息（1,000 条时 3.7 ms，3,000 条时 15 ms）。影响小。
+5. **第一个 prompt 的约 1 s import。** 只在 daemon 的 warm standby 子进程中，于空闲时在后台 import LLM SDK（例如用 daemon 设置的一个环境变量开启）。普通 ACP 客户端的启动不变，`test_startup_imports` 的契约不变。需要决定，也需要在 Windows 和 macOS 的打包 agent 上测试。**第二轮：** 已做，见 10.5。
+6. **bash 退避轮询。** 每个短命令约省 20 ms。这是进程相关的改动：AGENTS.md 要求在 Linux 和 Windows 上都运行测试。所以本分支没有提交它。**第二轮：** 已做，只在 Linux 上验证，见 10.6。
+7. **原生 OpenAI 格式的 `StreamFn`**（对 openai 和 deepseek 不经过 LangChain）。它去掉 LangChain 的消息转换和每个 chunk 的 SDK pydantic 对象。可去掉的部分在 3,000 条历史时约 180 ms（转为 LangChain 33 ms + LangChain payload 148 ms，见 4.1）。新转换自己的耗时未测量。这与"LangChain 是 `StreamFn` 边界"的设计有关，需要决定。**第二轮：** 已做，见 10.7。
+8. **增量构造请求。** 按消息对象缓存转换结果，使每次调用的开销与新消息数成正比，而不与历史长度成正比。transform 依赖目标模型，hook 可以替换上下文，所以实现复杂。未测量。**第二轮：** 以后再定。
+9. **ACP delta 合并。** 把一个短时间窗（例如 16 ms）内的文本 delta 合并为一个 `session/update`。这减少 JSON-RPC 通知数，但改变线上时序（仍是标准 ACP）。需要决定。未测量。**第二轮：** 以后再定。
+10. **session context 缓存。** `build_session_context` 每个 turn 重新验证每条消息（1,000 条时 3.7 ms，3,000 条时 15 ms）。影响小。**第二轮：** 以后再定。
 
 ## 8. 风险与未验证的内容
 
@@ -161,6 +162,8 @@ bash 工具有一个约 20 ms 的下限。原因：`wait_exit` 每 20 ms 查询�
 - pass-through 依赖两个私有细节：LangChain 调用 `async_client.create`（或 `with_raw_response.create`）；SDK 用 `{**body, **extra_body}` 合并请求体。`test_sdk_passthrough.py` 固定这两点。如果以后的 SDK 版本给 message 的某个 key 加上改名或格式化，pass-through 会跳过它；字节测试会发现这个差别（前提是测试输入包含这个 key）。
 - shallow copy：如果第三方 `StreamFn` 原地改变 content block，较早的 `message_update.message` 会显示后来的文本（与 TS 相同）。本仓库的 `StreamFn` 都发送副本。
 - schema 缓存：如果一个 pydantic 类的 schema 在运行时改变，缓存保留第一次的 schema（按类缓存，最多 512 个类）。
+- 原生路径（10.7）用 LangChain 的私有函数和方法：`_get_request_payload`、`_use_responses_api`、`_should_stream_usage`、`_create_usage_metadata`、`_handle_openai_bad_request`、`_handle_openai_api_error`，以及 `_client_utils` 的两个超时函数。`test_langchain_private_api.py` 固定它们。如果 import 失败，请求走 LangChain 路径。如果它们的行为改变，字节测试和事件测试会发现差别（前提是测试输入包含这个情况）。
+- 原生路径不调用 LangChain 的 callback。LangSmith tracing 打开时，请求走 LangChain 路径；其他 callback 收不到这两个 provider 的请求。本仓库不使用其他 callback。
 
 未验证：
 
@@ -168,6 +171,7 @@ bash 工具有一个约 20 ms 的下限。原因：`wait_exit` 每 20 ms 查询�
 - 3.13 以外的 Python 版本（CI 的矩阵会运行它们）。
 - 其他 provider 和其他 endpoint 的 prompt cache 行为。
 - 第 7 节中标为"未测量"的建议。
+- 第二轮的改动：Windows、macOS 和打包的 agent。原生路径只在一个 OpenAI 格式 endpoint 上用真实 API 测试过。
 
 ## 9. 复现
 
@@ -179,6 +183,14 @@ python docs/benchmarks/runtime-speed/bench_inproc.py adapter history history=100
 python docs/benchmarks/runtime-speed/bench_acp.py tools tool_turns=20 prompts=4
 python docs/benchmarks/runtime-speed/bench_tools.py .
 python docs/benchmarks/runtime-speed/bench_bash_poll.py
+```
+
+对比原生路径与 LangChain 路径（同一 checkout；`bench_acp.py` 的 `langchain=1` 给 agent 设置 `PI_LANGCHAIN_STREAM=1`）：
+
+```bash
+PI_LANGCHAIN_STREAM=1 python docs/benchmarks/runtime-speed/bench_inproc.py adapter history history=1000
+python docs/benchmarks/runtime-speed/bench_inproc.py adapter history history=1000
+python docs/benchmarks/runtime-speed/bench_acp.py stream tokens=2000 prompts=4 langchain=1
 ```
 
 对比基线与本分支：
@@ -194,3 +206,93 @@ PYTHON=.venv/bin/python docs/benchmarks/runtime-speed/compare.sh /tmp/pi-base /t
 python docs/benchmarks/runtime-speed/bench_real.py model=<id> base_url=<url> runs=2 prompts=2
 python docs/benchmarks/runtime-speed/bench_cache.py model=<id> base_url=<url> trials=3
 ```
+
+## 10. 第二轮（2026-12-08）
+
+决定：
+
+- 已定，做 7.1.1、7.1.2 和 7.1.3；7.1.3 用 Claude Code 的默认压缩阈值（用户，2026-12-08）。
+- 已定，先不截短工具输出（用户，2026-12-08）。
+- 已定，7.2 先做第 5、6、7 项；第 8、9、10 项以后再定（用户，2026-12-08）。
+
+### 10.1 结果
+
+假 LLM，取最好值。两组运行，在同一个环境中先后运行。第一组：基线 `9d5b06c` 与本轮交替运行（左边三列）。第二组：第一轮的路径（本 checkout 加 `PI_LANGCHAIN_STREAM=1`）与本轮交替运行（右边三列）。每个倍数只比较同一组中的两个值。这个环境的绝对值与第 6 节的不同（例如基线在 1,000 条历史时为 271 ms，第 6 节为 216 ms），所以只在同一组中比较。
+
+| 测量 | 基线 `9d5b06c` | 本轮 | 倍数 | 第一轮的路径 | 本轮 | 倍数 |
+|---|---:|---:|---:|---:|---:|---:|
+| adapter：一次调用，1,000 条历史 | 271 ms | 21 ms | 13.0 | 117 ms | 22 ms | 5.4 |
+| adapter：一次调用，3,000 条历史 | 781 ms | 50 ms | 15.5 | 275 ms | 53 ms | 5.2 |
+| adapter：流式 2,000 个 token | 477 ms | 112 ms | 4.3 | 369 ms | 119 ms | 3.1 |
+| harness：20 个工具 turn | 393 ms | 164 ms | 2.4 | 344 ms | 177 ms | 1.9 |
+| harness：一次调用，1,000 条历史 | 306 ms | 39 ms | 7.9 | 121 ms | 44 ms | 2.7 |
+| ACP：第 2–4 个 prompt，每个 2,000 个 token | 0.59–0.69 s | 0.24–0.27 s | 约 2.5 | 0.49–0.63 s | 0.25–0.26 s | 约 2.2 |
+| ACP：第 2–4 个 prompt，每个 20 个工具 turn | 0.72–1.18 s | 0.27–0.33 s | 约 3.2 | 0.44–0.61 s | 0.27–0.32 s | 约 1.8 |
+
+两条路径的事件数、`message_update` 数和 session 文件的字节数相同。
+
+真实任务的结论（第 1 节）不变：LLM 阶段占 wall time 的 97.8–99.2%。本轮主要降低长会话和长输出中 agent 的 CPU 时间。
+
+### 10.2 7.1.1：在一个响应中发出多个独立的 tool call
+
+改动（`3a9bfa8`）：agent 有工具时，system prompt 有一条新的指引（`pi-agent-cli` 和 `pi-rust`）：相互独立的 tool call 放在同一个响应中。Claude Code 对它的模型有同样的要求。
+
+结果：用 `bench_real.py` 的任务，一个 OpenAI 格式 endpoint 上的一个模型，有指引和没有指引各运行 8 次。第一个 prompt 的 LLM 调用数平均为 6.5 次（有指引）和 6.9 次（没有指引），差别在波动范围内；有工具的响应平均有 1.4 个 tool call，两组相同。测量看不出差别。这个模型本来就把独立的读取放在一个响应中，它的其他调用需要前一个调用的结果。其他模型未测量。
+
+### 10.3 7.1.2：稳定的 tool-call id
+
+改动（`ea6c19b`）：对另一种格式的 tool-call id（例如 `chatcmpl-tool-…`、`functions.read:0`、`tool_0`），新后缀由原 id 得出（SHA-256 的 24 个十六进制字符），不再是随机的。所以同一段历史在每个请求中有相同的前缀，provider 的 prompt cache 可以使用它。
+
+结果：未测量 cache 命中的变化。第 7.1 节的测量中，测试的那条路由在随机后缀和稳定后缀之间没有差别。其他 provider 未验证。
+
+### 10.4 7.1.3：在 Claude Code 开始压缩的位置压缩
+
+改动（`ea6c19b`，`pi-agent-cli`）：`auto_compact` 打开时，上下文大于"压缩窗口 − 33,000 token"时压缩（为回答留 20,000 token，加 13,000 token 的缓冲）。压缩窗口是模型的窗口，但最多 400,000 token；`agent.toml` 的新 key `auto_compact_window` 改变这个上限（Claude Code：`CLAUDE_CODE_AUTO_COMPACT_WINDOW`）。
+
+| 模型窗口 | 以前 | 现在 |
+|---:|---:|---:|
+| 200,000 | 183,616 | 167,000 |
+| 1,000,000 | 983,616 | 367,000 |
+| 无 `context_window`（占位值 128,000） | 111,616 | 96,000 |
+
+小窗口仍保留四分之一空闲，与以前相同。harness 的默认值仍是 pi 的默认值。
+
+来源（公开资料）：Claude Code 文档 [env-vars](https://code.claude.com/docs/en/env-vars) 和 [model-config](https://code.claude.com/docs/en/model-config)；[anthropics/claude-code#31806](https://github.com/anthropics/claude-code/issues/31806)；[agentsroom.dev 的文章](https://agentsroom.dev/blog/claude-code-auto-compact-threshold)。
+
+结果：这一项改变压缩的位置，不改变每次调用的速度。更早压缩使后面每次调用的上下文更短，所以 prefill 更快、更便宜。真实任务的效果未测量。截短工具输出未做（见上面的决定）。
+
+### 10.5 7.2.5：warm standby 在等待时 import LLM SDK
+
+改动（`d959ecc`）：daemon 只给它的 warm standby agent 设置 `ZYCODE_WARM_STANDBY=1`。这个 agent 在 `initialize` 之后，在后台线程中 import LangChain adapter 和它的 provider 的 chat model 类。用其他方式启动的 agent 不变，`test_startup_imports` 的契约不变。
+
+结果（假 LLM）：standby 启动 3 秒后打开的 session，第一个 prompt 用 0.11 s，以前用 0.82 s。立即打开的 session 在第一个 prompt 时等 import 的剩余部分，与以前相同。Windows、macOS 和打包的 agent 未验证。
+
+### 10.6 7.2.6：bash 退避轮询
+
+改动（`591a8ca`）：bash 工具在 1 ms 后检查命令是否结束，然后在 2、4、8、16 ms 后检查，以后每 20 ms 检查一次。以前每 20 ms 检查一次。
+
+结果（Linux）：`echo hi` 2.3 ms（以前 21.8 ms），`git --version` 4.5 ms（以前 21.7 ms）。长命令仍每 20 ms 检查一次。`bench_bash_poll.py` 现在比较当前的工具与旧的固定 20 ms 轮询，所以它的输出列与第 6 节的表不同。Windows 和 macOS 未验证。
+
+### 10.7 7.2.7：openai 和 deepseek 不经过 LangChain 消息
+
+改动（`pi_agent_core/adapters/openai_native.py`，新文件）：
+
+- pi 消息直接转成 OpenAI 格式的 dict。然后按 LangChain 的顺序做最后的修改：o 系列模型的 `developer` 角色，`ChatDeepSeek` 的内容展平，`reasoning_content` 的回放。
+- SDK 返回的每个 chunk 直接从 dict 转成 delta。以前它先变成 pydantic 对象，再 dump 为 dict，再变成 `AIMessageChunk`。
+- LangChain 仍然建 SDK client，给出请求参数（对空消息列表调用 `_get_request_payload`）和工具格式（`bind_tools`），提供开流超时和 chunk 超时，映射错误，计算 usage。
+- 以下情况仍走 LangChain：`PI_LANGCHAIN_STREAM=1`；LangSmith tracing 打开；没有工具的结构化输出；LangChain 会改用 Responses API 的模型；chat model 不是 `BaseChatOpenAI`，或它的 client 不是 `sdk_passthrough` 包好的 client（例如测试替身）；`on_payload` 返回的消息不是 dict。
+- 契约的改变：对这两个 provider，`on_payload`（harness：`before_provider_payload`）收到的 `messages` 是 OpenAI 格式的 dict，与 pi 的 `onPayload` 相同。以前是 LangChain 消息。
+- `scripts/probe_reasoning_replay.py` 的记录器以前会使请求退回 LangChain 路径。现在它记录两条路径的请求，所以它仍运行 agent 的路径。
+
+测试（已运行）：
+
+- `test_openai_native.py`：9 种模型设置 × 5 种回复，两条路径的请求体逐字节相同，事件和最终消息相同。参数、错误（401、404、先 503 后成功、一直 503、流中的 error 事件、坏 JSON）、连接错误、chunk 超时、abort、被拒绝的 thinking 回放：两条路径相同。消息转换的结果与 `convert_to_langchain` 加 `_get_request_payload` 的结果逐字节相同。每个 chunk 的转换与 LangChain 在 SDK 往返之后的转换相同。
+- `test_langchain_private_api.py`：原生路径用的 LangChain 私有函数和方法都存在。
+- 变异检查：14 种破坏（例如不做 o 系列的 `developer` 角色、不回放、忽略 hook 的替换、去掉 chunk 超时），每一种都有测试失败。
+- 真实 API：`real_llm` 测试（`test_real_llm.py`、`test_real_llm_replay.py`）在一个 OpenAI 格式 endpoint 上，`openai` provider 12 passed，`deepseek` provider 10 passed。计数确认这些请求走原生路径（结构化输出的 1 个请求除外）。thinking 回放被 endpoint 接受，模型用到了它以前的 thinking。
+
+发现的已有问题（未修改，两条路径的行为相同）：
+
+1. langchain-openai 把 SDK 的连接错误和超时换成改名的类（`OpenAIConnectionError`、`OpenAITimeoutError`）。agent 的流级重试按类名匹配（`_RETRYABLE_EXC_NAMES`），所以不重试这两种错误。OpenAI SDK 自己的重试（默认 2 次）仍然有效。一个测试确认两条路径在这种情况下的结果相同。
+2. 没有 `index` 的 tool call chunk 使 LangChain 路径出错（`None + 1`）。原生路径有同样的行为，一个测试确认两条路径的结果相同。
+3. `on_payload` 返回的 `system_prompt` 不生效：hook 运行时，system prompt 已经在消息中。返回的 `messages` 生效。
