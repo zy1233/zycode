@@ -179,6 +179,23 @@ def test_resolve_fallback_missing_langchain(monkeypatch):
         ls_mod.resolve_chat_model(Model(provider="google_genai", model_id="gemini-2.5-pro"))
 
 
+def test_preload_chat_model_imports_what_resolve_takes_for_each_provider(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(ls_mod, "reasoning_chat_openai", lambda: calls.append("openai"))
+    monkeypatch.setattr(ls_mod, "replaying_chat_deepseek", lambda: calls.append("deepseek"))
+    ls_mod.preload_chat_model("OpenAI")
+    ls_mod.preload_chat_model("deepseek")
+    assert calls == ["openai", "deepseek"]
+    # A package that is not installed raises, as it does in resolve_chat_model.
+    monkeypatch.setitem(sys.modules, "langchain_anthropic", None)
+    with pytest.raises(ImportError):
+        ls_mod.preload_chat_model("anthropic")
+    monkeypatch.setitem(sys.modules, "langchain", None)
+    monkeypatch.setitem(sys.modules, "langchain.chat_models", None)
+    with pytest.raises(ImportError):
+        ls_mod.preload_chat_model("google_genai")
+
+
 class _FakeThinkingModel:
     """Streams thinking (with signature) then text, Anthropic-style."""
 

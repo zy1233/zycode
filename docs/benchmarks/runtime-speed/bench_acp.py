@@ -5,6 +5,10 @@ The agent's home holds an agent.toml whose model is the fake OpenAI-format serve
 session/new and session/prompt, counts the session/update lines and times the prompt.
 
 Usage: python bench_acp.py <scenario> [key=value ...]   (scenarios as in bench_inproc.py)
+
+standby=1 starts the agent as zycode-daemon starts its warm standby (ZYCODE_WARM_STANDBY=1), and
+idle=<seconds> waits that long between initialize and session/new, as a standby waits for a
+session.
 """
 
 from __future__ import annotations
@@ -29,6 +33,8 @@ PROMPTS = int(OPTS.get("prompts", "1"))
 REPEAT = int(OPTS.get("repeat", "3"))
 AGENT_CMD = OPTS.get("agent", f"{sys.executable} -m pi_agent_cli").split()
 PROFILE = OPTS.get("profile")
+STANDBY = OPTS.get("standby") == "1"
+IDLE = float(OPTS.get("idle", "0"))
 
 
 def scenario_env() -> dict[str, str]:
@@ -110,6 +116,8 @@ async def one_run(port: int) -> dict:
             if not k.startswith(("PI_", "ZYCODE_", "OPENAI", "ANTHROPIC"))
         }
         env.update({"PI_HOME": str(home), "FAKE_LLM_KEY": "sk-fake", "NO_PROXY": "127.0.0.1"})
+        if STANDBY:
+            env["ZYCODE_WARM_STANDBY"] = "1"
         cmd = list(AGENT_CMD)
         if PROFILE:
             cmd = [sys.executable, "-m", "cProfile", "-o", PROFILE, "-m", "pi_agent_cli"]
@@ -128,6 +136,8 @@ async def one_run(port: int) -> dict:
             "initialize", {"protocolVersion": 1, "clientCapabilities": {}}
         )
         t_init = time.perf_counter()
+        await asyncio.sleep(IDLE)
+        t_idle = time.perf_counter()
         session = await client.call("session/new", {"cwd": str(work), "mcpServers": []})
         sid = session["sessionId"]
         t_new = time.perf_counter()
@@ -153,7 +163,7 @@ async def one_run(port: int) -> dict:
             print(err[-3000:], file=sys.stderr)
         return {
             "init": t_init - t_start,
-            "new": t_new - t_init,
+            "new": t_new - t_idle,
             "prompt": sum(prompt_walls),
             "prompt_walls": [round(w, 4) for w in prompt_walls],
             "updates": client.updates,

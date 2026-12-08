@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
+import os
+import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +44,8 @@ from pi_agent_harness import AgentHarness, AgentHarnessResources, LocalExecution
 from pi_agent_harness.compaction import CompactionSettings
 from pi_agent_harness.skills import load_skills
 from pi_agent_harness.types import Skill
+
+logger = logging.getLogger(__name__)
 
 
 def _detect_vlm_support(provider: str, model_id: str, configured: bool | None = None) -> bool:
@@ -149,10 +155,64 @@ def api_key_for_choice(choice: ModelChoice) -> Callable[[str], str | None] | Non
     return api_key_getter(choice.api_key_env, choice.provider or "mock")
 
 
+# The preload of a warm standby agent (``start_stream_preload``): done when its thread has ended.
+_stream_preload: Future[None] | None = None
+
+
+def preload_stream_modules(provider: str) -> None:
+    """Import what the first LLM request with ``provider`` imports (``_lazy_langchain_stream``)."""
+    import pi_agent_core.adapters.langchain_stream as adapter
+
+    adapter.preload_chat_model(provider)
+
+
+def start_stream_preload(provider: str | None) -> bool:
+    """Import the LLM SDK of ``provider`` in a background thread, once for each process.
+
+    For the warm standby agent of zycode-daemon (``ZYCODE_WARM_STANDBY``): it calls this after
+    ``initialize``, while it waits for a session, so that the first prompt does not wait about a
+    second for LangChain and the provider SDK. The setup of a session imports none of these
+    modules (``test_startup_imports``), so it can run at the same time. The first LLM request
+    waits until the thread has ended (``wait_for_stream_preload``), so the two never import the
+    same module at the same time. A failure is only logged: the request imports again and
+    reports it. Nothing is done for the scripted LLM (``PI_USE_MOCK``) or a model that is not
+    set. The return value tells whether a thread started.
+    """
+    global _stream_preload
+    if _stream_preload is not None or os.environ.get("PI_USE_MOCK") == "1":
+        return False
+    if not provider or provider.casefold() == MOCK_PROVIDER:
+        return False
+    done: Future[None] = Future()
+    # A running future cannot be cancelled, so a request that is cancelled while it waits does
+    # not cancel the wait of another one.
+    done.set_running_or_notify_cancel()
+
+    def run() -> None:
+        try:
+            preload_stream_modules(provider)
+        except Exception:
+            logger.debug("could not import the LLM SDK in advance", exc_info=True)
+        finally:
+            done.set_result(None)
+
+    _stream_preload = done
+    threading.Thread(target=run, name="pi-stream-preload", daemon=True).start()
+    return True
+
+
+async def wait_for_stream_preload() -> None:
+    """Return when no preload thread is importing (at once when none was started)."""
+    done = _stream_preload
+    if done is not None and not done.done():
+        await asyncio.wrap_future(done)
+
+
 async def _lazy_langchain_stream(
     model: Model, context: LlmContext, options: StreamOptions
 ) -> AssistantMessageEventStream:
     """Defer importing LangChain and provider SDKs until the first real LLM request."""
+    await wait_for_stream_preload()
     import pi_agent_core.adapters.langchain_stream as adapter
 
     result = adapter.langchain_stream(model, context, options)

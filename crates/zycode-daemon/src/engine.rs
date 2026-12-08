@@ -45,6 +45,13 @@ pub struct PythonWorkerConfig {
     pub extra_env: Vec<(String, String)>,
 }
 
+/// Set to `1` on a warm standby child only ([`PreparedPythonChild::spawn_standby`]). Such a child
+/// waits for a session, and the agent can use that time: `pi-python` imports the LLM SDK of its
+/// model in the background, so the first prompt does not wait for it. A child that is started
+/// for a session at once does not get it, even from the environment of the daemon or from
+/// `PythonWorkerConfig::extra_env`.
+pub const WARM_STANDBY_ENV: &str = "ZYCODE_WARM_STANDBY";
+
 const VALID_PERMISSION_MODES: &[&str] = &["ask", "auto", "always-approve"];
 const VALID_THINKING_LEVELS: &[&str] = &["max", "xhigh", "high", "medium", "low", "minimal", "off"];
 /// The models the mock engine offers, `(id, name)`.
@@ -315,6 +322,20 @@ impl PreparedPythonChild {
         cfg: &PythonWorkerConfig,
         home: &Path,
     ) -> Result<Self, EngineError> {
+        Self::spawn(cfg, home, false).await
+    }
+
+    /// [`Self::spawn_and_initialize`] for a warm standby: the child also gets
+    /// [`WARM_STANDBY_ENV`].
+    pub async fn spawn_standby(cfg: &PythonWorkerConfig, home: &Path) -> Result<Self, EngineError> {
+        Self::spawn(cfg, home, true).await
+    }
+
+    async fn spawn(
+        cfg: &PythonWorkerConfig,
+        home: &Path,
+        standby: bool,
+    ) -> Result<Self, EngineError> {
         let _ = std::fs::create_dir_all(home);
         let config_fp = config_fingerprint(home);
 
@@ -334,6 +355,11 @@ impl PreparedPythonChild {
         }
         for (k, v) in &cfg.extra_env {
             cmd.env(k, v);
+        }
+        if standby {
+            cmd.env(WARM_STANDBY_ENV, "1");
+        } else {
+            cmd.env_remove(WARM_STANDBY_ENV);
         }
 
         let mut child = cmd

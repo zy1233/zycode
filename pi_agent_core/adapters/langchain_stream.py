@@ -644,6 +644,24 @@ def resolve_chat_model(
     return init_chat_model(model.model_id, model_provider=provider, **init_kwargs)
 
 
+def preload_chat_model(provider: str) -> None:
+    """Import the chat model class that ``resolve_chat_model`` takes for ``provider``.
+
+    For the warm standby agent of zycode-daemon (``pi_agent_cli.factory.start_stream_preload``),
+    which imports it while it waits for a session. A package that is not installed raises
+    ``ImportError`` here, as it does in ``resolve_chat_model``.
+    """
+    provider = provider.lower()
+    if provider == "openai":
+        reasoning_chat_openai()
+    elif provider == "anthropic":
+        import langchain_anthropic  # noqa: F401
+    elif provider == "deepseek":
+        replaying_chat_deepseek()
+    else:
+        from langchain.chat_models import init_chat_model  # noqa: F401
+
+
 def _empty_assistant(model: Model) -> AssistantMessage:
     return AssistantMessage(
         content=[],
