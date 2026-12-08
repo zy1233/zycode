@@ -203,6 +203,9 @@ async fn serve(home: std::path::PathBuf) -> i32 {
         while prompts.join_next().await.is_some() {}
     })
     .await;
+    // The MCP servers of the sessions: a stdio server is a child process, which would outlive
+    // this one (as `asyncio.run` ends the tasks of `pi-mcp`, whose transports end their servers).
+    let _ = tokio::time::timeout(Duration::from_secs(10), agent.close_all_mcp()).await;
     drop(agent);
     drop(conn);
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;

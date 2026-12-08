@@ -82,6 +82,80 @@ struct SessionState {
     steers: Mutex<SteerState>,
     /// Auto for this session (`AutoSession`): on while the mode is `auto`.
     auto: Arc<AutoSession>,
+    /// The MCP servers that the client passed (`pi-mcp`): their tools, `/mcp`, the barrier.
+    mcp: Arc<zycode_mcp::Manager>,
+    /// The lines of the MCP servers for the user, held until the client knows the session.
+    notices: Arc<NoticeGate>,
+}
+
+/// The lines that the MCP servers of a session send the user (`ExtensionAPI.notify`). A client
+/// knows a session only from the response that set it up on, so the lines wait until the
+/// setup has sent the command list (`_open_notices`); after that they go out at once. A session
+/// that is closed or bound again drops them (`_forget_notices`).
+struct NoticeGate {
+    conn: Arc<Connection>,
+    session_id: String,
+    inner: Mutex<GateState>,
+}
+
+#[derive(Default)]
+struct GateState {
+    open: bool,
+    closed: bool,
+    held: Vec<String>,
+}
+
+impl NoticeGate {
+    fn new(conn: Arc<Connection>, session_id: &str) -> Self {
+        Self {
+            conn,
+            session_id: session_id.to_string(),
+            inner: Mutex::new(GateState::default()),
+        }
+    }
+
+    fn notify(&self, text: String) {
+        if zycode_safety::pytext::strip(&text).is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        if inner.closed {
+            return;
+        }
+        if !inner.open {
+            inner.held.push(text);
+            return;
+        }
+        // under the lock: a line keeps its place after the held ones
+        self.send(&text);
+    }
+
+    fn open(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.closed {
+            return;
+        }
+        for text in std::mem::take(&mut inner.held) {
+            self.send(&text);
+        }
+        inner.open = true;
+    }
+
+    fn close(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.closed = true;
+        inner.held.clear();
+    }
+
+    fn send(&self, text: &str) {
+        self.conn.notify(
+            "session/update",
+            json!({
+                "sessionId": self.session_id,
+                "update": crate::projection::chunk("agent_message_chunk", text, None),
+            }),
+        );
+    }
 }
 
 /// A user message that `pi/session/steer` put in (register item X9).
@@ -175,8 +249,6 @@ struct Setup {
     state: Arc<SessionState>,
     /// The settings of `agent.toml` that were not used (once per session in this process).
     notes: Option<String>,
-    /// The MCP servers of the client that are not connected (once per session).
-    ignored_mcp: Option<String>,
     /// Whether to tell which project resources were left out (not when an earlier setup of
     /// the same open session still asks: that one tells).
     trust_notices: bool,
@@ -374,14 +446,22 @@ fn prompt_text_images(blocks: &[Value]) -> (String, Vec<ContentBlock>) {
     (text, images)
 }
 
-/// Whether a prompt is the command `/auto-log` (`_try_slash_dispatch`: the first word after
-/// `/`; what follows is its arguments, which it does not use).
-fn is_log_command(text: &str) -> bool {
-    let stripped = zycode_safety::pytext::strip(text);
-    let Some(rest) = stripped.strip_prefix('/') else {
-        return false;
-    };
-    zycode_safety::pytext::split(rest).next() == Some(LOG_COMMAND)
+/// The command of a prompt and its arguments (`_try_slash_dispatch`: the text after `/`,
+/// `split(None, 1)`). `None`: the prompt does not start with `/`, or names nothing.
+fn slash_command(text: &str) -> Option<(&str, &str)> {
+    let rest = zycode_safety::pytext::strip(text).strip_prefix('/')?;
+    let rest = rest.trim_start_matches(zycode_safety::pytext::is_space);
+    let end = rest
+        .find(zycode_safety::pytext::is_space)
+        .unwrap_or(rest.len());
+    let (name, args) = rest.split_at(end);
+    if name.is_empty() {
+        return None;
+    }
+    Some((
+        name,
+        args.trim_start_matches(zycode_safety::pytext::is_space),
+    ))
 }
 
 /// A string parameter by its ACP name or its snake_case name, trimmed; `None` when blank.
@@ -438,6 +518,21 @@ impl Agent {
     }
 
     /// Cancel every running prompt (the client went away).
+    /// `harness.close()` of a session that ends: the cleanup of `pi-mcp` ends its servers (a
+    /// stdio server is a child process), and the lines they still send are dropped.
+    async fn end_mcp(state: &SessionState) {
+        state.notices.close();
+        state.mcp.close().await;
+    }
+
+    /// End the MCP servers of every open session (the client went away). A server that does
+    /// not end in time is left to its process group's end with this process.
+    pub async fn close_all_mcp(&self) {
+        let states: Vec<Arc<SessionState>> =
+            self.sessions.lock().unwrap().values().cloned().collect();
+        futures::future::join_all(states.iter().map(|s| Self::end_mcp(s))).await;
+    }
+
     pub fn cancel_all(&self) {
         for state in self.sessions.lock().unwrap().values() {
             if let Some(token) = state.run.lock().unwrap().as_ref() {
@@ -544,7 +639,7 @@ impl Agent {
             "agentCapabilities": {
                 "loadSession": true,
                 "promptCapabilities": {"image": true, "audio": false, "embeddedContext": false},
-                "mcpCapabilities": {"http": false, "sse": false},
+                "mcpCapabilities": {"http": true, "sse": true},
                 "sessionCapabilities": {"list": {}, "resume": {}, "close": {}},
             },
             "authMethods": [],
@@ -722,6 +817,18 @@ impl Agent {
             };
             auto.enter(&inputs).await;
         }
+        // The MCP servers of the client (`set_client_mcp_servers`, then `pi-mcp`).
+        let notices = Arc::new(NoticeGate::new(self.conn.clone(), &id));
+        let mcp = {
+            let notices = notices.clone();
+            Arc::new(zycode_mcp::Manager::new(
+                zycode_mcp::client_mcp_servers(params.get("mcpServers")),
+                Some(cwd.clone()),
+                config.home.clone(),
+                zycode_mcp::Settings::from_env(),
+                Arc::new(move |text| notices.notify(text)),
+            ))
+        };
         let state = Arc::new(SessionState {
             id: id.clone(),
             cwd,
@@ -743,6 +850,8 @@ impl Agent {
             commands_advertised: AtomicBool::new(false),
             steers: Mutex::new(SteerState::default()),
             auto,
+            mcp,
+            notices,
         });
         let old = self.sessions.lock().unwrap().insert(id, state.clone());
         if let Some(old) = old {
@@ -751,6 +860,15 @@ impl Agent {
             if let Some(token) = old.run.lock().unwrap().as_ref() {
                 token.cancel();
             }
+            // `_end_replaced_harness`: what the old binding started (an MCP server is a child
+            // process) would run on.
+            old.notices.close();
+            old.mcp.close().await;
+        }
+        // Extensions are code: with a question about the project they start with the answer
+        // (`settle_project_trust`), else now (`load_extensions` at the end of `_bind_session`).
+        if state.trust.settled.is_cancelled() {
+            state.mcp.start();
         }
         state
     }
@@ -830,7 +948,7 @@ impl Agent {
         let state = self
             .register(file, PathBuf::from(&cwd), &params, opened)
             .await;
-        self.queue_setup(&state, &params);
+        self.queue_setup(&state);
         Ok(self.session_response(&state, true))
     }
 
@@ -912,7 +1030,7 @@ impl Agent {
                 }
             }
         };
-        self.queue_setup(&state, &params);
+        self.queue_setup(&state);
         Ok(self.session_response(&state, false))
     }
 
@@ -923,7 +1041,9 @@ impl Agent {
         self.reserved.lock().unwrap().remove(&id);
         if let Some(state) = state {
             state.trust.end();
-            self.stop_run(&state).await?;
+            let stopped = self.stop_run(&state).await;
+            Self::end_mcp(&state).await;
+            stopped?;
         }
         Ok(json!({}))
     }
@@ -956,7 +1076,9 @@ impl Agent {
         self.reserved.lock().unwrap().remove(&id);
         if let Some(state) = state {
             state.trust.end();
-            self.stop_run(&state).await?;
+            let stopped = self.stop_run(&state).await;
+            Self::end_mcp(&state).await;
+            stopped?;
         }
         if let Some(meta) = &metadata {
             let deleted = self.repo.delete(meta);
@@ -1161,43 +1283,19 @@ impl Agent {
 
     /// Queue the rest of a session's setup (`_schedule_deferred_setup`): the question about
     /// trusting the project, then the notices. The settings of `agent.toml` that were not used
-    /// and the MCP servers of the client that are not connected are told once per session in
-    /// this process. All of it goes out after the response ([`Agent::send_notices`]): a client
+    /// are told once per session in this process. All of it goes out after the response ([`Agent::send_notices`]): a client
     /// knows the session only from the response on (zed-industries/zed#60199), and a request
     /// to the client is no different.
-    fn queue_setup(&self, state: &Arc<SessionState>, params: &Value) {
+    fn queue_setup(&self, state: &Arc<SessionState>) {
         let mut setup = Setup {
             state: state.clone(),
             notes: None,
-            ignored_mcp: None,
             trust_notices: true,
         };
         if self.noticed.lock().unwrap().insert(state.id.clone()) {
             let notes = self.config().notes;
             if !notes.is_empty() {
                 setup.notes = Some(config_notes_message(&notes));
-            }
-            let names: Vec<String> = params
-                .get("mcpServers")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|server| {
-                    server
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .unwrap_or("(no name)")
-                        .to_string()
-                })
-                .collect();
-            if let Some(text) = ignored_mcp_servers_notice(&names) {
-                tracing::warn!(
-                    count = names.len(),
-                    session = %state.id,
-                    names = %names.join(", "),
-                    "ignoring the MCP servers the client passed"
-                );
-                setup.ignored_mcp = Some(text);
             }
         }
         self.setups.lock().unwrap().push(setup);
@@ -1235,10 +1333,13 @@ impl Agent {
         }
     }
 
-    /// The command list, then the notices of a setup, in Python's order: the permission mode,
-    /// unused settings, the project resources that were left out, MCP servers.
+    /// The command list, then the notices of a setup, in Python's order: the lines the MCP
+    /// servers sent meanwhile (`_open_notices`), the permission mode, unused settings, the
+    /// project resources that were left out.
     fn finish_setup(&self, setup: &Setup) {
         self.advertise_commands(&setup.state);
+        // The client has taken an update for the session, so it knows the session.
+        setup.state.notices.open();
         let say = |text: &str| self.say(&setup.state.id, text);
         if let Some(text) = self.permission_mode_notice(&setup.state) {
             say(&text);
@@ -1250,9 +1351,6 @@ impl Agent {
             for text in self.untrusted_project_notices(&setup.state) {
                 say(&text);
             }
-        }
-        if let Some(text) = &setup.ignored_mcp {
-            say(text);
         }
     }
 
@@ -1289,6 +1387,9 @@ impl Agent {
             tracing::warn!(cwd = %state.cwd.display(), %error, "could not ask about trusting the project");
             state.trust.set_why(Some(NoticeReason::Unasked));
         }
+        // `load_extensions`, before the session is settled: a prompt that waited for the
+        // answer then finds the servers starting, and waits for them at the barrier.
+        state.mcp.start();
     }
 
     /// `_ask_about_project`: decide afresh and, when it is the user's call, ask; trust the
@@ -1702,15 +1803,24 @@ impl Agent {
         }
     }
 
-    /// `_advertise_commands`: the commands of the session (`/auto-log`), then its skills as
-    /// `/skill:<name>` commands, then `/btw` for a client that routes it.
+    /// `_advertise_commands`: the commands of the session (`/auto-log`, then `/mcp`, in the
+    /// order their extensions load), then its skills as `/skill:<name>` commands, then `/btw`
+    /// for a client that routes it.
     fn advertise_commands(&self, state: &SessionState) {
-        let mut seen: HashSet<String> = HashSet::from([LOG_COMMAND.to_string()]);
-        let mut commands = vec![json!({
-            "name": LOG_COMMAND,
-            "description": LOG_COMMAND_DESCRIPTION,
-            "input": {"hint": "<args>"},
-        })];
+        let mut seen: HashSet<String> =
+            HashSet::from([LOG_COMMAND.to_string(), zycode_mcp::COMMAND.to_string()]);
+        let mut commands = vec![
+            json!({
+                "name": LOG_COMMAND,
+                "description": LOG_COMMAND_DESCRIPTION,
+                "input": {"hint": "<args>"},
+            }),
+            json!({
+                "name": zycode_mcp::COMMAND,
+                "description": zycode_mcp::COMMAND_DESCRIPTION,
+                "input": {"hint": "<args>"},
+            }),
+        ];
         for skill in state.skills().iter() {
             let name = format!("skill:{}", skill.name);
             if !seen.insert(name.clone()) {
@@ -1804,6 +1914,16 @@ impl Agent {
         if token.is_cancelled() {
             return Ok(json!({"stopReason": "cancelled"}));
         }
+        // The turn barrier (`_wait_for_turn_barriers`): an MCP server that is starting may soon
+        // supply tools. The wait ends when the servers are ready, or given up, or on
+        // `session/cancel` (a load or close of the session cancels the turn too).
+        tokio::select! {
+            _ = state.mcp.wait_started() => {}
+            _ = token.cancelled() => {}
+        }
+        if token.is_cancelled() {
+            return Ok(json!({"stopReason": "cancelled"}));
+        }
         // Fallback: the command list, if the setup sent none (a skill may have come since).
         if !state.commands_advertised.load(Ordering::SeqCst) {
             self.advertise_commands(&state);
@@ -1820,19 +1940,31 @@ impl Agent {
         }
         // Auto's model step reads what the user typed (never text of the assistant or a tool).
         state.auto.note_user_message(&text);
-        // `/auto-log`: a command of the session, answered with no model call (`dispatch_command`).
-        if is_log_command(&text) {
-            return self.log_command_turn(turn, text, images).await;
+        // `/auto-log` and `/mcp`: commands of the session, answered with no model call
+        // (`dispatch_command`).
+        if let Some((name, args)) = slash_command(&text) {
+            let output = match name {
+                LOG_COMMAND => Some(crate::auto::format_log(
+                    &self.auto_records(&state).await,
+                    self.config().auto.classifier,
+                )),
+                zycode_mcp::COMMAND => Some(state.mcp.command(args).await),
+                _ => None,
+            };
+            if let Some(output) = output {
+                return self.command_turn(turn, text, images, output).await;
+            }
         }
         // The Bash tool takes the limits of a call that Auto let through, once
         // (`bash_limits=limits.take`); the calls run one at a time while Auto is on.
         let limits = state.auto.limits.clone();
         let limits_for_call: zycode_tools::LimitsForCall =
             Arc::new(move |id: &str| limits.take(id));
-        let tools = AutoOrdered::wrap(
-            zycode_tools::coding_tools_with_limits(&state.cwd, Some(limits_for_call)),
-            &state.auto,
-        );
+        // The built-in tools, then those of the MCP servers that have been ready, in the order
+        // they came (`_put_extension_tool`). While Auto is on, all of them run one at a time.
+        let mut tools = zycode_tools::coding_tools_with_limits(&state.cwd, Some(limits_for_call));
+        tools.extend(state.mcp.tools());
+        let tools = AutoOrdered::wrap(tools, &state.auto);
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         // A prompt file that is there and cannot be read fails the prompt before anything is
         // written, as the exception of the prompt callback does in Python.
@@ -2052,20 +2184,17 @@ impl Agent {
         records
     }
 
-    /// `/auto-log` as a turn of its own (`_try_slash_dispatch`): the user's message and an
-    /// answer with the log are written to the session, and the client gets the answer's text.
-    /// No model is called.
-    async fn log_command_turn(
+    /// A command (`/auto-log`, `/mcp`) as a turn of its own (`_try_slash_dispatch`): the user's
+    /// message and an answer with the output of the command are written to the session, and the
+    /// client gets the answer's text. No model is called.
+    async fn command_turn(
         &self,
         turn: Turn,
         text: String,
         images: Vec<ContentBlock>,
+        output: String,
     ) -> RpcResult {
         let state = turn.state.clone();
-        let output = crate::auto::format_log(
-            &self.auto_records(&state).await,
-            self.config().auto.classifier,
-        );
         let mut reply = zycode_core::AssistantMessage::empty("langchain", "unknown", "unknown");
         reply.content.push(ContentBlock::text(output.clone()));
         {
@@ -2695,43 +2824,4 @@ pub fn config_notes_message(notes: &[String]) -> String {
     let mut lines = vec!["Settings in agent.toml that are not used:".to_string()];
     lines.extend(notes.iter().map(|n| format!("- {n}")));
     lines.join("\n")
-}
-
-/// The notice about the MCP servers that the client passed (`mcp_notice.py`): names only (a
-/// server's `env`, `headers`, `args` and `url` can hold tokens). pi-rust has no MCP client and
-/// no extension that could take them over.
-pub fn ignored_mcp_servers_notice(names: &[String]) -> Option<String> {
-    const MAX_NAMES: usize = 8;
-    const MAX_NAME_CHARS: usize = 60;
-    if names.is_empty() {
-        return None;
-    }
-    let lines: Vec<String> = names
-        .iter()
-        .map(|name| {
-            let line = name.split_whitespace().collect::<Vec<_>>().join(" ");
-            if line.chars().count() > MAX_NAME_CHARS {
-                let cut: String = line.chars().take(MAX_NAME_CHARS - 3).collect();
-                format!("{}...", cut.trim_end())
-            } else {
-                line
-            }
-        })
-        .collect();
-    let mut shown = lines
-        .iter()
-        .take(MAX_NAMES)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join(", ");
-    if lines.len() > MAX_NAMES {
-        shown.push_str(&format!(", and {} more", lines.len() - MAX_NAMES));
-    }
-    let single = lines.len() == 1;
-    let noun = if single { "server" } else { "servers" };
-    let its = if single { "its" } else { "their" };
-    Some(format!(
-        "The client passed {} MCP {noun} ({shown}). This agent does not connect to MCP servers, so {its} tools are not available in this session.",
-        lines.len()
-    ))
 }

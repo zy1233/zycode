@@ -9,14 +9,22 @@
 
 use serde_json::Value;
 
-/// The JSON text of `value`.
+/// The JSON text of `value`, keys sorted (`sort_keys=True`).
 pub fn dumps(value: &Value) -> String {
     let mut out = String::new();
-    write_value(&mut out, value);
+    write_value(&mut out, value, true);
     out
 }
 
-fn write_value(out: &mut String, value: &Value) {
+/// The JSON text of `value` with the keys in the order the object has them
+/// (`json.dumps(value, ensure_ascii=False)`).
+pub fn dumps_unsorted(value: &Value) -> String {
+    let mut out = String::new();
+    write_value(&mut out, value, false);
+    out
+}
+
+fn write_value(out: &mut String, value: &Value, sort: bool) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(true) => out.push_str("true"),
@@ -37,13 +45,15 @@ fn write_value(out: &mut String, value: &Value) {
                 if i > 0 {
                     out.push_str(", ");
                 }
-                write_value(out, item);
+                write_value(out, item, sort);
             }
             out.push(']');
         }
         Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
+            if sort {
+                keys.sort();
+            }
             out.push('{');
             for (i, key) in keys.into_iter().enumerate() {
                 if i > 0 {
@@ -51,7 +61,7 @@ fn write_value(out: &mut String, value: &Value) {
                 }
                 write_str(out, key);
                 out.push_str(": ");
-                write_value(out, &map[key]);
+                write_value(out, &map[key], sort);
             }
             out.push('}');
         }

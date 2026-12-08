@@ -27,6 +27,7 @@ uuid.workspace = true
 zycode-core.workspace = true
 zycode-harness.workspace = true
 zycode-llm.workspace = true
+zycode-mcp.workspace = true
 zycode-protocol.workspace = true
 zycode-safety.workspace = true
 zycode-tools.workspace = true

@@ -51,6 +51,42 @@ pub mod pytext {
     pub fn split(text: &str) -> impl Iterator<Item = &str> {
         text.split(is_space).filter(|part| !part.is_empty())
     }
+
+    /// `repr(text)` of a `str`: single quotes, unless the text holds one and no double quote;
+    /// a character that is not printable is escaped.
+    pub fn repr(text: &str) -> String {
+        let quote = if text.contains('\'') && !text.contains('"') {
+            '"'
+        } else {
+            '\''
+        };
+        let mut out = String::from(quote);
+        for c in text.chars() {
+            match c {
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if c == quote => {
+                    out.push('\\');
+                    out.push(c);
+                }
+                c if !is_printable(c) => {
+                    let code = c as u32;
+                    if code < 0x100 {
+                        out.push_str(&format!("\\x{code:02x}"));
+                    } else if code < 0x10000 {
+                        out.push_str(&format!("\\u{code:04x}"));
+                    } else {
+                        out.push_str(&format!("\\U{code:08x}"));
+                    }
+                }
+                c => out.push(c),
+            }
+        }
+        out.push(quote);
+        out
+    }
 }
 
 /// `os.path.expanduser` of this host (`~` and `~user`), as the rules read a path.

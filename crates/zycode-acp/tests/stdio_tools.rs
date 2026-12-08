@@ -7,179 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
-/// Answers each request with the next SSE body; records the request bodies.
-async fn fake_model(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let record = seen.clone();
-    tokio::spawn(async move {
-        for body in bodies {
-            let mut tmp = [0u8; 8192];
-            // A client that closes without a request (a cancelled one) gets no answer.
-            let (mut socket, mut buf, start) = 'conn: loop {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut buf = Vec::new();
-                loop {
-                    let n = socket.read(&mut tmp).await.unwrap_or(0);
-                    if n == 0 {
-                        continue 'conn;
-                    }
-                    buf.extend_from_slice(&tmp[..n]);
-                    if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                        break 'conn (socket, buf, p + 4);
-                    }
-                }
-            };
-            let head = String::from_utf8_lossy(&buf[..start]).to_lowercase();
-            let len: usize = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .map(|v| v.trim().parse().unwrap())
-                .unwrap_or(0);
-            while buf.len() < start + len {
-                let n = socket.read(&mut tmp).await.unwrap();
-                buf.extend_from_slice(&tmp[..n]);
-            }
-            record
-                .lock()
-                .unwrap()
-                .push(serde_json::from_slice(&buf[start..start + len]).unwrap());
-            let reply = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            socket.write_all(reply.as_bytes()).await.unwrap();
-            let _ = socket.shutdown().await;
-        }
-    });
-    (url, seen)
-}
-
-fn sse(chunks: &[Value]) -> String {
-    let mut out: String = chunks.iter().map(|c| format!("data: {c}\n\n")).collect();
-    out.push_str("data: [DONE]\n\n");
-    out
-}
-
-fn write_call(path: &str, content: &str) -> String {
-    let args = json!({"path": path, "content": content}).to_string();
-    sse(&[
-        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_w", "function": {"name": "write", "arguments": args}}]}}]}),
-        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
-    ])
-}
-
-fn text_reply(text: &str) -> String {
-    sse(&[json!({"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]})])
-}
-
-struct Client {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: tokio::io::Lines<BufReader<ChildStdout>>,
-    next_id: i64,
-    /// Everything the agent sent, in order.
-    seen: Vec<Value>,
-    /// The answer to `session/request_permission`.
-    permission_answer: Value,
-}
-
-impl Client {
-    fn spawn(home: &Path, permission_answer: Value) -> Self {
-        Self::spawn_with_env(home, permission_answer, &[])
-    }
-
-    fn spawn_with_env(home: &Path, permission_answer: Value, env: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_pi-rust"))
-            .env_remove("PI_TRUST_PROJECT_EXTENSIONS")
-            .envs(env.iter().copied())
-            .env("PI_HOME", home)
-            .env_remove("ZYCODE_HOME")
-            .env_remove("PI_USE_MOCK")
-            .env("FAKE_KEY", "sk-test")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
-        let stdin = child.stdin.take().unwrap();
-        let stdout = BufReader::new(child.stdout.take().unwrap()).lines();
-        Self {
-            child,
-            stdin,
-            stdout,
-            next_id: 0,
-            seen: Vec::new(),
-            permission_answer,
-        }
-    }
-
-    async fn send(&mut self, message: Value) {
-        let line = format!("{message}\n");
-        self.stdin.write_all(line.as_bytes()).await.unwrap();
-    }
-
-    /// Send a request; answer the agent's own requests until our response comes.
-    async fn call(&mut self, method: &str, params: Value) -> Value {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
-            .await;
-        loop {
-            let line = tokio::time::timeout(Duration::from_secs(20), self.stdout.next_line())
-                .await
-                .expect("the agent answers in time")
-                .unwrap()
-                .expect("the agent is still there");
-            let message: Value = serde_json::from_str(&line).unwrap();
-            self.seen.push(message.clone());
-            if message["method"] == "session/request_permission" {
-                let answer = json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self.permission_answer}});
-                self.send(answer).await;
-                continue;
-            }
-            if message.get("method").is_none() && message["id"] == id {
-                return message;
-            }
-        }
-    }
-
-    fn updates(&self, kind: &str) -> Vec<Value> {
-        self.seen
-            .iter()
-            .filter(|m| {
-                m["method"] == "session/update" && m["params"]["update"]["sessionUpdate"] == kind
-            })
-            .map(|m| m["params"]["update"].clone())
-            .collect()
-    }
-
-    async fn close(mut self) -> i32 {
-        drop(self.stdin);
-        tokio::time::timeout(Duration::from_secs(10), self.child.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .code()
-            .unwrap_or(-1)
-    }
-}
-
-fn agent_toml(home: &Path, url: &str, permission: &str) {
-    std::fs::write(
-        home.join("agent.toml"),
-        format!(
-            "permission = \"{permission}\"\n[model]\nprovider = \"openai\"\nid = \"fake-model\"\nbase_url = \"{url}\"\napi_key_env = \"FAKE_KEY\"\n"
-        ),
-    )
-    .unwrap();
-}
+mod support;
+use support::*;
 
 async fn run_one_write(
     permission: &str,
@@ -927,9 +759,10 @@ async fn set_mode_accepts_the_mode_the_session_is_in() {
 }
 
 #[tokio::test]
-async fn session_setup_tells_about_unused_settings_and_mcp_servers_after_its_response() {
-    // cursor review #20: the notes of `agent.toml` and the MCP servers of the client are not
-    // dropped without a word. They come after the response, when the client knows the session.
+async fn session_setup_tells_about_unused_settings_and_failed_mcp_servers_after_its_response() {
+    // cursor review #20: the notes of `agent.toml` are not dropped without a word, and neither
+    // is an MCP server of the client that does not start. They come after the response, when
+    // the client knows the session, and they show no secret of a server.
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
         home.path().join("agent.toml"),
@@ -940,9 +773,10 @@ async fn session_setup_tells_about_unused_settings_and_mcp_servers_after_its_res
     client
         .call("initialize", json!({"protocolVersion": 1}))
         .await;
+    // Nothing listens on port 9 of this machine.
     let servers = json!([
-        {"name": "files", "command": "mcp-files", "args": ["--token", "secret-token"], "env": []},
-        {"type": "http", "name": "web", "url": "https://mcp.example/?key=secret-key", "headers": []}
+        {"name": "files", "command": "mcp-files-not-there", "args": ["--token", "secret-token"], "env": []},
+        {"type": "http", "name": "web", "url": "http://127.0.0.1:9/mcp?key=secret-key", "headers": []}
     ]);
     let new = client
         .call(
@@ -959,48 +793,36 @@ async fn session_setup_tells_about_unused_settings_and_mcp_servers_after_its_res
         .find(|o| o["id"] == "model")
         .map(|o| o["currentValue"].clone());
     assert_eq!(current, Some(json!("m")));
-    client.call("session/list", json!({})).await;
+    let texts = texts_until(&mut client, &session, 3).await;
     let response_at = client
         .seen
         .iter()
         .position(|m| m.get("method").is_none() && m["result"]["sessionId"] == session)
         .unwrap();
-    let texts: Vec<(usize, String)> = client
-        .seen
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| {
-            m["method"] == "session/update"
-                && m["params"]["sessionId"] == session
-                && m["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
-        })
-        .map(|(i, m)| {
-            (
-                i,
-                m["params"]["update"]["content"]["text"]
-                    .as_str()
-                    .unwrap()
-                    .to_string(),
-            )
-        })
-        .collect();
-    assert_eq!(texts.len(), 2, "{texts:?}");
+    assert_eq!(texts.len(), 3, "{texts:?}");
     assert!(texts.iter().all(|(i, _)| *i > response_at));
-    assert!(
-        texts[0].1.starts_with(
-            "Settings in agent.toml that are not used:\n- thinking_level in agent.toml must be"
-        ),
-        "{}",
-        texts[0].1
+    let starts = |prefix: &str| texts.iter().filter(|(_, t)| t.starts_with(prefix)).count();
+    assert_eq!(
+        starts("Settings in agent.toml that are not used:\n- thinking_level in agent.toml must be"),
+        1,
+        "{texts:?}"
     );
     assert_eq!(
-        texts[1].1,
-        "The client passed 2 MCP servers (files, web). This agent does not connect to MCP servers, so their tools are not available in this session."
+        starts(
+            "MCP server \"files\" did not start: command not found: \"mcp-files-not-there\". Check that it is on PATH. Its tools are not available in this session. Log: "
+        ),
+        1,
+        "{texts:?}"
     );
-    assert!(!texts.iter().any(|(_, t)| t.contains("secret")));
+    assert_eq!(starts("MCP server \"web\" did not start: "), 1, "{texts:?}");
+    assert!(
+        !texts.iter().any(|(_, t)| t.contains("secret")),
+        "{texts:?}"
+    );
 
     // Once per session in this process, as Python: a `session/resume` of the same chat
-    // (review finding 35a) sends no notice again.
+    // (review finding 35a) sends no notice again. Nobody typed in it, so it has no file, and
+    // the binding that is open stays (`_reopen_blank_session`): its servers told already.
     client.seen.clear();
     client
         .call(
@@ -1008,10 +830,51 @@ async fn session_setup_tells_about_unused_settings_and_mcp_servers_after_its_res
             json!({"sessionId": session, "cwd": home.path(), "mcpServers": servers}),
         )
         .await;
-    client.call("session/list", json!({})).await;
-    let notes = client.updates("agent_message_chunk");
-    assert!(notes.is_empty(), "{notes:?}");
+    let texts = texts_within(&mut client, &session, 1, Duration::from_secs(1)).await;
+    assert!(texts.is_empty(), "{texts:?}");
     assert_eq!(client.close().await, 0);
+}
+
+/// The texts the agent sent the user in `session`, with their places in `client.seen`, once
+/// there are `count` of them (or after 20 seconds).
+async fn texts_until(client: &mut Client, session: &str, count: usize) -> Vec<(usize, String)> {
+    texts_within(client, session, count, Duration::from_secs(20)).await
+}
+
+/// [`texts_until`], with a time limit of its own.
+async fn texts_within(
+    client: &mut Client,
+    session: &str,
+    count: usize,
+    within: Duration,
+) -> Vec<(usize, String)> {
+    let deadline = tokio::time::Instant::now() + within;
+    loop {
+        client.call("session/list", json!({})).await;
+        let texts: Vec<(usize, String)> = client
+            .seen
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                m["method"] == "session/update"
+                    && m["params"]["sessionId"] == session
+                    && m["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+            })
+            .map(|(i, m)| {
+                (
+                    i,
+                    m["params"]["update"]["content"]["text"]
+                        .as_str()
+                        .unwrap()
+                        .to_string(),
+                )
+            })
+            .collect();
+        if texts.len() >= count || tokio::time::Instant::now() > deadline {
+            return texts;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 /// The user texts of an OpenAI-format request body.
@@ -1612,6 +1475,8 @@ async fn usage_skills_and_commands_reach_the_client() {
             json!({"sessionUpdate": "available_commands_update", "availableCommands": [
                 {"name": "auto-log", "description": "Show what Auto decided in this session",
                  "input": {"hint": "<args>"}},
+                {"name": "mcp", "description": "Show the MCP servers of this session (/mcp reconnect <name> to reconnect)",
+                 "input": {"hint": "<args>"}},
                 {"name": "skill:demo", "description": "A demo skill", "input": {"hint": "<args>"}},
             ]})
         ]
@@ -2034,7 +1899,7 @@ async fn a_side_question_is_answered_while_a_turn_runs_and_is_not_written() {
         .iter()
         .filter_map(|c| c["name"].as_str())
         .collect();
-    assert_eq!(names, ["auto-log", "btw"]);
+    assert_eq!(names, ["auto-log", "mcp", "btw"]);
 
     start_prompt(&mut client, 99, &session, "go").await;
     wait_for(&mut client, Duration::from_secs(10), is_tool_call).await;

@@ -1,14 +1,15 @@
 name: Daemon & Protocol Crates CI
 
 # Phase 1 zero-UI MIT Rust foundation under crates/ (zycode-protocol, zycode-daemon, zycode-client)
-# and the Phase 2 pi-rust crates (zycode-core, -llm, -tools, -harness, -acp).
+# and the Phase 2 pi-rust crates (zycode-core, -llm, -tools, -harness, -acp, -safety, -mcp).
 # Enforces formatting, clippy (-D warnings), RM-1/RM-2/RM-3/RM-7 conformance & integration tests
 # across Linux, macOS, and Windows, plus real pi-python ACP worker E2E on Linux and the shared
-# ACP stdio contract, the tool calls over stdio (permission and cancel; not Auto, which pi-rust
-# does not have yet) and the single-writer checks (X11, also with pi-python on the same chat) run
-# against the pi-rust binary on Linux. The Rust tests also read tests/conformance/providers and
-# tests/conformance/coding_tools. On Linux the official TypeScript AHP client also drives the
-# daemon's AHP endpoint (VS Code Agents window; docs/specs/2026-12-05-ahp-host-design.md).
+# ACP stdio contract, the tool calls over stdio (permission, cancel and Auto) and the
+# single-writer checks (X11, also with pi-python on the same chat) run against the pi-rust binary
+# on Linux. The Rust tests also read tests/conformance/providers, coding_tools, auto_mode and mcp;
+# on Linux the MCP client also runs against the servers of the MCP Python SDK
+# (packages/pi-mcp/tests/mock_server.py). On Linux the official TypeScript AHP client also drives
+# the daemon's AHP endpoint (VS Code Agents window; docs/specs/2026-12-05-ahp-host-design.md).
 
 on:
   pull_request:
@@ -23,6 +24,8 @@ on:
       - "tests/conformance/coding_tools/**"
       - "tests/conformance/acp/**"
       - "tests/conformance/auto_mode/**"
+      - "tests/conformance/mcp/**"
+      - "packages/pi-mcp/tests/mock_server.py"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
       - "packages/pi-agent-cli/tests/test_acp_stdio_tools.py"
@@ -42,6 +45,8 @@ on:
       - "tests/conformance/coding_tools/**"
       - "tests/conformance/acp/**"
       - "tests/conformance/auto_mode/**"
+      - "tests/conformance/mcp/**"
+      - "packages/pi-mcp/tests/mock_server.py"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
       - "packages/pi-agent-cli/tests/test_acp_stdio_tools.py"
@@ -102,6 +107,10 @@ jobs:
         run: |
           pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" pytest pytest-asyncio
           echo "PI_E2E_PYTHON=$(which python)" >> "$GITHUB_ENV"
+          # zycode-mcp's reference tests start the MCP SDK's servers (pi-mcp's mock_server.py)
+          # with this Python. Only the SDK: pi-mcp itself would join pi-python's extensions here.
+          pip install "mcp>=1.30,<2"
+          echo "PI_MCP_REFERENCE_PYTHON=$(which python)" >> "$GITHUB_ENV"
 
       - name: Check formatting
         working-directory: crates

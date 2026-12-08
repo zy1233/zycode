@@ -263,7 +263,7 @@ pub fn context_problems(ctx: &AutoContext) -> Vec<String> {
         if !is_absolute_folder(root) {
             problems.push(format!(
                 "extra_roots in [auto] has a folder that is not absolute: {}.",
-                py_repr(root)
+                pytext::repr(root)
             ));
         }
     }
@@ -274,42 +274,6 @@ pub fn context_problems(ctx: &AutoContext) -> Vec<String> {
         problems.push("A mount point of the shell leads to a folder that is not absolute.".into());
     }
     problems
-}
-
-/// `repr(text)` of Python for a plain path: single quotes, unless the text holds one and no
-/// double quote.
-fn py_repr(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::from(quote);
-    for c in text.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if !pytext::is_printable(c) => {
-                let code = c as u32;
-                if code < 0x100 {
-                    out.push_str(&format!("\\x{code:02x}"));
-                } else if code < 0x10000 {
-                    out.push_str(&format!("\\u{code:04x}"));
-                } else {
-                    out.push_str(&format!("\\U{code:08x}"));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-    out
 }
 
 // ---------------------------------------------------------------------- the messages
@@ -1042,8 +1006,8 @@ mod tests {
         assert_eq!(shown_model_id("  gpt\n\u{200b}x  "), "gpt x");
         let long = "m".repeat(70);
         assert_eq!(shown_model_id(&long), format!("{}...", "m".repeat(61)));
-        assert_eq!(py_repr("a'b"), "\"a'b\"");
-        assert_eq!(py_repr("x\ty"), "'x\\ty'");
+        assert_eq!(pytext::repr("a'b"), "\"a'b\"");
+        assert_eq!(pytext::repr("x\ty"), "'x\\ty'");
     }
 
     #[test]

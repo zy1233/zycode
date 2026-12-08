@@ -119,7 +119,23 @@ impl ProcessTreeKiller {
         Self {
             pid: child.id(),
             #[cfg(windows)]
-            job: child.raw_handle().and_then(windows_job::Job::assign),
+            job: child
+                .raw_handle()
+                .and_then(|h| windows_job::Job::assign(h, false)),
+        }
+    }
+
+    /// As [`ProcessTreeKiller::new`], but on Windows the job also ends every process in it when
+    /// its last handle closes (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so the tree does not
+    /// outlive this process. The MCP SDK puts a stdio server in such a job. Elsewhere it is the
+    /// same as `new`.
+    pub fn new_kill_on_close(child: &tokio::process::Child) -> Self {
+        Self {
+            pid: child.id(),
+            #[cfg(windows)]
+            job: child
+                .raw_handle()
+                .and_then(|h| windows_job::Job::assign(h, true)),
         }
     }
 
@@ -181,7 +197,9 @@ mod windows_job {
 
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject,
     };
 
     /// An unnamed Job Object; the handle is closed on drop.
@@ -193,11 +211,26 @@ mod windows_job {
 
     impl Job {
         /// A new job that holds `process`, or `None` when Windows refuses (`_try_assign_job`).
-        pub fn assign(process: RawHandle) -> Option<Self> {
+        /// With `kill_on_close`, closing the last handle of the job ends its processes.
+        pub fn assign(process: RawHandle, kill_on_close: bool) -> Option<Self> {
             unsafe {
                 let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
                 if job.is_null() {
                     return None;
+                }
+                if kill_on_close {
+                    let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                    let set = SetInformationJobObject(
+                        job,
+                        JobObjectExtendedLimitInformation,
+                        &info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const _,
+                        std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                    );
+                    if set == 0 {
+                        CloseHandle(job);
+                        return None;
+                    }
                 }
                 if AssignProcessToJobObject(job, process as HANDLE) == 0 {
                     CloseHandle(job);

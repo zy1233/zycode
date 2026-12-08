@@ -2361,6 +2361,7 @@ dependencies = [
  "zycode-core",
  "zycode-harness",
  "zycode-llm",
+ "zycode-mcp",
  "zycode-protocol",
  "zycode-safety",
  "zycode-tools",
@@ -2468,6 +2469,29 @@ dependencies = [
  "tracing",
  "uuid",
  "zycode-core",
+]
+
+[[package]]
+name = "zycode-mcp"
+version = "1.4.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "futures",
+ "hex",
+ "libc",
+ "reqwest",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "zycode-core",
+ "zycode-llm",
+ "zycode-safety",
+ "zycode-tools",
 ]
 
 [[package]]
