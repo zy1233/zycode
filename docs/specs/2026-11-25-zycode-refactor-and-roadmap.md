@@ -782,6 +782,17 @@ flowchart LR
 | **D3** | **全平台 App 框架选择** | **已选定** | **`longbridge/nsh`（TSX UI + Rust `nshm` 混合模式）**——一套工程输出桌面三端 + 移动双端；重逻辑沉入零 NSH 依赖的 `crates/zycode-client`，经 Phase 1.0 强制 Spike 控险 | 若 Phase 1.0 Spike 暴露不可绕过的原生渲染/IME 硬阻塞，评估回退 Tauri 2 + React 或 Electron（`zycode-daemon` + `zycode-client` 零损失） |
 | **D4** | **`pi-rust` 的 `codemode` 与 `workflow` 边界（RM-4）** | **待 Phase 2 前确认** | `workflow` 留驻 `pi-python`；`pi-rust` 内置 **QuickJS / Starlark** 实现 6 平台零依赖硬隔离，需要运行既有 Python `codemode` 脚本/skill 时可选本地 Python Sidecar（将引入本机 Python 解释器依赖）或切至 `engine = "python"` | 放弃零依赖目标，在 `pi-rust` 中默认要求本机 Python 解释器作为唯一 `codemode` 沙箱 |
 | **D5** | **代码仓库形态** | **推荐** | 统一 **Monorepo（`zy1233/zycode`）**，通过 CI `paths` 过滤实现各子系统独立构建与测试 | 拆分为 `zycode`（Rust + NSH App）、`pi-python`（Python SDK）多仓库 |
+| **D6** | **Phase 3 的 TUI 是否保留 ACP 作为唯一接缝（RM-9）** | **已定，否（用户，2026-12-08）** | ACP 不再是 TUI 与 agent 之间唯一的接缝：允许 `tui/` 与 `pi-rust` 直接对接（§4.3 的 `InProcessPiRustBackend`，进程内调用 `zycode-harness`）。`pi-python` 与第三方 agent 仍经 ACP（`ExternalAcpBackend`）；`pi-rust` 仍保留独立的 stdio ACP agent（`pi-rust` 二进制，供 daemon、VS Code 等客户端使用） | 审计 RM-9 推荐的方案，未采用：保留 ACP 作为唯一接缝，`pi-rust` 只作为独立 ACP agent，TUI 不变 |
+
+**D6 的后果与未定的部分**（2026-12-08）：
+
+1. 修订了剥离计划（[`PLAN-RUST-AGENT-RUNTIME-REMOVAL.md`](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md)）的 P1、P4、P5、ADR1、ADR2，并加了 ADR8；D.4 的理由要重看。推翻 ADR1 的依据是用户的决定，没有 ADR1 写的冷启动实测。
+2. 还没有定（审计 RM-9 建议 2 的 (b)–(d)），Phase 3 接入 `InProcessPiRustBackend` 之前要定：
+   - (b) 安全边界：直连时 LLM 凭据进入 TUI 进程，工具权限由 TUI 进程内的代码决定，不再经过 `session/request_permission`。`tui/` 里会进入同一进程的 crate（`pi-crash-handler`、`pi-diag-server`、`pi-telemetry`、`pi-mixpanel` 等）要重新审。
+   - (c) 崩溃隔离：`tui/Cargo.toml` 的 release profile 是 `panic = "abort"`，进程内 agent 的一次 panic 会结束整个 TUI。
+   - (d) 一致性测试：`tests/conformance/` 与 `PI_ACP_CONTRACT_COMMAND` 的契约测试只测 ACP 线协议，测不到进程内的路径。
+3. 桌面端（§3.3.1 的"进程内嵌 `pi-rust`"）是否同样直连：D6 只定了 TUI，桌面端没有定。
+4. 代码现在没有变：`zypi` 进程内仍不创建 agent；`scripts/tui_baseline.toml` 的门禁（`deny_crates`、`deny_words`、`session_disk_reads`、`no_callers`）不变，接入直连的 PR 要同时重看它们。
 
 ---
 
