@@ -121,7 +121,7 @@ M2.0 的验证记录（2026-12-03，Linux x86_64）：
 
 ### M2.5 Daemon 接入与对比门禁
 
-- `zycode-daemon` 加 `engine = "python" | "rust"`。
+- [x] `zycode-daemon` 的 `engine = "python" | "rust"`（2026-12-08，`zycode-daemon/src/engine.rs`、`lib.rs`、`main.rs`，`zycode-protocol/src/daemon.rs`）：两个 agent 都是 stdio ACP agent，读同一个 home 与会话文件，所以 daemon 用同一个 ACP worker 驱动它们，只换程序。`pi-rust` 的程序：`ZYCODE_RUST_AGENT_BIN`，否则 daemon 同一文件夹里的 `pi-rust`，否则 `PATH` 上的 `pi-rust`；与 Python agent 相同，不查当前文件夹（Item 9）。daemon 的默认引擎由 `--engine python|rust` 设（默认 `python`；别的值使 daemon 不启动），`--rust-bin` 指定程序，`--pi-use-mock` 对两个引擎都设 `PI_USE_MOCK=1`；握手的 `engine_default` 报告它。每个会话可在 `zycode/session/create` 与 `zycode/session/load` 的 `engine` 里选（`python`、`rust`、`mock`；`load` 的 `engine` 是新加的可选字段；会话已打开时不用它）；别的名字回答 `-32602`，`data.reason` 是 `unknown_engine`，不启动任何 agent（原来未知的名字都走 Python）。预热的 standby 只做默认引擎的；别的引擎的会话新启动一个进程。`--mock-engine` 时所有会话仍用 mock，会话报告请求给的名字（与原来相同）。不在本项：桌面端与 VS Code 选择引擎的界面（桌面端的 `createSession` 现在只发 `mock` 或不发），按工作区的默认引擎（客户端在请求里给），`pi-rust` 与 daemon 放在同一个发布包里。验证（Linux）：`zycode-daemon/tests/engine_switch.rs` 5 项（两个 stub agent：按请求与默认引擎路由、standby 只用于默认引擎、未知名字在启动 agent 之前被拒绝、mock 模式、在 daemon 旁边找到 `pi-rust`）；`zycode-client/tests/pi_rust_engine_e2e.rs` 1 项：daemon 驱动真实的 `pi-rust`（`PI_USE_MOCK=1`；权限模式、思考级别、prompt、X9 steer、X10 `/btw`），然后在新的 daemon 里用 `python` 引擎 `load` 同一个会话，`pi-python` 重放 `pi-rust` 写的消息并接着回答；变异检查（选程序时忽略引擎）使两项测试失败；桌面端的 `zycode-nshm` 对新字段 `cargo check` 通过。没有在 Windows 或 macOS 上运行。
 - 按 §4.1 预锁定阈值产出对比报告（RM-5）。`workflow` 与 Python `codemode` 不在 v1 范围，在报告里单列（RM-4）。
 
 ## 4. 不在 v1 的范围

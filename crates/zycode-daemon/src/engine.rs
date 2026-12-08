@@ -25,7 +25,7 @@ use crate::session_bus::SessionBus;
 
 #[derive(Debug, Error)]
 pub enum EngineError {
-    #[error("failed to spawn python ACP worker: {0}")]
+    #[error("failed to spawn the ACP worker: {0}")]
     Spawn(String),
     #[error("ACP worker closed unexpectedly")]
     Closed,
@@ -37,7 +37,45 @@ pub enum EngineError {
     Json(#[from] serde_json::Error),
 }
 
-/// Configuration specifying how `zycode-daemon` starts the `pi-python` ACP worker.
+/// The agent that runs a session (`engine = "python" | "rust"`, roadmap §4.1). Both are stdio
+/// ACP agents that read the same home and session files, so the daemon drives them with the
+/// same [`PythonAcpWorker`]; only the program differs. `mock` is not one of them: it is the
+/// in-process [`MockWorker`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Engine {
+    /// `pi-python` (`zycode-agent` or `python -m pi_agent_cli`).
+    #[default]
+    Python,
+    /// `pi-rust`, the Rust port of the agent.
+    Rust,
+}
+
+impl Engine {
+    /// The names a client may send in `engine`.
+    pub const NAMES: &'static str = "python, rust or mock";
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Python => "python",
+            Self::Rust => "rust",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "python" => Some(Self::Python),
+            "rust" => Some(Self::Rust),
+            _ => None,
+        }
+    }
+}
+
+/// The environment variable that names the `pi-rust` binary (as `ZYCODE_AGENT_BIN` names the
+/// Python agent).
+pub const RUST_AGENT_BIN_ENV: &str = "ZYCODE_RUST_AGENT_BIN";
+
+/// Configuration specifying how `zycode-daemon` starts an ACP worker (`pi-python` or
+/// `pi-rust`).
 #[derive(Debug, Clone)]
 pub struct PythonWorkerConfig {
     pub program: String,
@@ -147,6 +185,38 @@ impl PythonWorkerConfig {
             args: vec!["-m".to_owned(), "pi_agent_cli".to_owned()],
             extra_env: Vec::new(),
         }
+    }
+}
+
+impl PythonWorkerConfig {
+    /// Discover the `pi-rust` agent: `ZYCODE_RUST_AGENT_BIN` > a `pi-rust` binary next to the
+    /// daemon > `pi-rust` from `PATH`. As for [`PythonWorkerConfig::discover`], never the
+    /// current directory: a daemon started in an untrusted repository must not run that
+    /// repository's program.
+    pub fn discover_rust() -> Self {
+        let exe = std::env::current_exe().ok();
+        Self::discover_rust_for_exe(exe.as_deref())
+    }
+
+    pub fn discover_rust_for_exe(exe_path: Option<&Path>) -> Self {
+        let program = |program: String| Self {
+            program,
+            args: Vec::new(),
+            extra_env: Vec::new(),
+        };
+        if let Ok(bin) = std::env::var(RUST_AGENT_BIN_ENV)
+            && !bin.trim().is_empty()
+        {
+            return program(bin.trim().to_owned());
+        }
+        let name = format!("pi-rust{}", std::env::consts::EXE_SUFFIX);
+        if let Some(dir) = exe_path.and_then(Path::parent) {
+            let sibling = dir.join(&name);
+            if sibling.is_file() {
+                return program(sibling.to_string_lossy().into_owned());
+            }
+        }
+        program("pi-rust".to_owned())
     }
 }
 

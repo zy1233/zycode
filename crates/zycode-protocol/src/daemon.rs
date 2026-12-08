@@ -73,6 +73,8 @@ pub struct CreateSessionRequest {
     pub cwd: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// `python`, `rust` or `mock`; none: the daemon's default (`engine_default` of the
+    /// handshake). Another name is refused (`unknown_engine`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +116,10 @@ pub struct LoadSessionRequest {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// As in [`CreateSessionRequest`]. Both agents read the same session files, so a chat
+    /// started on one engine continues on the other. Not used when the session is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
 }
 
 /// `zycode/session/load` response.

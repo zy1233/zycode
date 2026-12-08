@@ -26,7 +26,7 @@ use zycode_protocol::{
 };
 
 use crate::engine::{
-    EngineError, MockWorker, PreparedPythonChild, PythonAcpWorker, PythonWorkerConfig,
+    Engine, EngineError, MockWorker, PreparedPythonChild, PythonAcpWorker, PythonWorkerConfig,
     SessionWorker, validate_initial_permission_mode,
 };
 #[cfg(unix)]
@@ -61,10 +61,15 @@ pub struct DaemonConfig {
     pub idle_timeout: Option<Duration>,
     /// Bounded event ring-buffer limits (defaults to RM-1 `2,048` events / `8 MiB`).
     pub ring_config: RingConfig,
-    /// Use in-process [`MockWorker`] instead of spawning `pi-python` ACP workers.
+    /// Use in-process [`MockWorker`] instead of spawning ACP workers.
     pub use_mock_engine: bool,
+    /// The engine of a session whose request names none (`--engine`). The warm standby
+    /// worker is one of this engine.
+    pub default_engine: Engine,
     /// Command used to spawn `pi-python` ACP workers when `use_mock_engine == false`.
     pub python_worker: PythonWorkerConfig,
+    /// Command used to spawn `pi-rust` ACP workers when `use_mock_engine == false`.
+    pub rust_worker: PythonWorkerConfig,
     /// Agent Host Protocol endpoint (`None`: off). See [`ahp`].
     pub ahp: Option<ahp::AhpConfig>,
 }
@@ -77,7 +82,9 @@ impl Default for DaemonConfig {
             idle_timeout: Some(Duration::from_secs(600)),
             ring_config: RingConfig::default(),
             use_mock_engine: false,
+            default_engine: Engine::default(),
             python_worker: PythonWorkerConfig::discover(),
+            rust_worker: PythonWorkerConfig::discover_rust(),
             ahp: None,
         }
     }
@@ -97,7 +104,9 @@ pub struct DaemonState {
     pub attached_clients: AtomicUsize,
     ring_config: RingConfig,
     use_mock_engine: bool,
+    default_engine: Engine,
     python_worker: PythonWorkerConfig,
+    rust_worker: PythonWorkerConfig,
     sessions: Mutex<HashMap<String, ManagedSession>>,
     standby: Mutex<Option<JoinHandle<Result<PreparedPythonChild, EngineError>>>>,
     /// Ids of sessions as they are created or loaded (the AHP host follows them).
@@ -111,11 +120,43 @@ impl DaemonState {
         if self.use_mock_engine {
             "mock"
         } else {
-            "python"
+            self.default_engine.as_str()
         }
     }
 
-    /// Pre-warm one ACP worker process in the background when using the Python engine.
+    fn worker_config(&self, engine: Engine) -> &PythonWorkerConfig {
+        match engine {
+            Engine::Python => &self.python_worker,
+            Engine::Rust => &self.rust_worker,
+        }
+    }
+
+    /// The engine a create or load request asks for: its name as the session reports it, and
+    /// the ACP engine to start (`None`: the mock). With no name, the daemon's default. A daemon
+    /// in mock mode runs every session on the mock, under the name the request gave (as
+    /// before engines could be chosen). An unknown name is refused before anything starts.
+    fn resolve_engine(
+        &self,
+        requested: Option<&str>,
+    ) -> Result<(String, Option<Engine>), RpcError> {
+        let name = match requested.map(str::trim) {
+            None | Some("") => self.default_engine_name(),
+            Some(name) => name,
+        };
+        if name == "mock" {
+            return Ok((name.to_owned(), None));
+        }
+        let Some(engine) = Engine::parse(name) else {
+            return Err(RpcError::with_reason(
+                error_codes::INVALID_PARAMS,
+                "unknown_engine",
+                format!("unknown engine {name:?}: use {}", Engine::NAMES),
+            ));
+        };
+        Ok((name.to_owned(), (!self.use_mock_engine).then_some(engine)))
+    }
+
+    /// Pre-warm one ACP worker process of the default engine in the background.
     pub async fn ensure_warm_standby(&self) {
         if self.use_mock_engine || self.is_shutting_down() {
             return;
@@ -124,14 +165,26 @@ impl DaemonState {
         if guard.is_some() || self.is_shutting_down() {
             return;
         }
-        let cfg = self.python_worker.clone();
+        let cfg = self.worker_config(self.default_engine).clone();
         let home = self.home.clone();
         *guard = Some(tokio::spawn(async move {
             PreparedPythonChild::spawn_and_initialize(&cfg, &home).await
         }));
     }
 
-    async fn take_or_spawn_prepared_worker(&self) -> Result<PreparedPythonChild, EngineError> {
+    /// A started worker of `engine`: the warm standby when it is of that engine and still
+    /// fits the home's configuration, else a new one.
+    async fn take_or_spawn_prepared_worker(
+        &self,
+        engine: Engine,
+    ) -> Result<PreparedPythonChild, EngineError> {
+        if engine != self.default_engine {
+            return PreparedPythonChild::spawn_and_initialize(
+                self.worker_config(engine),
+                &self.home,
+            )
+            .await;
+        }
         let standby = self.standby.lock().await.take();
         if let Some(handle) = standby
             && let Ok(Ok(mut child)) = handle.await
@@ -141,7 +194,7 @@ impl DaemonState {
             }
             child.shutdown().await;
         }
-        PreparedPythonChild::spawn_and_initialize(&self.python_worker, &self.home).await
+        PreparedPythonChild::spawn_and_initialize(self.worker_config(engine), &self.home).await
     }
 
     pub async fn clear_standby(&self) {
@@ -257,9 +310,7 @@ impl DaemonState {
             ));
         }
 
-        let engine_choice = req
-            .engine
-            .unwrap_or_else(|| self.default_engine_name().to_owned());
+        let (engine_choice, engine) = self.resolve_engine(req.engine.as_deref())?;
         let canonical_cwd = dunce::canonicalize(Path::new(&req.cwd))
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| req.cwd.clone());
@@ -279,8 +330,7 @@ impl DaemonState {
             thinking_levels: Vec::new(),
             commands: Vec::new(),
         };
-        let use_mock = engine_choice == "mock" || self.use_mock_engine;
-        if use_mock {
+        if engine.is_none() {
             crate::engine::mock_agent_options(&mut meta);
         }
         let bus = Arc::new(SessionBus::new(
@@ -289,24 +339,16 @@ impl DaemonState {
             self.ring_config,
         ));
 
-        let worker = if use_mock {
-            let mock = MockWorker::new(Arc::clone(&bus));
-            if let Some(mode) = requested_permission_mode {
-                mock.set_permission_mode(mode)
-                    .await
-                    .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
-            }
-            SessionWorker::Mock(mock)
-        } else {
+        let worker = if let Some(engine) = engine {
             validate_initial_permission_mode(requested_permission_mode.as_deref())
                 .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
             let prepared = self
-                .take_or_spawn_prepared_worker()
+                .take_or_spawn_prepared_worker(engine)
                 .await
                 .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             let py = PythonAcpWorker::from_prepared(
                 prepared,
-                &self.python_worker.program,
+                &self.worker_config(engine).program,
                 Path::new(&canonical_cwd),
                 session_id.clone(),
                 Arc::clone(&bus),
@@ -318,6 +360,14 @@ impl DaemonState {
             self.ensure_warm_standby().await;
             let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
             SessionWorker::Python(py)
+        } else {
+            let mock = MockWorker::new(Arc::clone(&bus));
+            if let Some(mode) = requested_permission_mode {
+                mock.set_permission_mode(mode)
+                    .await
+                    .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
+            }
+            SessionWorker::Mock(mock)
         };
 
         let mut sessions = self.sessions.lock().await;
@@ -413,7 +463,7 @@ impl DaemonState {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or(effective_cwd);
 
-        let engine_choice = self.default_engine_name().to_owned();
+        let (engine_choice, engine) = self.resolve_engine(req.engine.as_deref())?;
         let requested_permission_mode = req.permission_mode.clone();
         self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &effective_cwd)?;
 
@@ -430,7 +480,7 @@ impl DaemonState {
             thinking_levels: Vec::new(),
             commands: Vec::new(),
         };
-        if self.use_mock_engine {
+        if engine.is_none() {
             crate::engine::mock_agent_options(&mut meta);
         }
         let bus = Arc::new(SessionBus::new(
@@ -439,46 +489,49 @@ impl DaemonState {
             self.ring_config,
         ));
 
-        let worker = if self.use_mock_engine {
-            let home_for_read = self.home.clone();
-            let sid_for_read = session_id.clone();
-            let hist_msgs = tokio::task::spawn_blocking(move || {
-                zycode_protocol::read_persisted_session_messages(&home_for_read, &sid_for_read)
-            })
-            .await
-            .unwrap_or_default();
-            for message in hist_msgs {
-                bus.emit(zycode_protocol::SessionEventKind::MessageCommitted { message })
-                    .await;
-            }
-            let mock = MockWorker::new(Arc::clone(&bus));
-            if let Some(mode) = requested_permission_mode {
-                mock.set_permission_mode(mode)
-                    .await
-                    .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
-            }
-            SessionWorker::Mock(mock)
-        } else {
-            validate_initial_permission_mode(requested_permission_mode.as_deref())
-                .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
-            let prepared = self
-                .take_or_spawn_prepared_worker()
+        let worker = match engine {
+            None => {
+                let home_for_read = self.home.clone();
+                let sid_for_read = session_id.clone();
+                let hist_msgs = tokio::task::spawn_blocking(move || {
+                    zycode_protocol::read_persisted_session_messages(&home_for_read, &sid_for_read)
+                })
                 .await
-                .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
-            let py = PythonAcpWorker::from_prepared(
-                prepared,
-                &self.python_worker.program,
-                Path::new(&effective_cwd),
-                session_id.clone(),
-                Arc::clone(&bus),
-                requested_permission_mode.as_deref(),
-                true,
-            )
-            .await;
-            // The standby was taken: make the next one also when the load failed.
-            self.ensure_warm_standby().await;
-            let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
-            SessionWorker::Python(py)
+                .unwrap_or_default();
+                for message in hist_msgs {
+                    bus.emit(zycode_protocol::SessionEventKind::MessageCommitted { message })
+                        .await;
+                }
+                let mock = MockWorker::new(Arc::clone(&bus));
+                if let Some(mode) = requested_permission_mode {
+                    mock.set_permission_mode(mode)
+                        .await
+                        .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
+                }
+                SessionWorker::Mock(mock)
+            }
+            Some(engine) => {
+                validate_initial_permission_mode(requested_permission_mode.as_deref())
+                    .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
+                let prepared = self
+                    .take_or_spawn_prepared_worker(engine)
+                    .await
+                    .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+                let py = PythonAcpWorker::from_prepared(
+                    prepared,
+                    &self.worker_config(engine).program,
+                    Path::new(&effective_cwd),
+                    session_id.clone(),
+                    Arc::clone(&bus),
+                    requested_permission_mode.as_deref(),
+                    true,
+                )
+                .await;
+                // The standby was taken: make the next one also when the load failed.
+                self.ensure_warm_standby().await;
+                let py = py.map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))?;
+                SessionWorker::Python(py)
+            }
         };
 
         let mut sessions = self.sessions.lock().await;
@@ -746,7 +799,9 @@ impl DaemonServer {
             attached_clients: AtomicUsize::new(0),
             ring_config: config.ring_config,
             use_mock_engine: config.use_mock_engine,
+            default_engine: config.default_engine,
             python_worker: config.python_worker,
+            rust_worker: config.rust_worker,
             sessions: Mutex::new(HashMap::new()),
             standby: Mutex::new(None),
             session_added_tx: broadcast::channel(256).0,
