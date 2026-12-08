@@ -6,6 +6,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// Fewer model calls for one task (`PARALLEL_TOOL_CALLS_GUIDELINE` in `system_prompt.py`): tool
+/// calls that do not wait for each other go out in one response.
+const PARALLEL_TOOL_CALLS_GUIDELINE: &str = "You can call more than one tool in a response. When tool calls do not depend on each other (for example, reading several files, or searches and commands that do not need each other's results), make all of them in the same response instead of one per turn";
+
 const CONTEXT_FILENAMES: [&str; 5] = [
     "AGENTS.override.md",
     "AGENTS.md",
@@ -150,6 +154,9 @@ pub fn build_system_prompt(cwd: &Path, tools: &[&str], context_files: &[ContextF
             }
         }
     }
+    if !visible.is_empty() {
+        add(PARALLEL_TOOL_CALLS_GUIDELINE);
+    }
     add("Be concise in your responses");
     add("Show file paths clearly when working with files");
     let guidelines = guidelines
@@ -216,5 +223,26 @@ mod tests {
         assert!(prompt.contains("be nice"));
         let shown = sub.display().to_string().replace('\\', "/");
         assert!(prompt.ends_with(&format!("Current working directory: {shown}")));
+    }
+
+    #[test]
+    fn prompt_asks_for_independent_tool_calls_in_one_response() {
+        let cwd = Path::new("/work");
+        let line = format!("- {PARALLEL_TOOL_CALLS_GUIDELINE}\n- Be concise in your responses");
+        let prompt = build_system_prompt(cwd, &["read", "bash"], &[]);
+        assert_eq!(prompt.matches(PARALLEL_TOOL_CALLS_GUIDELINE).count(), 1);
+        assert!(prompt.contains(&line));
+        let no_tools = build_system_prompt(cwd, &[], &[]);
+        assert!(!no_tools.contains(PARALLEL_TOOL_CALLS_GUIDELINE));
+    }
+
+    #[test]
+    fn the_guideline_is_the_one_pi_python_sends() {
+        // The golden prompt of pi-python. `lines()` also takes the CRLF of a Windows checkout.
+        let python = include_str!(
+            "../../../packages/pi-agent-cli/tests/snapshots/default_coding_tools_prompt.txt"
+        );
+        let line = format!("- {PARALLEL_TOOL_CALLS_GUIDELINE}");
+        assert!(python.lines().any(|l| l == line));
     }
 }

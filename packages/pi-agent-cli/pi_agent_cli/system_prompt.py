@@ -12,6 +12,15 @@ from pi_agent_harness.types import Skill
 
 DEFAULT_SELECTED_TOOLS: tuple[str, ...] = ("read", "bash", "edit", "write")
 
+# Fewer model calls for one task (as Claude Code asks of its model): tool calls that do not wait
+# for each other go out in one response. The harness runs them at the same time (one after the
+# other in Auto mode), and each model call that is not made saves a whole round trip.
+PARALLEL_TOOL_CALLS_GUIDELINE = (
+    "You can call more than one tool in a response. When tool calls do not depend on each "
+    "other (for example, reading several files, or searches and commands that do not need each "
+    "other's results), make all of them in the same response instead of one per turn"
+)
+
 
 def _find_repo_root() -> Path:
     env_docs = os.getenv("PI_DOCS_DIR")
@@ -109,6 +118,8 @@ def build_system_prompt(options: BuildSystemPromptOptions) -> str:
         if normalized:
             add_guideline(normalized)
 
+    if visible_tools:
+        add_guideline(PARALLEL_TOOL_CALLS_GUIDELINE)
     add_guideline("Be concise in your responses")
     add_guideline("Show file paths clearly when working with files")
 
