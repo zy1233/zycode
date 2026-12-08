@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import os
 import sys
 import time
@@ -11,10 +12,12 @@ import pytest
 
 from pi_agent_core.adapters.langchain_convert import default_convert_to_llm
 from pi_agent_core.agent_loop import run_agent_loop
+from pi_agent_core.coding_tools import bash as bash_module
 from pi_agent_core.coding_tools.bash import (
     BashLimits,
     BashParams,
     ShellConfig,
+    _exit_poll_delays,
     _format_output,
     _is_legacy_wsl_bash_path,
     create_bash_tool,
@@ -268,6 +271,32 @@ async def test_bash_no_output_placeholder(tmp_path):
     tool = create_bash_tool(str(tmp_path))
     result = await tool.execute("t1", BashParams(command="exit 0"))
     assert _text(result) == "(no output)"
+
+
+def test_exit_poll_starts_at_one_millisecond_and_doubles_to_twenty():
+    delays = list(itertools.islice(_exit_poll_delays(), 8))
+    assert delays == pytest.approx([0.001, 0.002, 0.004, 0.008, 0.016, 0.02, 0.02, 0.02])
+
+
+@needs_bash
+async def test_bash_checks_for_the_end_of_the_command_on_the_backoff_schedule(
+    tmp_path, monkeypatch
+):
+    # The first check is after 1 ms, not 20 ms, so a short command does not wait 20 ms.
+    given: list[float] = []
+
+    def spy():
+        for delay in _exit_poll_delays():
+            given.append(delay)
+            yield delay
+
+    monkeypatch.setattr(bash_module, "_exit_poll_delays", spy)
+    tool = create_bash_tool(str(tmp_path))
+    result = await tool.execute("t1", BashParams(command="exit 0"))
+    assert _text(result) == "(no output)"
+    assert given, "the tool did not use the poll schedule"
+    assert given == list(itertools.islice(_exit_poll_delays(), len(given)))
+    assert given[0] == pytest.approx(0.001)
 
 
 @needs_bash
