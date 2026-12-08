@@ -177,7 +177,7 @@ messages → normalize_tool_call_ids → downgrade_thinking → strip_unsupporte
 - **`before_llm_call(context, budget)`**：ContextBudget token 信号——压缩钩子挂载点
 - **`after_llm_call(context, message)`**：tripwire on raise（内容审查等）
 - **`on_agent_end(context, messages)`**：run 结束后收尾
-- **`on_payload` / `on_response`**：观测裸请求/响应。`on_payload` 收到的 `messages`：openai / deepseek 是 OpenAI 格式的 dict（与 pi 的 `onPayload` 相同），其他 provider 是 LangChain 消息（§4.4）
+- **`on_payload` / `on_response`**：观测裸请求/响应。`on_payload` 收到的 `messages`：openai / deepseek 是 OpenAI 格式的 dict（与 pi 的 `onPayload` 相同），其他 provider 是 LangChain 消息（§4.4）。hook 可以返回改过的 payload：新的 `messages` 列表按原样发送；只改 `system_prompt`（`messages` 仍是收到的列表，或没有 `messages`）时，用新的 system prompt 重新生成消息
 - 每个事件携带 `run_id` / 1-based `turn_id`
 
 ### 5.6 结构化输出

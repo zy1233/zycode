@@ -218,6 +218,37 @@ async fn tool_call_chunks_are_merged_by_index() {
 }
 
 #[tokio::test]
+async fn tool_call_chunks_without_an_index_follow_the_id() {
+    // As in pi and `langchain_stream.py`: a chunk with a new id starts a call, and a chunk
+    // without an id continues the open call.
+    let body = sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"id": "call_a", "function": {"name": "read", "arguments": ""}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"function": {"arguments": "{\"path\": "}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"function": {"arguments": "\"a.txt\"}"}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"id": "call_b", "function": {"name": "read", "arguments": "{\"path\": \"b.txt\"}"}}]}}]}),
+        json!({"choices": [{"delta": {"tool_calls": [{"id": "call_b", "function": {"arguments": ""}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ]);
+    let (url, _) = fake_server(vec![ok(body)]).await;
+    let mut model = Model::new("openai", "gpt-test");
+    model.base_url = Some(url);
+    let (_, message) = run(&fast_stream(), &model, StreamOptions::default()).await;
+
+    assert_eq!(message.stop_reason, StopReason::ToolUse);
+    let calls: Vec<_> = message
+        .tool_calls()
+        .map(|c| (c.id.as_str(), c.name.as_str(), c.arguments.clone()))
+        .collect();
+    assert_eq!(
+        calls,
+        vec![
+            ("call_a", "read", json!({"path": "a.txt"})),
+            ("call_b", "read", json!({"path": "b.txt"})),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn retries_a_server_error_before_the_first_chunk() {
     let (url, bodies) = fake_server(vec![
         Answer {

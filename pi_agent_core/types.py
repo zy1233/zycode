@@ -253,8 +253,10 @@ class StreamOptions:
     # the outgoing request description before the LLM call (its "messages" are
     # dicts of the OpenAI format for the openai and deepseek providers, LangChain
     # messages for the others); on_response receives the final AssistantMessage.
-    # Sync or async; exceptions propagate as error events (not swallowed),
-    # matching pi.
+    # on_payload may return a changed payload: a new "messages" list is sent as
+    # it is, and a new "system_prompt" with the given list (or no list) makes the
+    # messages again with that system prompt. Sync or async; exceptions propagate
+    # as error events (not swallowed), matching pi.
     on_payload: Callable[[dict[str, Any]], Any] | None = None
     on_response: Callable[[AssistantMessage], Any] | None = None
     # Structured output (audit #7): a JSON schema dict or pydantic BaseModel

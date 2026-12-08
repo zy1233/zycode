@@ -570,6 +570,31 @@ async def test_on_payload_return_value_replaces_outgoing_request(monkeypatch):
     assert fake.last_messages == [{"role": "user", "content": "replaced-user"}]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("keep_messages", [True, False], ids=["given-messages", "no-messages"])
+async def test_on_payload_system_prompt_alone_replaces_the_system_prompt(
+    monkeypatch, keep_messages: bool
+):
+    fake = _FakeCaptureMessagesModel()
+    monkeypatch.setattr(ls_mod, "resolve_chat_model", lambda *a, **k: fake)
+
+    def on_payload(payload: dict) -> dict:
+        if keep_messages:
+            return {**payload, "system_prompt": "replaced"}
+        return {"system_prompt": "replaced"}
+
+    stream = await ls_mod.langchain_stream(
+        Model(provider="anthropic", model_id="claude-x"),
+        LlmContext(system_prompt="original", messages=[]),
+        StreamOptions(on_payload=on_payload),
+    )
+    await stream.message_result()
+
+    sent = repr(fake.last_messages)
+    assert "replaced" in sent
+    assert "original" not in sent
+
+
 class _FakeSplitUsageModel:
     """Reports usage split across chunks (input on first, output+cache on last)."""
 

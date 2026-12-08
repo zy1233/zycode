@@ -283,6 +283,8 @@ async def test_bash_checks_for_the_end_of_the_command_on_the_backoff_schedule(
     tmp_path, monkeypatch
 ):
     # The first check is after 1 ms, not 20 ms, so a short command does not wait 20 ms.
+    # The command runs for some time: a command that ended before the first check (``exit 0``
+    # on a busy machine) is never checked again, and the tool then draws no wait.
     given: list[float] = []
 
     def spy():
@@ -292,7 +294,7 @@ async def test_bash_checks_for_the_end_of_the_command_on_the_backoff_schedule(
 
     monkeypatch.setattr(bash_module, "_exit_poll_delays", spy)
     tool = create_bash_tool(str(tmp_path))
-    result = await tool.execute("t1", BashParams(command="exit 0"))
+    result = await tool.execute("t1", BashParams(command="sleep 0.3"))
     assert _text(result) == "(no output)"
     assert given, "the tool did not use the poll schedule"
     assert given == list(itertools.islice(_exit_poll_delays(), len(given)))
