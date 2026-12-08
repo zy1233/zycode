@@ -199,6 +199,17 @@ pub fn load_prompt_options(
     config: &AgentConfig,
     trusted: bool,
 ) -> Result<PromptOptions, String> {
+    let mut options = load_prompt_files(cwd, config, trusted)?;
+    options.skills = load_session_skills(cwd, config, trusted);
+    Ok(options)
+}
+
+/// [`load_prompt_options`] without the skills (a session keeps its own).
+pub fn load_prompt_files(
+    cwd: &Path,
+    config: &AgentConfig,
+    trusted: bool,
+) -> Result<PromptOptions, String> {
     let home = &config.home;
     let custom_prompt = prompt_setting(
         &config.custom_system_prompt,
@@ -227,7 +238,7 @@ pub fn load_prompt_options(
         custom_prompt,
         append_system_prompt,
         context_files,
-        skills: load_session_skills(cwd, config, trusted),
+        skills: Vec::new(),
         git_status: None,
     })
 }

@@ -206,7 +206,10 @@ pub fn session_title(path: &Path) -> String {
         if message.get("role").and_then(Value::as_str) != Some("user") {
             continue;
         }
-        let title = normalize_title(&user_text(message));
+        let text = user_text(message);
+        // A prompt that ran a skill is titled by the line that the user typed.
+        let title =
+            normalize_title(&crate::skills::skill_invocation_command(&text).unwrap_or(text));
         if !title.is_empty() {
             return title;
         }

@@ -14,13 +14,17 @@ use zycode_core::{
     ExecutionMode, LoopError, Message, StopReason, StreamFn, ThinkingLevel, ToolAnnotations,
     UserContent, UserMessage, run_agent_loop,
 };
+use zycode_harness::skills::{Skill, expand_skill_command};
 use zycode_harness::{Session, SessionRepo, convert_to_llm, decode_cursor, encode_cursor};
 
 use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, load_config};
+use crate::context_usage::{
+    prompt_usage, stored_context_tokens, turn_context_tokens, usage_update,
+};
 use crate::git_context::{budget, format_git_status, snapshot_git_context};
 use crate::projection::{Projector, project_replay, tool_kind};
 use crate::rpc::{Connection, RpcError, RpcResult};
-use crate::system_prompt::{build_system_prompt, load_prompt_options};
+use crate::system_prompt::{build_system_prompt, load_prompt_files, load_session_skills};
 use crate::trust::{
     NoticeReason, ProjectTrustDecision, TrustReason, TrustStore, decide_project_trust,
     notice_reason, project_key, realpath, skipped_project_resources, trust_explanation,
@@ -53,6 +57,13 @@ struct SessionState {
     /// for the provider's prompt cache), as the harness keeps it; a change of model, thinking
     /// level or trust builds it again (`invalidate_system_prompt_cache`).
     system_prompt: tokio::sync::Mutex<Option<String>>,
+    /// The skills of the session (`resources.skills`): loaded when it opens, again when the
+    /// project becomes trusted. The system prompt, `/skill:` and the command list use them.
+    skills: Mutex<Arc<Vec<Skill>>>,
+    /// The tokens in the context as last counted (`_context_used`), for `usage_update`.
+    context_used: Mutex<Option<u64>>,
+    /// Whether `available_commands_update` went out (`_commands_advertised`).
+    commands_advertised: AtomicBool,
 }
 
 /// One session's standing on its project's prompt files and skills (`_SessionTrust`).
@@ -151,6 +162,9 @@ impl SessionState {
     fn model_id(&self) -> String {
         self.model_id.lock().unwrap().clone()
     }
+    fn skills(&self) -> Arc<Vec<Skill>> {
+        self.skills.lock().unwrap().clone()
+    }
     fn thinking(&self) -> ThinkingLevel {
         *self.thinking.lock().unwrap()
     }
@@ -222,8 +236,8 @@ fn require_session_id(params: &Value) -> Result<String, RpcError> {
         .ok_or_else(|| RpcError::invalid_params(json!({"reason": "sessionId is required"})))
 }
 
-/// The prompt's text (joined with nothing between) and images.
-fn prompt_message(blocks: &[Value]) -> UserMessage {
+/// The prompt's text (joined with nothing between; `/skill:<name> [args]` expanded) and images.
+fn prompt_message(blocks: &[Value], skills: &[Skill]) -> UserMessage {
     let mut text = String::new();
     let mut images = Vec::new();
     for block in blocks {
@@ -244,7 +258,7 @@ fn prompt_message(blocks: &[Value]) -> UserMessage {
             _ => {}
         }
     }
-    let mut content = vec![ContentBlock::text(text)];
+    let mut content = vec![ContentBlock::text(expand_skill_command(&text, skills))];
     content.extend(images);
     UserMessage {
         content: UserContent::Blocks(content),
@@ -473,7 +487,7 @@ impl Agent {
         file: Session,
         cwd: PathBuf,
         params: &Value,
-        trust: &ProjectTrustDecision,
+        (trust, skills): (ProjectTrustDecision, Vec<Skill>),
     ) -> Arc<SessionState> {
         let config = self.config();
         let context = file.build_context();
@@ -492,6 +506,12 @@ impl Agent {
             .and_then(|e| e.get("thinkingLevel").and_then(Value::as_str))
             .and_then(ThinkingLevel::parse);
         let id = file.metadata().id;
+        // The count of the saved history (`_report_stored_context_use`): only for a model
+        // with a window, and only a number that is still true.
+        let context_used = config
+            .choice(&model_id)
+            .and_then(|c| c.context_window)
+            .and_then(|_| stored_context_tokens(&file.branch()));
         let state = Arc::new(SessionState {
             id: id.clone(),
             cwd,
@@ -506,8 +526,11 @@ impl Agent {
             model_id: Mutex::new(model_id),
             thinking: Mutex::new(saved_level.unwrap_or(config.thinking_level)),
             asking: tokio::sync::Mutex::new(()),
-            trust: SessionTrust::new(trust),
+            trust: SessionTrust::new(&trust),
             system_prompt: tokio::sync::Mutex::new(None),
+            skills: Mutex::new(Arc::new(skills)),
+            context_used: Mutex::new(context_used),
+            commands_advertised: AtomicBool::new(false),
         });
         let old = self.sessions.lock().unwrap().insert(id, state.clone());
         if let Some(old) = old {
@@ -534,6 +557,26 @@ impl Agent {
                     resources: Vec::new(),
                     fingerprint: None,
                 }
+            })
+    }
+
+    /// What a session needs from its project when it opens: the decision about trust, and the
+    /// skills that it allows (both read files: on a blocking thread).
+    async fn open_project(&self, cwd: &Path) -> (ProjectTrustDecision, Vec<Skill>) {
+        let decision = self.decide_trust(cwd).await;
+        let skills = self.session_skills(cwd, decision.trusted()).await;
+        (decision, skills)
+    }
+
+    /// `load_session_resources(...).skills`, on a blocking thread.
+    async fn session_skills(&self, cwd: &Path, trusted: bool) -> Vec<Skill> {
+        let config = self.config();
+        let cwd = cwd.to_path_buf();
+        tokio::task::spawn_blocking(move || load_session_skills(&cwd, &config, trusted))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "loading the skills failed");
+                Vec::new()
             })
     }
 
@@ -566,13 +609,13 @@ impl Agent {
                 id
             }
         };
-        let trust = self.decide_trust(Path::new(&cwd)).await;
+        let opened = self.open_project(Path::new(&cwd)).await;
         let file = self
             .repo
             .create(&id, &cwd, true)
             .map_err(|e| RpcError::internal(e.to_string()))?;
         self.reserved.lock().unwrap().insert(id.clone());
-        let state = self.register(file, PathBuf::from(&cwd), &params, &trust);
+        let state = self.register(file, PathBuf::from(&cwd), &params, opened);
         self.queue_setup(&state, &params);
         Ok(self.session_response(&state, true))
     }
@@ -611,8 +654,8 @@ impl Agent {
                     .repo
                     .open(&meta)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
-                let trust = self.decide_trust(Path::new(&meta.cwd)).await;
-                let state = self.register(file, PathBuf::from(&meta.cwd), &params, &trust);
+                let opened = self.open_project(Path::new(&meta.cwd)).await;
+                let state = self.register(file, PathBuf::from(&meta.cwd), &params, opened);
                 if replay {
                     let messages = {
                         let inner = state.inner.try_lock().expect("a new state is free");
@@ -641,13 +684,13 @@ impl Agent {
                 match existing {
                     Some(state) => state,
                     None => {
-                        let trust = self.decide_trust(Path::new(&cwd)).await;
+                        let opened = self.open_project(Path::new(&cwd)).await;
                         let file = self
                             .repo
                             .create(&id, &cwd, true)
                             .map_err(|e| RpcError::internal(e.to_string()))?;
                         self.reserved.lock().unwrap().insert(id.clone());
-                        self.register(file, PathBuf::from(&cwd), &params, &trust)
+                        self.register(file, PathBuf::from(&cwd), &params, opened)
                     }
                 }
             }
@@ -761,6 +804,10 @@ impl Agent {
                     .map_err(|e| write_error(&id, &e))?;
                 *state.model_id.lock().unwrap() = choice.id.clone();
                 *state.system_prompt.lock().await = None;
+                drop(inner);
+                // The count stays true, but it is now a part of another window. When the new
+                // model has no window, nothing is sent (the client keeps what it shows).
+                self.send_context_use(&state);
             }
             "thinking_level" => {
                 let Some(level) = ThinkingLevel::parse(text) else {
@@ -872,6 +919,8 @@ impl Agent {
         let setups = std::mem::take(&mut *self.setups.lock().unwrap());
         for mut setup in setups {
             let state = setup.state.clone();
+            // Before the question about the project: that one can wait for the user for long.
+            self.send_context_use(&state);
             if state.trust.settled.is_cancelled() {
                 self.finish_setup(&setup);
                 continue;
@@ -893,9 +942,10 @@ impl Agent {
         }
     }
 
-    /// The notices of a setup, in Python's order: unused settings, the project resources that
-    /// were left out, MCP servers.
+    /// The command list, then the notices of a setup, in Python's order: unused settings, the
+    /// project resources that were left out, MCP servers.
     fn finish_setup(&self, setup: &Setup) {
+        self.advertise_commands(&setup.state);
         let say = |text: &str| {
             self.update(
                 &setup.state.id,
@@ -1025,8 +1075,51 @@ impl Agent {
         }
         state.trust.set_why(None);
         state.trust.trusted.store(true, Ordering::SeqCst);
+        // `set_resources(load_session_resources(trusted=True))`: the project's skills too.
+        let skills = self.session_skills(&state.cwd, true).await;
+        *state.skills.lock().unwrap() = Arc::new(skills);
         *state.system_prompt.lock().await = None;
         Ok(())
+    }
+
+    /// `_send_context_use`: `usage_update` when the session has a count and its model has a
+    /// window. A model with no `context_window` in `agent.toml` gets none: the agent does not
+    /// guess a size.
+    fn send_context_use(&self, state: &SessionState) {
+        let used = *state.context_used.lock().unwrap();
+        let size = self
+            .config()
+            .choice(&state.model_id())
+            .and_then(|c| c.context_window);
+        if let (Some(used), Some(size)) = (used, size) {
+            self.update(&state.id, usage_update(used, size));
+        }
+    }
+
+    /// `_advertise_commands`: the session's skills as `/skill:<name>` commands. Nothing is
+    /// sent when there are none; then each prompt tries again (a skill may come with trust).
+    fn advertise_commands(&self, state: &SessionState) {
+        let skills = state.skills();
+        let mut seen = HashSet::new();
+        let commands: Vec<Value> = skills
+            .iter()
+            .filter(|skill| seen.insert(skill.name.clone()))
+            .map(|skill| {
+                json!({
+                    "name": format!("skill:{}", skill.name),
+                    "description": skill.description,
+                    "input": {"hint": "<args>"},
+                })
+            })
+            .collect();
+        if commands.is_empty() {
+            return;
+        }
+        self.update(
+            &state.id,
+            json!({"sessionUpdate": "available_commands_update", "availableCommands": commands}),
+        );
+        state.commands_advertised.store(true, Ordering::SeqCst);
     }
 
     fn update(&self, session_id: &str, update: Value) {
@@ -1097,6 +1190,10 @@ impl Agent {
         if token.is_cancelled() {
             return Ok(json!({"stopReason": "cancelled"}));
         }
+        // Fallback: the command list, if the setup sent none (a skill may have come since).
+        if !state.commands_advertised.load(Ordering::SeqCst) {
+            self.advertise_commands(&state);
+        }
         let tools = zycode_tools::coding_tools(&state.cwd);
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         // A prompt file that is there and cannot be read fails the prompt before anything is
@@ -1112,14 +1209,9 @@ impl Agent {
             .await
             .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?;
         self.take_in_other_writes(&turn.state).await?;
-        let result = self
-            .run_prompt(
-                &turn.state,
-                prompt_message(&turn.blocks),
-                tools,
-                system_prompt,
-                token.clone(),
-            )
+        let user = prompt_message(&turn.blocks, &state.skills());
+        let (result, calls) = self
+            .run_prompt(&turn.state, user, tools, system_prompt, token.clone())
             .await;
         drop(turn);
         // A write that failed stopped the turn (`persist`): the client learns that the chat is
@@ -1133,7 +1225,11 @@ impl Agent {
             Err(LoopError::MaxTurns(_)) => "max_turn_requests",
             Err(_) => "end_turn",
         };
-        Ok(json!({"stopReason": stop_reason}))
+        let mut response = json!({"stopReason": stop_reason});
+        if let Some(usage) = prompt_usage(&calls) {
+            response["usage"] = usage;
+        }
+        Ok(response)
     }
 
     async fn run_prompt(
@@ -1143,7 +1239,10 @@ impl Agent {
         tools: Vec<Arc<dyn zycode_core::AgentTool>>,
         system_prompt: String,
         token: CancellationToken,
-    ) -> Result<&'static str, LoopError> {
+    ) -> (
+        Result<&'static str, LoopError>,
+        Vec<zycode_core::AssistantMessage>,
+    ) {
         let config = self.config();
         let choice = config
             .choice(&state.model_id())
@@ -1183,6 +1282,7 @@ impl Agent {
             state: state.clone(),
             projector: Mutex::new(Projector::default()),
             last_stop: Mutex::new((StopReason::Stop, None)),
+            calls: Mutex::new(Vec::new()),
         };
         let result = run_agent_loop(
             vec![Message::User(user)],
@@ -1210,10 +1310,13 @@ impl Agent {
                 &state.id,
                 crate::projection::chunk("agent_message_chunk", &format!("Error: {error}"), None),
             );
-            return Err(error.clone());
+            return (Err(error.clone()), sink.calls.into_inner().unwrap());
         }
         let (stop, error) = sink.last_stop.lock().unwrap().clone();
-        Ok(stop_reason(stop, error.as_deref()))
+        (
+            Ok(stop_reason(stop, error.as_deref())),
+            sink.calls.into_inner().unwrap(),
+        )
     }
 
     /// The session's system prompt: the kept one, else built now (prompt files and skills on
@@ -1228,10 +1331,11 @@ impl Agent {
         let cwd = realpath(&state.cwd);
         let mut options = {
             let (cwd, config) = (cwd.clone(), config.clone());
-            tokio::task::spawn_blocking(move || load_prompt_options(&cwd, &config, trusted))
+            tokio::task::spawn_blocking(move || load_prompt_files(&cwd, &config, trusted))
                 .await
                 .map_err(|e| e.to_string())??
         };
+        options.skills = state.skills().as_ref().clone();
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,
@@ -1423,6 +1527,8 @@ struct TurnSink {
     state: Arc<SessionState>,
     projector: Mutex<Projector>,
     last_stop: Mutex<(StopReason, Option<String>)>,
+    /// The assistant message of each turn: one for each model call (`_prompt_calls`).
+    calls: Mutex<Vec<zycode_core::AssistantMessage>>,
 }
 
 /// The ACP stop reason of the last assistant message (`agent._stop_reason`).
@@ -1466,6 +1572,20 @@ impl EventSink for TurnSink {
         };
         for update in updates {
             self.agent.update(&self.state.id, update);
+        }
+        if let AgentEventKind::TurnEnd {
+            message,
+            tool_results,
+        } = &event.kind
+        {
+            // `_report_context_use`: the provider counted the context at the end of the turn.
+            if let Some(used) = turn_context_tokens(message, tool_results) {
+                *self.state.context_used.lock().unwrap() = Some(used);
+                self.agent.send_context_use(&self.state);
+            }
+            if let Message::Assistant(a) = message {
+                self.calls.lock().unwrap().push(a.clone());
+            }
         }
         if let AgentEventKind::MessageEnd { message } = &event.kind {
             if let Message::Assistant(a) = message {

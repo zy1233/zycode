@@ -1542,3 +1542,159 @@ async fn python_extensions_alone_are_not_asked_about() {
     );
     assert_eq!(client.close().await, 0);
 }
+
+fn reply_with_usage(text: &str, usage: Value) -> String {
+    sse(&[
+        json!({"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]}),
+        json!({"choices": [], "usage": usage}),
+    ])
+}
+
+/// A home with a model that has a window (when given) and one skill of the user's own.
+fn usage_home(url: &str, window: Option<u64>) -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let skills = home.path().join("myskills");
+    std::fs::create_dir_all(skills.join("demo")).unwrap();
+    std::fs::write(
+        skills.join("demo/SKILL.md"),
+        "---\nname: demo\ndescription: A demo skill\n---\nDo the demo.\n",
+    )
+    .unwrap();
+    let window = window
+        .map(|w| format!("context_window = {w}\n"))
+        .unwrap_or_default();
+    let skills = skills.to_str().unwrap().replace('\\', "/");
+    std::fs::write(
+        home.path().join("agent.toml"),
+        format!(
+            "permission = \"ask\"\n[model]\nprovider = \"openai\"\nid = \"fake-model\"\nbase_url = \"{url}\"\napi_key_env = \"FAKE_KEY\"\n{window}[skills]\npaths = [\"{skills}\"]\n[git]\nenabled = false\n"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir(home.path().join("work")).unwrap();
+    home
+}
+
+/// `usage_update` after each turn and after a load, `usage` in the prompt's response, the
+/// skills as commands, and a `/skill:` prompt that runs the skill and reads back as typed
+/// (`context_usage.py`, `_advertise_commands`, `_expand_skill_command`).
+#[tokio::test]
+async fn usage_skills_and_commands_reach_the_client() {
+    let (url, requests) = fake_model(vec![reply_with_usage(
+        "done",
+        json!({"prompt_tokens": 300, "completion_tokens": 20, "total_tokens": 320,
+               "prompt_tokens_details": {"cached_tokens": 100}}),
+    )])
+    .await;
+    let home = usage_home(&url, Some(1000));
+    let work = home.path().join("work");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+
+    let answer = prompt(&mut client, &session, "  /skill:demo  fix   it ").await;
+    assert_eq!(
+        answer["result"],
+        json!({"stopReason": "end_turn", "usage": {
+            "inputTokens": 300, "outputTokens": 20, "totalTokens": 320, "cachedReadTokens": 100,
+        }})
+    );
+    // The command list went out after the response of `session/new`, before the prompt ran.
+    assert_eq!(
+        client.updates("available_commands_update"),
+        vec![
+            json!({"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "skill:demo", "description": "A demo skill", "input": {"hint": "<args>"}},
+            ]})
+        ]
+    );
+    let commands_at = client
+        .seen
+        .iter()
+        .position(|m| m["params"]["update"]["sessionUpdate"] == "available_commands_update")
+        .unwrap();
+    let new_at = client
+        .seen
+        .iter()
+        .position(|m| m["result"]["sessionId"] == session.as_str())
+        .unwrap();
+    assert!(new_at < commands_at);
+    assert_eq!(
+        client.updates("usage_update"),
+        vec![json!({"sessionUpdate": "usage_update", "used": 320, "size": 1000})]
+    );
+    // The model got the skill; the user's line is the readback.
+    let sent = user_texts_of(&requests.lock().unwrap()[0]);
+    let skill_dir = home.path().join("myskills/demo");
+    let skill_dir = zycode_harness::skills::posix_path(&skill_dir);
+    assert_eq!(
+        sent.last().unwrap(),
+        &format!(
+            "Use skill `demo`.\nReferences are relative to {skill_dir}.\n\nDo the demo.\n\n\
+             Additional instructions:\nfix   it"
+        )
+    );
+
+    // A load shows the line as typed and the count of the saved history.
+    client.seen.clear();
+    client
+        .call(
+            "session/load",
+            json!({"sessionId": session, "cwd": work, "mcpServers": []}),
+        )
+        .await;
+    client.call("session/list", json!({})).await;
+    let replayed: Vec<Value> = client
+        .updates("user_message_chunk")
+        .into_iter()
+        .map(|u| u["content"]["text"].clone())
+        .collect();
+    assert_eq!(replayed, vec![json!("/skill:demo fix   it")]);
+    assert_eq!(
+        client.updates("usage_update"),
+        vec![json!({"sessionUpdate": "usage_update", "used": 320, "size": 1000})]
+    );
+    let list = client.seen.last().unwrap().clone();
+    assert_eq!(
+        list["result"]["sessions"][0]["title"],
+        json!("/skill:demo fix it")
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+/// A model with no window gets no `usage_update` (the agent does not guess a size); the
+/// response still has the usage. A prompt that is not a known skill goes as typed.
+#[tokio::test]
+async fn no_window_no_usage_update() {
+    let (url, requests) = fake_model(vec![reply_with_usage(
+        "done",
+        json!({"prompt_tokens": 50, "completion_tokens": 5}),
+    )])
+    .await;
+    let home = usage_home(&url, None);
+    let work = home.path().join("work");
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let answer = prompt(&mut client, &session, "/skill:other do it").await;
+    assert_eq!(
+        answer["result"],
+        json!({"stopReason": "end_turn", "usage": {
+            "inputTokens": 50, "outputTokens": 5, "totalTokens": 55,
+        }})
+    );
+    assert!(client.updates("usage_update").is_empty());
+    let sent = user_texts_of(&requests.lock().unwrap()[0]);
+    assert_eq!(sent.last().unwrap(), "/skill:other do it");
+    assert_eq!(client.close().await, 0);
+}

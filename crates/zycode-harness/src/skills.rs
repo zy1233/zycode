@@ -81,6 +81,86 @@ pub fn format_skills_for_system_prompt(skills: &[Skill]) -> String {
     lines.join("\n")
 }
 
+/// `PurePosixPath(path).parent` as text.
+fn posix_parent(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rfind('/') {
+        None => ".".into(),
+        Some(0) => "/".into(),
+        Some(i) => trimmed[..i].to_string(),
+    }
+}
+
+/// `format_skill_invocation`: the prompt that `/skill:<name> [args]` stands for.
+pub fn format_skill_invocation(skill: &Skill, additional_instructions: Option<&str>) -> String {
+    let mut parts = vec![
+        format!("Use skill `{}`.", skill.name),
+        format!(
+            "References are relative to {}.",
+            posix_parent(&skill.file_path)
+        ),
+        String::new(),
+        skill.content.clone(),
+    ];
+    if let Some(extra) = additional_instructions.filter(|e| !e.is_empty()) {
+        parts.extend([
+            String::new(),
+            "Additional instructions:".into(),
+            extra.into(),
+        ]);
+    }
+    parts.join("\n")
+}
+
+const ADDITIONAL_INSTRUCTIONS: &str = "\n\nAdditional instructions:\n";
+
+/// `skill_invocation_command`: the `/skill:<name> [args]` line that the text of a skill prompt
+/// stands for, or `None` when the text is not one. Only what a client shows changes.
+pub fn skill_invocation_command(text: &str) -> Option<String> {
+    let rest = text.strip_prefix("Use skill `")?;
+    let end = rest.find('`')?;
+    let name = &rest[..end];
+    if name.is_empty() || name.contains('\n') {
+        return None;
+    }
+    let rest = rest[end..].strip_prefix("`.\nReferences are relative to ")?;
+    // `[^\n]*\.\n\n`: the rest of the line ends with a full stop, then an empty line.
+    let line_end = rest.find('\n')?;
+    if !rest[..line_end].ends_with('.') || !rest[line_end..].starts_with("\n\n") {
+        return None;
+    }
+    let mut command = format!("/skill:{name}");
+    if let Some(cut) = text.rfind(ADDITIONAL_INSTRUCTIONS) {
+        let arguments = text[cut + ADDITIONAL_INSTRUCTIONS.len()..].trim();
+        if !arguments.is_empty() {
+            command = format!("{command} {arguments}");
+        }
+    }
+    Some(command)
+}
+
+/// `_expand_skill_command`: `/skill:<name> [args]` becomes the skill's prompt; any other text,
+/// or a name that no skill has, stays as it is.
+pub fn expand_skill_command(text: &str, skills: &[Skill]) -> String {
+    let stripped = text.trim();
+    let Some(without_prefix) = stripped.strip_prefix("/skill:") else {
+        return text.to_string();
+    };
+    // `str.split(None, 1)`.
+    let without_prefix = without_prefix.trim_start();
+    let (name, args) = match without_prefix.find(char::is_whitespace) {
+        Some(i) => (&without_prefix[..i], without_prefix[i..].trim()),
+        None => (without_prefix, ""),
+    };
+    if name.is_empty() {
+        return text.to_string();
+    }
+    match skills.iter().find(|s| s.name == name) {
+        Some(skill) => format_skill_invocation(skill, (!args.is_empty()).then_some(args)),
+        None => text.to_string(),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     File,
@@ -506,6 +586,51 @@ mod tests {
              <location>/s/a/SKILL.md</location>\n  </skill>\n</available_skills>"
         );
         assert_eq!(format_skills_for_system_prompt(&skills[1..]), "");
+    }
+
+    #[test]
+    fn a_skill_command_expands_and_reads_back() {
+        let skill = Skill {
+            name: "demo".into(),
+            description: "d".into(),
+            content: "Do the demo.".into(),
+            file_path: "/s/demo/SKILL.md".into(),
+            disable_model_invocation: false,
+        };
+        let skills = vec![skill.clone()];
+        let expanded = expand_skill_command("  /skill:demo  fix   the bug ", &skills);
+        assert_eq!(
+            expanded,
+            "Use skill `demo`.\nReferences are relative to /s/demo.\n\nDo the demo.\n\nAdditional instructions:\nfix   the bug"
+        );
+        assert_eq!(
+            skill_invocation_command(&expanded).as_deref(),
+            Some("/skill:demo fix   the bug")
+        );
+        let bare = expand_skill_command("/skill:demo", &skills);
+        assert_eq!(
+            bare,
+            "Use skill `demo`.\nReferences are relative to /s/demo.\n\nDo the demo."
+        );
+        assert_eq!(
+            skill_invocation_command(&bare).as_deref(),
+            Some("/skill:demo")
+        );
+        for kept in [
+            "/skill:",
+            "/skill:other x",
+            "hello /skill:demo",
+            "/skills:demo",
+        ] {
+            assert_eq!(expand_skill_command(kept, &skills), kept);
+        }
+        assert_eq!(
+            skill_invocation_command("Use skill `x`.\nOther line.\n\nbody"),
+            None
+        );
+        assert_eq!(skill_invocation_command("plain text"), None);
+        assert_eq!(posix_parent("SKILL.md"), ".");
+        assert_eq!(posix_parent("/SKILL.md"), "/");
     }
 
     #[test]

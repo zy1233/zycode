@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod config;
+pub mod context_usage;
 pub mod git_context;
 pub mod projection;
 pub mod rpc;
