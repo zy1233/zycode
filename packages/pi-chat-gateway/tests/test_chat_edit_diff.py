@@ -225,6 +225,30 @@ def test_no_line_is_lost_in_a_long_text_of_few_different_lines(seed: int, monkey
     _assert_no_line_is_lost(old, new, monkeypatch)
 
 
+def test_a_text_that_is_the_start_of_the_other_text_does_not_count_a_line_twice():
+    # The shared start and the shared end must not overlap: the one line ``a`` is both of them.
+    assert diff_lines("a\n", "a\na\n") == ([" a", "+a"], 1, 0)
+    assert diff_lines("a\na\n", "a\n") == ([" a", "-a"], 0, 1)
+    assert diff_lines("a\n", "a\na\na\n") == ([" a", "+a", "+a"], 2, 0)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_no_line_is_lost_when_one_text_is_the_start_or_the_end_of_the_other(seed: int, monkeypatch):
+    rng = random.Random(seed)
+
+    def lines(count: int) -> str:
+        return "".join(rng.choice(["a", "b"]) + "\n" for _ in range(count))
+
+    base, extra = lines(rng.randint(1, 8)), lines(rng.randint(1, 4))
+    for old, new in [
+        (base, base + extra),
+        (base + extra, base),
+        (base, extra + base),
+        (extra + base, base),
+    ]:
+        _assert_no_line_is_lost(old, new, monkeypatch)
+
+
 def test_a_change_in_the_middle_of_a_long_text_is_found_at_once():
     old = _numbered(500)
     new = old.replace("line 250\n", "line 250 changed\n")
@@ -259,6 +283,33 @@ def test_a_big_edit_is_shown_in_full():
     )
     joined = "\n".join(block for card in extra for block in card.blocks)
     assert "-old 1\n" in joined and "+new 3000\n" in joined, "a diff that is long goes on in cards"
+
+
+def _around_the_line_same(side: int, word: str) -> str:
+    """*side* lines. The line in the middle is ``same``; the other lines are not shared."""
+    lines = [f"{word} {i}\n" for i in range(side)]
+    lines[side // 2] = "same\n"
+    return "".join(lines)
+
+
+def test_the_matcher_runs_on_a_small_change_and_not_on_a_big_one(monkeypatch):
+    # The matcher is slow on a big change, and the gateway runs it on its event loop.
+    lines, added, removed = diff_lines(
+        _around_the_line_same(50, "old"), _around_the_line_same(50, "new")
+    )
+    assert (added, removed) == (49, 49)
+    assert " same" in lines, "the matcher found the line that both sides share"
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the matcher ran on a big change")
+
+    monkeypatch.setattr(diff.difflib, "SequenceMatcher", refuse)
+    lines, added, removed = diff_lines(
+        _around_the_line_same(2000, "old"), _around_the_line_same(2000, "new")
+    )
+    # A longer diff, and no line is missing: the shared line is one removed and one added line.
+    assert (added, removed) == (2000, 2000)
+    assert "-same" in lines and "+same" in lines
 
 
 # -- what is not a diff ---------------------------------------------------------------------------
