@@ -17,8 +17,9 @@ against a live tenant on macOS on 2026-11-29 (see [Live check](#live-check-2026-
 not met a live workspace yet. WeCom met a live tenant on 2026-12-08 (Windows). The sign-in,
 incoming messages, and the loss and recovery of the connection were tried. The project owner also
 used the bot in the WeCom client and reported that the turn cards, the buttons and the approvals
-look normal. One small fault: the approval of a file change shows the whole text. What stays open
-is under [Not verified](#not-verified).
+look normal. One small fault: the approval of a file change showed the whole text. An `edit` now
+shows a diff (not yet seen in the WeCom client). What stays open is under
+[Not verified](#not-verified).
 
 ## What it does
 
@@ -33,9 +34,12 @@ is under [Not verified](#not-verified).
   (register item X11).
   This needs an agent that takes the lock (1.3.0 or later); an older agent in VS Code does not.
 - **Approvals on your phone.** When the agent asks before a tool call, a card shows the whole
-  command, path, code or script, with **Allow once** and **Reject**. A text too long for one card
-  follows in full in more cards; nothing is cut silently. Only the owner (and, in a bound group,
-  the listed `approvers`) can approve. An approval nobody answers in 30 minutes is rejected.
+  command, path, code or script, with **Allow once** and **Reject**. For an `edit`, the card
+  shows a diff of its replacements: every line that changes, with three lines of context, and a
+  count for the unchanged lines it does not show. The diff comes from the request alone; the
+  gateway reads no file. `write` shows its whole text. A text too long for one card follows in
+  full in more cards; nothing is cut silently. Only the owner (and, in a bound group, the listed
+  `approvers`) can approve. An approval nobody answers in 30 minutes is rejected.
 - **Steer.** A message sent while a turn runs is added to it (`pi/session/steer`): ⏳ when it is
   queued, ✅ when the model read it, ❌ with a note when the turn ended first.
 - **`/btw`.** A side question answered in its own card from a copy of the session, never saved
@@ -215,9 +219,10 @@ How the gateway uses WeCom, by the platform's rules (its long-connection docs, r
   proactively. A turn card is a stream reply (the whole text in each frame, 20,000 bytes at
   most), updated every 2.5 s: replies and proactive messages share 30 a minute per chat. A
   stream ends after 10 minutes, so a longer turn goes on in a new message.
-- An approval is the whole request as Markdown, then a button card (its subtitle holds 112
-  characters). A tap changes the card in place (the platform allows that within 5 seconds of the
-  tap only); an approval that times out or is cancelled gets a line of its own instead.
+- An approval is the whole request as Markdown (an `edit` as a diff), then a button card (its
+  subtitle holds 112 characters). A tap changes the card in place (the platform allows that
+  within 5 seconds of the tap only); an approval that times out or is cancelled gets a line of
+  its own instead.
 - No reactions: a steer that is queued gets a line. No threads: a group has one current session,
   as a direct chat has (`/new` starts the next one).
 - Images in direct chats are downloaded and decrypted by the SDK; WeCom sends none from groups.
@@ -418,9 +423,13 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   tenant; a real model). That is the owner's report: the steps were not recorded. It does not
   say which app was used (desktop or phone), and it does not name the button colours (the styles
   are taken as 1 primary, 2 plain, 3 danger). One fault was found: the approval of a file change
-  shows the whole text. By the code, that is the new text of `write`, and the old and new text
-  of `edit`. The design asks for the path and a diff summary (design doc, section 6.1). That is
-  not built yet.
+  showed the whole text. By the code, that was the new text of `write`, and the old and new text
+  of `edit` as JSON. The design asks for the path and a diff summary (design doc, section 6.1).
+  The owner chose a first step (2026-12-08): an `edit` shows a diff made from its own request,
+  with no file read; `write` still shows its whole text. A diff of `write` against the file on
+  disk is not built: it would send the old lines that change to the chat. The new display of
+  `edit` is tested with unit tests only. It has not been seen in the WeCom client, in Feishu or
+  in Slack.
 - One writer per session (X11) is tested with real agent processes on Linux and macOS, and live
   on macOS with VS Code (extension 1.14.0 with the agent of this tree) against the gateway, both
   ways. Not with `zypi`, and not on Windows (the lock is `msvcrt.locking` there). An

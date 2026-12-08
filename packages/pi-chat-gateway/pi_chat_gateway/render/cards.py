@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..texts import Texts
+from .diff import diff_lines, read_edits
 from .text import Redactor, guard, preview, sanitize, split_markdown, tail, utf8_len
 from .view import TurnView
 
@@ -172,7 +173,12 @@ def _live_end(text: str, max_bytes: int, redact: Redactor | None, *, finished: b
 
 
 def request_text(tool_call: Any, fallback_raw_input: Any = None) -> str:
-    """What a permission request asks to run, in full, as Markdown (not sanitized yet)."""
+    """What a permission request asks to run, in full, as Markdown (not sanitized yet).
+
+    The text of a request is shown as it is, with one exception: the replacements of an
+    ``edit`` are shown as a diff (``render/diff.py``). The diff holds every line that changes,
+    so the approver still sees all that the call does. ``write`` shows its whole text.
+    """
     raw = getattr(tool_call, "raw_input", None)
     if raw is None:
         raw = fallback_raw_input
@@ -185,6 +191,10 @@ def request_text(tool_call: Any, fallback_raw_input: Any = None) -> str:
             if isinstance(value, str) and value:
                 parts.append(f"{key}:\n{_fenced(value, language)}")
                 shown.add(key)
+        edits = read_edits(raw)
+        if edits is not None:
+            parts.append(_edits_markdown(edits))
+            shown.add("edits")
         rest = {k: v for k, v in raw.items() if k not in shown}
         if rest:
             parts.append(_fenced(json.dumps(rest, ensure_ascii=False, indent=2), "json"))
@@ -203,6 +213,24 @@ _SHOWN_FIELDS = (
     ("name", ""),
     ("content", ""),
 )
+
+
+def _edits_markdown(edits: list[tuple[str, str]]) -> str:
+    """The replacements of an ``edit`` as Markdown: a label with the counts of lines, then a
+    diff block (a label and a block for each replacement when there are several)."""
+    blocks: list[str] = []
+    added = removed = 0
+    for number, (old, new) in enumerate(edits, start=1):
+        lines, plus, minus = diff_lines(old, new)
+        added += plus
+        removed += minus
+        block = _fenced("\n".join(lines), "diff")
+        if len(edits) > 1:
+            block = f"edit {number} of {len(edits)} (+{plus} -{minus}):\n{block}"
+        blocks.append(block)
+    counts = f"(+{added} -{removed})"
+    label = f"diff {counts}:" if len(edits) == 1 else f"diff, {len(edits)} edits {counts}:"
+    return f"{label}\n" + "\n\n".join(blocks)
 
 
 def _fenced(text: str, language: str) -> str:
