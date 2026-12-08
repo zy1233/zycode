@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import functools
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -223,14 +225,24 @@ def convert_to_langchain(
     return out
 
 
+@functools.lru_cache(maxsize=512)
+def _model_json_schema(params: type) -> dict:
+    return params.model_json_schema()
+
+
 def agent_tool_to_lc_schema(tool: Any) -> dict | None:
-    """Build JSON schema dict for bind_tools from AgentTool.parameters."""
+    """Build JSON schema dict for bind_tools from AgentTool.parameters.
+
+    The schema of a pydantic class is made once per class (pydantic takes about 0.25 ms for
+    each tool, and the adapter asks for every tool on every LLM call). Each call gets its own
+    copy, so a caller that changes the dict does not change the next request's.
+    """
     params = tool.parameters
     if isinstance(params, type):
         from pydantic import BaseModel
 
         if issubclass(params, BaseModel):
-            return params.model_json_schema()
+            return copy.deepcopy(_model_json_schema(params))
     if isinstance(params, dict):
         return params
     return None

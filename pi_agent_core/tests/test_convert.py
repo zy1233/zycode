@@ -184,3 +184,32 @@ def test_non_anthropic_no_cache_control():
     assert out[0].content == "Sys"
     assert out[1].content == "First message"
     assert out[2].content == "Second message"
+
+
+def test_tool_schema_is_made_once_per_class_and_each_call_gets_its_own_copy():
+    """The adapter asks for every tool schema on every LLM call; pydantic makes it only once."""
+    from pydantic import BaseModel
+
+    from pi_agent_core.adapters.langchain_convert import agent_tool_to_lc_schema
+    from pi_agent_core.tools import SimpleTool
+
+    made: list[int] = []
+
+    class Params(BaseModel):
+        path: str
+
+        @classmethod
+        def model_json_schema(cls, *args, **kwargs):  # type: ignore[override]
+            made.append(1)
+            return super().model_json_schema(*args, **kwargs)
+
+    tool = SimpleTool(
+        name="t", description="d", label="t", parameters=Params, execute_fn=lambda *a: None
+    )
+    first = agent_tool_to_lc_schema(tool)
+    first["properties"]["path"]["type"] = "changed by a caller"
+    second = agent_tool_to_lc_schema(tool)
+
+    assert len(made) == 1
+    assert second is not first
+    assert second["properties"]["path"]["type"] == "string"

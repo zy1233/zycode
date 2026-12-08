@@ -20,6 +20,7 @@ from pi_agent_core.adapters.openai_reasoning import (
     ThoughtTagSplitter,
     reasoning_chat_openai,
 )
+from pi_agent_core.adapters.sdk_passthrough import pass_lists_through
 from pi_agent_core.event_stream import AssistantMessageEventStream
 from pi_agent_core.frozen import is_frozen
 from pi_agent_core.messages import (
@@ -565,6 +566,18 @@ def _provider_missing(provider: str, package: str | None) -> ImportError:
     return ImportError(f"Install {package}: pip install 'pi-agent-core[{provider}]'")
 
 
+def _snapshot(partial: AssistantMessage) -> AssistantMessage:
+    """The partial message of one streamed event: a shallow copy.
+
+    ``_produce`` never changes a content block, a list or the usage of ``partial`` in place. For
+    each delta it puts a new list of new blocks in ``partial.content``. So a shallow copy does not
+    change when later deltas come, and it costs much less than a deep copy, which walks the whole
+    content again for each token. (pi-ai sends the live object; the copy keeps each event's
+    snapshot as it was.) The done and error events and the ``on_response`` hook keep deep copies.
+    """
+    return partial.model_copy()
+
+
 def resolve_chat_model(
     model: Model,
     api_key: str | None = None,
@@ -596,7 +609,7 @@ def resolve_chat_model(
         kwargs.setdefault("stream_usage", True)
         # The thinking goes back to the gateway only if the model entry asks for it.
         kwargs["replay_reasoning"] = _replays_reasoning(model, reasoning)
-        return chat_cls(**kwargs)
+        return pass_lists_through(chat_cls(**kwargs))
     if provider == "anthropic":
         try:
             from langchain_anthropic import ChatAnthropic
@@ -618,7 +631,7 @@ def resolve_chat_model(
         # was asked to think (and gets nothing it did not ask for); a gateway is left alone
         # unless the model entry asks for it.
         kwargs["replay_reasoning"] = _replays_reasoning(model, reasoning)
-        return chat_cls(**kwargs)
+        return pass_lists_through(chat_cls(**kwargs))
 
     try:
         from langchain.chat_models import init_chat_model
@@ -765,7 +778,7 @@ async def langchain_stream(
             else:
                 thought_splitter = None
 
-            stream.push(StartEvent(partial=partial.model_copy(deep=True)))
+            stream.push(StartEvent(partial=_snapshot(partial)))
             stream.set_final_message(partial)
 
             def current_blocks() -> list:
@@ -785,7 +798,7 @@ async def langchain_stream(
                     thinking_ended = True
                     stream.push(
                         ThinkingEndEvent(
-                            partial=partial.model_copy(deep=True),
+                            partial=_snapshot(partial),
                             content=full_thinking,
                             content_index=0,
                         )
@@ -797,14 +810,12 @@ async def langchain_stream(
                     return
                 if not thinking_started:
                     thinking_started = True
-                    stream.push(
-                        ThinkingStartEvent(partial=partial.model_copy(deep=True), content_index=0)
-                    )
+                    stream.push(ThinkingStartEvent(partial=_snapshot(partial), content_index=0))
                 full_thinking += thinking_delta
                 partial.content = current_blocks()
                 stream.push(
                     ThinkingDeltaEvent(
-                        partial=partial.model_copy(deep=True),
+                        partial=_snapshot(partial),
                         delta=thinking_delta,
                         content_index=0,
                     )
@@ -821,7 +832,7 @@ async def langchain_stream(
                     text_started = True
                     stream.push(
                         TextStartEvent(
-                            partial=partial.model_copy(deep=True),
+                            partial=_snapshot(partial),
                             content_index=text_index,
                         )
                     )
@@ -829,7 +840,7 @@ async def langchain_stream(
                 partial.content = current_blocks()
                 stream.push(
                     TextDeltaEvent(
-                        partial=partial.model_copy(deep=True),
+                        partial=_snapshot(partial),
                         delta=text_delta,
                         content_index=text_index,
                     )
@@ -883,7 +894,7 @@ async def langchain_stream(
                             tool_calls_acc[idx] = {"id": "", "name": "", "args": ""}
                             stream.push(
                                 ToolCallStartEvent(
-                                    partial=partial.model_copy(deep=True),
+                                    partial=_snapshot(partial),
                                     content_index=idx + 1,
                                     tool_call_index=idx,
                                 )
@@ -896,7 +907,7 @@ async def langchain_stream(
                             tool_calls_acc[idx]["args"] += tcc["args"]
                             stream.push(
                                 ToolCallDeltaEvent(
-                                    partial=partial.model_copy(deep=True),
+                                    partial=_snapshot(partial),
                                     delta=tcc["args"],
                                     content_index=idx + 1,
                                     tool_call_index=idx,
@@ -1006,7 +1017,7 @@ async def langchain_stream(
             if text_started:
                 stream.push(
                     TextEndEvent(
-                        partial=partial.model_copy(deep=True),
+                        partial=_snapshot(partial),
                         content=full_text,
                         content_index=text_index,
                     )
@@ -1037,7 +1048,7 @@ async def langchain_stream(
                 stop_reason = "toolUse"
                 stream.push(
                     ToolCallEndEvent(
-                        partial=partial.model_copy(deep=True),
+                        partial=_snapshot(partial),
                         tool_call=tc_block,
                         content_index=idx + 1,
                         tool_call_index=idx,
