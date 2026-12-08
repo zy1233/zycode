@@ -13,8 +13,10 @@ Design: [docs/specs/2026-11-28-chat-gateway-design.md](https://github.com/zy1233
 
 Status: alpha, on PyPI from 1.3.0 (`pi-chat-gateway-py`, released with the agent). It is tested against the real agent with a fake chat
 platform, and each adapter is tested with hand-built events and a fake SDK client. Feishu was run
-against a live tenant on macOS on 2026-11-29 (see [Live check](#live-check-2026-11-29)). Slack and
-WeCom have not met a live workspace or tenant yet; what that leaves open is under
+against a live tenant on macOS on 2026-11-29 (see [Live check](#live-check-2026-11-29)). Slack has
+not met a live workspace yet. WeCom met a live tenant on 2026-12-08, for the connection: the
+sign-in, incoming messages, and the loss and recovery of the connection (Windows). How the WeCom
+client shows what the bot sends is not recorded yet. What that leaves open is under
 [Not verified](#not-verified).
 
 ## What it does
@@ -230,6 +232,15 @@ this one over, the adapter does not connect again. A frame that the adapter cann
 logged and dropped: it does not end the connection. `run` starts also when WeCom cannot be
 reached yet: it waits at most 20 seconds for the first attempt, then goes on.
 
+The SDK connects with `websockets` 15. It uses the proxy of the system by default (the proxy
+variables of the environment and, on Windows, the proxy in the system settings), unless
+`NO_PROXY` names the host. With a proxy in the path, a lost link can show as a close with no
+close frame, and each new attempt as a reset: the heartbeat timeout of the SDK is not then the
+first sign. For a proxy that resets the connection during the TLS handshake, `websockets` 15.0.1
+also logs an asyncio ERROR with a traceback (`'ClientConnection' object has no attribute
+'recv_messages'`, python-websockets issue 1629). The adapter makes that one error a DEBUG line;
+any other error of a callback is logged as before.
+
 ## `chat.toml`
 
 ```toml
@@ -358,7 +369,8 @@ after the turn card was posted, so it stood below the answer; and it counted tur
 What the two reviews of PR 158 left open (none of it blocks personal mode) is kept in
 [`docs/AUDIT/REVIEW-PR158-FOLLOWUPS-2026-11-30.md`](https://github.com/zy1233/zycode/blob/main/docs/AUDIT/REVIEW-PR158-FOLLOWUPS-2026-11-30.md).
 
-- **Slack and WeCom have not run against a live workspace or tenant.** Their adapters follow the
+- **Slack has not run against a live workspace, and WeCom has run against a live tenant for its
+  connection only** (see the bullet "WeCom, the connection" below). The adapters follow the
   platforms' docs as read on 2026-11-29, and are tested with hand-built events and fake clients.
   Open: the manifest above, the Socket Mode envelopes, Block Kit and `mrkdwn` as Slack shows them,
   `chat.update` limits in a busy workspace; WeCom's stream and template-card bodies, the button
@@ -385,11 +397,21 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   admin, so `users` and `approvers` would need that form; the tenant check never refuses there
   (the tenant is the bot id).
 - WeCom, the connection: the adapter's reconnection was tried with the real SDK against a fake
-  server on the same machine (`tests/test_chat_wecom_server.py`; Windows and Linux), and the
-  platform's answer to a wrong Secret was probed once with fake credentials (2026-12-03: code
-  853000, and the socket stays open). Not tried: the loss of a connection to the real platform
-  (its close codes, its heartbeat timeout, a long outage), and a Bot ID and Secret that it
-  accepts. The steps to try it by hand are in
+  server on the same machine (`tests/test_chat_wecom_server.py`; Windows and Linux; one test has
+  a fake HTTP proxy that resets the connection). The platform's answer to a wrong Secret was
+  probed with fake credentials (2026-12-03: code 853000, and the socket stays open). It was
+  tried on the real platform on 2026-12-08 (Windows; a live tenant; the system HTTP proxy in the
+  path; the agent with a real model): a wrong Secret (code 853000, one ERROR line), the right
+  Secret, no loss of the connection for 2 h 36 min, and a cut by a firewall rule. The
+  connection ended at once, each new attempt failed in about 1 s, the waits grew from 1 s to
+  30 s, and the adapter connected again after the block ended (97 s after the cut), with no
+  restart; the next message started the agent. That run showed the asyncio ERROR that the
+  section on WeCom describes. The change that makes it a DEBUG line, and the change that names
+  the error of a failed attempt in the log line, were made after the run: they are tested with the
+  fake proxy only. Not tried: the heartbeat timeout of the SDK (a silent drop: the proxy in the
+  path ended the connection at once), a close with code 1000 or 1001 from the real platform, an
+  outage of hours, a take-over by a second gateway, and a start with no network. The steps to
+  try them by hand are in
   [docs/handoff/2026-12-07-wecom-connection-manual-test.md](https://github.com/zy1233/zycode/blob/main/docs/handoff/2026-12-07-wecom-connection-manual-test.md).
 - One writer per session (X11) is tested with real agent processes on Linux and macOS, and live
   on macOS with VS Code (extension 1.14.0 with the agent of this tree) against the gateway, both
@@ -406,5 +428,6 @@ pytest packages/pi-chat-gateway/tests
 The tests start real agents with the mock LLM and with the scripted tool agent of
 `packages/pi-agent-cli/tests`; nothing goes to the network. The Feishu, Slack and WeCom tests
 need their SDKs (`lark-oapi`, `slack-sdk`, `wecom-aibot-python-sdk`) and are skipped without
-them. The WeCom connection tests (`test_chat_wecom_server.py`) also need `websockets` 13 or later,
-and they start a fake WeCom server on `127.0.0.1`.
+them. The WeCom connection tests (`test_chat_wecom_server.py`) also need `websockets` 13 or later
+(the test with the proxy needs 15 or later, and is skipped with an older one), and they start a
+fake WeCom server and a fake HTTP proxy on `127.0.0.1`.

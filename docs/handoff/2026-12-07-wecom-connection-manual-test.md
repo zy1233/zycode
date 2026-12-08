@@ -5,7 +5,7 @@
 - 分支：`fix/wecom-adapter-reconnect`。
 - 修复的说明：`CHANGELOG.md` 的 `[Unreleased]` 条目 "Chat gateway, WeCom: the bot no longer goes deaf when its connection ends"。
 - 代码：`packages/pi-chat-gateway/pi_chat_gateway/platforms/wecom.py`（`WeComAdapter._supervise`）。
-- 状态：手工测试**还没有做**（2026-12-07）。
+- 状态：2026-12-08 在真实企业微信上做了一部分：T0 的连接、T1 的错误 Secret、T2 的断网后恢复（电脑的系统代理在路径上）。其余用例还没有做。结果见第 8 节。
 
 术语：**网关** = `zycode-chat run` 进程。**机器人** = 企业微信智能机器人。**终端 A** 运行网关，**终端 B** 运行其他命令。
 
@@ -28,12 +28,17 @@
 
 **自动测试已经验证的**：用假 SDK 客户端，以及真实 SDK 加本机假服务器（`packages/pi-chat-gateway/tests/test_chat_wecom_server.py`），测了上表三种情况、顶替、`stop` 和异常帧。
 
+**2026-12-08 已在真实平台上验证的**（见第 8 节）：错误的 Secret（代码 853000）、正确的 Secret、2 小时 36 分钟没有断线、一次断网（防火墙规则）之后自动恢复。当时电脑的系统代理在路径上。
+
 **还没有验证的**：
 
-- 真实平台断开连接时的关闭码和心跳超时。
-- 平台接受 Bot ID 和 Secret 之后的长期运行。
+- SDK 的心跳超时（静默断线）。有代理时，连接会被立即关闭，走不到这条路径。需要一条没有代理的网络路径。
+- 真实平台发出的关闭码 1000 和 1001。
+- 几小时的断网。
+- 顶替（T3）和启动时没有网络（T4）。
+- 这次修改里的两处日志改动（失败原因写出错误类型；websockets 的已知错误降为 DEBUG），只在本机假代理上验证过，没有在真实平台上重跑。
 
-T0、T2 和 T6 用来验证这几点。
+T2（没有代理时）、T3、T4 和 T6 覆盖其中大部分。关闭码 1000 和 1001 只有平台能发出，无法手工触发。
 
 ## 2. 准备（做一次）
 
@@ -53,6 +58,15 @@ Test-NetConnection openws.work.weixin.qq.com -Port 443
 - 最后一条命令显示 `TcpTestSucceeded : True`。
 
 如果第一行是 `site-packages` 里的路径，网关不是 editable 安装。按根目录 `AGENTS.md` 的 "Venv recovery" 重装。
+
+再检查电脑有没有设代理。网关会用它：
+
+```powershell
+Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" | Select-Object ProxyEnable, ProxyServer
+Get-ChildItem Env: | Where-Object { $_.Name -like "*proxy*" } | Select-Object -ExpandProperty Name
+```
+
+`ProxyEnable` 是 1，或者第二条命令有输出，说明电脑设了代理。网关的连接会经过它（websockets 15 默认使用系统代理）。T2 的现象会因此不同，见 T2 的说明。把检查结果记下来。
 
 **2.2 企业微信后台。** 本指引最少需要四项：
 
@@ -121,14 +135,14 @@ the credentials are checked when `zycode-chat run` connects
 wsl bash -l -c "cd /mnt/d/work/pi-python && /tmp/wsl-venv/bin/pytest packages/pi-chat-gateway/tests -q"
 ```
 
-预期（2026-12-07 的数字；以 `0 failed` 为准）：
+预期（2026-12-08 的数字；以 `0 failed` 为准）：
 
 | 命令 | 预期 |
 |---|---|
-| 3.1 | `37 passed` |
-| 3.2 | `174 passed, 4 skipped` |
+| 3.1 | `46 passed` |
+| 3.2 | `183 passed, 4 skipped` |
 | 3.3 | `All checks passed!` 和 `... files already formatted` |
-| 3.4 | `178 passed` |
+| 3.4 | `187 passed` |
 
 3.4 的路径 `/mnt/d/work/pi-python` 和 `/tmp/wsl-venv` 是作者机器上的。换一台机器时，改成你自己的路径。
 
@@ -161,7 +175,7 @@ wsl bash -l -c "cd /mnt/d/work/pi-python && /tmp/wsl-venv/bin/pytest packages/pi
 2. 运行 `& $zc setup`。配置已存在，`setup` 只问 Bot ID 和 Secret。Bot ID 填真实值，Secret 填 `wrong-secret`。
 3. 运行 `& $zc run`。
    预期：几秒内有两条日志：
-   - SDK 的一行，含 `Authentication failed` 和 `(code: 853000)`。
+   - SDK 的一行，含 `Authentication failed` 和 `errcode=853000`（2026-12-08 在真实平台上看到的文字）。这一行还含你的公网 IP。贴到别处之前，先删掉它。
    - 网关的一行 ERROR：
 
    ```text
@@ -176,7 +190,9 @@ wsl bash -l -c "cd /mnt/d/work/pi-python && /tmp/wsl-venv/bin/pytest packages/pi
 
 ### T2 断网后恢复（情况 ②，约 10 分钟）
 
-**警告**：方法 A 会让整台电脑断网。要避免这点，用方法 B。
+**警告**：方法 A 会让整台电脑断网。要避免这点，用方法 B。方法 B 的规则挡住所有程序对这些地址的访问，包括代理程序和企业微信电脑端。
+
+**代理的影响。** 2.1 查到代理时，网关的连接经过代理，防火墙规则切断的是代理程序对企业微信的连接。2026-12-08 的实测：连接**立即**被关闭（日志是 `no close frame received or sent`），之后每次重连在约 1 秒内失败。这条路径验证了等待时间的增长和恢复。它走不到 SDK 的心跳超时（静默断线，约 1 到 2 分钟）。要测心跳超时，需要一条没有代理的网络路径。这一点还没有测过。
 
 1. 运行 `& $zc run`，等到 `connected to WeCom`。
 2. 断网：
@@ -184,14 +200,33 @@ wsl bash -l -c "cd /mnt/d/work/pi-python && /tmp/wsl-venv/bin/pytest packages/pi
    - **方法 B**（只挡企业微信，用管理员 PowerShell）：
 
    ```powershell
-   $ips = (Resolve-DnsName openws.work.weixin.qq.com -Type A -DnsOnly).IPAddress
-   $ips
-   New-NetFirewallRule -DisplayName "zychat-test-block" -Direction Outbound -Action Block -RemoteAddress $ips
+   try {
+       if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw "需要管理员 PowerShell" }
+       $ips = foreach ($server in $null, "223.5.5.5", "119.29.29.29", "114.114.114.114", "8.8.8.8", "1.1.1.1") {
+           $q = @{ Name = "openws.work.weixin.qq.com"; Type = "A"; DnsOnly = $true; ErrorAction = "SilentlyContinue" }
+           if ($server) { $q.Server = $server }
+           (Resolve-DnsName @q | Where-Object { $_.Type -eq "A" }).IPAddress
+       }
+       $ips = @($ips | Where-Object { $_ } | Sort-Object -Unique)
+       if (-not $ips) { throw "没有查到地址" }
+       "挡这些地址: " + ($ips -join ", ")
+       Remove-NetFirewallRule -DisplayName "zychat-test-block" -ErrorAction SilentlyContinue
+       New-NetFirewallRule -DisplayName "zychat-test-block" -Direction Outbound -Action Block -Protocol TCP -RemotePort 443 -RemoteAddress $ips -ErrorAction Stop | Out-Null
+       for ($left = 300; $left -gt 0; $left -= 30) {
+           "{0}  规则生效中，还剩 {1} 秒" -f (Get-Date -Format HH:mm:ss), $left
+           Start-Sleep -Seconds ([Math]::Min(30, $left))
+       }
+   } finally {
+       if (Get-NetFirewallRule -DisplayName "zychat-test-block" -ErrorAction SilentlyContinue) {
+           Remove-NetFirewallRule -DisplayName "zychat-test-block"
+           "{0}  规则已删除" -f (Get-Date -Format HH:mm:ss)
+       }
+   }
    ```
 
-   方法 B 加规则后，如果 30 秒内连接没有断，改用方法 A。DNS 返回的地址可能变化。如果规则存在时网关重新连上了，也改用方法 A。
-3. 等 3 分钟以上。SDK 要约 1 到 2 分钟才发现静默的断线。
-4. 预期日志：
+   脚本查几个 DNS 服务器，挡住查到的所有地址（平台的地址不止一个，各 DNS 服务器返回的也不同）。规则存在 5 分钟，之后自动删除。按 Ctrl+C 也会删除。窗口意外关闭时，用 `Remove-NetFirewallRule -DisplayName "zychat-test-block"` 手动删除。加规则后，如果 30 秒内连接没有断，改用方法 A。如果规则存在时网关重新连上了（代理程序用了没挡住的地址），也改用方法 A。
+3. 等规则结束。有代理时，连接几秒内就断（见上面的「代理的影响」）。没有代理时，SDK 要约 1 到 2 分钟才发现静默的断线，所以要等 3 分钟以上。
+4. 预期日志。括号里的原因随环境而不同，见第 5 节：
 
    ```text
    WARNING ... wecom: the WeCom connection is down (...); connecting again in 1 s
@@ -199,7 +234,7 @@ wsl bash -l -c "cd /mnt/d/work/pi-python && /tmp/wsl-venv/bin/pytest packages/pi
    ... 4 s, 8 s, 16 s, 30 s, 30 s ...
    ```
 
-5. 恢复网络。方法 B 用 `Remove-NetFirewallRule -DisplayName "zychat-test-block"`。
+5. 恢复网络。方法 B 的规则会自动删除。
 6. 预期：最多 30 秒后出现 `wecom: connected to WeCom again`。
 7. 在企业微信发 `/help`。预期：机器人回复。
 
@@ -207,6 +242,8 @@ wsl bash -l -c "cd /mnt/d/work/pi-python && /tmp/wsl-venv/bin/pytest packages/pi
 
 - **通过**：断网期间只有 WARNING 行，没有 `Traceback`。等待时间逐步变长，最长 30 秒。恢复后自动重连。机器人再次回复。
 - **失败**：恢复后 2 分钟内没有 `connected to WeCom again`，或机器人不回复。
+
+**2026-12-08 的第一次实测**（真实平台，系统代理在路径上，方法 B）：除了「没有 `Traceback`」，上面的预期都符合。日志里每次失败的重连都多出 asyncio 的一条 ERROR 和一段 `Traceback`（`'ClientConnection' object has no attribute 'recv_messages'`）。原因是 websockets 15.0.1 的已知问题（python-websockets issue 1629）：代理在 TLS 握手时重置连接，它在 `connection_made` 之前调用 `connection_lost`。重连本身不受影响。这次修改把这一条错误降为一行 DEBUG，并在失败原因里写出错误类型（原来是 `no answer`，现在是 `ConnectionResetError`）。这两处改动在真实平台上还没有重跑。重跑时，INFO 级别的日志里不应再有 `Traceback`；如果还有，请贴到 PR 评论里。
 
 **可选对照（旧版）**：工作区必须干净。运行 `git switch main`，重做 T2，再运行 `git switch fix/wecom-adapter-reconnect`。旧版的预期表现：恢复网络后机器人一直沉默。`.venv` 是 editable 安装，所以切分支就换了代码。旧版的这个现象只在假服务器上复现过。
 
@@ -301,6 +338,16 @@ wsl bash -l -c "cd /mnt/d/work/pi-python && /tmp/wsl-venv/bin/pytest packages/pi
 | `handling a frame failed`（带 traceback） | ERROR | 一个帧处理失败，连接保持 | 把 traceback 贴到 PR 评论里 |
 | `the WeCom connection failed`（带 traceback） | WARNING | 适配器内部异常，会自动重试 | 把 traceback 贴到 PR 评论里 |
 
+`is down` 行括号里的原因：
+
+| 原因 | 意思 |
+|---|---|
+| `no close frame received or sent` | 连接被关闭，没有 WebSocket 的关闭帧。例如代理程序关闭了它 |
+| `ConnectionResetError` | 连接被重置。例如代理程序没有连上平台。SDK 没有给出文字，网关写出错误类型 |
+| `the server closed the connection` | 服务器正常关闭（关闭码 1000 或 1001），SDK 没有发事件 |
+| `no answer` | 尝试失败，没有更多信息 |
+| `no answer to the sign-in` | 连接建立了，但 20 秒内平台没有回应登录 |
+
 筛选命令：
 
 ```powershell
@@ -320,6 +367,7 @@ Select-String -Path "$t\home\chat\logs\gateway.log" -Pattern "connected to WeCom
 
 - `/pair` 回复「配对码不对或已过期」：配对码 10 分钟有效。再运行 `& $zc pair`。
 - 日志里没有 `connected to WeCom`，也没有 ERROR：运行 `Test-NetConnection openws.work.weixin.qq.com -Port 443`。公司代理可能拦截 WebSocket。
+- 电脑设了代理（2.1）：网关的连接经过代理，`Test-NetConnection` 测的是直连，两者可能不同。代理连不上平台，或者拦截 WebSocket 时，日志里的原因是 `ConnectionResetError`。先让代理能连上 `openws.work.weixin.qq.com:443`。
 - Secret 正确，仍报 `853000`：重新复制 Bot ID 和 Secret，注意首尾空格。也可以在后台重置 Secret。
 - 需要更多细节：用 `& $zc run -v` 运行。
 
@@ -357,20 +405,22 @@ cmdkey /list | Select-String zycode
 
 ## 8. 测试之后
 
+2026-12-08 项目所有者在自己的机器上做了第一轮（Windows；真实企业微信；真实 home 和真实模型，没有用模拟模型；电脑的系统代理在路径上）。下表只写日志证实的内容。日志里没有的，写「没有记录」。
+
 | 用例 | 内容 | 结果 | 备注 |
 |---|---|---|---|
-| 自动 | 3.1 到 3.4 | | |
-| T0 | 冒烟 | | |
-| T1 | 错误的 Secret | | |
-| T2 | 断网后恢复 | | |
-| T3 | 顶替 | | |
-| T4 | 启动时没有网络 | | |
-| T5 | 真实模型（可选） | | |
-| T6 | 长时间运行（可选） | | |
+| 自动 | 3.1 到 3.4 | 通过 | 数字见第 3 节 |
+| T0 | 冒烟 | 部分 | 日志证实：步骤 1 连接成功（`connected to WeCom`）；收到消息后启动了 agent（两次）；按 Ctrl+C 退出时日志干净。没有记录：配对、`/help`、卡片内容、退出码 |
+| T1 | 错误的 Secret | 部分 | 步骤 3 通过：真实平台返回 853000，日志有 SDK 的一行和网关的 ERROR（`Trying again in 60 s`）。步骤 4 没做（41 秒后用正确的 Secret 重启了网关）。步骤 5 通过：`Authentication successful`，`connected to WeCom` |
+| T2 | 断网后恢复 | 通过，有一处记录 | 方法 B。13:34:41 连接被关闭，13:36:18 恢复（97 秒），网关没有重启。等待 1、2、4、8、16、30、30 秒。恢复后的新消息启动了 agent。日志里有 asyncio 的 ERROR 和 `Traceback`，见 T2 的「第一次实测」。没有走到 SDK 的心跳超时（有代理） |
+| T3 | 顶替 | 没做 | |
+| T4 | 启动时没有网络 | 没做 | |
+| T5 | 真实模型（可选） | 部分 | 同 T0。审批卡片、按钮和流式卡片在企业微信里的显示，没有记录 |
+| T6 | 长时间运行（可选） | 没做 | 但日志显示 10:58:38 到 13:34:41（2 小时 36 分钟）没有 `is down` 行，期间没有按小时发消息 |
 
 1. 把上面的结果表贴到 PR 评论里。失败的用例，附上日志。
 2. 全部通过时，把 PR 从 Draft 改为 Ready for review。
-3. 同时更新两处，写明在真实平台上试了什么、什么时候试的：
+3. README 和 CHANGELOG 已按 2026-12-08 的结果更新。再做用例之后，更新这两处，写明在真实平台上又试了什么、什么时候试的：
    - `packages/pi-chat-gateway/README.md` 的 "Not verified" 里 "WeCom, the connection" 一条。
-   - `CHANGELOG.md` 里同一个条目末尾的 **Not verified**。
+   - `CHANGELOG.md` 里同一个条目末尾的 **Tried on the real platform** 和 **Not verified**。
 4. 推送前运行 ruff：`.venv\Scripts\ruff.exe check .` 和 `.venv\Scripts\ruff.exe format --check .`（规则见 `.cursor/rules/pre-push-ruff.mdc`）。
