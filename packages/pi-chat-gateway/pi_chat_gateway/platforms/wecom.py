@@ -12,6 +12,9 @@ and the bot hears nothing. So the adapter tells the SDK to give up (``max_reconn
 and opens a new client itself, after 1 s, then 2, 4 ... 30 s. The real server answers a wrong
 Bot ID or Secret with an ``error`` event (code 853000) and keeps the socket open, so a sign-in
 that is not accepted ends the attempt; the next one comes 60 s later at the earliest.
+``websockets`` 15, which the SDK uses, takes the proxy of the system or of the environment by
+default, so the connection may run through a proxy. A loss of the network then shows as a close
+without a close frame, and a failed attempt as a reset (``_websockets_noise``).
 
 The rules of the platform (the long-connection docs, read 2026-11-29), and what the adapter does:
 
@@ -29,8 +32,9 @@ The rules of the platform (the long-connection docs, read 2026-11-29), and what 
 - No reactions and no threads: a group has one current session, as a direct chat has.
 - An image (direct chats only) is downloaded and decrypted with its own AES key by the SDK.
 
-Not run against a live tenant yet. The button styles (1 to 4) are taken as 1 = primary,
-2 = plain, 3 = danger without a check of how a client shows them.
+The connection was tried against the real platform (README, "Not verified"). The button styles
+(1 to 4) are taken as 1 = primary, 2 = plain, 3 = danger without a check of how a client shows
+them.
 """
 
 from __future__ import annotations
@@ -294,6 +298,21 @@ def _next_wait(wait: float) -> float:
     return min(wait * 2, RECONNECT_MAX)
 
 
+def _websockets_noise(context: Mapping[str, Any]) -> bool:
+    """True for one error that ``websockets`` (15.0.1, and later versions too) raises in a
+    callback of the loop when a connection ends before it was made, as when a proxy resets it:
+    ``connection_lost`` runs before ``connection_made`` and finds no ``recv_messages`` (issue 1629
+    of python-websockets, closed without a change). The attempt has failed anyway, and the SDK
+    reports that with an ``error`` event; the error of the callback adds a traceback to the log
+    for each failed attempt, and nothing else."""
+    error = context.get("exception")
+    return (
+        isinstance(error, AttributeError)
+        and "recv_messages" in str(error)
+        and "connection_lost" in str(context.get("message", ""))
+    )
+
+
 @dataclass
 class _Link:
     """One connection attempt of one SDK client, and what the SDK told about it."""
@@ -317,6 +336,8 @@ class _Link:
 
     def fail(self, error: object) -> None:
         text = str(error)
+        if not text and isinstance(error, BaseException):
+            text = type(error).__name__  # a reset connection has no text: say what it was
         self.ended = True
         if text.startswith("Authentication failed"):
             found = _REFUSED.search(text)
@@ -357,6 +378,8 @@ class WeComAdapter:
         self._supervisor: asyncio.Task[None] | None = None
         self._attempted = asyncio.Event()  # the first attempt has ended, well or badly
         self._wake = asyncio.Event()  # stop or take-over: do not wait for the next attempt
+        self._loop: asyncio.AbstractEventLoop | None = None  # where ``_on_loop_error`` is set
+        self._loop_handler: Callable[[asyncio.AbstractEventLoop, dict[str, Any]], Any] | None = None
         self._frames: dict[str, tuple[Mapping[str, Any], float]] = {}  # chat -> last callback
         self._streams: dict[str, _Stream] = {}
         self._cards: dict[str, str] = {}  # task id -> chat
@@ -394,6 +417,10 @@ class WeComAdapter:
         self._running = True
         self._attempted.clear()
         self._wake.clear()
+        loop = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop, self._loop_handler = loop, loop.get_exception_handler()
+            loop.set_exception_handler(self._on_loop_error)
         client = self._first if self._first is not None else self._new_client()
         self._first = None
         self._client = client
@@ -416,6 +443,25 @@ class WeComAdapter:
                 await task
         if self._link is not None:
             self._drop(self._link)
+        loop, self._loop = self._loop, None
+        if loop is not None and loop.get_exception_handler() == self._on_loop_error:
+            loop.set_exception_handler(self._loop_handler)  # not a handler set after ours
+
+    def _on_loop_error(self, loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+        """The handler of the loop for a callback that raised (``set_exception_handler``). The
+        known error of ``websockets`` is one DEBUG line; any other error goes where it went
+        before."""
+        if _websockets_noise(context):
+            logger.debug(
+                "%s: a callback of websockets failed for a connection that ended before it was "
+                "made (known, no harm): %s",
+                self.id,
+                context["exception"],
+            )
+        elif self._loop_handler is not None:
+            self._loop_handler(loop, context)
+        else:
+            loop.default_exception_handler(context)
 
     def _interrupt(self) -> None:
         """Wake whatever waits: the next attempt, or a look at the connection."""

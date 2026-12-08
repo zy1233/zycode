@@ -19,6 +19,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import ssl
 
 import pytest
 
@@ -314,3 +316,90 @@ async def test_the_adapter_waits_for_a_server_that_is_not_there_yet(start, serve
     await server.start()
     await until(lambda: adapter.connected, "the connection, once the server is there")
     assert len(server.sign_ins) == 1
+
+
+class ResettingProxy:
+    """An HTTP proxy that says yes to ``CONNECT`` and resets the connection when the client
+    starts TLS: what a proxy does when the firewall of the machine blocks its way to the target.
+    On the real platform (Windows, 2026-12-08, the system proxy) each attempt then failed with a
+    ``ConnectionResetError`` that had no text, and ``websockets`` 15.0.1 logged an asyncio ERROR
+    with a traceback besides: it calls ``connection_lost`` before ``connection_made``."""
+
+    def __init__(self) -> None:
+        self.port = 0
+        self.connects: list[str] = []
+        self._server: asyncio.Server | None = None
+        self._open: set[asyncio.StreamWriter] = set()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        self.port = self._server.sockets[0].getsockname()[1]
+
+    async def stop(self) -> None:
+        """Close the listener and every connection that is still open. ``websockets`` 15.0.1
+        does not close its connection to a proxy when the attempt is cancelled while it waits for
+        the answer to ``CONNECT`` (the gateway stops then): ``wait_closed`` would wait for it for
+        ever."""
+        server, self._server = self._server, None
+        if server is not None:
+            server.close()
+            for writer in list(self._open):
+                writer.transport.abort()
+            await asyncio.wait_for(server.wait_closed(), 5)
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._open.add(writer)
+        try:
+            request = await reader.readuntil(b"\r\n\r\n")
+            self.connects.append(request.split(b"\r\n", 1)[0].decode())
+            writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            await writer.drain()
+            await reader.read(1)  # the first byte of the TLS hello: the client is in ``start_tls``
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            self._open.discard(writer)
+            writer.transport.abort()
+
+
+@pytest.mark.skipif(
+    int(websockets.__version__.split(".")[0]) < 15,
+    reason="websockets takes the proxy of the system by default from version 15",
+)
+async def test_a_proxy_that_resets_the_connection_fails_the_attempt_and_logs_no_traceback(
+    monkeypatch, caplog
+):
+    """The attempts go on, each one is a WARNING of the adapter, and the log has no ERROR of
+    asyncio (a callback that raised) for the connection that ended before it was made."""
+    proxy = ResettingProxy()
+    await proxy.start()
+    for name in list(os.environ):  # a proxy of the machine (and its NO_PROXY) must not count
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("https_proxy", proxy.url)  # ``websockets`` takes the proxy of the system
+    monkeypatch.setattr(aibot.ws, "_SSL_CONTEXT", ssl.create_default_context())  # wss:// needs it
+    adapter = WeComAdapter(
+        PlatformConfig(id="w", type="wecom"),
+        {"bot_id": BOT_ID, "secret": SECRET},
+        ws_url="wss://wecom.example.invalid:443",
+    )
+    try:
+        with caplog.at_level(logging.DEBUG):
+            await adapter.start(Sink())
+            await until(lambda: len(proxy.connects) >= 3, "three attempts through the proxy")
+            # Read the log before ``stop``: it can cancel an attempt, and ``websockets`` then
+            # logs an error of its own (the answer of the proxy comes to a cancelled future).
+            seen = list(caplog.records)
+            assert not adapter.connected
+    finally:
+        await adapter.stop()
+        await proxy.stop()
+    assert proxy.connects[0].startswith("CONNECT wecom.example.invalid:443 ")
+    warnings = [r.getMessage() for r in seen if r.name == wecom.logger.name]
+    assert any("connection is down" in m and "connecting again" in m for m in warnings)
+    errors = [r.getMessage() for r in seen if r.name == "asyncio" and r.levelno >= logging.ERROR]
+    assert errors == []

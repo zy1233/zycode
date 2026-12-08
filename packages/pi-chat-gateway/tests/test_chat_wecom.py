@@ -147,6 +147,8 @@ class _Client:
     - ``up``: the platform accepts the sign-in;
     - ``down``: no connection (an ``error`` for the cause, one more for "gave up": what the SDK
       does with ``max_reconnect_attempts=0``);
+    - ``reset``: as ``down``, but the cause is a ``ConnectionResetError`` with no text, as when
+      a proxy resets the connection (seen on the real platform, 2026-12-08);
     - ``refused``: the platform refuses the Secret (an ``error``; the socket stays open, as the
       real platform does: probed 2026-12-03);
     - ``silent``: the socket is open and nothing answers the sign-in.
@@ -182,6 +184,9 @@ class _Client:
             )
         elif self.outcome == "silent":
             self.is_connected = True
+        elif self.outcome == "reset":
+            self.emit("error", ConnectionResetError())
+            self.emit("error", Exception("Max reconnect attempts exceeded"))
         else:
             self.emit("error", OSError("connection refused"))
             self.emit("error", Exception("Max reconnect attempts exceeded"))
@@ -619,3 +624,117 @@ async def test_the_end_of_the_sdks_own_reconnect_is_no_error_in_the_log(caplog):
     levels = {record.getMessage(): record.levelno for record in caplog.records}
     assert levels["Max reconnect attempts reached (0), giving up"] == logging.DEBUG
     assert levels["Failed to create WebSocket connection: boom"] == logging.ERROR
+
+
+# -- a proxy that resets the connection (the real platform, through a proxy, 2026-12-08) ----------
+# Each failed attempt gave an ``error`` event with a ``ConnectionResetError`` that had no text, and
+# an asyncio ERROR with a traceback: ``websockets`` 15.0.1 calls ``connection_lost`` before
+# ``connection_made`` and finds no ``recv_messages`` (python-websockets issue 1629).
+
+_KNOWN_ERROR = "'ClientConnection' object has no attribute 'recv_messages'"
+_KNOWN_MESSAGE = "Exception in callback Connection.connection_lost(ConnectionResetError())"
+
+
+def _loop_context(error: BaseException | None = None, message: str = _KNOWN_MESSAGE) -> dict:
+    """What the loop gives its exception handler for a callback that raised."""
+    return {"message": message, "exception": error or AttributeError(_KNOWN_ERROR)}
+
+
+async def test_a_failed_attempt_names_the_error_when_the_sdk_gives_no_text(caplog):
+    factory = _Factory("up")
+    with caplog.at_level(logging.INFO, logger=wecom.logger.name):
+        adapter, _, _, _ = await _adapter(first="reset", factory=factory)
+        await _until(lambda: adapter.connected)
+    assert "connection is down (ConnectionResetError)" in caplog.text
+    assert "no answer" not in caplog.text
+
+
+def test_an_error_with_no_text_is_named_by_its_type_and_one_with_text_is_not_changed():
+    for error, text in (
+        (ConnectionResetError(), "ConnectionResetError"),
+        (TimeoutError(), "TimeoutError"),
+        (OSError("connection refused"), "connection refused"),
+        ("", ""),  # the SDK has no error to give: there is nothing to name
+    ):
+        link = _Link()
+        link.fail(error)
+        assert link.ended and link.error == text
+    link = _Link()
+    link.fail(ConnectionResetError())
+    link.fail(Exception("Max reconnect attempts exceeded"))  # only says that the SDK gave up
+    assert link.error == "ConnectionResetError"
+
+
+async def test_the_known_websockets_callback_error_is_one_debug_line(caplog):
+    await _adapter()
+    with caplog.at_level(logging.DEBUG):
+        asyncio.get_running_loop().call_exception_handler(_loop_context())
+    mentions = [r for r in caplog.records if "recv_messages" in r.getMessage()]
+    assert len(mentions) == 1
+    assert mentions[0].levelno == logging.DEBUG and not mentions[0].exc_info
+
+
+async def test_any_other_callback_error_goes_to_the_handler_that_was_there():
+    loop = asyncio.get_running_loop()
+    seen: list[dict] = []
+    before = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: seen.append(context))
+    try:
+        await _adapter()
+        other_error = _loop_context(AttributeError("'X' object has no attribute 'other'"))
+        other_callback = _loop_context(message="Exception in callback something_else()")
+        loop.call_exception_handler(other_error)
+        loop.call_exception_handler(other_callback)
+        assert seen == [other_error, other_callback]
+    finally:
+        loop.set_exception_handler(before)
+
+
+async def test_with_no_other_handler_a_callback_error_is_logged_as_it_was(caplog):
+    await _adapter()
+    other = _loop_context(
+        AttributeError("'X' object has no attribute 'other'"), "A callback failed"
+    )
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        asyncio.get_running_loop().call_exception_handler(other)
+    assert "A callback failed" in caplog.text
+
+
+async def test_the_loop_handler_is_put_back_when_the_adapter_stops():
+    loop = asyncio.get_running_loop()
+    before = loop.get_exception_handler()
+    adapter, _, _, _ = await _adapter()
+    assert loop.get_exception_handler() == adapter._on_loop_error
+    await adapter.stop()
+    assert loop.get_exception_handler() == before
+    await adapter.stop()  # twice is fine
+    assert loop.get_exception_handler() == before
+
+
+async def test_a_loop_handler_set_after_ours_stays_when_the_adapter_stops():
+    def later(_loop, _context):
+        return None
+
+    loop = asyncio.get_running_loop()
+    adapter, _, _, _ = await _adapter()
+    loop.set_exception_handler(later)
+    await adapter.stop()
+    assert loop.get_exception_handler() is later
+
+
+async def test_the_matcher_fits_the_real_error_of_websockets():
+    """The text of the error is the one of ``websockets``. If this test fails, the text changed:
+    look at ``_websockets_noise`` again. If ``websockets`` raises nothing here any more, the
+    handler is no longer needed."""
+    pytest.importorskip("websockets.asyncio.client")
+    from websockets.asyncio.client import ClientConnection
+    from websockets.client import ClientProtocol
+    from websockets.uri import parse_uri
+
+    connection = ClientConnection(ClientProtocol(parse_uri("ws://localhost/")))
+    try:
+        connection.connection_lost(ConnectionResetError())  # before ``connection_made``
+    except AttributeError as error:
+        assert wecom._websockets_noise(_loop_context(error))
+    else:
+        pytest.skip("websockets raises nothing here any more")
