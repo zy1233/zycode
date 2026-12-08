@@ -12,11 +12,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import signal
 import subprocess
 import sys
 import textwrap
 import time
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -152,13 +155,13 @@ async def test_a_message_with_a_line_separator_keeps_its_file_readable(tmp_path:
 
 _HOLDER = textwrap.dedent(
     """
-    import asyncio, sys
+    import asyncio, os, sys
     from pi_agent_harness.session import file_lock
 
     async def main():
         file_lock.set_holder(client="other-client 1.0")
         async with file_lock.hold(sys.argv[1], wait=5):
-            print("held", flush=True)
+            print("held", os.getpid(), flush=True)
             sys.stdin.readline()
 
     asyncio.run(main())
@@ -183,8 +186,27 @@ _TRY = textwrap.dedent(
 )
 
 
+@dataclass
+class _Holder:
+    """The other process that holds the file.
+
+    ``pid`` is the pid that the process reports itself, and that the lock file records. It is not
+    always ``process.pid``: on Windows the ``python.exe`` of a venv can be a launcher that starts
+    the real interpreter as its child. Then ``Popen.pid`` is the pid of the launcher, and
+    ``Popen.kill()`` leaves the real holder alive.
+    """
+
+    process: subprocess.Popen[str]
+    pid: int
+
+    def kill(self) -> None:
+        """Kill the holder at once, so that no clean-up runs. Then wait for its launcher."""
+        os.kill(self.pid, getattr(signal, "SIGKILL", signal.SIGTERM))  # Windows: TerminateProcess
+        self.process.wait(30)
+
+
 @contextlib.contextmanager
-def _held_by_another_process(path: Path) -> Iterator[subprocess.Popen[str]]:
+def _held_by_another_process(path: Path) -> Iterator[_Holder]:
     child = subprocess.Popen(
         [sys.executable, "-c", _HOLDER, str(path)],
         stdin=subprocess.PIPE,
@@ -192,12 +214,13 @@ def _held_by_another_process(path: Path) -> Iterator[subprocess.Popen[str]]:
         text=True,
     )
     try:
-        assert child.stdout is not None and child.stdout.readline().strip() == "held"
-        yield child
+        assert child.stdout is not None
+        word, _, pid = child.stdout.readline().strip().partition(" ")
+        assert word == "held"
+        yield _Holder(child, int(pid))
     finally:
-        if child.poll() is None:
-            assert child.stdin is not None
-            child.stdin.close()
+        if child.stdin is not None:
+            child.stdin.close()  # EOF on its stdin ends the holder, if it still lives
         child.wait(30)
 
 
@@ -234,7 +257,6 @@ async def test_the_lock_of_a_killed_process_is_free_at_once(tmp_path: Path):
     session = await _new_session(path)
     with _held_by_another_process(path) as other:
         other.kill()  # no clean-up runs: the operating system lets go of the lock
-        other.wait(30)
         async with session.writing(wait=0):
             pass
 
