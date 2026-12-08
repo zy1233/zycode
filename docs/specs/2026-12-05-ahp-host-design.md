@@ -921,10 +921,15 @@ Steps left for the person who releases (not done here; no tag, nothing published
    daemons need glibc 2.34 at most, and five one-folder agent archives.
 3. Tag `v1.4.0` and push the tag. Done: the user pushed `v1.4.0` (`1b15c36`); section 19.8.
 4. After the release: `npm run pin-agent -- v1.4.0` in `vscode/` (only there: `web/` has no
-   such script), the extension's version and changelog, then its publish workflow.
+   such script), the extension's version and changelog, then its publish workflow. Done: `69eb124`
+   pinned `v1.4.0` (with `pi-computer-use-py==1.4.0`) and prepared `1.18.0`, and publish run
+   `47790074174` on `main` (`9d5b06c`) published all five targets to Open VSX and Marketplace
+   (`vscode/RELEASING.md`).
 5. The README "Status" table: a row for the new PyPI package `pi-computer-use-py`, and the macOS
    x86_64 builds of `zycode-daemon` and `pi-rust`. Then `web/src/data/site.ts` to 1.4.0 by hand;
-   the `web/` claims must equal that table (AGENTS.md).
+   the `web/` claims must equal that table (AGENTS.md). Done: `9d5b06c` updated the READMEs, docs,
+   and `web/`; `Web CI` (`47789536680`) and Cloudflare `Workers Builds: zycode-web` succeeded, and
+   `https://zycode.dev/` and `https://zycode.dev/zh/` serve `1.4.0`.
 
 ### 19.6 Tests and what is not verified
 
@@ -1052,6 +1057,8 @@ All times are UTC.
 | 07:48 | `Desktop app / macos-latest` failed (below). Linux (07:58) and Windows (08:21) passed, but `attach` needs all three apps, so it uploaded none. |
 | 08:21 | The repair run of `Desktop App (NSH)` (run 47775833341) started: by hand, with the workflow file of `f11ce1d` and the code of `1b15c36`. It waited for the first run (the same concurrency group). |
 | 08:58 | The three jobs passed, and `attach` uploaded the three apps. The release has 48 assets. |
+| 09:24 | `69eb124` (VS Code `1.18.0`, pinned `v1.4.0` agent + daemon) and `9d5b06c` (README, docs, and `web/` `1.4.0`) pushed to `main`. `Web CI` (`47789536680`) and Cloudflare `Workers Builds: zycode-web` passed and deployed `zycode.dev`. |
+| 09:27 to 09:34 | `VS Code extension` publish run `47790074174` on `main` (`9d5b06c`) built all five VSIX files (with `cargo metadata --locked` part 4 notices), passed `smoke-vsix` on `linux-x64`, and published `1.18.0` via OIDC to Open VSX (`09:33:19Z`–`09:33:36Z`) and Marketplace (`lastUpdated` `09:41:19Z`–`09:43:16Z`). |
 
 **What failed.** `codesign --force --sign -` on
 `.../frozen-child/_internal/Python.framework/Python` stopped with "bundle format is ambiguous
