@@ -63,15 +63,27 @@ fn mock_stream() -> zycode_llm::MockStream {
     }
 }
 
+/// The most that the writer puts together for one write to stdout.
+const WRITE_BATCH_BYTES: usize = 1 << 20;
+
 async fn serve(home: std::path::PathBuf) -> i32 {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
+        let mut buffer = Vec::new();
         while let Some(line) = rx.recv().await {
-            if out.write_all(line.as_bytes()).await.is_err()
-                || out.write_all(b"\n").await.is_err()
-                || out.flush().await.is_err()
-            {
+            // Each write of tokio's stdout is a hand-off to a blocking thread: the lines that
+            // are already waiting go out in one write and one flush (a replay of a long chat
+            // is thousands of lines). The bytes and their order do not change.
+            buffer.clear();
+            buffer.extend_from_slice(line.as_bytes());
+            buffer.push(b'\n');
+            while buffer.len() < WRITE_BATCH_BYTES {
+                let Ok(line) = rx.try_recv() else { break };
+                buffer.extend_from_slice(line.as_bytes());
+                buffer.push(b'\n');
+            }
+            if out.write_all(&buffer).await.is_err() || out.flush().await.is_err() {
                 return;
             }
         }
