@@ -296,3 +296,5 @@ python docs/benchmarks/runtime-speed/bench_cache.py model=<id> base_url=<url> tr
 1. langchain-openai 把 SDK 的连接错误和超时换成改名的类（`OpenAIConnectionError`、`OpenAITimeoutError`）。agent 的流级重试按类名匹配（`_RETRYABLE_EXC_NAMES`），所以不重试这两种错误。OpenAI SDK 自己的重试（默认 2 次）仍然有效。一个测试确认两条路径在这种情况下的结果相同。
 2. 没有 `index` 的 tool call chunk 使 LangChain 路径出错（`None + 1`）。原生路径有同样的行为，一个测试确认两条路径的结果相同。
 3. `on_payload` 返回的 `system_prompt` 不生效：hook 运行时，system prompt 已经在消息中。返回的 `messages` 生效。
+
+这三个问题在本轮之后的改动中已修（见 CHANGELOG 的 `### Fixed`）。第 2 项同时修了 `pi-rust`：它以前把没有 `index` 的 tool call 都合并成一个。

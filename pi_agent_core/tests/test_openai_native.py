@@ -168,13 +168,18 @@ ODD = [
                              "prompt_cache_hit_tokens": 5}),
 ]  # fmt: skip
 
-# A tool call without an index: LangChain gets ``"index": null`` from the SDK's dump, and the
-# adapter then fails. Both paths fail the same way.
-BROKEN_CALL = [
+# Tool calls without an index: LangChain gets ``"index": null`` from the SDK's dump. As in pi,
+# a chunk with a new id starts a call, and a chunk without an id continues the open call.
+NO_INDEX_CALLS = [
     chunk({"role": "assistant", "content": "a"}),
-    chunk({"tool_calls": [{"function": {"name": "x", "arguments": "{}"}}]}),
+    chunk({"tool_calls": [{"id": "call_a", "function": {"name": "read", "arguments": ""}}]}),
+    chunk({"tool_calls": [{"function": {"arguments": '{"path": '}}]}),
+    chunk({"tool_calls": [{"function": {"arguments": '"a.txt"}'}}]}),
+    chunk({"tool_calls": [{"id": "call_b", "function": {"name": "read",
+                                                        "arguments": '{"path": "b.txt"}'}}]}),
+    chunk({"tool_calls": [{"id": "call_b", "function": {"arguments": ""}}]}),
     chunk({}, "tool_calls"),
-]
+]  # fmt: skip
 
 GEMINI_THOUGHTS = [
     chunk({"role": "assistant", "content": "<thought>plan",
@@ -375,7 +380,7 @@ MODELS = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", list(MODELS))
-@pytest.mark.parametrize("reply", ["full", "odd", "gemini", "text", "broken-call"])
+@pytest.mark.parametrize("reply", ["full", "odd", "gemini", "text", "no-index"])
 async def test_both_paths_send_the_same_bytes_and_give_the_same_events(
     monkeypatch: pytest.MonkeyPatch, name: str, reply: str
 ):
@@ -384,9 +389,23 @@ async def test_both_paths_send_the_same_bytes_and_give_the_same_events(
         "odd": ODD,
         "gemini": GEMINI_THOUGHTS,
         "text": TEXT,
-        "broken-call": BROKEN_CALL,
+        "no-index": NO_INDEX_CALLS,
     }[reply]
     assert_same(*await both(monkeypatch, MODELS[name], [replies]))
+
+
+@pytest.mark.asyncio
+async def test_tool_calls_without_an_index_are_read_as_pi_reads_them(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    via_langchain, native = await both(monkeypatch, MODELS["openai"], [NO_INDEX_CALLS])
+    assert_same(via_langchain, native)
+    calls = [block for block in native.message["content"] if block["type"] == "toolCall"]
+    assert [(c["id"], c["name"], c["arguments"]) for c in calls] == [
+        ("call_a", "read", {"path": "a.txt"}),
+        ("call_b", "read", {"path": "b.txt"}),
+    ]
+    assert native.message["stopReason"] == "toolUse"
 
 
 @pytest.mark.asyncio
@@ -430,6 +449,19 @@ async def test_the_tool_calls_and_usage_are_read(monkeypatch: pytest.MonkeyPatch
     body = json.loads(native.bodies[0])
     assert body["stream"] is True
     assert body["stream_options"] == {"include_usage": True}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["openai", "openai-o-series", "deepseek-api"])
+async def test_a_system_prompt_from_the_hook_is_sent(monkeypatch: pytest.MonkeyPatch, name: str):
+    def hook(payload: dict[str, Any]) -> dict[str, Any]:
+        return {**payload, "system_prompt": "Replaced."}
+
+    via_langchain, native = await both(monkeypatch, MODELS[name], [FULL], hook=hook)
+    assert_same(via_langchain, native)
+    first = json.loads(native.bodies[0])["messages"][0]
+    assert first["role"] in ("system", "developer")
+    assert first["content"] == "Replaced."
 
 
 # ---------------------------------------------------------------------------
@@ -501,11 +533,28 @@ def refused() -> httpx.Response:
     raise httpx.ConnectError("connection refused")
 
 
+def timed_out() -> httpx.Response:
+    raise httpx.ReadTimeout("timed out")
+
+
 @pytest.mark.asyncio
-async def test_a_connection_error_is_treated_the_same(monkeypatch: pytest.MonkeyPatch):
-    via_langchain, native = await both(monkeypatch, MODELS["openai"], [refused], max_retries=2)
+@pytest.mark.parametrize("failure", [refused, timed_out], ids=["refused", "timeout"])
+async def test_a_connection_error_is_retried_the_same(
+    monkeypatch: pytest.MonkeyPatch, failure: Callable[[], httpx.Response]
+):
+    # langchain-openai raises its own subclasses of the SDK's errors (``OpenAIConnectionError``,
+    # ``OpenAITimeoutError``); the agent retries them as it retries the SDK's errors.
+    via_langchain, native = await both(monkeypatch, MODELS["openai"], [failure], max_retries=2)
     assert_same(via_langchain, native)
     assert native.events[-1]["type"] == "error"
+    assert len(native.bodies) == 3
+
+    via_langchain, native = await both(
+        monkeypatch, MODELS["openai"], [failure, FULL], max_retries=2
+    )
+    assert_same(via_langchain, native)
+    assert native.events[-1]["type"] == "done"
+    assert len(native.bodies) == 2
 
 
 @pytest.mark.asyncio
@@ -674,7 +723,7 @@ def test_finishing_does_not_change_what_the_hook_saw():
     assert finish_messages(wire, thinking_of, MODELS["openai"], replay=False) is wire
 
 
-RAW_CHUNKS = [*FULL, *ODD, *GEMINI_THOUGHTS, *BROKEN_CALL, usage_chunk(),
+RAW_CHUNKS = [*FULL, *ODD, *GEMINI_THOUGHTS, *NO_INDEX_CALLS, usage_chunk(),
               {"choices": None, "usage": None},
               usage_chunk(prompt_tokens=3, service_tier="priority",
                           prompt_tokens_details={"cached_tokens": 1}),

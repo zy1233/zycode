@@ -330,6 +330,8 @@ struct ChunkState {
     /// the id, the name or a piece of the arguments of any call, so nothing is final before
     /// the stream ends.
     calls: std::collections::BTreeMap<u64, PendingCall>,
+    /// The call that the last tool-call chunk went to (`call_index`).
+    open_call: Option<u64>,
     finish: Option<StopReason>,
     /// `provider = "openai"` only: Gemini's thoughts inside the text (tags are parsed only
     /// when the request asked for Gemini thinking).
@@ -346,6 +348,7 @@ impl ChunkState {
         });
         Self {
             calls: Default::default(),
+            open_call: None,
             finish: None,
             splitter,
         }
@@ -384,6 +387,22 @@ impl ChunkState {
 }
 
 impl ChunkState {
+    /// The call that a tool-call chunk belongs to: its `index`. Some OpenAI-format servers send
+    /// no index. For them this does what pi's `openai-completions` does (and
+    /// `_tool_call_slot` of `langchain_stream.py`): a chunk with an id that is not the id of the
+    /// open call starts a new call, and each other chunk continues the open call.
+    fn call_index(&self, index: Option<&Value>, id: Option<&str>) -> u64 {
+        if let Some(index) = index.and_then(Value::as_u64) {
+            return index;
+        }
+        if let Some(open) = self.open_call
+            && id.is_none_or(|id| self.calls.get(&open).is_some_and(|c| c.id == id))
+        {
+            return open;
+        }
+        self.calls.last_key_value().map_or(0, |(last, _)| last + 1)
+    }
+
     fn apply(&mut self, b: &mut PartialBuilder, chunk: &Value) {
         if let Some(usage) = chunk.get("usage").filter(|u| u.is_object()) {
             b.set_usage(&usage_of(usage));
@@ -414,14 +433,14 @@ impl ChunkState {
             if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                 self.flush_splitter(b);
                 for call in calls {
-                    // LangChain reads a missing index as 0.
-                    let index = call.get("index").and_then(Value::as_u64).unwrap_or(0);
-                    let pending = self.calls.entry(index).or_default();
                     let text = |pointer: &str| {
                         call.pointer(pointer)
                             .and_then(Value::as_str)
                             .filter(|v| !v.is_empty())
                     };
+                    let index = self.call_index(call.get("index"), text("/id"));
+                    self.open_call = Some(index);
+                    let pending = self.calls.entry(index).or_default();
                     if let Some(id) = text("/id") {
                         pending.id = id.to_string();
                     }
