@@ -1156,6 +1156,108 @@ async fn ahp_resource_read_in_a_trusted_folder_without_a_session() {
     assert_eq!(err["code"], -32009);
 }
 
+/// The folder picker's boundary (decision D6, changed on 2026-12-08): besides the home
+/// directory (`browse_root` here), a trusted folder, the folder of a session and the start
+/// folder that the VS Code extension recorded. The start folder is also `defaultDirectory`.
+#[tokio::test]
+async fn ahp_folder_picker_shows_trusted_session_and_start_folders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let browse = tmp.path().join("browse");
+    let trusted = tmp.path().join("work/trusted");
+    let project = tmp.path().join("work/project");
+    let start = tmp.path().join("other/start");
+    let untrusted = tmp.path().join("work/untrusted");
+    for dir in [&browse, &trusted, &project, &start, &untrusted] {
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+    }
+    let server = start_with(
+        &home,
+        AhpConfig {
+            browse_root: Some(browse.clone()),
+            ..AhpConfig::default()
+        },
+    )
+    .await;
+    let gate = &server.state().workspace_gate;
+    let port = server.discovery().ahp_port.unwrap();
+    let mut c = Client::connect(port, &ahp_token(&home)).await;
+    let init = c.initialize(json!(["ahp-root://"])).await;
+    // No recorded start folder: the picker starts in the home directory, not in `start`.
+    assert_ne!(init["defaultDirectory"], json!(file_uri(&start)));
+    let req = |path: &std::path::Path| json!({ "channel": "ahp-root://", "uri": file_uri(path) });
+    let code = |r: Result<Value, Value>| r.unwrap_err()["code"].clone();
+
+    for dir in [&trusted, &project, &start, &untrusted] {
+        assert_eq!(code(c.call("resourceList", req(dir)).await), -32009);
+    }
+
+    // A trusted folder, below its top too; not its parent.
+    gate.set_trusted(&trusted, true).unwrap();
+    let list = c.call("resourceList", req(&trusted)).await.unwrap();
+    assert_eq!(
+        list["entries"],
+        json!([{ "name": "sub", "type": "directory" }])
+    );
+    let dir = c
+        .call("resourceResolve", req(&trusted.join("sub")))
+        .await
+        .unwrap();
+    assert_eq!(dir["type"], "directory");
+    let missing = zycode_ahp::file_uri(&trusted.join("missing").to_string_lossy());
+    let missing = json!({ "channel": "ahp-root://", "uri": missing });
+    assert_eq!(code(c.call("resourceResolve", missing).await), -32008);
+    assert_eq!(
+        code(c.call("resourceList", req(&tmp.path().join("work"))).await),
+        -32009
+    );
+    assert_eq!(code(c.call("resourceList", req(&untrusted)).await), -32009);
+
+    // The folder of a session stays visible when its trust is revoked.
+    gate.set_trusted(&project, true).unwrap();
+    let create = json!({
+        "channel": "ahp-session:/browse", "provider": "zycode",
+        "workingDirectories": [file_uri(&project)],
+    });
+    c.call("createSession", create).await.unwrap();
+    gate.set_trusted(&project, false).unwrap();
+    c.call("resourceList", req(&project)).await.unwrap();
+
+    // The recorded start folder: visible, and the next connection starts there.
+    let record = zycode_protocol::ahp_folder_path(&home);
+    let start_text = start.to_string_lossy().into_owned();
+    std::fs::write(&record, json!({ "folder": start_text }).to_string()).unwrap();
+    c.call("resourceList", req(&start)).await.unwrap();
+    c.call("resourceResolve", req(&start.join("sub")))
+        .await
+        .unwrap();
+    assert_eq!(
+        code(c.call("resourceList", req(&tmp.path().join("other"))).await),
+        -32009
+    );
+    let mut d = Client::connect(port, &ahp_token(&home)).await;
+    let init = d.initialize_as("client-d", json!(["ahp-root://"])).await;
+    assert_eq!(init["defaultDirectory"], json!(file_uri(&start)));
+
+    // A record that names no existing absolute folder is ignored.
+    for folder in [
+        json!("relative/start"),
+        json!(start.join("missing").to_string_lossy()),
+        json!(42),
+    ] {
+        std::fs::write(&record, json!({ "folder": folder }).to_string()).unwrap();
+        assert_eq!(code(c.call("resourceList", req(&start)).await), -32009);
+        let mut e = Client::connect(port, &ahp_token(&home)).await;
+        let init = e.initialize_as("client-e", json!(["ahp-root://"])).await;
+        assert_ne!(
+            init["defaultDirectory"],
+            json!(file_uri(&start)),
+            "{folder}"
+        );
+    }
+    server.shutdown().await;
+}
+
 async fn trusted_server_with_session(
     tmp: &tempfile::TempDir,
     session: &str,

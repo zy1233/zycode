@@ -200,6 +200,15 @@ pub fn ahp_settings_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("ahp.json")
 }
 
+/// `<home>/daemon/ahp-folder.json`: where the Agents window's folder picker starts
+/// (`{"folder": "<absolute path>"}`). The VS Code extension writes it: the local folder that an
+/// editor window has open, or the folder the user chose in the extension's folder dialog. The
+/// AHP host sends it as `defaultDirectory` and lets the folder picker show it. It is not a
+/// trust decision: a session in it still needs the user's trust.
+pub fn ahp_folder_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("ahp-folder.json")
+}
+
 /// `<home>/daemon/ahp.port`: the port of the last AHP endpoint, which the next daemon tries
 /// first, so that the address that VS Code keeps stays the same across restarts.
 pub fn ahp_port_path(home: &Path) -> PathBuf {

@@ -10,6 +10,11 @@
  * - `ahp.json`: the user's opt-in (`{"enabled": true}`). With it, every daemon start serves AHP,
  *   also a start by the desktop app or zypi (decision D10). Only this extension writes it, and
  *   only when the user turns on `zycode.agentsWindow.enabled`.
+ * - `ahp-folder.json`: where the Agents window's folder picker for zycode starts
+ *   (`{"folder": "<absolute path>"}`): the local folder of the editor window that had the focus
+ *   last, or the folder the user chose in the extension's folder dialog. The daemon sends it as
+ *   `defaultDirectory` when the Agents window connects, and its folder picker may show it. It is
+ *   not a trust decision.
  */
 
 import { spawn } from "node:child_process";
@@ -28,6 +33,7 @@ export interface DaemonFiles {
   discovery: string;
   ahpToken: string;
   ahpSettings: string;
+  ahpFolder: string;
 }
 
 export function daemonFiles(home: string): DaemonFiles {
@@ -37,6 +43,7 @@ export function daemonFiles(home: string): DaemonFiles {
     discovery: path.join(dir, "daemon.json"),
     ahpToken: path.join(dir, "ahp.token"),
     ahpSettings: path.join(dir, "ahp.json"),
+    ahpFolder: path.join(dir, "ahp-folder.json"),
   };
 }
 
@@ -149,15 +156,44 @@ export function writeOptIn(home: string, enabled: boolean): void {
     }
   }
   if (current.enabled === enabled && raw !== undefined) return;
-  const next = { ...current, enabled };
-  const tmp = path.join(files.dir, `.ahp.json.tmp-${process.pid}-${Date.now()}`);
-  fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  writeOwnerOnly(files.ahpSettings, { ...current, enabled });
+}
+
+/** Write `value` as JSON to `file`, owner-only, through a temporary file and a rename. */
+function writeOwnerOnly(file: string, value: unknown): void {
+  const tmp = path.join(path.dirname(file), `.${path.basename(file)}.tmp-${process.pid}-${Date.now()}`);
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
   try {
-    fs.renameSync(tmp, files.ahpSettings);
+    fs.renameSync(tmp, file);
   } catch (error) {
     fs.rmSync(tmp, { force: true });
     throw error;
   }
+}
+
+/** The start folder in `ahp-folder.json`, if the file names one. */
+export function readStartFolder(home: string): string | undefined {
+  const raw = readText(daemonFiles(home).ahpFolder);
+  if (raw === undefined) return undefined;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return isRecord(value) && typeof value.folder === "string" && value.folder !== "" ? value.folder : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Record `folder` (an absolute local path) as the start folder in `ahp-folder.json`. Returns
+ * `false` when the file already names it, so that nothing is written.
+ */
+export function writeStartFolder(home: string, folder: string): boolean {
+  if (!path.isAbsolute(folder)) throw new Error(`not an absolute path: ${folder}`);
+  if (readStartFolder(home) === folder) return false;
+  const files = daemonFiles(home);
+  fs.mkdirSync(files.dir, { recursive: true, mode: 0o700 });
+  writeOwnerOnly(files.ahpFolder, { folder });
+  return true;
 }
 
 export type DaemonCommandResult =

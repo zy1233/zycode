@@ -173,6 +173,12 @@
         "command": "zycode.disconnectAgentsWindow",
         "title": "Stop using zycode in the Agents window",
         "category": "zycode"
+      },
+      {
+        "command": "zycode.chooseAgentsWindowFolder",
+        "title": "Choose the folder for the Agents window...",
+        "category": "zycode",
+        "icon": "$(folder-opened)"
       }
     ],
     "configuration": {
