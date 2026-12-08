@@ -65,6 +65,34 @@ def test_normalize_compatible_id_unchanged():
     assert result[1].toolCallId == "call_keep"
 
 
+def test_normalize_gives_a_foreign_id_the_same_new_id_in_every_request():
+    """A stable request prefix: the prompt cache of a provider needs the same ids each time."""
+    import re
+
+    model = Model(provider="openai", model_id="gpt-4")
+    ids = ["chatcmpl-tool-9f2c", "functions.read:0", "tool_0"]
+
+    def history():
+        out = []
+        for tool_id in ids:
+            out.append(
+                _assistant({"type": "toolCall", "id": tool_id, "name": "echo", "arguments": {}})
+            )
+            out.append(_tool_result(tool_id))
+        return out
+
+    first = normalize_tool_call_ids(history(), model)
+    second = normalize_tool_call_ids(history(), model)
+    new_ids = [m.content[0]["id"] for m in first[::2]]
+
+    assert new_ids == [m.content[0]["id"] for m in second[::2]]
+    assert [m.toolCallId for m in first[1::2]] == new_ids
+    assert len(set(new_ids)) == len(ids)
+    assert all(re.fullmatch(r"call_[0-9a-f]{24}", new_id) for new_id in new_ids)
+    anthropic = normalize_tool_call_ids(history(), Model(provider="anthropic", model_id="claude-3"))
+    assert anthropic[0].content[0]["id"] == "toolu_" + new_ids[0].removeprefix("call_")
+
+
 def test_downgrade_thinking_removes_blocks():
     model = Model(provider="openai", model_id="gpt-4", reasoning=False)
     messages = [

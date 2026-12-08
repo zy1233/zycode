@@ -233,7 +233,7 @@ agent_start → turn_start → message_start/end (user)
 | `@earendil-works/pi-ai` `streamSimple` | `langchain_stream` |
 | `AgentMessage` | `UserMessage` / `AssistantMessage` / `ToolResultMessage` + custom |
 | `Model.baseUrl` | `Model.base_url` |
-| `onPayload` / `onResponse` | `on_payload` / `on_response` |
+| `onPayload` / `onResponse` | `on_payload` / `on_response` (the `messages` of the payload are OpenAI-format dicts for `openai` and `deepseek`, LangChain messages for the other providers) |
 | `agent.prompt()` | `await agent.prompt()` |
 | `agent.continue()` | `await agent.continue_()` |
 

@@ -70,6 +70,21 @@ def test_default_coding_tools_prompt_structure():
     assert f"Current working directory: {_CWD}" in prompt
 
 
+def test_the_prompt_asks_for_independent_tool_calls_in_one_response():
+    """Fewer model calls (user's decision, 2026-12-08: as Claude Code asks of its model)."""
+    from pi_agent_cli.system_prompt import PARALLEL_TOOL_CALLS_GUIDELINE
+
+    tools = create_coding_tools(_CWD)
+    prompt = build_coding_agent_harness_system_prompt(
+        cwd=_CWD,
+        tools=tools,
+        active_tool_names=[tool.name for tool in tools],
+    )
+    assert prompt.count(f"- {PARALLEL_TOOL_CALLS_GUIDELINE}") == 1
+    no_tools = build_coding_agent_harness_system_prompt(cwd=_CWD, tools=[], active_tool_names=[])
+    assert PARALLEL_TOOL_CALLS_GUIDELINE not in no_tools
+
+
 def test_skills_appended_only_when_read_tool_active():
     skills = [
         Skill(

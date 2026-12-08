@@ -314,16 +314,76 @@ def test_the_window_reaches_the_model_only_when_it_is_declared():
     assert undeclared.context_window == Model(provider="mock", model_id="m1").context_window
 
 
-def test_compaction_keeps_its_defaults_when_there_is_no_window_or_the_window_is_large():
-    defaults = compaction_settings(ModelChoice(id="m"), auto_compact=False)
+def _start(settings, window: int) -> int:
+    """The context size above which the harness compacts (``should_compact``)."""
+    return window - settings.reserve_tokens
 
-    assert (defaults.reserve_tokens, defaults.keep_recent_tokens) == (16_384, 20_000)
-    assert defaults.auto_compact is False
-    for window in (65_536, 200_000, 1_000_000):
-        choice = ModelChoice(id="m", context_window=window)
-        settings = compaction_settings(choice, auto_compact=True)
-        assert (settings.reserve_tokens, settings.keep_recent_tokens) == (16_384, 20_000)
-        assert settings.auto_compact is True
+
+@pytest.mark.parametrize(
+    ("window", "start"),
+    [
+        # Claude Code's default: the window less 20,000 tokens for the answer and 13,000 more.
+        (200_000, 167_000),
+        (128_000, 96_000),  # a quarter of the window stays free (32,000 < 33,000)
+        (65_536, 49_152),
+        # A window over 400,000 tokens compacts as a window of 400,000 does (Claude Code: near
+        # 367,000 tokens for a model with a window of 1,000,000 tokens).
+        (1_000_000, 367_000),
+        (400_000, 367_000),
+    ],
+)
+def test_compaction_starts_where_claude_code_starts(window, start):
+    """The user's decision (2026-12-08): compact at Claude Code's default point.
+
+    Before, the agent kept the harness default of 16,384 free tokens (91.8% of 200,000 tokens,
+    98.4% of 1,000,000 tokens). A shorter context makes each LLM call faster.
+    """
+    settings = compaction_settings(ModelChoice(id="m", context_window=window), auto_compact=True)
+
+    assert _start(settings, window) == start
+    assert settings.keep_recent_tokens == 20_000
+    assert settings.auto_compact is True
+
+
+def test_a_choice_with_no_window_compacts_by_the_placeholder_of_the_core():
+    settings = compaction_settings(ModelChoice(id="m"), auto_compact=False)
+    placeholder = Model(provider="mock", model_id="m").context_window
+
+    assert placeholder == 128_000
+    assert _start(settings, placeholder) == 96_000
+    assert settings.keep_recent_tokens == 20_000
+    assert settings.auto_compact is False
+
+
+@pytest.mark.parametrize(
+    ("window", "auto_compact_window", "start"),
+    [
+        (1_000_000, 1_000_000, 967_000),  # Claude Code: "/autocompact 1M" gives about 967K
+        (1_000_000, 200_000, 167_000),
+        (200_000, 1_000_000, 167_000),  # the model's window stays the most
+    ],
+)
+def test_auto_compact_window_changes_the_most_context_before_compaction(
+    window, auto_compact_window, start
+):
+    settings = compaction_settings(
+        ModelChoice(id="m", context_window=window),
+        auto_compact=True,
+        auto_compact_window=auto_compact_window,
+    )
+
+    assert _start(settings, window) == start
+
+
+def test_auto_compact_window_is_read_from_agent_toml(tmp_path):
+    path = tmp_path / "agent.toml"
+    path.write_text("auto_compact_window = 1_000_000\n", encoding="utf-8")
+    assert load_config(tmp_path).auto_compact_window == 1_000_000
+
+    path.write_text('auto_compact_window = "big"\n', encoding="utf-8")
+    config = load_config(tmp_path)
+    assert config.auto_compact_window is None
+    assert any("auto_compact_window" in note for note in config.auto.notes)
 
 
 @pytest.mark.parametrize(
@@ -611,7 +671,7 @@ async def test_a_change_of_model_sends_the_count_again_with_the_new_window(tmp_p
     await say(agent, session_id)
     harness = agent._harnesses[session_id]
     assert [(u.used, u.size) for u in client.usage()] == [(12_000, 200_000)]
-    assert harness.compaction.reserve_tokens == 16_384
+    assert harness.compaction.reserve_tokens == 33_000  # compaction starts at 167,000 tokens
 
     await agent.set_config_option(config_id="model", session_id=session_id, value="small")
     assert [(u.used, u.size) for u in client.usage()][-1] == (12_000, 32_000)
@@ -623,7 +683,7 @@ async def test_a_change_of_model_sends_the_count_again_with_the_new_window(tmp_p
     sent = len(client.usage())
     await agent.set_config_option(config_id="model", session_id=session_id, value="unknown")
     assert len(client.usage()) == sent  # no window: nothing is sent, and nothing is guessed
-    assert harness.compaction.reserve_tokens == 16_384
+    assert harness.compaction.reserve_tokens == 32_000  # the placeholder of the core: 128,000
 
     await agent.set_config_option(config_id="model", session_id=session_id, value="mock")
     assert [(u.used, u.size) for u in client.usage()][-1] == (12_000, 200_000)
@@ -882,8 +942,8 @@ async def test_auto_compact_true_turns_it_on_for_a_model_with_no_window(tmp_path
     set the real window."""
     config = make_config(window=None, auto_compact=True)
 
-    over = await _compacts(tmp_path / "over", config, total=120_000, size=100_000)  # > 111,616
-    under = await _compacts(tmp_path / "under", config, total=100_000, size=100_000)
+    over = await _compacts(tmp_path / "over", config, total=100_000, size=100_000)  # > 96,000
+    under = await _compacts(tmp_path / "under", config, total=90_000, size=90_000)
 
     assert (over, under) == (True, False)
 

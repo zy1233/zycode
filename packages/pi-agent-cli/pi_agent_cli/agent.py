@@ -118,6 +118,7 @@ from pi_agent_cli.factory import (
     default_stream_fn,
     load_session_resources,
     model_for_choice,
+    start_stream_preload,
 )
 from pi_agent_cli.mcp_notice import ignored_mcp_servers_notice
 from pi_agent_cli.permission_modes import (
@@ -217,6 +218,7 @@ class PiAcpAgent(Agent):
         config: CliConfig | None = None,
         repo: JsonlSessionRepo | None = None,
         extensions: list[Any] | None = None,
+        warm_standby: bool = False,
     ) -> None:
         self._conn = None
         self._home_resolution = resolve_home(home)
@@ -228,6 +230,11 @@ class PiAcpAgent(Agent):
         # files of the home folder. Code that gives its own configuration or stream function
         # (tests, an embedding program) has other ways to set them.
         self._offers_setup = stream_fn is None and config is None
+        # A warm standby of zycode-daemon (``ZYCODE_WARM_STANDBY``) waits for a session after
+        # ``initialize``. It imports the LLM SDK of its model meanwhile, so the first prompt
+        # does not wait for it (``factory.start_stream_preload``). Only the default stream
+        # function imports that SDK.
+        self._preload_stream = warm_standby and stream_fn is None
         sessions_dir = self._home / "sessions"
         sessions_dir.mkdir(parents=True, exist_ok=True)
         self._repo = repo if repo is not None else JsonlSessionRepo(sessions_dir)
@@ -303,6 +310,9 @@ class PiAcpAgent(Agent):
         setup_method = (
             setup_auth_method(client_capabilities, self._home) if self._offers_setup else None
         )
+        if self._preload_stream:
+            self._preload_stream = False
+            start_stream_preload(self._config.provider)
         return InitializeResponse(
             protocol_version=min(protocol_version, PROTOCOL_VERSION),
             agent_capabilities=AgentCapabilities(
@@ -677,7 +687,9 @@ class PiAcpAgent(Agent):
         # Whether the agent compacts by itself, and the limits of compaction, depend on the
         # window of the model (``auto_compact_enabled``, ``compaction_settings``).
         harness.compaction = compaction_settings(
-            choice, auto_compact=auto_compact_enabled(self._config, choice)
+            choice,
+            auto_compact=auto_compact_enabled(self._config, choice),
+            auto_compact_window=self._config.auto_compact_window,
         )
         harness.get_api_key = api_key_for_choice(choice)
         self._session_models[session_id] = choice

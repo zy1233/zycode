@@ -179,6 +179,23 @@ def test_resolve_fallback_missing_langchain(monkeypatch):
         ls_mod.resolve_chat_model(Model(provider="google_genai", model_id="gemini-2.5-pro"))
 
 
+def test_preload_chat_model_imports_what_resolve_takes_for_each_provider(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(ls_mod, "reasoning_chat_openai", lambda: calls.append("openai"))
+    monkeypatch.setattr(ls_mod, "replaying_chat_deepseek", lambda: calls.append("deepseek"))
+    ls_mod.preload_chat_model("OpenAI")
+    ls_mod.preload_chat_model("deepseek")
+    assert calls == ["openai", "deepseek"]
+    # A package that is not installed raises, as it does in resolve_chat_model.
+    monkeypatch.setitem(sys.modules, "langchain_anthropic", None)
+    with pytest.raises(ImportError):
+        ls_mod.preload_chat_model("anthropic")
+    monkeypatch.setitem(sys.modules, "langchain", None)
+    monkeypatch.setitem(sys.modules, "langchain.chat_models", None)
+    with pytest.raises(ImportError):
+        ls_mod.preload_chat_model("google_genai")
+
+
 class _FakeThinkingModel:
     """Streams thinking (with signature) then text, Anthropic-style."""
 
@@ -790,3 +807,53 @@ def test_retry_delay_respects_retry_after():
 def test_retry_delay_backoff_is_capped():
     err = _FakeAPIError(503)
     assert ls_mod._retry_delay(err, 10, 1.0, 30.0) <= 30.0
+
+
+class _FakeWordsModel:
+    """Streams one word per chunk."""
+
+    async def astream(self, messages: Any):
+        for word in ("one ", "two ", "three"):
+            yield AIMessageChunk(content=word)
+
+
+@pytest.mark.asyncio
+async def test_each_event_keeps_the_text_it_had(monkeypatch):
+    """The events carry shallow copies; a later delta does not change the copy of an earlier one.
+
+    Both the adapter's events and the loop's ``message_update`` events are checked.
+    """
+    from pi_agent_core.adapters.langchain_convert import default_convert_to_llm
+    from pi_agent_core.agent_loop import run_agent_loop
+    from pi_agent_core.messages import UserMessage
+    from pi_agent_core.types import AgentContext, AgentLoopConfig
+
+    monkeypatch.setattr(ls_mod, "resolve_chat_model", lambda *a, **k: _FakeWordsModel())
+    model = Model(provider="anthropic", model_id="claude-x")
+    expected = ["one ", "one two ", "one two three"]
+
+    stream = await ls_mod.langchain_stream(
+        model, LlmContext(system_prompt=None, messages=[]), StreamOptions()
+    )
+    adapter_events = [e async for e in stream]
+    texts = [e.partial.content[-1]["text"] for e in adapter_events if e.type == "text_delta"]
+    assert texts == expected
+
+    loop_events: list = []
+
+    async def emit(event: Any) -> None:
+        loop_events.append(event)
+
+    await run_agent_loop(
+        [UserMessage(content="go", timestamp=1)],
+        AgentContext(system_prompt="", messages=[], tools=[]),
+        AgentLoopConfig(model=model, convert_to_llm=default_convert_to_llm),
+        emit,
+        stream_fn=ls_mod.langchain_stream,
+    )
+    texts = [
+        e.message.content[-1]["text"]
+        for e in loop_events
+        if e.type == "message_update" and e.assistant_message_event.type == "text_delta"
+    ]
+    assert texts == expected

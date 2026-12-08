@@ -127,7 +127,7 @@ impl DaemonState {
         let cfg = self.python_worker.clone();
         let home = self.home.clone();
         *guard = Some(tokio::spawn(async move {
-            PreparedPythonChild::spawn_and_initialize(&cfg, &home).await
+            PreparedPythonChild::spawn_standby(&cfg, &home).await
         }));
     }
 

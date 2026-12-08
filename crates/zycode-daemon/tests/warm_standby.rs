@@ -26,7 +26,7 @@ def record(event, extra=None):
         handle.write(json.dumps(entry) + "\n")
         handle.flush()
 
-record("start")
+record("start", {"standby": os.environ.get("ZYCODE_WARM_STANDBY")})
 session_seq = 0
 for raw_line in sys.stdin:
     line = raw_line.strip()
@@ -70,6 +70,21 @@ for raw_line in sys.stdin:
 struct LogEvent {
     event: String,
     pid: u32,
+    #[serde(default)]
+    extra: Option<serde_json::Value>,
+}
+
+/// The value of `ZYCODE_WARM_STANDBY` that the child `pid` started with.
+fn standby_flag(log_path: &Path, pid: u32) -> Option<String> {
+    read_events(log_path)
+        .into_iter()
+        .find(|e| e.pid == pid && e.event == "start")
+        .and_then(|e| e.extra)
+        .and_then(|extra| {
+            extra
+                .get("standby")
+                .and_then(|v| v.as_str().map(str::to_owned))
+        })
 }
 
 fn read_events(log_path: &Path) -> Vec<LogEvent> {
@@ -141,10 +156,14 @@ async fn warm_standby_prewarms_reuses_invalidates_and_cleans_up() {
         python_worker: PythonWorkerConfig {
             program: python_bin.to_owned(),
             args: vec![script_path.to_string_lossy().into_owned()],
-            extra_env: vec![(
-                "STUB_LOG".to_owned(),
-                log_path.to_string_lossy().into_owned(),
-            )],
+            extra_env: vec![
+                (
+                    "STUB_LOG".to_owned(),
+                    log_path.to_string_lossy().into_owned(),
+                ),
+                // Only a standby child may have it, whatever the worker configuration says.
+                ("ZYCODE_WARM_STANDBY".to_owned(), "1".to_owned()),
+            ],
         },
         ..DaemonConfig::default()
     };
@@ -172,6 +191,10 @@ async fn warm_standby_prewarms_reuses_invalidates_and_cleans_up() {
             .count(),
         0
     );
+
+    // A standby child is told that it is one (`WARM_STANDBY_ENV`), so it can import its LLM SDK
+    // while it waits.
+    assert_eq!(standby_flag(&log_path, first_pid).as_deref(), Some("1"));
 
     // 2. Invalid permission mode must fail BEFORE consuming the pre-warmed standby child.
     let bad_err = daemon
@@ -278,6 +301,11 @@ async fn warm_standby_prewarms_reuses_invalidates_and_cleans_up() {
     );
     #[cfg(unix)]
     wait_for_pid_exit(second_pid, Duration::from_secs(3)).await;
+    // The replenished standby children have the variable; the child started for sess-2 at once
+    // does not, although the worker configuration sets it.
+    assert_eq!(standby_flag(&log_path, second_pid).as_deref(), Some("1"));
+    assert_eq!(standby_flag(&log_path, fourth_pid).as_deref(), Some("1"));
+    assert_eq!(standby_flag(&log_path, third_pid), None);
 
     // 5. Daemon shutdown must terminate idle standby fourth_pid cleanly.
     daemon.shutdown().await;

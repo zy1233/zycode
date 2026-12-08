@@ -46,6 +46,9 @@ _STOP_SIGNALS = tuple(
 # child whatever killed its parent, SIGKILL included.
 PARENT_PID_ENV = "PI_AGENT_PARENT_PID"
 PARENT_POLL_SECONDS = 0.5
+# zycode-daemon starts one agent before a session needs it (its warm standby) and sets this
+# variable to 1 on it (`WARM_STANDBY_ENV` in `crates/zycode-daemon/src/engine.rs`).
+WARM_STANDBY_ENV = "ZYCODE_WARM_STANDBY"
 
 
 class _StopRequest:
@@ -170,7 +173,10 @@ async def _print_main(
 async def _amain() -> None:
     from pi_agent_cli.agent import PiAcpAgent
 
-    await serve(PiAcpAgent())
+    # Set by zycode-daemon on a warm standby agent only. Removed, so that nothing this process
+    # starts (a tool, a nested agent) takes itself for one.
+    warm_standby = os.environ.pop(WARM_STANDBY_ENV, None) == "1"
+    await serve(PiAcpAgent(warm_standby=warm_standby))
 
 
 def _build_parser() -> argparse.ArgumentParser:

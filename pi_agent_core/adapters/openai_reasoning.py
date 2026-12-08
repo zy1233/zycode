@@ -73,6 +73,27 @@ def _extract_reasoning_details(details: Any) -> str:
     return "".join(parts)
 
 
+def delta_reasoning(delta: dict[str, Any]) -> tuple[str, bool]:
+    """The thinking of one streamed *delta* of a gateway, and whether Google marks it a thought.
+
+    The thinking is ``""`` when the delta has none. ``keep_streamed_reasoning`` (the LangChain
+    path) and ``openai_native`` (the path without LangChain messages) both read a delta here.
+    """
+    google_thought = False
+    extra_content = delta.get("extra_content")
+    if isinstance(extra_content, dict):
+        google = extra_content.get("google")
+        if isinstance(google, dict) and google.get("thought") is True:
+            google_thought = True
+
+    for key in _DELTA_KEYS:
+        value = delta.get(key)
+        if isinstance(value, str) and value:
+            return value, google_thought
+
+    return _extract_reasoning_details(delta.get("reasoning_details")), google_thought
+
+
 def keep_streamed_reasoning(chunk: Any, generation_chunk: Any) -> None:
     """Copy the thinking of one streamed *chunk* into *generation_chunk*, in place.
 
@@ -92,21 +113,11 @@ def keep_streamed_reasoning(chunk: Any, generation_chunk: Any) -> None:
     if not isinstance(delta, dict):
         return
 
-    extra_content = delta.get("extra_content")
-    if isinstance(extra_content, dict):
-        google = extra_content.get("google")
-        if isinstance(google, dict) and google.get("thought") is True:
-            message.additional_kwargs[GOOGLE_THOUGHT_FLAG] = True
-
-    for key in _DELTA_KEYS:
-        value = delta.get(key)
-        if isinstance(value, str) and value:
-            message.additional_kwargs[REASONING_CONTENT] = value
-            return
-
-    details_text = _extract_reasoning_details(delta.get("reasoning_details"))
-    if details_text:
-        message.additional_kwargs[REASONING_CONTENT] = details_text
+    thinking, google_thought = delta_reasoning(delta)
+    if google_thought:
+        message.additional_kwargs[GOOGLE_THOUGHT_FLAG] = True
+    if thinking:
+        message.additional_kwargs[REASONING_CONTENT] = thinking
 
 
 def _partial_tag_suffix_len(text: str, tag: str) -> int:

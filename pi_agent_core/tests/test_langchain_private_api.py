@@ -138,3 +138,29 @@ def test_deepseek_adapter_class_still_overrides_the_method():
     adapter_class = replaying_chat_deepseek()
     assert issubclass(adapter_class, chat_deepseek)
     assert "_get_request_payload" in vars(adapter_class)
+
+
+def test_the_path_without_langchain_messages_finds_its_parts():
+    """``openai_native`` uses LangChain's own helpers, so that its request is LangChain's.
+
+    Without one of them, every request of ``openai`` and ``deepseek`` goes through LangChain
+    again: nothing fails, but the agent is slower. This test fails instead and names the part.
+    Read the new code of the part, change ``openai_native`` to match, and then this list.
+    """
+    pytest.importorskip("langchain_openai")
+    from langchain_openai.chat_models import _client_utils, base
+
+    from pi_agent_core.adapters.openai_native import _langchain_parts
+
+    for module, name in (
+        (base, "_create_usage_metadata"),
+        (base, "_handle_openai_bad_request"),
+        (base, "_handle_openai_api_error"),
+        (_client_utils, "_await_stream_open"),
+        (_client_utils, "_astream_with_chunk_timeout"),
+    ):
+        assert callable(getattr(module, name, None)), f"{module.__name__} has no `{name}` any more"
+    for name in ("_use_responses_api", "_should_stream_usage", "_get_request_payload"):
+        _method(base.BaseChatOpenAI, name)
+    assert "stream_chunk_timeout" in base.BaseChatOpenAI.model_fields
+    assert _langchain_parts() is not None
