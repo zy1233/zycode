@@ -57,7 +57,7 @@
 | `pi-mcp-py` | **稳定** | [PyPI](https://pypi.org/project/pi-mcp-py/)（自 0.6.0 起） |
 | `pi-codemode-py` | **稳定** | [PyPI](https://pypi.org/project/pi-codemode-py/)（自 1.1.0 起） |
 | `pi-computer-use-py` | **Alpha** | [PyPI](https://pypi.org/project/pi-computer-use-py/)（自 1.4.0 起；可选的 `cua-driver` 桌面自动化，默认关闭；macOS、Windows 与 Linux 上针对真实 `cua-driver` 的实机 GUI 自动化尚未验收） |
-| `pi-chat-gateway-py`（`zycode-chat`） | **Alpha** | [PyPI](https://pypi.org/project/pi-chat-gateway-py/)（自 1.3.0 起；飞书 / Lark、Slack 与企业微信；Slack 与企业微信尚未在真实的工作区或租户中运行过） |
+| `pi-chat-gateway-py`（`zycode-chat`） | **Alpha** | [PyPI](https://pypi.org/project/pi-chat-gateway-py/)（自 1.3.0 起；飞书 / Lark、Slack 与企业微信；Slack 尚未在真实的工作区中运行过；企业微信的连接与卡片显示在真实租户上试过，Windows） |
 | `zycode` 桌面应用（含 `zycode-daemon`） | **Alpha** | [zycode.dev](https://zycode.dev/zh/#apps)（`dl.zycode.dev`，最新版）· [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64、macOS arm64、Windows x86_64 安装程序；未签名；中日韩输入法尚未在真实桌面上验收） |
 | `zycode-daemon` | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64 与可选的 VS Code Agents 窗口 AHP 端点） |
 | `pi-rust`（Rust 版 ACP 智能体） | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64；暂无 Auto 模式、技能、MCP、`workflow` 与 `codemode`） |
