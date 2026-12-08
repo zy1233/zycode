@@ -303,6 +303,7 @@ question and records the answer.
   已定，H2 之后提示去信任：在未信任的文件夹里 `createSession` 时，host 请 client 显示信任提示（`vscode/requestWorkspaceTrust`，section 15）（用户，2026-12-06）。
 - **D6.** Folder picker boundary. 已定，the home directory, read-only（用户，2026-12-05）。
   已定，改为 home + 已信任的文件夹 + 会话的工作目录，仍只读，以修复 home 之外的真实路径在 VS Code 里显示"不存在"（用户，2026-12-08；section 20）。
+  已定，起始文件夹（`ahp-folder.json`）也算进浏览范围（用户，2026-12-08；section 20）。
 - **D7.** AHP version. 已定，implement against the Rust crates 1.1.0 (AHP
   1.1.0), then check VS Code 1.149（用户，2026-12-05）。
 
@@ -1117,11 +1118,11 @@ path shows as "does not exist". The user also asked for a dialog to choose the f
 | Extension: the folder of the editor window | While `zycode.agentsWindow.enabled` is on, in a local window that has the focus: at a refresh, at focus, and when the workspace folders change, the first `file:` workspace folder is written to `ahp-folder.json` (no write when it is the same). The Agents window writes nothing (it is told apart by `chat.remoteAgentHosts` being registered, as in section 18). The last window wins |
 | Extension: the dialog | Command `zycode.chooseAgentsWindowFolder` ("Choose the folder for the Agents window..."): `vscode.window.showOpenDialog` for one folder, starting in the start folder, and the choice is written to `ahp-folder.json`. In the Agents window it offers **Reload window** (`workbench.action.reloadWindow`), because VS Code reads `defaultDirectory` only when it connects. In a remote window, or with the setting off, it says why and writes nothing |
 
-Open (not decided): the start folder in the folder picker's boundary. The user chose home,
-trusted folders and the folders of sessions; the start folder was added in this change so that
-the picker can open a folder outside the home directory that is not yet trusted. It is a folder
-that the user opened in VS Code or chose in the dialog, and only its names and metadata are
-shown. Removing it from `AhpHub::browse_roots` is one line.
+The start folder in the folder picker's boundary. The user chose home, trusted folders and the
+folders of sessions; the start folder was added in this change so that the picker can open a
+folder outside the home directory that is not yet trusted. It is a folder that the user opened in
+VS Code or chose in the dialog, and only its names and metadata are shown.
+已定，起始文件夹也算进文件夹选择器的浏览范围（用户，2026-12-08）。
 
 **Limits.** The user still confirms the folder in the picker once: VS Code gives no way for a
 host to select a session folder or to show the system dialog in its picker. A start folder
