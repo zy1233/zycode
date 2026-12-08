@@ -36,7 +36,15 @@ max_turns = 200
 # Does the agent compact the context by itself when it is nearly full? Unset: yes when the model
 # has a `context_window` (below) or `max_turns` is 30 or more. `false` turns it off. `true` turns
 # it on for a model with no `context_window` too (the agent then assumes 128,000 tokens).
+# Compaction starts where Claude Code starts it: at the window less 33,000 tokens (20,000 for the
+# answer and a buffer of 13,000), so at 167,000 tokens of a 200,000-token window, and a larger
+# window compacts as a window of 400,000 tokens does (at 367,000 tokens). A small window keeps a
+# quarter of itself free instead.
 # auto_compact = true
+# The most context before compaction, in tokens, whatever the window of the model. Unset:
+# 400,000. Compaction starts 33,000 tokens below it: 1000000 gives 967,000 tokens for a model with
+# a window of 1,000,000 tokens.
+# auto_compact_window = 1000000
 
 [model]
 provider = "deepseek"

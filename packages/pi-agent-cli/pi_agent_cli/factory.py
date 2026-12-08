@@ -107,25 +107,40 @@ def auto_compact_enabled(config: CliConfig, choice: ModelChoice) -> bool:
     return choice.context_window is not None
 
 
-def compaction_settings(choice: ModelChoice, *, auto_compact: bool) -> CompactionSettings:
+# Where compaction starts, as in Claude Code (2026-12): the context is compacted when it reaches
+# the auto-compact window less the room for the model's answer (20,000 tokens) and a buffer
+# (13,000 tokens). The window is the model's context window, but at most 400,000 tokens: a model
+# with a window of 1,000,000 tokens compacts near 367,000 tokens. ``auto_compact_window`` in
+# agent.toml changes the most (Claude Code: ``CLAUDE_CODE_AUTO_COMPACT_WINDOW``).
+AUTO_COMPACT_WINDOW = 400_000
+AUTO_COMPACT_RESERVE = 20_000 + 13_000
+
+
+def compaction_settings(
+    choice: ModelChoice, *, auto_compact: bool, auto_compact_window: int | None = None
+) -> CompactionSettings:
     """Compaction limits for ``choice``.
 
-    The defaults of the harness keep 16,384 tokens free (``reserve_tokens``) and keep the last
-    20,000 tokens as they are (``keep_recent_tokens``). They fit a window of about 64,000
-    tokens or more. In a smaller window the limit for compaction falls below the part that is
-    kept, and compaction would run again after every turn. So for a choice with a declared
-    ``context_window`` the two numbers are cut to a share of the window (a quarter and a
-    third); a large window keeps the defaults. A choice with no window keeps the defaults:
-    its window is the placeholder of the core (``model_for_choice``).
+    Compaction starts when the context is larger than the auto-compact window, which is the
+    model's window but not more than ``auto_compact_window`` (``AUTO_COMPACT_WINDOW`` when it is
+    not set), less ``AUTO_COMPACT_RESERVE``. That is Claude Code's default: 167,000 tokens of a
+    200,000-token window (83.5%), and about 367,000 tokens of a 1,000,000-token window.
+
+    A small window keeps a share of itself instead: at most a quarter of the window stays free,
+    and at most a third is kept as it is (``keep_recent_tokens``, 20,000 tokens or less). Without
+    these shares, the limit for compaction of a small window falls below the part that is kept,
+    and compaction would run again after every turn. A choice with no window uses the
+    placeholder of the core (``model_for_choice``), as the harness does.
     """
-    window = choice.context_window
-    if window is None:
-        return CompactionSettings(auto_compact=auto_compact)
+    window = choice.context_window or Model(provider="mock", model_id="m").context_window
+    compact_window = min(window, auto_compact_window or AUTO_COMPACT_WINDOW)
+    start = max(1, compact_window - min(AUTO_COMPACT_RESERVE, compact_window // 4))
     defaults = CompactionSettings()
     return CompactionSettings(
         auto_compact=auto_compact,
-        reserve_tokens=max(1, min(defaults.reserve_tokens, window // 4)),
-        keep_recent_tokens=max(1, min(defaults.keep_recent_tokens, window // 3)),
+        # The harness compacts when the context is larger than ``window - reserve_tokens``.
+        reserve_tokens=max(1, window - start),
+        keep_recent_tokens=max(1, min(defaults.keep_recent_tokens, compact_window // 3)),
     )
 
 
@@ -371,7 +386,11 @@ async def create_session_harness(
         system_prompt=system_prompt_callback,
         thinking_level=level,
         max_turns=config.max_turns,
-        compaction=compaction_settings(choice, auto_compact=auto_compact),
+        compaction=compaction_settings(
+            choice,
+            auto_compact=auto_compact,
+            auto_compact_window=config.auto_compact_window,
+        ),
         auto_discover_extensions=True,
         trust_project_extensions=(
             trust.trusted if trust is not None else project_extensions_trusted(config, cwd_s)

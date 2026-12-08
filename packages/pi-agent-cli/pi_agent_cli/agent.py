@@ -677,7 +677,9 @@ class PiAcpAgent(Agent):
         # Whether the agent compacts by itself, and the limits of compaction, depend on the
         # window of the model (``auto_compact_enabled``, ``compaction_settings``).
         harness.compaction = compaction_settings(
-            choice, auto_compact=auto_compact_enabled(self._config, choice)
+            choice,
+            auto_compact=auto_compact_enabled(self._config, choice),
+            auto_compact_window=self._config.auto_compact_window,
         )
         harness.get_api_key = api_key_for_choice(choice)
         self._session_models[session_id] = choice

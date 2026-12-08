@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import secrets
-import string
+import hashlib
 
 from pi_agent_core.messages import (
     AssistantMessage,
@@ -16,11 +15,15 @@ from pi_agent_core.messages import (
 )
 from pi_agent_core.types import Model
 
-_ALPHANUM = string.ascii_lowercase + string.digits
 
+def _stable_suffix(tool_id: str, length: int = 24) -> str:
+    """A suffix made from *tool_id* itself (lowercase hex).
 
-def _random_suffix(length: int = 24) -> str:
-    return "".join(secrets.choice(_ALPHANUM) for _ in range(length))
+    The same id gets the same suffix in each request, so the history of a session gives the
+    same request prefix from one call to the next, and the prompt cache of a provider can use
+    it. A random suffix gave a new prefix for each request.
+    """
+    return hashlib.sha256(tool_id.encode("utf-8")).hexdigest()[:length]
 
 
 def _is_openai_tool_id(tool_id: str) -> bool:
@@ -45,7 +48,7 @@ def _rewrite_tool_id(tool_id: str, target_prefix: str) -> str:
     else:
         suffix = tool_id.removeprefix("toolu_") if _is_anthropic_tool_id(tool_id) else tool_id
     if not suffix or suffix == tool_id:
-        suffix = _random_suffix()
+        suffix = _stable_suffix(tool_id)
     return f"{target_prefix}{suffix}"
 
 
