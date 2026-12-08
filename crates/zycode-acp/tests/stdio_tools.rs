@@ -1259,18 +1259,33 @@ async fn a_damaged_line_from_another_writer_stops_the_next_turn() {
     assert_eq!(client.close().await, 0);
 }
 
-/// A project with a prompt file of its own, and a client that answers questions with
-/// `answer`: its session id after `session/new`.
+/// The model requests of a [`project_session`].
+type Requests = Arc<Mutex<Vec<Value>>>;
+
+/// A project (a git repository, when `git` is there) with a prompt file of its own, and a
+/// client that answers questions with `answer`: its session id after `session/new`.
 async fn project_session(
     answer: Value,
     env: &[(&str, &str)],
-) -> (Client, tempfile::TempDir, std::path::PathBuf, String) {
-    let (url, _requests) = fake_model(vec![text_reply("done"), text_reply("again")]).await;
+) -> (
+    Client,
+    tempfile::TempDir,
+    std::path::PathBuf,
+    String,
+    Requests,
+) {
+    let (url, requests) = fake_model(vec![text_reply("done"), text_reply("again")]).await;
     let home = tempfile::tempdir().unwrap();
     agent_toml(home.path(), &url, "ask");
     let work = home.path().join("work");
     std::fs::create_dir_all(work.join(".pi")).unwrap();
     std::fs::write(work.join(".pi/SYSTEM.md"), "project prompt\n").unwrap();
+    let _ = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(&work)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
     let mut client = Client::spawn_with_env(home.path(), answer, env);
     client
         .call("initialize", json!({"protocolVersion": 1}))
@@ -1279,7 +1294,24 @@ async fn project_session(
         .call("session/new", json!({"cwd": work, "mcpServers": []}))
         .await;
     let session = new["result"]["sessionId"].as_str().unwrap().to_string();
-    (client, home, work, session)
+    (client, home, work, session, requests)
+}
+
+/// The system prompt of a model request (OpenAI format).
+fn system_prompt_of(request: &Value) -> String {
+    request["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn has_git() -> bool {
+    std::process::Command::new("git")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 fn agent_texts(client: &Client, session: &str) -> Vec<String> {
@@ -1304,7 +1336,7 @@ fn agent_texts(client: &Client, session: &str) -> Vec<String> {
 async fn a_project_question_comes_after_the_response_and_a_yes_is_remembered() {
     // Invariant 9: the project's prompt file waits for trust. The question goes out after the
     // response of `session/new`, and the first prompt waits for the answer.
-    let (mut client, home, work, session) = project_session(
+    let (mut client, home, work, session, requests) = project_session(
         json!({"outcome": "selected", "optionId": "trust-project"}),
         &[],
     )
@@ -1363,6 +1395,12 @@ async fn a_project_question_comes_after_the_response_and_a_yes_is_remembered() {
             .starts_with("sha256:")
     );
     assert_eq!(record["resources"], json!(["prompt: .pi/SYSTEM.md"]));
+    // The project's prompt file is the system prompt now, and `git` ran for `<git_status>`.
+    let system = system_prompt_of(&requests.lock().unwrap()[0]);
+    assert!(system.starts_with("project prompt\n"), "{system}");
+    if has_git() {
+        assert!(system.contains("<git_status>\n"), "{system}");
+    }
 
     // A second session in the same unchanged project is not asked again.
     client.seen.clear();
@@ -1383,7 +1421,7 @@ async fn a_project_question_comes_after_the_response_and_a_yes_is_remembered() {
 
 #[tokio::test]
 async fn a_declined_project_runs_without_its_files_and_says_so() {
-    let (mut client, home, work, session) = project_session(
+    let (mut client, home, work, session, requests) = project_session(
         json!({"outcome": "selected", "optionId": "dont-trust-project"}),
         &[],
     )
@@ -1410,12 +1448,20 @@ async fn a_declined_project_runs_without_its_files_and_says_so() {
         "{notice}"
     );
     assert!(!home.path().join("agent/trust.json").exists());
+    // Without trust: neither the project's prompt file nor `git` (whose `core.fsmonitor` in
+    // the project's own `.git/config` could run a program).
+    let system = system_prompt_of(&requests.lock().unwrap()[0]);
+    assert!(
+        system.starts_with("You are an expert coding assistant"),
+        "{system}"
+    );
+    assert!(!system.contains("project prompt") && !system.contains("<git_status>"));
     assert_eq!(client.close().await, 0);
 }
 
 #[tokio::test]
 async fn cancel_ends_a_prompt_that_waits_for_the_project_question() {
-    let (mut client, _home, _work, session) =
+    let (mut client, _home, _work, session, _requests) =
         project_session(json!({"outcome": "cancelled"}), &[]).await;
     // The question is out and not answered: this client reads it but says nothing.
     client.next_id += 1;
@@ -1447,7 +1493,7 @@ async fn cancel_ends_a_prompt_that_waits_for_the_project_question() {
 
 #[tokio::test]
 async fn the_trust_override_asks_nothing() {
-    let (mut client, _home, _work, session) = project_session(
+    let (mut client, _home, _work, session, requests) = project_session(
         json!({"outcome": "cancelled"}),
         &[("PI_TRUST_PROJECT_EXTENSIONS", "1")],
     )
@@ -1460,6 +1506,7 @@ async fn the_trust_override_asks_nothing() {
             .iter()
             .any(|m| m["method"] == "session/request_permission")
     );
+    assert!(system_prompt_of(&requests.lock().unwrap()[0]).starts_with("project prompt\n"));
     assert_eq!(client.close().await, 0);
 }
 

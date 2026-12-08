@@ -59,4 +59,6 @@ toml_edit = "0.22"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v7", "v4", "serde"] }
+# The frontmatter of a skill (`SKILL.md`), which pi-python reads with `yaml.safe_load`.
+yaml-rust2 = "0.13"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }

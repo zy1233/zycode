@@ -4,6 +4,7 @@
 pub mod file_lock;
 pub mod repo;
 pub mod session;
+pub mod skills;
 pub mod time;
 
 pub use repo::{SessionPage, SessionRepo, decode_cursor, encode_cursor, session_title, updated_at};

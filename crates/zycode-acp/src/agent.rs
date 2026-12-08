@@ -17,9 +17,10 @@ use zycode_core::{
 use zycode_harness::{Session, SessionRepo, convert_to_llm, decode_cursor, encode_cursor};
 
 use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, load_config};
+use crate::git_context::{budget, format_git_status, snapshot_git_context};
 use crate::projection::{Projector, project_replay, tool_kind};
 use crate::rpc::{Connection, RpcError, RpcResult};
-use crate::system_prompt::{build_system_prompt, discover_context_files};
+use crate::system_prompt::{build_system_prompt, load_prompt_options};
 use crate::trust::{
     NoticeReason, ProjectTrustDecision, TrustReason, TrustStore, decide_project_trust,
     notice_reason, project_key, realpath, skipped_project_resources, trust_explanation,
@@ -48,6 +49,10 @@ struct SessionState {
     /// One permission question at a time per session.
     asking: tokio::sync::Mutex<()>,
     trust: SessionTrust,
+    /// The system prompt, built at the first turn and kept for the session (a stable prefix
+    /// for the provider's prompt cache), as the harness keeps it; a change of model, thinking
+    /// level or trust builds it again (`invalidate_system_prompt_cache`).
+    system_prompt: tokio::sync::Mutex<Option<String>>,
 }
 
 /// One session's standing on its project's prompt files and skills (`_SessionTrust`).
@@ -502,6 +507,7 @@ impl Agent {
             thinking: Mutex::new(saved_level.unwrap_or(config.thinking_level)),
             asking: tokio::sync::Mutex::new(()),
             trust: SessionTrust::new(trust),
+            system_prompt: tokio::sync::Mutex::new(None),
         });
         let old = self.sessions.lock().unwrap().insert(id, state.clone());
         if let Some(old) = old {
@@ -754,6 +760,7 @@ impl Agent {
                     .append_model_change(&choice.provider, &choice.id)
                     .map_err(|e| write_error(&id, &e))?;
                 *state.model_id.lock().unwrap() = choice.id.clone();
+                *state.system_prompt.lock().await = None;
             }
             "thinking_level" => {
                 let Some(level) = ThinkingLevel::parse(text) else {
@@ -768,6 +775,7 @@ impl Agent {
                     .append_thinking_level_change(level.as_str())
                     .map_err(|e| write_error(&id, &e))?;
                 *state.thinking.lock().unwrap() = level;
+                *state.system_prompt.lock().await = None;
             }
             "mode" => {
                 self.select_mode(&state, text, json!({"configId": config_id, "value": value}))?
@@ -1017,6 +1025,7 @@ impl Agent {
         }
         state.trust.set_why(None);
         state.trust.trusted.store(true, Ordering::SeqCst);
+        *state.system_prompt.lock().await = None;
         Ok(())
     }
 
@@ -1088,6 +1097,14 @@ impl Agent {
         if token.is_cancelled() {
             return Ok(json!({"stopReason": "cancelled"}));
         }
+        let tools = zycode_tools::coding_tools(&state.cwd);
+        let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        // A prompt file that is there and cannot be read fails the prompt before anything is
+        // written, as the exception of the prompt callback does in Python.
+        let system_prompt = self
+            .system_prompt(&state, &tool_names)
+            .await
+            .map_err(|e| RpcError::internal(format!("could not build the system prompt: {e}")))?;
         // One writer per session file (X11): the turn holds the file from start to end, after it
         // took in what another process wrote.
         let path = turn.state.inner.lock().await.file.path().to_path_buf();
@@ -1096,7 +1113,13 @@ impl Agent {
             .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?;
         self.take_in_other_writes(&turn.state).await?;
         let result = self
-            .run_prompt(&turn.state, prompt_message(&turn.blocks), token.clone())
+            .run_prompt(
+                &turn.state,
+                prompt_message(&turn.blocks),
+                tools,
+                system_prompt,
+                token.clone(),
+            )
             .await;
         drop(turn);
         // A write that failed stopped the turn (`persist`): the client learns that the chat is
@@ -1117,6 +1140,8 @@ impl Agent {
         self: &Arc<Self>,
         state: &Arc<SessionState>,
         user: UserMessage,
+        tools: Vec<Arc<dyn zycode_core::AgentTool>>,
+        system_prompt: String,
         token: CancellationToken,
     ) -> Result<&'static str, LoopError> {
         let config = self.config();
@@ -1137,13 +1162,6 @@ impl Agent {
         } else {
             self.stream_fn.clone()
         };
-        let tools = zycode_tools::coding_tools(&state.cwd);
-        let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-        let system_prompt = build_system_prompt(
-            &state.cwd,
-            &tool_names,
-            &discover_context_files(&state.cwd, &config.home),
-        );
         let messages = state.inner.lock().await.messages.clone();
         let context = AgentContext {
             system_prompt,
@@ -1196,6 +1214,36 @@ impl Agent {
         }
         let (stop, error) = sink.last_stop.lock().unwrap().clone();
         Ok(stop_reason(stop, error.as_deref()))
+    }
+
+    /// The session's system prompt: the kept one, else built now (prompt files and skills on
+    /// a blocking thread; `<git_status>` only in a trusted project, Invariant 9).
+    async fn system_prompt(&self, state: &SessionState, tools: &[&str]) -> Result<String, String> {
+        let mut kept = state.system_prompt.lock().await;
+        if let Some(prompt) = kept.as_ref() {
+            return Ok(prompt.clone());
+        }
+        let config = self.config();
+        let trusted = state.trust.trusted();
+        let cwd = realpath(&state.cwd);
+        let mut options = {
+            let (cwd, config) = (cwd.clone(), config.clone());
+            tokio::task::spawn_blocking(move || load_prompt_options(&cwd, &config, trusted))
+                .await
+                .map_err(|e| e.to_string())??
+        };
+        if config.git_enabled && trusted {
+            options.git_status = snapshot_git_context(
+                &cwd,
+                budget(config.git_timeout_seconds),
+                config.git_max_status_lines,
+            )
+            .await
+            .map(|snapshot| format_git_status(&snapshot));
+        }
+        let prompt = build_system_prompt(&cwd, tools, &options);
+        *kept = Some(prompt.clone());
+        Ok(prompt)
     }
 
     async fn ask_permission(

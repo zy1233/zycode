@@ -1,10 +1,19 @@
-//! The system prompt (`pi_agent_cli/system_prompt.py`, `context_files.py`).
+//! The system prompt (`pi_agent_cli/system_prompt.py`, `context_files.py`,
+//! `prompt_options.py`, and the skills of `factory.load_session_resources`).
 //!
-//! Differences from `pi-python` (plan §6): no pi documentation lines (pi-rust ships no docs),
-//! no skills, no `<git_status>` block, no custom or appended prompt files yet.
+//! Differences from `pi-python` (plan §6 item 2): no pi documentation lines (pi-rust ships no
+//! docs), no built-in skills.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+
+use zycode_harness::skills::{Skill, format_skills_for_system_prompt, load_skills, posix_path};
+
+use crate::config::AgentConfig;
+use crate::trust::{
+    APPEND_SYSTEM_PROMPT_FILE, SYSTEM_PROMPT_FILE, expand_config_path, expand_user,
+    is_project_relative_path, realpath,
+};
 
 const CONTEXT_FILENAMES: [&str; 5] = [
     "AGENTS.override.md",
@@ -28,6 +37,7 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
                 "Use edit for precise changes (edits[].oldText must match exactly)",
                 "When changing multiple separate locations in one file, use one edit call with multiple entries in edits[] instead of multiple edit calls",
                 "Each edits[].oldText is matched against the original file, not after earlier edits are applied. Do not emit overlapping or nested edits. Merge nearby changes into one edit.",
+                "Keep edits[].oldText as small as possible while still being unique in the file. Do not pad with large unchanged regions.",
             ],
         ),
         "write" => (
@@ -44,6 +54,7 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
     })
 }
 
+#[derive(Debug, Clone)]
 pub struct ContextFile {
     pub path: PathBuf,
     pub content: String,
@@ -93,7 +104,7 @@ pub fn discover_context_files(cwd: &Path, home: &Path) -> Vec<ContextFile> {
         if !path.is_file() || !seen.insert(identity(&path)) {
             return;
         }
-        if let Ok(content) = std::fs::read_to_string(&path) {
+        if let Ok(content) = read_text(&path) {
             let path = dunce::canonicalize(&path).unwrap_or(path);
             files.push(ContextFile { path, content });
         }
@@ -118,8 +129,198 @@ fn xml_escape_attr(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-pub fn build_system_prompt(cwd: &Path, tools: &[&str], context_files: &[ContextFile]) -> String {
+/// `Path.read_text(encoding="utf-8")`: UTF-8, with `\r\n` and `\r` read as `\n`.
+fn read_text(path: &Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8(bytes)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// What the prompt is built from besides the tools (`BuildSystemPromptOptions`).
+#[derive(Debug, Clone, Default)]
+pub struct PromptOptions {
+    pub custom_prompt: Option<String>,
+    pub append_system_prompt: Option<String>,
+    pub context_files: Vec<ContextFile>,
+    pub skills: Vec<Skill>,
+    pub git_status: Option<String>,
+}
+
+/// `_load_prompt_file`: the project's file (only when `include_project`), else the one in
+/// `<home>/agent/`. A file that is there and cannot be read is an error, as in Python.
+fn load_prompt_file(
+    project_relative: &str,
+    global_name: &str,
+    cwd: &Path,
+    home: &Path,
+    include_project: bool,
+) -> Result<Option<String>, String> {
+    let mut candidates = Vec::new();
+    if include_project {
+        candidates.push(realpath(cwd).join(project_relative));
+    }
+    candidates.push(home.join("agent").join(global_name));
+    for path in candidates {
+        if path.is_file() {
+            return read_text(&path)
+                .map(Some)
+                .map_err(|e| format!("{}: {e}", path.display()));
+        }
+    }
+    Ok(None)
+}
+
+/// A setting's text, else the file a setting names (`~` expanded), else the prompt file.
+fn prompt_setting(
+    text: &Option<String>,
+    file: &Option<String>,
+    fallback: impl FnOnce() -> Result<Option<String>, String>,
+) -> Result<Option<String>, String> {
+    if let Some(text) = text {
+        return Ok(Some(text.clone()));
+    }
+    if let Some(file) = file {
+        let path = expand_user(file);
+        return read_text(&path)
+            .map(Some)
+            .map_err(|e| format!("{}: {e}", path.display()));
+    }
+    fallback()
+}
+
+/// `load_system_prompt_options` without the `<git_status>` block, and the skills of
+/// `load_session_resources` (no built-in skills: pi-rust ships none). `trusted`: whether the
+/// project's own prompt files and project-relative skill folders may be used (Invariant 9;
+/// `AGENTS.md` and `CLAUDE.md` count whatever the trust, as upstream). It reads files: run it
+/// off the async threads. An error names a prompt file that is there and cannot be read.
+pub fn load_prompt_options(
+    cwd: &Path,
+    config: &AgentConfig,
+    trusted: bool,
+) -> Result<PromptOptions, String> {
+    let home = &config.home;
+    let custom_prompt = prompt_setting(
+        &config.custom_system_prompt,
+        &config.custom_system_prompt_file,
+        || load_prompt_file(SYSTEM_PROMPT_FILE, "SYSTEM.md", cwd, home, trusted),
+    )?;
+    let append_system_prompt = prompt_setting(
+        &config.append_system_prompt,
+        &config.append_system_prompt_file,
+        || {
+            load_prompt_file(
+                APPEND_SYSTEM_PROMPT_FILE,
+                "APPEND_SYSTEM.md",
+                cwd,
+                home,
+                trusted,
+            )
+        },
+    )?;
+    let context_files = if config.no_context_files {
+        Vec::new()
+    } else {
+        discover_context_files(cwd, home)
+    };
+    Ok(PromptOptions {
+        custom_prompt,
+        append_system_prompt,
+        context_files,
+        skills: load_session_skills(cwd, config, trusted),
+        git_status: None,
+    })
+}
+
+/// The skills of `load_session_resources`: the `[skills]` folders (one relative to the
+/// project only when it is trusted), one skill per name (the last found wins), by name.
+pub fn load_session_skills(cwd: &Path, config: &AgentConfig, trusted: bool) -> Vec<Skill> {
+    let cwd = realpath(cwd);
+    let paths: Vec<String> = config
+        .skills_dirs
+        .iter()
+        .filter(|item| trusted || !is_project_relative_path(item))
+        .map(|item| posix_path(&expand_config_path(item, &cwd)))
+        .collect();
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let mut by_name = BTreeMap::new();
+    for skill in load_skills(&paths).skills {
+        by_name.insert(skill.name.clone(), skill);
+    }
+    by_name.into_values().collect()
+}
+
+/// `build_system_prompt`, then the harness's `build_harness_system_prompt` (the text is
+/// stripped; skills are added when no `<available_skills>` block is there yet).
+pub fn build_system_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> String {
+    let prompt = build_coding_prompt(cwd, tools, options);
+    let prompt = if prompt.is_empty() {
+        "You are a helpful assistant.".to_string()
+    } else {
+        prompt.trim().to_string()
+    };
+    if prompt.contains("<available_skills>") || options.skills.is_empty() {
+        return prompt;
+    }
+    let skills = format_skills_for_system_prompt(&options.skills);
+    format!("{prompt}{skills}")
+}
+
+fn append_project_context(prompt: String, context_files: &[ContextFile]) -> String {
+    if context_files.is_empty() {
+        return prompt;
+    }
+    let mut parts = vec![
+        prompt,
+        String::new(),
+        "<project_context>".into(),
+        String::new(),
+        "Project-specific instructions and guidelines:".into(),
+        String::new(),
+    ];
+    for file in context_files {
+        parts.push(format!(
+            "<project_instructions path=\"{}\">",
+            xml_escape_attr(&file.path.display().to_string())
+        ));
+        parts.push(file.content.clone());
+        parts.push("</project_instructions>".into());
+        parts.push(String::new());
+    }
+    parts.push("</project_context>".into());
+    parts.join("\n")
+}
+
+fn append_git_status(prompt: String, git_status: Option<&str>) -> String {
+    match git_status {
+        Some(status) if !status.is_empty() => format!("{prompt}\n\n{status}"),
+        _ => prompt,
+    }
+}
+
+fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> String {
     let prompt_cwd = cwd.display().to_string().replace('\\', "/");
+    let append_section = options
+        .append_system_prompt
+        .as_deref()
+        .filter(|a| !a.is_empty())
+        .map(|a| format!("\n\n{a}"))
+        .unwrap_or_default();
+    let has = |n: &str| tools.contains(&n);
+
+    if let Some(custom) = options.custom_prompt.as_deref().filter(|c| !c.is_empty()) {
+        let mut prompt = format!("{custom}{append_section}");
+        prompt = append_project_context(prompt, &options.context_files);
+        prompt = append_git_status(prompt, options.git_status.as_deref());
+        if has("read") && !options.skills.is_empty() {
+            prompt.push_str(&format_skills_for_system_prompt(&options.skills));
+        }
+        prompt.push_str(&format!("\nCurrent working directory: {prompt_cwd}\n"));
+        return prompt;
+    }
+
     let visible: Vec<(&str, &str)> = tools
         .iter()
         .filter_map(|name| tool_prompt(name).map(|(snippet, _)| (*name, snippet)))
@@ -139,7 +340,6 @@ pub fn build_system_prompt(cwd: &Path, tools: &[&str], context_files: &[ContextF
             guidelines.push(g.to_string());
         }
     };
-    let has = |n: &str| tools.contains(&n);
     if has("bash") && !has("grep") && !has("find") && !has("ls") {
         add("Use bash for file operations like ls, rg, find");
     }
@@ -170,26 +370,11 @@ pub fn build_system_prompt(cwd: &Path, tools: &[&str], context_files: &[ContextF
         &guidelines,
     ]
     .join("\n");
-    if !context_files.is_empty() {
-        let mut parts = vec![
-            prompt.clone(),
-            String::new(),
-            "<project_context>".into(),
-            String::new(),
-            "Project-specific instructions and guidelines:".into(),
-            String::new(),
-        ];
-        for file in context_files {
-            parts.push(format!(
-                "<project_instructions path=\"{}\">",
-                xml_escape_attr(&file.path.display().to_string())
-            ));
-            parts.push(file.content.clone());
-            parts.push("</project_instructions>".into());
-            parts.push(String::new());
-        }
-        parts.push("</project_context>".into());
-        prompt = parts.join("\n");
+    prompt.push_str(&append_section);
+    prompt = append_project_context(prompt, &options.context_files);
+    prompt = append_git_status(prompt, options.git_status.as_deref());
+    if has("read") && !options.skills.is_empty() {
+        prompt.push_str(&format_skills_for_system_prompt(&options.skills));
     }
     prompt.push_str(&format!("\nCurrent working directory: {prompt_cwd}"));
     prompt
@@ -209,12 +394,132 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let files = discover_context_files(&sub, home.path());
         assert_eq!(files.len(), 1);
-        let prompt = build_system_prompt(&sub, &["read", "bash"], &files);
+        let options = PromptOptions {
+            context_files: files,
+            ..Default::default()
+        };
+        let prompt = build_system_prompt(&sub, &["read", "bash"], &options);
         assert!(prompt.contains("- read: Read file contents\n- bash: Execute bash commands"));
         assert!(prompt.contains("- Use bash for file operations like ls, rg, find"));
         assert!(prompt.contains("<project_instructions path="));
         assert!(prompt.contains("be nice"));
         let shown = sub.display().to_string().replace('\\', "/");
         assert!(prompt.ends_with(&format!("Current working directory: {shown}")));
+    }
+
+    fn write(root: &Path, rel: &str, text: &str) {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// The tree of the cross-check with `pi-python`: with it, `load_system_prompt_options`
+    /// and `build_coding_agent_harness_system_prompt` gave this prompt, apart from the
+    /// built-in skill that pi-rust does not have.
+    #[test]
+    fn a_trusted_project_prompt_is_the_one_pi_python_builds() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let root = realpath(project.path());
+        write(
+            &root,
+            ".pi/SYSTEM.md",
+            "Project system prompt.\r\nSecond line.\n",
+        );
+        write(&root, ".pi/APPEND_SYSTEM.md", "Project append.\n");
+        write(&root, "AGENTS.md", "Be <careful> & kind.\n");
+        write(
+            &root,
+            "skills/demo/SKILL.md",
+            "---\nname: demo\ndescription: A demo skill\n---\nDo the demo.\n",
+        );
+        let home_root = realpath(home.path());
+        write(&home_root, "agent/APPEND_SYSTEM.md", "Global append.\n");
+        write(&home_root, "agent/AGENTS.md", "Global agents file.\n");
+        write(
+            &home_root,
+            "myskills/tidy/SKILL.md",
+            "---\nname: tidy\ndescription: Keep 'things' tidy\n---\nTidy.\n",
+        );
+        let mine = posix_path(&home_root.join("myskills"));
+        write(
+            &home_root,
+            "agent.toml",
+            &format!("[skills]\npaths = [\"skills\", \"{mine}\"]\n[git]\nenabled = false\n"),
+        );
+        let config = crate::config::load_config(&home_root);
+        let tools = ["read", "bash", "edit", "write", "grep", "find", "ls"];
+
+        let options = load_prompt_options(&root, &config, true).unwrap();
+        let prompt = build_system_prompt(&root, &tools, &options);
+        let cwd = posix_path(&root);
+        let expected = format!(
+            "Project system prompt.\nSecond line.\n\n\nProject append.\n\n\n<project_context>\n\n\
+             Project-specific instructions and guidelines:\n\n\
+             <project_instructions path=\"{home}/agent/AGENTS.md\">\nGlobal agents file.\n\n</project_instructions>\n\n\
+             <project_instructions path=\"{cwd}/AGENTS.md\">\nBe <careful> & kind.\n\n</project_instructions>\n\n\
+             </project_context>\n\n\
+             The following skills provide specialized instructions for specific tasks.\n\
+             Use the read tool to load a skill's file when the task matches its description.\n\
+             When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.\n\n\
+             <available_skills>\n  <skill>\n    <name>demo</name>\n    <description>A demo skill</description>\n    \
+             <location>{cwd}/skills/demo/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>tidy</name>\n    \
+             <description>Keep &apos;things&apos; tidy</description>\n    <location>{mine}/tidy/SKILL.md</location>\n  \
+             </skill>\n</available_skills>\nCurrent working directory: {cwd}",
+            home = posix_path(&home_root),
+        );
+        assert_eq!(prompt, expected);
+
+        // Untrusted: no project prompt file, no project-relative skills; the global append
+        // file and the user's own skills stay.
+        let options = load_prompt_options(&root, &config, false).unwrap();
+        let prompt = build_system_prompt(&root, &tools, &options);
+        assert!(
+            prompt.starts_with("You are an expert coding assistant"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("Project system prompt") && !prompt.contains("Project append"));
+        assert!(
+            prompt.contains("\n\nGlobal append.\n\n\n<project_context>"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("<name>demo</name>") && prompt.contains("<name>tidy</name>"));
+        assert!(prompt.contains("- Keep edits[].oldText as small as possible while still being unique in the file. Do not pad with large unchanged regions.\n"));
+    }
+
+    #[test]
+    fn settings_come_before_files_and_a_missing_file_is_an_error() {
+        let project = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        write(project.path(), ".pi/SYSTEM.md", "from the project");
+        write(project.path(), "AGENTS.md", "context");
+        write(
+            home.path(),
+            "agent.toml",
+            "[prompt]\ncustom_system_prompt = \"from the setting\"\nappend_system_prompt_file = \"~/no/such/file.md\"\nno_context_files = true\n",
+        );
+        let config = crate::config::load_config(home.path());
+        let error = load_prompt_options(project.path(), &config, true).unwrap_err();
+        assert!(error.contains("file.md"), "{error}");
+
+        write(home.path(), "append.md", "appended");
+        let file = posix_path(&home.path().join("append.md"));
+        write(
+            home.path(),
+            "agent.toml",
+            &format!(
+                "[prompt]\ncustom_system_prompt = \"from the setting\"\nappend_system_prompt_file = \"{file}\"\nno_context_files = true\n"
+            ),
+        );
+        let config = crate::config::load_config(home.path());
+        let options = load_prompt_options(project.path(), &config, true).unwrap();
+        assert!(options.context_files.is_empty());
+        let prompt = build_system_prompt(project.path(), &["read"], &options);
+        let cwd = posix_path(project.path());
+        // A custom prompt ends with a new line that the harness strips.
+        assert_eq!(
+            prompt,
+            format!("from the setting\n\nappended\nCurrent working directory: {cwd}")
+        );
     }
 }
