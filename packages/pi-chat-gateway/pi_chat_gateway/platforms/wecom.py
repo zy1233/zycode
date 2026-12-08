@@ -4,6 +4,18 @@ The bot keeps one long connection (``wss://openws.work.weixin.qq.com``): the gat
 out with the bot's id and secret, and a second connection of the same bot takes the place of
 the first one, so one gateway runs per bot. The SDK runs on the gateway's own event loop.
 
+The adapter keeps the connection, not the SDK (``WeComAdapter._supervise``). With SDK 1.0.2 (run
+on Windows, 2026-12-03) the SDK reconnects only after an abrupt end. After a normal close (code
+1000 or 1001) it sends no event and stays down. When its first reconnect fails, its receive loop
+ends with an exception, because nothing listens to its ``error`` event: the process lives on,
+and the bot hears nothing. So the adapter tells the SDK to give up (``max_reconnect_attempts=0``)
+and opens a new client itself, after 1 s, then 2, 4 ... 30 s. The real server answers a wrong
+Bot ID or Secret with an ``error`` event (code 853000) and keeps the socket open, so a sign-in
+that is not accepted ends the attempt; the next one comes 60 s later at the earliest.
+``websockets`` 15, which the SDK uses, takes the proxy of the system or of the environment by
+default, so the connection may run through a proxy. A loss of the network then shows as a close
+without a close frame, and a failed attempt as a reset (``_websockets_noise``).
+
 The rules of the platform (the long-connection docs, read 2026-11-29), and what the adapter does:
 
 - A reply goes to a message: it reuses the ``req_id`` of the callback, for 24 hours. The adapter
@@ -20,20 +32,22 @@ The rules of the platform (the long-connection docs, read 2026-11-29), and what 
 - No reactions and no threads: a group has one current session, as a direct chat has.
 - An image (direct chats only) is downloaded and decrypted with its own AES key by the SDK.
 
-Not run against a live tenant yet. The button styles (1 to 4) are taken as 1 = primary,
-2 = plain, 3 = danger without a check of how a client shows them.
+The connection was tried against the real platform (README, "Not verified"). The button styles
+(1 to 4) are taken as 1 = primary, 2 = plain, 3 = danger without a check of how a client shows
+them.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 # At the top, so that a missing extra is the ``pip install`` hint (review of PR 158, 32).
@@ -63,6 +77,14 @@ REPLY_WINDOW = 23 * 3600.0  # the platform allows 24 h after a callback
 STREAM_SECONDS = 300.0
 MAX_CONTENT_BYTES = 20_000  # 20,480 bytes at most
 EVENT_SECONDS = 4.0  # a card may change within 5 s of the tap
+# The connection (``WeComAdapter._supervise``), in seconds.
+RECONNECT_FIRST = 1.0  # the wait before the first new attempt after a loss
+RECONNECT_MAX = 30.0  # the longest wait between two attempts
+RECONNECT_STABLE = 60.0  # a connection that held this long: the next loss starts at the first wait
+REFUSED_WAIT = 60.0  # the wait after a refusal of the Bot ID or Secret, at the least
+SIGN_IN_SECONDS = 20.0  # the platform gave no answer to the sign-in in this time
+WATCH_SECONDS = 2.0  # how often a quiet connection is looked at: a normal close sends no event
+START_SECONDS = 20.0  # how long ``start`` waits for the first attempt to end
 TITLE_CHARS, DESC_CHARS, SUBTITLE_CHARS, BUTTON_CHARS = 26, 30, 112, 10
 MAX_BUTTONS = 6
 STYLES = {"primary": 1, "default": 2, "danger": 3}
@@ -98,7 +120,13 @@ class SdkLogger:
         self._log.warning("%s", self._text(message, args))
 
     def error(self, message: str, *args: object) -> None:
-        self._log.error("%s", self._text(message, args))
+        text = self._text(message, args)
+        if text.startswith("Max reconnect attempts reached"):
+            # The adapter reconnects, not the SDK (``max_reconnect_attempts=0``): "giving up" is
+            # how the SDK says that it leaves this to us, and the adapter logs the loss itself.
+            self._log.debug("%s", text)
+            return
+        self._log.error("%s", text)
 
 
 # -- content ------------------------------------------------------------------------------------
@@ -261,6 +289,64 @@ def _headers(frame: Mapping[str, Any]) -> dict[str, Any]:
     return {"headers": {"req_id": (frame.get("headers") or {}).get("req_id", "")}}
 
 
+# What the SDK reports when the platform refuses the sign-in: "... (code: 853000)".
+_REFUSED = re.compile(r"\(code: (-?\d+)\)\s*$")
+
+
+def _next_wait(wait: float) -> float:
+    """The wait after *wait* seconds between two attempts: twice as long, up to the limit."""
+    return min(wait * 2, RECONNECT_MAX)
+
+
+def _websockets_noise(context: Mapping[str, Any]) -> bool:
+    """True for one error that ``websockets`` (15.0.1, and later versions too) raises in a
+    callback of the loop when a connection ends before it was made, as when a proxy resets it:
+    ``connection_lost`` runs before ``connection_made`` and finds no ``recv_messages`` (issue 1629
+    of python-websockets, closed without a change). The attempt has failed anyway, and the SDK
+    reports that with an ``error`` event; the error of the callback adds a traceback to the log
+    for each failed attempt, and nothing else."""
+    error = context.get("exception")
+    return (
+        isinstance(error, AttributeError)
+        and "recv_messages" in str(error)
+        and "connection_lost" in str(context.get("message", ""))
+    )
+
+
+@dataclass
+class _Link:
+    """One connection attempt of one SDK client, and what the SDK told about it."""
+
+    client: Any = None
+    signed_in: bool = False  # the platform accepted the Bot ID and the Secret
+    ended: bool = False  # the SDK reported a close or an error: this connection is over
+    refused: str = ""  # the code of the platform, when it refused the Bot ID or the Secret
+    error: str = ""  # the first error that the SDK reported
+    dropped: bool = False  # ``disconnect`` was called
+    changed: asyncio.Event = field(default_factory=asyncio.Event)  # set at each report
+
+    def sign_in(self) -> None:
+        self.signed_in = True
+        self.changed.set()
+
+    def close(self, reason: str) -> None:
+        self.ended = True
+        self.error = self.error or reason
+        self.changed.set()
+
+    def fail(self, error: object) -> None:
+        text = str(error)
+        if not text and isinstance(error, BaseException):
+            text = type(error).__name__  # a reset connection has no text: say what it was
+        self.ended = True
+        if text.startswith("Authentication failed"):
+            found = _REFUSED.search(text)
+            self.refused = found.group(1) if found else "?"
+        if not self.error and not text.startswith("Max reconnect attempts"):
+            self.error = text  # the one after it only says that the SDK left the rest to us
+        self.changed.set()
+
+
 class WeComAdapter:
     def __init__(
         self,
@@ -268,15 +354,32 @@ class WeComAdapter:
         credentials: Mapping[str, str],
         *,
         client: Any = None,
+        make_client: Callable[[], Any] | None = None,
+        ws_url: str = "",
         clock: Any = time.monotonic,
     ) -> None:
+        """*client* serves the first connection (a test passes one); *make_client* makes each
+        later one (the default builds an SDK client); *ws_url* is another endpoint than the
+        platform's own (a private deployment, a test server)."""
         self.id = platform.id
         self.capabilities = Capabilities(reactions=False, threads=False, max_card_bytes=18_000)
         self._bot_id = credentials["bot_id"]
         self._secret = credentials["secret"]
+        self._ws_url = ws_url
+        self._first = client
         self._client = client
+        self._new_client: Callable[[], Any] = make_client or self._make_client
         self._clock = clock
         self._sink: InboundSink | None = None
+        self._running = False  # the adapter wants a connection (not stopped, not taken over)
+        self._up = False  # signed in, and the connection holds
+        self._seen_up = False
+        self._link: _Link | None = None
+        self._supervisor: asyncio.Task[None] | None = None
+        self._attempted = asyncio.Event()  # the first attempt has ended, well or badly
+        self._wake = asyncio.Event()  # stop or take-over: do not wait for the next attempt
+        self._loop: asyncio.AbstractEventLoop | None = None  # where ``_on_loop_error`` is set
+        self._loop_handler: Callable[[asyncio.AbstractEventLoop, dict[str, Any]], Any] | None = None
         self._frames: dict[str, tuple[Mapping[str, Any], float]] = {}  # chat -> last callback
         self._streams: dict[str, _Stream] = {}
         self._cards: dict[str, str] = {}  # task id -> chat
@@ -292,36 +395,241 @@ class WeComAdapter:
             WSClientOptions(
                 bot_id=self._bot_id,
                 secret=self._secret,
-                max_reconnect_attempts=-1,
+                # The adapter reconnects (``_supervise``). With the SDK's own reconnect on,
+                # two mechanisms would open two connections of one bot, and the platform
+                # drops the older one.
+                max_reconnect_attempts=0,
+                ws_url=self._ws_url,
                 logger=SdkLogger(),
             )
         )
 
+    @property
+    def connected(self) -> bool:
+        """True while the platform has accepted the sign-in and the connection holds."""
+        return self._up
+
     async def start(self, sink: InboundSink) -> None:
+        """Start to connect, and wait for the first attempt to end (at most ``START_SECONDS``).
+
+        It returns also when that attempt fails: the adapter goes on in the background."""
         self._sink = sink
-        if self._client is None:
-            self._client = self._make_client()
-        self._client.on("message", self._on_message_frame)
-        self._client.on("event.template_card_event", self._on_card_event)
-        self._client.on("event.disconnected_event", self._on_replaced)
-        await self._client.connect()
+        self._running = True
+        self._attempted.clear()
+        self._wake.clear()
+        loop = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop, self._loop_handler = loop, loop.get_exception_handler()
+            loop.set_exception_handler(self._on_loop_error)
+        client = self._first if self._first is not None else self._new_client()
+        self._first = None
+        self._client = client
+        self._supervisor = asyncio.get_running_loop().create_task(
+            self._supervise(client), name=f"wecom-{self.id}"
+        )
+        try:
+            await asyncio.wait_for(self._attempted.wait(), START_SECONDS)
+        except TimeoutError:
+            logger.warning("%s: not connected to WeCom yet; the gateway keeps trying", self.id)
 
     async def stop(self) -> None:
+        self._running = False
         self._sink = None
-        if self._client is not None:
-            self._client.disconnect()
+        self._interrupt()
+        task, self._supervisor = self._supervisor, None
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        if self._link is not None:
+            self._drop(self._link)
+        loop, self._loop = self._loop, None
+        if loop is not None and loop.get_exception_handler() == self._on_loop_error:
+            loop.set_exception_handler(self._loop_handler)  # not a handler set after ours
 
-    async def _on_replaced(self, frame: Any) -> None:
-        # The SDK would connect again and take the bot back, and the other gateway would do the
-        # same: they would push each other off for ever. This one gives way (finding 31).
+    def _on_loop_error(self, loop: asyncio.AbstractEventLoop, context: dict[str, Any]) -> None:
+        """The handler of the loop for a callback that raised (``set_exception_handler``). The
+        known error of ``websockets`` is one DEBUG line; any other error goes where it went
+        before."""
+        if _websockets_noise(context):
+            logger.debug(
+                "%s: a callback of websockets failed for a connection that ended before it was "
+                "made (known, no harm): %s",
+                self.id,
+                context["exception"],
+            )
+        elif self._loop_handler is not None:
+            self._loop_handler(loop, context)
+        else:
+            loop.default_exception_handler(context)
+
+    def _interrupt(self) -> None:
+        """Wake whatever waits: the next attempt, or a look at the connection."""
+        self._wake.set()
+        if self._link is not None:
+            self._link.changed.set()
+
+    # -- the connection ------------------------------------------------------------------------
+
+    async def _supervise(self, client: Any) -> None:
+        """Keep one connection: connect, watch it, and connect again whenever it ends.
+
+        Each attempt has its own SDK client (the SDK takes ``connect`` once per client, and a
+        client that went down has tasks of its own to clean up). The wait between attempts
+        doubles up to ``RECONNECT_MAX`` and starts again after a connection that held for
+        ``RECONNECT_STABLE``; after a refusal of the Bot ID or Secret it is 60 s at the least.
+        Nothing that goes wrong ends this task, except ``stop`` and a take-over.
+        """
+        delay = RECONNECT_FIRST
+        while self._running:
+            link = self._link = _Link()
+            up_at: float | None = None
+            try:
+                if client is None:
+                    client = self._new_client()
+                link.client = self._client = client
+                self._wire(client, link)
+                await client.connect()
+                if await self._sign_in(client, link):
+                    up_at = self._clock()
+                    self._up = True
+                    logger.info(
+                        "%s: connected to WeCom%s", self.id, " again" if self._seen_up else ""
+                    )
+                    self._seen_up = True
+                self._attempted.set()
+                if up_at is not None:
+                    await self._watch(client, link)
+            except Exception as exc:  # not ``CancelledError``: ``stop`` ends this task
+                link.error = link.error or f"{type(exc).__name__}: {exc}"
+                logger.warning("%s: the WeCom connection failed", self.id, exc_info=True)
+            finally:
+                self._up = False
+                self._attempted.set()
+                self._drop(link)
+            client = None
+            if not self._running:
+                return
+            if up_at is not None and self._clock() - up_at >= RECONNECT_STABLE:
+                delay = RECONNECT_FIRST
+            wait = max(delay, REFUSED_WAIT) if link.refused else delay
+            self._report_loss(link, up_at, wait)
+            await self._sleep(wait)
+            delay = _next_wait(delay)
+
+    def _wire(self, client: Any, link: _Link) -> None:
+        """Listen to *client*, all its events: the SDK raises an exception in its own receive
+        loop when an ``error`` event has no listener."""
+        client.on("message", self._safely(self._on_message_frame))
+        client.on("event.template_card_event", self._safely(self._on_card_event))
+        client.on(
+            "event.disconnected_event", self._safely(lambda frame: self._on_replaced(frame, link))
+        )
+        client.on("authenticated", lambda *_: link.sign_in())
+        client.on("disconnected", lambda reason="", *_: link.close(str(reason)))
+        client.on("error", lambda error="", *_: link.fail(error))
+
+    def _safely(self, handler: Callable[[Any], Any]) -> Callable[[Any], Any]:
+        """*handler* for a frame, with no exception out of it. ``pyee`` gives the exception of an
+        async handler back to the client as an ``error`` event, and an ``error`` event ends the
+        connection (``_Link.fail``): one frame that we cannot handle must not do that."""
+
+        async def run(frame: Any) -> None:
+            try:
+                await handler(frame)
+            except Exception:
+                logger.exception("%s: handling a frame failed", self.id)
+
+        return run
+
+    async def _sleep(self, seconds: float) -> None:
+        """Wait *seconds* before the next attempt; ``stop`` and a take-over end the wait."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._wake.wait(), seconds)
+
+    @staticmethod
+    async def _pause(link: _Link, seconds: float) -> None:
+        """Wait up to *seconds*, or until the SDK reports something on *link*."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(link.changed.wait(), seconds)
+        link.changed.clear()
+
+    async def _sign_in(self, client: Any, link: _Link) -> bool:
+        """True when the platform accepts the Bot ID and the Secret; False when the attempt fails.
+
+        The real platform answers a wrong Secret with an ``error`` event and keeps the socket
+        open (probed 2026-12-03), so ``is_connected`` alone does not tell."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + SIGN_IN_SECONDS
+        while self._running:
+            if link.signed_in:
+                return True
+            if link.ended or not client.is_connected:
+                return False
+            left = deadline - loop.time()
+            if left <= 0:
+                link.error = link.error or "no answer to the sign-in"
+                return False
+            await self._pause(link, min(left, WATCH_SECONDS))
+        return False
+
+    async def _watch(self, client: Any, link: _Link) -> None:
+        """Return when the connection is over. A normal close (code 1000 or 1001), also one that
+        the SDK makes after two missed heartbeat answers, sends no event: look at the socket."""
+        while self._running and not link.ended:
+            if not client.is_connected:
+                link.error = link.error or "the server closed the connection"
+                return
+            await self._pause(link, WATCH_SECONDS)
+
+    def _report_loss(self, link: _Link, up_at: float | None, wait: float) -> None:
+        if not self._running:
+            return
+        if link.refused:
+            logger.error(
+                "%s: WeCom refused the Bot ID or the Secret (code %s). Run `zycode-chat setup` "
+                "again with the right values, then restart the gateway. Trying again in %.0f s.",
+                self.id,
+                link.refused,
+                wait,
+            )
+            return
+        reason = link.error or (
+            "the server closed the connection" if up_at is not None else "no answer"
+        )
+        logger.warning(
+            "%s: the WeCom connection is down (%s); connecting again in %.0f s",
+            self.id,
+            _short(reason, 160),
+            wait,
+        )
+
+    @staticmethod
+    def _drop(link: _Link) -> None:
+        """Close the connection of *link*, once: the SDK warns about a second call."""
+        if link.dropped or link.client is None:
+            return
+        link.dropped = True
+        try:
+            link.client.disconnect()
+        except Exception:
+            logger.debug("closing the WeCom connection failed", exc_info=True)
+
+    async def _on_replaced(self, frame: Any, link: _Link | None = None) -> None:
+        if link is not None and link is not self._link:
+            return  # a late word from a connection that we closed ourselves: not a take-over
+        # The adapter would connect again and take the bot back, and the other gateway would do
+        # the same: they would push each other off for ever. This one gives way (finding 31).
         logger.error(
             "%s: another connection of this bot took over; this gateway stops using it "
             "(one gateway per bot). Stop the other one and restart this one.",
             self.id,
         )
+        self._running = False
         self._sink = None
-        if self._client is not None:
-            self._client.disconnect()
+        self._interrupt()
+        if self._link is not None:
+            self._drop(self._link)
 
     # -- what comes in -------------------------------------------------------------------------
 
