@@ -219,6 +219,19 @@ How the gateway uses WeCom, by the platform's rules (its long-connection docs, r
   proactively. A turn card is a stream reply (the whole text in each frame, 20,000 bytes at
   most), updated every 2.5 s: replies and proactive messages share 30 a minute per chat. A
   stream ends after 10 minutes, so a longer turn goes on in a new message.
+- The result is the last message. A stream changes its own message in place, so a message that
+  the gateway sends after it (an approval, the line of a queued steer, the line of a closed
+  approval, a command's answer) stands below it, and the answer would be above the approvals.
+  So after such a message the next update opens a new stream below it, with the whole card, and
+  the old message becomes one line that points down ("↓ The progress and the result are in the
+  new message below"; it follows `language`). A new stream does not count as such a message, so
+  two live cards in one chat (a turn and a `/btw`) do not move below each other without end. Each
+  move costs two frames of the 30 a minute. If the platform refuses the new message, the turn
+  goes on in the old one, as before (the answer is then above the approvals), and the last update
+  tries once more. The docs (read 2026-12-08) say that the first frame with a new `stream.id`
+  makes a new message, that a message is changed until a frame has `finish`, and that all replies
+  to one callback use its `req_id`. (Seen on the real platform, 2026-12-08: the answer was far
+  above the approval.)
 - An approval is the whole request as Markdown (an `edit` as a diff), then a button card (its
   subtitle holds 112 characters). A tap changes the card in place (the platform allows that
   within 5 seconds of the tap only); an approval that times out or is cancelled gets a line of
@@ -401,6 +414,16 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   sources say about 6); `from.userid` may be an encrypted id unless the bot's creator is a super
   admin, so `users` and `approvers` would need that form; the tenant check never refuses there
   (the tenant is the bot id).
+- WeCom, the order of the messages: tested with a fake client, and end to end with a real agent
+  (`tests/test_chat_wecom.py`; Windows and Linux): a turn that asks for an approval has two
+  stream messages, and the one with the answer first shows up after the approval; and a refused
+  new message leaves the answer in the old one. Not seen in a WeCom client: that the new stream
+  is a message at the bottom of the chat (the docs say so), that the old message takes the
+  pointer line (the docs allow it until `finish`; the close after 5 minutes has the same open
+  question), and that a second stream may open on the callback of a later message (the new
+  stream answers the newest callback of the chat, as the approval does). The Feishu and Slack
+  adapters are not changed. They also change the turn card in place, so a later approval can
+  stand below the answer there too; that is not checked on a live tenant or workspace.
 - WeCom, the connection: the adapter's reconnection was tried with the real SDK against a fake
   server on the same machine (`tests/test_chat_wecom_server.py`; Windows and Linux; one test has
   a fake HTTP proxy that resets the connection). The platform's answer to a wrong Secret was
