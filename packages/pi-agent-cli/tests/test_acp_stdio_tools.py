@@ -18,7 +18,7 @@ What the pager depends on, and what is asserted:
 Set ``PI_ACP_CONTRACT_COMMAND`` to run the same checks against another agent (``pi-rust``), as in
 ``test_acp_stdio_contract.py``. That agent runs with ``PI_USE_MOCK=1``: its mock model makes the
 call in ``PI_TEST_TOOL_CALL`` (always given then), and the mode is the ``permission`` of its
-``agent.toml``. The checks of Auto mode are skipped for it (``needs_auto``).
+``agent.toml``.
 """
 
 from __future__ import annotations
@@ -312,12 +312,6 @@ async def test_cancel_with_nothing_running_is_harmless(tmp_path):
 # home folder, so these tests give the session a project folder that is not the home.
 
 needs_bash = pytest.mark.skipif(bool(shell_problems()), reason="the Bash tool does not run bash")
-# Another agent (`pi-rust`) has no Auto mode yet: it handles `auto` as `ask` (plan
-# `docs/specs/2026-12-03-pi-rust-v1-plan.md` §6 item 3, M2.4). Remove this mark when it has one.
-needs_auto = pytest.mark.skipif(
-    _override_command() is not None,
-    reason="another agent (PI_ACP_CONTRACT_COMMAND): pi-rust has no Auto mode yet (plan M2.4)",
-)
 
 
 def mode_folders(tmp_path: Path) -> tuple[Path, Path]:
@@ -397,7 +391,6 @@ async def test_a_real_edit_sends_both_texts_to_the_client_and_keeps_them_out_of_
     assert "new_text" not in session_text
 
 
-@needs_auto
 async def test_the_pagers_auto_flag_makes_a_project_write_run_without_a_question(tmp_path):
     home, project = mode_folders(tmp_path)
     marker = project / "marker.txt"
@@ -417,7 +410,6 @@ async def test_the_pagers_auto_flag_makes_a_project_write_run_without_a_question
     assert result.stop_reason == "end_turn"
 
 
-@needs_auto
 async def test_auto_asks_about_a_write_to_the_agents_own_home(tmp_path):
     home, project = mode_folders(tmp_path)
     target = home / "agent.toml"
@@ -430,15 +422,16 @@ async def test_auto_asks_about_a_write_to_the_agents_own_home(tmp_path):
         call=write_call(target),
         meta={"autoMode": True},
     ) as (conn, _process, session_id):
+        # The Python helper has no `agent.toml`; another agent's holds its `permission`.
+        before = target.read_text(encoding="utf-8") if target.exists() else None
         result = await prompt_once(conn, session_id)
 
     ((_session, tool_call, _options),) = client.requests
     assert tool_call.title.startswith("write (Auto: ")
-    assert not target.exists()
+    assert (target.read_text(encoding="utf-8") if target.exists() else None) == before
     assert result.stop_reason == "end_turn"
 
 
-@needs_auto
 @needs_bash
 async def test_auto_asks_about_a_bash_command_that_its_rules_cannot_show_to_be_safe(tmp_path):
     home, project = mode_folders(tmp_path)
@@ -483,7 +476,6 @@ async def test_a_bash_command_that_auto_asked_about_runs_when_the_user_allows_it
     assert result.stop_reason == "end_turn"
 
 
-@needs_auto
 @needs_bash
 async def test_auto_runs_a_bash_command_that_only_reads_without_a_question(tmp_path):
     home, project = mode_folders(tmp_path)
@@ -538,7 +530,6 @@ async def test_the_pagers_flags_choose_the_mode_of_a_new_session(tmp_path, start
     assert (project / "ran.txt").exists() is (not asked)
 
 
-@needs_auto
 async def test_a_new_session_reports_its_mode_as_a_config_option_and_as_modes(tmp_path):
     home, project = mode_folders(tmp_path)
     client = ToolClient(cancelled)
@@ -560,7 +551,6 @@ async def test_a_new_session_reports_its_mode_as_a_config_option_and_as_modes(tm
     assert [choice.value for choice in option.options] == ["ask", "auto"]
 
 
-@needs_auto
 async def test_set_config_option_changes_the_mode_and_the_answer_says_so(tmp_path):
     home, project = mode_folders(tmp_path)
     marker = project / "marker.txt"
@@ -603,7 +593,6 @@ async def test_set_config_option_back_to_ask_puts_the_next_write_to_the_client(t
     assert not marker.exists()
 
 
-@needs_auto
 async def test_set_mode_changes_the_mode_for_a_client_that_reads_modes(tmp_path):
     home, project = mode_folders(tmp_path)
     marker = project / "marker.txt"
@@ -649,7 +638,6 @@ async def test_a_mode_that_a_client_cannot_choose_is_refused_as_invalid_params(t
     assert mode_value(answer.config_options) == "ask"
 
 
-@needs_auto
 async def test_the_pagers_mode_notification_moves_the_open_session_and_tells_the_client(tmp_path):
     home, project = mode_folders(tmp_path)
     marker = project / "marker.txt"
@@ -687,7 +675,6 @@ async def test_a_mode_notification_with_a_value_that_is_not_a_mode_changes_nothi
     assert not client.mode_pushed.is_set()
 
 
-@needs_auto
 async def test_entering_auto_tells_the_user_what_auto_does_not_protect(tmp_path):
     home, project = mode_folders(tmp_path)
     client = ToolClient(cancelled)
@@ -704,7 +691,6 @@ async def test_entering_auto_tells_the_user_what_auto_does_not_protect(tmp_path)
     assert "A sandbox is the boundary" in text
 
 
-@needs_auto
 async def test_the_decisions_of_auto_are_in_the_session_file_without_the_content(tmp_path):
     home, project = mode_folders(tmp_path)
     marker = project / "marker.txt"

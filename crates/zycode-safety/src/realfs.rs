@@ -201,7 +201,7 @@ fn passwd_home(_name: Option<&str>) -> Option<String> {
 }
 
 /// `os.path.expanduser` (`~` and `~user`).
-fn expanduser(f: Flavor, path: &str) -> String {
+pub(crate) fn expanduser(f: Flavor, path: &str) -> String {
     if !path.starts_with('~') {
         return path.to_string();
     }

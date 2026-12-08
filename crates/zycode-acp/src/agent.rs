@@ -20,7 +20,12 @@ use zycode_harness::compaction::{
 };
 use zycode_harness::skills::{Skill, expand_skill_command};
 use zycode_harness::{Session, SessionRepo, convert_to_llm, decode_cursor, encode_cursor};
+use zycode_safety::classifier::ModelTarget;
 
+use crate::auto::{
+    AUDIT_ENTRY_TYPE, AutoCall, AutoInputs, AutoOrdered, AutoSession, BUILTIN_TOOL_NAMES,
+    LOG_COMMAND, LOG_COMMAND_DESCRIPTION,
+};
 use crate::btw::{
     BTW_MAX_CONCURRENT_PER_SESSION, BtwHistoryTurn, BtwResult, LITERAL_BTW_NOTICE,
     build_btw_context, is_literal_btw, parse_btw_history,
@@ -75,6 +80,8 @@ struct SessionState {
     commands_advertised: AtomicBool,
     /// X9: the steers of the running prompt, and where that prompt is.
     steers: Mutex<SteerState>,
+    /// Auto for this session (`AutoSession`): on while the mode is `auto`.
+    auto: Arc<AutoSession>,
 }
 
 /// A user message that `pi/session/steer` put in (register item X9).
@@ -238,6 +245,8 @@ pub struct Agent {
     client_btw: AtomicBool,
     /// The side chats in flight, by session and `btwId` (X10).
     btw_runs: Mutex<HashMap<(String, String), CancellationToken>>,
+    /// One change of a session's mode at a time (`_mode_lock`).
+    mode_lock: tokio::sync::Mutex<()>,
 }
 
 /// A `pi/session/btw` request that passed its checks and holds its slot.
@@ -250,8 +259,33 @@ pub struct BtwRun {
     token: CancellationToken,
 }
 
-/// The modes a session lists: `ask`, and the current mode when it is another one, so that a
-/// client can show it (Python's `_listed`; pi-rust v1 has no Auto to choose).
+/// What a client may select with the standard items (`SELECTABLE_MODES`).
+const SELECTABLE_MODES: [PermissionMode; 2] = [PermissionMode::Ask, PermissionMode::Auto];
+
+/// The mode that a client may select with `value`, or `None` (`selectable_mode`).
+fn selectable_mode(value: &str) -> Option<PermissionMode> {
+    SELECTABLE_MODES
+        .into_iter()
+        .find(|mode| mode.as_str() == value)
+}
+
+/// Whether a notification is the pager's change of the mode (`mode_from_notification`): the
+/// last part of the method is `yolo_mode_changed` or `permission_mode_changed`.
+fn is_mode_notification(method: &str) -> bool {
+    let suffix = method
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    matches!(
+        suffix.as_str(),
+        "yolo_mode_changed" | "permission_mode_changed"
+    )
+}
+
+/// The modes a session lists: the ones a client can choose, and the current mode when it is
+/// another one, so that a client can show it (Python's `_listed`).
 fn listed_modes(current: PermissionMode) -> Vec<(&'static str, &'static str, &'static str)> {
     let describe = |mode: PermissionMode| match mode {
         PermissionMode::Ask => (
@@ -266,8 +300,8 @@ fn listed_modes(current: PermissionMode) -> Vec<(&'static str, &'static str, &'s
             "Run every action with no question. Set in agent.toml.",
         ),
     };
-    let mut modes = vec![describe(PermissionMode::Ask)];
-    if current != PermissionMode::Ask {
+    let mut modes: Vec<_> = SELECTABLE_MODES.into_iter().map(describe).collect();
+    if !SELECTABLE_MODES.contains(&current) {
         modes.push(describe(current));
     }
     modes
@@ -340,6 +374,16 @@ fn prompt_text_images(blocks: &[Value]) -> (String, Vec<ContentBlock>) {
     (text, images)
 }
 
+/// Whether a prompt is the command `/auto-log` (`_try_slash_dispatch`: the first word after
+/// `/`; what follows is its arguments, which it does not use).
+fn is_log_command(text: &str) -> bool {
+    let stripped = zycode_safety::pytext::strip(text);
+    let Some(rest) = stripped.strip_prefix('/') else {
+        return false;
+    };
+    zycode_safety::pytext::split(rest).next() == Some(LOG_COMMAND)
+}
+
 /// A string parameter by its ACP name or its snake_case name, trimmed; `None` when blank.
 fn trimmed_param(params: &Value, name: &str, snake: &str) -> Option<String> {
     params
@@ -374,6 +418,7 @@ impl Agent {
             mock,
             client_btw: AtomicBool::new(false),
             btw_runs: Mutex::new(HashMap::new()),
+            mode_lock: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -435,7 +480,7 @@ impl Agent {
                 self.run_turn(turn).await
             }
             "session/set_config_option" => self.set_config_option(params).await,
-            "session/set_mode" => self.set_mode(params),
+            "session/set_mode" => self.set_mode(params).await,
             // Register item X1 (an extension method: `_` on the wire).
             "_pi/session/delete" => self.delete_session(params).await,
             // Register items X9 and X10.
@@ -449,7 +494,7 @@ impl Agent {
         }
     }
 
-    pub fn handle_notification(&self, method: &str, params: Value) {
+    pub async fn handle_notification(&self, method: &str, params: Value) {
         match method {
             "session/cancel" => {
                 if let Some(id) = str_param(&params, "sessionId")
@@ -461,21 +506,31 @@ impl Agent {
                     self.abort_steers(&state);
                 }
             }
-            m if m.ends_with("yolo_mode_changed") || m.ends_with("permission_mode_changed") => {
+            // `pi/yolo_mode_changed` (the pager's mode setting): the mode of every open session,
+            // and the start mode of the sessions that open later. It has no session id.
+            m if is_mode_notification(m) => {
                 let raw = params
                     .get("permission_mode")
+                    .filter(|v| !v.is_null())
                     .or_else(|| params.get("permissionMode"))
                     .and_then(Value::as_str);
-                if let Some(mode) = raw.and_then(PermissionMode::parse) {
-                    // pi-rust v1 has no Auto: it asks instead (Invariant 9b, fail closed).
-                    let mode = if mode == PermissionMode::Auto {
-                        PermissionMode::Ask
-                    } else {
-                        mode
-                    };
-                    self.config.lock().unwrap().permission = mode;
-                    for state in self.sessions.lock().unwrap().values() {
-                        *state.mode.lock().unwrap() = mode;
+                let Some(mode) = raw.and_then(PermissionMode::parse) else {
+                    return;
+                };
+                self.config.lock().unwrap().permission = mode;
+                let open: Vec<Arc<SessionState>> =
+                    self.sessions.lock().unwrap().values().cloned().collect();
+                for state in open {
+                    if state.mode() != mode {
+                        self.switch_mode(&state, mode).await;
+                        // The client did not ask: tell it (`_push_mode_option`).
+                        self.update(
+                            &state.id,
+                            json!({
+                                "sessionUpdate": "config_option_update",
+                                "configOptions": self.config_options(&state),
+                            }),
+                        );
                     }
                 }
             }
@@ -572,25 +627,56 @@ impl Agent {
         Value::Object(response)
     }
 
-    /// The start mode: `_meta.yoloMode` / `_meta.autoMode` of the request, else the config.
-    fn start_mode(&self, params: &Value) -> PermissionMode {
+    /// The start mode (`_start_mode`): what the client asked for in `_meta` (the pager's two
+    /// flags; `yoloMode` wins), else the mode the session had when it was bound before, else
+    /// `permission` of the config (which the pager's notification may have changed since). The
+    /// second value says that the mode came from the config.
+    fn start_mode(
+        &self,
+        params: &Value,
+        previous: Option<PermissionMode>,
+    ) -> (PermissionMode, bool) {
         let meta = params.get("_meta");
         let flag = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_bool) == Some(true);
-        let mode = if flag("yoloMode") {
-            PermissionMode::AlwaysApprove
-        } else if flag("autoMode") {
-            PermissionMode::Auto
-        } else {
-            self.config().permission
-        };
-        if mode == PermissionMode::Auto {
-            PermissionMode::Ask
-        } else {
-            mode
+        if flag("yoloMode") {
+            return (PermissionMode::AlwaysApprove, false);
+        }
+        if flag("autoMode") {
+            return (PermissionMode::Auto, false);
+        }
+        if let Some(previous) = previous {
+            return (previous, false);
+        }
+        let mode = self.config().permission;
+        (mode, mode == PermissionMode::Auto)
+    }
+
+    /// Auto for a new binding of a session: the breaker of its model step tells the user.
+    fn new_auto(&self, session_id: &str) -> AutoSession {
+        let conn = self.conn.clone();
+        let id = session_id.to_string();
+        AutoSession::new(Some(Box::new(move |text: String| {
+            conn.notify(
+                "session/update",
+                json!({
+                    "sessionId": id,
+                    "update": crate::projection::chunk("agent_message_chunk", &text, None),
+                }),
+            );
+        })))
+    }
+
+    /// What a decision of Auto reads of the session now. The project folder is resolved, as
+    /// the harness's `env.cwd` is.
+    fn auto_inputs(&self, state: &SessionState) -> AutoInputs {
+        AutoInputs {
+            config: self.config(),
+            cwd: realpath(&state.cwd).to_string_lossy().into_owned(),
+            trusted: state.trust.trusted(),
         }
     }
 
-    fn register(
+    async fn register(
         &self,
         file: Session,
         cwd: PathBuf,
@@ -620,6 +706,22 @@ impl Agent {
             .choice(&model_id)
             .and_then(|c| c.context_window)
             .and_then(|_| stored_context_tokens(&file.branch()));
+        let trust = SessionTrust::new(&trust);
+        // Auto is made for every binding, with the user's messages of the session (the model
+        // step reads them); it is ready before the session answers when it starts in Auto.
+        let previous = self.sessions.lock().unwrap().get(&id).map(|s| s.mode());
+        let (mode, from_config) = self.start_mode(params, previous);
+        let auto = Arc::new(self.new_auto(&id));
+        auto.load_history(&file.branch());
+        auto.set_from_config(from_config);
+        if mode == PermissionMode::Auto {
+            let inputs = AutoInputs {
+                config: config.clone(),
+                cwd: realpath(&cwd).to_string_lossy().into_owned(),
+                trusted: trust.trusted(),
+            };
+            auto.enter(&inputs).await;
+        }
         let state = Arc::new(SessionState {
             id: id.clone(),
             cwd,
@@ -630,16 +732,17 @@ impl Agent {
             }),
             run: Mutex::new(None),
             running: Arc::new(tokio::sync::Mutex::new(())),
-            mode: Mutex::new(self.start_mode(params)),
+            mode: Mutex::new(mode),
             model_id: Mutex::new(model_id),
             thinking: Mutex::new(saved_level.unwrap_or(config.thinking_level)),
             asking: tokio::sync::Mutex::new(()),
-            trust: SessionTrust::new(&trust),
+            trust,
             system_prompt: tokio::sync::Mutex::new(None),
             skills: Mutex::new(Arc::new(skills)),
             context_used: Mutex::new(context_used),
             commands_advertised: AtomicBool::new(false),
             steers: Mutex::new(SteerState::default()),
+            auto,
         });
         let old = self.sessions.lock().unwrap().insert(id, state.clone());
         if let Some(old) = old {
@@ -724,7 +827,9 @@ impl Agent {
             .create(&id, &cwd, true)
             .map_err(|e| RpcError::internal(e.to_string()))?;
         self.reserved.lock().unwrap().insert(id.clone());
-        let state = self.register(file, PathBuf::from(&cwd), &params, opened);
+        let state = self
+            .register(file, PathBuf::from(&cwd), &params, opened)
+            .await;
         self.queue_setup(&state, &params);
         Ok(self.session_response(&state, true))
     }
@@ -764,7 +869,9 @@ impl Agent {
                     .open(&meta)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
                 let opened = self.open_project(Path::new(&meta.cwd)).await;
-                let state = self.register(file, PathBuf::from(&meta.cwd), &params, opened);
+                let state = self
+                    .register(file, PathBuf::from(&meta.cwd), &params, opened)
+                    .await;
                 if replay {
                     let messages = {
                         let inner = state.inner.try_lock().expect("a new state is free");
@@ -800,6 +907,7 @@ impl Agent {
                             .map_err(|e| RpcError::internal(e.to_string()))?;
                         self.reserved.lock().unwrap().insert(id.clone());
                         self.register(file, PathBuf::from(&cwd), &params, opened)
+                            .await
                     }
                 }
             }
@@ -936,7 +1044,8 @@ impl Agent {
                 *state.system_prompt.lock().await = None;
             }
             "mode" => {
-                self.select_mode(&state, text, json!({"configId": config_id, "value": value}))?
+                self.select_mode(&state, text, json!({"configId": config_id, "value": value}))
+                    .await?
             }
             _ => {
                 return Err(RpcError::invalid_params(
@@ -947,34 +1056,107 @@ impl Agent {
         Ok(json!({"configOptions": self.config_options(&state)}))
     }
 
-    fn select_mode(
+    /// A client chose a mode with a standard item (`_select_mode`). Only `ask` and `auto` can
+    /// be chosen: `always-approve` comes from `agent.toml` or the pager's own notification
+    /// (decision D6 of the Auto design). The mode the session is in already is accepted too,
+    /// so that a client that sends the current value back is not refused.
+    async fn select_mode(
         &self,
         state: &SessionState,
         value: &str,
         detail: Value,
     ) -> Result<(), RpcError> {
-        // Only `ask` can be chosen here: pi-rust v1 has no Auto, and `always-approve` comes
-        // from `agent.toml` or the pager's own notification (decision D6 of the Auto design).
-        // The mode the session is in already is accepted too, so that a client that sends the
-        // current value back is not refused (Python's `_select_mode`).
-        if value == state.mode().as_str() {
-            return Ok(());
-        }
-        if value != "ask" {
+        let Some(mode) = selectable_mode(value) else {
+            if value == state.mode().as_str() {
+                return Ok(());
+            }
             let mut data = detail;
             data["reason"] = "unknown mode".into();
             return Err(RpcError::invalid_params(data));
-        }
-        *state.mode.lock().unwrap() = PermissionMode::Ask;
+        };
+        self.switch_mode(state, mode).await;
         Ok(())
     }
 
-    fn set_mode(&self, params: Value) -> RpcResult {
+    async fn set_mode(&self, params: Value) -> RpcResult {
         let id = require_session_id(&params)?;
         let state = self.session(&id)?;
         let mode = str_param(&params, "modeId").unwrap_or("");
-        self.select_mode(&state, mode, json!({"modeId": mode}))?;
+        self.select_mode(&state, mode, json!({"modeId": mode}))
+            .await?;
         Ok(json!({}))
+    }
+
+    /// Put the session in `mode` (`_switch_mode`); `true` when that changed it.
+    ///
+    /// Turning Auto on comes first and the mode after it: until Auto is ready, a call is asked
+    /// about as in `ask` mode. Turning it off sets the mode first, so no call is decided by
+    /// Auto after the user left it. A session that enters Auto gets the entry message.
+    async fn switch_mode(&self, state: &SessionState, mode: PermissionMode) -> bool {
+        {
+            let _one = self.mode_lock.lock().await;
+            if state.mode() == mode {
+                return false;
+            }
+            if mode == PermissionMode::Auto {
+                state.auto.enter(&self.auto_inputs(state)).await;
+            }
+            *state.mode.lock().unwrap() = mode;
+            if mode != PermissionMode::Auto {
+                state.auto.leave();
+            }
+        }
+        if mode == PermissionMode::Auto {
+            let text = self.auto_notice(state);
+            self.say(&state.id, &text);
+        }
+        true
+    }
+
+    /// One line of the agent to the user.
+    fn say(&self, session_id: &str, text: &str) {
+        self.update(
+            session_id,
+            crate::projection::chunk("agent_message_chunk", text, None),
+        );
+    }
+
+    /// The text that tells the user that the session is in Auto (`_send_auto_notice`): what it
+    /// means, and what is wrong with the session if anything is (then Auto asks about every
+    /// call). With `classifier = "model"` and an `[auto] model` that no model entry has, it
+    /// says that no model judges, and the agent logs one warning. Neither changes a decision.
+    fn auto_notice(&self, state: &SessionState) -> String {
+        let config = self.config();
+        let unknown = crate::auto::unknown_judge(&config);
+        if let Some(unknown) = unknown {
+            tracing::warn!(
+                model = %crate::auto::shown_model_id(unknown),
+                session = %state.id,
+                "Auto is on with classifier = \"model\", and [auto] model is not the id of a model in [model] or [[models]]. No model judges, and every shell command that Auto cannot show to be safe asks."
+            );
+        }
+        let mut parts = vec![crate::auto::entry_message(
+            state.auto.take_from_config(),
+            config.auto.classifier,
+            &crate::auto::model_description(&config, &state.model_id()),
+            unknown,
+        )];
+        let problems = state.auto.problems(&config);
+        if !problems.is_empty() {
+            parts.push(crate::auto::problems_message(&problems));
+        }
+        parts.join("\n\n")
+    }
+
+    /// `_notify_permission_mode`: at the start of a session, the entry message when it is in
+    /// Auto (it lists what is wrong with the settings), else the values of `[auto]` that Auto
+    /// cannot work with.
+    fn permission_mode_notice(&self, state: &SessionState) -> Option<String> {
+        if state.mode() == PermissionMode::Auto {
+            return Some(self.auto_notice(state));
+        }
+        let problems = self.config().auto.problems;
+        (!problems.is_empty()).then(|| crate::auto::config_problems_message(&problems))
     }
 
     /// Queue the rest of a session's setup (`_schedule_deferred_setup`): the question about
@@ -1053,16 +1235,14 @@ impl Agent {
         }
     }
 
-    /// The command list, then the notices of a setup, in Python's order: unused settings, the
-    /// project resources that were left out, MCP servers.
+    /// The command list, then the notices of a setup, in Python's order: the permission mode,
+    /// unused settings, the project resources that were left out, MCP servers.
     fn finish_setup(&self, setup: &Setup) {
         self.advertise_commands(&setup.state);
-        let say = |text: &str| {
-            self.update(
-                &setup.state.id,
-                crate::projection::chunk("agent_message_chunk", text, None),
-            )
-        };
+        let say = |text: &str| self.say(&setup.state.id, text);
+        if let Some(text) = self.permission_mode_notice(&setup.state) {
+            say(&text);
+        }
         if let Some(text) = &setup.notes {
             say(text);
         }
@@ -1522,32 +1702,32 @@ impl Agent {
         }
     }
 
-    /// `_advertise_commands`: the session's skills as `/skill:<name>` commands. Nothing is
-    /// sent when there are none; then each prompt tries again (a skill may come with trust).
+    /// `_advertise_commands`: the commands of the session (`/auto-log`), then its skills as
+    /// `/skill:<name>` commands, then `/btw` for a client that routes it.
     fn advertise_commands(&self, state: &SessionState) {
-        let skills = state.skills();
-        let mut seen = HashSet::new();
-        let commands: Vec<Value> = skills
-            .iter()
-            .filter(|skill| seen.insert(skill.name.clone()))
-            .map(|skill| {
-                json!({
-                    "name": format!("skill:{}", skill.name),
-                    "description": skill.description,
-                    "input": {"hint": "<args>"},
-                })
-            })
-            .collect();
-        let mut commands = commands;
+        let mut seen: HashSet<String> = HashSet::from([LOG_COMMAND.to_string()]);
+        let mut commands = vec![json!({
+            "name": LOG_COMMAND,
+            "description": LOG_COMMAND_DESCRIPTION,
+            "input": {"hint": "<args>"},
+        })];
+        for skill in state.skills().iter() {
+            let name = format!("skill:{}", skill.name);
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            commands.push(json!({
+                "name": name,
+                "description": skill.description,
+                "input": {"hint": "<args>"},
+            }));
+        }
         if self.client_btw.load(Ordering::SeqCst) && !seen.contains("btw") {
             commands.push(json!({
                 "name": "btw",
                 "description": "Ask a quick side question without polluting the main chat",
                 "input": {"hint": "<question>"},
             }));
-        }
-        if commands.is_empty() {
-            return;
         }
         self.update(
             &state.id,
@@ -1630,14 +1810,29 @@ impl Agent {
         }
         // A literal `/btw` from a client that cannot route the side chat: a notice, no turn,
         // nothing written (X10).
-        if is_literal_btw(&prompt_text_images(&turn.blocks).0) {
+        let (text, images) = prompt_text_images(&turn.blocks);
+        if is_literal_btw(&text) {
             self.update(
                 &state.id,
                 crate::projection::chunk("agent_message_chunk", LITERAL_BTW_NOTICE, None),
             );
             return Ok(json!({"stopReason": "end_turn"}));
         }
-        let tools = zycode_tools::coding_tools(&state.cwd);
+        // Auto's model step reads what the user typed (never text of the assistant or a tool).
+        state.auto.note_user_message(&text);
+        // `/auto-log`: a command of the session, answered with no model call (`dispatch_command`).
+        if is_log_command(&text) {
+            return self.log_command_turn(turn, text, images).await;
+        }
+        // The Bash tool takes the limits of a call that Auto let through, once
+        // (`bash_limits=limits.take`); the calls run one at a time while Auto is on.
+        let limits = state.auto.limits.clone();
+        let limits_for_call: zycode_tools::LimitsForCall =
+            Arc::new(move |id: &str| limits.take(id));
+        let tools = AutoOrdered::wrap(
+            zycode_tools::coding_tools_with_limits(&state.cwd, Some(limits_for_call)),
+            &state.auto,
+        );
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         // A prompt file that is there and cannot be read fails the prompt before anything is
         // written, as the exception of the prompt callback does in Python.
@@ -1692,18 +1887,7 @@ impl Agent {
             .cloned()
             .unwrap_or_else(|| config.default_choice().clone());
         let level = state.thinking();
-        let mut model = choice.to_model(level);
-        if self.mock {
-            model.provider = MOCK_PROVIDER.into();
-        }
-        let stream_fn: Arc<dyn StreamFn> = if !self.mock && choice.provider == MOCK_PROVIDER {
-            Arc::new(NoModel(zycode_llm::no_model_message(
-                &config.agent_toml().display().to_string(),
-                false,
-            )))
-        } else {
-            self.stream_fn.clone()
-        };
+        let (model, stream_fn) = self.model_and_stream(&config, &choice, level);
         let messages = state.inner.lock().await.messages.clone();
         let context = AgentContext {
             system_prompt,
@@ -1747,6 +1931,8 @@ impl Agent {
         )
         .await;
         self.clear_undelivered_steers(state);
+        // The decisions that no turn end wrote (a run that failed).
+        self.write_auto_records(state).await;
         if let Err(error) = &result {
             // As the Python `Agent` does: an error message that stops the run, stored and shown.
             let mut failure = zycode_core::AssistantMessage::empty(
@@ -1772,6 +1958,135 @@ impl Agent {
             Ok(stop_reason(stop, error.as_deref())),
             sink.calls.into_inner().unwrap(),
         )
+    }
+
+    /// The model of a choice and the stream that calls it: the mock model under `PI_USE_MOCK`,
+    /// and a stream that fails with what to do when the config names no model.
+    fn model_and_stream(
+        &self,
+        config: &AgentConfig,
+        choice: &crate::config::ModelChoice,
+        level: ThinkingLevel,
+    ) -> (zycode_core::Model, Arc<dyn StreamFn>) {
+        let mut model = choice.to_model(level);
+        if self.mock {
+            model.provider = MOCK_PROVIDER.into();
+        }
+        let stream_fn: Arc<dyn StreamFn> = if !self.mock && choice.provider == MOCK_PROVIDER {
+            Arc::new(NoModel(zycode_llm::no_model_message(
+                &config.agent_toml().display().to_string(),
+                false,
+            )))
+        } else {
+            self.stream_fn.clone()
+        };
+        (model, stream_fn)
+    }
+
+    /// The model that Auto's model step asks (`_model_target`): the session's model now, or
+    /// the entry that `[auto] model` names (with no reasoning). `None`: that entry is not there.
+    fn auto_target(&self, state: &SessionState) -> Option<ModelTarget> {
+        let config = self.config();
+        let wanted = config.auto.model.clone();
+        let (choice, level) = if wanted.is_empty() {
+            let choice = config
+                .choice(&state.model_id())
+                .cloned()
+                .unwrap_or_else(|| config.default_choice().clone());
+            (choice, state.thinking())
+        } else {
+            (config.choice(&wanted)?.clone(), ThinkingLevel::Off)
+        };
+        let (mut model, stream_fn) = self.model_and_stream(&config, &choice, level);
+        if !wanted.is_empty() {
+            model.reasoning = false;
+        }
+        Some(ModelTarget {
+            label: model.model_id.clone(),
+            model,
+            stream_fn,
+            api_key: choice.api_key(),
+        })
+    }
+
+    /// Write the decisions of Auto that wait (`pi.auto_decision` custom entries), as the
+    /// harness flushes its pending writes at the end of a turn. A failed write stops the turn
+    /// as a failed message write does.
+    async fn write_auto_records(&self, state: &SessionState) {
+        let records = state.auto.take_pending();
+        if records.is_empty() {
+            return;
+        }
+        let mut inner = state.inner.lock().await;
+        for data in records {
+            if inner.write_error.is_some() {
+                return;
+            }
+            let mut fields = Map::new();
+            fields.insert("customType".into(), AUDIT_ENTRY_TYPE.into());
+            fields.insert("data".into(), data);
+            if let Err(error) = inner.file.append("custom", fields) {
+                inner.write_error = Some(write_error(&state.id, &error));
+                if let Some(token) = state.run.lock().unwrap().as_ref() {
+                    token.cancel();
+                }
+            }
+        }
+    }
+
+    /// The records of Auto in this session: what the file holds, then what waits to be written
+    /// (`get_custom_entries`).
+    async fn auto_records(&self, state: &SessionState) -> Vec<Value> {
+        let mut records: Vec<Value> = {
+            let inner = state.inner.lock().await;
+            inner
+                .file
+                .entries()
+                .iter()
+                .filter(|e| e.get("type").and_then(Value::as_str) == Some("custom"))
+                .filter(|e| e.get("customType").and_then(Value::as_str) == Some(AUDIT_ENTRY_TYPE))
+                .map(|e| e.get("data").cloned().unwrap_or(Value::Null))
+                .collect()
+        };
+        records.extend(state.auto.pending());
+        records
+    }
+
+    /// `/auto-log` as a turn of its own (`_try_slash_dispatch`): the user's message and an
+    /// answer with the log are written to the session, and the client gets the answer's text.
+    /// No model is called.
+    async fn log_command_turn(
+        &self,
+        turn: Turn,
+        text: String,
+        images: Vec<ContentBlock>,
+    ) -> RpcResult {
+        let state = turn.state.clone();
+        let output = crate::auto::format_log(
+            &self.auto_records(&state).await,
+            self.config().auto.classifier,
+        );
+        let mut reply = zycode_core::AssistantMessage::empty("langchain", "unknown", "unknown");
+        reply.content.push(ContentBlock::text(output.clone()));
+        {
+            let mut inner = state.inner.lock().await;
+            inner.write_error = None;
+            let _held = hold_for_write(&inner.file).await?;
+            self.persist(
+                &state,
+                &mut inner,
+                &Message::User(user_message(text, images)),
+            );
+            if inner.write_error.is_none() {
+                self.say(&state.id, &output);
+                self.persist(&state, &mut inner, &Message::Assistant(reply));
+            }
+        }
+        drop(turn);
+        if let Some(error) = state.inner.lock().await.write_error.take() {
+            return Err(error);
+        }
+        Ok(json!({"stopReason": "end_turn"}))
     }
 
     /// The session's system prompt: the kept one, else built now (prompt files and skills on
@@ -1814,11 +2129,14 @@ impl Agent {
         Ok(build_system_prompt(&cwd, tools, &options))
     }
 
+    /// Put a call to the user. `title` is the tool name, with why Auto asks when it does
+    /// (`_prompt_title`).
     async fn ask_permission(
         &self,
         state: &SessionState,
         call_id: &str,
         name: &str,
+        title: &str,
         args: &Value,
         signal: &CancellationToken,
     ) -> Option<BeforeToolCallResult> {
@@ -1829,7 +2147,7 @@ impl Agent {
                 "sessionId": state.id,
                 "toolCall": {
                     "toolCallId": call_id,
-                    "title": name,
+                    "title": title,
                     "kind": tool_kind(name),
                     "status": "pending",
                     "rawInput": args,
@@ -2012,11 +2330,52 @@ impl LoopHooks for TurnHooks {
         if ToolAnnotations::declares_harmless(annotations.as_ref()) {
             return None;
         }
+        let name = ctx.tool_call.name.as_str();
+        let mut title = name.to_string();
+        if self.state.mode() == PermissionMode::Auto {
+            // Every tool of a pi-rust session is one of its own: a tool of the turn with a
+            // built-in name is the built-in one (`builtin` by identity in Python).
+            let builtin = BUILTIN_TOOL_NAMES.contains(&name)
+                && ctx.context.tools.iter().any(|t| t.name() == name);
+            let call = AutoCall {
+                id: &ctx.tool_call.id,
+                name,
+                input: ctx.args,
+                annotations: annotations
+                    .as_ref()
+                    .and_then(|a| serde_json::to_value(a).ok()),
+                builtin,
+            };
+            let inputs = self.agent.auto_inputs(&self.state);
+            let verdict = self
+                .state
+                .auto
+                .decide(
+                    call,
+                    &inputs,
+                    || self.agent.auto_target(&self.state),
+                    signal,
+                )
+                .await;
+            if verdict.allows() {
+                return None;
+            }
+            if verdict.cancelled {
+                // `session/cancel` came while the model step was asked: the user stopped the
+                // turn, so the call is not put to them as a question.
+                return Some(BeforeToolCallResult {
+                    block: true,
+                    reason: Some("Cancelled".into()),
+                });
+            }
+            title = format!("{name} (Auto: {})", verdict.reason.sentence());
+        }
         self.agent
             .ask_permission(
                 &self.state,
                 &ctx.tool_call.id,
-                &ctx.tool_call.name,
+                name,
+                &title,
                 ctx.args,
                 signal,
             )
@@ -2150,6 +2509,13 @@ pub fn stop_reason(stop: StopReason, error: Option<&str>) -> &'static str {
 #[async_trait]
 impl EventSink for TurnSink {
     async fn emit(&self, event: AgentEvent) {
+        // Which calls have started and not ended, for Auto's guard against a parallel batch.
+        let call_id = match &event.kind {
+            AgentEventKind::ToolExecutionStart { tool_call_id, .. }
+            | AgentEventKind::ToolExecutionEnd { tool_call_id, .. } => Some(tool_call_id.as_str()),
+            _ => None,
+        };
+        self.state.auto.on_event(event.kind.type_name(), call_id);
         let cwd = self.state.cwd.display().to_string();
         // A turn that a failed write stopped answers with that error; the aborted message it
         // leaves is not shown as one more error (Python sends no chunk for it).
@@ -2176,6 +2542,11 @@ impl EventSink for TurnSink {
                 if let Some(at) = steers.taken.iter().position(|s| &s.message == user) {
                     let steer = steers.taken.remove(at);
                     steers.shown.push(steer);
+                    // Auto gets only what the user typed: a steer is that.
+                    let text = user.content.joined_text();
+                    if !text.is_empty() {
+                        self.state.auto.note_user_message(&text);
+                    }
                 }
             }
             // `project_steered_user_message`: the client shows the steer where it went in.
@@ -2221,7 +2592,12 @@ impl EventSink for TurnSink {
             if let Message::Assistant(a) = message {
                 self.calls.lock().unwrap().push(a.clone());
             }
+            // The decisions of the turn go to the session file at its end (`pi.auto_decision`).
+            self.agent.write_auto_records(&self.state).await;
             self.maybe_auto_compact().await;
+        }
+        if let AgentEventKind::AgentEnd { .. } = &event.kind {
+            self.agent.write_auto_records(&self.state).await;
         }
         if let AgentEventKind::MessageEnd { message } = &event.kind {
             if let Message::Assistant(a) = message {

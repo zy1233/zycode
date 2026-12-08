@@ -1,7 +1,7 @@
 """Write ``crates/zycode-safety/src/pyuni_tables.rs``: the Unicode facts of Python that the Auto
 rules use (``unicodedata.category(c) == "Cf"``, ``str.isspace``, ``str.isdecimal``,
-``str.isdigit``, ``str.isalpha``, the characters whose ``casefold`` is not their ``lower``, and
-the characters that ``re.IGNORECASE`` matches to an ASCII letter).
+``str.isdigit``, ``str.isalpha``, ``str.isprintable``, the characters whose ``casefold`` is not
+their ``lower``, and the characters that ``re.IGNORECASE`` matches to an ASCII letter).
 
 The Rust port of the rules (``zycode-safety``) must read a command as ``pi-python`` reads it, so
 these come from the Python that ``pi-python`` runs on, not from a Rust crate with another Unicode
@@ -39,6 +39,19 @@ def ranges(test) -> list[tuple[int, int]]:
 def table(name: str, doc: str, items: list[tuple[int, int]]) -> str:
     rows = "".join(f"    (0x{a:04X}, 0x{b:04X}),\n" for a, b in items)
     return f"/// {doc}\npub(crate) const {name}: &[(u32, u32)] = &[\n{rows}];\n"
+
+
+_HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp", "Zs"})
+
+
+def nonprintable() -> list[tuple[int, int]]:
+    """``not str.isprintable()``, checked against the categories that ``auto_classifier`` reads:
+    the two are the same set, so one table serves both."""
+    found = ranges(lambda c: not c.isprintable())
+    hidden = ranges(lambda c: c != " " and unicodedata.category(c) in _HIDDEN_CATEGORIES)
+    if found != hidden:
+        raise SystemExit("str.isprintable() no longer matches the hidden categories")
+    return found
 
 
 def rust_str(text: str) -> str:
@@ -83,6 +96,12 @@ def render() -> str:
             ranges(lambda c: c.isdigit() and not c.isdecimal()),
         ),
         table("ALPHA", "`str.isalpha()`.", ranges(str.isalpha)),
+        table(
+            "NONPRINTABLE",
+            "`not str.isprintable()`: the categories `Cc Cf Cs Co Cn Zl Zp Zs`, but the space. The "
+            "model step of Auto writes these as escapes (`_HIDDEN_CATEGORIES`).",
+            nonprintable(),
+        ),
         "/// The characters whose `str.casefold()` is not their `str.lower()`.\n"
         f"pub(crate) const CASEFOLD: &[(char, &str)] = &[\n{fold_rows}];\n",
         "/// The characters past ASCII that `re.IGNORECASE` matches to an ASCII letter, with it.\n"

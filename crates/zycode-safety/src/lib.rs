@@ -1,11 +1,15 @@
-//! Auto mode of pi-rust: the port of `pi_agent_cli.auto_rules` and `auto_reasons`.
+//! Auto mode of pi-rust: the port of `pi_agent_cli.auto_rules`, `auto_reasons` and
+//! `auto_classifier`.
 //!
-//! The rules read a tool call and say ALLOW, ASK, or JUDGE (a model decides). They guard what a
-//! call writes or runs, not what it reads or sends. They are not a sandbox.
+//! The rules read a tool call and say ALLOW, ASK, or JUDGE (a model decides: [`classifier`]).
+//! They guard what a call writes or runs, not what it reads or sends. They are not a sandbox.
 
 mod bash;
+pub mod classifier;
 #[doc(hidden)]
 pub mod pyglob;
+#[doc(hidden)]
+pub mod pyjson;
 #[doc(hidden)]
 pub mod pypath;
 mod pyuni;
@@ -24,6 +28,35 @@ pub use rules::{
     is_absolute_folder,
 };
 pub use shell::may_hold_comment;
+
+/// The text tests of Python that the session code of Auto uses (`str.isprintable`,
+/// `str.isspace`, `str.strip`, `str.split`), with the Unicode of [`PYTHON_UNICODE_VERSION`].
+pub mod pytext {
+    /// `str.isprintable()` of one character.
+    pub fn is_printable(c: char) -> bool {
+        crate::pyuni::is_printable(c)
+    }
+
+    /// `str.isspace()` of one character.
+    pub fn is_space(c: char) -> bool {
+        crate::pyuni::is_space(c)
+    }
+
+    /// `str.strip()`.
+    pub fn strip(text: &str) -> &str {
+        crate::pyuni::strip(text)
+    }
+
+    /// `str.split()` with no argument: the runs of text between runs of space.
+    pub fn split(text: &str) -> impl Iterator<Item = &str> {
+        text.split(is_space).filter(|part| !part.is_empty())
+    }
+}
+
+/// `os.path.expanduser` of this host (`~` and `~user`), as the rules read a path.
+pub fn expanduser(path: &str) -> String {
+    realfs::expanduser(Flavor::host(), path)
+}
 
 /// The Unicode version of the Python whose answers the rules follow.
 pub const PYTHON_UNICODE_VERSION: &str = pyuni_tables::UNICODE_VERSION;

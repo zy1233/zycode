@@ -2362,6 +2362,7 @@ dependencies = [
  "zycode-harness",
  "zycode-llm",
  "zycode-protocol",
+ "zycode-safety",
  "zycode-tools",
 ]
 
@@ -2488,12 +2489,20 @@ dependencies = [
 name = "zycode-safety"
 version = "1.4.0"
 dependencies = [
+ "async-trait",
  "dunce",
+ "futures",
  "libc",
  "regex",
  "serde_json",
+ "sha2",
  "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
  "unicode-normalization",
+ "uuid",
+ "zycode-core",
 ]
 
 [[package]]

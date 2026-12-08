@@ -28,6 +28,7 @@ zycode-core.workspace = true
 zycode-harness.workspace = true
 zycode-llm.workspace = true
 zycode-protocol.workspace = true
+zycode-safety.workspace = true
 zycode-tools.workspace = true
 
 [dev-dependencies]

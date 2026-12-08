@@ -144,8 +144,226 @@ pub struct AgentConfig {
     pub default_project_trust: Option<DefaultProjectTrust>,
     /// `[btw]`: the `/btw` side chat (register item X10).
     pub btw: BtwConfig,
+    /// `[auto]`: the Auto permission mode.
+    pub auto: AutoConfig,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
+}
+
+/// `[auto] classifier`: who judges a `bash` call that the rules leave open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoClassifier {
+    /// A model (`[auto] model`, else the model of the session).
+    Model,
+    /// No model: such a call asks.
+    Rules,
+}
+
+impl AutoClassifier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Rules => "rules",
+        }
+    }
+}
+
+/// What a `bash` call that Auto let through is held to (`[auto] bash_timeout_seconds` and
+/// `bash_max_output_mb`). Auto runs only commands that it can show to be harmless, and none of
+/// those should take minutes or print without end; the limits are what stops one that does.
+pub const DEFAULT_AUTO_BASH_TIMEOUT_SECONDS: f64 = 300.0;
+pub const DEFAULT_AUTO_BASH_MAX_OUTPUT_MB: u64 = 64;
+/// The largest timeout of the Bash tool (`MAX_TIMEOUT_SECONDS`).
+const MAX_BASH_TIMEOUT_SECONDS: f64 = zycode_tools::bash::MAX_TIMEOUT_MS / 1000.0;
+
+/// `[auto]` of `agent.toml` (`AutoConfig`): settings of the Auto permission mode.
+///
+/// It is read from the home file only, never from a file of the project: what a project can
+/// set, a project can loosen (invariant 9). A folder that is not absolute is kept as it is, so
+/// that Auto can see it is wrong and ask about every call. The values that were read and not
+/// used go to the notes of the config. `problems` are values that Auto cannot work with safely
+/// (an entry of `protected` that is not text, for example): while there is one, Auto asks
+/// about every call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoConfig {
+    pub classifier: AutoClassifier,
+    /// The id of the `[model]` or `[[models]]` entry that judges; empty: the session's model.
+    pub model: String,
+    /// The seconds that the model has to answer.
+    pub timeout_seconds: f64,
+    /// Folders that count like the project folder.
+    pub extra_roots: Vec<String>,
+    /// Globs that always ask, on top of the built-in list.
+    pub protected: Vec<String>,
+    pub bash_timeout_seconds: f64,
+    pub bash_max_output_mb: u64,
+    pub problems: Vec<String>,
+}
+
+impl Default for AutoConfig {
+    fn default() -> Self {
+        Self {
+            classifier: AutoClassifier::Model,
+            model: String::new(),
+            timeout_seconds: zycode_safety::classifier::DEFAULT_TIMEOUT_SECONDS,
+            extra_roots: Vec::new(),
+            protected: Vec::new(),
+            bash_timeout_seconds: DEFAULT_AUTO_BASH_TIMEOUT_SECONDS,
+            bash_max_output_mb: DEFAULT_AUTO_BASH_MAX_OUTPUT_MB,
+            problems: Vec::new(),
+        }
+    }
+}
+
+const AUTO_KEYS: [&str; 7] = [
+    "classifier",
+    "model",
+    "timeout_seconds",
+    "extra_roots",
+    "protected",
+    "bash_timeout_seconds",
+    "bash_max_output_mb",
+];
+
+/// A number of TOML that is not a boolean (Python: `int` or `float`, not `bool`).
+fn toml_number(value: &Toml) -> Option<f64> {
+    match value {
+        Toml::Integer(n) => Some(*n as f64),
+        Toml::Float(f) => Some(*f),
+        _ => None,
+    }
+}
+
+/// `{value:g}` of Python for the defaults of `[auto]` (`8`, `300`).
+fn format_g(value: f64) -> String {
+    let text = format!("{value}");
+    text.strip_suffix(".0").map(str::to_string).unwrap_or(text)
+}
+
+/// `_auto_config`: the `[auto]` table. A value that cannot be used is dropped, and a note
+/// names it. Dropping is the safe side for what loosens Auto (a folder in `extra_roots`, a
+/// limit). What tightens Auto (an entry of `protected`) is not dropped silently: it goes to
+/// `problems`, and Auto asks about every call until the file is right. (The keys of a TOML
+/// table are read in sorted order here, so two unknown keys can be named in another order than
+/// `pi-python` names them.)
+fn read_auto(value: Option<&Toml>, notes: &mut Vec<String>) -> AutoConfig {
+    use zycode_safety::classifier::{DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS};
+    use zycode_safety::pytext;
+
+    let mut config = AutoConfig::default();
+    let Some(value) = value else {
+        return config;
+    };
+    let Toml::Table(table) = value else {
+        notes.push("auto in agent.toml is not a table, and it is ignored.".into());
+        return config;
+    };
+    for key in table.keys() {
+        if !AUTO_KEYS.contains(&key.as_str()) {
+            notes.push(format!(
+                "The key \"{key}\" in [auto] is not known, and it is ignored."
+            ));
+        }
+    }
+    // A value that is not one of the two names is read as "rules": the side that sends nothing
+    // to a model.
+    if let Some(raw) = table.get("classifier") {
+        let name = raw
+            .as_str()
+            .map(|text| pytext::strip(text).to_lowercase())
+            .unwrap_or_default();
+        config.classifier = match name.as_str() {
+            "model" => AutoClassifier::Model,
+            "rules" => AutoClassifier::Rules,
+            _ => {
+                notes.push(
+                    "classifier in [auto] must be \"rules\" or \"model\". Auto uses \"rules\"."
+                        .into(),
+                );
+                AutoClassifier::Rules
+            }
+        };
+    }
+    if let Some(raw) = table.get("model") {
+        match raw.as_str() {
+            Some(text) => config.model = pytext::strip(text).to_string(),
+            None => notes.push(
+                "model in [auto] must be the id of a model of this file, as text. Auto uses the model of the session."
+                    .into(),
+            ),
+        }
+    }
+    if let Some(raw) = table.get("timeout_seconds") {
+        match toml_number(raw) {
+            Some(seconds) if seconds > 0.0 && seconds <= MAX_TIMEOUT_SECONDS => {
+                config.timeout_seconds = seconds;
+            }
+            _ => notes.push(format!(
+                "timeout_seconds in [auto] must be a number above 0 and not above {}. Auto uses {} seconds.",
+                MAX_TIMEOUT_SECONDS as i64,
+                format_g(DEFAULT_TIMEOUT_SECONDS)
+            )),
+        }
+    }
+    match table.get("extra_roots") {
+        Some(Toml::Array(items)) => {
+            for item in items {
+                match item.as_str().map(pytext::strip) {
+                    Some(text) if !text.is_empty() => {
+                        config.extra_roots.push(zycode_safety::expanduser(text));
+                    }
+                    _ => notes.push(
+                        "An entry of extra_roots in [auto] is not a folder, and it is ignored."
+                            .into(),
+                    ),
+                }
+            }
+        }
+        Some(_) => {
+            notes.push("extra_roots in [auto] must be a list of folders, and it is ignored.".into())
+        }
+        None => {}
+    }
+    match table.get("protected") {
+        Some(Toml::Array(items)) => {
+            for item in items {
+                match item.as_str().map(pytext::strip) {
+                    None => config
+                        .problems
+                        .push("An entry of protected in [auto] is not text.".into()),
+                    Some("") => notes.push(
+                        "An entry of protected in [auto] is empty, and it is ignored.".into(),
+                    ),
+                    Some(text) => config.protected.push(zycode_safety::expanduser(text)),
+                }
+            }
+        }
+        Some(_) => config
+            .problems
+            .push("protected in [auto] must be a list of globs.".into()),
+        None => {}
+    }
+    if let Some(raw) = table.get("bash_timeout_seconds") {
+        match toml_number(raw) {
+            Some(seconds) if seconds > 0.0 && seconds <= MAX_BASH_TIMEOUT_SECONDS => {
+                config.bash_timeout_seconds = seconds;
+            }
+            _ => notes.push(format!(
+                "bash_timeout_seconds in [auto] must be a number above 0 and not above {}. Auto uses {} seconds.",
+                MAX_BASH_TIMEOUT_SECONDS as i64,
+                format_g(DEFAULT_AUTO_BASH_TIMEOUT_SECONDS)
+            )),
+        }
+    }
+    if let Some(raw) = table.get("bash_max_output_mb") {
+        match raw {
+            Toml::Integer(n) if *n >= 1 => config.bash_max_output_mb = *n as u64,
+            _ => notes.push(format!(
+                "bash_max_output_mb in [auto] must be a whole number of 1 or more. Auto uses {DEFAULT_AUTO_BASH_MAX_OUTPUT_MB} MB."
+            )),
+        }
+    }
+    config
 }
 
 /// `[btw]` of `agent.toml` (`BtwConfig`).
@@ -250,6 +468,15 @@ pub fn compaction_settings(choice: &ModelChoice, auto_compact: bool) -> Compacti
 }
 
 impl AgentConfig {
+    /// `auto_model_is_unknown`: `[auto] model` names an id that no `[model]` or `[[models]]`
+    /// entry has. Empty means the model of the session, and that is never unknown. With such an
+    /// id the model step has no model to ask, and every call that needs a judge asks
+    /// (`model.no_model`).
+    pub fn auto_model_is_unknown(&self) -> bool {
+        let wanted = &self.auto.model;
+        !wanted.is_empty() && self.models.iter().all(|m| &m.id != wanted)
+    }
+
     pub fn agent_toml(&self) -> PathBuf {
         self.home.join("agent.toml")
     }
@@ -475,13 +702,6 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let permission = match table.get("permission") {
         None => PermissionMode::Ask,
         Some(raw) => match raw.as_str().and_then(PermissionMode::parse) {
-            Some(PermissionMode::Auto) => {
-                notes.push(
-                    "permission = \"auto\": pi-rust has no Auto mode yet. The agent uses \"ask\"."
-                        .into(),
-                );
-                PermissionMode::Auto
-            }
             Some(mode) => mode,
             None => {
                 notes.push(
@@ -602,6 +822,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
             _ => None,
         });
     let btw = read_btw(table.get("btw"), &mut notes);
+    let auto = read_auto(table.get("auto"), &mut notes);
     if !btw.model.is_empty() && !models.iter().any(|m| m.id == btw.model) {
         notes.push(format!(
             "model in [btw] is \"{}\", which is not the id of a model in [model] or [[models]]. /btw falls back to the session model.",
@@ -629,6 +850,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         trusted_projects: string_list(extensions.get("trusted_projects"), true),
         default_project_trust,
         btw,
+        auto,
         notes,
     }
 }
@@ -780,10 +1002,8 @@ id = "c"
             ]
         );
         let config = config_of("permission = \"auto\"\n");
-        assert_eq!(
-            config.notes,
-            ["permission = \"auto\": pi-rust has no Auto mode yet. The agent uses \"ask\"."]
-        );
+        assert_eq!(config.permission, PermissionMode::Auto);
+        assert!(config.notes.is_empty(), "{:?}", config.notes);
         let config = config_of("permission = [\n");
         assert_eq!(config.notes.len(), 1);
         assert!(
@@ -852,6 +1072,68 @@ id = "c"
             assert!(settings.auto_compact && settings.enabled);
         }
     }
+    /// `[auto]` as `pi-python` reads it (`_auto_config`), with the same notes and problems.
+    #[test]
+    fn the_auto_table_is_read_with_notes_and_problems() {
+        let config = config_of("");
+        assert_eq!(config.auto, AutoConfig::default());
+        assert_eq!(config.auto.classifier, AutoClassifier::Model);
+        let config = config_of(
+            "[auto]\nclassifier = \" RULES \"\nmodel = \" judge \"\ntimeout_seconds = 30\n\
+             extra_roots = [\"/srv/data\", \"\", 3]\nprotected = [\"*.pem\", \" \"]\n\
+             bash_timeout_seconds = 60.5\nbash_max_output_mb = 2\n",
+        );
+        let auto = &config.auto;
+        assert_eq!(auto.classifier, AutoClassifier::Rules);
+        assert_eq!(auto.model, "judge");
+        assert_eq!(auto.timeout_seconds, 30.0);
+        assert_eq!(auto.extra_roots, ["/srv/data"]);
+        assert_eq!(auto.protected, ["*.pem"]);
+        assert_eq!(auto.bash_timeout_seconds, 60.5);
+        assert_eq!(auto.bash_max_output_mb, 2);
+        assert!(auto.problems.is_empty());
+        assert!(config.auto_model_is_unknown());
+        assert_eq!(
+            config.notes,
+            [
+                "An entry of extra_roots in [auto] is not a folder, and it is ignored.",
+                "An entry of extra_roots in [auto] is not a folder, and it is ignored.",
+                "An entry of protected in [auto] is empty, and it is ignored.",
+            ]
+        );
+        let config = config_of(
+            "[auto]\nclassifier = \"llm\"\nmodel = 1\ntimeout_seconds = 0\nextra_roots = \"/x\"\n\
+             protected = [1]\nbash_timeout_seconds = true\nbash_max_output_mb = 0.5\nmode = 1\n",
+        );
+        assert_eq!(config.auto.classifier, AutoClassifier::Rules);
+        assert_eq!(config.auto.model, "");
+        assert_eq!(
+            config.auto.problems,
+            ["An entry of protected in [auto] is not text."]
+        );
+        assert_eq!(
+            config.notes,
+            [
+                "The key \"mode\" in [auto] is not known, and it is ignored.",
+                "classifier in [auto] must be \"rules\" or \"model\". Auto uses \"rules\".",
+                "model in [auto] must be the id of a model of this file, as text. Auto uses the model of the session.",
+                "timeout_seconds in [auto] must be a number above 0 and not above 120. Auto uses 8 seconds.",
+                "extra_roots in [auto] must be a list of folders, and it is ignored.",
+                "bash_timeout_seconds in [auto] must be a number above 0 and not above 2147483. Auto uses 300 seconds.",
+                "bash_max_output_mb in [auto] must be a whole number of 1 or more. Auto uses 64 MB.",
+            ]
+        );
+        let config = config_of("[auto]\nprotected = \"*.pem\"\n");
+        assert_eq!(
+            config.auto.problems,
+            ["protected in [auto] must be a list of globs."]
+        );
+        assert_eq!(
+            config_of("auto = 1\n").notes,
+            ["auto in agent.toml is not a table, and it is ignored."]
+        );
+    }
+
     /// `[btw]` as `pi-python` reads it, with the same notes.
     #[test]
     fn the_btw_table_is_read_with_notes() {

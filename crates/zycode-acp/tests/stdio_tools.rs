@@ -721,7 +721,8 @@ async fn a_session_in_always_approve_lists_that_mode() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["ask", "always-approve"]);
+    // The modes a client can choose (`ask`, `auto`), then the current one.
+    assert_eq!(ids, ["ask", "auto", "always-approve"]);
     let option = result["configOptions"]
         .as_array()
         .unwrap()
@@ -734,7 +735,7 @@ async fn a_session_in_always_approve_lists_that_mode() {
         .iter()
         .map(|o| o["value"].as_str().unwrap())
         .collect();
-    assert_eq!(values, ["ask", "always-approve"]);
+    assert_eq!(values, ["ask", "auto", "always-approve"]);
     // `session/set_mode` refuses a mode with Python's error data.
     let session = result["sessionId"].as_str().unwrap();
     let refused = client
@@ -1609,6 +1610,8 @@ async fn usage_skills_and_commands_reach_the_client() {
         client.updates("available_commands_update"),
         vec![
             json!({"sessionUpdate": "available_commands_update", "availableCommands": [
+                {"name": "auto-log", "description": "Show what Auto decided in this session",
+                 "input": {"hint": "<args>"}},
                 {"name": "skill:demo", "description": "A demo skill", "input": {"hint": "<args>"}},
             ]})
         ]
@@ -2031,7 +2034,7 @@ async fn a_side_question_is_answered_while_a_turn_runs_and_is_not_written() {
         .iter()
         .filter_map(|c| c["name"].as_str())
         .collect();
-    assert_eq!(names, ["btw"]);
+    assert_eq!(names, ["auto-log", "btw"]);
 
     start_prompt(&mut client, 99, &session, "go").await;
     wait_for(&mut client, Duration::from_secs(10), is_tool_call).await;
@@ -2171,4 +2174,288 @@ async fn side_questions_have_a_limit_and_btw_cancel_ends_one() {
     assert_eq!(done.len(), 3);
     assert!(done.iter().all(|u| u["stopReason"] == "cancelled"));
     assert_eq!(client.close().await, 0);
+}
+
+// --- Auto (M2.4): the wiring of `AutoSession` into the agent ------------------------------------
+//
+// Auto protects the agent's own home folder, so these sessions work in a project folder that is
+// not the home.
+
+/// A home folder (with `agent.toml`: `permission`, the fake model, then `extra`) and a project.
+fn auto_folders(
+    url: &str,
+    permission: &str,
+    extra: &str,
+) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = (tmp.path().join("home"), tmp.path().join("project"));
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&project).unwrap();
+    agent_toml(&home, url, permission);
+    let mut text = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+    text.push_str(extra);
+    std::fs::write(home.join("agent.toml"), text).unwrap();
+    (tmp, home, project)
+}
+
+async fn auto_session(client: &mut Client, project: &Path, meta: Value) -> String {
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call(
+            "session/new",
+            json!({"cwd": project, "mcpServers": [], "_meta": meta}),
+        )
+        .await;
+    assert_eq!(new["result"]["modes"]["currentModeId"], "auto", "{new}");
+    new["result"]["sessionId"].as_str().unwrap().to_string()
+}
+
+fn auto_records(home: &Path) -> Vec<Value> {
+    session_entries(home)
+        .into_iter()
+        .filter(|e| e["type"] == "custom" && e["customType"] == "pi.auto_decision")
+        .map(|e| e["data"].clone())
+        .collect()
+}
+
+fn asked(client: &Client) -> Vec<Value> {
+    client
+        .seen
+        .iter()
+        .filter(|m| m["method"] == "session/request_permission")
+        .cloned()
+        .collect()
+}
+
+#[tokio::test]
+async fn auto_from_the_config_runs_a_project_write_records_it_and_auto_log_reports_it() {
+    let (url, requests) =
+        fake_model(vec![write_call("out.txt", "hello\n"), text_reply("done")]).await;
+    let (_tmp, home, project) = auto_folders(&url, "auto", "[auto]\nclassifier = \"rules\"\n");
+    let target = project.join("out.txt");
+    let mut client = Client::spawn(&home, json!({"outcome": "cancelled"}));
+    let session = auto_session(&mut client, &project, json!({})).await;
+
+    let answer = prompt(&mut client, &session, "write it").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn");
+    assert!(
+        asked(&client).is_empty(),
+        "a write in the project runs with no question"
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "hello\n");
+    // The entry message went out after the response: what Auto does, that the model step is
+    // off, and what `permission = "auto"` in agent.toml means now.
+    let texts = agent_texts(&client, &session);
+    let entry = texts
+        .iter()
+        .find(|t| t.starts_with("Auto mode is on."))
+        .expect("the entry message");
+    assert!(
+        entry.contains("A sandbox is the boundary, not Auto."),
+        "{entry}"
+    );
+    assert!(
+        entry.contains("classifier = \"rules\" in [auto]"),
+        "{entry}"
+    );
+    assert!(
+        entry.contains("permission = \"auto\" in agent.toml means this mode"),
+        "{entry}"
+    );
+
+    // The decision is in the session file, without the content of the call.
+    let records = auto_records(&home);
+    assert_eq!(records.len(), 1, "{records:?}");
+    let record = &records[0];
+    assert_eq!(record["tool_call_id"], "call_w");
+    assert_eq!(record["tool"], "write");
+    assert_eq!(record["outcome"], "allow");
+    assert_eq!(record["by"], "rule");
+    assert_eq!(record["classifier"], "rules");
+    assert_eq!(record["policy"], "");
+    assert_eq!(record["subagent"], false);
+    assert!(!record.to_string().contains("hello"));
+
+    // `/auto-log` answers from the records, with no model call, and the turn is in the chat.
+    let log = prompt(&mut client, &session, "  /auto-log  ").await;
+    assert_eq!(log["result"], json!({"stopReason": "end_turn"}));
+    assert_eq!(
+        requests.lock().unwrap().len(),
+        2,
+        "no model call for /auto-log"
+    );
+    let text = agent_texts(&client, &session).last().unwrap().clone();
+    assert!(
+        text.starts_with(
+            "Auto decisions in this session: 1 (allowed 1, asked 0).\n\
+             Decided by: rule 1, floor 0, model 0, error 0.\n\
+             Model: off (classifier = \"rules\"). A command that the rules cannot prove asks you.\n\
+             Last 1, oldest first:\n  allow write    "
+        ),
+        "{text}"
+    );
+    let entries = session_entries(&home);
+    let messages: Vec<&Value> = entries.iter().filter(|e| e["type"] == "message").collect();
+    let n = messages.len();
+    assert_eq!(messages[n - 2]["message"]["role"], "user");
+    assert_eq!(
+        messages[n - 2]["message"]["content"][0]["text"],
+        "  /auto-log  "
+    );
+    assert_eq!(messages[n - 1]["message"]["role"], "assistant");
+    assert_eq!(messages[n - 1]["message"]["content"][0]["text"], text);
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn auto_runs_the_calls_of_one_message_one_by_one() {
+    // Two writes in one message: in parallel, the second would be judged while the first
+    // runs (`session.parallel_batch`, a question). One by one, both run with no question.
+    let tmp_names = ["a.txt", "b.txt"];
+    let calls: Vec<Value> = tmp_names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let args = json!({"path": name, "content": *name}).to_string();
+            json!({"index": i, "id": format!("call_{i}"), "function": {"name": "write", "arguments": args}})
+        })
+        .collect();
+    let body = sse(&[
+        json!({"choices": [{"delta": {"tool_calls": calls}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ]);
+    let (url, _requests) = fake_model(vec![body, text_reply("done")]).await;
+    let (_tmp, home, project) = auto_folders(&url, "ask", "[auto]\nclassifier = \"rules\"\n");
+    let mut client = Client::spawn(&home, json!({"outcome": "cancelled"}));
+    let session = auto_session(&mut client, &project, json!({"autoMode": true})).await;
+    let answer = prompt(&mut client, &session, "write both").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn");
+    assert!(asked(&client).is_empty());
+    for name in tmp_names {
+        assert_eq!(std::fs::read_to_string(project.join(name)).unwrap(), name);
+    }
+    let records = auto_records(&home);
+    let outcomes: Vec<(&str, &str)> = records
+        .iter()
+        .map(|r| {
+            (
+                r["tool_call_id"].as_str().unwrap(),
+                r["outcome"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(outcomes, [("call_0", "allow"), ("call_1", "allow")]);
+    // The entry message of a session that the client put in Auto has no hint about agent.toml.
+    let texts = agent_texts(&client, &session);
+    let entry = texts
+        .iter()
+        .find(|t| t.starts_with("Auto mode is on."))
+        .unwrap();
+    assert!(!entry.contains("agent.toml means this mode"), "{entry}");
+    assert_eq!(client.close().await, 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_bash_call_that_auto_allowed_stops_at_the_time_limit() {
+    let (url, requests) = bash_then("sleep 30", vec![text_reply("done")]).await;
+    let (_tmp, home, project) = auto_folders(
+        &url,
+        "ask",
+        "[auto]\nclassifier = \"rules\"\nbash_timeout_seconds = 1\n",
+    );
+    let mut client = Client::spawn(&home, json!({"outcome": "cancelled"}));
+    let session = auto_session(&mut client, &project, json!({"autoMode": true})).await;
+    let started = std::time::Instant::now();
+    let answer = prompt(&mut client, &session, "wait").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn");
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(
+        asked(&client).is_empty(),
+        "sleep only waits: Auto lets it run"
+    );
+    let second = requests.lock().unwrap()[1].to_string();
+    assert!(second.contains("Command timed out after"), "{second}");
+    assert_eq!(client.close().await, 0);
+}
+
+/// A `bash` call that the rules leave open, judged by the model step with `answer`.
+async fn judged_bash_call(
+    answer: &str,
+) -> (Client, tempfile::TempDir, std::path::PathBuf, Vec<Value>) {
+    let (url, requests) = bash_then(
+        "echo ran > ran.txt",
+        vec![text_reply(answer), text_reply("done")],
+    )
+    .await;
+    let (tmp, home, project) = auto_folders(&url, "ask", "");
+    let mut client = Client::spawn(
+        &home,
+        json!({"outcome": {"outcome": "selected", "optionId": "reject-once"}}),
+    );
+    let session = auto_session(&mut client, &project, json!({"autoMode": true})).await;
+    let result = prompt(&mut client, &session, "make the file please").await;
+    assert_eq!(result["result"]["stopReason"], "end_turn");
+    let requests = requests.lock().unwrap().clone();
+    // The second request is the model step's: the policy, the user's message and the call,
+    // with no tools and a short, fixed answer.
+    let judge = &requests[1];
+    assert!(judge.get("tools").is_none(), "{judge}");
+    assert_eq!(judge["temperature"], 0.0, "{judge}");
+    assert_eq!(
+        judge["messages"][0]["content"],
+        zycode_safety::classifier::POLICY,
+        "{judge}"
+    );
+    let asked_text = judge["messages"][1]["content"].to_string();
+    assert!(asked_text.contains("make the file please"), "{asked_text}");
+    assert!(asked_text.contains("echo ran > ran.txt"), "{asked_text}");
+    let records = auto_records(&home);
+    drop(project);
+    (client, tmp, home, records)
+}
+
+#[tokio::test]
+async fn the_model_step_lets_a_bash_call_run_when_the_model_allows_it() {
+    let (client, _tmp, home, records) = judged_bash_call("ALLOW").await;
+    assert!(asked(&client).is_empty());
+    let project = home.parent().unwrap().join("project");
+    assert!(project.join("ran.txt").exists());
+    assert_eq!(records.len(), 1, "{records:?}");
+    let record = &records[0];
+    assert_eq!(record["outcome"], "allow");
+    assert_eq!(record["by"], "model");
+    assert_eq!(record["classifier"], "model");
+    assert_eq!(record["rule_id"], "model.allow");
+    assert_eq!(record["model"], "fake-model");
+    assert_eq!(record["policy"], zycode_safety::classifier::policy_hash());
+    assert_eq!(client.close().await, 0);
+}
+
+#[tokio::test]
+async fn the_model_step_puts_the_call_to_the_user_when_the_model_asks_or_cannot_be_read() {
+    for (answer, rule_id, by) in [
+        ("ASK NETWORK", "model.ask.network", "model"),
+        ("Sure, that looks fine.", "model.unparseable", "error"),
+    ] {
+        let (client, _tmp, home, records) = judged_bash_call(answer).await;
+        let questions = asked(&client);
+        assert_eq!(questions.len(), 1, "{answer}");
+        let title = questions[0]["params"]["toolCall"]["title"]
+            .as_str()
+            .unwrap();
+        assert!(
+            title.starts_with("bash (Auto: ") && title.ends_with(')'),
+            "{title}"
+        );
+        let project = home.parent().unwrap().join("project");
+        assert!(!project.join("ran.txt").exists(), "the user said no");
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert_eq!(records[0]["outcome"], "ask");
+        assert_eq!(records[0]["rule_id"], rule_id);
+        assert_eq!(records[0]["by"], by);
+        assert_eq!(client.close().await, 0);
+    }
 }

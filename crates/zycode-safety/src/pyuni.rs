@@ -5,7 +5,9 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::pyuni_tables::{ALPHA, CASEFOLD, DECIMAL, DIGIT_ONLY, FORMAT, IGNORECASE_ASCII, SPACE};
+use crate::pyuni_tables::{
+    ALPHA, CASEFOLD, DECIMAL, DIGIT_ONLY, FORMAT, IGNORECASE_ASCII, NONPRINTABLE, SPACE,
+};
 
 fn in_table(table: &[(u32, u32)], c: char) -> bool {
     let cp = c as u32;
@@ -35,6 +37,17 @@ pub(crate) fn is_control(c: char) -> bool {
 /// `str.isspace()` of one character; also `\s` of `re`.
 pub(crate) fn is_space(c: char) -> bool {
     in_table(SPACE, c)
+}
+
+/// `str.isprintable()` of one character: not of the categories `Cc Cf Cs Co Cn Zl Zp Zs`,
+/// or the space.
+pub(crate) fn is_printable(c: char) -> bool {
+    !in_table(NONPRINTABLE, c)
+}
+
+/// `str.strip()` with no argument: the characters of `str.isspace()` off both ends.
+pub(crate) fn strip(text: &str) -> &str {
+    text.trim_matches(is_space)
 }
 
 /// `str.isdecimal()` of one character; also `\d` of `re`.

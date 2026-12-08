@@ -43,7 +43,26 @@ pub struct BashTool {
     pub cwd: PathBuf,
     /// The shell to run; `None` finds one as `pi-python` does.
     pub shell_path: Option<PathBuf>,
+    /// Asked once per call, with the tool call id, just before the command starts
+    /// (`limits_for_call` of `create_bash_tool`); `None` means no limits beyond the model's own
+    /// `timeout`.
+    pub limits_for_call: Option<LimitsForCall>,
 }
+
+/// Limits for one `bash` call that someone other than the model asks for (`BashLimits`).
+///
+/// The tool has no default timeout and keeps all output (it spills into a file), so a command
+/// that never ends blocks the session and one that never stops printing fills the disk. A
+/// permission layer that lets a call through without asking the user bounds it here. A timeout
+/// from the model counts too: the shorter of the two wins.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BashLimits {
+    pub timeout_seconds: Option<f64>,
+    pub max_output_bytes: Option<usize>,
+}
+
+/// The limits of a call, by its tool call id.
+pub type LimitsForCall = Arc<dyn Fn(&str) -> Option<BashLimits> + Send + Sync>;
 
 /// The shell, the arguments before the command, and how the command gets to it
 /// (`ShellConfig`).
@@ -478,10 +497,24 @@ fn spawn_pump(
     }))
 }
 
+/// The signal that ended a process (POSIX), as Python's negative `returncode` says it.
+#[cfg(unix)]
+fn signal_number(status: std::process::ExitStatus) -> Option<i32> {
+    use std::os::unix::process::ExitStatusExt as _;
+    status.signal()
+}
+
+#[cfg(not(unix))]
+fn signal_number(_status: std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
 enum Ending {
     Exited(Option<i32>),
     Aborted,
     TimedOut,
+    /// The output passed `max_output_bytes`.
+    OutputLimit,
 }
 
 #[async_trait]
@@ -504,7 +537,7 @@ impl AgentTool for BashTool {
     }
     async fn execute(
         &self,
-        _id: &str,
+        id: &str,
         args: Value,
         signal: CancellationToken,
         on_update: UpdateSink,
@@ -516,12 +549,19 @@ impl AgentTool for BashTool {
             terminate: None,
             event_details: None,
         });
-        let timeout = resolve_timeout(args.get("timeout").and_then(Value::as_f64))?;
+        let mut timeout = resolve_timeout(args.get("timeout").and_then(Value::as_f64))?;
+        let limits = self.limits_for_call.as_ref().and_then(|limits| limits(id));
+        let max_output = limits.and_then(|limits| limits.max_output_bytes);
+        if let Some(limit) = limits.and_then(|limits| limits.timeout_seconds) {
+            let limit = resolve_timeout(Some(limit))?.expect("a limit was given");
+            timeout = Some(timeout.map_or(limit, |t| t.min(limit)));
+        }
         if signal.is_cancelled() {
             return Err("Command aborted".into());
         }
         let shell = shell_config(self.shell_path.as_deref())?;
-        self.run(&shell, command, timeout, signal, on_update).await
+        self.run(&shell, command, timeout, max_output, signal, on_update)
+            .await
     }
 }
 
@@ -532,6 +572,7 @@ impl BashTool {
         shell: &ShellConfig,
         command: String,
         timeout: Option<f64>,
+        max_output: Option<usize>,
         signal: CancellationToken,
         on_update: UpdateSink,
     ) -> Result<ToolResult, String> {
@@ -609,6 +650,9 @@ impl BashTool {
         };
 
         let deadline = timeout.map(|t| Instant::now() + Duration::from_secs_f64(t));
+        let over_limit =
+            || max_output.is_some_and(|limit| output.lock().unwrap().total_raw_bytes() > limit);
+        let mut ended_by_signal = None;
         let ending = loop {
             let tick = tokio::time::sleep(UPDATE_THROTTLE);
             let until_deadline = async {
@@ -618,10 +662,19 @@ impl BashTool {
                 }
             };
             tokio::select! {
-                status = child.wait() => break Ending::Exited(status.ok().and_then(|s| s.code())),
+                status = child.wait() => {
+                    let status = status.ok();
+                    ended_by_signal = status.and_then(signal_number);
+                    break Ending::Exited(status.and_then(|s| s.code()));
+                }
                 _ = signal.cancelled() => break Ending::Aborted,
                 _ = until_deadline => break Ending::TimedOut,
-                _ = tick => flush(&output),
+                _ = tick => {
+                    if over_limit() {
+                        break Ending::OutputLimit;
+                    }
+                    flush(&output)
+                }
             }
         };
         let exit_code = match ending {
@@ -644,9 +697,17 @@ impl BashTool {
             (snap, out.last_line_bytes())
         };
         flush(&output);
+        // The command can end before its output is counted (the counter looks at each tick):
+        // the output is counted now, and the end says that the command had ended.
+        let mut ended_before_limit = None;
+        if matches!(ending, Ending::Exited(_)) && over_limit() {
+            ended_before_limit = Some(exit_code);
+        }
         // pi checks abort before timeout, so abort wins when both fired.
         let ending = if signal.is_cancelled() {
             Ending::Aborted
+        } else if ended_before_limit.is_some() {
+            Ending::OutputLimit
         } else {
             ending
         };
@@ -664,6 +725,27 @@ impl BashTool {
                         format_seconds(timeout.unwrap_or_default())
                     ),
                 ))
+            }
+            Ending::OutputLimit => {
+                let (text, _) = format_output(&snapshot, last_line, "");
+                let mut status = format!(
+                    "Command stopped: its output passed the limit of {}",
+                    format_size(max_output.unwrap_or_default())
+                );
+                if let Some(code) = ended_before_limit {
+                    // Nothing was stopped: the command ran to its end, with its side effects,
+                    // and its exit code would be lost. Say so, so that the model does not run
+                    // it again.
+                    let how = match (code, ended_by_signal) {
+                        (Some(code), _) => format!("exit code {code}"),
+                        (None, Some(number)) => format!("killed by signal {number}"),
+                        (None, None) => "killed by a signal".to_string(),
+                    };
+                    status.push_str(&format!(
+                        ". The command had already ended ({how}) when its output was counted."
+                    ));
+                }
+                Err(append_status(&text, &status))
             }
             Ending::Exited(_) => {
                 let (text, details) = format_output(&snapshot, last_line, "(no output)");
@@ -689,12 +771,75 @@ mod tests {
         BashTool {
             cwd: dir.to_path_buf(),
             shell_path: None,
+            limits_for_call: None,
         }
     }
 
     #[cfg(unix)]
     fn noop() -> UpdateSink {
         Arc::new(|_| {})
+    }
+
+    /// The limits of a call (`BashLimits`): the shorter timeout wins, and output past the
+    /// limit stops the command. Only the call with the given id gets them.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_limits_of_a_call_bound_its_time_and_its_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = tool(dir.path());
+        t.limits_for_call = Some(Arc::new(|id: &str| {
+            (id != "free").then_some(BashLimits {
+                timeout_seconds: Some(0.3),
+                max_output_bytes: Some(1000),
+            })
+        }));
+        let e = t
+            .execute(
+                "1",
+                json!({"command": "sleep 30", "timeout": 20}),
+                CancellationToken::new(),
+                noop(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(e, "Command timed out after 0.3 seconds");
+        let e = t
+            .execute(
+                "2",
+                json!({"command": "while true; do echo xxxxxxxxxxxxxxxxxxxx; done"}),
+                CancellationToken::new(),
+                noop(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            e.ends_with("Command stopped: its output passed the limit of 1000B"),
+            "{e}"
+        );
+        // A command that ends before its output is counted: nothing was stopped.
+        let e = t
+            .execute(
+                "3",
+                json!({"command": "head -c 5000 /dev/zero | tr '\\0' x"}),
+                CancellationToken::new(),
+                noop(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            e.contains("Command stopped: its output passed the limit of 1000B"),
+            "{e}"
+        );
+        let r = t
+            .execute(
+                "free",
+                json!({"command": "head -c 5000 /dev/zero | tr '\\0' x"}),
+                CancellationToken::new(),
+                noop(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.content[0].as_text().map(str::len), Some(5000));
     }
 
     // The shell tests need a POSIX shell and process groups (as the Python suite does).
@@ -801,7 +946,14 @@ mod tests {
         // Larger than a pipe buffer: the write must not wait for the shell to finish.
         let command = format!("echo from-stdin; echo $# # {}", "x".repeat(300_000));
         let r = tool(dir.path())
-            .run(&shell, command, None, CancellationToken::new(), noop())
+            .run(
+                &shell,
+                command,
+                None,
+                None,
+                CancellationToken::new(),
+                noop(),
+            )
             .await
             .unwrap();
         assert_eq!(r.content[0].as_text(), Some("from-stdin\n0\n"));
@@ -822,6 +974,7 @@ mod tests {
         let t = BashTool {
             cwd: dir.path().to_path_buf(),
             shell_path: None,
+            limits_for_call: None,
         };
         let e = t
             .execute(
