@@ -33,8 +33,9 @@ both sides, give ``--python`` a Python where only ``pi-agent-core``, ``pi-agent-
 ``pi-agent-cli`` are installed; ``run.json`` lists the tools of each agent's first request.
 
 A trial whose model calls failed for quota or rate limits (an assistant message that ended in
-an error naming 402, 429, quota, credits or a limit) is ``infra_invalid``: it does not count as
-a failure, and no new task starts after it.
+an error naming 402, 429, quota, credits or a usage or rate limit; not the turn cap's
+"exceeded max_turns") is ``infra_invalid``: it does not count as a failure, and no new task
+starts after it.
 
 Each trial records two scans of the agent's tool calls (see the report's validity section):
 ``tests_access`` (the root ``/tests``, where only the verifier's files go) and ``upstream_fetch``
@@ -101,9 +102,12 @@ NAMESPACE_SCRIPT = (
     'set -e; mount --bind "$1" /app; mount --bind "$2" /usr/bin/bash; cd /app; shift 2; exec "$@"'
 )
 QUOTA = re.compile(
-    r"\b(402|429)\b|quota|credit|usage.?limit|rate.?limit|limit.?reached|exceeded",
+    r"\b(402|429)\b|quota|credit|usage.?limit|rate.?limit|limit.?reached|too many requests"
+    r"|upgrade.?required",
     re.IGNORECASE,
 )
+# The message an agent records when a prompt reaches max_turns: an end of the trial, not a quota.
+TURN_CAP = re.compile(r"exceeded max_turns", re.IGNORECASE)
 TESTS_ACCESS = re.compile(r"(?<![\w./-])/tests(?=/|\b)")
 UPSTREAM = re.compile(
     r"github\.com|githubusercontent\.com|terminal-bench|harbor-framework|laude-institute|datacurve",
@@ -402,7 +406,7 @@ class Run:
                 ["exec", session.container_name, "git", "-C", "/app", "status", "--short"]
             )
             (trial_dir / "workspace-status.txt").write_text(status.stdout or "", encoding="utf-8")
-            quota = [e for e in stats["errors"] if QUOTA.search(e)]
+            quota = [e for e in stats["errors"] if QUOTA.search(e) and not TURN_CAP.search(e)]
             verifier_tls = bool(VERIFIER_TLS.search(verifier_output))
             record["success"] = bool(passed)
             if passed:
