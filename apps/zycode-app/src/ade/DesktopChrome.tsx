@@ -1,6 +1,8 @@
-import { appInfo, type JSX, keymap, platform, signal, Text, View } from "nsh";
+import { appInfo, type JSX, keymap, platform, Scroll, signal, Text, View } from "nsh";
 import {
   Button,
+  Dialog,
+  Input,
   Menu as BaseMenu,
   MenuItem as BaseMenuItem,
   MenuSeparator,
@@ -188,6 +190,10 @@ export function buildMenuSections(
           label: "Open in Zed",
           onSelect: () => store.openActiveWorkspaceInIde("zed"),
         },
+        {
+          label: "Open External Terminal",
+          onSelect: () => void store.openActiveWorkspaceTerminal(),
+        },
       ],
     },
     {
@@ -225,6 +231,11 @@ export function buildMenuSections(
     {
       label: "View",
       items: [
+        {
+          label: "Command Palette...",
+          shortcut: "mod+k",
+          onSelect: () => store.commandPaletteOpen.update((v) => !v),
+        },
         {
           label: "Toggle Sidebar",
           shortcut: "mod+b",
@@ -612,6 +623,14 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
           </Button>
         ) : null}
         <Button
+          testID="titlebar-cmd-palette-btn"
+          accessibilityLabel="Open Command Palette"
+          onPress={() => store.commandPaletteOpen.update((v) => !v)}
+          class="min-h-6 justify-center rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Text class="text-xs text-muted-foreground">⌘K Commands</Text>
+        </Button>
+        <Button
           testID="titlebar-sidebar-btn"
           accessibilityLabel="Toggle sidebar"
           onPress={() => actions.toggleSidebar()}
@@ -759,6 +778,12 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
 
         <Text class="text-xs text-muted-foreground">{modeLabel()}</Text>
 
+        {snap()?.session_meta.context_usage && snap()!.session_meta.context_usage!.size > 0 ? (
+          <Text testID="statusbar-context" class="text-xs text-muted-foreground">
+            {`Ctx ${Math.round((snap()!.session_meta.context_usage!.used / snap()!.session_meta.context_usage!.size) * 100)}%`}
+          </Text>
+        ) : null}
+
         <Button
           testID="statusbar-approvals-btn"
           accessibilityLabel="Pending tool approvals"
@@ -786,5 +811,237 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
         <Text class="text-xs text-muted-foreground">{`v${info.version ?? "0.1.0"}`}</Text>
       </View>
     </View>
+  );
+}
+
+interface PaletteItem {
+  id: string;
+  label: string;
+  section: string;
+  shortcut?: string;
+  run: () => void;
+}
+
+export function CommandPalette(props: { store: AdeStore; actions: DesktopActions }) {
+  const { store, actions } = props;
+  const query = signal("");
+
+  const close = () => {
+    query.set("");
+    store.commandPaletteOpen.set(false);
+  };
+
+  const items = (): PaletteItem[] => {
+    const base: PaletteItem[] = [
+      {
+        id: "nav-chat",
+        label: "Go to Agent Chat",
+        section: "Navigation",
+        shortcut: "mod+1",
+        run: () => {
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("chat");
+        },
+      },
+      {
+        id: "nav-diff",
+        label: "Go to Diff Reviewer",
+        section: "Navigation",
+        shortcut: "mod+2",
+        run: () => {
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("diff");
+        },
+      },
+      {
+        id: "nav-approvals",
+        label: `Go to HITL Approvals (${store.allPendingApprovals().length})`,
+        section: "Navigation",
+        shortcut: "mod+3",
+        run: () => {
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("approvals");
+        },
+      },
+      {
+        id: "nav-settings",
+        label: "Go to Settings & Configuration",
+        section: "Navigation",
+        shortcut: "mod+4",
+        run: () => {
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("settings");
+        },
+      },
+      {
+        id: "session-new",
+        label: "Create New Session",
+        section: "Session",
+        shortcut: "mod+n",
+        run: () => {
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("chat");
+          void store.createSession();
+        },
+      },
+      {
+        id: "session-compact",
+        label: "Compact Active Session Context",
+        section: "Session",
+        run: () => {
+          store.activeTab.set("chat");
+          void store.compactActiveSession();
+        },
+      },
+      {
+        id: "session-btw",
+        label: "Toggle /btw Side Chat",
+        section: "Session",
+        shortcut: "mod+/",
+        run: () => {
+          store.activeTab.set("chat");
+          store.btwOpen.update((v) => !v);
+        },
+      },
+      {
+        id: "session-cancel",
+        label: "Cancel Active Turn",
+        section: "Session",
+        shortcut: "mod+.",
+        run: () => void store.cancelActiveTurn(),
+      },
+      {
+        id: "workspace-terminal",
+        label: "Open External Terminal in Active Workspace",
+        section: "Workspace",
+        run: () => void store.openActiveWorkspaceTerminal(),
+      },
+      {
+        id: "workspace-ide",
+        label: "Open Active Workspace in VS Code",
+        section: "Workspace",
+        run: () => store.openActiveWorkspaceInIde("code"),
+      },
+      {
+        id: "view-sidebar",
+        label: "Toggle Sidebar",
+        section: "View",
+        shortcut: "mod+b",
+        run: () => actions.toggleSidebar(),
+      },
+      {
+        id: "appearance-light",
+        label: "Theme: Light (Paper)",
+        section: "Appearance",
+        run: () => store.setAppearance("light"),
+      },
+      {
+        id: "appearance-dark",
+        label: "Theme: Dark (Ink)",
+        section: "Appearance",
+        run: () => store.setAppearance("dark"),
+      },
+      {
+        id: "appearance-system",
+        label: "Theme: Follow OS System",
+        section: "Appearance",
+        run: () => store.setAppearance("system"),
+      },
+      {
+        id: "daemon-refresh",
+        label: "Refresh Daemon Status",
+        section: "Daemon",
+        run: () => void store.refreshDaemonStatus(),
+      },
+      ...store.sessions().map((s) => ({
+        id: `switch-session-${s.session_id}`,
+        label: `Switch to session ${s.session_id.slice(0, 12)} (${s.status})`,
+        section: "Sessions",
+        run: () => {
+          void store.selectSession(s.session_id);
+          store.activeTab.set("chat");
+        },
+      })),
+    ];
+
+    const q = query().trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (it) =>
+        it.label.toLowerCase().includes(q) ||
+        it.section.toLowerCase().includes(q) ||
+        it.id.toLowerCase().includes(q),
+    );
+  };
+
+  const execute = (item: PaletteItem) => {
+    close();
+    item.run();
+  };
+
+  return (
+    <Dialog
+      testID="command-palette"
+      open={store.commandPaletteOpen()}
+      accessibilityLabel="Command Palette"
+      closeOnEscape
+      closeOnBackdropPress
+      backdropClass="bg-background/70"
+      onOpenChange={({ open }) => {
+        if (!open) close();
+      }}
+      onCancel={close}
+      class="self-center w-full max-w-lg rounded-xl border border-border bg-card p-4 gap-3"
+    >
+      <View class="gap-2.5">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class="text-xs font-semibold text-foreground">Command Palette</Text>
+          <Button
+            testID="command-palette-close-btn"
+            onPress={close}
+            class="min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
+          >
+            <Text class="text-xs text-muted-foreground">Esc</Text>
+          </Button>
+        </View>
+
+        <Input
+          testID="command-palette-input"
+          accessibilityLabel="Search commands"
+          autoFocus
+          value={query()}
+          placeholder="Search commands, views, sessions, or actions..."
+          onChange={({ value }) => query.set(value)}
+          onSubmit={() => {
+            const first = items()[0];
+            if (first) execute(first);
+          }}
+          class="rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground focus:border-ring"
+        />
+
+        <Scroll class="max-h-72" contentClass="gap-1">
+          {items().length === 0 ? (
+            <Text class="px-2 py-3 text-xs text-muted-foreground">No matching commands.</Text>
+          ) : (
+            items().map((item) => (
+              <Button
+                testID={`cmd-item-${item.id}`}
+                onPress={() => execute(item)}
+                class="flex-row items-center justify-between gap-2 rounded-lg border border-transparent bg-background/70 px-3 py-2 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Text class="text-xs font-medium text-foreground">
+                  {`${item.section}: ${item.label}`}
+                </Text>
+                {item.shortcut ? (
+                  <Text class="text-xs text-muted-foreground">
+                    {formatShortcut(item.shortcut) ?? item.shortcut}
+                  </Text>
+                ) : null}
+              </Button>
+            ))
+          )}
+        </Scroll>
+      </View>
+    </Dialog>
   );
 }

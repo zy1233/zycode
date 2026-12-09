@@ -236,9 +236,14 @@ fn rm1_event_replay_conformance_vectors_all_pass() {
             text: "hi".to_owned(),
             thinking: None,
             timestamp_ms: 1,
+            ..Default::default()
         }],
+        has_more_history: false,
+        total_messages: 1,
+        history_start_index: 0,
         in_flight_assistant: None,
         running_tools: vec![],
+        active_tool_calls: vec![],
         pending_approvals: vec![],
         pending_steers: vec![],
         session_meta: SessionMeta {
@@ -249,10 +254,7 @@ fn rm1_event_replay_conformance_vectors_all_pass() {
             model: None,
             thinking_level: "off".to_owned(),
             permission_mode: "ask".to_owned(),
-            worktree_path: None,
-            models: Vec::new(),
-            thinking_levels: Vec::new(),
-            commands: Vec::new(),
+            ..Default::default()
         },
     };
     let val = serde_json::to_value(&snap).expect("serialize snapshot");

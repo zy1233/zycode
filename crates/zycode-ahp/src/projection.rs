@@ -531,6 +531,7 @@ impl SessionProjection {
             }
             // Status follows the turn; side chats are not shown.
             SessionEventKind::SessionStatusChanged { .. }
+            | SessionEventKind::ContextUsageUpdated { .. }
             | SessionEventKind::BtwDelta { .. }
             | SessionEventKind::BtwDone { .. } => Vec::new(),
         };

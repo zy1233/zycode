@@ -1,6 +1,11 @@
 import { Scroll, Text, View } from "nsh";
 import { Button, TextView } from "nsh/base";
 import type { AdeStore } from "./store";
+import type { PendingApproval } from "./types";
+
+function isProjectTrustApproval(ap: PendingApproval): boolean {
+  return ap.kind === "project_trust" || ap.tool_name === "project_trust";
+}
 
 export function ApprovalCenter(props: { store: AdeStore }) {
   const { store } = props;
@@ -28,82 +33,195 @@ export function ApprovalCenter(props: { store: AdeStore }) {
             </Text>
           </View>
         ) : (
-          pending().map((ap, idx) => (
-            <View
-              testID={`approval-card-${ap.request_id}`}
-              class="rounded-xl border border-primary/60 bg-card p-4 gap-3"
-            >
-              <View class="flex-row flex-wrap items-center justify-between gap-2">
-                <View class="flex-row items-center gap-2">
-                  <Text class="text-xs font-semibold text-warn">⚠</Text>
-                  <Text class="text-sm font-semibold text-foreground">
-                    {`${ap.tool_name} · ${ap.request_id}`}
+          pending().map((ap, idx) => {
+            if (isProjectTrustApproval(ap)) {
+              return (
+                <View
+                  testID={idx === 0 ? "approval-project-trust-card" : `approval-card-${ap.request_id}`}
+                  class="rounded-xl border border-warn/70 bg-card p-4 gap-3"
+                >
+                  <View class="flex-row flex-wrap items-center justify-between gap-2">
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-xs font-semibold text-warn">🛡</Text>
+                      <Text class="text-sm font-semibold text-foreground">
+                        {`Project Trust Decision · ${ap.request_id}`}
+                      </Text>
+                    </View>
+                    <View class="flex-row items-center gap-2">
+                      <Text class="text-xs text-muted-foreground">
+                        {`session=${ap.session_id.slice(0, 12)} · seq=${ap.seq}`}
+                      </Text>
+                      <Button
+                        testID={`approval-jump-${ap.request_id}`}
+                        onPress={() => {
+                          void store.selectSession(ap.session_id);
+                          store.activeTab.set("chat");
+                        }}
+                        class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Text class="text-xs text-foreground">Jump to Session</Text>
+                      </Button>
+                    </View>
+                  </View>
+
+                  <Text class="text-xs font-medium text-foreground">{ap.summary}</Text>
+                  <Text class="text-xs text-muted-foreground">
+                    Trusting a project loads its local Python extensions, saved workflows, SYSTEM prompts, and project skills. There is no temporary "Allow Once" grant for project code.
                   </Text>
+
+                  <Scroll
+                    class="max-h-56 rounded-lg border border-border bg-background"
+                    contentClass="p-3"
+                  >
+                    <TextView
+                      markdown={`\`\`\`json\n${JSON.stringify(ap.payload, null, 2)}\n\`\`\``}
+                      selectable
+                      class="text-xs text-foreground"
+                    />
+                  </Scroll>
+
+                  <View class="flex-row flex-wrap gap-2 pt-0.5">
+                    <Button
+                      testID={idx === 0 ? "trust-project-remember-btn" : `trust-remember-${ap.request_id}`}
+                      onPress={() =>
+                        void store.respondApproval(
+                          ap.session_id,
+                          ap.request_id,
+                          ap.tool_name,
+                          "allow_always",
+                        )
+                      }
+                      class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Text class="text-xs font-semibold text-primary-foreground">
+                        Trust and remember
+                      </Text>
+                    </Button>
+                    <Button
+                      testID={idx === 0 ? "approve-first-reject-btn" : `approve-reject-${ap.request_id}`}
+                      onPress={() =>
+                        void store.respondApproval(
+                          ap.session_id,
+                          ap.request_id,
+                          ap.tool_name,
+                          "reject",
+                        )
+                      }
+                      class="min-h-8 justify-center rounded-lg bg-destructive px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Text class="text-xs font-semibold text-destructive-foreground">
+                        Don't trust
+                      </Text>
+                    </Button>
+                  </View>
                 </View>
-                <Text class="text-xs text-muted-foreground">
-                  {`session=${ap.session_id.slice(0, 12)} · seq=${ap.seq}`}
-                </Text>
-              </View>
+              );
+            }
 
-              <Text class="text-xs font-medium text-foreground">{ap.summary}</Text>
+            const onceLabel =
+              ap.options?.find((o) => o.kind === "allow_once")?.name ?? "Allow Once";
+            const alwaysLabel =
+              ap.options?.find((o) => o.kind === "allow_always")?.name ?? "Allow Always";
+            const rejectLabel =
+              ap.options?.find((o) => o.kind === "reject_once")?.name ?? "Reject";
 
-              <Scroll
-                class="max-h-56 rounded-lg border border-border bg-background"
-                contentClass="p-3"
+            return (
+              <View
+                testID={`approval-card-${ap.request_id}`}
+                class="rounded-xl border border-primary/60 bg-card p-4 gap-3"
               >
-                <TextView
-                  markdown={`\`\`\`json\n${JSON.stringify(ap.payload, null, 2)}\n\`\`\``}
-                  selectable
-                  class="text-xs text-foreground"
-                />
-              </Scroll>
+                <View class="flex-row flex-wrap items-center justify-between gap-2">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="text-xs font-semibold text-warn">⚠</Text>
+                    <Text class="text-sm font-semibold text-foreground">
+                      {`${ap.tool_name} · ${ap.request_id}`}
+                    </Text>
+                  </View>
+                  <View class="flex-row items-center gap-2">
+                    <Text class="text-xs text-muted-foreground">
+                      {`session=${ap.session_id.slice(0, 12)} · seq=${ap.seq}`}
+                    </Text>
+                    <Button
+                      testID={`approval-jump-${ap.request_id}`}
+                      onPress={() => {
+                        void store.selectSession(ap.session_id);
+                        store.activeTab.set("chat");
+                      }}
+                      class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Text class="text-xs text-foreground">Jump to Session</Text>
+                    </Button>
+                  </View>
+                </View>
 
-              <View class="flex-row flex-wrap gap-2 pt-0.5">
-                <Button
-                  testID={idx === 0 ? "approve-first-once-btn" : `approve-once-${ap.request_id}`}
-                  onPress={() =>
-                    void store.respondApproval(
-                      ap.session_id,
-                      ap.request_id,
-                      ap.tool_name,
-                      "allow_once",
-                    )
-                  }
-                  class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                <Text class="text-xs font-medium text-foreground">{ap.summary}</Text>
+
+                <Scroll
+                  class="max-h-56 rounded-lg border border-border bg-background"
+                  contentClass="p-3"
                 >
-                  <Text class="text-xs font-semibold text-primary-foreground">Allow Once</Text>
-                </Button>
-                <Button
-                  testID={idx === 0 ? "approve-first-always-btn" : `approve-always-${ap.request_id}`}
-                  onPress={() =>
-                    void store.respondApproval(
-                      ap.session_id,
-                      ap.request_id,
-                      ap.tool_name,
-                      "allow_always",
-                    )
-                  }
-                  class="min-h-8 justify-center rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <Text class="text-xs font-medium text-secondary-foreground">Allow Always</Text>
-                </Button>
-                <Button
-                  testID={idx === 0 ? "approve-first-reject-btn" : `approve-reject-${ap.request_id}`}
-                  onPress={() =>
-                    void store.respondApproval(
-                      ap.session_id,
-                      ap.request_id,
-                      ap.tool_name,
-                      "reject",
-                    )
-                  }
-                  class="min-h-8 justify-center rounded-lg bg-destructive px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <Text class="text-xs font-semibold text-destructive-foreground">Reject</Text>
-                </Button>
+                  <TextView
+                    markdown={`\`\`\`json\n${JSON.stringify(ap.payload, null, 2)}\n\`\`\``}
+                    selectable
+                    class="text-xs text-foreground"
+                  />
+                </Scroll>
+
+                <View class="flex-row flex-wrap gap-2 pt-0.5">
+                  <Button
+                    testID={idx === 0 ? "approve-first-once-btn" : `approve-once-${ap.request_id}`}
+                    onPress={() =>
+                      void store.respondApproval(
+                        ap.session_id,
+                        ap.request_id,
+                        ap.tool_name,
+                        "allow_once",
+                      )
+                    }
+                    class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="text-xs font-semibold text-primary-foreground">{onceLabel}</Text>
+                  </Button>
+                  <Button
+                    testID={
+                      idx === 0 ? "approve-first-always-btn" : `approve-always-${ap.request_id}`
+                    }
+                    onPress={() =>
+                      void store.respondApproval(
+                        ap.session_id,
+                        ap.request_id,
+                        ap.tool_name,
+                        "allow_always",
+                      )
+                    }
+                    class="min-h-8 justify-center rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="text-xs font-medium text-secondary-foreground">
+                      {alwaysLabel}
+                    </Text>
+                  </Button>
+                  <Button
+                    testID={
+                      idx === 0 ? "approve-first-reject-btn" : `approve-reject-${ap.request_id}`
+                    }
+                    onPress={() =>
+                      void store.respondApproval(
+                        ap.session_id,
+                        ap.request_id,
+                        ap.tool_name,
+                        "reject",
+                      )
+                    }
+                    class="min-h-8 justify-center rounded-lg bg-destructive px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="text-xs font-semibold text-destructive-foreground">
+                      {rejectLabel}
+                    </Text>
+                  </Button>
+                </View>
               </View>
-            </View>
-          ))
+            );
+          })
         )}
 
         {/* Resolved Audit Trail */}

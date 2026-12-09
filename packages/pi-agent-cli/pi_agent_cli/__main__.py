@@ -363,6 +363,10 @@ def main(argv: list[str] | None = None) -> None:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     if raw_argv and raw_argv[0] in ("migrate-home", "--migrate-home"):
         raise SystemExit(_run_migrate_home(raw_argv[1:]))
+    if raw_argv and raw_argv[0] == "daemon":
+        from pi_agent_cli.daemon_cli import run_daemon_cli
+
+        raise SystemExit(run_daemon_cli(raw_argv[1:]))
     parser = _build_parser()
     args = parser.parse_args(raw_argv)
     if args.version:

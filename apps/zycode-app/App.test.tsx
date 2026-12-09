@@ -6,6 +6,7 @@
 //    - RM-3 untrusted_project fail-closed guard -> explicit Project Trust -> real Git diff & status.
 //    - RM-1 authoritative HITL Approval Center (full payload inspection + allow_once single-winner).
 import { describe, expect, open, test } from "nsh/test";
+import { ZycodeEnv } from "zycode-nshm";
 import { APP_FONT_FAMILIES } from "./src/ade/fonts";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
@@ -300,11 +301,15 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
         expect(app.shows("id:menubar-file")).toBe(true);
         expect(app.shows("id:menubar-daemon")).toBe(true);
 
-        // 2. Boot isolated mock sandbox (fresh temp home with no agent.toml).
+        // 2. Boot isolated mock sandbox (fresh temp home with no agent.toml) and wait for initial session.
         await app.press("id:ade-sandbox-btn");
         await app.waitUntil(
           () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
           { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
         );
 
         // 3. Onboarding banner detects missing model config and opens Setup Wizard.
@@ -454,6 +459,288 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
       await app.waitUntil(() => !app.shows("id:setup-perm-always-approve-note"), { timeout: 5000 });
     },
     20000,
+  );
+
+  test(
+    "ADE E2E 6: shows U1 Cancelled chip without error on abort and renders U2 mid-turn tool completion",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+
+        // 1. Trigger pending approval / active turn and cancel it -> U1 Cancelled chip, no "Operation aborted" error.
+        await app.type("id:chat-composer", "/approve bash inspect");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(() => app.shows("id:chat-approval-banner"), { timeout: 10000 });
+        await app.press("id:chat-cancel-btn");
+        await app.waitUntil(() => app.shows("id:chat-cancelled-chip"), { timeout: 10000 });
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+        expect(app.texts().some((t) => t.includes("Operation aborted"))).toBe(false);
+
+        // 2. U2 mid-turn tool call transitions cleanly to completed while a later tool waits on approval.
+        await app.type("id:chat-composer", "/tools-mid demo");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () =>
+            app.shows("id:chat-approval-banner") &&
+            app.texts().some((t) => t.includes("workflow demo")) &&
+            app.texts().some((t) => t === "(completed)"),
+          { timeout: 10000 },
+        );
+        expect(app.texts().some((t) => t.includes("exit=0"))).toBe(true);
+        expect(app.texts().some((t) => t.includes("step 1: inspect"))).toBe(true);
+
+        await app.press("id:chat-quick-allow-btn");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.startsWith("status=idle |")) &&
+            app.texts().some((t) => t.includes("codemode demo")),
+          { timeout: 10000 },
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
+
+  test(
+    "ADE E2E 7: Diff Workbench views untracked files, stages, unstages, and commits real git changes",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+
+        // 1. Discover sandbox repo_path from Settings and write an untracked file.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(
+          () => app.texts().some((t) => /[\\/]repo$/.test(t.trim())),
+          { timeout: 5000 },
+        );
+        const repoPath = app.texts().find((t) => /[\\/]repo$/.test(t.trim()))?.trim();
+        expect(repoPath).toBeTruthy();
+        await ZycodeEnv.writeE2eFile(repoPath!, "notes.txt", "untracked line 1\n");
+
+        // 2. Grant project trust on Diff Workbench so git diff/stage/unstage/commit unlock.
+        await app.press("id:nav-ade-diff");
+        await app.waitUntil(() => app.shows("id:rm3-trust-guard"), { timeout: 5000 });
+        await app.press("id:rm3-grant-trust-btn");
+        await app.waitUntil(() => !app.shows("id:rm3-trust-guard"), { timeout: 5000 });
+
+        await app.press("id:ade-diff-refresh-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("notes.txt") || t.includes("untracked line 1")),
+          { timeout: 10000 },
+        );
+
+        // 3. Stage All -> verify Staged view -> Unstage All -> Stage All -> Commit.
+        await app.press("id:ade-diff-stage-all-btn");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.includes("Staged all changes")) &&
+            app.texts().some((t) => t.includes("staged=2")),
+          { timeout: 10000 },
+        );
+        await app.press("id:ade-diff-staged-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("[S] notes.txt")),
+          { timeout: 10000 },
+        );
+
+        await app.press("id:ade-diff-unstage-all-btn");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.includes("Unstaged all staged files")) &&
+            app.texts().some((t) => t.includes("staged=0")),
+          { timeout: 10000 },
+        );
+
+        await app.press("id:ade-diff-stage-all-btn");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.includes("Staged all changes")) &&
+            app.texts().some((t) => t.includes("staged=2")),
+          { timeout: 10000 },
+        );
+        await app.type("id:ade-diff-commit-input", "feat: add notes");
+        await app.press("id:ade-diff-commit-btn");
+        await app.waitUntil(
+          () =>
+            app.shows("id:ade-diff-action-msg") &&
+            app.texts().some((t) => t.includes("feat: add notes")) &&
+            app.texts().some((t) => t.includes("staged=0 modified=0 untracked=0")),
+          { timeout: 10000 },
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
+
+  test(
+    "ADE E2E 8: Settings configures secrets with secret isolation, adds MCP servers, and toggles skills",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-models-card"), { timeout: 5000 });
+
+        // 1. Secret save confirms key storage without echoing the secret literal into UI text.
+        await app.type("id:settings-secret-env-input", "E2E_DEMO_TOKEN");
+        await app.type("id:settings-secret-val-input", "sk-super-secret-e2e-value");
+        await app.press("id:settings-secret-save-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Stored E2E_DEMO_TOKEN in")),
+          { timeout: 10000 },
+        );
+        expect(app.texts().some((t) => t.includes("sk-super-secret-e2e-value"))).toBe(false);
+
+        // 2. MCP server add & persist.
+        await app.waitUntil(() => app.shows("id:settings-mcp-card"), { timeout: 5000 });
+        await app.type("id:settings-mcp-name-input", "demo-mcp");
+        await app.type("id:settings-mcp-target-input", "npx");
+        await app.type("id:settings-mcp-args-input", "-y @demo/server");
+        await app.press("id:settings-mcp-add-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("demo-mcp (stdio)")),
+          { timeout: 10000 },
+        );
+
+        // 3. Skill toggle updates status Disabled <-> Enabled.
+        await app.waitUntil(() => app.shows("id:settings-skill-toggle-skill-creator"), {
+          timeout: 5000,
+        });
+        await app.press("id:settings-skill-toggle-skill-creator");
+        await app.waitUntil(
+          () => app.texts().some((t) => t === "Disabled"),
+          { timeout: 10000 },
+        );
+        await app.press("id:settings-skill-toggle-skill-creator");
+        await app.waitUntil(
+          () => !app.texts().some((t) => t === "Disabled"),
+          { timeout: 10000 },
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
+  );
+
+  test(
+    "ADE E2E 9: Command Palette navigates views and RM-11 discriminates ProjectTrust approvals",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+
+        // 1. Open Command Palette, filter for Diff Workbench, and navigate.
+        await app.press("id:titlebar-cmd-palette-btn");
+        await app.waitUntil(() => app.shows("id:command-palette"), { timeout: 5000 });
+        await app.type("id:command-palette-input", "diff");
+        await app.waitUntil(() => app.shows("id:cmd-item-nav-diff"), { timeout: 5000 });
+        await app.press("id:cmd-item-nav-diff");
+        await app.waitUntil(() => app.shows("id:rm3-trust-guard"), { timeout: 5000 });
+
+        // 2. Return to Chat and trigger RM-11 ProjectTrust approval -> discriminates Trust vs Allow Once.
+        await app.press("id:nav-ade-chat");
+        await app.waitUntil(() => app.shows("id:chat-composer"), { timeout: 5000 });
+        await app.type("id:chat-composer", "/trust-approve /tmp/untrusted-repo");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(() => app.shows("id:chat-approval-banner"), { timeout: 10000 });
+        expect(app.shows("id:chat-trust-remember-btn")).toBe(true);
+        expect(app.shows("id:chat-quick-allow-btn")).toBe(false);
+
+        await app.press("id:chat-open-approvals-btn");
+        await app.waitUntil(() => app.shows("id:approval-project-trust-card"), { timeout: 5000 });
+        expect(app.shows("id:trust-project-remember-btn")).toBe(true);
+        expect(app.shows("id:approve-first-once-btn")).toBe(false);
+
+        await app.press("id:trust-project-remember-btn");
+        await app.waitUntil(
+          () =>
+            !app.shows("id:approval-project-trust-card") &&
+            app.texts().some((t) => t.includes("pending=0 | resolved=1")),
+          { timeout: 10000 },
+        );
+        await app.press("id:nav-ade-chat");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.startsWith("status=idle |")) &&
+            app.texts().some((t) => t.includes("Trusted project /tmp/untrusted-repo")),
+          { timeout: 10000 },
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    30000,
   );
 });
 

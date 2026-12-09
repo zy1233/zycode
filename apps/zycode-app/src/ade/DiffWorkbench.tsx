@@ -1,5 +1,5 @@
-import { signal, Text, View } from "nsh";
-import { Button, type DiffAnnotation, DiffView, type DiffViewRef } from "nsh/base";
+import { Scroll, signal, Text, View } from "nsh";
+import { Button, type DiffAnnotation, DiffView, type DiffViewRef, Input } from "nsh/base";
 import type { AdeStore } from "./store";
 
 interface ReviewNote {
@@ -16,10 +16,19 @@ export function DiffWorkbench(props: { store: AdeStore }) {
   const currentHunk = signal<number | null>(null);
   const selectedLine = signal("none");
   const notes = signal<ReviewNote[]>([]);
+  const commitMessage = signal("");
+  const includeUntrackedRevert = signal(false);
+  const prOpen = signal(false);
+  const prTitle = signal("");
+  const prBody = signal("");
+  const prBase = signal("");
+  const prDraft = signal(false);
+  const copiedPath = signal(false);
   let diffRef: DiffViewRef | undefined;
 
   const activePath = () => store.activeWorkspacePath();
   const status = () => store.gitStatus();
+  const isTrusted = () => Boolean(activePath()) && !store.diffTrustBlocked();
 
   const jumpNextHunk = async () => {
     if (!diffRef) return;
@@ -45,6 +54,31 @@ export function DiffWorkbench(props: { store: AdeStore }) {
         text: "Review note attached via zycode Diff Reviewer",
       },
     ]);
+  };
+
+  const handleCommit = async () => {
+    const res = await store.commitWorkspace(commitMessage());
+    if (res !== null) {
+      commitMessage.set("");
+    }
+  };
+
+  const handleCreatePr = async () => {
+    const res = await store.createPullRequest(
+      prTitle(),
+      prBody(),
+      prBase() || undefined,
+      prDraft(),
+    );
+    if (res !== null) {
+      prOpen.set(false);
+    }
+  };
+
+  const handleCopyPath = async () => {
+    if (!activePath()) return;
+    const ok = await store.copyTextToClipboard(activePath());
+    if (ok) copiedPath.set(true);
   };
 
   return (
@@ -99,13 +133,29 @@ export function DiffWorkbench(props: { store: AdeStore }) {
           </Button>
         </View>
 
-        <Button
-          testID="ade-diff-handoff-btn"
-          onPress={() => store.openActiveWorkspaceInIde()}
-          class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <Text class="text-xs font-medium text-foreground">Open in IDE</Text>
-        </Button>
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          <Button
+            testID="ade-diff-copy-path-btn"
+            onPress={() => void handleCopyPath()}
+            class="min-h-8 justify-center rounded-lg border border-border bg-background px-2.5 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Text class="text-xs text-foreground">{copiedPath() ? "Copied" : "Copy Path"}</Text>
+          </Button>
+          <Button
+            testID="ade-diff-terminal-btn"
+            onPress={() => void store.openActiveWorkspaceTerminal()}
+            class="min-h-8 justify-center rounded-lg border border-border bg-background px-2.5 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Text class="text-xs text-foreground">Terminal</Text>
+          </Button>
+          <Button
+            testID="ade-diff-handoff-btn"
+            onPress={() => store.openActiveWorkspaceInIde()}
+            class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Text class="text-xs font-medium text-foreground">Open in IDE</Text>
+          </Button>
+        </View>
       </View>
 
       {/* Git Status Summary Strip */}
@@ -122,15 +172,189 @@ export function DiffWorkbench(props: { store: AdeStore }) {
         </Text>
       </View>
 
+      {/* Trusted Git Stage / Unstage / Revert / Commit / Push / PR Controls */}
+      {isTrusted() && status() ? (
+        <View class="rounded-xl border border-border bg-card p-3 gap-2.5">
+          <View class="flex-row flex-wrap items-center gap-2">
+            <Button
+              testID="ade-diff-stage-all-btn"
+              onPress={() => void store.stageFiles([])}
+              class="min-h-7 justify-center rounded-md bg-secondary px-2.5 py-1 hover:bg-accent"
+            >
+              <Text class="text-xs font-medium text-secondary-foreground">Stage All</Text>
+            </Button>
+            <Button
+              testID="ade-diff-unstage-all-btn"
+              onPress={() => void store.unstageFiles([])}
+              class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
+            >
+              <Text class="text-xs text-foreground">Unstage All</Text>
+            </Button>
+            <Button
+              testID="ade-diff-revert-btn"
+              onPress={() => void store.revertFiles([], includeUntrackedRevert())}
+              class="min-h-7 justify-center rounded-md bg-destructive px-2.5 py-1 hover:opacity-90"
+            >
+              <Text class="text-xs font-medium text-destructive-foreground">Revert Changes</Text>
+            </Button>
+            <Button
+              testID="ade-diff-revert-untracked-btn"
+              selected={includeUntrackedRevert()}
+              onPress={() => includeUntrackedRevert.update((v) => !v)}
+              class={
+                includeUntrackedRevert()
+                  ? "min-h-7 justify-center rounded-md border border-warn/60 bg-secondary px-2 py-1"
+                  : "min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1"
+              }
+            >
+              <Text class="text-xs text-foreground">
+                {includeUntrackedRevert() ? "✓ Incl. untracked" : "Incl. untracked"}
+              </Text>
+            </Button>
+            <Input
+              testID="ade-diff-commit-input"
+              accessibilityLabel="Commit message"
+              value={commitMessage()}
+              placeholder="Commit message..."
+              onChange={({ value }) => commitMessage.set(value)}
+              onSubmit={() => void handleCommit()}
+              class="flex-1 min-w-44 rounded-md border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+            />
+            <Button
+              testID="ade-diff-commit-btn"
+              onPress={() => void handleCommit()}
+              class="min-h-7 justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90"
+            >
+              <Text class="text-xs font-medium text-primary-foreground">Commit</Text>
+            </Button>
+            <Button
+              testID="ade-diff-push-btn"
+              onPress={() => void store.pushWorkspace()}
+              class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
+            >
+              <Text class="text-xs text-foreground">Push</Text>
+            </Button>
+            <Button
+              testID="ade-diff-pr-btn"
+              onPress={() => prOpen.update((v) => !v)}
+              class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
+            >
+              <Text class="text-xs text-foreground">Create PR</Text>
+            </Button>
+          </View>
+
+          {prOpen() ? (
+            <View
+              testID="ade-diff-pr-form"
+              class="rounded-lg border border-border bg-background p-3 gap-2"
+            >
+              <Text class="text-xs font-semibold text-foreground">Create Pull Request (gh)</Text>
+              <View class="flex-row flex-wrap gap-2">
+                <Input
+                  testID="ade-pr-title-input"
+                  value={prTitle()}
+                  placeholder="PR title..."
+                  onChange={({ value }) => prTitle.set(value)}
+                  class="flex-1 min-w-48 rounded border border-input bg-card px-2.5 py-1 text-xs text-foreground"
+                />
+                <Input
+                  testID="ade-pr-base-input"
+                  value={prBase()}
+                  placeholder="base branch (optional)"
+                  onChange={({ value }) => prBase.set(value)}
+                  class="w-40 rounded border border-input bg-card px-2.5 py-1 text-xs text-foreground"
+                />
+              </View>
+              <Input
+                testID="ade-pr-body-input"
+                value={prBody()}
+                placeholder="PR description..."
+                onChange={({ value }) => prBody.set(value)}
+                class="rounded border border-input bg-card px-2.5 py-1 text-xs text-foreground"
+              />
+              <View class="flex-row items-center gap-2">
+                <Button
+                  selected={prDraft()}
+                  onPress={() => prDraft.update((v) => !v)}
+                  class="min-h-7 justify-center rounded border border-border bg-card px-2.5 py-1"
+                >
+                  <Text class="text-xs text-foreground">
+                    {prDraft() ? "✓ Draft PR" : "Draft: Off"}
+                  </Text>
+                </Button>
+                <Button
+                  testID="ade-pr-submit-btn"
+                  onPress={() => void handleCreatePr()}
+                  class="min-h-7 justify-center rounded bg-primary px-3 py-1"
+                >
+                  <Text class="text-xs font-medium text-primary-foreground">Submit PR</Text>
+                </Button>
+              </View>
+            </View>
+          ) : null}
+
+          {store.diffActionMessage() ? (
+            <Text testID="ade-diff-action-msg" class="text-xs font-medium text-ok">
+              {`✓ ${store.diffActionMessage()}`}
+            </Text>
+          ) : null}
+
+          {/* Changed File List */}
+          {status()!.staged.length + status()!.modified.length + status()!.untracked.length > 0 ? (
+            <Scroll class="max-h-28" contentClass="gap-1">
+              {status()!.staged.map((f) => (
+                <View class="flex-row items-center justify-between gap-2 rounded bg-background/70 px-2 py-1">
+                  <Text class="flex-1 text-xs text-ok">{`[S] ${f}`}</Text>
+                  <Button
+                    onPress={() => void store.unstageFiles([f])}
+                    class="rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                  >
+                    <Text class="text-xs text-foreground">Unstage</Text>
+                  </Button>
+                </View>
+              ))}
+              {status()!.modified.map((f) => (
+                <View class="flex-row items-center justify-between gap-2 rounded bg-background/70 px-2 py-1">
+                  <Text class="flex-1 text-xs text-warn">{`[M] ${f}`}</Text>
+                  <View class="flex-row gap-1">
+                    <Button
+                      onPress={() => void store.stageFiles([f])}
+                      class="rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                    >
+                      <Text class="text-xs text-foreground">Stage</Text>
+                    </Button>
+                    <Button
+                      onPress={() => void store.revertFiles([f], false)}
+                      class="rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                    >
+                      <Text class="text-xs text-destructive">Revert</Text>
+                    </Button>
+                  </View>
+                </View>
+              ))}
+              {status()!.untracked.map((f) => (
+                <View class="flex-row items-center justify-between gap-2 rounded bg-background/70 px-2 py-1">
+                  <Text class="flex-1 text-xs text-muted-foreground">{`[?] ${f}`}</Text>
+                  <Button
+                    onPress={() => void store.stageFiles([f])}
+                    class="rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                  >
+                    <Text class="text-xs text-foreground">Stage</Text>
+                  </Button>
+                </View>
+              ))}
+            </Scroll>
+          ) : null}
+        </View>
+      ) : null}
+
       {/* Fail-Closed Project Trust Guard Card */}
       {store.diffTrustBlocked() ? (
         <View
           testID="rm3-trust-guard"
           class="w-full max-w-2xl self-center my-4 rounded-xl border border-warn/60 bg-card p-5 gap-3"
         >
-          <Text class="text-sm font-semibold text-foreground">
-            ⚠ Project Trust Required
-          </Text>
+          <Text class="text-sm font-semibold text-foreground">⚠ Project Trust Required</Text>
           <Text class="text-xs text-muted-foreground">
             {store.diffError() ??
               "Untrusted workspace blocked before spawning any git subprocess. Inspect the repository before granting trust."}

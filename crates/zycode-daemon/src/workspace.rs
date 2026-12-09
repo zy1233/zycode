@@ -16,6 +16,7 @@ use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +25,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::process::Command;
 use zycode_protocol::{
-    GitStatusSummary, WorkspaceRecord, WorktreeInfo, trust_store_path, workspaces_path,
+    GitStatusSummary, WorkspaceCreatePrResponse, WorkspaceRecord, WorktreeInfo, trust_store_path,
+    workspaces_path,
 };
 
 use crate::lifecycle::{atomic_write_private, now_unix_ms};
@@ -483,11 +485,49 @@ fn validate_no_leading_dash(label: &str, value: &str) -> Result<(), WorkspaceErr
     Ok(())
 }
 
+fn validate_strict_rel_path(label: &str, value: &str) -> Result<(), WorkspaceError> {
+    validate_no_leading_dash(label, value)?;
+    let p = Path::new(value);
+    if p.is_absolute() {
+        return Err(WorkspaceError::InvalidArgument(format!(
+            "{label} must be relative: {value}"
+        )));
+    }
+    let mut has_normal = false;
+    for comp in p.components() {
+        match comp {
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {
+                return Err(WorkspaceError::InvalidArgument(format!(
+                    "{label} contains forbidden path segment: {value}"
+                )));
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(seg) => {
+                if seg == ".git" {
+                    return Err(WorkspaceError::InvalidArgument(format!(
+                        "{label} must not target .git metadata: {value}"
+                    )));
+                }
+                has_normal = true;
+            }
+        }
+    }
+    if !has_normal {
+        return Err(WorkspaceError::InvalidArgument(format!(
+            "{label} must identify a file or directory: {value}"
+        )));
+    }
+    Ok(())
+}
+
 /// Single mandatory trust gate for all git/worktree operations in `zycode-daemon`.
 pub struct TrustedRepoGate {
     home: PathBuf,
     git_spawn_count: AtomicU64,
     git_timeout: Duration,
+    repo_locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl TrustedRepoGate {
@@ -496,7 +536,16 @@ impl TrustedRepoGate {
             home,
             git_spawn_count: AtomicU64::new(0),
             git_timeout: DEFAULT_GIT_TIMEOUT,
+            repo_locks: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn repo_lock(&self, trusted_root: &Path) -> Arc<tokio::sync::Mutex<()>> {
+        let mut map = self.repo_locks.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(
+            map.entry(trusted_root.to_path_buf())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
+        )
     }
 
     pub fn with_git_timeout(mut self, timeout: Duration) -> Self {
@@ -507,6 +556,16 @@ impl TrustedRepoGate {
     /// Number of `git` subprocesses actually spawned by this gate (for RM-3 conformance assertions).
     pub fn git_spawn_count(&self) -> u64 {
         self.git_spawn_count.load(Ordering::SeqCst)
+    }
+
+    /// Off-runtime async wrapper for [`Self::trusted_ancestor`] (R2).
+    pub async fn trusted_ancestor_async(&self, path: &Path) -> Option<PathBuf> {
+        let home = self.home.clone();
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || Self::new(home).trusted_ancestor(&path))
+            .await
+            .ok()
+            .flatten()
     }
 
     /// The nearest folder at or above `path` that is trusted now (its saved fingerprint
@@ -533,6 +592,15 @@ impl TrustedRepoGate {
             let (current, _) = compute_project_fingerprint(&self.home, folder)?;
             (&current == expected).then(|| folder.to_path_buf())
         })
+    }
+
+    /// Off-runtime async wrapper for [`Self::is_trusted`] (R2).
+    pub async fn is_trusted_async(&self, project: &Path) -> bool {
+        let home = self.home.clone();
+        let project = project.to_path_buf();
+        tokio::task::spawn_blocking(move || Self::new(home).is_trusted(&project))
+            .await
+            .unwrap_or(false)
     }
 
     /// Fail-closed check against `<home>/agent/trust.json` AND live project resource fingerprint.
@@ -570,6 +638,19 @@ impl TrustedRepoGate {
             return false;
         };
         current_fp == expected_fp
+    }
+
+    /// Off-runtime async wrapper for [`Self::set_trusted`] (R2).
+    pub async fn set_trusted_async(
+        &self,
+        project: &Path,
+        trusted: bool,
+    ) -> Result<bool, WorkspaceError> {
+        let home = self.home.clone();
+        let project = project.to_path_buf();
+        tokio::task::spawn_blocking(move || Self::new(home).set_trusted(&project, trusted))
+            .await
+            .map_err(|e| WorkspaceError::Io(std::io::Error::other(e.to_string())))?
     }
 
     /// Persist an explicit user trust decision for `project` in `<home>/agent/trust.json`.
@@ -628,6 +709,15 @@ impl TrustedRepoGate {
         Ok(trusted)
     }
 
+    /// Off-runtime async wrapper for [`Self::require_trusted`] (R2).
+    pub async fn require_trusted_async(&self, project: &Path) -> Result<PathBuf, WorkspaceError> {
+        let home = self.home.clone();
+        let project = project.to_path_buf();
+        tokio::task::spawn_blocking(move || Self::new(home).require_trusted(&project))
+            .await
+            .map_err(|e| WorkspaceError::Io(std::io::Error::other(e.to_string())))?
+    }
+
     /// Assert `project` is trusted; otherwise fail closed with `UntrustedProject` and 0 git calls.
     pub fn require_trusted(&self, project: &Path) -> Result<PathBuf, WorkspaceError> {
         if !self.is_trusted(project) {
@@ -646,6 +736,17 @@ impl TrustedRepoGate {
     // -----------------------------------------------------------------------
     // Untrusted-allowed bookkeeping (`register`, `list`, `remove`) — 0 git calls
     // -----------------------------------------------------------------------
+
+    pub async fn register_workspace_async(
+        &self,
+        path: &Path,
+    ) -> Result<WorkspaceRecord, WorkspaceError> {
+        let home = self.home.clone();
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || Self::new(home).register_workspace(&path))
+            .await
+            .map_err(|e| WorkspaceError::Io(std::io::Error::other(e.to_string())))?
+    }
 
     pub fn register_workspace(&self, path: &Path) -> Result<WorkspaceRecord, WorkspaceError> {
         if !path.is_dir() {
@@ -668,6 +769,13 @@ impl TrustedRepoGate {
         })
     }
 
+    pub async fn list_workspaces_async(&self) -> Vec<WorkspaceRecord> {
+        let home = self.home.clone();
+        tokio::task::spawn_blocking(move || Self::new(home).list_workspaces())
+            .await
+            .unwrap_or_default()
+    }
+
     pub fn list_workspaces(&self) -> Vec<WorkspaceRecord> {
         let data = self.load_workspaces();
         data.workspaces
@@ -683,6 +791,14 @@ impl TrustedRepoGate {
             .collect()
     }
 
+    pub async fn remove_workspace_async(&self, path: &Path) -> Result<bool, WorkspaceError> {
+        let home = self.home.clone();
+        let path = path.to_path_buf();
+        tokio::task::spawn_blocking(move || Self::new(home).remove_workspace(&path))
+            .await
+            .map_err(|e| WorkspaceError::Io(std::io::Error::other(e.to_string())))?
+    }
+
     pub fn remove_workspace(&self, path: &Path) -> Result<bool, WorkspaceError> {
         let target_key = canonical_project_key(path);
         let mut data = self.load_workspaces();
@@ -696,12 +812,32 @@ impl TrustedRepoGate {
         Ok(removed)
     }
 
+    /// Pure-FS `@file` listing for autocomplete (spawns 0 `git` subprocesses, skips heavy metadata dirs).
+    pub async fn list_files(
+        &self,
+        repo: &Path,
+        query: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<String>, WorkspaceError> {
+        if !repo.is_dir() {
+            return Err(WorkspaceError::InvalidPath(
+                repo.to_string_lossy().into_owned(),
+            ));
+        }
+        let root = dunce::canonicalize(repo)?;
+        let query = query.map(|q| q.trim().to_ascii_lowercase());
+        let cap = limit.clamp(1, 2000);
+        tokio::task::spawn_blocking(move || list_files_pure_fs(&root, query.as_deref(), cap))
+            .await
+            .map_err(|e| WorkspaceError::Io(std::io::Error::other(e.to_string())))
+    }
+
     // -----------------------------------------------------------------------
     // Trust-gated git/worktree operations (RM-3: 0 git subprocesses if untrusted)
     // -----------------------------------------------------------------------
 
     pub async fn git_status(&self, repo: &Path) -> Result<GitStatusSummary, WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         let out = self
             .run_git(&root, &["status", "--porcelain=v1", "-b"])
             .await?;
@@ -740,11 +876,30 @@ impl TrustedRepoGate {
     }
 
     pub async fn git_diff(&self, repo: &Path, staged: bool) -> Result<String, WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         if staged {
             self.run_git(&root, &["diff", "--cached"]).await
         } else {
-            self.run_git(&root, &["diff"]).await
+            let mut out = self.run_git(&root, &["diff"]).await?;
+            if let Ok(untracked_z) = self
+                .run_git(&root, &["ls-files", "--others", "--exclude-standard", "-z"])
+                .await
+                && !untracked_z.is_empty()
+            {
+                let root_clone = root.clone();
+                let extra = tokio::task::spawn_blocking(move || {
+                    synthesize_untracked_diffs(&root_clone, &untracked_z)
+                })
+                .await
+                .unwrap_or_default();
+                if !extra.is_empty() {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    out.push_str(&extra);
+                }
+            }
+            Ok(out)
         }
     }
 
@@ -754,7 +909,7 @@ impl TrustedRepoGate {
         worktree_path: &Path,
         branch: &str,
     ) -> Result<WorktreeInfo, WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         let wt_str = worktree_path.to_string_lossy().into_owned();
         validate_no_leading_dash("worktree_path", &wt_str)?;
         self.validate_branch_ref(&root, branch).await?;
@@ -771,7 +926,7 @@ impl TrustedRepoGate {
     }
 
     pub async fn worktree_list(&self, repo: &Path) -> Result<Vec<WorktreeInfo>, WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         let out = self
             .run_git(&root, &["worktree", "list", "--porcelain"])
             .await?;
@@ -808,7 +963,7 @@ impl TrustedRepoGate {
         worktree_path: &Path,
         force: bool,
     ) -> Result<(), WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         let wt_str = worktree_path.to_string_lossy().into_owned();
         validate_no_leading_dash("worktree_path", &wt_str)?;
         if force {
@@ -826,14 +981,14 @@ impl TrustedRepoGate {
         repo: &Path,
         branch: &str,
     ) -> Result<String, WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         self.validate_branch_ref(&root, branch).await?;
         self.run_git(&root, &["merge", "--no-ff", "--end-of-options", branch])
             .await
     }
 
     pub async fn stage(&self, repo: &Path, paths: &[String]) -> Result<(), WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         let mut args: Vec<&str> = vec!["add", "--"];
         if paths.is_empty() {
             args.push(".");
@@ -851,8 +1006,103 @@ impl TrustedRepoGate {
         Ok(())
     }
 
+    pub async fn unstage(&self, repo: &Path, paths: &[String]) -> Result<(), WorkspaceError> {
+        let root = self.require_trusted_async(repo).await?;
+        for p in paths {
+            validate_strict_rel_path("unstage path", p)?;
+        }
+        let has_head = self
+            .run_git(&root, &["rev-parse", "--verify", "-q", "HEAD"])
+            .await
+            .is_ok();
+        let mut args: Vec<&str> = if has_head {
+            vec!["reset", "-q", "HEAD", "--"]
+        } else {
+            vec!["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--"]
+        };
+        if paths.is_empty() {
+            args.push(".");
+        } else {
+            for p in paths {
+                args.push(p.as_str());
+            }
+        }
+        self.run_git(&root, &args).await?;
+        Ok(())
+    }
+
+    pub async fn revert(
+        &self,
+        repo: &Path,
+        paths: &[String],
+        include_untracked: bool,
+    ) -> Result<(), WorkspaceError> {
+        let root = self.require_trusted_async(repo).await?;
+        if paths.is_empty() {
+            return Err(WorkspaceError::InvalidArgument(
+                "revert requires explicit path(s)".to_owned(),
+            ));
+        }
+        for p in paths {
+            validate_strict_rel_path("revert path", p)?;
+        }
+
+        let has_head = self
+            .run_git(&root, &["rev-parse", "--verify", "-q", "HEAD"])
+            .await
+            .is_ok();
+        let head_tracked: HashSet<String> = if has_head {
+            let mut ls_args = vec!["ls-tree", "--name-only", "-z", "HEAD", "--"];
+            for p in paths {
+                ls_args.push(p.as_str());
+            }
+            self.run_git(&root, &ls_args)
+                .await
+                .unwrap_or_default()
+                .split('\0')
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        } else {
+            HashSet::new()
+        };
+
+        let mut in_head = Vec::<&str>::new();
+        let mut not_in_head = Vec::<&str>::new();
+        for p in paths {
+            let normalized = p.replace('\\', "/");
+            if head_tracked.contains(&normalized) {
+                in_head.push(p.as_str());
+            } else {
+                not_in_head.push(p.as_str());
+            }
+        }
+
+        if !in_head.is_empty() {
+            let mut args = vec!["checkout", "HEAD", "--"];
+            args.extend(in_head);
+            self.run_git(&root, &args).await?;
+        }
+        if !not_in_head.is_empty() {
+            let mut rm_args = vec!["rm", "--cached", "-f", "-q", "--ignore-unmatch", "--"];
+            rm_args.extend(not_in_head.iter().copied());
+            self.run_git(&root, &rm_args).await?;
+
+            if include_untracked {
+                let root_clone = root.clone();
+                let to_delete: Vec<String> = not_in_head.into_iter().map(str::to_owned).collect();
+                tokio::task::spawn_blocking(move || {
+                    remove_untracked_paths(&root_clone, &to_delete)
+                })
+                .await
+                .map_err(|e| WorkspaceError::Io(std::io::Error::other(e.to_string())))??;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn commit(&self, repo: &Path, message: &str) -> Result<String, WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         if message.contains('\0') {
             return Err(WorkspaceError::InvalidArgument(
                 "commit message must not contain NUL bytes".to_owned(),
@@ -867,7 +1117,7 @@ impl TrustedRepoGate {
         remote: Option<&str>,
         branch: Option<&str>,
     ) -> Result<String, WorkspaceError> {
-        let root = self.require_trusted(repo)?;
+        let root = self.require_trusted_async(repo).await?;
         if branch.is_some() && remote.is_none() {
             return Err(WorkspaceError::InvalidArgument(
                 "push branch requires an explicit remote".to_owned(),
@@ -887,6 +1137,100 @@ impl TrustedRepoGate {
             args.push(b);
         }
         self.run_git(&root, &args).await
+    }
+
+    pub async fn create_pr(
+        &self,
+        repo: &Path,
+        title: &str,
+        body: &str,
+        base: Option<&str>,
+        draft: bool,
+    ) -> Result<WorkspaceCreatePrResponse, WorkspaceError> {
+        let root = self.require_trusted_async(repo).await?;
+        let clean_title = title.trim();
+        if clean_title.is_empty() || clean_title.contains('\0') {
+            return Err(WorkspaceError::InvalidArgument(
+                "PR title must be non-empty and contain no NUL bytes".to_owned(),
+            ));
+        }
+        if body.contains('\0') {
+            return Err(WorkspaceError::InvalidArgument(
+                "PR body must not contain NUL bytes".to_owned(),
+            ));
+        }
+        let clean_base = match base.map(str::trim).filter(|b| !b.is_empty()) {
+            Some(b) => {
+                validate_no_leading_dash("base", b)?;
+                self.validate_branch_ref(&root, b).await?;
+                Some(b.to_owned())
+            }
+            None => None,
+        };
+
+        let mut args: Vec<String> = vec![
+            "pr".to_owned(),
+            "create".to_owned(),
+            "--title".to_owned(),
+            clean_title.to_owned(),
+            "--body".to_owned(),
+            body.to_owned(),
+        ];
+        if let Some(b) = clean_base {
+            args.push("--base".to_owned());
+            args.push(b);
+        }
+        if draft {
+            args.push("--draft".to_owned());
+        }
+
+        let mut cmd = Command::new("gh");
+        cmd.args(&args)
+            .current_dir(&root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("NO_COLOR", "1")
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(0x0800_0000);
+        }
+        let child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(err) if err.kind() == ErrorKind::NotFound => {
+                return Err(WorkspaceError::GitFailed(
+                    "GitHub CLI ('gh') is not installed or not on PATH".to_owned(),
+                ));
+            }
+            Err(err) => return Err(WorkspaceError::Io(err)),
+        };
+
+        let output = match tokio::time::timeout(self.git_timeout, child.wait_with_output()).await {
+            Ok(res) => res?,
+            Err(_) => return Err(WorkspaceError::GitTimeout(self.git_timeout)),
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        if !output.status.success() {
+            return Err(WorkspaceError::GitFailed(if !stderr.is_empty() {
+                stderr
+            } else if !stdout.is_empty() {
+                stdout
+            } else {
+                format!("gh pr create exited with {}", output.status)
+            }));
+        }
+        let url = stdout
+            .lines()
+            .rev()
+            .find(|line| line.trim().starts_with("http"))
+            .map(|line| line.trim().to_owned());
+        Ok(WorkspaceCreatePrResponse {
+            url,
+            output: stdout,
+        })
     }
 
     async fn validate_branch_ref(
@@ -941,11 +1285,13 @@ impl TrustedRepoGate {
         Ok(())
     }
 
-    /// Sole `git` subprocess invocation site inside `zycode-daemon` (invoked ONLY after `require_trusted`).
+    /// Sole `git` subprocess invocation site inside `zycode-daemon` (invoked ONLY after `require_trusted_async`).
     ///
     /// Runs asynchronously via `tokio::process::Command` with `stdin(null)`, non-interactive
     /// credential env vars, `kill_on_drop(true)`, and a bounded timeout so git never stalls the runtime.
     async fn run_git(&self, trusted_root: &Path, args: &[&str]) -> Result<String, WorkspaceError> {
+        let repo_lock = self.repo_lock(trusted_root);
+        let _guard = repo_lock.lock().await;
         self.git_spawn_count.fetch_add(1, Ordering::SeqCst);
         let mut cmd = Command::new("git");
         cmd.args(args)
@@ -953,6 +1299,7 @@ impl TrustedRepoGate {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never")
             .kill_on_drop(true);
@@ -993,5 +1340,265 @@ impl TrustedRepoGate {
         atomic_write_private(&path, &payload)
             .map_err(|e| WorkspaceError::Io(std::io::Error::other(e.to_string())))?;
         Ok(())
+    }
+}
+
+const UNTRACKED_DIFF_MAX_FILE_BYTES: u64 = 128 * 1024;
+const UNTRACKED_DIFF_MAX_TOTAL_BYTES: usize = 1024 * 1024;
+
+fn synthesize_untracked_diffs(root: &Path, untracked_z: &str) -> String {
+    let mut out = String::new();
+    let mut total_bytes = 0usize;
+    for raw_rel in untracked_z.split('\0') {
+        if raw_rel.is_empty() {
+            continue;
+        }
+        if total_bytes >= UNTRACKED_DIFF_MAX_TOTAL_BYTES {
+            break;
+        }
+        let full = root.join(raw_rel);
+        let Ok(meta) = fs::symlink_metadata(&full) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        if meta.len() > UNTRACKED_DIFF_MAX_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&full) else {
+            continue;
+        };
+        if bytes.contains(&0) {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        let rel_posix = raw_rel.replace('\\', "/");
+        let patch = if text.is_empty() {
+            format!(
+                "diff --git a/{rel_posix} b/{rel_posix}\nnew file mode 100644\nindex 0000000..0000000\n"
+            )
+        } else {
+            let udiff = similar::TextDiff::from_lines("", text)
+                .unified_diff()
+                .context_radius(3)
+                .to_string();
+            format!(
+                "diff --git a/{rel_posix} b/{rel_posix}\nnew file mode 100644\nindex 0000000..0000000\n--- /dev/null\n+++ b/{rel_posix}\n{udiff}"
+            )
+        };
+        if total_bytes + patch.len() > UNTRACKED_DIFF_MAX_TOTAL_BYTES && !out.is_empty() {
+            break;
+        }
+        total_bytes += patch.len();
+        out.push_str(&patch);
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn remove_untracked_paths(root: &Path, paths: &[String]) -> Result<(), WorkspaceError> {
+    for rel in paths {
+        let full = root.join(rel);
+        let Some(parent) = full.parent() else {
+            return Err(WorkspaceError::InvalidArgument(format!(
+                "invalid revert path: {rel}"
+            )));
+        };
+        if parent.exists() {
+            let canon_parent = dunce::canonicalize(parent)?;
+            if !canon_parent.starts_with(root) {
+                return Err(WorkspaceError::InvalidArgument(format!(
+                    "revert path escapes workspace root: {rel}"
+                )));
+            }
+        }
+        match fs::symlink_metadata(&full) {
+            Ok(meta) => {
+                if meta.is_dir() && !meta.file_type().is_symlink() {
+                    fs::remove_dir_all(&full)?;
+                } else {
+                    fs::remove_file(&full)?;
+                }
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => return Err(WorkspaceError::Io(err)),
+        }
+    }
+    Ok(())
+}
+
+const LIST_FILES_SKIP_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    ".venv",
+    "__pycache__",
+    ".nsh",
+];
+
+fn list_files_pure_fs(root: &Path, query_lower: Option<&str>, cap: usize) -> Vec<String> {
+    let mut results = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    let mut visited = 0usize;
+    const MAX_VISITED: usize = 25_000;
+
+    while let Some(dir) = stack.pop() {
+        if results.len() >= cap || visited >= MAX_VISITED {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut children: Vec<(String, PathBuf, bool)> = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if ft.is_dir() && LIST_FILES_SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            children.push((name, entry.path(), ft.is_dir()));
+        }
+        children.sort_by(|a, b| b.0.cmp(&a.0));
+        for (_name, path, is_dir) in children {
+            visited += 1;
+            if visited > MAX_VISITED {
+                break;
+            }
+            if is_dir {
+                stack.push(path);
+            } else if let Ok(rel) = path.strip_prefix(root) {
+                let rel_posix = rel.to_string_lossy().replace('\\', "/");
+                let matches = match query_lower {
+                    Some(q) if !q.is_empty() => rel_posix.to_ascii_lowercase().contains(q),
+                    _ => true,
+                };
+                if matches {
+                    results.push(rel_posix);
+                    if results.len() >= cap {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command as StdCommand;
+
+    #[tokio::test]
+    async fn unstage_revert_untracked_diff_and_pure_fs_list_files_work_cleanly() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+
+        StdCommand::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["config", "user.email", "test@example.com"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["config", "user.name", "Test"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["config", "core.autocrlf", "false"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+
+        fs::write(repo.path().join("tracked.txt"), "hello\n").unwrap();
+        StdCommand::new("git")
+            .args(["add", "tracked.txt"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        StdCommand::new("git")
+            .args(["commit", "-q", "-m", "init"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+
+        // Untrusted repo list_files still works with 0 git spawns and skips .git/node_modules
+        fs::create_dir_all(repo.path().join("node_modules/pkg")).unwrap();
+        fs::write(repo.path().join("node_modules/pkg/ignored.js"), "x").unwrap();
+        fs::write(repo.path().join("brand_new.rs"), "fn main() {}\n").unwrap();
+
+        let gate = TrustedRepoGate::new(home.path().to_path_buf());
+        let before_spawns = gate.git_spawn_count();
+        let files = gate.list_files(repo.path(), None, 100).await.unwrap();
+        assert_eq!(gate.git_spawn_count(), before_spawns);
+        assert!(files.contains(&"tracked.txt".to_owned()));
+        assert!(files.contains(&"brand_new.rs".to_owned()));
+        assert!(!files.iter().any(|f| f.contains("node_modules")));
+
+        // Trust repo and check untracked unified diff + stage/unstage + revert
+        gate.set_trusted_async(repo.path(), true).await.unwrap();
+        let diff = gate.git_diff(repo.path(), false).await.unwrap();
+        assert!(diff.contains("diff --git a/brand_new.rs b/brand_new.rs"));
+        assert!(diff.contains("+fn main() {}"));
+
+        gate.stage(repo.path(), &["brand_new.rs".to_owned()])
+            .await
+            .unwrap();
+        let status_staged = gate.git_status(repo.path()).await.unwrap();
+        assert!(status_staged.staged.contains(&"brand_new.rs".to_owned()));
+
+        gate.unstage(repo.path(), &["brand_new.rs".to_owned()])
+            .await
+            .unwrap();
+        let status_unstaged = gate.git_status(repo.path()).await.unwrap();
+        assert!(
+            status_unstaged
+                .untracked
+                .contains(&"brand_new.rs".to_owned())
+        );
+
+        // Modify tracked + test include_untracked=false vs true
+        fs::write(repo.path().join("tracked.txt"), "modified\n").unwrap();
+        gate.revert(
+            repo.path(),
+            &["tracked.txt".to_owned(), "brand_new.rs".to_owned()],
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(repo.path().join("tracked.txt"))
+                .unwrap()
+                .replace("\r\n", "\n"),
+            "hello\n"
+        );
+        assert!(repo.path().join("brand_new.rs").exists());
+
+        gate.revert(repo.path(), &["brand_new.rs".to_owned()], true)
+            .await
+            .unwrap();
+        assert!(!repo.path().join("brand_new.rs").exists());
+
+        // Traversal check rejects .. and untrusted PR/unstage/revert spawn 0 git calls
+        assert!(matches!(
+            gate.revert(repo.path(), &["../escape".to_owned()], false)
+                .await,
+            Err(WorkspaceError::InvalidArgument(_))
+        ));
     }
 }

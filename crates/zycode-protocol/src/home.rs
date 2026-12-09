@@ -381,6 +381,132 @@ pub struct ComputerUseConfigResult {
     pub config_path: String,
 }
 
+/// Model configuration entry (`[model]` or `[[models]]`) in `<home>/agent.toml`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ModelEntryConfig {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_key_env: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replay_reasoning: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supports_images: Option<bool>,
+}
+
+/// `[skills]` section summary in `<home>/agent.toml`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct SkillsConfigSummary {
+    pub include_builtin: bool,
+    pub paths: Vec<String>,
+    pub disabled: Vec<String>,
+}
+
+impl Default for SkillsConfigSummary {
+    fn default() -> Self {
+        Self {
+            include_builtin: true,
+            paths: Vec::new(),
+            disabled: Vec::new(),
+        }
+    }
+}
+
+/// Discovered SKILL.md entry returned by `zycode/config/skills_list`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct SkillInfo {
+    pub name: String,
+    pub description: String,
+    pub path: String,
+    /// `"builtin"` | `"user"` | `"project"`.
+    pub source: String,
+    pub enabled: bool,
+}
+
+/// User-level MCP server entry persisted in `<home>/mcp.json` (0600, home-only).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct McpServerConfig {
+    pub name: String,
+    /// `"stdio"` | `"http"` | `"sse"`
+    #[serde(default = "default_mcp_transport")]
+    pub transport: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub headers: std::collections::BTreeMap<String, String>,
+}
+
+fn default_mcp_transport() -> String {
+    "stdio".to_owned()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Safe non-secret full config document returned by `zycode/config/get` & updated via `zycode/config/update`.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AgentConfigDocument {
+    pub home: String,
+    pub config_path: String,
+    pub config_exists: bool,
+    pub permission: String,
+    pub thinking_level: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_compact: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daemon_idle_timeout_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_model: Option<ModelEntryConfig>,
+    #[serde(default)]
+    pub models: Vec<ModelEntryConfig>,
+    #[serde(default)]
+    pub skills: SkillsConfigSummary,
+    #[serde(default)]
+    pub computer_use: ComputerUseConfigSummary,
+}
+
+/// Request payload for `zycode/config/update` (home `agent.toml`, never secrets).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AgentConfigUpdateRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking_level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_compact: Option<Option<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daemon_idle_timeout_secs: Option<Option<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_model: Option<ModelEntryConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<ModelEntryConfig>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skills: Option<SkillsConfigSummary>,
+}
+
 /// Non-secret overview parsed from `<home>/agent.toml` and `<home>/local.env`.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct AgentConfigOverview {
@@ -419,9 +545,10 @@ pub struct InitialConfigResult {
     pub wrote_api_key: bool,
 }
 
-const VALID_PROVIDERS: &[&str] = &["openai", "deepseek", "anthropic"];
+const VALID_PROVIDERS: &[&str] = &["openai", "deepseek", "anthropic", "gemini"];
 const VALID_PERMISSIONS: &[&str] = &["ask", "auto", "always-approve"];
 const VALID_THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const VALID_THINKING_FORMATS: &[&str] = &["openai", "gemini"];
 const VALID_CU_PERMISSION_MODES: &[&str] = &["standard", "bounded"];
 const VALID_CU_EXPOSURES: &[&str] = &["curated", "deferred", "all"];
 const CU_STARTUP_TIMEOUT_MIN: f64 = 1.0;
@@ -890,24 +1017,136 @@ fn local_env_line_key(line: &str) -> Option<&str> {
     if key.is_empty() { None } else { Some(key) }
 }
 
-fn local_env_has_key(home_dir: &Path, key_name: &str) -> bool {
+fn local_env_line_entry(line: &str) -> Option<(&str, &str)> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let rest = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
+    let (k, v) = rest.split_once('=')?;
+    let key = k.trim();
+    if key.is_empty() {
+        None
+    } else {
+        Some((key, v.trim()))
+    }
+}
+
+fn strip_matching_env_quotes(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2
+        && ((bytes[0] == b'"' && bytes[bytes.len() - 1] == b'"')
+            || (bytes[0] == b'\'' && bytes[bytes.len() - 1] == b'\''))
+    {
+        return raw[1..raw.len() - 1].to_owned();
+    }
+    raw.to_owned()
+}
+
+/// Read `<home>/local.env` entries into a map (secret values; NEVER return over RPC).
+pub fn read_local_env_map(home_dir: &Path) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let Ok(raw) = std::fs::read_to_string(home_dir.join("local.env")) else {
+        return out;
+    };
+    for line in raw.lines() {
+        if let Some((k, v)) = local_env_line_entry(line)
+            && !v.is_empty()
+        {
+            out.insert(k.to_owned(), strip_matching_env_quotes(v));
+        }
+    }
+    out
+}
+
+pub fn local_env_has_key(home_dir: &Path, key_name: &str) -> bool {
     let Ok(raw) = std::fs::read_to_string(home_dir.join("local.env")) else {
         return false;
     };
     for line in raw.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let rest = trimmed.strip_prefix("export ").unwrap_or(trimmed).trim();
-        if let Some((k, v)) = rest.split_once('=')
-            && k.trim() == key_name
-            && !v.trim().is_empty()
+        if let Some((k, v)) = local_env_line_entry(line)
+            && k == key_name
+            && !v.is_empty()
         {
             return true;
         }
     }
     false
+}
+
+/// Atomically set or update `key_name=value` in `<home>/local.env` with owner-only `0600` permissions.
+pub fn set_local_env_key(home_dir: &Path, key_name: &str, value: &str) -> Result<PathBuf, String> {
+    let key = key_name.trim();
+    if !is_valid_env_name(key) {
+        return Err(format!("invalid environment variable name '{key}'"));
+    }
+    if has_control_or_newline(value) {
+        return Err("secret value must not contain newlines or control characters".to_owned());
+    }
+    std::fs::create_dir_all(home_dir).map_err(|e| format!("create home dir: {e}"))?;
+    let _ = set_owner_only_dir(home_dir);
+    let local_env_path = home_dir.join("local.env");
+    let old = std::fs::read_to_string(&local_env_path).unwrap_or_default();
+    let mut lines: Vec<String> = Vec::new();
+    let mut placed = false;
+    for line in old.lines() {
+        if local_env_line_key(line) == Some(key) {
+            if !placed {
+                lines.push(format!("{key}={value}"));
+                placed = true;
+            }
+            continue;
+        }
+        lines.push(line.to_owned());
+    }
+    if !placed {
+        lines.push(format!("{key}={value}"));
+    }
+    let mut content = lines.join("\n");
+    content.push('\n');
+    atomic_write_file(&local_env_path, content.as_bytes(), true)
+        .map_err(|e| format!("write {}: {e}", local_env_path.display()))?;
+    Ok(local_env_path)
+}
+
+/// Remove `key_name` from `<home>/local.env` atomically if present.
+pub fn delete_local_env_key(home_dir: &Path, key_name: &str) -> Result<bool, String> {
+    let key = key_name.trim();
+    if !is_valid_env_name(key) {
+        return Err(format!("invalid environment variable name '{key}'"));
+    }
+    let local_env_path = home_dir.join("local.env");
+    let Ok(old) = std::fs::read_to_string(&local_env_path) else {
+        return Ok(false);
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let mut removed = false;
+    for line in old.lines() {
+        if local_env_line_key(line) == Some(key) {
+            removed = true;
+            continue;
+        }
+        lines.push(line.to_owned());
+    }
+    if removed {
+        let mut content = lines.join("\n");
+        if !content.is_empty() {
+            content.push('\n');
+        }
+        atomic_write_file(&local_env_path, content.as_bytes(), true)
+            .map_err(|e| format!("write {}: {e}", local_env_path.display()))?;
+    }
+    Ok(removed)
+}
+
+pub fn default_api_key_env_for_provider(provider: Option<&str>) -> Option<&'static str> {
+    match provider {
+        Some("openai") => Some("OPENAI_API_KEY"),
+        Some("anthropic") => Some("ANTHROPIC_API_KEY"),
+        Some("deepseek") => Some("DEEPSEEK_API_KEY"),
+        Some("gemini") => Some("GEMINI_API_KEY"),
+        _ => None,
+    }
 }
 
 /// Inspect `<home>/agent.toml` and `<home>/local.env` without ever returning secret values.
@@ -953,16 +1192,10 @@ pub fn inspect_agent_config(home_dir: &Path) -> AgentConfigOverview {
     overview.has_model =
         overview.provider.as_deref().is_some_and(|p| p != "mock") && overview.model_id.is_some();
 
-    let effective_key_env =
-        overview
-            .api_key_env
-            .as_deref()
-            .or(match overview.provider.as_deref() {
-                Some("openai") => Some("OPENAI_API_KEY"),
-                Some("anthropic") => Some("ANTHROPIC_API_KEY"),
-                Some("deepseek") => Some("DEEPSEEK_API_KEY"),
-                _ => None,
-            });
+    let effective_key_env = overview
+        .api_key_env
+        .as_deref()
+        .or_else(|| default_api_key_env_for_provider(overview.provider.as_deref()));
     if let Some(env_name) = effective_key_env {
         let in_process = std::env::var(env_name)
             .map(|v| !v.trim().is_empty())
@@ -1689,6 +1922,7 @@ pub fn read_persisted_session_messages(
                     text,
                     thinking: None,
                     timestamp_ms,
+                    ..Default::default()
                 });
             }
         } else if role == "assistant" {
@@ -1728,11 +1962,714 @@ pub fn read_persisted_session_messages(
                     text,
                     thinking,
                     timestamp_ms,
+                    ..Default::default()
                 });
             }
         }
     }
     messages
+}
+
+fn parse_model_entry(table: &toml::Table) -> Option<ModelEntryConfig> {
+    let opt_str = |key: &str| -> Option<String> {
+        table
+            .get(key)
+            .and_then(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let id = opt_str("id").or_else(|| opt_str("model_id"))?;
+    let context_window = table
+        .get("context_window")
+        .and_then(toml::Value::as_integer)
+        .and_then(|v| u64::try_from(v).ok())
+        .filter(|&v| v > 0);
+    Some(ModelEntryConfig {
+        id,
+        name: opt_str("name"),
+        provider: opt_str("provider"),
+        base_url: opt_str("base_url"),
+        api_key_env: opt_str("api_key_env"),
+        context_window,
+        thinking_format: opt_str("thinking_format"),
+        replay_reasoning: table.get("replay_reasoning").and_then(toml::Value::as_bool),
+        supports_images: table.get("supports_images").and_then(toml::Value::as_bool),
+    })
+}
+
+fn parse_skills_summary(table: Option<&toml::Table>) -> SkillsConfigSummary {
+    let mut out = SkillsConfigSummary::default();
+    let Some(skills) = table else {
+        return out;
+    };
+    if let Some(inc) = skills.get("include_builtin").and_then(toml::Value::as_bool) {
+        out.include_builtin = inc;
+    }
+    if let Some(paths) = skills
+        .get("paths")
+        .or_else(|| skills.get("dirs"))
+        .and_then(toml::Value::as_array)
+    {
+        out.paths = paths
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+    }
+    if let Some(disabled) = skills.get("disabled").and_then(toml::Value::as_array) {
+        out.disabled = disabled
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+    }
+    out
+}
+
+/// Read optional `[daemon].idle_timeout_secs` from `<home>/agent.toml`.
+pub fn read_daemon_idle_timeout_secs(home_dir: &Path) -> Option<u64> {
+    let raw = std::fs::read_to_string(home_dir.join("agent.toml")).ok()?;
+    let table = toml::from_str::<toml::Table>(&raw).ok()?;
+    let secs = table
+        .get("daemon")
+        .and_then(toml::Value::as_table)
+        .and_then(|d| d.get("idle_timeout_secs"))
+        .and_then(toml::Value::as_integer)?;
+    u64::try_from(secs).ok()
+}
+
+/// Read full non-secret `AgentConfigDocument` from `<home>/agent.toml`.
+pub fn inspect_agent_config_document(home_dir: &Path) -> AgentConfigDocument {
+    let config_path = home_dir.join("agent.toml");
+    let config_exists = config_path.is_file();
+    let mut doc = AgentConfigDocument {
+        home: home_dir.to_string_lossy().into_owned(),
+        config_path: config_path.to_string_lossy().into_owned(),
+        config_exists,
+        permission: "ask".to_owned(),
+        thinking_level: "off".to_owned(),
+        skills: SkillsConfigSummary::default(),
+        ..Default::default()
+    };
+    let Ok(raw) = std::fs::read_to_string(&config_path) else {
+        return doc;
+    };
+    let Ok(table) = toml::from_str::<toml::Table>(&raw) else {
+        return doc;
+    };
+    if let Some(perm) = table.get("permission").and_then(toml::Value::as_str) {
+        doc.permission = perm.to_owned();
+    }
+    if let Some(level) = table.get("thinking_level").and_then(toml::Value::as_str) {
+        doc.thinking_level = level.to_owned();
+    }
+    doc.auto_compact = table.get("auto_compact").and_then(toml::Value::as_bool);
+    doc.daemon_idle_timeout_secs = table
+        .get("daemon")
+        .and_then(toml::Value::as_table)
+        .and_then(|d| d.get("idle_timeout_secs"))
+        .and_then(toml::Value::as_integer)
+        .and_then(|v| u64::try_from(v).ok());
+
+    if let Some(primary) = table.get("model").and_then(toml::Value::as_table) {
+        doc.primary_model = parse_model_entry(primary);
+    } else if let Some(id) = table
+        .get("model_id")
+        .and_then(toml::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        doc.primary_model = Some(ModelEntryConfig {
+            id: id.to_owned(),
+            provider: table
+                .get("provider")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned),
+            base_url: table
+                .get("base_url")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned),
+            api_key_env: table
+                .get("api_key_env")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned),
+            ..Default::default()
+        });
+    }
+
+    if let Some(arr) = table.get("models").and_then(toml::Value::as_array) {
+        for item in arr {
+            if let Some(tbl) = item.as_table()
+                && let Some(entry) = parse_model_entry(tbl)
+            {
+                doc.models.push(entry);
+            }
+        }
+    }
+
+    doc.skills = parse_skills_summary(table.get("skills").and_then(toml::Value::as_table));
+    doc.computer_use = parse_computer_use_summary(table.get("computer_use"));
+    doc
+}
+
+fn validate_model_entry(entry: &ModelEntryConfig, require_provider: bool) -> Result<(), String> {
+    let id = entry.id.trim();
+    if id.is_empty() || has_control_or_newline(id) {
+        return Err("model id must be a non-empty single-line string".to_owned());
+    }
+    if let Some(ref p) = entry.provider {
+        let pt = p.trim();
+        if !pt.is_empty() && !VALID_PROVIDERS.contains(&pt) {
+            return Err(format!("unsupported provider '{pt}'"));
+        }
+    } else if require_provider {
+        return Err("primary model requires a provider".to_owned());
+    }
+    if let Some(ref name) = entry.name
+        && has_control_or_newline(name)
+    {
+        return Err("model name must not contain control characters".to_owned());
+    }
+    if let Some(ref url) = entry.base_url {
+        let u = url.trim();
+        if !u.is_empty() && (has_control_or_newline(u) || u.chars().any(char::is_whitespace)) {
+            return Err("base_url must not contain spaces or control characters".to_owned());
+        }
+    }
+    if let Some(ref env_name) = entry.api_key_env {
+        let e = env_name.trim();
+        if !e.is_empty() && !is_valid_env_name(e) {
+            return Err(format!("invalid environment variable name '{e}'"));
+        }
+    }
+    if let Some(ref tf) = entry.thinking_format {
+        let t = tf.trim();
+        if !t.is_empty() && !VALID_THINKING_FORMATS.contains(&t) {
+            return Err(format!(
+                "invalid thinking_format '{t}' (expected openai or gemini)"
+            ));
+        }
+    }
+    if let Some(cw) = entry.context_window
+        && cw == 0
+    {
+        return Err("context_window must be greater than 0".to_owned());
+    }
+    Ok(())
+}
+
+fn write_model_entry_into_table(table: &mut dyn toml_edit::TableLike, entry: &ModelEntryConfig) {
+    let set_str = |tbl: &mut dyn toml_edit::TableLike, key: &str, val: &str| {
+        if let Some(existing) = tbl.get_mut(key) {
+            *existing = toml_edit::value(val);
+        } else {
+            tbl.insert(key, toml_edit::value(val));
+        }
+    };
+    let set_opt_str = |tbl: &mut dyn toml_edit::TableLike, key: &str, val: Option<&str>| {
+        if let Some(v) = val.map(str::trim).filter(|s| !s.is_empty()) {
+            set_str(tbl, key, v);
+        } else {
+            tbl.remove(key);
+        }
+    };
+
+    set_str(table, "id", entry.id.trim());
+    set_opt_str(table, "name", entry.name.as_deref());
+    set_opt_str(table, "provider", entry.provider.as_deref());
+    set_opt_str(table, "base_url", entry.base_url.as_deref());
+    set_opt_str(table, "api_key_env", entry.api_key_env.as_deref());
+    set_opt_str(table, "thinking_format", entry.thinking_format.as_deref());
+
+    if let Some(cw) = entry.context_window {
+        if let Ok(cw_i64) = i64::try_from(cw) {
+            if let Some(existing) = table.get_mut("context_window") {
+                *existing = toml_edit::value(cw_i64);
+            } else {
+                table.insert("context_window", toml_edit::value(cw_i64));
+            }
+        }
+    } else {
+        table.remove("context_window");
+    }
+    if let Some(rr) = entry.replay_reasoning {
+        if let Some(existing) = table.get_mut("replay_reasoning") {
+            *existing = toml_edit::value(rr);
+        } else {
+            table.insert("replay_reasoning", toml_edit::value(rr));
+        }
+    } else {
+        table.remove("replay_reasoning");
+    }
+    if let Some(si) = entry.supports_images {
+        if let Some(existing) = table.get_mut("supports_images") {
+            *existing = toml_edit::value(si);
+        } else {
+            table.insert("supports_images", toml_edit::value(si));
+        }
+    } else {
+        table.remove("supports_images");
+    }
+}
+
+/// Atomically apply an `AgentConfigUpdateRequest` to `<home>/agent.toml`, preserving existing
+/// comments and unrelated sections (secrets are NEVER stored in `agent.toml`).
+pub fn save_agent_config_update(
+    home_dir: &Path,
+    req: &AgentConfigUpdateRequest,
+) -> Result<AgentConfigDocument, String> {
+    if let Some(ref perm) = req.permission
+        && !VALID_PERMISSIONS.contains(&perm.trim())
+    {
+        return Err(format!("invalid permission mode '{}'", perm.trim()));
+    }
+    if let Some(ref level) = req.thinking_level
+        && !VALID_THINKING_LEVELS.contains(&level.trim())
+    {
+        return Err(format!("invalid thinking_level '{}'", level.trim()));
+    }
+    if let Some(ref primary) = req.primary_model {
+        validate_model_entry(primary, true)?;
+    }
+    if let Some(ref models) = req.models {
+        for entry in models {
+            validate_model_entry(entry, false)?;
+        }
+    }
+    if let Some(ref skills) = req.skills {
+        for p in &skills.paths {
+            if p.trim().is_empty() || has_control_or_newline(p) {
+                return Err("skills paths must be non-empty single-line strings".to_owned());
+            }
+        }
+        for d in &skills.disabled {
+            if d.trim().is_empty() || has_control_or_newline(d) {
+                return Err("disabled skill names must be non-empty single-line strings".to_owned());
+            }
+        }
+    }
+
+    std::fs::create_dir_all(home_dir).map_err(|e| format!("create home dir: {e}"))?;
+    let _ = set_owner_only_dir(home_dir);
+
+    let config_path = home_dir.join("agent.toml");
+    let mut doc: toml_edit::DocumentMut = if config_path.is_file() {
+        let raw = std::fs::read_to_string(&config_path)
+            .map_err(|e| format!("read {}: {e}", config_path.display()))?;
+        raw.parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("parse {}: {e}", config_path.display()))?
+    } else {
+        "# Written by zycode desktop settings.\n# Secrets are stored in OS Keychain or local.env.\n\n"
+            .parse::<toml_edit::DocumentMut>()
+            .map_err(|e| format!("init agent.toml: {e}"))?
+    };
+
+    if let Some(ref perm) = req.permission {
+        doc["permission"] = toml_edit::value(perm.trim());
+    }
+    if let Some(ref level) = req.thinking_level {
+        doc["thinking_level"] = toml_edit::value(level.trim());
+    }
+    if let Some(auto_compact_opt) = req.auto_compact {
+        match auto_compact_opt {
+            Some(b) => doc["auto_compact"] = toml_edit::value(b),
+            None => {
+                doc.as_table_mut().remove("auto_compact");
+            }
+        }
+    }
+    if let Some(timeout_opt) = req.daemon_idle_timeout_secs {
+        match timeout_opt {
+            Some(secs) => {
+                let Ok(secs_i64) = i64::try_from(secs) else {
+                    return Err("daemon_idle_timeout_secs is out of range".to_owned());
+                };
+                if !doc
+                    .get("daemon")
+                    .is_some_and(toml_edit::Item::is_table_like)
+                {
+                    doc["daemon"] = toml_edit::Item::Table(toml_edit::Table::new());
+                }
+                if let Some(tbl) = doc["daemon"].as_table_like_mut() {
+                    tbl.insert("idle_timeout_secs", toml_edit::value(secs_i64));
+                }
+            }
+            None => {
+                if let Some(tbl) = doc.get_mut("daemon").and_then(|i| i.as_table_like_mut()) {
+                    tbl.remove("idle_timeout_secs");
+                }
+            }
+        }
+    }
+    if let Some(ref primary) = req.primary_model {
+        if !doc.get("model").is_some_and(toml_edit::Item::is_table_like) {
+            doc["model"] = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+        if let Some(tbl) = doc["model"].as_table_like_mut() {
+            write_model_entry_into_table(tbl, primary);
+        }
+    }
+    if let Some(ref models) = req.models {
+        if models.is_empty() {
+            doc.as_table_mut().remove("models");
+        } else {
+            let mut aot = toml_edit::ArrayOfTables::new();
+            for entry in models {
+                let mut tbl = toml_edit::Table::new();
+                write_model_entry_into_table(&mut tbl, entry);
+                aot.push(tbl);
+            }
+            doc["models"] = toml_edit::Item::ArrayOfTables(aot);
+        }
+    }
+    if let Some(ref skills) = req.skills {
+        if !doc
+            .get("skills")
+            .is_some_and(toml_edit::Item::is_table_like)
+        {
+            doc["skills"] = toml_edit::Item::Table(toml_edit::Table::new());
+        }
+        if let Some(tbl) = doc["skills"].as_table_like_mut() {
+            tbl.insert("include_builtin", toml_edit::value(skills.include_builtin));
+            let mut paths_arr = toml_edit::Array::new();
+            for p in &skills.paths {
+                let trimmed = p.trim();
+                if !trimmed.is_empty() {
+                    paths_arr.push(trimmed);
+                }
+            }
+            tbl.insert(
+                "paths",
+                toml_edit::Item::Value(toml_edit::Value::Array(paths_arr)),
+            );
+            if skills.disabled.is_empty() {
+                tbl.remove("disabled");
+            } else {
+                let mut disabled_arr = toml_edit::Array::new();
+                for d in &skills.disabled {
+                    let trimmed = d.trim();
+                    if !trimmed.is_empty() {
+                        disabled_arr.push(trimmed);
+                    }
+                }
+                tbl.insert(
+                    "disabled",
+                    toml_edit::Item::Value(toml_edit::Value::Array(disabled_arr)),
+                );
+            }
+        }
+    }
+
+    let final_toml = doc.to_string();
+    toml::from_str::<toml::Table>(&final_toml)
+        .map_err(|e| format!("agent.toml round-trip failed: {e}"))?;
+    atomic_write_file(&config_path, final_toml.as_bytes(), false)
+        .map_err(|e| format!("write {}: {e}", config_path.display()))?;
+    Ok(inspect_agent_config_document(home_dir))
+}
+
+/// Path to user-level MCP server registry (`<home>/mcp.json`, home-only, never read from repos).
+pub fn mcp_config_path(home_dir: &Path) -> PathBuf {
+    home_dir.join("mcp.json")
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct McpConfigFile {
+    #[serde(default)]
+    servers: Vec<McpServerConfig>,
+}
+
+/// Load user-level MCP server definitions from `<home>/mcp.json`.
+pub fn load_user_mcp_servers(home_dir: &Path) -> Vec<McpServerConfig> {
+    let path = mcp_config_path(home_dir);
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    if let Ok(file) = serde_json::from_str::<McpConfigFile>(&raw) {
+        return file.servers;
+    }
+    serde_json::from_str::<Vec<McpServerConfig>>(&raw).unwrap_or_default()
+}
+
+/// Validate and atomically save user-level MCP servers to `<home>/mcp.json` (0600 permissions).
+pub fn save_user_mcp_servers(
+    home_dir: &Path,
+    servers: &[McpServerConfig],
+) -> Result<Vec<McpServerConfig>, String> {
+    let mut cleaned = Vec::with_capacity(servers.len());
+    let mut seen_names = std::collections::HashSet::new();
+    for srv in servers {
+        let name = srv.name.trim();
+        if name.is_empty() || has_control_or_newline(name) {
+            return Err("MCP server name must be a non-empty single-line string".to_owned());
+        }
+        if !seen_names.insert(name.to_owned()) {
+            return Err(format!("duplicate MCP server name '{name}'"));
+        }
+        let transport = srv.transport.trim().to_ascii_lowercase();
+        if !matches!(transport.as_str(), "stdio" | "http" | "sse") {
+            return Err(format!(
+                "invalid transport '{transport}' for MCP server '{name}' (expected stdio, http, or sse)"
+            ));
+        }
+        let command = srv
+            .command
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let url = srv
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if transport == "stdio" && command.is_none() {
+            return Err(format!("stdio MCP server '{name}' requires a command"));
+        }
+        if transport != "stdio" {
+            let Some(ref u) = url else {
+                return Err(format!("{transport} MCP server '{name}' requires a url"));
+            };
+            if !(u.starts_with("http://") || u.starts_with("https://")) {
+                return Err(format!(
+                    "MCP server '{name}' url must start with http:// or https://"
+                ));
+            }
+        }
+        for (k, v) in &srv.env {
+            if !is_valid_env_name(k.trim()) {
+                return Err(format!("invalid env var name '{k}' on MCP server '{name}'"));
+            }
+            if has_control_or_newline(v) {
+                return Err(format!(
+                    "env value for '{k}' on MCP server '{name}' must not contain control characters"
+                ));
+            }
+        }
+        cleaned.push(McpServerConfig {
+            name: name.to_owned(),
+            transport,
+            enabled: srv.enabled,
+            command,
+            args: srv.args.clone(),
+            env: srv.env.clone(),
+            url,
+            headers: srv.headers.clone(),
+        });
+    }
+
+    std::fs::create_dir_all(home_dir).map_err(|e| format!("create home dir: {e}"))?;
+    let _ = set_owner_only_dir(home_dir);
+    let payload = serde_json::to_vec_pretty(&McpConfigFile {
+        servers: cleaned.clone(),
+    })
+    .map_err(|e| format!("serialize mcp.json: {e}"))?;
+    atomic_write_file(&mcp_config_path(home_dir), &payload, true)
+        .map_err(|e| format!("write mcp.json: {e}"))?;
+    Ok(cleaned)
+}
+
+fn extract_placeholder_env_vars(s: &str, out: &mut std::collections::BTreeSet<String>) {
+    let mut rest = s;
+    while let Some(start) = rest.find("${") {
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find('}') {
+            let candidate = after[..end].trim();
+            if is_valid_env_name(candidate) {
+                out.insert(candidate.to_owned());
+            }
+            rest = &after[end + 1..];
+        } else {
+            break;
+        }
+    }
+}
+
+/// Collect all environment variable names referenced by `[model]`, `[[models]]`, provider defaults,
+/// `<home>/mcp.json` `${VAR}` references, and `<home>/local.env` keys.
+pub fn collect_referenced_secret_envs(home_dir: &Path) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    let doc = inspect_agent_config_document(home_dir);
+    if let Some(ref primary) = doc.primary_model {
+        if let Some(ref env_name) = primary.api_key_env {
+            if !env_name.trim().is_empty() {
+                names.insert(env_name.trim().to_owned());
+            }
+        } else if let Some(def) = default_api_key_env_for_provider(primary.provider.as_deref()) {
+            names.insert(def.to_owned());
+        }
+    }
+    for m in &doc.models {
+        if let Some(ref env_name) = m.api_key_env {
+            if !env_name.trim().is_empty() {
+                names.insert(env_name.trim().to_owned());
+            }
+        } else if let Some(def) = default_api_key_env_for_provider(m.provider.as_deref()) {
+            names.insert(def.to_owned());
+        }
+    }
+    for srv in load_user_mcp_servers(home_dir) {
+        for v in srv.env.values() {
+            extract_placeholder_env_vars(v, &mut names);
+        }
+        for v in srv.headers.values() {
+            extract_placeholder_env_vars(v, &mut names);
+        }
+    }
+    for k in read_local_env_map(home_dir).keys() {
+        names.insert(k.clone());
+    }
+    names.into_iter().collect()
+}
+
+fn parse_skill_frontmatter(skill_md: &Path) -> Option<(Option<String>, String)> {
+    let meta = std::fs::metadata(skill_md).ok()?;
+    if meta.len() > 256 * 1024 {
+        return None;
+    }
+    let raw = std::fs::read_to_string(skill_md).ok()?;
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let mut name: Option<String> = None;
+    let mut description = String::new();
+    if let Some(rest) = trimmed.strip_prefix("---") {
+        let rest = rest.trim_start_matches(['\r', '\n']);
+        if let Some(end) = rest.find("\n---") {
+            let yaml_block = &rest[..end];
+            for line in yaml_block.lines() {
+                let l = line.trim();
+                if let Some((k, v)) = l.split_once(':') {
+                    let key = k.trim().to_ascii_lowercase();
+                    let val = strip_matching_env_quotes(v.trim());
+                    if key == "name" && !val.is_empty() {
+                        name = Some(val);
+                    } else if key == "description" && !val.is_empty() {
+                        description = val;
+                    }
+                }
+            }
+        }
+    }
+    Some((name, description))
+}
+
+fn scan_skills_root(
+    root: &Path,
+    source: &str,
+    disabled_set: &std::collections::HashSet<String>,
+    found: &mut std::collections::BTreeMap<String, SkillInfo>,
+) {
+    if !root.is_dir() {
+        return;
+    }
+    // Check direct SKILL.md or one-level subdirectory `<root>/<skill>/SKILL.md`
+    let direct = root.join("SKILL.md");
+    if direct.is_file()
+        && let Some((fm_name, desc)) = parse_skill_frontmatter(&direct)
+    {
+        let fallback_name = root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("skill")
+            .to_owned();
+        let name = fm_name.unwrap_or(fallback_name);
+        let enabled = !disabled_set.contains(&name);
+        found.insert(
+            name.clone(),
+            SkillInfo {
+                name,
+                description: desc,
+                path: direct.to_string_lossy().into_owned(),
+                source: source.to_owned(),
+                enabled,
+            },
+        );
+    }
+    let Ok(rd) = std::fs::read_dir(root) else {
+        return;
+    };
+    let mut entries: Vec<_> = rd.filter_map(Result::ok).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let p = entry.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let skill_md = p.join("SKILL.md");
+        if !skill_md.is_file() {
+            continue;
+        }
+        if let Some((fm_name, desc)) = parse_skill_frontmatter(&skill_md) {
+            let fallback = entry.file_name().to_string_lossy().into_owned();
+            let name = fm_name.unwrap_or(fallback);
+            let enabled = !disabled_set.contains(&name);
+            found.insert(
+                name.clone(),
+                SkillInfo {
+                    name,
+                    description: desc,
+                    path: skill_md.to_string_lossy().into_owned(),
+                    source: source.to_owned(),
+                    enabled,
+                },
+            );
+        }
+    }
+}
+
+/// Discover skills matching `pi_agent_cli/factory.py` precedence:
+/// built-in < `[skills].paths` (with project-relative paths ONLY loaded when `trusted_workspace` is `Some`).
+pub fn discover_skills_metadata(
+    home_dir: &Path,
+    trusted_workspace: Option<&Path>,
+    builtin_root: Option<&Path>,
+) -> Vec<SkillInfo> {
+    let cfg = inspect_agent_config_document(home_dir).skills;
+    let disabled_set: std::collections::HashSet<String> = cfg.disabled.iter().cloned().collect();
+    let mut found = std::collections::BTreeMap::new();
+    let os_home = dirs::home_dir();
+
+    if cfg.include_builtin
+        && let Some(b_root) = builtin_root
+    {
+        scan_skills_root(b_root, "builtin", &disabled_set, &mut found);
+    }
+
+    let raw_paths = if cfg.paths.is_empty() {
+        vec![
+            home_dir.join("skills").to_string_lossy().into_owned(),
+            ".pi/skills".to_owned(),
+        ]
+    } else {
+        cfg.paths.clone()
+    };
+
+    for entry in raw_paths {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let expanded = expand_tilde_str(trimmed, os_home.as_deref());
+        let is_rel = !trimmed.starts_with('~')
+            && !expanded.is_absolute()
+            && !trimmed.starts_with('/')
+            && !trimmed.starts_with('\\');
+        if is_rel {
+            // RM-3: NEVER load project-relative skill paths unless workspace is explicitly trusted!
+            if let Some(ws) = trusted_workspace {
+                scan_skills_root(&ws.join(trimmed), "project", &disabled_set, &mut found);
+            }
+        } else {
+            scan_skills_root(&expanded, "user", &disabled_set, &mut found);
+        }
+    }
+
+    found.into_values().collect()
 }
 
 #[cfg(test)]
@@ -2251,5 +3188,150 @@ mod migration_and_setup_tests {
         assert!(overview.computer_use.command.is_empty());
         assert_eq!(overview.computer_use.text_only, None);
         assert_eq!(overview.computer_use.overlay, None);
+    }
+
+    #[test]
+    fn save_agent_config_update_round_trips_models_skills_and_daemon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+
+        let saved = save_agent_config_update(
+            &home,
+            &AgentConfigUpdateRequest {
+                permission: Some("auto".to_owned()),
+                thinking_level: Some("high".to_owned()),
+                auto_compact: Some(Some(true)),
+                daemon_idle_timeout_secs: Some(Some(900)),
+                primary_model: Some(ModelEntryConfig {
+                    id: "gemini-2.5-pro".to_owned(),
+                    name: Some("Gemini Pro".to_owned()),
+                    provider: Some("gemini".to_owned()),
+                    base_url: None,
+                    api_key_env: Some("GEMINI_API_KEY".to_owned()),
+                    context_window: Some(1_000_000),
+                    thinking_format: Some("gemini".to_owned()),
+                    replay_reasoning: Some(true),
+                    supports_images: Some(true),
+                }),
+                models: Some(vec![ModelEntryConfig {
+                    id: "deepseek-chat".to_owned(),
+                    name: Some("DeepSeek V3".to_owned()),
+                    provider: Some("deepseek".to_owned()),
+                    context_window: Some(128_000),
+                    replay_reasoning: Some(true),
+                    ..Default::default()
+                }]),
+                skills: Some(SkillsConfigSummary {
+                    include_builtin: false,
+                    paths: vec!["~/.zycode/skills".to_owned(), ".pi/skills".to_owned()],
+                    disabled: vec!["legacy-skill".to_owned()],
+                }),
+            },
+        )
+        .expect("save full config update");
+
+        assert_eq!(saved.permission, "auto");
+        assert_eq!(saved.thinking_level, "high");
+        assert_eq!(saved.auto_compact, Some(true));
+        assert_eq!(saved.daemon_idle_timeout_secs, Some(900));
+        assert_eq!(read_daemon_idle_timeout_secs(&home), Some(900));
+        assert_eq!(
+            saved.primary_model.as_ref().map(|m| m.id.as_str()),
+            Some("gemini-2.5-pro")
+        );
+        assert_eq!(saved.models.len(), 1);
+        assert_eq!(saved.models[0].id, "deepseek-chat");
+        assert!(!saved.skills.include_builtin);
+        assert_eq!(saved.skills.disabled, vec!["legacy-skill"]);
+        assert_eq!(crate::PROTOCOL_VERSION, "0.2.0");
+    }
+
+    #[test]
+    fn mcp_servers_and_skills_discovery_enforce_security_and_precedence() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join(".zycode");
+        let builtin = tmp.path().join("builtin");
+        let user_skills = home.join("skills");
+        let proj = tmp.path().join("proj");
+
+        std::fs::create_dir_all(builtin.join("alpha")).unwrap();
+        std::fs::write(
+            builtin.join("alpha/SKILL.md"),
+            "---\nname: alpha\ndescription: builtin alpha\n---\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(proj.join(".pi/skills/secret-skill")).unwrap();
+        std::fs::write(
+            proj.join(".pi/skills/secret-skill/SKILL.md"),
+            "---\nname: secret-skill\ndescription: project skill\n---\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(user_skills.join("alpha")).unwrap();
+        std::fs::write(
+            user_skills.join("alpha/SKILL.md"),
+            "---\nname: alpha\ndescription: user override alpha\n---\n",
+        )
+        .unwrap();
+
+        save_agent_config_update(
+            &home,
+            &AgentConfigUpdateRequest {
+                skills: Some(SkillsConfigSummary {
+                    include_builtin: true,
+                    paths: vec![
+                        user_skills.to_string_lossy().into_owned(),
+                        ".pi/skills".to_owned(),
+                    ],
+                    disabled: vec!["alpha".to_owned()],
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        // Untrusted project: project-relative `.pi/skills` must NOT load.
+        let untrusted = discover_skills_metadata(&home, None, Some(&builtin));
+        assert_eq!(untrusted.len(), 1);
+        assert_eq!(untrusted[0].name, "alpha");
+        assert_eq!(untrusted[0].source, "user");
+        assert!(!untrusted[0].enabled);
+
+        // Trusted project: loads project skill alongside user override.
+        let trusted = discover_skills_metadata(&home, Some(&proj), Some(&builtin));
+        assert_eq!(trusted.len(), 2);
+        assert!(
+            trusted
+                .iter()
+                .any(|s| s.name == "secret-skill" && s.source == "project")
+        );
+
+        // MCP validation + secret placeholder collection
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("API_TOKEN".to_owned(), "${MCP_TOKEN}".to_owned());
+        let saved_mcp = save_user_mcp_servers(
+            &home,
+            &[McpServerConfig {
+                name: "github".to_owned(),
+                transport: "stdio".to_owned(),
+                enabled: true,
+                command: Some("npx".to_owned()),
+                args: vec!["-y".to_owned(), "mcp-github".to_owned()],
+                env,
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+        assert_eq!(saved_mcp.len(), 1);
+        assert!(collect_referenced_secret_envs(&home).contains(&"MCP_TOKEN".to_owned()));
+        let bad = save_user_mcp_servers(
+            &home,
+            &[McpServerConfig {
+                name: "bad".to_owned(),
+                transport: "http".to_owned(),
+                url: Some("ftp://invalid".to_owned()),
+                ..Default::default()
+            }],
+        );
+        assert!(bad.is_err());
     }
 }

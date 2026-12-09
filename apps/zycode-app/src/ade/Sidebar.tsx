@@ -20,6 +20,7 @@ const WORKBENCH_TABS: { id: AdeTab; label: string; devOnly?: boolean }[] = [
 export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
   const { store } = props;
   const isDev = appInfo().development;
+  const searchQuery = signal("");
   const newWsPath = signal("");
   const newWtBranch = signal("");
   const newWtDir = signal("");
@@ -34,6 +35,12 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
 
   const pendingCount = () => store.allPendingApprovals().length;
   const activeWs = () => store.activeWorkspace();
+
+  const matchesQuery = (haystack: (string | undefined | null)[]): boolean => {
+    const q = searchQuery().trim().toLowerCase();
+    if (!q) return true;
+    return haystack.some((v) => v && v.toLowerCase().includes(q));
+  };
 
   const handleAddWorkspace = async () => {
     const p = newWsPath().trim();
@@ -102,10 +109,21 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
         ) : null}
 
         {store.connectionError() ? (
-          <View class="rounded-md border border-destructive/40 bg-card px-2 py-1.5">
+          <View class="rounded-md border border-destructive/40 bg-card px-2 py-1.5 gap-1.5">
             <Text testID="daemon-conn-error" class="text-xs text-destructive">
               {`⚠ ${store.connectionError()}`}
             </Text>
+            {store.protocolMismatch() ? (
+              <Button
+                testID="sidebar-force-drain-reconnect-btn"
+                onPress={() => void store.forceDrainAndReconnect()}
+                class="self-start min-h-6 justify-center rounded bg-destructive px-2 py-0.5 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Text class="text-xs font-medium text-destructive-foreground">
+                  Restart Incompatible Daemon
+                </Text>
+              </Button>
+            ) : null}
           </View>
         ) : null}
 
@@ -188,6 +206,18 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
           })}
         </View>
 
+        {/* Session & History Search */}
+        <View class="px-1">
+          <Input
+            testID="sidebar-search-input"
+            accessibilityLabel="Filter sessions and history"
+            value={searchQuery()}
+            placeholder="Filter sessions & workspaces..."
+            onChange={({ value }) => searchQuery.set(value)}
+            class="rounded-md border border-input bg-card px-2.5 py-1.5 text-xs text-foreground focus:border-ring"
+          />
+        </View>
+
         {/* Active Sessions */}
         <View class="gap-1.5">
           <View class="flex-row items-center justify-between px-2">
@@ -209,10 +239,30 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             </Button>
           </View>
 
-          {store.sessions().length === 0 ? (
-            <Text class="px-2 text-xs text-muted-foreground">No active sessions.</Text>
-          ) : (
-            store.sessions().map((sess) => {
+          {(() => {
+            const filtered = store.sessions().filter((sess) => {
+              const snap = store.snapshots()[sess.session_id];
+              const firstUser = snap?.committed_messages.find((m) => m.role === "user")?.text;
+              const histTitle = store
+                .historySessions()
+                .find((h) => h.session_id === sess.session_id)?.title;
+              return matchesQuery([
+                sess.session_id,
+                sess.cwd,
+                sess.workspace_root,
+                sess.worktree_path,
+                firstUser,
+                histTitle,
+              ]);
+            });
+            if (filtered.length === 0) {
+              return (
+                <Text class="px-2 text-xs text-muted-foreground">
+                  {store.sessions().length > 0 ? "No matching sessions." : "No active sessions."}
+                </Text>
+              );
+            }
+            return filtered.map((sess) => {
               const selected = () => store.activeSessionId() === sess.session_id;
               const snap = () => store.snapshots()[sess.session_id];
               const firstUser = () =>
@@ -220,49 +270,66 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
               const histTitle = () =>
                 store.historySessions().find((h) => h.session_id === sess.session_id)?.title;
               const label = () => firstUser()?.trim() || histTitle() || sess.session_id.slice(0, 18);
+              const pendingHere = () => store.pendingApprovalCountForSession(sess.session_id);
+              const wsLabel = () => pathTail(sess.worktree_path || sess.workspace_root || sess.cwd);
               return (
-                <Button
-                  testID={`session-item-${sess.session_id}`}
-                  selected={selected()}
-                  onPress={() => {
-                    void store.selectSession(sess.session_id);
-                    selectTab("chat");
-                  }}
-                  class={
-                    selected()
-                      ? "rounded-lg border border-sidebar-border bg-card px-2.5 py-2 items-start gap-0.5 focus-visible:ring-2 focus-visible:ring-ring"
-                      : "rounded-lg border border-transparent bg-transparent px-2.5 py-2 items-start gap-0.5 hover:bg-sidebar-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                  }
-                >
-                  <View class="w-full flex-row items-center gap-1.5">
-                    <Text
-                      class={
-                        sess.status === "busy"
-                          ? "text-xs font-semibold text-primary"
-                          : selected()
+                <View class="flex-row items-center gap-1">
+                  <Button
+                    testID={`session-item-${sess.session_id}`}
+                    selected={selected()}
+                    onPress={() => {
+                      void store.selectSession(sess.session_id);
+                      selectTab("chat");
+                    }}
+                    class={
+                      selected()
+                        ? "flex-1 rounded-lg border border-sidebar-border bg-card px-2.5 py-2 items-start gap-0.5 focus-visible:ring-2 focus-visible:ring-ring"
+                        : "flex-1 rounded-lg border border-transparent bg-transparent px-2.5 py-2 items-start gap-0.5 hover:bg-sidebar-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    }
+                  >
+                    <View class="w-full flex-row items-center gap-1.5">
+                      <Text
+                        class={
+                          sess.status === "busy"
                             ? "text-xs font-semibold text-primary"
-                            : "text-xs text-ok"
-                      }
-                    >
-                      {sess.status === "busy" ? "●" : selected() ? "●" : "○"}
+                            : selected()
+                              ? "text-xs font-semibold text-primary"
+                              : "text-xs text-ok"
+                        }
+                      >
+                        {sess.status === "busy" ? "●" : selected() ? "●" : "○"}
+                      </Text>
+                      <Text
+                        class={
+                          selected()
+                            ? "flex-1 line-clamp-1 text-xs font-semibold text-foreground"
+                            : "flex-1 line-clamp-1 text-xs font-medium text-sidebar-foreground"
+                        }
+                      >
+                        {label()}
+                      </Text>
+                      {pendingHere() > 0 ? (
+                        <Text class="text-xs font-semibold text-destructive">
+                          {`⚠ ${pendingHere()}`}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text class="line-clamp-1 pl-3.5 text-xs text-muted-foreground">
+                      {`${wsLabel()}${sess.worktree_path ? " [wt]" : ""} · ${sess.status} · ${sess.permission_mode}`}
                     </Text>
-                    <Text
-                      class={
-                        selected()
-                          ? "flex-1 line-clamp-1 text-xs font-semibold text-foreground"
-                          : "flex-1 line-clamp-1 text-xs font-medium text-sidebar-foreground"
-                      }
-                    >
-                      {label()}
-                    </Text>
-                  </View>
-                  <Text class="line-clamp-1 pl-3.5 text-xs text-muted-foreground">
-                    {`${sess.status} · ${sess.engine} · ${sess.permission_mode}`}
-                  </Text>
-                </Button>
+                  </Button>
+                  <Button
+                    testID={`session-close-${sess.session_id}`}
+                    accessibilityLabel={`Close session ${label()}`}
+                    onPress={() => void store.closeSession(sess.session_id)}
+                    class="min-h-6 justify-center rounded px-1.5 py-0.5 bg-transparent hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="text-xs text-muted-foreground">×</Text>
+                  </Button>
+                </View>
               );
-            })
-          )}
+            });
+          })()}
         </View>
 
         {/* Persisted Conversation History (<home>/sessions/*.jsonl) */}
@@ -285,12 +352,18 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             const activeIds = new Set(store.sessions().map((s) => s.session_id));
             const closedHistory = store
               .historySessions()
-              .filter((h) => !activeIds.has(h.session_id));
+              .filter(
+                (h) =>
+                  !activeIds.has(h.session_id) &&
+                  matchesQuery([h.title, h.cwd, h.session_id]),
+              );
             if (closedHistory.length === 0) {
               return (
                 <Text class="px-2 text-xs text-muted-foreground">
                   {store.historySessions().length > 0
-                    ? "All saved sessions are open above."
+                    ? searchQuery().trim()
+                      ? "No matching history entries."
+                      : "All saved sessions are open above."
                     : "No saved conversations yet."}
                 </Text>
               );
@@ -298,22 +371,32 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             return closedHistory.slice(0, 30).map((item) => {
               const loading = () => store.loadingSessionId() === item.session_id;
               return (
-                <Button
-                  testID={`history-item-${item.session_id}`}
-                  busy={loading()}
-                  onPress={() => {
-                    void store.openHistorySession(item);
-                    props.onNavigate?.();
-                  }}
-                  class="rounded-lg border border-transparent bg-transparent px-2.5 py-2 items-start gap-0.5 hover:bg-sidebar-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <Text class="w-full line-clamp-1 text-xs font-medium text-sidebar-foreground">
-                    {loading() ? `Loading: ${item.title}` : item.title}
-                  </Text>
-                  <Text class="w-full line-clamp-1 text-xs text-muted-foreground">
-                    {`${pathTail(item.cwd)} · ${item.session_id.slice(0, 8)}`}
-                  </Text>
-                </Button>
+                <View class="flex-row items-center gap-1">
+                  <Button
+                    testID={`history-item-${item.session_id}`}
+                    busy={loading()}
+                    onPress={() => {
+                      void store.openHistorySession(item);
+                      props.onNavigate?.();
+                    }}
+                    class="flex-1 rounded-lg border border-transparent bg-transparent px-2.5 py-2 items-start gap-0.5 hover:bg-sidebar-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="w-full line-clamp-1 text-xs font-medium text-sidebar-foreground">
+                      {loading() ? `Loading: ${item.title}` : item.title}
+                    </Text>
+                    <Text class="w-full line-clamp-1 text-xs text-muted-foreground">
+                      {`${pathTail(item.cwd)} · ${item.session_id.slice(0, 8)}`}
+                    </Text>
+                  </Button>
+                  <Button
+                    testID={`history-delete-${item.session_id}`}
+                    accessibilityLabel={`Delete saved session ${item.title}`}
+                    onPress={() => void store.deleteSession(item.session_id)}
+                    class="min-h-6 justify-center rounded px-1.5 py-0.5 bg-transparent hover:bg-destructive/15 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="text-xs text-muted-foreground">🗑</Text>
+                  </Button>
+                </View>
               );
             });
           })()}
@@ -368,27 +451,48 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
           ) : (
             store.workspaces().map((ws) => {
               const selected = () => store.activeWorkspacePath() === ws.path;
+              const tail = pathTail(ws.path);
               return (
-                <Button
-                  testID={`ws-item-${pathTail(ws.path)}`}
-                  selected={selected()}
-                  onPress={() => {
-                    void store.selectWorkspace(ws.path);
-                    props.onNavigate?.();
-                  }}
-                  class={
-                    selected()
-                      ? "rounded-lg border border-sidebar-border bg-card px-2.5 py-2 items-start gap-0.5 focus-visible:ring-2 focus-visible:ring-ring"
-                      : "rounded-lg border border-transparent bg-transparent px-2.5 py-2 items-start gap-0.5 hover:bg-sidebar-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                  }
-                >
-                  <Text class="w-full line-clamp-1 text-xs font-semibold text-sidebar-foreground">
-                    {pathTail(ws.path)}
-                  </Text>
-                  <Text class={ws.trusted ? "w-full line-clamp-1 text-xs text-ok" : "w-full line-clamp-1 text-xs text-warn"}>
-                    {ws.trusted ? "✓ Trusted · Git unlocked" : "⚠ Untrusted · 0 git spawns"}
-                  </Text>
-                </Button>
+                <View class="gap-1">
+                  <View class="flex-row items-center gap-1">
+                    <Button
+                      testID={`ws-item-${tail}`}
+                      selected={selected()}
+                      onPress={() => {
+                        void store.selectWorkspace(ws.path);
+                        props.onNavigate?.();
+                      }}
+                      class={
+                        selected()
+                          ? "flex-1 rounded-lg border border-sidebar-border bg-card px-2.5 py-2 items-start gap-0.5 focus-visible:ring-2 focus-visible:ring-ring"
+                          : "flex-1 rounded-lg border border-transparent bg-transparent px-2.5 py-2 items-start gap-0.5 hover:bg-sidebar-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      }
+                    >
+                      <Text class="w-full line-clamp-1 text-xs font-semibold text-sidebar-foreground">
+                        {tail}
+                      </Text>
+                      <Text
+                        class={
+                          ws.trusted
+                            ? "w-full line-clamp-1 text-xs text-ok"
+                            : "w-full line-clamp-1 text-xs text-warn"
+                        }
+                      >
+                        {ws.trusted ? "✓ Trusted · Git unlocked" : "⚠ Untrusted · 0 git spawns"}
+                      </Text>
+                    </Button>
+                    <Button
+                      testID={`ws-trust-toggle-${tail}`}
+                      accessibilityLabel={ws.trusted ? `Revoke trust for ${tail}` : `Trust ${tail}`}
+                      onPress={() => void store.setWorkspaceTrust(ws.path, !ws.trusted)}
+                      class="min-h-6 justify-center rounded border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Text class="text-xs text-muted-foreground">
+                        {ws.trusted ? "Lock" : "Trust"}
+                      </Text>
+                    </Button>
+                  </View>
+                </View>
               );
             })
           )}
@@ -449,21 +553,45 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                 </View>
               </Collapsible>
 
-              {store.worktrees().map((wt) => (
-                <View class="flex-row items-center justify-between gap-1.5">
-                  <Text class="flex-1 text-xs text-muted-foreground">
-                    {`${wt.branch ?? "detached"} (${pathTail(wt.path)})${wt.is_main ? " *" : ""}`}
-                  </Text>
-                  {!wt.is_main ? (
-                    <Button
-                      onPress={() => void store.removeWorktree(wt.path, true)}
-                      class="rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Text class="text-xs text-foreground">Drop</Text>
-                    </Button>
-                  ) : null}
-                </View>
-              ))}
+              {store.worktrees().map((wt) => {
+                const tail = pathTail(wt.path);
+                return (
+                  <View class="flex-row flex-wrap items-center justify-between gap-1.5">
+                    <Text class="flex-1 line-clamp-1 text-xs text-muted-foreground">
+                      {`${wt.branch ?? "detached"} (${tail})${wt.is_main ? " *" : ""}`}
+                    </Text>
+                    <View class="flex-row items-center gap-1">
+                      <Button
+                        testID={`wt-session-${tail}`}
+                        onPress={() => {
+                          void store.createSessionInWorktree(wt.path);
+                          selectTab("chat");
+                        }}
+                        class="rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Text class="text-xs text-foreground">Chat</Text>
+                      </Button>
+                      {!wt.is_main && wt.branch ? (
+                        <Button
+                          testID={`wt-merge-${tail}`}
+                          onPress={() => void store.mergeWorktree(wt.branch!)}
+                          class="rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <Text class="text-xs text-foreground">Merge</Text>
+                        </Button>
+                      ) : null}
+                      {!wt.is_main ? (
+                        <Button
+                          onPress={() => void store.removeWorktree(wt.path, true)}
+                          class="rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <Text class="text-xs text-foreground">Drop</Text>
+                        </Button>
+                      ) : null}
+                    </View>
+                  </View>
+                );
+              })}
             </View>
           ) : null}
         </View>

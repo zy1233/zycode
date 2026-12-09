@@ -30,8 +30,57 @@ pub enum SessionStatus {
     Aborting,
 }
 
-/// A message already committed to JSONL v3 history.
+/// Context window utilization reported by ACP `usage_update`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct ContextUsage {
+    pub used: u64,
+    pub size: u64,
+}
+
+/// Kind of interactive approval request held by `ApprovalBroker`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalKind {
+    #[default]
+    ToolCall,
+    ProjectTrust,
+}
+
+/// Option presented on an ACP `session/request_permission` prompt.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApprovalOption {
+    pub option_id: String,
+    pub name: String,
+    pub kind: String,
+}
+
+/// Full structured record of an executing or finished tool call (persisted across TurnFinished & resync).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ToolCallRecord {
+    pub tool_call_id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_input: Option<Value>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub output: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diffs: Vec<FileDiff>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub progress_lines: Vec<String>,
+    #[serde(default)]
+    pub started_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at_ms: Option<u64>,
+}
+
+/// A message already committed to JSONL v3 history.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct CommittedMessage {
     pub id: String,
     pub role: String,
@@ -39,6 +88,16 @@ pub struct CommittedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<String>,
     pub timestamp_ms: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub steered: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<ToolCallRecord>,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 /// Accumulated in-flight assistant turn before `message_end`.
@@ -62,7 +121,7 @@ pub struct RunningTool {
 }
 
 /// Pending HITL approval record held authoritatively by `ApprovalBroker`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PendingApproval {
     pub request_id: String,
     pub session_id: String,
@@ -71,6 +130,10 @@ pub struct PendingApproval {
     pub payload: Value,
     pub requested_at_ms: u64,
     pub seq: u64,
+    #[serde(default)]
+    pub kind: ApprovalKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ApprovalOption>,
 }
 
 /// Pending mid-turn steer entry (`X9`).
@@ -82,7 +145,7 @@ pub struct PendingSteer {
 }
 
 /// Session runtime metadata embedded in `SessionStateSnapshot`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct SessionMeta {
     pub session_id: String,
     pub cwd: String,
@@ -96,6 +159,16 @@ pub struct SessionMeta {
     pub permission_mode: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_usage: Option<ContextUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_usage: Option<TokenUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_stop_reason: Option<String>,
     /// The models the agent offers (the options of its ACP `model` config option). Empty
     /// until the agent tells.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -138,8 +211,16 @@ pub struct SessionStateSnapshot {
     pub snapshot_seq: u64,
     pub daemon_epoch: String,
     pub committed_messages: Vec<CommittedMessage>,
+    #[serde(default)]
+    pub has_more_history: bool,
+    #[serde(default)]
+    pub total_messages: usize,
+    #[serde(default)]
+    pub history_start_index: usize,
     pub in_flight_assistant: Option<InFlightAssistant>,
     pub running_tools: Vec<RunningTool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub active_tool_calls: Vec<ToolCallRecord>,
     pub pending_approvals: Vec<PendingApproval>,
     pub pending_steers: Vec<PendingSteer>,
     pub session_meta: SessionMeta,
@@ -286,6 +367,10 @@ pub enum SessionEventKind {
         stop_reason: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+    },
+    /// Context window usage reported by the agent (`sessionUpdate: "usage_update"`).
+    ContextUsageUpdated {
+        usage: ContextUsage,
     },
     /// The tokens of the prompt that is ending; comes just before its `TurnFinished`.
     TurnUsage {
