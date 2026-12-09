@@ -30,7 +30,8 @@ Terminal-Bench verifiers download ``uv`` over HTTPS).
 Tools: ``pi-python`` loads the extension packages installed next to it (``workflow``,
 ``codemode``, web search and others; ``pi-rust`` v1 has none of them, RM-4). For the same tools on
 both sides, give ``--python`` a Python where only ``pi-agent-core``, ``pi-agent-harness`` and
-``pi-agent-cli`` are installed; ``run.json`` lists the tools of each agent's first request.
+``pi-agent-cli`` are installed; ``run-<time>.json`` lists the tools of each agent's first
+request.
 
 A trial whose model calls failed for quota or rate limits (an assistant message that ended in
 an error naming 402, 429, quota, credits or a usage or rate limit; not the turn cap's
@@ -48,9 +49,11 @@ Usage (from the repository root, as root, with Docker running)::
         --out .pi-eval/rm5-frontier/RUN [--tasks regex-log,...] [--parallel 3] [--runs 1]
 
 ``--agent-toml`` holds the model only: no ``max_turns`` and no ``permission`` (the script sets
-them: the suite's turn cap, and ``always-approve``). A trial that has a ``trial.json`` is not
-run again, so the same command goes on after a stop. The summary is ``summary.json`` and
-``summary.md`` in ``--out`` (``--summarize-only`` writes it again from the ``trial.json`` files).
+them: the suite's turn cap, and ``always-approve``). A trial whose ``trial.json`` says
+``success`` or ``failure`` is not run again, so the same command goes on after a stop; an
+``infra_invalid`` trial (one that a quota stop cut short, say) runs again. Each start writes
+``run-<time>.json``. The summary of every trial in ``--out`` is ``summary.json`` and
+``summary.md`` (``--summarize-only`` writes it again from the ``trial.json`` files).
 Its pass rates are over paired trials: a task's run counts for both agents only when both have a
 scored trial of it and neither named the benchmark's own repositories (``BENCHMARK_REPO``:
 their reference solutions and tests are public); the excluded runs are listed.
@@ -356,7 +359,10 @@ class Run:
         trial_dir = self.out / agent / slug(task) / f"run{run}"
         done = trial_dir / "trial.json"
         if done.is_file():
-            return json.loads(done.read_text(encoding="utf-8"))
+            earlier = json.loads(done.read_text(encoding="utf-8"))
+            if earlier.get("status") in ("success", "failure"):
+                return earlier
+            # infra_invalid (a quota stop, the harness): run it again
         if self.stop.is_set():
             return {"id": task.id, "agent": agent, "run": run, "status": "not_run"}
         if trial_dir.exists():
@@ -508,17 +514,19 @@ class Run:
         described["first_request"] = {a: await self.preflight(a) for a in self.args.agents}
         tool_sets = {tuple(sorted(r["tools"])) for r in described["first_request"].values()}
         if len(tool_sets) > 1:
-            print("warning: the agents offer the model different tools (see run.json)", flush=True)
-        (self.out / "run.json").write_text(json.dumps(described, indent=2))
+            print(
+                "warning: the agents offer the model different tools (see run-<time>.json)",
+                flush=True,
+            )
+        stamp = described["started"].replace(":", "").replace("-", "")
+        (self.out / f"run-{stamp}.json").write_text(json.dumps(described, indent=2))
         Path("/app").mkdir(exist_ok=True)  # the mount point in each agent's namespace
         gate = asyncio.Semaphore(self.args.parallel)
         groups = await asyncio.gather(*(self.task(task, gate) for task in tasks))
-        records = [r for group in groups for r in group]
-        summary = summarize(records, self.args.agents, len(tasks))
-        (self.out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
-        (self.out / "summary.md").write_text(render(summary), encoding="utf-8")
-        print(render(summary))
-        return 0
+        not_run = [r for group in groups for r in group if r.get("status") == "not_run"]
+        if not_run:
+            print(f"{len(not_run)} trials not run (a quota stop): run the same command again")
+        return summarize_folder(self.out, self.args.agents)
 
     async def preflight(self, agent: str) -> dict[str, Any]:
         """The tools and system prompt of the agent's first model request (a local fake model).
@@ -526,7 +534,7 @@ class Run:
         The agent gets the same ``agent.toml`` with every ``base_url`` pointed at a server here
         that records the request and answers "ok", in an empty folder outside the repository
         (so no ``AGENTS.md`` of a parent folder is read). The system prompt is saved next to
-        ``run.json``; it names that folder, not ``/app``.
+        ``run-<time>.json``; it names that folder, not ``/app``.
         """
         bodies: list[bytes] = []
 
