@@ -22,6 +22,8 @@ pub struct ConnectOptions {
     pub extra_args: Vec<String>,
     /// Maximum wait duration for a newly spawned daemon to write `daemon.json` and accept connections.
     pub spawn_timeout: Duration,
+    /// If true, force-drain an incompatible existing daemon even when busy or holding approvals.
+    pub force_drain_incompatible: bool,
 }
 
 impl Default for ConnectOptions {
@@ -32,6 +34,7 @@ impl Default for ConnectOptions {
             daemon_binary: PathBuf::from("zycode-daemon"),
             extra_args: Vec::new(),
             spawn_timeout: Duration::from_secs(5),
+            force_drain_incompatible: false,
         }
     }
 }
@@ -115,7 +118,7 @@ pub async fn discover_or_spawn(opts: ConnectOptions) -> Result<ZycodeClient, Cli
         {
             Ok(client) => return Ok(client),
             Err(err @ ClientError::IncompatibleVersion { .. }) => {
-                // Attempt graceful non-forced drain of the older idle daemon before upgrading.
+                // Attempt drain of the older incompatible daemon before upgrading.
                 let old_epoch = disc.daemon_epoch.clone();
                 if let Ok(old_client) = ZycodeClient::connect_ipc_with_pid(
                     &disc.ipc_endpoint,
@@ -127,7 +130,7 @@ pub async fn discover_or_spawn(opts: ConnectOptions) -> Result<ZycodeClient, Cli
                 .await
                 {
                     let drained = old_client
-                        .drain_and_restart(false)
+                        .drain_and_restart(opts.force_drain_incompatible)
                         .await
                         .map(|r| r.drained)
                         .unwrap_or(false);

@@ -2,7 +2,7 @@ import { Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input } from "nsh/base";
 import type { AdeStore } from "./store";
 
-type ProviderId = "openai" | "deepseek" | "anthropic";
+type ProviderId = "openai" | "deepseek" | "anthropic" | "gemini";
 
 const PROVIDER_DEFAULTS: Record<
   ProviderId,
@@ -28,6 +28,13 @@ const PROVIDER_DEFAULTS: Record<
     modelId: "claude-sonnet-4-5",
     baseUrl: "",
     hint: "Anthropic native provider (requires Python agent with langchain-anthropic).",
+  },
+  gemini: {
+    label: "Google Gemini",
+    apiKeyEnv: "GEMINI_API_KEY",
+    modelId: "gemini-2.5-pro",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/",
+    hint: "Google Gemini via OpenAI-compatible gateway or native langchain-google-genai.",
   },
 };
 
@@ -147,7 +154,9 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
   const { store } = props;
   const existingCfg = store.configSummary();
   const initialProvider: ProviderId =
-    existingCfg?.provider === "deepseek" || existingCfg?.provider === "anthropic"
+    existingCfg?.provider === "deepseek" ||
+    existingCfg?.provider === "anthropic" ||
+    existingCfg?.provider === "gemini"
       ? existingCfg.provider
       : "openai";
 
@@ -315,7 +324,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
           <View class="gap-1.5">
             <Text class="text-xs font-medium text-foreground">Provider</Text>
             <View class="flex-row flex-wrap gap-2">
-              {(["openai", "deepseek", "anthropic"] as const).map((p) => (
+              {(["openai", "deepseek", "anthropic", "gemini"] as const).map((p) => (
                 <Button
                   testID={`setup-provider-${p}`}
                   selected={provider() === p}
@@ -419,7 +428,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             <View class="flex-1 gap-1">
               <Text class="text-xs font-medium text-foreground">API Key</Text>
               <Text class="text-xs text-muted-foreground">
-                Saved only to local.env; leave blank if set in env.
+                Saved to OS Keychain or 0600 local.env; leave blank if set in env.
               </Text>
               <Input
                 testID="setup-api-key-input"

@@ -201,7 +201,7 @@ def project_event(
         message = getattr(event, "message", None)
         stop = getattr(message, "stopReason", None)
         err = getattr(message, "errorMessage", None)
-        if stop in ("error", "aborted") and err:
+        if stop == "error" and err:
             yield update_agent_message_text(f"Error: {err}")
         return
 

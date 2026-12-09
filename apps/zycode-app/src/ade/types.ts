@@ -2,12 +2,74 @@
 
 export type SessionStatus = "idle" | "busy" | "aborting";
 
+export interface ContextUsage {
+  used: number;
+  size: number;
+}
+
+export interface TokenUsage {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cache_read_tokens?: number | null;
+  cache_write_tokens?: number | null;
+  thought_tokens?: number | null;
+}
+
+export interface FileDiff {
+  path: string;
+  old_text?: string | null;
+  new_text: string;
+}
+
+export type ApprovalKind = "tool_call" | "project_trust";
+
+export interface ApprovalOption {
+  option_id: string;
+  name: string;
+  kind: string;
+}
+
+export interface ToolCallRecord {
+  tool_call_id: string;
+  title: string;
+  tool_name?: string | null;
+  raw_input?: unknown;
+  status: string;
+  exit_code?: number | null;
+  output?: string;
+  diffs?: FileDiff[];
+  progress_lines?: string[];
+  started_at_ms: number;
+  finished_at_ms?: number | null;
+}
+
+export interface PromptAttachment {
+  kind: string;
+  mime_type: string;
+  data: string;
+  name?: string | null;
+}
+
+export interface ModelChoice {
+  id: string;
+  name: string;
+}
+
+export interface SlashCommand {
+  name: string;
+  description?: string;
+}
+
 export interface CommittedMessage {
   id: string;
   role: string;
   text: string;
   thinking?: string;
   timestamp_ms: number;
+  steered?: boolean;
+  steer_id?: string | null;
+  tool_calls?: ToolCallRecord[];
 }
 
 export interface InFlightAssistant {
@@ -31,6 +93,8 @@ export interface PendingApproval {
   payload: unknown;
   requested_at_ms: number;
   seq: number;
+  kind?: ApprovalKind;
+  options?: ApprovalOption[];
 }
 
 export interface PendingSteer {
@@ -48,14 +112,26 @@ export interface SessionMeta {
   thinking_level: string;
   permission_mode: string;
   worktree_path?: string;
+  workspace_root?: string;
+  context_usage?: ContextUsage | null;
+  last_usage?: TokenUsage | null;
+  last_error?: string | null;
+  last_stop_reason?: string | null;
+  models?: ModelChoice[];
+  thinking_levels?: string[];
+  commands?: SlashCommand[];
 }
 
 export interface SessionStateSnapshot {
   snapshot_seq: number;
   daemon_epoch: string;
   committed_messages: CommittedMessage[];
+  has_more_history?: boolean;
+  total_messages?: number;
+  history_start_index?: number;
   in_flight_assistant: InFlightAssistant | null;
   running_tools: RunningTool[];
+  active_tool_calls?: ToolCallRecord[];
   pending_approvals: PendingApproval[];
   pending_steers: PendingSteer[];
   session_meta: SessionMeta;
@@ -66,9 +142,22 @@ export type SessionEventKind =
   | { type: "session_meta_updated"; meta: SessionMeta }
   | { type: "text_delta"; delta: string }
   | { type: "thinking_delta"; delta: string }
-  | { type: "tool_start"; tool_call_id: string; name: string }
+  | {
+      type: "tool_start";
+      tool_call_id: string;
+      name: string;
+      tool_name?: string | null;
+      raw_input?: unknown;
+    }
   | { type: "tool_update"; tool_call_id: string; chunk: string }
-  | { type: "tool_end"; tool_call_id: string; status: string }
+  | {
+      type: "tool_end";
+      tool_call_id: string;
+      status: string;
+      diffs?: FileDiff[];
+      exit_code?: number | null;
+      output?: string | null;
+    }
   | { type: "message_committed"; message: CommittedMessage }
   | { type: "approval_requested"; approval: PendingApproval }
   | { type: "approval_resolved"; request_id: string; decision: string }
@@ -77,6 +166,8 @@ export type SessionEventKind =
   | { type: "steer_cleared"; steer_id: string; reason: string }
   | { type: "btw_delta"; btw_id: string; delta: string }
   | { type: "btw_done"; btw_id: string; stop_reason: string; error?: string }
+  | { type: "context_usage_updated"; usage: ContextUsage }
+  | { type: "turn_usage"; usage: TokenUsage }
   | { type: "turn_finished"; stop_reason: string }
   | { type: "error"; message: string };
 
@@ -106,6 +197,13 @@ export interface NativeEventMessage {
   session_id: string;
   envelope: EventEnvelope;
   snapshot: SessionStateSnapshot;
+}
+
+export interface HistoryPageResponse {
+  messages: CommittedMessage[];
+  start_index: number;
+  has_more: boolean;
+  total_messages: number;
 }
 
 export interface HandshakeResponse {
@@ -193,6 +291,11 @@ export interface GitStatusSummary {
   untracked: string[];
 }
 
+export interface WorkspaceCreatePrResponse {
+  url?: string | null;
+  output: string;
+}
+
 export interface HomeSummary {
   read_path: string;
   write_path: string;
@@ -237,6 +340,99 @@ export interface ComputerUseConfig {
 export interface ComputerUseConfigResult {
   home: string;
   config_path: string;
+}
+
+export interface ModelEntryConfig {
+  id: string;
+  name?: string | null;
+  provider?: string | null;
+  base_url?: string | null;
+  api_key_env?: string | null;
+  context_window?: number | null;
+  thinking_format?: string | null;
+  replay_reasoning?: boolean | null;
+  supports_images?: boolean | null;
+}
+
+export interface SkillsConfigSummary {
+  include_builtin: boolean;
+  paths: string[];
+  disabled: string[];
+}
+
+export interface SkillInfo {
+  name: string;
+  description: string;
+  path: string;
+  source: string;
+  enabled: boolean;
+}
+
+export interface SkillsListResponse {
+  skills: SkillInfo[];
+  config: SkillsConfigSummary;
+}
+
+export interface McpServerConfig {
+  name: string;
+  transport: string;
+  enabled: boolean;
+  command?: string | null;
+  args: string[];
+  env: Record<string, string>;
+  url?: string | null;
+  headers: Record<string, string>;
+}
+
+export interface AgentConfigDocument {
+  home: string;
+  config_path: string;
+  config_exists: boolean;
+  permission: string;
+  thinking_level: string;
+  auto_compact?: boolean | null;
+  daemon_idle_timeout_secs?: number | null;
+  primary_model?: ModelEntryConfig | null;
+  models: ModelEntryConfig[];
+  skills: SkillsConfigSummary;
+  computer_use: ComputerUseConfig;
+}
+
+export interface AgentConfigUpdateRequest {
+  permission?: string | null;
+  thinking_level?: string | null;
+  auto_compact?: boolean | null | undefined;
+  daemon_idle_timeout_secs?: number | null | undefined;
+  primary_model?: ModelEntryConfig | null;
+  models?: ModelEntryConfig[] | null;
+  skills?: SkillsConfigSummary | null;
+}
+
+export interface SecretStatusEntry {
+  env_name: string;
+  configured: boolean;
+  backend: string;
+}
+
+export interface ConfigGetResponse {
+  home: string;
+  daemon_epoch: string;
+  engine_default: string;
+  document: AgentConfigDocument;
+  overview: {
+    config_path: string;
+    config_exists: boolean;
+    has_model: boolean;
+    provider: string | null;
+    model_id: string | null;
+    base_url: string | null;
+    api_key_env: string | null;
+    permission: string | null;
+    thinking_level: string | null;
+    has_api_key: boolean;
+    computer_use: ComputerUseConfig;
+  };
+  secret_statuses: SecretStatusEntry[];
 }
 
 export interface ConfigSummary {

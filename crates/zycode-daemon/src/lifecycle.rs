@@ -292,12 +292,15 @@ fn open_private_rw(path: &Path) -> Result<File, std::io::Error> {
     }
     #[cfg(not(unix))]
     {
-        OpenOptions::new()
+        let f = OpenOptions::new()
             .create(true)
             .read(true)
             .write(true)
             .truncate(false)
-            .open(path)
+            .open(path)?;
+        #[cfg(windows)]
+        let _ = apply_windows_owner_only_acl(path, false);
+        Ok(f)
     }
 }
 
@@ -313,7 +316,10 @@ fn create_private_new(path: &Path) -> Result<File, std::io::Error> {
     }
     #[cfg(not(unix))]
     {
-        OpenOptions::new().create_new(true).write(true).open(path)
+        let f = OpenOptions::new().create_new(true).write(true).open(path)?;
+        #[cfg(windows)]
+        let _ = apply_windows_owner_only_acl(path, false);
+        Ok(f)
     }
 }
 
@@ -323,9 +329,48 @@ fn set_dir_owner_only(dir: &Path) -> Result<(), std::io::Error> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        apply_windows_owner_only_acl(dir, true)?;
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = dir;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn apply_windows_owner_only_acl(path: &Path, is_dir: bool) -> Result<(), std::io::Error> {
+    use std::process::{Command, Stdio};
+
+    let username = std::env::var("USERNAME").unwrap_or_default();
+    if username.trim().is_empty() {
+        return Ok(());
+    }
+    let principal = match std::env::var("USERDOMAIN") {
+        Ok(domain) if !domain.trim().is_empty() => {
+            format!("{}\\{}", domain.trim(), username.trim())
+        }
+        _ => username.trim().to_owned(),
+    };
+    let perm = if is_dir {
+        format!("{principal}:(OI)(CI)F")
+    } else {
+        format!("{principal}:F")
+    };
+    let status = Command::new("icacls")
+        .arg(path)
+        .args(["/inheritance:r", "/grant:r", &perm])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("icacls failed for {}", path.display()),
+        ));
     }
     Ok(())
 }
@@ -342,4 +387,271 @@ pub fn restrict_socket_permissions(path: &Path) -> Result<(), std::io::Error> {
         let _ = path;
     }
     Ok(())
+}
+
+/// Sanitize and merge a probed login-shell `PATH` into `current`, keeping only unique
+/// non-empty absolute entries (preserving Auto Invariant 9d: never expose `.` or relative
+/// segments in `PATH`).
+pub fn merge_and_sanitize_gui_path(current: &str, probed: &str) -> String {
+    let sep = if cfg!(windows) { ';' } else { ':' };
+    let mut out = Vec::<String>::new();
+    for src in [current, probed] {
+        for raw in src.split(sep) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+                continue;
+            }
+            if !Path::new(trimmed).is_absolute() {
+                continue;
+            }
+            if !out.iter().any(|existing| existing == trimmed) {
+                out.push(trimmed.to_owned());
+            }
+        }
+    }
+    out.join(&sep.to_string())
+}
+
+/// Enrich process `PATH` once from the user's login shell on macOS/Linux GUI launches
+/// (RM-18) with a 2-second timeout. Safe no-op when `ZYCODE_DISABLE_GUI_PATH_PROBE=1`
+/// or on non-Unix platforms.
+pub fn enrich_gui_path_once() {
+    #[cfg(unix)]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            if std::env::var_os("ZYCODE_DISABLE_GUI_PATH_PROBE").is_some() {
+                return;
+            }
+            if let Some(probed) = probe_login_shell_path(std::time::Duration::from_secs(2)) {
+                let current = std::env::var("PATH").unwrap_or_default();
+                let merged = merge_and_sanitize_gui_path(&current, &probed);
+                if !merged.is_empty() && merged != current {
+                    // Safety: called once at process startup before multi-threaded worker spawns.
+                    unsafe {
+                        std::env::set_var("PATH", merged);
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[cfg(unix)]
+fn probe_login_shell_path(timeout: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    const START: &str = "__ZY_PATH_START__";
+    const END: &str = "__ZY_PATH_END__";
+
+    let shell = std::env::var("SHELL")
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty() && Path::new(s).is_absolute() && Path::new(s).exists())
+        .unwrap_or_else(|| {
+            if Path::new("/bin/zsh").exists() {
+                "/bin/zsh".to_owned()
+            } else {
+                "/bin/sh".to_owned()
+            }
+        });
+    let mut child = Command::new(&shell)
+        .args(["-lc", &format!("printf '{START}%s{END}' \"$PATH\"")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout = child.stdout.take()?;
+                let mut buf = String::new();
+                stdout.read_to_string(&mut buf).ok()?;
+                let after_start = buf.split_once(START)?.1;
+                let extracted = after_start.split_once(END)?.0;
+                return Some(extracted.to_owned());
+            }
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Remove stale UID-owned `zcd-*` Unix socket directories whose socket is absent or
+/// refuses connections (R5). Returns the number of directories removed.
+pub fn reap_stale_socket_dirs() -> usize {
+    #[cfg(unix)]
+    {
+        let mut roots = vec![PathBuf::from("/tmp")];
+        let tmp = std::env::temp_dir();
+        if !roots.iter().any(|r| r == &tmp) {
+            roots.push(tmp);
+        }
+        let mut removed = 0;
+        for root in roots {
+            removed += reap_stale_socket_dirs_in(&root, std::time::Duration::from_secs(10));
+        }
+        removed
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
+/// Testable helper for R5 stale socket directory cleanup inside `base_dir`.
+pub fn reap_stale_socket_dirs_in(base_dir: &Path, empty_grace: std::time::Duration) -> usize {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{FileTypeExt, MetadataExt};
+        let Ok(probe) =
+            tempfile::NamedTempFile::new_in(base_dir).or_else(|_| tempfile::NamedTempFile::new())
+        else {
+            return 0;
+        };
+        let Ok(probe_meta) = probe.as_file().metadata() else {
+            return 0;
+        };
+        let current_uid = probe_meta.uid();
+        drop(probe);
+
+        let Ok(entries) = fs::read_dir(base_dir) else {
+            return 0;
+        };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let file_name = entry.file_name();
+            let Some(name) = file_name.to_str() else {
+                continue;
+            };
+            if !name.starts_with("zcd-") {
+                continue;
+            }
+            let dir_path = entry.path();
+            let Ok(dir_meta) = fs::symlink_metadata(&dir_path) else {
+                continue;
+            };
+            if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+                continue;
+            }
+            if dir_meta.uid() != current_uid {
+                continue;
+            }
+            let sock_path = dir_path.join("s");
+            match fs::symlink_metadata(&sock_path) {
+                Ok(sock_meta) => {
+                    if !sock_meta.file_type().is_socket() {
+                        continue;
+                    }
+                    match std::os::unix::net::UnixStream::connect(&sock_path) {
+                        Ok(_live) => continue,
+                        Err(err)
+                            if matches!(
+                                err.kind(),
+                                std::io::ErrorKind::ConnectionRefused
+                                    | std::io::ErrorKind::NotFound
+                            ) =>
+                        {
+                            if fs::remove_dir_all(&dir_path).is_ok() {
+                                removed += 1;
+                            }
+                        }
+                        Err(_) => continue,
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    let is_empty = fs::read_dir(&dir_path)
+                        .map(|mut it| it.next().is_none())
+                        .unwrap_or(false);
+                    if !is_empty {
+                        continue;
+                    }
+                    let aged_enough = dir_meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .map(|elapsed| elapsed >= empty_grace)
+                        .unwrap_or(false);
+                    if aged_enough && fs::remove_dir(&dir_path).is_ok() {
+                        removed += 1;
+                    }
+                }
+                Err(_) => continue,
+            }
+        }
+        removed
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (base_dir, empty_grace);
+        0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merge_and_sanitize_gui_path_strips_relative_and_empty_segments() {
+        let sep = if cfg!(windows) { ";" } else { ":" };
+        let abs1 = if cfg!(windows) {
+            r"C:\Windows\System32"
+        } else {
+            "/usr/bin"
+        };
+        let abs2 = if cfg!(windows) {
+            r"C:\Program Files\nodejs"
+        } else {
+            "/opt/homebrew/bin"
+        };
+        let current = format!("{abs1}{sep}.{sep}{sep}relative/bin");
+        let probed = format!("{abs2}{sep}./evil{sep}{abs1}{sep}");
+        let merged = merge_and_sanitize_gui_path(&current, &probed);
+        assert_eq!(merged, format!("{abs1}{sep}{abs2}"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reap_stale_socket_dirs_removes_dead_sockets_but_preserves_live_ones() {
+        use std::os::unix::net::UnixListener;
+
+        let root = tempfile::tempdir().unwrap();
+        let stale = root.path().join("zcd-stale123");
+        fs::create_dir_all(&stale).unwrap();
+        let stale_sock = stale.join("s");
+        {
+            let _listener = UnixListener::bind(&stale_sock).unwrap();
+        }
+        let live = root.path().join("zcd-live456");
+        fs::create_dir_all(&live).unwrap();
+        let live_sock = live.join("s");
+        let _live_listener = UnixListener::bind(&live_sock).unwrap();
+
+        let empty_stale = root.path().join("zcd-empty789");
+        fs::create_dir_all(&empty_stale).unwrap();
+
+        let other = root.path().join("unrelated-dir");
+        fs::create_dir_all(&other).unwrap();
+
+        let removed = reap_stale_socket_dirs_in(root.path(), std::time::Duration::ZERO);
+        assert_eq!(removed, 2);
+        assert!(!stale.exists(), "dead socket dir must be reaped");
+        assert!(!empty_stale.exists(), "empty stale dir must be reaped");
+        assert!(live.exists(), "live socket dir must NOT be removed");
+        assert!(other.exists(), "unrelated dir must NOT be removed");
+    }
 }

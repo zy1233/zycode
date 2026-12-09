@@ -98,6 +98,12 @@ api_key_env = "REAL_LLM_API_KEY" # key for `provider` only; other providers use 
 # include_builtin = true
 # ".pi/skills" is relative to the project, so it loads only for a trusted project (see [extensions]).
 paths = ["~/.zycode/skills", ".pi/skills"]
+# Disable specific skills by name (built-in or discovered):
+# disabled = ["skill-creator"]
+
+[daemon]
+# Idle auto-exit timeout in seconds for on-demand zycode-daemon processes (default: 1800, 0 = never):
+# idle_timeout_secs = 1800
 
 [agent]
 # Used by the Rust TUI when PI_AGENT_COMMAND is unset (Windows: prefer a venv python.exe).

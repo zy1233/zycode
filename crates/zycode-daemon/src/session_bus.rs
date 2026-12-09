@@ -6,16 +6,21 @@ use std::sync::Arc;
 
 use tokio::sync::{Mutex, broadcast, oneshot};
 use zycode_protocol::{
-    AttachResponse, CommittedMessage, DEFAULT_COMMITTED_WINDOW, DEFAULT_RING_MAX_BYTES,
-    DEFAULT_RING_MAX_EVENTS, EventEnvelope, InFlightAssistant, MAX_RUNNING_TOOL_OUTPUT_BYTES,
-    ModelChoice, PendingApproval, PendingSteer, RunningTool, SessionEventKind, SessionMeta,
-    SessionStateSnapshot, SessionStatus, SlashCommand, attach_needs_snapshot,
+    ApprovalKind, ApprovalOption, AttachResponse, CommittedMessage, DEFAULT_COMMITTED_WINDOW,
+    DEFAULT_RING_MAX_BYTES, DEFAULT_RING_MAX_EVENTS, EventEnvelope, HistoryPageResponse,
+    InFlightAssistant, MAX_RUNNING_TOOL_OUTPUT_BYTES, ModelChoice, PendingApproval, PendingSteer,
+    RunningTool, SessionEventKind, SessionMeta, SessionStateSnapshot, SessionStatus, SlashCommand,
+    ToolCallRecord, attach_needs_snapshot,
 };
 
 use crate::lifecycle::now_unix_ms;
 
 /// Capacity of the live `tokio::sync::broadcast` channel per session (2x the 2,048 ring budget).
 const LIVE_BROADCAST_CAPACITY: usize = 4096;
+/// Authoritative daemon retention cap for committed conversation turns per session.
+pub const MAX_RETAINED_MESSAGES: usize = 5000;
+const MAX_TOOL_RECORD_OUTPUT_BYTES: usize = 128 * 1024;
+const MAX_TOOL_PROGRESS_LINES: usize = 64;
 
 /// Configuration for a session's bounded event ring buffer.
 #[derive(Debug, Clone, Copy)]
@@ -42,6 +47,7 @@ struct SessionState {
     committed_messages: VecDeque<CommittedMessage>,
     in_flight_assistant: Option<InFlightAssistant>,
     running_tools: BTreeMap<String, RunningTool>,
+    active_tool_calls: Vec<ToolCallRecord>,
     pending_approvals: BTreeMap<String, PendingApproval>,
     approval_waiters: HashMap<String, oneshot::Sender<String>>,
     pending_steers: Vec<PendingSteer>,
@@ -56,17 +62,43 @@ impl SessionState {
             .unwrap_or(self.latest_seq.saturating_add(1))
     }
 
-    fn apply_projection(&mut self, seq: u64, event: &SessionEventKind) {
+    fn push_committed_message(&mut self, msg: CommittedMessage) {
+        self.committed_messages.push_back(msg);
+        while self.committed_messages.len() > MAX_RETAINED_MESSAGES {
+            self.committed_messages.pop_front();
+        }
+    }
+
+    fn drain_finished_tool_calls(&mut self) -> Vec<ToolCallRecord> {
+        let mut drained = Vec::new();
+        let mut remaining = Vec::new();
+        for tool in self.active_tool_calls.drain(..) {
+            if matches!(tool.status.as_str(), "running" | "pending") {
+                remaining.push(tool);
+            } else {
+                drained.push(tool);
+            }
+        }
+        self.active_tool_calls = remaining;
+        drained
+    }
+
+    fn apply_projection(&mut self, seq: u64, timestamp_ms: u64, event: &SessionEventKind) {
         match event {
             SessionEventKind::SessionStatusChanged { status } => {
                 self.meta.status = *status;
-                if *status == SessionStatus::Idle {
+                if *status == SessionStatus::Busy {
+                    self.meta.last_error = None;
+                } else if *status == SessionStatus::Idle {
                     self.in_flight_assistant = None;
                     self.running_tools.clear();
                 }
             }
             SessionEventKind::SessionMetaUpdated { meta } => {
                 self.meta = meta.clone();
+            }
+            SessionEventKind::ContextUsageUpdated { usage } => {
+                self.meta.context_usage = Some(*usage);
             }
             SessionEventKind::TextDelta { delta } => {
                 let inflight = self
@@ -81,7 +113,10 @@ impl SessionState {
                 inflight.thinking.push_str(delta);
             }
             SessionEventKind::ToolStart {
-                tool_call_id, name, ..
+                tool_call_id,
+                name,
+                tool_name,
+                raw_input,
             } => {
                 self.running_tools.insert(
                     tool_call_id.clone(),
@@ -92,6 +127,34 @@ impl SessionState {
                         output_tail: String::new(),
                     },
                 );
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.title = name.clone();
+                    if tool_name.is_some() {
+                        rec.tool_name = tool_name.clone();
+                    }
+                    if raw_input.is_some() {
+                        rec.raw_input = raw_input.clone();
+                    }
+                    rec.status = "running".to_owned();
+                } else {
+                    self.active_tool_calls.push(ToolCallRecord {
+                        tool_call_id: tool_call_id.clone(),
+                        title: name.clone(),
+                        tool_name: tool_name.clone(),
+                        raw_input: raw_input.clone(),
+                        status: "running".to_owned(),
+                        exit_code: None,
+                        output: String::new(),
+                        diffs: Vec::new(),
+                        progress_lines: Vec::new(),
+                        started_at_ms: timestamp_ms,
+                        finished_at_ms: None,
+                    });
+                }
             }
             SessionEventKind::ToolUpdate {
                 tool_call_id,
@@ -101,25 +164,56 @@ impl SessionState {
                     tool.output_tail.push_str(chunk);
                     truncate_utf8_tail(&mut tool.output_tail, MAX_RUNNING_TOOL_OUTPUT_BYTES);
                 }
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.output.push_str(chunk);
+                    truncate_utf8_tail(&mut rec.output, MAX_TOOL_RECORD_OUTPUT_BYTES);
+                    append_progress_lines(&mut rec.progress_lines, chunk);
+                }
             }
             SessionEventKind::ToolEnd {
                 tool_call_id,
                 status,
-                ..
+                diffs,
+                exit_code,
+                output,
             } => {
                 if let Some(tool) = self.running_tools.get_mut(tool_call_id) {
                     tool.status = status.clone();
                 }
                 self.running_tools.remove(tool_call_id);
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.status = status.clone();
+                    rec.finished_at_ms = Some(timestamp_ms);
+                    if exit_code.is_some() {
+                        rec.exit_code = *exit_code;
+                    }
+                    if !diffs.is_empty() {
+                        rec.diffs = diffs.clone();
+                    }
+                    if let Some(text) = output {
+                        rec.output = text.clone();
+                        truncate_utf8_tail(&mut rec.output, MAX_TOOL_RECORD_OUTPUT_BYTES);
+                        append_progress_lines(&mut rec.progress_lines, text);
+                    }
+                }
             }
             SessionEventKind::MessageCommitted { message } => {
-                if message.role == "assistant" {
+                let mut msg = message.clone();
+                if msg.role == "assistant" {
                     self.in_flight_assistant = None;
+                    if msg.tool_calls.is_empty() {
+                        msg.tool_calls = self.drain_finished_tool_calls();
+                    }
                 }
-                self.committed_messages.push_back(message.clone());
-                while self.committed_messages.len() > DEFAULT_COMMITTED_WINDOW {
-                    self.committed_messages.pop_front();
-                }
+                self.push_committed_message(msg);
             }
             SessionEventKind::ApprovalRequested { approval } => {
                 let mut record = approval.clone();
@@ -141,25 +235,70 @@ impl SessionState {
             | SessionEventKind::SteerCleared { steer_id, .. } => {
                 self.pending_steers.retain(|s| s.steer_id != *steer_id);
             }
-            SessionEventKind::TurnFinished { .. } => {
-                self.meta.status = SessionStatus::Idle;
-                self.in_flight_assistant = None;
-                self.running_tools.clear();
+            SessionEventKind::TurnUsage { usage } => {
+                self.meta.last_usage = Some(usage.clone());
             }
-            SessionEventKind::BtwDelta { .. }
-            | SessionEventKind::BtwDone { .. }
-            | SessionEventKind::TurnUsage { .. }
-            | SessionEventKind::Error { .. } => {}
+            SessionEventKind::TurnFinished { stop_reason } => {
+                self.meta.status = SessionStatus::Idle;
+                self.meta.last_stop_reason = Some(stop_reason.clone());
+                let leftover_inflight = self.in_flight_assistant.take();
+                self.running_tools.clear();
+                if !self.active_tool_calls.is_empty() {
+                    let mut drained = Vec::new();
+                    for mut tc in self.active_tool_calls.drain(..) {
+                        if matches!(tc.status.as_str(), "running" | "pending") {
+                            tc.status = if stop_reason == "cancelled" {
+                                "cancelled".to_owned()
+                            } else {
+                                "completed".to_owned()
+                            };
+                            tc.finished_at_ms.get_or_insert(timestamp_ms);
+                        }
+                        drained.push(tc);
+                    }
+                    let (text, thinking) = match leftover_inflight {
+                        Some(inf) => (inf.text, (!inf.thinking.is_empty()).then_some(inf.thinking)),
+                        None => (String::new(), None),
+                    };
+                    self.push_committed_message(CommittedMessage {
+                        id: format!("assistant-tools-{seq}"),
+                        role: "assistant".to_owned(),
+                        text,
+                        thinking,
+                        timestamp_ms,
+                        steered: false,
+                        steer_id: None,
+                        tool_calls: drained,
+                    });
+                }
+            }
+            SessionEventKind::Error { message, .. } => {
+                self.meta.last_error = Some(message.clone());
+            }
+            SessionEventKind::BtwDelta { .. } | SessionEventKind::BtwDone { .. } => {}
         }
     }
 
     fn snapshot(&self) -> SessionStateSnapshot {
+        let total_messages = self.committed_messages.len();
+        let history_start_index = total_messages.saturating_sub(DEFAULT_COMMITTED_WINDOW);
+        let has_more_history = history_start_index > 0;
+        let committed_messages = self
+            .committed_messages
+            .iter()
+            .skip(history_start_index)
+            .cloned()
+            .collect();
         SessionStateSnapshot {
             snapshot_seq: self.latest_seq,
             daemon_epoch: self.daemon_epoch.clone(),
-            committed_messages: self.committed_messages.iter().cloned().collect(),
+            committed_messages,
+            has_more_history,
+            total_messages,
+            history_start_index,
             in_flight_assistant: self.in_flight_assistant.clone(),
             running_tools: self.running_tools.values().cloned().collect(),
+            active_tool_calls: self.active_tool_calls.clone(),
             pending_approvals: self.pending_approvals.values().cloned().collect(),
             pending_steers: self.pending_steers.clone(),
             session_meta: self.meta.clone(),
@@ -201,6 +340,7 @@ impl SessionBus {
                 committed_messages: VecDeque::new(),
                 in_flight_assistant: None,
                 running_tools: BTreeMap::new(),
+                active_tool_calls: Vec::new(),
                 pending_approvals: BTreeMap::new(),
                 approval_waiters: HashMap::new(),
                 pending_steers: Vec::new(),
@@ -223,19 +363,19 @@ impl SessionBus {
         let mut guard = self.state.lock().await;
         guard.latest_seq += 1;
         let seq = guard.latest_seq;
-        guard.apply_projection(seq, &event);
+        let ts = now_unix_ms();
+        guard.apply_projection(seq, ts, &event);
         let env = EventEnvelope {
             session_id: guard.meta.session_id.clone(),
             daemon_epoch: guard.daemon_epoch.clone(),
             seq,
-            timestamp_ms: now_unix_ms(),
+            timestamp_ms: ts,
             event,
         };
         self.publish_locked(&mut guard, env)
     }
 
-    /// Register a pending HITL approval in the authoritative `ApprovalBroker` and return a receiver
-    /// that resolves with the single winning client's decision.
+    /// Register a pending HITL tool approval in the authoritative `ApprovalBroker`.
     pub async fn request_approval(
         &self,
         request_id: String,
@@ -243,17 +383,42 @@ impl SessionBus {
         summary: String,
         payload: serde_json::Value,
     ) -> (EventEnvelope, oneshot::Receiver<String>) {
+        self.request_approval_with_options(
+            request_id,
+            ApprovalKind::ToolCall,
+            tool_name,
+            summary,
+            payload,
+            Vec::new(),
+        )
+        .await
+    }
+
+    /// Register a pending HITL approval with explicit [`ApprovalKind`] and options in the
+    /// authoritative `ApprovalBroker`, returning a receiver that resolves with the winning decision.
+    pub async fn request_approval_with_options(
+        &self,
+        request_id: String,
+        kind: ApprovalKind,
+        tool_name: String,
+        summary: String,
+        payload: serde_json::Value,
+        options: Vec<ApprovalOption>,
+    ) -> (EventEnvelope, oneshot::Receiver<String>) {
         let (waiter_tx, waiter_rx) = oneshot::channel();
         let mut guard = self.state.lock().await;
         guard.latest_seq += 1;
         let seq = guard.latest_seq;
+        let ts = now_unix_ms();
         let approval = PendingApproval {
             request_id: request_id.clone(),
             session_id: guard.meta.session_id.clone(),
+            kind,
             tool_name,
             summary,
             payload,
-            requested_at_ms: now_unix_ms(),
+            options,
+            requested_at_ms: ts,
             seq,
         };
         guard
@@ -264,7 +429,7 @@ impl SessionBus {
             session_id: guard.meta.session_id.clone(),
             daemon_epoch: guard.daemon_epoch.clone(),
             seq,
-            timestamp_ms: now_unix_ms(),
+            timestamp_ms: ts,
             event: SessionEventKind::ApprovalRequested { approval },
         };
         let env = self.publish_locked(&mut guard, env);
@@ -454,7 +619,34 @@ impl SessionBus {
             && guard.committed_messages.is_empty()
             && guard.in_flight_assistant.is_none()
             && guard.running_tools.is_empty()
+            && guard.active_tool_calls.is_empty()
             && guard.pending_approvals.is_empty()
+    }
+
+    /// Fetch an older page of committed messages before `before_index` (exclusive).
+    pub async fn history_page(
+        &self,
+        before_index: Option<usize>,
+        limit: usize,
+    ) -> HistoryPageResponse {
+        let guard = self.state.lock().await;
+        let total_messages = guard.committed_messages.len();
+        let end = before_index.unwrap_or(total_messages).min(total_messages);
+        let cap = limit.clamp(1, DEFAULT_COMMITTED_WINDOW);
+        let start = end.saturating_sub(cap);
+        let messages = guard
+            .committed_messages
+            .iter()
+            .skip(start)
+            .take(end.saturating_sub(start))
+            .cloned()
+            .collect();
+        HistoryPageResponse {
+            messages,
+            has_more: start > 0,
+            start_index: start,
+            total_messages,
+        }
     }
 
     /// How many clients follow the session's events (each `attach` adds one until its
@@ -488,6 +680,22 @@ impl SessionBus {
     }
 }
 
+fn append_progress_lines(lines: &mut Vec<String>, chunk: &str) {
+    for raw in chunk.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with('▸') || trimmed.starts_with('✓') || trimmed.starts_with('✗') {
+            if lines.last().is_some_and(|prev| prev == trimmed) {
+                continue;
+            }
+            lines.push(trimmed.to_owned());
+            if lines.len() > MAX_TOOL_PROGRESS_LINES {
+                let drop_count = lines.len() - MAX_TOOL_PROGRESS_LINES;
+                lines.drain(..drop_count);
+            }
+        }
+    }
+}
+
 fn truncate_utf8_tail(buf: &mut String, max_bytes: usize) {
     if buf.len() <= max_bytes {
         return;
@@ -497,4 +705,118 @@ fn truncate_utf8_tail(buf: &mut String, max_bytes: usize) {
         start += 1;
     }
     buf.drain(..start);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zycode_protocol::{ContextUsage, SessionEventKind};
+
+    fn dummy_meta(id: &str) -> SessionMeta {
+        SessionMeta {
+            session_id: id.to_owned(),
+            cwd: "/tmp/proj".to_owned(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn history_page_returns_older_windows_beyond_snapshot_200_cap() {
+        let bus = SessionBus::new("ep-1".into(), dummy_meta("s1"), RingConfig::default());
+        for i in 0..250 {
+            bus.emit(SessionEventKind::MessageCommitted {
+                message: CommittedMessage {
+                    id: format!("m-{i}"),
+                    role: "user".into(),
+                    text: format!("msg {i}"),
+                    timestamp_ms: i as u64,
+                    ..Default::default()
+                },
+            })
+            .await;
+        }
+        let snap = bus.snapshot().await;
+        assert_eq!(snap.total_messages, 250);
+        assert_eq!(snap.history_start_index, 50);
+        assert!(snap.has_more_history);
+        assert_eq!(snap.committed_messages.len(), 200);
+        assert_eq!(snap.committed_messages[0].id, "m-50");
+
+        let page = bus.history_page(Some(50), 30).await;
+        assert_eq!(page.messages.len(), 30);
+        assert_eq!(page.start_index, 20);
+        assert!(page.has_more);
+        assert_eq!(page.messages[0].id, "m-20");
+
+        let first_page = bus.history_page(Some(20), 30).await;
+        assert_eq!(first_page.messages.len(), 20);
+        assert_eq!(first_page.start_index, 0);
+        assert!(!first_page.has_more);
+    }
+
+    #[tokio::test]
+    async fn active_tool_calls_extract_progress_and_survive_turn_finished_and_snapshot() {
+        let bus = SessionBus::new("ep-1".into(), dummy_meta("s2"), RingConfig::default());
+        bus.emit(SessionEventKind::ContextUsageUpdated {
+            usage: ContextUsage {
+                used: 1200,
+                size: 8000,
+            },
+        })
+        .await;
+        bus.emit(SessionEventKind::ToolStart {
+            tool_call_id: "tc-1".into(),
+            name: "Run pytest".into(),
+            tool_name: Some("bash".into()),
+            raw_input: Some(serde_json::json!({ "command": "pytest" })),
+        })
+        .await;
+        bus.emit(SessionEventKind::ToolUpdate {
+            tool_call_id: "tc-1".into(),
+            chunk: "normal line\n▸ running unit tests\n✓ all passed\n".into(),
+        })
+        .await;
+
+        let mid_snap = bus.snapshot().await;
+        assert_eq!(mid_snap.active_tool_calls.len(), 1);
+        assert_eq!(
+            mid_snap.active_tool_calls[0].progress_lines,
+            vec!["▸ running unit tests", "✓ all passed"]
+        );
+        assert_eq!(
+            mid_snap.session_meta.context_usage,
+            Some(ContextUsage {
+                used: 1200,
+                size: 8000
+            })
+        );
+
+        bus.emit(SessionEventKind::ToolEnd {
+            tool_call_id: "tc-1".into(),
+            status: "completed".into(),
+            diffs: vec![],
+            exit_code: Some(0),
+            output: None,
+        })
+        .await;
+        bus.emit(SessionEventKind::TurnFinished {
+            stop_reason: "end_turn".into(),
+        })
+        .await;
+
+        let end_snap = bus.snapshot().await;
+        assert!(end_snap.active_tool_calls.is_empty());
+        assert_eq!(end_snap.committed_messages.len(), 1);
+        assert_eq!(end_snap.committed_messages[0].tool_calls.len(), 1);
+        assert_eq!(
+            end_snap.committed_messages[0].tool_calls[0]
+                .tool_name
+                .as_deref(),
+            Some("bash")
+        );
+        assert_eq!(
+            end_snap.committed_messages[0].tool_calls[0].exit_code,
+            Some(0)
+        );
+    }
 }

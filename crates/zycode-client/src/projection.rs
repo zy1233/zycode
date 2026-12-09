@@ -6,8 +6,12 @@ use std::collections::{BTreeMap, VecDeque};
 use zycode_protocol::{
     AttachResponse, CommittedMessage, DEFAULT_COMMITTED_WINDOW, EventEnvelope, InFlightAssistant,
     MAX_RUNNING_TOOL_OUTPUT_BYTES, PendingApproval, PendingSteer, RunningTool, SessionEventKind,
-    SessionMeta, SessionStateSnapshot, SessionStatus,
+    SessionMeta, SessionStateSnapshot, SessionStatus, ToolCallRecord,
 };
+
+const MAX_RETAINED_CLIENT_MESSAGES: usize = 5000;
+const MAX_TOOL_RECORD_OUTPUT_BYTES: usize = 128 * 1024;
+const MAX_TOOL_PROGRESS_LINES: usize = 64;
 
 /// Indicates a sequence discontinuity or epoch change requiring a `gap: true` re-attach.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,8 +26,12 @@ pub struct ClientSessionProjection {
     pub daemon_epoch: String,
     pub last_seq: u64,
     pub committed_messages: VecDeque<CommittedMessage>,
+    pub has_more_history: bool,
+    pub total_messages: usize,
+    pub history_start_index: usize,
     pub in_flight_assistant: Option<InFlightAssistant>,
     pub running_tools: BTreeMap<String, RunningTool>,
+    pub active_tool_calls: Vec<ToolCallRecord>,
     pub pending_approvals: BTreeMap<String, PendingApproval>,
     pub pending_steers: Vec<PendingSteer>,
     pub session_meta: Option<SessionMeta>,
@@ -35,12 +43,40 @@ impl ClientSessionProjection {
             daemon_epoch: String::new(),
             last_seq: 0,
             committed_messages: VecDeque::new(),
+            has_more_history: false,
+            total_messages: 0,
+            history_start_index: 0,
             in_flight_assistant: None,
             running_tools: BTreeMap::new(),
+            active_tool_calls: Vec::new(),
             pending_approvals: BTreeMap::new(),
             pending_steers: Vec::new(),
             session_meta: None,
         }
+    }
+
+    fn drain_finished_tool_calls(&mut self) -> Vec<ToolCallRecord> {
+        let mut drained = Vec::new();
+        let mut remaining = Vec::new();
+        for tool in self.active_tool_calls.drain(..) {
+            if matches!(tool.status.as_str(), "running" | "pending") {
+                remaining.push(tool);
+            } else {
+                drained.push(tool);
+            }
+        }
+        self.active_tool_calls = remaining;
+        drained
+    }
+
+    fn push_committed(&mut self, msg: CommittedMessage) {
+        self.committed_messages.push_back(msg);
+        while self.committed_messages.len() > MAX_RETAINED_CLIENT_MESSAGES {
+            self.committed_messages.pop_front();
+        }
+        self.total_messages = self.committed_messages.len().max(self.total_messages + 1);
+        self.history_start_index = self.total_messages.saturating_sub(DEFAULT_COMMITTED_WINDOW);
+        self.has_more_history = self.history_start_index > 0;
     }
 
     /// Apply an [`AttachResponse`]: atomically replaces all local state on `gap: true`,
@@ -80,6 +116,9 @@ impl ClientSessionProjection {
         self.daemon_epoch = snap.daemon_epoch.clone();
         self.last_seq = snap.snapshot_seq;
         self.committed_messages = snap.committed_messages.iter().cloned().collect();
+        self.has_more_history = snap.has_more_history;
+        self.total_messages = snap.total_messages.max(self.committed_messages.len());
+        self.history_start_index = snap.history_start_index;
         self.in_flight_assistant = snap.in_flight_assistant.clone();
         self.running_tools = snap
             .running_tools
@@ -87,6 +126,7 @@ impl ClientSessionProjection {
             .cloned()
             .map(|t| (t.tool_call_id.clone(), t))
             .collect();
+        self.active_tool_calls = snap.active_tool_calls.clone();
         self.pending_approvals = snap
             .pending_approvals
             .iter()
@@ -121,6 +161,9 @@ impl ClientSessionProjection {
             SessionEventKind::SessionStatusChanged { status } => {
                 if let Some(meta) = &mut self.session_meta {
                     meta.status = *status;
+                    if *status == SessionStatus::Busy {
+                        meta.last_error = None;
+                    }
                 }
                 if *status == SessionStatus::Idle {
                     self.in_flight_assistant = None;
@@ -129,6 +172,11 @@ impl ClientSessionProjection {
             }
             SessionEventKind::SessionMetaUpdated { meta } => {
                 self.session_meta = Some(meta.clone());
+            }
+            SessionEventKind::ContextUsageUpdated { usage } => {
+                if let Some(meta) = &mut self.session_meta {
+                    meta.context_usage = Some(*usage);
+                }
             }
             SessionEventKind::TextDelta { delta } => {
                 self.in_flight_assistant
@@ -143,7 +191,10 @@ impl ClientSessionProjection {
                     .push_str(delta);
             }
             SessionEventKind::ToolStart {
-                tool_call_id, name, ..
+                tool_call_id,
+                name,
+                tool_name,
+                raw_input,
             } => {
                 self.running_tools.insert(
                     tool_call_id.clone(),
@@ -154,6 +205,34 @@ impl ClientSessionProjection {
                         output_tail: String::new(),
                     },
                 );
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.title = name.clone();
+                    if tool_name.is_some() {
+                        rec.tool_name = tool_name.clone();
+                    }
+                    if raw_input.is_some() {
+                        rec.raw_input = raw_input.clone();
+                    }
+                    rec.status = "running".to_owned();
+                } else {
+                    self.active_tool_calls.push(ToolCallRecord {
+                        tool_call_id: tool_call_id.clone(),
+                        title: name.clone(),
+                        tool_name: tool_name.clone(),
+                        raw_input: raw_input.clone(),
+                        status: "running".to_owned(),
+                        exit_code: None,
+                        output: String::new(),
+                        diffs: Vec::new(),
+                        progress_lines: Vec::new(),
+                        started_at_ms: env.timestamp_ms,
+                        finished_at_ms: None,
+                    });
+                }
             }
             SessionEventKind::ToolUpdate {
                 tool_call_id,
@@ -161,26 +240,55 @@ impl ClientSessionProjection {
             } => {
                 if let Some(tool) = self.running_tools.get_mut(tool_call_id) {
                     tool.output_tail.push_str(chunk);
-                    if tool.output_tail.len() > MAX_RUNNING_TOOL_OUTPUT_BYTES {
-                        let mut start = tool.output_tail.len() - MAX_RUNNING_TOOL_OUTPUT_BYTES;
-                        while !tool.output_tail.is_char_boundary(start) {
-                            start += 1;
-                        }
-                        tool.output_tail.drain(..start);
+                    truncate_tail(&mut tool.output_tail, MAX_RUNNING_TOOL_OUTPUT_BYTES);
+                }
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.output.push_str(chunk);
+                    truncate_tail(&mut rec.output, MAX_TOOL_RECORD_OUTPUT_BYTES);
+                    append_progress_lines(&mut rec.progress_lines, chunk);
+                }
+            }
+            SessionEventKind::ToolEnd {
+                tool_call_id,
+                status,
+                diffs,
+                exit_code,
+                output,
+            } => {
+                self.running_tools.remove(tool_call_id);
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.status = status.clone();
+                    rec.finished_at_ms = Some(env.timestamp_ms);
+                    if exit_code.is_some() {
+                        rec.exit_code = *exit_code;
+                    }
+                    if !diffs.is_empty() {
+                        rec.diffs = diffs.clone();
+                    }
+                    if let Some(text) = output {
+                        rec.output = text.clone();
+                        truncate_tail(&mut rec.output, MAX_TOOL_RECORD_OUTPUT_BYTES);
+                        append_progress_lines(&mut rec.progress_lines, text);
                     }
                 }
             }
-            SessionEventKind::ToolEnd { tool_call_id, .. } => {
-                self.running_tools.remove(tool_call_id);
-            }
             SessionEventKind::MessageCommitted { message } => {
-                if message.role == "assistant" {
+                let mut msg = message.clone();
+                if msg.role == "assistant" {
                     self.in_flight_assistant = None;
+                    if msg.tool_calls.is_empty() {
+                        msg.tool_calls = self.drain_finished_tool_calls();
+                    }
                 }
-                self.committed_messages.push_back(message.clone());
-                while self.committed_messages.len() > DEFAULT_COMMITTED_WINDOW {
-                    self.committed_messages.pop_front();
-                }
+                self.push_committed(msg);
             }
             SessionEventKind::ApprovalRequested { approval } => {
                 self.pending_approvals
@@ -200,32 +308,105 @@ impl ClientSessionProjection {
             | SessionEventKind::SteerCleared { steer_id, .. } => {
                 self.pending_steers.retain(|s| s.steer_id != *steer_id);
             }
-            SessionEventKind::TurnFinished { .. } => {
+            SessionEventKind::TurnUsage { usage } => {
+                if let Some(meta) = &mut self.session_meta {
+                    meta.last_usage = Some(usage.clone());
+                }
+            }
+            SessionEventKind::TurnFinished { stop_reason } => {
                 if let Some(meta) = &mut self.session_meta {
                     meta.status = SessionStatus::Idle;
+                    meta.last_stop_reason = Some(stop_reason.clone());
                 }
-                self.in_flight_assistant = None;
+                let leftover_inflight = self.in_flight_assistant.take();
                 self.running_tools.clear();
+                if !self.active_tool_calls.is_empty() {
+                    let mut drained = Vec::new();
+                    for mut tc in self.active_tool_calls.drain(..) {
+                        if matches!(tc.status.as_str(), "running" | "pending") {
+                            tc.status = if stop_reason == "cancelled" {
+                                "cancelled".to_owned()
+                            } else {
+                                "completed".to_owned()
+                            };
+                            tc.finished_at_ms.get_or_insert(env.timestamp_ms);
+                        }
+                        drained.push(tc);
+                    }
+                    let (text, thinking) = match leftover_inflight {
+                        Some(inf) => (inf.text, (!inf.thinking.is_empty()).then_some(inf.thinking)),
+                        None => (String::new(), None),
+                    };
+                    self.push_committed(CommittedMessage {
+                        id: format!("assistant-tools-{}", env.seq),
+                        role: "assistant".to_owned(),
+                        text,
+                        thinking,
+                        timestamp_ms: env.timestamp_ms,
+                        steered: false,
+                        steer_id: None,
+                        tool_calls: drained,
+                    });
+                }
             }
-            SessionEventKind::BtwDelta { .. }
-            | SessionEventKind::BtwDone { .. }
-            | SessionEventKind::TurnUsage { .. }
-            | SessionEventKind::Error { .. } => {}
+            SessionEventKind::Error { message } => {
+                if let Some(meta) = &mut self.session_meta {
+                    meta.last_error = Some(message.clone());
+                }
+            }
+            SessionEventKind::BtwDelta { .. } | SessionEventKind::BtwDone { .. } => {}
         }
         Ok(())
     }
 
     /// Convert back to a canonical [`SessionStateSnapshot`] for exact equality comparison.
     pub fn to_snapshot(&self) -> Option<SessionStateSnapshot> {
+        let len = self.committed_messages.len();
+        let skip = len.saturating_sub(DEFAULT_COMMITTED_WINDOW);
+        let committed_messages = self.committed_messages.iter().skip(skip).cloned().collect();
+        let total_messages = self.total_messages.max(len);
+        let history_start_index = total_messages.saturating_sub(DEFAULT_COMMITTED_WINDOW);
+        let has_more_history = history_start_index > 0;
         Some(SessionStateSnapshot {
             snapshot_seq: self.last_seq,
             daemon_epoch: self.daemon_epoch.clone(),
-            committed_messages: self.committed_messages.iter().cloned().collect(),
+            committed_messages,
+            has_more_history,
+            total_messages,
+            history_start_index,
             in_flight_assistant: self.in_flight_assistant.clone(),
             running_tools: self.running_tools.values().cloned().collect(),
+            active_tool_calls: self.active_tool_calls.clone(),
             pending_approvals: self.pending_approvals.values().cloned().collect(),
             pending_steers: self.pending_steers.clone(),
             session_meta: self.session_meta.clone()?,
         })
     }
+}
+
+fn append_progress_lines(lines: &mut Vec<String>, chunk: &str) {
+    for raw in chunk.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with('▸') || trimmed.starts_with('✓') || trimmed.starts_with('✗') {
+            if lines.last().is_some_and(|prev| prev == trimmed) {
+                continue;
+            }
+            lines.push(trimmed.to_owned());
+            if lines.len() > MAX_TOOL_PROGRESS_LINES {
+                let drop_count = lines.len() - MAX_TOOL_PROGRESS_LINES;
+                lines.drain(..drop_count);
+            }
+        }
+    }
+}
+
+fn truncate_tail(buf: &mut String, max_bytes: usize) {
+    if buf.len() <= max_bytes {
+        return;
+    }
+    let mut start = buf.len() - max_bytes;
+    while !buf.is_char_boundary(start) {
+        start += 1;
+    }
+    buf.drain(..start);
 }

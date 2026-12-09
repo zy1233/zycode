@@ -2,6 +2,7 @@
 
 pub mod ahp;
 pub mod engine;
+pub mod keychain;
 pub mod lifecycle;
 pub mod session_bus;
 pub mod transport;
@@ -20,9 +21,9 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, broadcast, watch};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
-    BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, PROTOCOL_VERSION,
-    RpcError, SessionMeta, SessionStatus, SteerResponse, UNTRUSTED_PROJECT_REASON, error_codes,
-    resolve_home,
+    BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, HandoffOpenRequest,
+    HistoryPageResponse, PROTOCOL_VERSION, PromptAttachment, RpcError, SessionMeta, SessionStatus,
+    SteerResponse, UNTRUSTED_PROJECT_REASON, error_codes, resolve_home,
 };
 
 use crate::engine::{
@@ -158,6 +159,11 @@ impl DaemonState {
         }
     }
 
+    pub async fn invalidate_warm_standby(&self) {
+        self.clear_standby().await;
+        self.ensure_warm_standby().await;
+    }
+
     pub fn abort_standby_sync(&self) {
         if let Ok(mut guard) = self.standby.try_lock()
             && let Some(handle) = guard.take()
@@ -226,10 +232,14 @@ impl DaemonState {
         (active_turns, pending_approvals, buses.len())
     }
 
-    fn check_permission_mode_allowed(&self, mode: Option<&str>, cwd: &str) -> Result<(), RpcError> {
+    async fn check_permission_mode_allowed(
+        &self,
+        mode: Option<&str>,
+        cwd: &str,
+    ) -> Result<(), RpcError> {
         if let Some(m) = mode
             && m.trim().eq_ignore_ascii_case("always-approve")
-            && !self.workspace_gate.is_trusted(Path::new(cwd))
+            && !self.workspace_gate.is_trusted_async(Path::new(cwd)).await
         {
             return Err(RpcError::with_reason(
                 error_codes::UNTRUSTED_PROJECT,
@@ -264,20 +274,19 @@ impl DaemonState {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| req.cwd.clone());
         let requested_permission_mode = req.permission_mode.clone();
-        self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &canonical_cwd)?;
+        self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &canonical_cwd)
+            .await?;
 
         let mut meta = SessionMeta {
             session_id: session_id.clone(),
             cwd: canonical_cwd.clone(),
             status: SessionStatus::Idle,
             engine: engine_choice.clone(),
-            model: None,
             thinking_level: "off".to_owned(),
             permission_mode: req.permission_mode.unwrap_or_else(|| "ask".to_owned()),
-            worktree_path: None,
-            models: Vec::new(),
-            thinking_levels: Vec::new(),
-            commands: Vec::new(),
+            workspace_root: req.workspace_root.clone(),
+            worktree_path: req.worktree_path.clone(),
+            ..Default::default()
         };
         let use_mock = engine_choice == "mock" || self.use_mock_engine;
         if use_mock {
@@ -415,20 +424,17 @@ impl DaemonState {
 
         let engine_choice = self.default_engine_name().to_owned();
         let requested_permission_mode = req.permission_mode.clone();
-        self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &effective_cwd)?;
+        self.check_permission_mode_allowed(requested_permission_mode.as_deref(), &effective_cwd)
+            .await?;
 
         let mut meta = SessionMeta {
             session_id: session_id.clone(),
             cwd: effective_cwd.clone(),
             status: SessionStatus::Idle,
             engine: engine_choice.clone(),
-            model: None,
             thinking_level: "off".to_owned(),
             permission_mode: req.permission_mode.unwrap_or_else(|| "ask".to_owned()),
-            worktree_path: None,
-            models: Vec::new(),
-            thinking_levels: Vec::new(),
-            commands: Vec::new(),
+            ..Default::default()
         };
         if self.use_mock_engine {
             crate::engine::mock_agent_options(&mut meta);
@@ -509,9 +515,19 @@ impl DaemonState {
     }
 
     pub async fn submit_prompt(&self, session_id: &str, text: String) -> Result<String, RpcError> {
+        self.submit_prompt_with_attachments(session_id, text, Vec::new())
+            .await
+    }
+
+    pub async fn submit_prompt_with_attachments(
+        &self,
+        session_id: &str,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+    ) -> Result<String, RpcError> {
         let worker = self.clone_worker(session_id).await?;
         worker
-            .submit_prompt(text)
+            .submit_prompt_with_attachments(text, attachments, None)
             .await
             .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
     }
@@ -545,9 +561,20 @@ impl DaemonState {
         steer_id: String,
         text: String,
     ) -> Result<SteerResponse, RpcError> {
+        self.steer_session_with_attachments(session_id, steer_id, text, Vec::new())
+            .await
+    }
+
+    pub async fn steer_session_with_attachments(
+        &self,
+        session_id: &str,
+        steer_id: String,
+        text: String,
+        attachments: Vec<PromptAttachment>,
+    ) -> Result<SteerResponse, RpcError> {
         let worker = self.clone_worker(session_id).await?;
         worker
-            .steer(steer_id, text)
+            .steer_with_attachments(steer_id, text, attachments)
             .await
             .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
     }
@@ -566,6 +593,43 @@ impl DaemonState {
             .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
     }
 
+    pub async fn cancel_btw(&self, session_id: &str, btw_id: String) -> Result<bool, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .cancel_btw(btw_id)
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
+    pub async fn compact_session(
+        &self,
+        session_id: &str,
+        instructions: Option<String>,
+    ) -> Result<String, RpcError> {
+        let worker = self.clone_worker(session_id).await?;
+        worker
+            .compact(instructions)
+            .await
+            .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
+    }
+
+    pub async fn history_page(
+        &self,
+        session_id: &str,
+        before_index: usize,
+        limit: Option<usize>,
+    ) -> Result<HistoryPageResponse, RpcError> {
+        let bus = self.get_session_bus(session_id).await.ok_or_else(|| {
+            RpcError::new(
+                error_codes::SESSION_NOT_FOUND,
+                format!("unknown session: {session_id}"),
+            )
+        })?;
+        Ok(bus
+            .history_page(Some(before_index), limit.unwrap_or(100))
+            .await)
+    }
+
     pub async fn set_permission_mode(
         &self,
         session_id: &str,
@@ -573,7 +637,8 @@ impl DaemonState {
     ) -> Result<String, RpcError> {
         let (bus, worker) = self.clone_session(session_id).await?;
         let cwd = bus.snapshot().await.session_meta.cwd;
-        self.check_permission_mode_allowed(Some(&mode), &cwd)?;
+        self.check_permission_mode_allowed(Some(&mode), &cwd)
+            .await?;
         worker.set_permission_mode(mode).await.map_err(|e| match e {
             crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
             other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
@@ -599,6 +664,59 @@ impl DaemonState {
             crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
             other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
         })
+    }
+
+    /// Close a live session in memory (cancelling pending approvals and stopping its worker)
+    /// while preserving persisted JSONL history on disk.
+    pub async fn close_session(&self, session_id: &str) -> Result<bool, RpcError> {
+        let removed = self.sessions.lock().await.remove(session_id);
+        let Some(managed) = removed else {
+            return Ok(false);
+        };
+        managed.bus.cancel_pending_approvals("cancelled").await;
+        drop(managed.worker);
+        Ok(true)
+    }
+
+    /// Delete a session both in memory and on disk (`<home>/sessions/*.jsonl`).
+    pub async fn delete_session(&self, session_id: &str) -> Result<bool, RpcError> {
+        let clean_id = session_id.trim();
+        if clean_id.is_empty()
+            || clean_id.contains('/')
+            || clean_id.contains('\\')
+            || clean_id.contains("..")
+            || clean_id.contains('\0')
+        {
+            return Err(RpcError::new(
+                error_codes::INVALID_PARAMS,
+                "invalid session_id",
+            ));
+        }
+
+        let removed = self.sessions.lock().await.remove(clean_id);
+        let mut existed = false;
+        if let Some(managed) = removed {
+            existed = true;
+            managed.bus.cancel_pending_approvals("cancelled").await;
+            let _ =
+                tokio::time::timeout(Duration::from_secs(3), managed.worker.delete_session()).await;
+            drop(managed.worker);
+        }
+
+        let home = self.home.clone();
+        let sid = clean_id.to_owned();
+        let deleted_disk = tokio::task::spawn_blocking(move || delete_session_jsonl(&home, &sid))
+            .await
+            .unwrap_or(false);
+
+        Ok(existed || deleted_disk)
+    }
+
+    /// Open a workspace, file/line in an IDE, system terminal, or file manager.
+    pub async fn handoff_open(&self, req: HandoffOpenRequest) -> Result<bool, RpcError> {
+        tokio::task::spawn_blocking(move || spawn_handoff_open(req))
+            .await
+            .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?
     }
 
     /// Close a session that nothing was said in and that no other client follows: its agent
@@ -943,6 +1061,233 @@ impl Drop for DaemonServer {
             task.abort();
         }
         cleanup_runtime_files(&self.state.home, &self.state.daemon_epoch);
+    }
+}
+
+fn delete_session_jsonl(home: &Path, session_id: &str) -> bool {
+    let sessions_dir = home.join("sessions");
+    let Ok(rd) = std::fs::read_dir(&sessions_dir) else {
+        return false;
+    };
+    let suffix = format!("-{session_id}.jsonl");
+    let exact = format!("{session_id}.jsonl");
+    let mut removed = false;
+    for entry in rd.filter_map(Result::ok) {
+        let path = entry.path();
+        if path.extension().and_then(std::ffi::OsStr::to_str) != Some("jsonl") || !path.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let name = file_name.to_string_lossy();
+        let name_matches = name == exact || name.ends_with(&suffix);
+        let id_matches = name_matches
+            || zycode_protocol::list_persisted_sessions(home, None, 0)
+                .iter()
+                .any(|s| s.session_id == session_id)
+                && std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|raw| raw.lines().next().map(str::to_owned))
+                    .and_then(|first| serde_json::from_str::<Value>(&first).ok())
+                    .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned))
+                    .as_deref()
+                    == Some(session_id);
+        if (name_matches || id_matches) && std::fs::remove_file(&path).is_ok() {
+            removed = true;
+        }
+    }
+    removed
+}
+
+fn spawn_handoff_open(req: HandoffOpenRequest) -> Result<bool, RpcError> {
+    use std::process::{Command, Stdio};
+
+    let raw_root = Path::new(&req.path);
+    if !raw_root.is_dir() {
+        return Err(RpcError::new(
+            error_codes::INVALID_PARAMS,
+            format!("workspace directory does not exist: {}", req.path),
+        ));
+    }
+    let canon_root = dunce::canonicalize(raw_root)
+        .map_err(|e| RpcError::new(error_codes::INVALID_PARAMS, e.to_string()))?;
+
+    let resolved_file: Option<PathBuf> = if let Some(ref f) = req.file {
+        let trimmed = f.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') {
+            return Err(RpcError::new(
+                error_codes::INVALID_PARAMS,
+                "invalid file path for handoff",
+            ));
+        }
+        let p = Path::new(trimmed);
+        if p.components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(RpcError::new(
+                error_codes::INVALID_PARAMS,
+                "handoff file path must not contain '..'",
+            ));
+        }
+        let candidate = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            canon_root.join(p)
+        };
+        let canon_file = dunce::canonicalize(&candidate).unwrap_or(candidate);
+        if p.is_relative() && !canon_file.starts_with(&canon_root) {
+            return Err(RpcError::new(
+                error_codes::INVALID_PARAMS,
+                "handoff file path escapes workspace root",
+            ));
+        }
+        Some(canon_file)
+    } else {
+        None
+    };
+
+    let target = req.target.trim().to_ascii_lowercase();
+    let spawn_detached = |prog: &str, args: &[String]| -> Result<(), std::io::Error> {
+        let mut cmd = Command::new(prog);
+        cmd.args(args)
+            .current_dir(&canon_root)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd.spawn().map(|_| ())
+    };
+
+    match target.as_str() {
+        "terminal" => {
+            #[cfg(target_os = "macos")]
+            {
+                let args = vec![
+                    "-a".to_owned(),
+                    "Terminal".to_owned(),
+                    canon_root.to_string_lossy().into_owned(),
+                ];
+                spawn_detached("open", &args)
+                    .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?;
+                Ok(true)
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let root_str = canon_root.to_string_lossy().into_owned();
+                let candidates: &[(&str, Vec<String>)] = &[
+                    ("x-terminal-emulator", vec![]),
+                    (
+                        "gnome-terminal",
+                        vec![format!("--working-directory={root_str}")],
+                    ),
+                    ("konsole", vec!["--workdir".to_owned(), root_str.clone()]),
+                    (
+                        "alacritty",
+                        vec!["--working-directory".to_owned(), root_str.clone()],
+                    ),
+                    ("kitty", vec!["--directory".to_owned(), root_str.clone()]),
+                    (
+                        "xfce4-terminal",
+                        vec![format!("--working-directory={root_str}")],
+                    ),
+                    ("xterm", vec![]),
+                ];
+                for (prog, args) in candidates {
+                    if spawn_detached(prog, args).is_ok() {
+                        return Ok(true);
+                    }
+                }
+                Err(RpcError::new(
+                    error_codes::INTERNAL_ERROR,
+                    "no supported terminal emulator found on PATH",
+                ))
+            }
+            #[cfg(windows)]
+            {
+                let root_str = canon_root.to_string_lossy().into_owned();
+                if spawn_detached("wt", &["-d".to_owned(), root_str.clone()]).is_ok() {
+                    return Ok(true);
+                }
+                spawn_detached(
+                    "cmd",
+                    &[
+                        "/c".to_owned(),
+                        "start".to_owned(),
+                        String::new(),
+                        "/D".to_owned(),
+                        root_str,
+                    ],
+                )
+                .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?;
+                Ok(true)
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+            {
+                Err(RpcError::new(
+                    error_codes::INTERNAL_ERROR,
+                    "terminal handoff unsupported on this OS",
+                ))
+            }
+        }
+        "finder" | "file_manager" | "files" => {
+            let root_arg = vec![canon_root.to_string_lossy().into_owned()];
+            #[cfg(target_os = "macos")]
+            let prog = "open";
+            #[cfg(target_os = "linux")]
+            let prog = "xdg-open";
+            #[cfg(windows)]
+            let prog = "explorer";
+            #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+            let prog = "xdg-open";
+            spawn_detached(prog, &root_arg)
+                .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?;
+            Ok(true)
+        }
+        _ => {
+            // IDE handoff (`vscode`, `cursor`, `zed`, or auto-detect).
+            let ide = req
+                .ide
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_ascii_lowercase);
+            let candidates: Vec<&str> = match ide.as_deref() {
+                Some("cursor") => vec!["cursor"],
+                Some("zed") => vec!["zed"],
+                Some("code") | Some("vscode") => vec!["code"],
+                Some(other) => {
+                    return Err(RpcError::new(
+                        error_codes::INVALID_PARAMS,
+                        format!("unsupported IDE handoff target: {other}"),
+                    ));
+                }
+                None => vec!["code", "cursor", "zed"],
+            };
+            let goto_spec = resolved_file.as_ref().map(|f| {
+                let s = f.to_string_lossy().into_owned();
+                if let Some(line) = req.line {
+                    format!("{s}:{line}")
+                } else {
+                    s
+                }
+            });
+            for prog in candidates {
+                let mut args = vec![canon_root.to_string_lossy().into_owned()];
+                if let Some(ref target_file) = goto_spec {
+                    if prog == "zed" {
+                        args.push(target_file.clone());
+                    } else {
+                        args.push("-g".to_owned());
+                        args.push(target_file.clone());
+                    }
+                }
+                if spawn_detached(prog, &args).is_ok() {
+                    return Ok(true);
+                }
+            }
+            Err(RpcError::new(
+                error_codes::INTERNAL_ERROR,
+                "no supported IDE CLI ('code', 'cursor', or 'zed') found on PATH",
+            ))
+        }
     }
 }
 

@@ -155,6 +155,9 @@ logger = logging.getLogger(__name__)
 # The package this agent ships in. Its version is the version of the release.
 _DISTRIBUTION = DISTRIBUTION
 _LITERAL_BTW_RE = re.compile(r"^\s*/btw(?:\s|$)", re.IGNORECASE)
+_LITERAL_COMPACT_RE = re.compile(
+    r"^\s*/compact(?:\s+(?P<instructions>.*))?$", re.DOTALL | re.IGNORECASE
+)
 SESSION_LIST_PAGE_SIZE: int | None = None
 
 
@@ -574,6 +577,35 @@ class PiAcpAgent(Agent):
                             "(such as zypi or the zycode VS Code extension). Nothing was sent "
                             "to the main session."
                         ),
+                    )
+                return PromptResponse(stop_reason="end_turn")
+            compact_match = _LITERAL_COMPACT_RE.match(text)
+            if (
+                compact_match is not None
+                and "compact" not in harness.extension_registry.get_commands()
+            ):
+                instructions = (compact_match.group("instructions") or "").strip() or None
+                try:
+                    result = await harness.compact(custom_instructions=instructions)
+                except Exception as exc:
+                    if self._conn is not None:
+                        await self._conn.session_update(
+                            session_id=session_id,
+                            update=update_agent_message_text(f"Compaction failed: {exc}"),
+                        )
+                    return PromptResponse(stop_reason="end_turn")
+                tokens_before = getattr(result, "tokensBefore", None)
+                summary = (getattr(result, "summary", None) or "").strip()
+                header = (
+                    f"Compacted context ({tokens_before} tokens before)."
+                    if isinstance(tokens_before, int)
+                    else "Compacted context."
+                )
+                msg = f"{header}\n\n{summary}" if summary else header
+                if self._conn is not None:
+                    await self._conn.session_update(
+                        session_id=session_id,
+                        update=update_agent_message_text(msg),
                     )
                 return PromptResponse(stop_reason="end_turn")
             auto = self._autos.get(session_id)
@@ -1894,6 +1926,17 @@ class PiAcpAgent(Agent):
                     description="Ask a quick side question without polluting the main chat",
                     input=AvailableCommandInput(
                         root=UnstructuredCommandInput(hint="<question>"),
+                    ),
+                )
+            )
+        if "compact" not in commands and "compact" not in seen_names:
+            seen_names.add("compact")
+            available.append(
+                AvailableCommand(
+                    name="compact",
+                    description="Summarize older conversation turns to free context space",
+                    input=AvailableCommandInput(
+                        root=UnstructuredCommandInput(hint="[instructions]"),
                     ),
                 )
             )

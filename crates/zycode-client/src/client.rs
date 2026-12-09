@@ -335,12 +335,23 @@ impl ZycodeClient {
     }
 
     pub async fn prompt(&self, session_id: &str, text: &str) -> Result<String, ClientError> {
+        self.prompt_with_attachments(session_id, text, Vec::new())
+            .await
+    }
+
+    pub async fn prompt_with_attachments(
+        &self,
+        session_id: &str,
+        text: &str,
+        attachments: Vec<zycode_protocol::PromptAttachment>,
+    ) -> Result<String, ClientError> {
         let val = self
             .raw_call(
                 methods::SESSION_PROMPT,
                 serde_json::to_value(PromptRequest {
                     session_id: session_id.to_owned(),
                     text: text.to_owned(),
+                    attachments,
                 })?,
             )
             .await?;
@@ -550,6 +561,24 @@ impl ZycodeClient {
         Ok(serde_json::from_value(arr)?)
     }
 
+    pub async fn workspace_worktree_merge(
+        &self,
+        path: &Path,
+        branch: &str,
+    ) -> Result<String, ClientError> {
+        let val = self
+            .raw_call(
+                methods::WORKSPACE_WORKTREE_MERGE,
+                json!({ "path": path.to_string_lossy(), "branch": branch }),
+            )
+            .await?;
+        Ok(val
+            .get("output")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned())
+    }
+
     pub async fn workspace_worktree_remove(
         &self,
         path: &Path,
@@ -595,6 +624,252 @@ impl ZycodeClient {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned())
+    }
+
+    pub async fn history_page(
+        &self,
+        session_id: &str,
+        before_index: usize,
+        limit: Option<usize>,
+    ) -> Result<zycode_protocol::HistoryPageResponse, ClientError> {
+        self.call(
+            methods::SESSION_HISTORY_PAGE,
+            serde_json::to_value(zycode_protocol::HistoryPageRequest {
+                session_id: session_id.to_owned(),
+                before_index,
+                limit,
+            })?,
+        )
+        .await
+    }
+
+    pub async fn close_session(&self, session_id: &str) -> Result<bool, ClientError> {
+        let val = self
+            .raw_call(methods::SESSION_CLOSE, json!({ "session_id": session_id }))
+            .await?;
+        Ok(val.get("closed").and_then(Value::as_bool).unwrap_or(false))
+    }
+
+    pub async fn delete_session(&self, session_id: &str) -> Result<bool, ClientError> {
+        let val = self
+            .raw_call(methods::SESSION_DELETE, json!({ "session_id": session_id }))
+            .await?;
+        Ok(val.get("deleted").and_then(Value::as_bool).unwrap_or(false))
+    }
+
+    pub async fn compact_session(
+        &self,
+        session_id: &str,
+        instructions: Option<String>,
+    ) -> Result<String, ClientError> {
+        let val = self
+            .raw_call(
+                methods::SESSION_COMPACT,
+                serde_json::to_value(zycode_protocol::CompactSessionRequest {
+                    session_id: session_id.to_owned(),
+                    instructions,
+                })?,
+            )
+            .await?;
+        Ok(val
+            .get("stop_reason")
+            .and_then(Value::as_str)
+            .unwrap_or("end_turn")
+            .to_owned())
+    }
+
+    pub async fn cancel_btw(
+        &self,
+        session_id: &str,
+        btw_id: Option<String>,
+    ) -> Result<bool, ClientError> {
+        let val = self
+            .raw_call(
+                methods::SESSION_BTW_CANCEL,
+                serde_json::to_value(zycode_protocol::BtwCancelRequest {
+                    session_id: session_id.to_owned(),
+                    btw_id,
+                })?,
+            )
+            .await?;
+        Ok(val
+            .get("cancelled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false))
+    }
+
+    pub async fn set_model(&self, session_id: &str, model: &str) -> Result<String, ClientError> {
+        let val = self
+            .raw_call(
+                methods::SESSION_SET_MODEL,
+                json!({ "session_id": session_id, "model": model }),
+            )
+            .await?;
+        Ok(val
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or(model)
+            .to_owned())
+    }
+
+    pub async fn workspace_unstage(
+        &self,
+        path: &Path,
+        paths: &[String],
+    ) -> Result<(), ClientError> {
+        let _ = self
+            .raw_call(
+                methods::WORKSPACE_UNSTAGE,
+                json!({ "path": path.to_string_lossy(), "paths": paths }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn workspace_revert(
+        &self,
+        req: zycode_protocol::WorkspaceRevertRequest,
+    ) -> Result<(), ClientError> {
+        let _ = self
+            .raw_call(methods::WORKSPACE_REVERT, serde_json::to_value(req)?)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn workspace_push(
+        &self,
+        path: &Path,
+        remote: Option<&str>,
+        branch: Option<&str>,
+    ) -> Result<String, ClientError> {
+        let val = self
+            .raw_call(
+                methods::WORKSPACE_PUSH,
+                json!({
+                    "path": path.to_string_lossy(),
+                    "remote": remote,
+                    "branch": branch,
+                }),
+            )
+            .await?;
+        Ok(val
+            .get("output")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned())
+    }
+
+    pub async fn workspace_create_pr(
+        &self,
+        req: zycode_protocol::WorkspaceCreatePrRequest,
+    ) -> Result<zycode_protocol::WorkspaceCreatePrResponse, ClientError> {
+        self.call(methods::WORKSPACE_CREATE_PR, serde_json::to_value(req)?)
+            .await
+    }
+
+    pub async fn workspace_list_files(
+        &self,
+        path: &Path,
+        query: Option<String>,
+        limit: Option<usize>,
+    ) -> Result<Vec<String>, ClientError> {
+        let val = self
+            .raw_call(
+                methods::WORKSPACE_LIST_FILES,
+                serde_json::to_value(zycode_protocol::WorkspaceListFilesRequest {
+                    path: path.to_string_lossy().into_owned(),
+                    query,
+                    limit,
+                })?,
+            )
+            .await?;
+        let arr = val
+            .get("files")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        Ok(serde_json::from_value(arr)?)
+    }
+
+    pub async fn config_get(&self) -> Result<Value, ClientError> {
+        self.raw_call(methods::CONFIG_GET, Value::Null).await
+    }
+
+    pub async fn config_update(
+        &self,
+        req: zycode_protocol::AgentConfigUpdateRequest,
+    ) -> Result<zycode_protocol::AgentConfigDocument, ClientError> {
+        self.call(methods::CONFIG_UPDATE, serde_json::to_value(req)?)
+            .await
+    }
+
+    pub async fn config_secret_set(
+        &self,
+        env_name: &str,
+        value: &str,
+    ) -> Result<Value, ClientError> {
+        self.raw_call(
+            methods::CONFIG_SECRET_SET,
+            json!({ "env_name": env_name, "value": value }),
+        )
+        .await
+    }
+
+    pub async fn config_secret_delete(&self, env_name: &str) -> Result<(), ClientError> {
+        let _ = self
+            .raw_call(
+                methods::CONFIG_SECRET_DELETE,
+                json!({ "env_name": env_name }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn config_mcp_list(
+        &self,
+    ) -> Result<Vec<zycode_protocol::McpServerConfig>, ClientError> {
+        let val = self.raw_call(methods::CONFIG_MCP_LIST, Value::Null).await?;
+        let arr = val
+            .get("servers")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        Ok(serde_json::from_value(arr)?)
+    }
+
+    pub async fn config_mcp_save(
+        &self,
+        servers: &[zycode_protocol::McpServerConfig],
+    ) -> Result<Vec<zycode_protocol::McpServerConfig>, ClientError> {
+        let val = self
+            .raw_call(methods::CONFIG_MCP_SAVE, json!({ "servers": servers }))
+            .await?;
+        let arr = val
+            .get("servers")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        Ok(serde_json::from_value(arr)?)
+    }
+
+    pub async fn config_skills_list(&self, cwd: Option<&str>) -> Result<Value, ClientError> {
+        self.raw_call(methods::CONFIG_SKILLS_LIST, json!({ "cwd": cwd }))
+            .await
+    }
+
+    pub async fn config_skills_update(
+        &self,
+        skills: zycode_protocol::SkillsConfigSummary,
+    ) -> Result<zycode_protocol::SkillsConfigSummary, ClientError> {
+        self.call(methods::CONFIG_SKILLS_UPDATE, json!({ "skills": skills }))
+            .await
+    }
+
+    pub async fn handoff_open(
+        &self,
+        req: zycode_protocol::HandoffOpenRequest,
+    ) -> Result<bool, ClientError> {
+        let val = self
+            .raw_call(methods::HANDOFF_OPEN, serde_json::to_value(req)?)
+            .await?;
+        Ok(val.get("opened").and_then(Value::as_bool).unwrap_or(false))
     }
 }
 

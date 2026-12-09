@@ -118,7 +118,9 @@ _THINKING_OUTPUT_HEADROOM = 8192
 _RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504, 529}
 
 # Connection-level exceptions (openai/anthropic SDK and httpx) matched by name
-# so the optional provider packages are not imported here.
+# so the optional provider packages are not imported here. The names of the base
+# classes count too: langchain-openai raises its own subclasses of the SDK's
+# errors (``OpenAIConnectionError``, ``OpenAITimeoutError``).
 _RETRYABLE_EXC_NAMES = frozenset(
     {
         "APIConnectionError",
@@ -133,6 +135,23 @@ _RETRYABLE_EXC_NAMES = frozenset(
 )
 
 
+def _tool_call_slot(chunk: Any, calls: dict[int, dict], open_call: int | None) -> int:
+    """The tool call of ``calls`` that a streamed tool-call chunk belongs to.
+
+    That is the ``index`` of the chunk. Some OpenAI-format servers send no index (LangChain
+    then gives ``None``). For them this does what pi's ``openai-completions`` does: a chunk
+    with an id that is not the id of the open call starts a new call, and each other chunk
+    continues the open call.
+    """
+    index = chunk.get("index")
+    if isinstance(index, int):
+        return index
+    call_id = chunk.get("id")
+    if open_call is not None and (not call_id or calls[open_call]["id"] == call_id):
+        return open_call
+    return max(calls) + 1 if calls else 0
+
+
 class _Aborted(Exception):
     """Internal marker: the stream was aborted via options.signal."""
 
@@ -141,7 +160,7 @@ def _is_retryable_error(error: BaseException) -> bool:
     status = getattr(error, "status_code", None)
     if isinstance(status, int):
         return status in _RETRYABLE_STATUS
-    return type(error).__name__ in _RETRYABLE_EXC_NAMES
+    return any(cls.__name__ in _RETRYABLE_EXC_NAMES for cls in type(error).__mro__)
 
 
 def _retry_after_seconds(error: BaseException) -> float | None:
@@ -772,12 +791,13 @@ async def langchain_stream(
                 raise _Aborted()
 
             if options.on_payload:
+                given_messages = lc_messages if native is None else wire_messages
                 hook_result = options.on_payload(
                     {
                         "provider": model.provider,
                         "model": model.model_id,
                         "system_prompt": system_prompt,
-                        "messages": lc_messages if native is None else wire_messages,
+                        "messages": given_messages,
                         "tools": schemas,
                         "reasoning": options.reasoning,
                         "response_schema": response_schema,
@@ -788,10 +808,8 @@ async def langchain_stream(
                 if isinstance(hook_result, dict):
                     payload = hook_result.get("payload", hook_result)
                     if isinstance(payload, dict):
-                        if "system_prompt" in payload:
-                            system_prompt = payload["system_prompt"]
-                        if "messages" in payload:
-                            replaced = payload["messages"]
+                        replaced = payload.get("messages", given_messages)
+                        if replaced is not given_messages:
                             if native is None:
                                 lc_messages = replaced
                             elif isinstance(replaced, list) and all(
@@ -803,9 +821,24 @@ async def langchain_stream(
                                 # LangChain, which can send them.
                                 native = None
                                 lc_messages = replaced
+                        elif payload.get("system_prompt", system_prompt) != system_prompt:
+                            # A new system prompt with the given messages (or none): the
+                            # messages are made again with it. A new list of messages holds
+                            # its own system prompt, so it wins over a returned system_prompt.
+                            system_prompt = payload["system_prompt"]
+                            if native is None:
+                                lc_messages = convert_to_langchain(
+                                    transformed, system_prompt, model
+                                )
+                            else:
+                                wire_messages, thinking_of = openai_messages(
+                                    transformed, system_prompt, model
+                                )
 
             text_index = 0
             tool_calls_acc: dict[int, dict] = {}
+            # The tool call that the last tool-call chunk went to (``_tool_call_slot``).
+            open_tool_call: int | None = None
             full_text = ""
             full_thinking = ""
             thinking_signature = ""
@@ -902,7 +935,7 @@ async def langchain_stream(
                 emit_text(rem_text)
 
             def handle_chunk(chunk: Any) -> None:
-                nonlocal thinking_signature
+                nonlocal thinking_signature, open_tool_call
 
                 meta = _get_attr(chunk, "usage_metadata")
                 if meta:
@@ -936,7 +969,8 @@ async def langchain_stream(
                 if hasattr(chunk, "tool_call_chunks") and chunk.tool_call_chunks:
                     flush_thought_splitter()
                     for tcc in chunk.tool_call_chunks:
-                        idx = tcc.get("index", 0)
+                        idx = _tool_call_slot(tcc, tool_calls_acc, open_tool_call)
+                        open_tool_call = idx
                         if idx not in tool_calls_acc:
                             tool_calls_acc[idx] = {"id": "", "name": "", "args": ""}
                             stream.push(
