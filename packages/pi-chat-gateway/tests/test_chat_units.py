@@ -63,6 +63,7 @@ def test_config_defaults(home: Path, project: Path):
     config = parse_config(_config_data(project), home=home)
     assert config.start_mode == "ask"
     assert config.allow_auto is False
+    assert config.allow_always_approve is False
     assert config.approvals_in_dm is True
     assert config.tool_output == "none"
     assert config.project("demo").path == project.resolve()
@@ -71,8 +72,11 @@ def test_config_defaults(home: Path, project: Path):
 @pytest.mark.parametrize(
     ("gateway", "needle"),
     [
-        ({"start_mode": "always-approve"}, "always-approve"),
+        ({"start_mode": "always-approve"}, "allow_always_approve"),
+        ({"start_mode": "always-approve", "allow_auto": True}, "allow_always_approve"),
+        ({"allow_always_approve": "yes"}, "allow_always_approve"),
         ({"start_mode": "auto"}, "allow_auto"),
+        ({"start_mode": "auto", "allow_always_approve": True}, "allow_auto"),
         ({"start_mode": "plan"}, "start_mode"),
         ({"tool_output": "full"}, "tool_output"),
         ({"approval_timeout_minutes": 0}, "approval_timeout_minutes"),
@@ -88,6 +92,19 @@ def test_config_refuses(home: Path, project: Path, gateway: dict, needle: str):
 def test_config_allows_auto_only_when_allowed(home: Path, project: Path):
     config = parse_config(_config_data(project, start_mode="auto", allow_auto=True), home=home)
     assert config.start_mode == "auto"
+
+
+def test_config_allows_always_approve_only_when_allowed(home: Path, project: Path):
+    config = parse_config(
+        _config_data(project, start_mode="always-approve", allow_always_approve=True), home=home
+    )
+    assert (config.start_mode, config.allow_always_approve) == ("always-approve", True)
+    # The permission is not the mode: allowing it starts nobody in it.
+    config = parse_config(_config_data(project, allow_always_approve=True), home=home)
+    assert (config.start_mode, config.allow_always_approve) == ("ask", True)
+    # The refusal names the key to set, and says what the mode means.
+    with pytest.raises(ConfigError, match="no tool call asks"):
+        parse_config(_config_data(project, start_mode="always-approve"), home=home)
 
 
 def test_cardkit_is_on_unless_the_platform_turns_it_off(home: Path, project: Path):

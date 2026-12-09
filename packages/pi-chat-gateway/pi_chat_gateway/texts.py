@@ -107,14 +107,25 @@ _ZH: Final[dict[str, str]] = {
     "btw_unsupported": "这个 agent 不支持 /btw（需要 1.2.0 或更新的版本）。",
     "btw_failed": "旁路问答出错：{error}",
     "mode_set": "模式：{mode}",
-    "mode_current": "当前模式：{mode}。可选：ask{auto}",
-    "mode_refused_always": "聊天里不能进入 always-approve。",
+    "mode_set_always": (
+        "模式：always-approve。这个会话里 agent 的每个工具调用都不再问你，包括 bash。"
+        "它在你的电脑上，用你的权限运行。发 /mode ask 切回。"
+    ),
+    "mode_always_started": ("这个会话处于 always-approve：工具调用不再问你。发 /mode ask 切回。"),
+    "mode_current": "当前模式：{mode}。可选：ask{more}",
+    "mode_refused_always": "配置没有允许 always-approve（chat.toml 的 allow_always_approve）。",
+    "mode_refused_always_group": (
+        "always-approve 只能在和机器人的私聊里用。群里别的成员也能给 agent 派任务，审批要留着。"
+    ),
     "mode_refused_auto": "配置没有允许 auto（chat.toml 的 allow_auto）。",
-    "mode_unknown": "不认识的模式：{mode}。可选：ask{auto}",
-    "mode_forced_back": "会话处于 {mode}，网关已把它切回 {target}。聊天里只用 ask 或 auto。",
+    "mode_unknown": "不认识的模式：{mode}。可选：ask{more}",
+    "mode_forced_back": (
+        "会话处于 {mode}，网关已把它切回 {target}。聊天会话的模式由 /mode 和 chat.toml 决定。"
+    ),
     "mode_unsafe": "会话处于 {mode}，而且没能切换到 {target}，所以没有把消息交给它。",
     "mode_unknown_value": "未知模式",
     "mode_change_failed": "没能把会话切换到 {target}，它仍处于 {mode}。",
+    "mode_always_failed": ("agent 没有进入 always-approve，会话处于 {mode}，工具调用仍会问你。"),
     "option_list": "{label}：{current}。可选：{values}",
     "option_set": "{label}：{value}",
     "option_missing": "这个 agent 没有公布 {label} 配置项。",
@@ -268,13 +279,27 @@ _EN: Final[dict[str, str]] = {
     "btw_unsupported": "This agent has no /btw (it needs version 1.2.0 or later).",
     "btw_failed": "The side chat failed: {error}",
     "mode_set": "Mode: {mode}",
-    "mode_current": "Mode: {mode}. Choices: ask{auto}",
-    "mode_refused_always": "always-approve cannot be turned on from the chat.",
+    "mode_set_always": (
+        "Mode: always-approve. No tool call of the agent asks you any more in this session, "
+        "bash included. The agent runs on your machine with your permissions. Send /mode ask "
+        "to go back."
+    ),
+    "mode_always_started": (
+        "This session is in always-approve: no tool call asks you. Send /mode ask to go back."
+    ),
+    "mode_current": "Mode: {mode}. Choices: ask{more}",
+    "mode_refused_always": (
+        "always-approve is not allowed by the configuration (allow_always_approve in chat.toml)."
+    ),
+    "mode_refused_always_group": (
+        "always-approve works in the direct chat with the bot only. In a group, other members "
+        "can give the agent tasks too, so the approvals stay."
+    ),
     "mode_refused_auto": "auto is not allowed by the configuration (allow_auto in chat.toml).",
-    "mode_unknown": "Unknown mode: {mode}. Choices: ask{auto}",
+    "mode_unknown": "Unknown mode: {mode}. Choices: ask{more}",
     "mode_forced_back": (
         "The session was in {mode}; the gateway put it back to {target}. "
-        "The chat uses ask or auto only."
+        "The mode of a chat session is set with /mode and chat.toml."
     ),
     "mode_unsafe": (
         "The session is in {mode} and could not be put in {target}, so the message was "
@@ -282,6 +307,10 @@ _EN: Final[dict[str, str]] = {
     ),
     "mode_unknown_value": "an unknown mode",
     "mode_change_failed": "The session could not be put in {target}; it stays in {mode}.",
+    "mode_always_failed": (
+        "The agent did not go into always-approve. The session is in {mode}, and tool calls "
+        "still ask you."
+    ),
     "option_list": "{label}: {current}. Choices: {values}",
     "option_set": "{label}: {value}",
     "option_missing": "This agent does not offer a {label} option.",

@@ -76,8 +76,9 @@ def _template(
 # Design: docs/specs/2026-11-28-chat-gateway-design.md in the zycode repository.
 
 [gateway]
-start_mode = "ask"               # ask | auto (auto needs allow_auto = true); never always-approve
+start_mode = "ask"               # ask | auto | always-approve (the last two need their allow_ key)
 allow_auto = false
+allow_always_approve = false     # true: /mode always-approve in a direct chat; no call asks then
 approval_timeout_minutes = 30    # an approval nobody answers is rejected
 approvals_in_dm = true           # approvals of group sessions go to the owner's direct chat
 idle_agent_minutes = 20
@@ -308,7 +309,10 @@ def cmd_status(args: argparse.Namespace) -> int:
     config = load_config()
     store = Store(config.home)
     print(f"home: {config.home}")
-    print(f"start mode: {config.start_mode} (auto allowed: {config.allow_auto})")
+    print(
+        f"start mode: {config.start_mode} (auto allowed: {config.allow_auto}, "
+        f"always-approve allowed: {config.allow_always_approve})"
+    )
     for project in config.projects:
         print(f"project {project.name}: {project.path}")
     if config.projects_root is not None:

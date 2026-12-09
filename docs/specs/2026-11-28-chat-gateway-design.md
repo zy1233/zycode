@@ -24,7 +24,7 @@
 3. **手机上审批。** agent 要运行一个需要确认的工具调用时，所有者的手机收到平台推送，看到完整的命令或代码，点"允许一次"或"拒绝"。
 4. **复用现有能力，不改 agent。** 网关是又一个标准 ACP 客户端，与 VS Code 插件、`zypi` 同级。它用已登记的 X9（steer）与 X10（`/btw`），不新增必需的线上协议项。
 5. **尽量不开公网端口。** 能用长连接的平台（Slack、飞书/Lark、企业微信、钉钉、Google Chat 的 Pub/Sub）一律由网关主动连出。Teams 只能经公网 HTTPS 收消息，网关只在本机开一个入口，公网一侧由用户或组织选隧道或反向代理（§2.5）。
-6. **安全边界不放松。** 审批只认所有者；项目信任永远不在聊天里答"是"；永远不进入 `always-approve`；平台凭据不进 agent 进程；发到聊天里的内容尽量少，并关闭链接预览。
+6. **安全边界不放松。** 审批只认所有者；项目信任永远不在聊天里答"是"；`always-approve` 默认关闭，所有者在 `chat.toml` 里打开后也只用于私聊（§6.2，CG-D4）；平台凭据不进 agent 进程；发到聊天里的内容尽量少，并关闭链接预览。
 
 ### 0.2 非目标（v1 不做）
 
@@ -128,7 +128,7 @@ flowchart LR
 
 ```text
 cli.py           # zycode-chat：setup | pair | unpair | run | status
-config.py        # chat.toml 与 chat/credentials.toml；拒绝 always-approve、相对路径、未知平台、权限太宽的凭据
+config.py        # chat.toml 与 chat/credentials.toml；拒绝没有 allow_always_approve 的 always-approve、相对路径、未知平台、权限太宽的凭据
 store.py         # chat/state.sqlite：所有者、配对码（只存哈希）、绑定、处理过的事件 id
 identity.py      # 配对（一次有效、10 分钟、错 5 次锁 1 小时）与授权（租户、所有者、群的 users 与 approvers）
 trust.py         # 信任问题的识别（与 VS Code 插件的判断相同）与唯一的回答：不信任
@@ -328,7 +328,7 @@ texts.py         # 网关自己的文字，zh 与 en
 | `/sessions`、`/resume`、`/resume <序号>` | 列出本项目的会话（每个带"恢复"按钮），或恢复列表里的第几个 | 所有者 |
 | `/stop` | `session/cancel` | 所有者、发起该回合的白名单用户 |
 | `/btw <问题>`、`/btw end` | X10 旁路问答 | 所有者、白名单用户 |
-| `/mode ask` 或 `/mode auto` | 按会话切换模式；`auto` 要配置允许；`always-approve` 永远拒绝 | 所有者 |
+| `/mode ask`、`/mode auto` 或 `/mode always-approve` | 按会话切换模式；`auto` 要 `allow_auto`；`always-approve` 要 `allow_always_approve`，只在私聊里，而且要会话空闲（§6.2） | 所有者 |
 | `/model`、`/thinking` | 列出并切换 agent 公布的配置项（`model`、`thought_level`），用 `session/set_config_option` | 所有者 |
 | `/status` | 项目、会话、模型、模式、上下文占比、等待中的审批 | 所有者、白名单用户 |
 | `/help` | 命令列表（加上 agent 公布的命令），和每个不需要参数的命令的按钮；点按钮等于发那条命令，授权照旧 | 任何允许的人 |
@@ -351,9 +351,17 @@ texts.py         # 网关自己的文字，zh 与 en
 
 ### 6.2 权限模式
 
-1. 新会话的起始模式来自 `chat.toml` 的 `start_mode`，只能是 `ask`（默认）或 `auto`。
+1. 新会话的起始模式来自 `chat.toml` 的 `start_mode`：`ask`（默认）、`auto`（要 `allow_auto = true`）或 `always-approve`（要 `allow_always_approve = true`，见第 3 条）。
 2. `auto` 要 `allow_auto = true`。Invariant 9c 说 Auto 不是沙箱：读文件、`grep` 等不问就运行，内容会进模型；在聊天场景里，它们还可能出现在发回聊天的回答里。所以默认不开。
-3. **`always-approve` 永远不能从网关进入。** 配置里写它，网关拒绝启动；聊天里要求，网关拒绝。网关也从不发 X8。理由：所有者不在电脑前，正是需要审批的时候；而 X8 还会影响同一进程里的别的会话（审计 RM-10）。
+3. **`always-approve` 是所有者的选择，默认关闭。** 已定，把原来的"永远不能从网关进入"改成下面这样（用户，2026-12-09）。理由是用户在真实使用里报告：一轮对话要点几十次"允许"，模型又偏爱 `bash`，每条命令都不同，逐条审批没法用。规则：
+   1. 没有 `allow_always_approve = true`，聊天里的任何会话都进不去：`start_mode = "always-approve"` 使配置校验失败，`/mode always-approve` 被拒绝。
+   2. **只用于私聊。** 群里除了所有者，`users` 里的人也能给 agent 派任务，所有者对每个调用的审批，是他们与开发机之间唯一的一道门。群里的会话总从 `ask` 开始，`/mode always-approve` 在群里被拒绝，`start_mode` 对群不起作用。
+   3. **按会话生效，用 X7。** 网关用 `_meta.yoloMode: true` 打开会话（`session/new`、`session/resume`）。标准的 `session/set_mode` 只收 `ask` 和 `auto`（agent 的决策 D6），所以它只是出去的路：`/mode ask`。网关仍然**从不发 X8**（`pi/yolo_mode_changed`）：它没有会话 id，会移动同一进程里每一个会话，群里的也一样（审计 RM-10）。
+   4. `/mode always-approve` 要会话空闲：重新打开会话会换掉 agent 里的 harness，不能在回合中间做。有消息的会话用 `session/resume` 带标志重新打开，历史不丢；一条消息都没有的会话没有文件（agent 把模型与思考级别的选择压在内存里，到第一条消息才写），agent 把这样的 `resume` 当成"已经打开，什么都不做"，会丢掉标志，所以网关改为开一个带标志的新会话，并把所有者在旧会话里用 `/model`、`/thinking` 选的模型与级别设到新会话上。已知的限制：网关只在自己开的会话上知道它是空的；网关重启后接回的没有消息的会话，被当成有消息的，`/mode always-approve` 会因 agent 丢了标志而失败（所有者会被告知，其他不变）；先发 `/new` 再发 `/mode always-approve`，或用 `start_mode`。有测试固定这个行为（`test_a_blank_session_that_a_restart_brought_back_is_not_taken_for_blank`）。
+   5. agent 没有进入这个模式（旧 agent，丢了标志）时，会话停在它有的那个更严的模式；网关告诉所有者，并把聊天改回 `ask`。`agent.toml` 里的 `permission = "always-approve"`，在聊天不想要这个模式时，照旧被切回 `ask`。
+   6. 项目信任问题不是工具调用，不受这个模式影响：网关仍然答"否"（§6.3）。
+   7. 审计日志里，每个在这个模式下运行的会话都有一行 `always_approve`（平台、聊天、项目、会话、怎么进入的：`command`、`new` 或 `resumed`）。
+   8. 对用户的说明要写明：这个模式下，agent 在开发机上以所有者的权限运行模型写的每一条命令（包括 `bash`），没有任何询问；它不是沙箱，提示注入也走得通这条路。进入时网关发一条这样的说明，新会话开始时再提醒一次。
 
 ### 6.3 项目信任
 
@@ -372,7 +380,7 @@ agent 的信任问题也走 `session/request_permission`（`pi_agent_cli/trust_p
 
 ### 6.4 网关永远不做的事
 
-1. 不让任何会话进入 `always-approve`，不发 X8。
+1. 不让群里的会话进入 `always-approve`；没有 `allow_always_approve` 时，不让任何会话进入；不发 X8（§6.2 第 3 条）。
 2. 不对信任问题答"是"。
 3. 不用 `-p`（headless）启动 agent。
 4. 不把自己的凭据传给 agent 进程。
@@ -407,7 +415,7 @@ agent 的信任问题也走 `session/request_permission`（`pi_agent_cli/trust_p
 
 1. 所有出站消息经过同一个 `render` 出口，出口统一做：脱敏、链接与图片处理、关预览参数、长度拆分。适配器不能绕过它。
 2. 每个动作在执行前查一次授权表（§5.3 与 §6.1），授权失败写审计日志。
-3. 配置校验失败（`always-approve`、相对路径、项目路径不存在、平台未知、webhook 平台缺少租户或 App ID）时，网关拒绝启动并说明原因。
+3. 配置校验失败（没有 `allow_always_approve` 的 `always-approve`、相对路径、项目路径不存在、平台未知、webhook 平台缺少租户或 App ID）时，网关拒绝启动并说明原因。
 4. 启动 agent 时用显式的环境：从网关的环境出发，去掉凭据变量（按名字前缀与精确名字两种规则），再加上 agent 需要的（`PI_HOME` 等）。审计 RM-18 指出：作为服务运行时，`PATH` 可能只有系统目录，`bash` 工具会找不到用户装的程序。`chat.toml` 的 `env = "login-shell"` 让网关启动时运行一次用户的登录 shell 取环境（VS Code 也这样做），`env = "inherit"` 直接继承。
 5. 凭据文件权限 `0600`，归当前用户；权限不对时拒绝读取（Windows 上检查 ACL，或用系统的凭据管理器）。
 
@@ -437,8 +445,9 @@ agent 的信任问题也走 `session/request_permission`（`pi_agent_cli/trust_p
 ```toml
 [gateway]
 # agent_command = ["zycode-agent"] # 不写：先找本程序旁边与 PATH 上的 zycode-agent，再用 python -m pi_agent_cli
-start_mode = "ask"               # ask | auto（要 allow_auto = true）；写 always-approve 会拒绝启动
+start_mode = "ask"               # ask | auto（要 allow_auto = true） | always-approve（要 allow_always_approve = true，只对私聊）
 allow_auto = false
+allow_always_approve = false     # true：私聊里可以用 /mode always-approve（或 start_mode），之后没有任何调用会问你（§6.2 第 3 条）
 approval_timeout_minutes = 30
 approvals_in_dm = true
 idle_agent_minutes = 20
@@ -528,7 +537,7 @@ v1 只在前台运行，文档给出 systemd 用户单元、launchd 与 Windows 
 | CG-D1 | 平台的先后 | **飞书 / Lark 首发** | Slack、Teams、企业微信、钉钉在后面（§11） |
 | CG-D2 | 实现语言 | **Python，`packages/pi-chat-gateway/`** | 飞书有官方 Python SDK（`lark-oapi`）；测试直接对着真实 agent 跑。企业微信长连接的官方 SDK 只有 Node.js，做企业微信时再议 |
 | CG-D3 | 第一版范围 | **个人模式**，不引入团队 | 一个所有者；绑定的群可以另列 `users` 与 `approvers` |
-| CG-D4 至 CG-D9 | 权限模式、项目信任、工具输出、与 Phase 4 的关系、分发、信任问题的协议 | **按推荐**（见下表） | — |
+| CG-D4 至 CG-D9 | 权限模式、项目信任、工具输出、与 Phase 4 的关系、分发、信任问题的协议 | **按推荐**（见下表；CG-D4 已在 2026-12-09 由用户改动） | — |
 | CG-D10、CG-D11 | Teams 的入口、企业微信的主动消息 | 第一版不涉及 | 做这两个平台时再定 |
 
 第二版的推荐（CG-D1、CG-D2 已被上面取代）：
@@ -538,7 +547,7 @@ v1 只在前台运行，文档给出 systemd 用户单元、launchd 与 Windows 
 | CG-D1 | 平台的先后 | **G1：Slack 与飞书/Lark**（都是长连接、SDK 成熟、有卡片按钮与流式，正好是两类不同的卡片格式，能尽早验证适配器接口）；**G2：Teams 与企业微信**（Teams 要公网入口，企业微信有待核实的限制）；之后钉钉、Google Chat | 先做 Teams（如果它是最主要的用户群） |
 | CG-D2 | 实现语言与位置 | **TypeScript：`apps/chat-gateway/`，共享模块抽到 `clients/core/` 与 `clients/node/`**。理由：四个必须的平台在 Node 上都有官方 SDK，企业微信长连接的官方 SDK 只有 Node 版；能直接复用 VS Code 插件的 `acp-connection.ts`（已有 X9、X10 的客户端调用）与信任问题的识别；与路线图 Phase 1 的 `clients/core` 方向一致 | Python：`packages/pi-chat-gateway/`。Slack、Teams、飞书/Lark、钉钉、Google 都有官方 Python SDK，也能直接用 pytest 与 `tests/_tool_agent.py` 测；但企业微信要用个人项目的 SDK 或自己实现协议，ACP 客户端一侧要再写一份 |
 | CG-D3 | v1 范围 | **个人模式**：一个所有者（可另列审批人），私聊为主，群和频道要绑定 | 一开始就做团队模式（要按用户隔离进程与额度，工作量大很多） |
-| CG-D4 | 权限模式 | **默认 `ask`；`auto` 要配置允许；`always-approve` 永远不行** | 允许 `auto` 作为默认 |
+| CG-D4 | 权限模式 | **默认 `ask`；`auto` 要 `allow_auto`；`always-approve` 默认关闭，所有者用 `allow_always_approve = true` 打开后，只用于私聊。** 已定，把原来的"`always-approve` 永远不行"改成这样（用户，2026-12-09）：一轮对话要点几十次"允许"，模型偏爱 `bash` 而每条命令都不同，逐条审批没法用。细则见 §6.2 第 3 条 | 允许 `auto` 作为默认；`always-approve` 永远不行（原来的推荐） |
 | CG-D5 | 项目信任 | **聊天里永远自动拒绝**，本机信任后生效（建议作为固定规则，不做成选项） | — |
 | CG-D6 | 工具输出 | **默认不发**；按钮取，只给所有者，进私聊 | 默认发摘要（前若干行） |
 | CG-D7 | 与 Phase 4 的关系 | 办公软件先覆盖手机上的审批与通知；**手机 App 的范围在 Phase 1 之后按使用情况再定** | 照原计划同时做手机 App |
@@ -551,10 +560,10 @@ v1 只在前台运行，文档给出 systemd 用户单元、launchd 与 Windows 
 
 ## 10. 测试计划
 
-**第一版已有的测试**（pytest，`packages/pi-chat-gateway/tests/`，2026-11-28 在 Linux 上 60 个通过）：`test_chat_units.py`（配置、文字表、配对与授权、存储、信任、审批、命令、脱敏与链接、拆分、卡片、agent 的环境）；`test_chat_agent.py`（对着真实 agent：文字回合、允许一次、拒绝与陌生人的点击、超时、信任问题自动拒绝且扩展没有运行、`/proc/<pid>/environ` 里没有凭据、steer 后停止并提示没送达、`/btw` 不写会话文件、`agent.toml` 的 always-approve 被切回 ask、陌生人与配对、重投的事件只处理一次）；`test_chat_feishu.py`（事件与卡片点击的解析、卡片 JSON 2.0、发送、话题回复、更新、表情、图片、在连接线程里应答点击）；`test_chat_cli.py`。2026-12-08 加了命令入口的测试：`test_chat_commands.py`（命令表只有一份、`/help` 的卡片与按钮、`/sessions` 与 `/resume <序号>`、`/project new` 与 `remove` 的每条规则，对着真实的 agent 与内存平台）；`test_chat_slack.py` 的斜杠命令、manifest 与 README 对照；`test_chat_wecom.py` 的帮助卡片。下面是第二版写的完整计划，没做的部分在后续里程碑里。
+**第一版已有的测试**（pytest，`packages/pi-chat-gateway/tests/`，2026-11-28 在 Linux 上 60 个通过）：`test_chat_units.py`（配置、文字表、配对与授权、存储、信任、审批、命令、脱敏与链接、拆分、卡片、agent 的环境）；`test_chat_agent.py`（对着真实 agent：文字回合、允许一次、拒绝与陌生人的点击、超时、信任问题自动拒绝且扩展没有运行、`/proc/<pid>/environ` 里没有凭据、steer 后停止并提示没送达、`/btw` 不写会话文件、`agent.toml` 的 always-approve 被切回 ask、陌生人与配对、重投的事件只处理一次）；`test_chat_feishu.py`（事件与卡片点击的解析、卡片 JSON 2.0、发送、话题回复、更新、表情、图片、在连接线程里应答点击）；`test_chat_cli.py`。2026-12-08 加了命令入口的测试：`test_chat_commands.py`（命令表只有一份、`/help` 的卡片与按钮、`/sessions` 与 `/resume <序号>`、`/project new` 与 `remove` 的每条规则，对着真实的 agent 与内存平台）；`test_chat_slack.py` 的斜杠命令、manifest 与 README 对照；`test_chat_wecom.py` 的帮助卡片。2026-12-09 加了 `test_chat_always_approve.py`（对着真实的 agent：没有 `allow_always_approve` 就进不去；`/mode always-approve` 在会话有消息与没有消息时各走哪条路；`start_mode`；群里拒绝，私聊的会话不影响同一 agent 进程里的群会话；X7 的标志只在要这个模式时出现在请求里；从不发 X8；信任问题仍然答"否"；网关重启后，`start_mode` 的会话带着标志恢复；没有消息的会话换成新会话时，带走所有者选的思考级别；agent 丢了标志时的退路；审计日志）。下面是第二版写的完整计划，没做的部分在后续里程碑里。
 
 1. **单元测试**（vitest，与 `vscode/` 相同；不联网，不启动 agent）：
-   - 配置：拒绝 `always-approve`、相对路径、不存在的项目、未知平台、`listen` 不是本机地址、webhook 平台缺少租户或 App ID。
+   - 配置：拒绝没有 `allow_always_approve` 的 `always-approve`、相对路径、不存在的项目、未知平台、`listen` 不是本机地址、webhook 平台缺少租户或 App ID。
    - 身份：配对码一次有效、10 分钟过期、输错锁定；白名单；租户不对时丢弃；每个命令的授权表。
    - 审批：nonce、第一次点击生效、重复点击无效、非审批人被拒、超时选 `reject-once`。
    - 信任：形状完全符合时自动选 `dont-trust-project`；形状不全时也拒绝（这部分测试放在 `clients/core/`，VS Code 插件也跑）。

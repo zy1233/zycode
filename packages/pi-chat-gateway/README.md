@@ -57,7 +57,8 @@ shows a diff (not yet seen in the WeCom client). What stays open is under
   `/resume <number>` (a number of that list), `/stop`, `/status`. Projects: `/projects`,
   `/project <name>` (switch), `/project new <name>` and `/project remove <name>` (see
   [Projects from the chat](#projects-from-the-chat)). Others: `/btw <question>` (`/btw end`),
-  `/mode ask|auto`, `/model`, `/thinking`. Any other `/command` goes to the agent (its
+  `/mode ask|auto|always-approve` (the last two need a switch in `chat.toml`: see
+  [Safety rules](#safety-rules)), `/model`, `/thinking`. Any other `/command` goes to the agent (its
   `/skill:<name>` commands, say). Slack reads a message that starts with `/` as a command of its
   own: see [Slack](#slack).
 - **Groups (optional).** A group listed under `[[channels]]` is bound to one project. Mention the
@@ -66,12 +67,39 @@ shows a diff (not yet seen in the WeCom client). What stays open is under
 
 ## Safety rules
 
-These are fixed, not options:
+Rule 1 has a switch that only you can turn on. The other rules are fixed, not options:
 
-1. **Never `always-approve`.** `start_mode` is `ask` (default) or `auto` (only with
-   `allow_auto = true`). If `agent.toml` puts a session in `always-approve`, the gateway puts it
-   back to `ask` and says so; a session it cannot put back is not used. The gateway never sends
-   `pi/yolo_mode_changed`, which would move every session of an agent process.
+1. **No approval-free mode, unless you turn it on.** `start_mode` is `ask` (default), `auto`
+   (only with `allow_auto = true`) or `always-approve` (only with
+   `allow_always_approve = true`). In `always-approve` no tool call asks you: the agent runs
+   every command that the model writes, `bash` included, on your machine with your permissions.
+   The gateway is not a sandbox, and a prompt injection can use this path. Use it when the
+   questions cost more than they protect (the model writes a different `bash` command each
+   time, and you tap dozens of times in one turn). Then:
+   - **Direct chats only.** In a group, the listed `users` give the agent tasks too, and your
+     approval of each call is what stands between them and your machine. A group session
+     starts in `ask`, and `/mode always-approve` there is refused.
+   - **One session at a time.** `/mode always-approve` (owner only) puts the session of that
+     chat in the mode, when it is idle; `/mode ask` takes it out. `start_mode =
+     "always-approve"` starts each new session of a direct chat in it, and survives a restart
+     of the gateway (the `/mode` command does not). The gateway opens the session with
+     `_meta.yoloMode` (X7). It never sends `pi/yolo_mode_changed` (X8), which would move every
+     session of an agent process, those of the groups too. A session with messages is opened
+     again (the same session, the history stays). A session with no message gets a new session
+     id: the agent takes a request to open it again as "open already", and drops the flag. The
+     model and the thinking level that you chose in that session (`/model`, `/thinking`) go to
+     the new one. The gateway knows that a session has no message only when it made the session
+     itself. After a restart of the gateway, a session with no message is taken for one with
+     messages: `/mode always-approve` then ends with the notice that the agent did not go into
+     the mode, and nothing else changes. Send `/new` and then `/mode always-approve`, or set
+     `start_mode`.
+   - The project trust question (rule 2) is not a tool call. It is still answered no.
+   - The audit log has an `always_approve` line for each session that runs in it.
+   - If the agent does not take the mode (an old one), the session stays in a stricter mode, the
+     gateway tells you, and the chat goes back to `ask`.
+
+   If `agent.toml` puts a session in `always-approve` and the chat does not want that mode, the
+   gateway puts it back to `ask` and says so; a session it cannot put back is not used.
 2. **No project trust from the chat.** When the agent asks whether to trust the project (its
    extensions, saved workflows, prompt files or skills), the gateway answers no and tells you to
    trust the project on the machine (in `zypi` or VS Code). Trusting runs the project's code.
@@ -317,8 +345,10 @@ any other error of a callback is logged as before.
 
 ```toml
 [gateway]
-start_mode = "ask"               # ask | auto (needs allow_auto = true)
+start_mode = "ask"               # ask | auto (needs allow_auto = true) | always-approve (needs
+                                 # allow_always_approve = true; direct chats only; rule 1)
 allow_auto = false
+allow_always_approve = false     # true: /mode always-approve works in a direct chat, and no call asks
 approval_timeout_minutes = 30
 approvals_in_dm = true
 idle_agent_minutes = 20          # an idle agent process is stopped, and started again when needed
@@ -489,6 +519,11 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   not reach the app, and that a space before the slash makes it a message. The checks of a
   project folder ran on Windows (symbolic links and a junction) and on Linux (symbolic links).
   They did not run on macOS.
+- `always-approve` from the chat (added on 2026-12-09). It is tested with a fake platform, real
+  agents (one that calls `write`, and one with the mock model), and the wire requests of the
+  gateway, on Windows and in WSL (Linux). Not tried: on a live platform, with a real model that
+  runs many `bash` commands in one turn, on macOS, and with an agent that is not this tree's (a
+  bundled one that is older may drop the flag; the gateway then says so and keeps `ask`).
 - The credential manager on a real machine: the tests use one in memory (none of them may touch
   the runner's own). Credential Manager on Windows was tried by hand on 2026-12-03: `setup`
   stores, `status` and `run` read, a delete removes, and several entries under the service
