@@ -1273,7 +1273,9 @@ async fn a_project_question_comes_after_the_response_and_a_yes_is_remembered() {
         &std::fs::read_to_string(home.path().join("agent/trust.json")).unwrap(),
     )
     .unwrap();
-    let key = std::fs::canonicalize(&work).unwrap();
+    // The key is the real path as Python's `os.path.realpath` writes it: on Windows without
+    // the `\\?\` prefix of `std::fs::canonicalize`.
+    let key = dunce::canonicalize(&work).unwrap();
     let record = &store["projects"][key.to_str().unwrap()];
     assert!(
         record["fingerprint"]

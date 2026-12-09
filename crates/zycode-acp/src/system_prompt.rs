@@ -482,11 +482,15 @@ mod tests {
         let options = load_prompt_options(&root, &config, true).unwrap();
         let prompt = build_system_prompt(&root, &tools, &options);
         let cwd = posix_path(&root);
+        // A context file is named as Python's `str(path.resolve())` writes it (backslashes on
+        // Windows); the skills and the working directory have forward slashes.
+        let global_agents = home_root.join("agent").join("AGENTS.md");
+        let project_agents = root.join("AGENTS.md");
         let expected = format!(
             "Project system prompt.\nSecond line.\n\n\nProject append.\n\n\n<project_context>\n\n\
              Project-specific instructions and guidelines:\n\n\
-             <project_instructions path=\"{home}/agent/AGENTS.md\">\nGlobal agents file.\n\n</project_instructions>\n\n\
-             <project_instructions path=\"{cwd}/AGENTS.md\">\nBe <careful> & kind.\n\n</project_instructions>\n\n\
+             <project_instructions path=\"{global_agents}\">\nGlobal agents file.\n\n</project_instructions>\n\n\
+             <project_instructions path=\"{project_agents}\">\nBe <careful> & kind.\n\n</project_instructions>\n\n\
              </project_context>\n\n\
              The following skills provide specialized instructions for specific tasks.\n\
              Use the read tool to load a skill's file when the task matches its description.\n\
@@ -495,7 +499,8 @@ mod tests {
              <location>{cwd}/skills/demo/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>tidy</name>\n    \
              <description>Keep &apos;things&apos; tidy</description>\n    <location>{mine}/tidy/SKILL.md</location>\n  \
              </skill>\n</available_skills>\nCurrent working directory: {cwd}",
-            home = posix_path(&home_root),
+            global_agents = global_agents.display(),
+            project_agents = project_agents.display(),
         );
         assert_eq!(prompt, expected);
 

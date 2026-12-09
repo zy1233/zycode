@@ -784,8 +784,10 @@ async def test_goal_sets_a_goal_reminds_twice_and_comes_back_with_the_session(tm
             if getattr(u, "session_update", "") == "available_commands_update"
         ]
         names = [c.name for c in commands[-1].available_commands]
+        # Only that it is there: pi-python lists the commands of its extensions in the order
+        # they load (that of their entry points), and pi-rust in a fixed order, which
+        # crates/zycode-acp/tests/stdio_tools.rs checks (plan section 6 item 24).
         assert "goal" in names
-        assert names.index("goal") > names.index("mcp")
 
         await prompt_once(conn, session_id)
     assert not client.requests, "the goal tools are not put to the user"
