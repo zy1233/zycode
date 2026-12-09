@@ -517,7 +517,7 @@ vscode/                     # 独立 TypeScript VS Code 插件（保持原路径
      - **`workflow` 工具留驻 `pi-python`**：`pi-rust` v1 **不实现** `pi-dynamic-workflows`（`workflow` 工具及项目内已保存的 Python workflow）；依赖 `workflow` 的项目或会话需显式指定 `engine = "python"`（或在 `zycode-daemon` 中路由至 `pi-python` 引擎），桌面端进度树同步标注引擎能力归属；
      - **`codemode` 脚本语言差异**：若 `pi-rust` 默认内置 QuickJS/Starlark，依赖异步 Python 的既有 `codemode` skill/prompt 无法在默认引擎上免依赖运行，必须开启本地 Python Sidecar（将重新引入本地 Python 解释器依赖）或切回 `pi-python`。
    - **路线 B（按场景长期双引擎并存）**：若任一硬阈值未达标，或 `workflow` / Python `codemode` / LangChain 网关仍占高频核心比重，则在 `zycode-daemon` 中长期保留可按工作区/会话切换的双引擎配置（`engine = "python" | "rust"`）。
-   - **路线决议**（2026-12-09）：已定，采取路线 B（用户，2026-12-09）。默认引擎不切到 `pi-rust`（那是路线 A 的内容）。当时的门禁状态：硬阈值没有全部达标（平台 5/6，没有 Windows arm64）；JSONL 写入、Compaction 切片与参考机没有测；FrontierHarness 30 不是上面锁定的口径。见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md)。没有定：Phase 3 是否开始（README 写它只在 Phase 2 说“是”时开始）；D4（`codemode` 的语言）。
+   - **路线决议**（2026-12-09）：已定，采取路线 B（用户，2026-12-09）。默认引擎不切到 `pi-rust`（那是路线 A 的内容）。当时的门禁状态：硬阈值没有全部达标（平台 5/6，没有 Windows arm64）；JSONL 写入、Compaction 切片与参考机没有测；FrontierHarness 30 不是上面锁定的口径。见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md)。没有定：Phase 3 是否开始（README 写它只在 Phase 2 说“是”时开始）。D4 已定，`codemode` 用 QuickJS（见 §7）。
 
 ### 4.2 `pi-rust` 核心 Crate 分层设计（含共享 `zycode-client` 与范围边界）
 
@@ -563,7 +563,7 @@ flowchart BT
 - **`zycode-extensions`（RM-4 范围边界显式声明）**：
   - 内置 `web`、`goal`、`subagent` 与原生 `codemode`；第三方扩展统一走 MCP / Out-of-Process JSON-RPC。
   - **`workflow` 不在 `pi-rust` v1 范围内**：`pi-dynamic-workflows`（`workflow` 工具与已保存 Python 工作流）留在 `pi-python`，经 `zycode-daemon` 的双引擎路由继续可用。
-  - **`codemode` 沙箱权衡**：原生内置 QuickJS/Starlark 可实现跨 6 平台零外部依赖硬隔离，但不直接运行异步 Python 脚本；若用户需要执行既有 Python `codemode` 脚本/skill，可选择启用可选 Python Sidecar（须本机安装 Python 解释器，不再是“零依赖”）或将该会话运行在 `pi-python` 引擎上（详见 D4）。
+  - **`codemode` 沙箱权衡**（D4 已定，用 QuickJS，不做 Starlark 与 Python Sidecar；用户，2026-12-09）：原生内置 QuickJS/Starlark 可实现跨 6 平台零外部依赖硬隔离，但不直接运行异步 Python 脚本；若用户需要执行既有 Python `codemode` 脚本/skill，可选择启用可选 Python Sidecar（须本机安装 Python 解释器，不再是“零依赖”）或将该会话运行在 `pi-python` 引擎上（详见 D4）。
 
 ### 4.3 现有 Rust TUI（`tui/`）与 `pi-rust` 紧耦合直连重构路径（RM-6）
 
@@ -717,7 +717,7 @@ flowchart LR
 - **核心交付**：
   1. **M2.1 核心与模型层**：`zycode-llm`（OpenAI / Anthropic / DeepSeek / Gemini，完整满足 Invariants 4–7 与回放变换）+ `zycode-core`（含 `steer` / `follow_up` 队列与事件契约）。
   2. **M2.2 工具与 Harness**：`zycode-tools`（7 工具 + ripgrep 原生库）+ `zycode-harness`（JSONL v3 字节兼容、Compaction、`/btw` 无锁快照、Skills/Templates、Project Trust）。
-  3. **M2.3 安全与生态**：`zycode-safety`（Auto Mode 规则 + 模型分类器 + OS 沙箱）+ `zycode-mcp` + `zycode-extensions`（内置 web/goal/subagent + QuickJS/Starlark `codemode` 沙箱及可选 Python Sidecar；`workflow` 明确留驻 `pi-python`，RM-4）。
+  3. **M2.3 安全与生态**：`zycode-safety`（Auto Mode 规则 + 模型分类器 + OS 沙箱）+ `zycode-mcp` + `zycode-extensions`（内置 web/goal/subagent + QuickJS `codemode` 沙箱（D4 已定）；`workflow` 明确留驻 `pi-python`，RM-4）。
   4. **M2.4 ACP 服务端与 Daemon 接入**：实现 `zycode-acp`，并在独立 `zycode-daemon` 中以**可配置双引擎开关**（`engine = "python" | "rust"`）接入 `pi-rust` v1。
   5. **M2.5 正式性能与质量对比报告（Decision Gate，RM-5）**：
      - 在 §4.1 锁定的固定参考机、冷/温启动 5 次中位数、固定不可变模型 ID × 每题 3 次运行 FrontierHarness 30 条件下，产出《`pi-rust` v1 vs `pi-python` 客观对比报告》；
@@ -783,7 +783,7 @@ flowchart LR
 | **D1** | **PyPI 包名与配置目录（RM-7）** | **已定方案** | 保持 8 个现有 PyPI 包名不变；配置目录三端统一执行 §2.4.1 单一真值规则（`explicit > ZYCODE_HOME > PI_HOME`，移除 `GROK_HOME`，粘性读写回退 + `zycode migrate-home`） | 同步在 PyPI 新发布 `zycode` 元包指向 `pi-agent-cli-lc` |
 | **D2** | **Phase 1 与 Phase 2 推进顺序** | **推荐** | **Pre-Refactor（已完成）→ Phase 0 收尾 → Phase 1（1.0 NSH Spike → 独立 Daemon + NSH 桌面 ADE 跑 `pi-python`）→ Phase 2（`pi-rust` v1 + 预锁定客观门禁）** | 跳过先跑 `pi-python` 的桌面端，等 `pi-rust` v1 门禁完再启动桌面端 |
 | **D3** | **全平台 App 框架选择** | **已选定** | **`longbridge/nsh`（TSX UI + Rust `nshm` 混合模式）**——一套工程输出桌面三端 + 移动双端；重逻辑沉入零 NSH 依赖的 `crates/zycode-client`，经 Phase 1.0 强制 Spike 控险 | 若 Phase 1.0 Spike 暴露不可绕过的原生渲染/IME 硬阻塞，评估回退 Tauri 2 + React 或 Electron（`zycode-daemon` + `zycode-client` 零损失） |
-| **D4** | **`pi-rust` 的 `codemode` 与 `workflow` 边界（RM-4）** | **待 Phase 2 前确认** | `workflow` 留驻 `pi-python`；`pi-rust` 内置 **QuickJS / Starlark** 实现 6 平台零依赖硬隔离，需要运行既有 Python `codemode` 脚本/skill 时可选本地 Python Sidecar（将引入本机 Python 解释器依赖）或切至 `engine = "python"` | 放弃零依赖目标，在 `pi-rust` 中默认要求本机 Python 解释器作为唯一 `codemode` 沙箱 |
+| **D4** | **`pi-rust` 的 `codemode` 与 `workflow` 边界（RM-4）** | **`codemode` 已定（用户，2026-12-09）** | 已定，`pi-rust` 的 `codemode` 用 **QuickJS**（`rquickjs`，在 `pi-rust` 进程内运行，脚本写 JavaScript）；不做 Starlark 与 Python Sidecar；要运行既有 Python `codemode` 脚本或 skill 的项目用 `engine = "python"`（路线 B）（用户，2026-12-09）。`workflow` 留驻 `pi-python`（`pi-rust` v1 计划 §4） | Starlark：没有异常，没有 async，不能并行调用工具。Python Sidecar：带回本机 Python 解释器依赖。Bun：独立程序，不能嵌入；脚本能直接用文件、网络与进程的 API，绕过工具的权限检查；Windows 上 75–85 MB（Bun 1.4 发布文章） |
 | **D5** | **代码仓库形态** | **推荐** | 统一 **Monorepo（`zy1233/zycode`）**，通过 CI `paths` 过滤实现各子系统独立构建与测试 | 拆分为 `zycode`（Rust + NSH App）、`pi-python`（Python SDK）多仓库 |
 | **D6** | **Phase 3 的 TUI 是否保留 ACP 作为唯一接缝（RM-9）** | **已定，否（用户，2026-12-08）** | ACP 不再是 TUI 与 agent 之间唯一的接缝：允许 `tui/` 与 `pi-rust` 直接对接（§4.3 的 `InProcessPiRustBackend`，进程内调用 `zycode-harness`）。`pi-python` 与第三方 agent 仍经 ACP（`ExternalAcpBackend`）；`pi-rust` 仍保留独立的 stdio ACP agent（`pi-rust` 二进制，供 daemon、VS Code 等客户端使用） | 审计 RM-9 推荐的方案，未采用：保留 ACP 作为唯一接缝，`pi-rust` 只作为独立 ACP agent，TUI 不变 |
 
