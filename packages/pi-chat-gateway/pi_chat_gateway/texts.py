@@ -111,12 +111,25 @@ _ZH: Final[dict[str, str]] = {
         "模式：always-approve。这个会话里 agent 的每个工具调用都不再问你，包括 bash。"
         "它在你的电脑上，用你的权限运行。发 /mode ask 切回。"
     ),
+    "mode_set_always_shared": (
+        "模式：always-approve。这个会话里 agent 的每个工具调用都不再问你，包括 bash。"
+        "它在你的电脑上，用你的权限运行。群里其他成员的消息暂时不处理，免得他们写的内容"
+        "不经审批就被执行。发 /mode ask 切回，他们才能再用。"
+    ),
+    "mode_new_session_shared": (
+        "群里可能有别人写过的内容，所以这里换成了一个新会话。旧会话还在：发 /mode ask 之后，"
+        "用 /sessions 和 /resume 找回。"
+    ),
+    "owner_only_now": (
+        "这个会话现在处于 always-approve，只处理所有者的消息。所有者发 /mode ask 之后，"
+        "才能再给它发任务。"
+    ),
+    "resume_refused_always": (
+        "always-approve 开着时，这个群不能恢复别的会话（里面可能有别人写的内容）。先发 /mode ask。"
+    ),
     "mode_always_started": ("这个会话处于 always-approve：工具调用不再问你。发 /mode ask 切回。"),
     "mode_current": "当前模式：{mode}。可选：ask{more}",
     "mode_refused_always": "配置没有允许 always-approve（chat.toml 的 allow_always_approve）。",
-    "mode_refused_always_group": (
-        "always-approve 只能在和机器人的私聊里用。群里别的成员也能给 agent 派任务，审批要留着。"
-    ),
     "mode_refused_auto": "配置没有允许 auto（chat.toml 的 allow_auto）。",
     "mode_unknown": "不认识的模式：{mode}。可选：ask{more}",
     "mode_forced_back": (
@@ -284,16 +297,30 @@ _EN: Final[dict[str, str]] = {
         "bash included. The agent runs on your machine with your permissions. Send /mode ask "
         "to go back."
     ),
+    "mode_set_always_shared": (
+        "Mode: always-approve. No tool call of the agent asks you any more in this session, "
+        "bash included. The agent runs on your machine with your permissions. The messages of "
+        "the other members of this group are not taken for now, so that what they write does "
+        "not run with no question. Send /mode ask to go back; then they can use the bot again."
+    ),
+    "mode_new_session_shared": (
+        "Others in this group may have written in the old session, so this is a new session. "
+        "The old one is still there: after /mode ask, find it with /sessions and /resume."
+    ),
+    "owner_only_now": (
+        "This session is in always-approve now, and it takes the owner's messages only. It "
+        "takes yours again after the owner sends /mode ask."
+    ),
+    "resume_refused_always": (
+        "While always-approve is on, this group cannot resume another session (it may hold "
+        "what others wrote). Send /mode ask first."
+    ),
     "mode_always_started": (
         "This session is in always-approve: no tool call asks you. Send /mode ask to go back."
     ),
     "mode_current": "Mode: {mode}. Choices: ask{more}",
     "mode_refused_always": (
         "always-approve is not allowed by the configuration (allow_always_approve in chat.toml)."
-    ),
-    "mode_refused_always_group": (
-        "always-approve works in the direct chat with the bot only. In a group, other members "
-        "can give the agent tasks too, so the approvals stay."
     ),
     "mode_refused_auto": "auto is not allowed by the configuration (allow_auto in chat.toml).",
     "mode_unknown": "Unknown mode: {mode}. Choices: ask{more}",

@@ -202,11 +202,16 @@ class Gateway:
         if command is not None:
             await self._command(runner, sender, command.name, command.arg, message)
             return
+        if runner.owner_only and not self.auth.is_owner(sender):
+            # The session runs in ``always-approve``, and what this person writes would run with
+            # no question (design 6.2, item 3). Only the owner gives it tasks until ``/mode ask``.
+            await runner.turn_away(sender)
+            return
         if message.has_files:
             await runner.notify(self.t("file_unsupported"), color="orange")
         blocks = await self._blocks(runner, adapter, message)
         if blocks:
-            await runner.submit(blocks, message.message_id, message.text)
+            await runner.submit(blocks, message.message_id, message.text, sender=sender)
 
     async def _pair(self, adapter: PlatformAdapter, message: InboundMessage, code: str) -> None:
         chat = message.chat

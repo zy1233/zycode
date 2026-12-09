@@ -76,13 +76,29 @@ Rule 1 has a switch that only you can turn on. The other rules are fixed, not op
    The gateway is not a sandbox, and a prompt injection can use this path. Use it when the
    questions cost more than they protect (the model writes a different `bash` command each
    time, and you tap dozens of times in one turn). Then:
-   - **Direct chats only.** In a group, the listed `users` give the agent tasks too, and your
-     approval of each call is what stands between them and your machine. A group session
-     starts in `ask`, and `/mode always-approve` there is refused.
+   - **Groups.** In a group where only you talk (`users` is empty, or names you only), the mode
+     works as in a direct chat: you send `/mode always-approve` with the mention. In a group
+     where `users` names other people, they give the agent tasks too, and your approval of each
+     call is what stands between them and your machine. So there:
+     - A session starts in `ask`, also when `start_mode` says `always-approve`. `/mode
+       always-approve` (yours: a member's is refused) is the only way in.
+     - The session is a **new** one, because an older session may hold what a member wrote, and
+       that would run with no question. The old one stays: find it with `/sessions` after
+       `/mode ask`. The session that the mode opened is kept: it comes back as it is after the
+       agent stopped for being idle, and when you send `/mode ask` and `/mode always-approve`
+       again, as long as no member has written in it. The gateway knows that only while it
+       runs: after a restart, `/mode always-approve` opens a new session again.
+     - Until `/mode ask`, the chat takes **your messages only**. A member gets a notice, and
+       nothing of the message reaches the agent (`/status`, `/help`, `/stop` and `/btw` still
+       work for them: none of them runs a tool). `/resume` is refused too.
+     - Where each session is a thread (Feishu, Slack), the mode is for that thread; a thread
+       that someone else starts is a new session in `ask`. On WeCom, a group has one session, so
+       it is the whole group.
    - **One session at a time.** `/mode always-approve` (owner only) puts the session of that
-     chat in the mode, when it is idle; `/mode ask` takes it out. `start_mode =
-     "always-approve"` starts each new session of a direct chat in it, and survives a restart
-     of the gateway (the `/mode` command does not). The gateway opens the session with
+     chat in the mode, when it is idle and nothing waits in its queue; `/mode ask` takes it
+     out. `start_mode = "always-approve"` starts each new session of a direct chat, or of a
+     group where only you talk, in it, and survives a restart of the gateway (the `/mode`
+     command does not). The gateway opens the session with
      `_meta.yoloMode` (X7). It never sends `pi/yolo_mode_changed` (X8), which would move every
      session of an agent process, those of the groups too. A session with messages is opened
      again (the same session, the history stays). A session with no message gets a new session
@@ -346,9 +362,9 @@ any other error of a callback is logged as before.
 ```toml
 [gateway]
 start_mode = "ask"               # ask | auto (needs allow_auto = true) | always-approve (needs
-                                 # allow_always_approve = true; direct chats only; rule 1)
+                                 # allow_always_approve = true; rule 1 says where it applies)
 allow_auto = false
-allow_always_approve = false     # true: /mode always-approve works in a direct chat, and no call asks
+allow_always_approve = false     # true: /mode always-approve works, and no call asks you then
 approval_timeout_minutes = 30
 approvals_in_dm = true
 idle_agent_minutes = 20          # an idle agent process is stopped, and started again when needed
@@ -519,11 +535,15 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   not reach the app, and that a space before the slash makes it a message. The checks of a
   project folder ran on Windows (symbolic links and a junction) and on Linux (symbolic links).
   They did not run on macOS.
-- `always-approve` from the chat (added on 2026-12-09). It is tested with a fake platform, real
-  agents (one that calls `write`, and one with the mock model), and the wire requests of the
-  gateway, on Windows and in WSL (Linux). Not tried: on a live platform, with a real model that
-  runs many `bash` commands in one turn, on macOS, and with an agent that is not this tree's (a
-  bundled one that is older may drop the flag; the gateway then says so and keeps `ask`).
+- `always-approve` from the chat (added on 2026-12-09, for groups the same day). It is tested
+  with a fake platform, real agents (one that calls `write`, and one with the mock model), and
+  the wire requests of the gateway, on Windows and in WSL (Linux). Not tried: on a live
+  platform (a group that has other users, the notices that a member gets, and a thread of
+  Feishu or Slack beside the thread of the owner included), with a real model that runs many
+  `bash` commands in one turn, on macOS, and with an agent that is not this tree's (a bundled
+  one that is older may drop the flag; the gateway then says so and keeps `ask`). The rules
+  for a group with other users (a new session, your messages only, no `/resume`) are the
+  choice of the author and not yet confirmed by you.
 - The credential manager on a real machine: the tests use one in memory (none of them may touch
   the runner's own). Credential Manager on Windows was tried by hand on 2026-12-03: `setup`
   stores, `status` and `run` read, a delete removes, and several entries under the service

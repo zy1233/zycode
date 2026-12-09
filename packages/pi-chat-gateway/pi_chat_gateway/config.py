@@ -94,8 +94,9 @@ class GatewayConfig:
     agent_env: Mapping[str, str] = field(default_factory=dict)
     start_mode: str = "ask"
     allow_auto: bool = False
-    # ``always-approve``: no tool call of the session asks. Off unless the owner turns it on, and
-    # then for direct chats only (``SessionRunner.may_always_approve``).
+    # ``always-approve``: no tool call of the session asks. Off unless the owner turns it on. A
+    # group with other users then takes the owner's messages only while one of its sessions is in
+    # the mode (``SessionRunner.owner_only``).
     allow_always_approve: bool = False
     approval_timeout: float = 30 * 60.0
     approvals_in_dm: bool = True

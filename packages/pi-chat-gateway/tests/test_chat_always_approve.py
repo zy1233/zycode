@@ -1,11 +1,13 @@
-"""``always-approve`` in the chat: the owner turns it on, a direct chat uses it, one session each.
+"""``always-approve`` in the chat: only the owner turns it on, one session each.
 
 The rules under test (design 2026-11-28, decision CG-D4, changed by the owner on 2026-12-09):
 
 - ``allow_always_approve = true`` in ``chat.toml`` allows it; without that nothing in a chat can
   go there (``/mode``, ``start_mode``).
-- Only a direct chat may use it. A group has more people than the owner who give the agent tasks,
-  and their calls need the owner's approval.
+- A direct chat and a group where only the owner talks use it the same way.
+- A group where other people talk too: the owner can turn it on there with ``/mode``, but then the
+  chat takes the owner's messages only, the session is a new one (an older session may hold what
+  they wrote), another session is not resumed, and ``start_mode`` does not apply.
 - A session is opened in it with ``_meta.yoloMode`` (X7), which belongs to that session. The
   gateway never sends the notification ``pi/yolo_mode_changed`` (X8): it moves every session of
   the agent process.
@@ -21,7 +23,10 @@ import json
 from pathlib import Path
 
 import pytest
+from acp.helpers import text_block
 from gateway_support import (
+    OWNER,
+    TENANT,
     T,
     finished_turn,
     make_config,
@@ -31,7 +36,9 @@ from gateway_support import (
 
 from conftest import mock_agent_command, tool_agent_command
 from pi_chat_gateway.backend import AgentProcess
-from pi_chat_gateway.config import ChannelConfig, ProjectConfig
+from pi_chat_gateway.config import ChannelConfig, GatewayConfig, ProjectConfig
+from pi_chat_gateway.identity import Sender
+from pi_chat_gateway.platforms.base import ImageRef
 from pi_chat_gateway.platforms.fake import FakePlatform
 
 MOCK = {"PI_USE_MOCK": "1"}
@@ -127,6 +134,10 @@ async def test_the_chat_cannot_go_into_always_approve_unless_the_config_allows_i
             assert notices_text(platform).count(refused) == count, name
         runner = _runner(gateway, direct=True)
         assert runner.desired_mode == "ask"
+        # What ``/mode`` offers: ``ask`` only. (The whole line: a longer list of modes would hold
+        # this text as its start.)
+        await platform.say("/mode")
+        assert T("mode_current", mode="ask", more="") in platform.sent[-1].text.splitlines()
         await platform.say("write the file")
         await platform.wait_for(lambda: _approval(platform) is not None, 120)  # it still asks
         await platform.tap(_approval(platform).message_id, T("btn_reject"))
@@ -166,8 +177,12 @@ async def test_start_mode_always_approve_needs_the_permission_in_the_config(
         gateway,
         platform,
     ):
-        await platform.say("/new")
+        # No session is open yet: the runner itself starts in ``ask``, and it is not the check of
+        # a session (``_enforce_mode``) that puts it back.
+        await platform.say("/mode")
         runner = _runner(gateway, direct=True)
+        assert (runner.mode, runner.desired_mode) == (None, "ask")
+        await platform.say("/new")
         assert (runner.mode, runner.desired_mode) == ("ask", "ask")
 
 
@@ -418,10 +433,59 @@ async def test_the_mode_command_waits_for_an_idle_session(home: Path, project: P
     assert not (project / "busy.txt").exists()
 
 
-# -- a group is not a direct chat ----------------------------------------------------------------
+# -- a group -------------------------------------------------------------------------------------
+#
+# In a group where only the owner talks, a session is like one of a direct chat. In a group whose
+# ``users`` has someone else, the others give the agent tasks too, and the owner's approval of each
+# call is what stands between them and the machine. The owner may turn the mode on there, and then
+# nothing that they write runs with no question: the chat takes the owner's messages only, the
+# session is a new one, and another session is not resumed.
 
 
-async def test_a_group_never_goes_into_always_approve_and_the_direct_chat_does_not_move_it(
+def _sent_prompts(wire: list[tuple[str, str, object]]) -> list[str]:
+    """The text of each ``session/prompt`` that went to an agent, in order."""
+    return [
+        params["prompt"][0]["text"]
+        for kind, method, params in wire
+        if kind == "request" and method == "session/prompt" and isinstance(params, dict)
+    ]
+
+
+def _session_files(home: Path) -> dict[str, str]:
+    return {
+        path.name: path.read_text(encoding="utf-8") for path in (home / "sessions").glob("*.jsonl")
+    }
+
+
+@pytest.mark.parametrize("users", [frozenset(), frozenset({OWNER})])
+async def test_a_group_where_only_the_owner_talks_is_like_a_direct_chat(
+    home: Path, project: Path, wire, users: frozenset[str]
+):
+    # An empty list, or one that names the owner only: nobody else gives the agent tasks here.
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        start_mode=ALWAYS,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=users),),
+    )
+    async with running_gateway(
+        config, command=tool_agent_command(), agent_env=_write_call("group.txt", "owner only")
+    ) as (gateway, platform):
+        await platform.say("write the file", chat_id=GROUP, is_dm=False, thread_id=THREAD)
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        group = _runner(gateway, direct=False)
+        assert not group.has_other_users and not group.owner_only
+        assert _approval(platform) is None, "no call asked"
+        assert (group.mode, group.desired_mode) == (ALWAYS, ALWAYS), "start_mode applies here"
+    assert (project / "group.txt").read_text(encoding="utf-8") == "owner only"
+    assert _flagged(wire) == ["session/new"]
+    log = _audit(home)
+    assert '"event":"always_approve"' in log and '"group":true' in log and '"others":false' in log
+    _never_x8(wire)
+
+
+async def test_start_mode_does_not_put_a_group_with_other_users_in_always_approve(
     home: Path, project: Path, wire
 ):
     config = make_config(
@@ -434,30 +498,36 @@ async def test_a_group_never_goes_into_always_approve_and_the_direct_chat_does_n
     async with running_gateway(
         config, command=tool_agent_command(), agent_env=_write_call("shared.txt")
     ) as (gateway, platform):
-        # The direct chat is in it: nothing asks.
+        # The direct chat is in the mode: nothing asks.
         await platform.say("write the file")
         await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
         assert _approval(platform) is None
         assert (project / "shared.txt").exists()
         (project / "shared.txt").unlink()
-        # The group, in the same agent process: its session started in ``ask`` and stays there.
+        # The group, in the same agent process, starts in ``ask``: the owner turns the mode on
+        # there with ``/mode``, on purpose.
         await platform.say("/mode", chat_id=GROUP, is_dm=False, thread_id=THREAD)
         group = _runner(gateway, direct=False)
-        assert group.desired_mode == "ask", "start_mode is for direct chats"
+        assert (group.desired_mode, group.owner_only) == ("ask", False)
         await platform.say("write the file", chat_id=GROUP, is_dm=False, thread_id=THREAD)
         await platform.wait_for(lambda: _approval(platform) is not None, 120)
         assert (group.mode, group.desired_mode) == ("ask", "ask")
-        assert not (project / "shared.txt").exists(), "a member's call waited for the owner"
+        assert not (project / "shared.txt").exists(), "the call waited for the owner"
         await platform.tap(_approval(platform).message_id, T("btn_reject"))
         await platform.wait_for(lambda: len(_finished(platform)) == 2, 120)
+        # A member is heard there, as before.
+        await platform.say(
+            "a member asks", user=MEMBER, chat_id=GROUP, is_dm=False, thread_id=THREAD
+        )
+        await platform.wait_for(lambda: len(_finished(platform)) == 3, 120)
         assert (_runner(gateway, direct=True).mode) == ALWAYS
     assert not (project / "shared.txt").exists()
     assert _flagged(wire) == ["session/new"], "only the direct chat's session had the flag"
     _never_x8(wire)
 
 
-async def test_a_group_refuses_the_mode_command_and_a_member_cannot_send_it(
-    home: Path, project: Path
+async def test_the_owner_can_turn_it_on_in_a_group_with_other_users_and_they_are_not_heard(
+    home: Path, project: Path, wire
 ):
     config = make_config(
         home,
@@ -465,49 +535,450 @@ async def test_a_group_refuses_the_mode_command_and_a_member_cannot_send_it(
         allow_always_approve=True,
         channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
     )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
     async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
         gateway,
         platform,
     ):
-        await platform.say("/mode always-approve", chat_id=GROUP, is_dm=False, thread_id=THREAD)
-        assert T("mode_refused_always_group") in notices_text(platform)
-        await platform.say("/mode", chat_id=GROUP, is_dm=False, thread_id=THREAD)
-        # The whole line: a longer list of modes would hold this text as its start.
-        assert T("mode_current", mode="ask", more="") in platform.sent[-1].text.splitlines()
+        # A member works in the group first.
+        await platform.say("what the member wrote", user=MEMBER, **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
         group = _runner(gateway, direct=False)
-        assert group.desired_mode == "ask"
-        # A member is heard in the group, but the mode is the owner's to change.
-        before = notices_text(platform)
-        await platform.say(
-            "/mode always-approve", user=MEMBER, chat_id=GROUP, is_dm=False, thread_id=THREAD
+        older = group.session_id
+        assert group.has_other_users and not group.owner_only
+        # The owner turns the mode on: a new session, and only the owner is heard.
+        await platform.say("/mode always-approve", **where)
+        assert T("mode_set_always_shared") in notices_text(platform)
+        assert T("mode_new_session_shared") in notices_text(platform)
+        assert group.session_id not in ("", older), "what the member wrote is not in the session"
+        assert (group.mode, group.desired_mode, group.owner_only) == (ALWAYS, ALWAYS, True)
+        assert gateway.store.binding(group.key).session_id == group.session_id
+        # A member writes: it does not reach the agent, and the member is told.
+        await platform.say("what the member wants now", user=MEMBER, **where)
+        assert T("owner_only_now") in notices_text(platform)
+        assert len(_finished(platform)) == 1 and not group.busy
+        # What takes no tool still answers a member.
+        await platform.say("/status", user=MEMBER, **where)
+        status = T(
+            "status_line",
+            project="demo",
+            session=group.session_id,
+            mode=ALWAYS,
+            state=T("state_idle"),
         )
-        assert notices_text(platform) == before, "the member got no answer at all"
-        assert group.desired_mode == "ask"
-    assert '"event":"refused"' in _audit(home) and '"command":"mode"' in _audit(home)
-    assert '"event":"always_approve"' not in _audit(home)
+        assert any(status in s.text for s in platform.sent)
+        # The owner writes: it runs, with no question.
+        await platform.say("what the owner wrote", **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 2, 120)
+        files = _session_files(home)
+        (owner_file,) = [text for text in files.values() if "what the owner wrote" in text]
+        assert "what the member wrote" not in owner_file
+        assert "what the member wants now" not in "".join(files.values())
+        # The way back: the others are heard again.
+        await platform.say("/mode ask", **where)
+        assert (group.mode, group.desired_mode, group.owner_only) == ("ask", "ask", False)
+        await platform.say("the member is back", user=MEMBER, **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 3, 120)
+    assert _sent_prompts(wire) == [
+        "what the member wrote",
+        "what the owner wrote",
+        "the member is back",
+    ]
+    assert _flagged(wire) == ["session/new"]
+    log = _audit(home)
+    assert '"reason":"owner_only"' in log and f'"user":"{MEMBER}"' in log
+    assert '"others":true' in log
+    _never_x8(wire)
 
 
-async def test_a_group_session_is_not_opened_with_the_flag_even_if_the_mode_is_forced(
+async def test_a_session_of_a_group_with_other_users_is_resumed_after_a_restart_in_ask(
     home: Path, project: Path, wire
 ):
-    # Defense in depth: no command sets this, so the test sets it. The checks of the runner stand
-    # between the mode it wants and the flag.
+    # Only a session that opens in the mode is renewed. In ``ask`` nothing changes.
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("what the member wrote", user=MEMBER, **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
+        before = _runner(gateway, direct=False).session_id
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("the member is back", user=MEMBER, message_id="om_restart", **where)
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        assert _runner(gateway, direct=False).session_id == before
+    assert _flagged(wire) == []
+
+
+async def test_a_session_of_a_group_with_other_users_is_a_new_one_when_it_opens_in_the_mode(
+    home: Path, project: Path, wire
+):
+    # The mode is set before any session is open (a restart, say). The binding is a session that a
+    # member wrote in; it is not opened in the mode.
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("what the member wrote", user=MEMBER, **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
+        older = _runner(gateway, direct=False).session_id
+    async with running_gateway(
+        config, command=tool_agent_command(), agent_env=_write_call("task.txt", "done")
+    ) as (gateway, platform):
+        # (A new fake platform counts its message ids from one again: the state file knows those.)
+        await platform.say("/mode always-approve", message_id="om_restart_1", **where)
+        group = _runner(gateway, direct=False)
+        assert (group.session_id, group.desired_mode) == ("", ALWAYS), "nothing is open yet"
+        # The chat takes the owner's messages only from the moment that the mode is wanted, also
+        # before a session is open: a session that a member's message opened would be in the mode.
+        await platform.say("what the member wants", user=MEMBER, message_id="om_member", **where)
+        assert T("owner_only_now") in notices_text(platform)
+        assert group.session_id == "" and not group.busy
+        await platform.say("write the task file", message_id="om_restart_2", **where)
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        assert group.session_id not in ("", older), "not the session that the member wrote in"
+        assert (group.mode, group.owner_only) == (ALWAYS, True)
+        assert _approval(platform) is None, "no call asked"
+    assert (project / "task.txt").read_text(encoding="utf-8") == "done"
+    assert _flagged(wire) == ["session/new"], "a new session, and not the binding with the flag"
+    _never_x8(wire)
+
+
+async def test_another_session_is_not_resumed_while_a_group_with_other_users_is_in_the_mode(
+    home: Path, project: Path, wire
+):
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("what the member wrote", user=MEMBER, **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
+        group = _runner(gateway, direct=False)
+        older = group.session_id
+        await platform.say("/mode always-approve", **where)
+        current = group.session_id
+        assert current != older
+        await platform.say("/sessions", **where)
+        await platform.say("/resume 1", **where)
+        assert T("resume_refused_always") in notices_text(platform)
+        assert (group.session_id, group.mode) == (current, ALWAYS)
+        # After the way back it is the owner's choice again.
+        await platform.say("/mode ask", **where)
+        await platform.say("/resume 1", **where)
+        assert group.session_id == older
+    assert _flagged(wire) == ["session/new"]
+
+
+async def test_leaving_and_entering_the_mode_keeps_a_session_that_only_the_owner_wrote_in(
+    home: Path, project: Path, wire
+):
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("what the member wrote", user=MEMBER, **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
+        group = _runner(gateway, direct=False)
+        of_the_member = group.session_id
+        # In: a new session, because the first one may hold what the member wrote.
+        await platform.say("/mode always-approve", **where)
+        of_the_mode = group.session_id
+        assert of_the_mode != of_the_member
+        older = T("mode_new_session_shared")
+        assert notices_text(platform).count(older) == 1
+        await platform.say("what the owner wrote", **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 2, 120)
+        # Out and in again, and only the owner wrote in the session since: the same session.
+        await platform.say("/mode ask", **where)
+        await platform.say("/mode always-approve", **where)
+        assert group.session_id == of_the_mode
+        assert notices_text(platform).count(older) == 1, "no new session, so no such notice"
+        assert (group.mode, group.owner_only) == (ALWAYS, True)
+        # Out, a member writes in it, and in again: a new session.
+        await platform.say("/mode ask", **where)
+        await platform.say("what the member wrote again", user=MEMBER, **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 3, 120)
+        assert group.session_id == of_the_mode
+        await platform.say("/mode always-approve", **where)
+        assert group.session_id not in ("", of_the_mode, of_the_member)
+        assert notices_text(platform).count(older) == 2
+    assert _flagged(wire) == ["session/new", "session/resume", "session/new"]
+    _never_x8(wire)
+
+
+async def test_the_session_that_the_mode_opened_comes_back_after_the_agent_stopped(
+    home: Path, project: Path, wire
+):
+    # An idle agent process is stopped (``idle_agent_minutes``). The session that the mode opened
+    # in a group with other users has only the owner's messages: it is not given up for a new one.
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("/mode always-approve", **where)
+        await platform.say("first", **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
+        group = _runner(gateway, direct=False)
+        session = group.session_id
+        await gateway.pool.drop("demo")
+        await platform.say("second", **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 2, 120)
+        assert group.session_id == session
+        assert (group.mode, group.owner_only) == (ALWAYS, True)
+    assert _flagged(wire) == ["session/new", "session/resume"]
+    assert _sent_prompts(wire) == ["first", "second"]
+
+
+async def test_a_group_where_only_the_owner_talks_may_resume_in_the_mode(
+    home: Path, project: Path, wire
+):
     config = make_config(
         home,
         project,
         allow_always_approve=True,
         channels=(ChannelConfig("fake", GROUP, "demo"),),
     )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("hello", **where)
+        await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
+        group = _runner(gateway, direct=False)
+        older = group.session_id
+        await platform.say("/mode always-approve", **where)
+        assert group.session_id == older and not group.owner_only
+        # Nobody else is in the group: the same words as in a direct chat, and no new session.
+        assert T("mode_set_always") in notices_text(platform)
+        assert T("mode_set_always_shared") not in notices_text(platform)
+        assert T("mode_new_session_shared") not in notices_text(platform)
+        await platform.say("/new", **where)
+        await platform.say("/sessions", **where)
+        await platform.say("/resume 1", **where)
+        assert T("resume_refused_always") not in notices_text(platform)
+        assert (group.session_id, group.mode) == (older, ALWAYS), "opened with the flag"
+    assert _flagged(wire) == ["session/resume", "session/new", "session/resume"]
+
+
+async def test_a_message_that_was_on_its_way_when_the_mode_was_set_is_turned_away(
+    home: Path, project: Path, wire
+):
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("/mode always-approve", **where)
+        group = _runner(gateway, direct=False)
+        assert T("owner_only_now") not in notices_text(platform)
+        # ``Gateway`` looks before it fetches the images of a message. The owner may set the mode
+        # after that look, and before the message reaches the runner: the runner looks again.
+        member = Sender("fake", TENANT, MEMBER)
+        await group.submit([text_block("it came late")], "om_late", "it came late", sender=member)
+        assert T("owner_only_now") in notices_text(platform)
+        assert not group.busy and group.session_id == ""
+        owner = Sender("fake", TENANT, OWNER)
+        await group.submit([text_block("the owner")], "om_owner", "the owner", sender=owner)
+        await platform.wait_for(lambda: len(_finished(platform)) == 1, 120)
+    assert _sent_prompts(wire) == ["the owner"]
+    assert '"reason":"owner_only"' in _audit(home)
+
+
+async def test_a_member_who_is_not_heard_is_turned_away_before_the_images_are_fetched(
+    home: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("/mode always-approve", **where)
+        fetched: list[str] = []
+
+        async def download(image) -> tuple[bytes, str]:
+            fetched.append(image.key)
+            return b"png", "image/png"
+
+        monkeypatch.setattr(platform, "download_image", download)
+        await platform.say("look at this", user=MEMBER, images=(ImageRef("om_img", "k1"),), **where)
+        assert T("owner_only_now") in notices_text(platform)
+        assert fetched == [], "nothing of a person who is not heard is fetched"
+        group = _runner(gateway, direct=False)
+        assert not group.busy and group.session_id == ""
+
+
+async def test_the_mode_command_waits_while_a_message_is_in_the_queue(
+    home: Path, project: Path, wire
+):
+    # A message that waits for the next turn may be from someone whom the mode does not hear.
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("/mode", **where)
+        group = _runner(gateway, direct=False)
+        group.queued.append(([text_block("it waits")], "om_queued"))
+        await platform.say("/mode always-approve", **where)
+        assert T("busy_later") in notices_text(platform)
+        assert (group.desired_mode, group.owner_only) == ("ask", False)
+        group.queued.clear()
+        await platform.say("/mode always-approve", **where)
+        assert (group.desired_mode, group.owner_only) == (ALWAYS, True)
+    assert _flagged(wire) == []
+
+
+async def test_a_session_with_no_message_gets_no_notice_about_an_older_session(
+    home: Path, project: Path, wire
+):
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("/new", **where)  # a session that nobody wrote in
+        group = _runner(gateway, direct=False)
+        blank = group.session_id
+        await platform.say("/mode always-approve", **where)
+        assert T("mode_set_always_shared") in notices_text(platform)
+        assert T("mode_new_session_shared") not in notices_text(platform), "nothing was in it"
+        assert group.session_id not in ("", blank)
+        assert (group.mode, group.owner_only) == (ALWAYS, True)
+    assert _flagged(wire) == ["session/new"]
+
+
+async def test_a_group_that_the_config_does_not_know_counts_as_one_with_other_users(
+    home: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo"),),
+    )
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("/mode", chat_id=GROUP, is_dm=False, thread_id=THREAD)
+        group = _runner(gateway, direct=False)
+        assert not group.has_other_users
+        monkeypatch.setattr(GatewayConfig, "channel", lambda self, platform_id, chat_id: None)
+        assert group.has_other_users
+
+
+async def test_only_the_owner_can_change_the_mode_in_a_group(home: Path, project: Path):
+    config = make_config(
+        home,
+        project,
+        allow_always_approve=True,
+        channels=(ChannelConfig("fake", GROUP, "demo", users=frozenset({MEMBER})),),
+    )
+    where = {"chat_id": GROUP, "is_dm": False, "thread_id": THREAD}
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("/mode", **where)
+        # The whole line: a longer list of modes would hold this text as its start.
+        expected = T("mode_current", mode="ask", more=", always-approve")
+        assert expected in platform.sent[-1].text.splitlines()
+        group = _runner(gateway, direct=False)
+        # A member is heard in the group, but the mode is the owner's to change.
+        before = notices_text(platform)
+        await platform.say("/mode always-approve", user=MEMBER, **where)
+        assert notices_text(platform) == before, "the member got no answer at all"
+        assert group.desired_mode == "ask"
+        await platform.say("/mode always-approve", **where)
+        assert group.desired_mode == ALWAYS
+        before = notices_text(platform)
+        await platform.say("/mode ask", user=MEMBER, **where)
+        assert notices_text(platform) == before and group.desired_mode == ALWAYS
+    log = _audit(home)
+    assert '"event":"refused"' in log and '"command":"mode"' in log
+
+
+# -- a mode that the config does not allow -------------------------------------------------------
+
+
+async def test_a_forced_mode_is_not_flagged_when_the_config_does_not_allow_it(
+    home: Path, project: Path, wire
+):
+    # Defense in depth: no command sets this, so the test sets it. The checks of the runner stand
+    # between the mode it wants and the flag.
+    config = make_config(home, project)  # allow_always_approve is false
     async with running_gateway(
         config, command=tool_agent_command(), agent_env=_write_call("forced.txt")
     ) as (gateway, platform):
-        await platform.say("/mode", chat_id=GROUP, is_dm=False, thread_id=THREAD)
-        group = _runner(gateway, direct=False)
-        group.desired_mode = ALWAYS
-        await platform.say("write the file", chat_id=GROUP, is_dm=False, thread_id=THREAD)
+        await platform.say("/mode")
+        runner = _runner(gateway, direct=True)
+        runner.desired_mode = ALWAYS
+        await platform.say("write the file")
         await platform.wait_for(lambda: _approval(platform) is not None, 120)
-        assert (group.mode, group.desired_mode) == ("ask", "ask")
-        # The owner is not told that the agent "did not go into" a mode that this group never had.
+        assert (runner.mode, runner.desired_mode) == ("ask", "ask")
+        # The owner is not told that the agent "did not go into" a mode that this chat never had.
         assert T("mode_always_failed", mode="ask") not in notices_text(platform)
         await platform.tap(_approval(platform).message_id, T("btn_reject"))
         await platform.wait_for(lambda: finished_turn(platform) is not None, 120)

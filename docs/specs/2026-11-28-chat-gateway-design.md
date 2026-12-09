@@ -24,7 +24,7 @@
 3. **手机上审批。** agent 要运行一个需要确认的工具调用时，所有者的手机收到平台推送，看到完整的命令或代码，点"允许一次"或"拒绝"。
 4. **复用现有能力，不改 agent。** 网关是又一个标准 ACP 客户端，与 VS Code 插件、`zypi` 同级。它用已登记的 X9（steer）与 X10（`/btw`），不新增必需的线上协议项。
 5. **尽量不开公网端口。** 能用长连接的平台（Slack、飞书/Lark、企业微信、钉钉、Google Chat 的 Pub/Sub）一律由网关主动连出。Teams 只能经公网 HTTPS 收消息，网关只在本机开一个入口，公网一侧由用户或组织选隧道或反向代理（§2.5）。
-6. **安全边界不放松。** 审批只认所有者；项目信任永远不在聊天里答"是"；`always-approve` 默认关闭，所有者在 `chat.toml` 里打开后也只用于私聊（§6.2，CG-D4）；平台凭据不进 agent 进程；发到聊天里的内容尽量少，并关闭链接预览。
+6. **安全边界不放松。** 审批只认所有者；项目信任永远不在聊天里答"是"；`always-approve` 默认关闭，所有者在 `chat.toml` 里打开后，也只有所有者能在聊天里切入，群里还有别人时聊天只听所有者的（§6.2，CG-D4）；平台凭据不进 agent 进程；发到聊天里的内容尽量少，并关闭链接预览。
 
 ### 0.2 非目标（v1 不做）
 
@@ -328,7 +328,7 @@ texts.py         # 网关自己的文字，zh 与 en
 | `/sessions`、`/resume`、`/resume <序号>` | 列出本项目的会话（每个带"恢复"按钮），或恢复列表里的第几个 | 所有者 |
 | `/stop` | `session/cancel` | 所有者、发起该回合的白名单用户 |
 | `/btw <问题>`、`/btw end` | X10 旁路问答 | 所有者、白名单用户 |
-| `/mode ask`、`/mode auto` 或 `/mode always-approve` | 按会话切换模式；`auto` 要 `allow_auto`；`always-approve` 要 `allow_always_approve`，只在私聊里，而且要会话空闲（§6.2） | 所有者 |
+| `/mode ask`、`/mode auto` 或 `/mode always-approve` | 按会话切换模式；`auto` 要 `allow_auto`；`always-approve` 要 `allow_always_approve`，私聊和群里都能用，要会话空闲；群里还有别的成员时，聊天在模式开着时只听所有者的（§6.2） | 所有者 |
 | `/model`、`/thinking` | 列出并切换 agent 公布的配置项（`model`、`thought_level`），用 `session/set_config_option` | 所有者 |
 | `/status` | 项目、会话、模型、模式、上下文占比、等待中的审批 | 所有者、白名单用户 |
 | `/help` | 命令列表（加上 agent 公布的命令），和每个不需要参数的命令的按钮；点按钮等于发那条命令，授权照旧 | 任何允许的人 |
@@ -355,13 +355,19 @@ texts.py         # 网关自己的文字，zh 与 en
 2. `auto` 要 `allow_auto = true`。Invariant 9c 说 Auto 不是沙箱：读文件、`grep` 等不问就运行，内容会进模型；在聊天场景里，它们还可能出现在发回聊天的回答里。所以默认不开。
 3. **`always-approve` 是所有者的选择，默认关闭。** 已定，把原来的"永远不能从网关进入"改成下面这样（用户，2026-12-09）。理由是用户在真实使用里报告：一轮对话要点几十次"允许"，模型又偏爱 `bash`，每条命令都不同，逐条审批没法用。规则：
    1. 没有 `allow_always_approve = true`，聊天里的任何会话都进不去：`start_mode = "always-approve"` 使配置校验失败，`/mode always-approve` 被拒绝。
-   2. **只用于私聊。** 群里除了所有者，`users` 里的人也能给 agent 派任务，所有者对每个调用的审批，是他们与开发机之间唯一的一道门。群里的会话总从 `ask` 开始，`/mode always-approve` 在群里被拒绝，`start_mode` 对群不起作用。
+   2. **私聊，以及只有所有者发言的群，都能用；群里还有别人时，另有三条规则。** 已定，群里所有者 @ 机器人也能用 `always-approve`（用户，2026-12-09）。下面的三条规则是实现者的取舍，用户还没有确认。群里除了所有者，`users` 里的别人也能给 agent 派任务；原来，所有者对每个调用的审批，是他们与开发机之间唯一的一道门，模式一开这道门就没了，他们写的每一句话都会不经询问地运行。所以，在 `users` 里除了所有者还有别人的群里：
+      1. 会话总从 `ask` 开始，`start_mode` 对它不起作用；只有所有者发的 `/mode always-approve` 能进（别人发的，照旧被拒绝，没有回答）。只有所有者发言的群（`users` 为空，或只有所有者），规则和私聊一样，`start_mode` 也起作用。
+      2. 进入时，聊天换成一个**新**会话：旧会话里可能有别人写的内容，在这个模式下会被不经询问地执行。旧会话还在；`/mode ask` 之后，用 `/sessions` 与 `/resume` 找回。例外：这个模式自己开的会话，而且之后只有所有者在里面写过（运行器在内存里记着它，别人的消息一进来就清掉）：agent 因空闲停掉后它原样接回，所有者先 `/mode ask` 再 `/mode always-approve` 时也原样接回。网关重启后这个记忆没有了，会换新会话。
+      3. 模式开着的时候（包括所有者已经要了这个模式、但会话还没打开的时候），聊天**只处理所有者的消息**。别人的消息不交给 agent，网关回一条说明，审计日志记一行 `refused`（`reason` 是 `owner_only`）。`/status`、`/help`、`/stop`、`/btw` 照旧可用：它们不运行工具（`/btw` 没有工具）。`/resume` 在模式开着时被拒绝，因为它会接回一个可能有别人内容的会话。所有者发 `/mode ask` 后，别人又能使用。
+      有话题的平台（飞书、Slack）里，模式属于那个话题的会话；别人另开的话题是新会话，从 `ask` 开始。企业微信一个群只有一个会话，所以是整个群。
+      这三条的另一种做法（G）是：模式只对所有者的回合生效，别人的回合照旧审批。它让别人不必停下来，但要在网关里按回合改写审批，排队与 steer 的边界多，会话历史里混着两种来源的内容；没有采用，用户要的话可以再做。
    3. **按会话生效，用 X7。** 网关用 `_meta.yoloMode: true` 打开会话（`session/new`、`session/resume`）。标准的 `session/set_mode` 只收 `ask` 和 `auto`（agent 的决策 D6），所以它只是出去的路：`/mode ask`。网关仍然**从不发 X8**（`pi/yolo_mode_changed`）：它没有会话 id，会移动同一进程里每一个会话，群里的也一样（审计 RM-10）。
-   4. `/mode always-approve` 要会话空闲：重新打开会话会换掉 agent 里的 harness，不能在回合中间做。有消息的会话用 `session/resume` 带标志重新打开，历史不丢；一条消息都没有的会话没有文件（agent 把模型与思考级别的选择压在内存里，到第一条消息才写），agent 把这样的 `resume` 当成"已经打开，什么都不做"，会丢掉标志，所以网关改为开一个带标志的新会话，并把所有者在旧会话里用 `/model`、`/thinking` 选的模型与级别设到新会话上。已知的限制：网关只在自己开的会话上知道它是空的；网关重启后接回的没有消息的会话，被当成有消息的，`/mode always-approve` 会因 agent 丢了标志而失败（所有者会被告知，其他不变）；先发 `/new` 再发 `/mode always-approve`，或用 `start_mode`。有测试固定这个行为（`test_a_blank_session_that_a_restart_brought_back_is_not_taken_for_blank`）。
+   4. `/mode always-approve` 要会话空闲（队列里也没有等待的消息：排队的消息可能来自别人，不能在这个模式里才开始）：重新打开会话会换掉 agent 里的 harness，不能在回合中间做。有消息的会话用 `session/resume` 带标志重新打开，历史不丢；一条消息都没有的会话没有文件（agent 把模型与思考级别的选择压在内存里，到第一条消息才写），agent 把这样的 `resume` 当成"已经打开，什么都不做"，会丢掉标志，所以网关改为开一个带标志的新会话，并把所有者在旧会话里用 `/model`、`/thinking` 选的模型与级别设到新会话上。已知的限制：网关只在自己开的会话上知道它是空的；网关重启后接回的没有消息的会话，被当成有消息的，`/mode always-approve` 会因 agent 丢了标志而失败（所有者会被告知，其他不变）；先发 `/new` 再发 `/mode always-approve`，或用 `start_mode`。有测试固定这个行为（`test_a_blank_session_that_a_restart_brought_back_is_not_taken_for_blank`）。
    5. agent 没有进入这个模式（旧 agent，丢了标志）时，会话停在它有的那个更严的模式；网关告诉所有者，并把聊天改回 `ask`。`agent.toml` 里的 `permission = "always-approve"`，在聊天不想要这个模式时，照旧被切回 `ask`。
    6. 项目信任问题不是工具调用，不受这个模式影响：网关仍然答"否"（§6.3）。
-   7. 审计日志里，每个在这个模式下运行的会话都有一行 `always_approve`（平台、聊天、项目、会话、怎么进入的：`command`、`new` 或 `resumed`）。
-   8. 对用户的说明要写明：这个模式下，agent 在开发机上以所有者的权限运行模型写的每一条命令（包括 `bash`），没有任何询问；它不是沙箱，提示注入也走得通这条路。进入时网关发一条这样的说明，新会话开始时再提醒一次。
+   7. 审计日志里，每个在这个模式下运行的会话都有一行 `always_approve`（平台、聊天、项目、会话、怎么进入的：`command`、`new` 或 `resumed`，是不是群，群里有没有别人）。
+   8. 对用户的说明要写明：这个模式下，agent 在开发机上以所有者的权限运行模型写的每一条命令（包括 `bash`），没有任何询问；它不是沙箱，提示注入也走得通这条路。进入时网关发一条这样的说明（群里还有别人时，再说明别人暂时不被处理、换了新会话），新会话开始时再提醒一次。
+   9. 挡住别人的检查做两次：网关在下载图片之前看一次，会话在拿到自己的锁之后再看一次。模式是在同一把锁下设置的，所以消息在路上时模式被设置，也挡得住（有测试）。
 
 ### 6.3 项目信任
 
@@ -380,7 +386,7 @@ agent 的信任问题也走 `session/request_permission`（`pi_agent_cli/trust_p
 
 ### 6.4 网关永远不做的事
 
-1. 不让群里的会话进入 `always-approve`；没有 `allow_always_approve` 时，不让任何会话进入；不发 X8（§6.2 第 3 条）。
+1. 不让所有者以外的人把会话切进 `always-approve`；没有 `allow_always_approve` 时，不让任何会话进入；群里还有别人时，模式开着就不把别人的消息交给 agent；不发 X8（§6.2 第 3 条）。
 2. 不对信任问题答"是"。
 3. 不用 `-p`（headless）启动 agent。
 4. 不把自己的凭据传给 agent 进程。
@@ -445,9 +451,9 @@ agent 的信任问题也走 `session/request_permission`（`pi_agent_cli/trust_p
 ```toml
 [gateway]
 # agent_command = ["zycode-agent"] # 不写：先找本程序旁边与 PATH 上的 zycode-agent，再用 python -m pi_agent_cli
-start_mode = "ask"               # ask | auto（要 allow_auto = true） | always-approve（要 allow_always_approve = true，只对私聊）
+start_mode = "ask"               # ask | auto（要 allow_auto = true） | always-approve（要 allow_always_approve = true；对还有别人发言的群不起作用）
 allow_auto = false
-allow_always_approve = false     # true：私聊里可以用 /mode always-approve（或 start_mode），之后没有任何调用会问你（§6.2 第 3 条）
+allow_always_approve = false     # true：可以用 /mode always-approve（或 start_mode），之后没有任何调用会问你（§6.2 第 3 条）
 approval_timeout_minutes = 30
 approvals_in_dm = true
 idle_agent_minutes = 20
@@ -547,7 +553,7 @@ v1 只在前台运行，文档给出 systemd 用户单元、launchd 与 Windows 
 | CG-D1 | 平台的先后 | **G1：Slack 与飞书/Lark**（都是长连接、SDK 成熟、有卡片按钮与流式，正好是两类不同的卡片格式，能尽早验证适配器接口）；**G2：Teams 与企业微信**（Teams 要公网入口，企业微信有待核实的限制）；之后钉钉、Google Chat | 先做 Teams（如果它是最主要的用户群） |
 | CG-D2 | 实现语言与位置 | **TypeScript：`apps/chat-gateway/`，共享模块抽到 `clients/core/` 与 `clients/node/`**。理由：四个必须的平台在 Node 上都有官方 SDK，企业微信长连接的官方 SDK 只有 Node 版；能直接复用 VS Code 插件的 `acp-connection.ts`（已有 X9、X10 的客户端调用）与信任问题的识别；与路线图 Phase 1 的 `clients/core` 方向一致 | Python：`packages/pi-chat-gateway/`。Slack、Teams、飞书/Lark、钉钉、Google 都有官方 Python SDK，也能直接用 pytest 与 `tests/_tool_agent.py` 测；但企业微信要用个人项目的 SDK 或自己实现协议，ACP 客户端一侧要再写一份 |
 | CG-D3 | v1 范围 | **个人模式**：一个所有者（可另列审批人），私聊为主，群和频道要绑定 | 一开始就做团队模式（要按用户隔离进程与额度，工作量大很多） |
-| CG-D4 | 权限模式 | **默认 `ask`；`auto` 要 `allow_auto`；`always-approve` 默认关闭，所有者用 `allow_always_approve = true` 打开后，只用于私聊。** 已定，把原来的"`always-approve` 永远不行"改成这样（用户，2026-12-09）：一轮对话要点几十次"允许"，模型偏爱 `bash` 而每条命令都不同，逐条审批没法用。细则见 §6.2 第 3 条 | 允许 `auto` 作为默认；`always-approve` 永远不行（原来的推荐） |
+| CG-D4 | 权限模式 | **默认 `ask`；`auto` 要 `allow_auto`；`always-approve` 默认关闭，所有者用 `allow_always_approve = true` 打开后，私聊与群里都能用；群里还有别人发言时，模式开着，聊天只听所有者的。** 已定，把原来的"`always-approve` 永远不行"改成这样（用户，2026-12-09）：一轮对话要点几十次"允许"，模型偏爱 `bash` 而每条命令都不同，逐条审批没法用。同日又定：群里所有者 @ 机器人也能用（用户，2026-12-09）；这个群里还有别人时的三条规则（新会话、只听所有者、不能 `/resume`）是实现者的取舍，用户未确认。细则见 §6.2 第 3 条 | 允许 `auto` 作为默认；`always-approve` 永远不行（原来的推荐） |
 | CG-D5 | 项目信任 | **聊天里永远自动拒绝**，本机信任后生效（建议作为固定规则，不做成选项） | — |
 | CG-D6 | 工具输出 | **默认不发**；按钮取，只给所有者，进私聊 | 默认发摘要（前若干行） |
 | CG-D7 | 与 Phase 4 的关系 | 办公软件先覆盖手机上的审批与通知；**手机 App 的范围在 Phase 1 之后按使用情况再定** | 照原计划同时做手机 App |
@@ -560,7 +566,7 @@ v1 只在前台运行，文档给出 systemd 用户单元、launchd 与 Windows 
 
 ## 10. 测试计划
 
-**第一版已有的测试**（pytest，`packages/pi-chat-gateway/tests/`，2026-11-28 在 Linux 上 60 个通过）：`test_chat_units.py`（配置、文字表、配对与授权、存储、信任、审批、命令、脱敏与链接、拆分、卡片、agent 的环境）；`test_chat_agent.py`（对着真实 agent：文字回合、允许一次、拒绝与陌生人的点击、超时、信任问题自动拒绝且扩展没有运行、`/proc/<pid>/environ` 里没有凭据、steer 后停止并提示没送达、`/btw` 不写会话文件、`agent.toml` 的 always-approve 被切回 ask、陌生人与配对、重投的事件只处理一次）；`test_chat_feishu.py`（事件与卡片点击的解析、卡片 JSON 2.0、发送、话题回复、更新、表情、图片、在连接线程里应答点击）；`test_chat_cli.py`。2026-12-08 加了命令入口的测试：`test_chat_commands.py`（命令表只有一份、`/help` 的卡片与按钮、`/sessions` 与 `/resume <序号>`、`/project new` 与 `remove` 的每条规则，对着真实的 agent 与内存平台）；`test_chat_slack.py` 的斜杠命令、manifest 与 README 对照；`test_chat_wecom.py` 的帮助卡片。2026-12-09 加了 `test_chat_always_approve.py`（对着真实的 agent：没有 `allow_always_approve` 就进不去；`/mode always-approve` 在会话有消息与没有消息时各走哪条路；`start_mode`；群里拒绝，私聊的会话不影响同一 agent 进程里的群会话；X7 的标志只在要这个模式时出现在请求里；从不发 X8；信任问题仍然答"否"；网关重启后，`start_mode` 的会话带着标志恢复；没有消息的会话换成新会话时，带走所有者选的思考级别；agent 丢了标志时的退路；审计日志）。下面是第二版写的完整计划，没做的部分在后续里程碑里。
+**第一版已有的测试**（pytest，`packages/pi-chat-gateway/tests/`，2026-11-28 在 Linux 上 60 个通过）：`test_chat_units.py`（配置、文字表、配对与授权、存储、信任、审批、命令、脱敏与链接、拆分、卡片、agent 的环境）；`test_chat_agent.py`（对着真实 agent：文字回合、允许一次、拒绝与陌生人的点击、超时、信任问题自动拒绝且扩展没有运行、`/proc/<pid>/environ` 里没有凭据、steer 后停止并提示没送达、`/btw` 不写会话文件、`agent.toml` 的 always-approve 被切回 ask、陌生人与配对、重投的事件只处理一次）；`test_chat_feishu.py`（事件与卡片点击的解析、卡片 JSON 2.0、发送、话题回复、更新、表情、图片、在连接线程里应答点击）；`test_chat_cli.py`。2026-12-08 加了命令入口的测试：`test_chat_commands.py`（命令表只有一份、`/help` 的卡片与按钮、`/sessions` 与 `/resume <序号>`、`/project new` 与 `remove` 的每条规则，对着真实的 agent 与内存平台）；`test_chat_slack.py` 的斜杠命令、manifest 与 README 对照；`test_chat_wecom.py` 的帮助卡片。2026-12-09 加了 `test_chat_always_approve.py`（对着真实的 agent：没有 `allow_always_approve` 就进不去；`/mode always-approve` 在会话有消息与没有消息时各走哪条路；`start_mode`；只有所有者发言的群与私聊一样；群里还有别人时：`start_mode` 不起作用、只有所有者能进、别人（包括在路上的消息与排队的消息）不交给 agent、换成新会话、模式开着时拒绝 `/resume`，私聊的会话不影响同一 agent 进程里的群会话；X7 的标志只在要这个模式时出现在请求里；从不发 X8；信任问题仍然答"否"；网关重启后，`start_mode` 的会话带着标志恢复；没有消息的会话换成新会话时，带走所有者选的思考级别；agent 丢了标志时的退路；审计日志）。下面是第二版写的完整计划，没做的部分在后续里程碑里。
 
 1. **单元测试**（vitest，与 `vscode/` 相同；不联网，不启动 agent）：
    - 配置：拒绝没有 `allow_always_approve` 的 `always-approve`、相对路径、不存在的项目、未知平台、`listen` 不是本机地址、webhook 平台缺少租户或 App ID。

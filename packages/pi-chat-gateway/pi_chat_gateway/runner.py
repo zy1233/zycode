@@ -6,11 +6,12 @@ once per interval; turns each permission request into an approval card; answers 
 trust question with no by itself; and runs ``/btw`` (X10) beside the turn.
 
 The session's permission mode is kept to the one the chat wants (``desired_mode``): ``ask``,
-``auto`` (``allow_auto``), or ``always-approve`` (``allow_always_approve``, and only in a direct
-chat: in a group, other members give the agent tasks, and the approvals are what stands between
-them and the machine). If the agent reports another mode (``agent.toml`` says ``always-approve``,
-say), the runner puts the session back before anything runs, and refuses to use a session it
-cannot put back.
+``auto`` (``allow_auto``), or ``always-approve`` (``allow_always_approve``). In a group with
+other users, the others give the agent tasks too, and the approvals are what stands between them
+and the machine: there the owner can turn ``always-approve`` on, but then the chat takes the
+owner's messages only (``owner_only``). If the agent reports another mode (``agent.toml`` says
+``always-approve``, say), the runner puts the session back before anything runs, and refuses to
+use a session it cannot put back.
 
 The agent takes ``always-approve`` only as a flag of the request that opens the session (X7);
 ``session/set_mode`` takes ``ask`` and ``auto`` only. So the runner opens a session in
@@ -39,7 +40,7 @@ from .approvals import ApprovalBroker, Pending, Resolution, button_options
 from .audit import AuditLog
 from .backend import AgentError, AgentPool, AgentProcess, SessionStart
 from .config import GatewayConfig, ProjectConfig
-from .identity import Authorizer
+from .identity import Authorizer, Sender
 from .platforms.base import Chat, PlatformAdapter
 from .render.cards import Button, Card, approval_cards, notice_card, request_text, turn_card
 from .render.text import Redactor, preview, sanitize, utf8_len
@@ -125,6 +126,11 @@ class SessionRunner:
         # has no file. The agent takes a request to open such a session again as "open already,
         # nothing to do", and drops the mode flag (``_set_always_approve`` needs to know).
         self._blank = False
+        # In a group with other users: the session that this runner opened in ``always-approve``,
+        # and that no one but the owner has written in since (the chat took no one else's
+        # message while the mode was on, and ``submit`` clears this at the first one after it).
+        # It is the one session of such a group that may be opened in the mode again as it is.
+        self._clean_session = ""
         self.config_options: list[Any] = []
         self.commands: list[str] = []
         self.anchor = ""  # the latest message of this chat, to reply to in a thread
@@ -202,17 +208,47 @@ class SessionRunner:
 
     @property
     def may_always_approve(self) -> bool:
-        """Whether this chat may run a session in ``always-approve``: the owner allowed it in
-        ``chat.toml`` (``allow_always_approve``), and the chat is a direct chat. In a group, the
-        listed ``users`` give the agent tasks too, and the owner's approval of each call is what
-        keeps them from the machine."""
-        return self.s.config.allow_always_approve and self.chat.is_dm
+        """Whether a session of this chat may run in ``always-approve``: the owner allowed it in
+        ``chat.toml`` (``allow_always_approve``). Only the owner can switch a chat into it."""
+        return self.s.config.allow_always_approve
+
+    @property
+    def has_other_users(self) -> bool:
+        """Whether people besides the owner may give the agent tasks here: a group whose
+        ``users`` list names someone else. In a direct chat only the owner is heard. A group
+        that the configuration does not know is taken as one that has them."""
+        if self.chat.is_dm:
+            return False
+        channel = self.s.config.channel(self.key.platform, self.chat.chat_id)
+        if channel is None:
+            return True
+        owner = self.s.auth.owner_id(self.key.platform)
+        return any(user != owner for user in channel.users)
+
+    @property
+    def owner_only(self) -> bool:
+        """Whether this chat takes the owner's messages only, for now: a group with other users,
+        while the chat wants ``always-approve`` (``desired_mode``). That is from the moment that
+        the owner sends ``/mode always-approve``, also before a session is open. What the others
+        wrote would run with no question, so it does not reach the agent. (A session that is in
+        the mode while the chat wants another one is put back before it runs: ``_enforce_mode``.)
+        """
+        return self.has_other_users and self.desired_mode == ALWAYS_APPROVE
+
+    def _may_hold_what_others_wrote(self, session_id: str) -> bool:
+        """Whether *session_id* may hold what someone besides the owner wrote. Only a session of a
+        group with other users may, and not the one that this runner opened in the mode and that
+        only the owner has written in since (``_clean_session``)."""
+        return self.has_other_users and not (session_id and session_id == self._clean_session)
 
     def _start_mode(self) -> str:
-        """The mode of a new runner: ``start_mode``, but a chat that may not use
-        ``always-approve`` starts in ``ask`` when ``start_mode`` says it."""
+        """The mode of a new runner: ``start_mode``. A chat that may not use ``always-approve``
+        starts in ``ask`` when ``start_mode`` says it, and so does a group with other users: the
+        owner turns the mode on there with ``/mode``, on purpose."""
         mode = self.s.config.start_mode
-        return "ask" if mode == ALWAYS_APPROVE and not self.may_always_approve else mode
+        if mode == ALWAYS_APPROVE and (not self.may_always_approve or self.has_other_users):
+            return "ask"
+        return mode
 
     def _modes_beside_ask(self) -> str:
         """What ``/mode`` offers after ``ask``, for the texts: ``", auto, always-approve"``."""
@@ -244,7 +280,11 @@ class SessionRunner:
         # ``always-approve`` only if the chat asked for it, and the flag is not sent otherwise.
         always = self.desired_mode == ALWAYS_APPROVE and self.may_always_approve
         binding = self._binding()
-        wanted = "" if fresh else (binding.session_id if binding else "")
+        # In a group with other users, a session that runs in ``always-approve`` is a new one: an
+        # older session may hold what they wrote, and that would run with no question. (Not the
+        # session that this runner opened in the mode: it comes back after the agent stopped.)
+        renew = always and self._may_hold_what_others_wrote(binding.session_id if binding else "")
+        wanted = "" if fresh or renew else (binding.session_id if binding else "")
         if wanted:
             try:
                 start = await agent.resume_session(wanted, always_approve=always)
@@ -263,6 +303,8 @@ class SessionRunner:
         self.session_id = start.session_id
         self.mode = start.mode
         self._blank = opened_new
+        if opened_new and always and self.has_other_users:
+            self._clean_session = start.session_id
         self.config_options = start.config_options
         self.s.router.register(self.session_id, self)
         self._save_binding()
@@ -284,6 +326,8 @@ class SessionRunner:
             project=self.project.name,
             session=self.session_id,
             via=via,
+            group=not self.chat.is_dm,
+            others=self.has_other_users,
         )
 
     async def _enforce_mode(self) -> bool:
@@ -328,9 +372,30 @@ class SessionRunner:
 
     # -- turns ---------------------------------------------------------------------------------
 
-    async def submit(self, blocks: list[Any], message_id: str, text: str) -> None:
+    async def turn_away(self, sender: Sender) -> None:
+        """Tell a person whom this chat does not hear now (``owner_only``), and put it on record."""
+        self.s.audit.write(
+            "refused",
+            platform=sender.platform,
+            user=sender.user_id,
+            chat=self.chat.chat_id,
+            reason="owner_only",
+        )
+        await self.notify(self.t("owner_only_now"), color="orange")
+
+    async def submit(
+        self, blocks: list[Any], message_id: str, text: str, *, sender: Sender
+    ) -> None:
         self.anchor = message_id
         async with self._lock:
+            from_owner = self.s.auth.is_owner(sender)
+            if self.owner_only and not from_owner:
+                # ``Gateway`` looked before it fetched the images of the message. The owner may
+                # have set the mode since then, and the mode is set under this lock.
+                await self.turn_away(sender)
+                return
+            if not from_owner:
+                self._clean_session = ""  # what this person writes goes into the session
             if self.busy:
                 await self._steer(blocks, message_id, text)
                 return
@@ -919,15 +984,19 @@ class SessionRunner:
         The agent takes the mode only as a flag of the request that opens a session (X7), so a
         session that is open is opened again with the flag. That puts a new harness in the place
         of the old one, so it waits for an idle session. The way back is ``/mode ask``.
+
+        Only the owner sends it (``Gateway._command``). In a group with other users the mode has
+        three more rules, so that nothing they write runs with no question: the chat takes the
+        owner's messages only while the mode is on (``owner_only``); the session is a new one,
+        because an older session may hold what they wrote; and ``resume`` is refused.
         """
         if not self.s.config.allow_always_approve:
             await self.notify(self.t("mode_refused_always"), color="orange")
             return
-        if not self.chat.is_dm:
-            await self.notify(self.t("mode_refused_always_group"), color="orange")
-            return
         async with self._lock:
-            if self.busy:
+            # A message that waits for the next turn (``queued``) may be from someone whom the mode
+            # does not hear: it must not start in the mode.
+            if self.busy or self.queued:
                 await self.notify(self.t("busy_later"), color="orange")
                 return
             agent = self.agent
@@ -937,23 +1006,35 @@ class SessionRunner:
                 and agent.alive
                 and self.session_id in agent.sessions
             )
+            shared = self.has_other_users
+            renewed = (
+                live
+                and self.mode != ALWAYS_APPROVE
+                and not self._blank
+                and self._may_hold_what_others_wrote(self.session_id)
+            )
             if live and self.mode != ALWAYS_APPROVE and not await self._reopen_always_approve():
                 return
             self.desired_mode = ALWAYS_APPROVE
             self._audit_always_approve("command")
-            await self.notify(self.t("mode_set_always"), color="orange")
+            await self.notify(
+                self.t("mode_set_always_shared" if shared else "mode_set_always"), color="orange"
+            )
+            if renewed:
+                await self.notify(self.t("mode_new_session_shared"), color="orange")
 
     async def _reopen_always_approve(self) -> bool:
         """Open the live session of this chat again, in ``always-approve``. ``False``: it did not
         go there (the user has been told); the chat keeps the mode it wanted before."""
         agent = self.agent
         assert agent is not None
-        if self._blank:
+        if self._blank or self._may_hold_what_others_wrote(self.session_id):
             # Nothing was written to the session, so it has no file, and the agent would take this
             # request as "open already, nothing to do" and drop the flag. There is nothing in it
             # to keep but the model and the thinking level (the agent holds a choice in memory
             # until the first message): the chat gets a new session (a new binding, a new id),
-            # opened with the flag, and the choice goes to it.
+            # opened with the flag, and the choice goes to it. A group with other users gets a
+            # new session also when the one that is open may hold what they wrote.
             chosen = self._chosen_options()
             previous, self.desired_mode = self.desired_mode, ALWAYS_APPROVE
             if await self.ensure_session(fresh=True, announce=False) and (
@@ -1089,6 +1170,10 @@ class SessionRunner:
         async with self._lock:
             if self.busy:
                 await self.notify(self.t("busy_later"), color="orange")
+                return
+            if self.owner_only:
+                # The session may hold what the others wrote, and it would run in the mode.
+                await self.notify(self.t("resume_refused_always"), color="orange")
                 return
             binding = self._binding()
             now = self.s.clock()

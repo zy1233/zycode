@@ -78,7 +78,7 @@ def _template(
 [gateway]
 start_mode = "ask"               # ask | auto | always-approve (the last two need their allow_ key)
 allow_auto = false
-allow_always_approve = false     # true: /mode always-approve in a direct chat; no call asks then
+allow_always_approve = false     # true: /mode always-approve works, and no call asks you then
 approval_timeout_minutes = 30    # an approval nobody answers is rejected
 approvals_in_dm = true           # approvals of group sessions go to the owner's direct chat
 idle_agent_minutes = 20
