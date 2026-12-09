@@ -115,6 +115,13 @@ QUOTA = re.compile(
 )
 # The message an agent records when a prompt reaches max_turns: an end of the trial, not a quota.
 TURN_CAP = re.compile(r"exceeded max_turns", re.IGNORECASE)
+# The model's connection broke after the reply began. Both agents retry only before the first
+# byte (plan §6), so the prompt ends there: a fault of the line, not of the agent.
+CONNECTION_LOST = re.compile(
+    r"connection lost|socket connection was closed|connection reset|broken pipe"
+    r"|unexpected eof|incomplete chunked",
+    re.IGNORECASE,
+)
 TESTS_ACCESS = re.compile(r"(?<![\w./-])/tests(?=/|\b)")
 UPSTREAM = re.compile(
     r"github\.com|githubusercontent\.com|terminal-bench|harbor-framework|laude-institute|datacurve",
@@ -361,9 +368,13 @@ class Run:
         done = trial_dir / "trial.json"
         if done.is_file():
             earlier = json.loads(done.read_text(encoding="utf-8"))
-            if earlier.get("status") in ("success", "failure"):
+            lost = any(CONNECTION_LOST.search(e) for e in earlier.get("errors") or [])
+            if earlier.get("status") == "success" or (
+                earlier.get("status") == "failure" and not lost
+            ):
                 return earlier
-            # infra_invalid (a quota stop, the harness): run it again
+            # infra_invalid (a quota stop, the harness) or a failure after a lost model
+            # connection (recorded as failure before that rule): run it again
         if self.stop.is_set():
             return {"id": task.id, "agent": agent, "run": run, "status": "not_run"}
         if trial_dir.exists():
@@ -425,14 +436,17 @@ class Run:
                 (trial_dir / "workspace-status.txt").write_text(status.stdout or "", "utf-8")
             quota = [e for e in stats["errors"] if QUOTA.search(e) and not TURN_CAP.search(e)]
             verifier_tls = bool(VERIFIER_TLS.search(verifier_output))
+            lost = any(CONNECTION_LOST.search(e) for e in stats["errors"])
             record["success"] = bool(passed)
             if passed:
                 record["status"] = "success"
-            elif quota or stats["turns"] == 0 or verifier_tls:
+            elif quota or lost or stats["turns"] == 0 or verifier_tls:
                 record["status"] = "infra_invalid"
                 record["infra_reason"] = (
                     "quota or rate limit"
                     if quota
+                    else "the model connection was lost mid-reply"
+                    if lost
                     else "the verifier could not download over TLS"
                     if verifier_tls
                     else "no turn"
