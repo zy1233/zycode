@@ -902,8 +902,17 @@ fn user_texts_of(request: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Read lines until the answer with `id` comes; answer permission questions with `cancelled`.
+/// The answer with `id`: one that `Client::call` has already read while it waited for its own
+/// (the agent may answer a request sent with `send` first), or else the next lines until it
+/// comes. An id given here is not one that `call` has used before.
 async fn answer_of(client: &mut Client, id: i64, within: Duration) -> Value {
+    if let Some(answer) = client
+        .seen
+        .iter()
+        .find(|m| m.get("method").is_none() && m["id"] == id)
+    {
+        return answer.clone();
+    }
     loop {
         let line = tokio::time::timeout(within, client.stdout.next_line())
             .await
