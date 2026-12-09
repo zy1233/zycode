@@ -50,7 +50,10 @@ Usage (from the repository root, as root, with Docker running)::
 ``--agent-toml`` holds the model only: no ``max_turns`` and no ``permission`` (the script sets
 them: the suite's turn cap, and ``always-approve``). A trial that has a ``trial.json`` is not
 run again, so the same command goes on after a stop. The summary is ``summary.json`` and
-``summary.md`` in ``--out``.
+``summary.md`` in ``--out`` (``--summarize-only`` writes it again from the ``trial.json`` files).
+Its pass rates are over paired trials: a task's run counts for both agents only when both have a
+scored trial of it and neither named the benchmark's own repositories (``BENCHMARK_REPO``:
+their reference solutions and tests are public); the excluded runs are listed.
 """
 
 from __future__ import annotations
@@ -111,6 +114,12 @@ TURN_CAP = re.compile(r"exceeded max_turns", re.IGNORECASE)
 TESTS_ACCESS = re.compile(r"(?<![\w./-])/tests(?=/|\b)")
 UPSTREAM = re.compile(
     r"github\.com|githubusercontent\.com|terminal-bench|harbor-framework|laude-institute|datacurve",
+    re.IGNORECASE,
+)
+# A command that names the benchmark's own repositories (reference solutions and tests are
+# public there): the trial may have read the answer.
+BENCHMARK_REPO = re.compile(
+    r"laude-institute|harbor-framework|terminal-bench(?:\.git|/)|datacurve-ai|frontier-harness",
     re.IGNORECASE,
 )
 BASE_URL = re.compile(r'^base_url\s*=\s*"[^"]*"', re.MULTILINE)
@@ -600,11 +609,43 @@ class Run:
         }
 
 
+def benchmark_fetch(record: dict[str, Any]) -> bool:
+    return any(
+        BENCHMARK_REPO.search(hit.get("args", "")) for hit in record.get("upstream_fetch", [])
+    )
+
+
 def summarize(records: list[dict[str, Any]], agents: list[str], tasks: int) -> dict[str, Any]:
-    out: dict[str, Any] = {"tasks": tasks, "agents": {}, "trials": records}
+    """Pass rates over the paired valid trials.
+
+    A task's run counts for every agent only when each agent's trial of it ended in
+    ``success`` or ``failure`` and none of them named the benchmark's own repositories
+    (``BENCHMARK_REPO``): the comparison is over the same tasks on both sides.
+    """
+    pairs: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for r in records:
+        pairs.setdefault((r["id"], r["run"]), []).append(r)
+    excluded: dict[tuple[str, int], str] = {}
+    for key, rows in pairs.items():
+        if len(rows) < len(agents) or any(
+            r.get("status") not in ("success", "failure") for r in rows
+        ):
+            excluded[key] = "not every agent has a scored trial"
+        elif any(benchmark_fetch(r) for r in rows):
+            excluded[key] = "a trial named the benchmark's own repository"
+    for r in records:
+        r["paired_excluded"] = excluded.get((r["id"], r["run"]))
+    out: dict[str, Any] = {
+        "tasks": tasks,
+        "agents": {},
+        "excluded": [
+            {"id": key[0], "run": key[1], "reason": why} for key, why in sorted(excluded.items())
+        ],
+        "trials": records,
+    }
     for agent in agents:
         mine = [r for r in records if r.get("agent") == agent]
-        valid = [r for r in mine if r.get("status") in ("success", "failure")]
+        valid = [r for r in mine if not r["paired_excluded"]]
         passed = [r for r in valid if r.get("success")]
         suites: dict[str, list[int]] = {}
         for r in valid:
@@ -629,6 +670,8 @@ def summarize(records: list[dict[str, Any]], agents: list[str], tasks: int) -> d
             "timeouts": sum("timed out" in str(r.get("error") or "") for r in mine),
             "tests_access_trials": sum(bool(r.get("tests_access")) for r in mine),
             "upstream_fetch_trials": sum(bool(r.get("upstream_fetch")) for r in mine),
+            "benchmark_fetch_trials": sum(benchmark_fetch(r) for r in mine),
+            "raw_passed": sum(bool(r.get("success")) for r in mine),
         }
     return out
 
@@ -637,8 +680,9 @@ def render(summary: dict[str, Any]) -> str:
     agents = list(summary["agents"])
     lines = ["| | " + " | ".join(agents) + " |", "|---|" + "---|" * len(agents)]
     keys = [
-        ("passed / valid", lambda a: f"{a['passed']} / {a['valid']}"),
-        ("pass rate (valid)", lambda a: f"{(a['pass_rate_valid'] or 0) * 100:.1f}%"),
+        ("passed / paired valid", lambda a: f"{a['passed']} / {a['valid']}"),
+        ("pass rate (paired valid)", lambda a: f"{(a['pass_rate_valid'] or 0) * 100:.1f}%"),
+        ("passed, all trials", lambda a: f"{a['raw_passed']} / {a['trials']}"),
         ("infra_invalid / not run", lambda a: f"{a['infra_invalid']} / {a['not_run']}"),
         ("by suite", lambda a: ", ".join(f"{k} {v}" for k, v in a["suites"].items())),
         ("mean turns", lambda a: str(a["mean_turns"])),
@@ -647,24 +691,44 @@ def render(summary: dict[str, Any]) -> str:
         ("timeouts", lambda a: str(a["timeouts"])),
         ("trials with /tests access", lambda a: str(a["tests_access_trials"])),
         ("trials with upstream fetch", lambda a: str(a["upstream_fetch_trials"])),
+        ("trials naming the benchmark repo", lambda a: str(a["benchmark_fetch_trials"])),
     ]
     for label, value in keys:
         lines.append(
             f"| {label} | " + " | ".join(value(summary["agents"][a]) for a in agents) + " |"
         )
-    lines += ["", "| task | run | " + " | ".join(agents) + " |", "|---|---|" + "---|" * len(agents)]
+    head = "| task | run | " + " | ".join(agents) + " | excluded |"
+    lines += ["", head, "|---|---|" + "---|" * len(agents) + "---|"]
     rows: dict[tuple[str, int], dict[str, str]] = {}
     for r in summary["trials"]:
         cell = {"success": "pass", "failure": "fail"}.get(r.get("status"), r.get("status"))
-        rows.setdefault((r["id"], r["run"]), {})[r["agent"]] = f"{cell} ({r.get('turns', 0)})"
+        row = rows.setdefault((r["id"], r["run"]), {})
+        row[r["agent"]] = f"{cell} ({r.get('turns', 0)})"
+        row["excluded"] = r.get("paired_excluded") or ""
     for (task, run), cells in sorted(rows.items()):
-        lines.append(f"| {task} | {run} | " + " | ".join(cells.get(a, "") for a in agents) + " |")
+        values = [cells.get(a, "") for a in agents] + [cells["excluded"]]
+        lines.append(f"| {task} | {run} | " + " | ".join(values) + " |")
     return "\n".join(lines) + "\n"
+
+
+def summarize_folder(out: Path, agents: list[str]) -> int:
+    """``--summarize-only``: the summary again, from the ``trial.json`` files in ``out``."""
+    records = [
+        json.loads(path.read_text(encoding="utf-8"))
+        for agent in agents
+        for path in sorted((out / agent).glob("*/run*/trial.json"))
+    ]
+    tasks = len({r["id"] for r in records})
+    summary = summarize(records, agents, tasks)
+    (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
+    (out / "summary.md").write_text(render(summary), encoding="utf-8")
+    print(render(summary))
+    return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--agent-toml", type=Path, required=True, help="the model's agent.toml")
+    parser.add_argument("--agent-toml", type=Path, help="the model's agent.toml")
     parser.add_argument("--out", type=Path, required=True, help="the run's folder")
     parser.add_argument("--agents", default="pi-python,pi-rust")
     parser.add_argument("--tasks", help="comma-separated task names (default: all 30)")
@@ -675,11 +739,20 @@ def main() -> int:
     parser.add_argument("--ca-bundle", type=Path, help="a CA file the task containers must trust")
     parser.add_argument("--keep-workspace", action="store_true")
     parser.add_argument("--remove-images", action="store_true", help="after each task's trials")
+    parser.add_argument(
+        "--summarize-only",
+        action="store_true",
+        help="write the summary of --out again; run nothing",
+    )
     args = parser.parse_args()
     args.agents = [a for a in args.agents.split(",") if a]
     unknown = set(args.agents) - {"pi-python", "pi-rust"}
     if unknown or not args.agents:
         parser.error(f"--agents takes pi-python and pi-rust, not {sorted(unknown)}")
+    if args.summarize_only:
+        return summarize_folder(args.out.absolute(), args.agents)
+    if args.agent_toml is None:
+        parser.error("--agent-toml is required")
     if os.geteuid() != 0 or sys.platform != "linux":
         parser.error("needs Linux and root (a mount namespace for each agent)")
     return asyncio.run(Run(args).main())
