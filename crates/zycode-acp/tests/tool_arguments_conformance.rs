@@ -3,7 +3,7 @@
 //! The vectors hold what pydantic does in `pi-python` with the arguments of a tool call
 //! (`Model.model_validate`, lax mode): the arguments that the hooks and the tool then get, or the
 //! text of the error. Each case goes through `validate_arguments` of the tool as the agent loop
-//! of `pi-rust` has it: the built-in and web tools, wrapped as a turn wraps them for Auto.
+//! of `pi-rust` has it: the built-in, goal and web tools, wrapped as a turn wraps them for Auto.
 //!
 //! `scripts/gen_tool_argument_vectors.py` writes the file; the Python consumer is
 //! `tests/conformance/tool_arguments/test_tool_arguments_conformance.py`.
@@ -26,6 +26,7 @@ fn vectors() -> Value {
 fn tools() -> Vec<Arc<dyn AgentTool>> {
     let cwd = tempfile::tempdir().unwrap();
     let mut tools = zycode_tools::coding_tools(cwd.path());
+    tools.extend(Arc::new(zycode_acp::goal::Goal::default()).tools());
     tools.extend(zycode_web::web_tools());
     AutoOrdered::wrap(tools, &Arc::new(AutoSession::new(None)))
 }

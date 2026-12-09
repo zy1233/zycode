@@ -11,6 +11,8 @@
   "grep": "GrepParams",
   "find": "FindParams",
   "ls": "LsParams",
+  "goal_update": "GoalUpdateParams",
+  "goal_complete": "GoalCompleteParams",
   "fetch_url": "FetchUrlParams",
   "web_search": "WebSearchParams"
  },
@@ -409,6 +411,112 @@
    "tool": "ls",
    "arguments": true,
    "error": "1 validation error for LsParams\n  Input should be a valid dictionary or instance of LsParams [type=model_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {},
+   "result": {
+    "step_index": null,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {},
+   "result": {
+    "step_index": null,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "extra": 1
+   },
+   "result": {
+    "step_index": null,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": "text",
+   "error": "1 validation error for GoalUpdateParams\n  Input should be a valid dictionary or instance of GoalUpdateParams [type=model_type, input_value='text', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": 1,
+   "error": "1 validation error for GoalUpdateParams\n  Input should be a valid dictionary or instance of GoalUpdateParams [type=model_type, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": [],
+   "error": "1 validation error for GoalUpdateParams\n  Input should be a valid dictionary or instance of GoalUpdateParams [type=model_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": null,
+   "error": "1 validation error for GoalUpdateParams\n  Input should be a valid dictionary or instance of GoalUpdateParams [type=model_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": true,
+   "error": "1 validation error for GoalUpdateParams\n  Input should be a valid dictionary or instance of GoalUpdateParams [type=model_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": "s"
+   },
+   "result": {
+    "summary": "s"
+   }
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {},
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": "s",
+    "extra": 1
+   },
+   "result": {
+    "summary": "s"
+   }
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": "text",
+   "error": "1 validation error for GoalCompleteParams\n  Input should be a valid dictionary or instance of GoalCompleteParams [type=model_type, input_value='text', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": 1,
+   "error": "1 validation error for GoalCompleteParams\n  Input should be a valid dictionary or instance of GoalCompleteParams [type=model_type, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": [],
+   "error": "1 validation error for GoalCompleteParams\n  Input should be a valid dictionary or instance of GoalCompleteParams [type=model_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": null,
+   "error": "1 validation error for GoalCompleteParams\n  Input should be a valid dictionary or instance of GoalCompleteParams [type=model_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": true,
+   "error": "1 validation error for GoalCompleteParams\n  Input should be a valid dictionary or instance of GoalCompleteParams [type=model_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type"
   },
   {
    "tool": "fetch_url",
@@ -2405,6 +2513,403 @@
     "path": null,
     "limit": 0
    }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": null
+   },
+   "result": {
+    "step_index": null,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": []
+   },
+   "error": "1 validation error for GoalUpdateParams\nstep_index\n  Input should be a valid integer [type=int_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": {}
+   },
+   "error": "1 validation error for GoalUpdateParams\nstep_index\n  Input should be a valid integer [type=int_type, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": [
+     1,
+     "a"
+    ]
+   },
+   "error": "1 validation error for GoalUpdateParams\nstep_index\n  Input should be a valid integer [type=int_type, input_value=[1, 'a'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": {
+     "k": [
+      null,
+      true
+     ]
+    }
+   },
+   "error": "1 validation error for GoalUpdateParams\nstep_index\n  Input should be a valid integer [type=int_type, input_value={'k': [None, True]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": "s"
+   },
+   "error": "1 validation error for GoalUpdateParams\nstep_index\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='s', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 3
+   },
+   "result": {
+    "step_index": 3,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 3.5
+   },
+   "error": "1 validation error for GoalUpdateParams\nstep_index\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=3.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_from_float"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": false
+   },
+   "result": {
+    "step_index": 0,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": null
+   },
+   "result": {
+    "step_index": null,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": []
+   },
+   "error": "1 validation error for GoalUpdateParams\ndescription\n  Input should be a valid string [type=string_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": {}
+   },
+   "error": "1 validation error for GoalUpdateParams\ndescription\n  Input should be a valid string [type=string_type, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": [
+     1,
+     "a"
+    ]
+   },
+   "error": "1 validation error for GoalUpdateParams\ndescription\n  Input should be a valid string [type=string_type, input_value=[1, 'a'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": {
+     "k": [
+      null,
+      true
+     ]
+    }
+   },
+   "error": "1 validation error for GoalUpdateParams\ndescription\n  Input should be a valid string [type=string_type, input_value={'k': [None, True]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "s"
+   },
+   "result": {
+    "step_index": null,
+    "description": "s",
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": 3
+   },
+   "error": "1 validation error for GoalUpdateParams\ndescription\n  Input should be a valid string [type=string_type, input_value=3, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": 3.5
+   },
+   "error": "1 validation error for GoalUpdateParams\ndescription\n  Input should be a valid string [type=string_type, input_value=3.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": false
+   },
+   "error": "1 validation error for GoalUpdateParams\ndescription\n  Input should be a valid string [type=string_type, input_value=False, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": null
+   },
+   "result": {
+    "step_index": null,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": []
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": {}
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": [
+     1,
+     "a"
+    ]
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=[1, 'a'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": {
+     "k": [
+      null,
+      true
+     ]
+    }
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value={'k': [None, True]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": "s"
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value='s', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": 3
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=3, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": 3.5
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=3.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "status": false
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=False, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": null
+   },
+   "result": {
+    "step_index": null,
+    "description": null,
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": []
+   },
+   "error": "1 validation error for GoalUpdateParams\ndetails\n  Input should be a valid string [type=string_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": {}
+   },
+   "error": "1 validation error for GoalUpdateParams\ndetails\n  Input should be a valid string [type=string_type, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": [
+     1,
+     "a"
+    ]
+   },
+   "error": "1 validation error for GoalUpdateParams\ndetails\n  Input should be a valid string [type=string_type, input_value=[1, 'a'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": {
+     "k": [
+      null,
+      true
+     ]
+    }
+   },
+   "error": "1 validation error for GoalUpdateParams\ndetails\n  Input should be a valid string [type=string_type, input_value={'k': [None, True]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": "s"
+   },
+   "result": {
+    "step_index": null,
+    "description": null,
+    "status": null,
+    "details": "s"
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": 3
+   },
+   "error": "1 validation error for GoalUpdateParams\ndetails\n  Input should be a valid string [type=string_type, input_value=3, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": 3.5
+   },
+   "error": "1 validation error for GoalUpdateParams\ndetails\n  Input should be a valid string [type=string_type, input_value=3.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "details": false
+   },
+   "error": "1 validation error for GoalUpdateParams\ndetails\n  Input should be a valid string [type=string_type, input_value=False, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": null
+   },
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Input should be a valid string [type=string_type, input_value=None, input_type=NoneType]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": []
+   },
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Input should be a valid string [type=string_type, input_value=[], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": {}
+   },
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Input should be a valid string [type=string_type, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": [
+     1,
+     "a"
+    ]
+   },
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Input should be a valid string [type=string_type, input_value=[1, 'a'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": {
+     "k": [
+      null,
+      true
+     ]
+    }
+   },
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Input should be a valid string [type=string_type, input_value={'k': [None, True]}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": "s"
+   },
+   "result": {
+    "summary": "s"
+   }
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": 3
+   },
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Input should be a valid string [type=string_type, input_value=3, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": 3.5
+   },
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Input should be a valid string [type=string_type, input_value=3.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_complete",
+   "arguments": {
+    "summary": false
+   },
+   "error": "1 validation error for GoalCompleteParams\nsummary\n  Input should be a valid string [type=string_type, input_value=False, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
   },
   {
    "tool": "fetch_url",
@@ -5404,6 +5909,276 @@
     "path": true
    },
    "error": "1 validation error for ReadParams\npath\n  Input should be a valid string [type=string_type, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "pending"
+   },
+   "result": {
+    "step_index": 0,
+    "description": null,
+    "status": "pending",
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "in_progress"
+   },
+   "result": {
+    "step_index": 0,
+    "description": null,
+    "status": "in_progress",
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "done"
+   },
+   "result": {
+    "step_index": 0,
+    "description": null,
+    "status": "done",
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "blocked"
+   },
+   "result": {
+    "step_index": 0,
+    "description": null,
+    "status": "blocked",
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "DONE"
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value='DONE', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "Done"
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value='Done', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": " done"
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=' done', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "done "
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value='done ', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "finished"
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value='finished', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": "in-progress"
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value='in-progress', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": ""
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": 0
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": 1
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=1, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": true
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=True, input_type=bool]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": 1.0
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=1.0, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "step_index": 0,
+    "status": [
+     "done"
+    ]
+   },
+   "error": "1 validation error for GoalUpdateParams\nstatus\n  Input should be 'pending', 'in_progress', 'done' or 'blocked' [type=literal_error, input_value=['done'], input_type=list]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": "0"
+   },
+   "result": {
+    "step_index": 0,
+    "description": "d",
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": " 2 "
+   },
+   "result": {
+    "step_index": 2,
+    "description": "d",
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": "-1"
+   },
+   "result": {
+    "step_index": -1,
+    "description": "d",
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": "1.0"
+   },
+   "result": {
+    "step_index": 1,
+    "description": "d",
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": "x"
+   },
+   "error": "1 validation error for GoalUpdateParams\nstep_index\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='x', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": 0
+   },
+   "result": {
+    "step_index": 0,
+    "description": "d",
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": 0.0
+   },
+   "result": {
+    "step_index": 0,
+    "description": "d",
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": 1.5
+   },
+   "error": "1 validation error for GoalUpdateParams\nstep_index\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float, input_value=1.5, input_type=float]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_from_float"
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": -1
+   },
+   "result": {
+    "step_index": -1,
+    "description": "d",
+    "status": null,
+    "details": null
+   }
+  },
+  {
+   "tool": "goal_update",
+   "arguments": {
+    "description": "d",
+    "step_index": true
+   },
+   "result": {
+    "step_index": 1,
+    "description": "d",
+    "status": null,
+    "details": null
+   }
   },
   {
    "tool": "edit",

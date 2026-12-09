@@ -6,6 +6,7 @@ pub mod btw;
 pub mod config;
 pub mod context_usage;
 pub mod git_context;
+pub mod goal;
 pub mod projection;
 pub mod rpc;
 pub mod system_prompt;

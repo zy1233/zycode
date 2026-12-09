@@ -86,6 +86,8 @@ struct SessionState {
     mcp: Arc<zycode_mcp::Manager>,
     /// The lines of the MCP servers for the user, held until the client knows the session.
     notices: Arc<NoticeGate>,
+    /// `/goal` and its tools (`pi-goal-x`), taken back from the file when the session opens.
+    goal: Arc<crate::goal::Goal>,
 }
 
 /// The lines that the MCP servers of a session send the user (`ExtensionAPI.notify`). A client
@@ -829,6 +831,8 @@ impl Agent {
                 Arc::new(move |text| notices.notify(text)),
             ))
         };
+        // `session_start` of `pi-goal-x`: the last saved goal, if it is still active.
+        let goal = Arc::new(crate::goal::Goal::restored(file.entries()));
         let state = Arc::new(SessionState {
             id: id.clone(),
             cwd,
@@ -852,6 +856,7 @@ impl Agent {
             auto,
             mcp,
             notices,
+            goal,
         });
         let old = self.sessions.lock().unwrap().insert(id, state.clone());
         if let Some(old) = old {
@@ -1512,7 +1517,12 @@ impl Agent {
             let mut steers = state.steers.lock().unwrap();
             steers.phase = RunPhase::Over;
             let mut gone = std::mem::take(&mut steers.taken);
-            gone.append(&mut steers.queue);
+            // A message with no steer id (a reminder of `pi-goal-x`) stays for the next run.
+            let (kept, steered): (Vec<Steer>, Vec<Steer>) = std::mem::take(&mut steers.queue)
+                .into_iter()
+                .partition(|s| s.id.is_empty());
+            steers.queue = kept;
+            gone.extend(steered);
             steers.shown.clear();
             gone.into_iter().map(|s| s.id).collect()
         };
@@ -1524,28 +1534,31 @@ impl Agent {
     /// `abort()` on `session/cancel`: the queue is emptied at once (`queue_update`), and once
     /// the prompt has ended the dropped steers are reported (the `abort` event).
     fn abort_steers(&self, state: &Arc<SessionState>) {
-        let cleared: Vec<String> = std::mem::take(&mut state.steers.lock().unwrap().queue)
-            .into_iter()
-            .map(|s| s.id)
-            .collect();
+        let cleared = std::mem::take(&mut state.steers.lock().unwrap().queue);
         self.send_queue_update(state, None);
         if cleared.is_empty() {
             return;
         }
+        // A reminder of `pi-goal-x` goes too; only the user's steers have an id to report.
+        let cleared: Vec<String> = cleared
+            .into_iter()
+            .map(|s| s.id)
+            .filter(|id| !id.is_empty())
+            .collect();
         let conn = self.conn.clone();
         let state = state.clone();
         tokio::spawn(async move {
             // The prompt holds this lock to its end (`idle_event.wait()`).
             let _idle = state.running.lock().await;
-            conn.notify(
-                "_pi/queue_update",
-                json!({
-                    "sessionId": state.id,
-                    "steer": [],
-                    "clearedByAbort": true,
-                    "clearedSteerIds": cleared,
-                }),
-            );
+            let mut params = json!({
+                "sessionId": state.id,
+                "steer": [],
+                "clearedByAbort": true,
+            });
+            if !cleared.is_empty() {
+                params["clearedSteerIds"] = json!(cleared);
+            }
+            conn.notify("_pi/queue_update", params);
         });
     }
 
@@ -1676,6 +1689,7 @@ impl Agent {
     async fn side_answer(&self, run: &BtwRun) -> Result<BtwResult, RpcError> {
         let state = &run.state;
         let mut tools = zycode_tools::coding_tools(&state.cwd);
+        tools.extend(state.goal.tools());
         tools.extend(zycode_web::web_tools());
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         let kept = state.system_prompt.lock().await.clone();
@@ -1804,13 +1818,16 @@ impl Agent {
         }
     }
 
-    /// `_advertise_commands`: the commands of the session (`/auto-log`, `/mcp`, then
+    /// `_advertise_commands`: the commands of the session (`/auto-log`, `/mcp`, then `/goal`,
     /// `/web_search` and `/fetch_url`, in the order their extensions load), then its skills as
     /// `/skill:<name>` commands, then `/btw` for a client that routes it. The web commands are
     /// passthrough: the prompt goes to the model as it is, which calls the tool.
     fn advertise_commands(&self, state: &SessionState) {
-        let mut seen: HashSet<String> =
-            HashSet::from([LOG_COMMAND.to_string(), zycode_mcp::COMMAND.to_string()]);
+        let mut seen: HashSet<String> = HashSet::from([
+            LOG_COMMAND.to_string(),
+            zycode_mcp::COMMAND.to_string(),
+            crate::goal::COMMAND.to_string(),
+        ]);
         let mut commands = vec![
             json!({
                 "name": LOG_COMMAND,
@@ -1820,6 +1837,11 @@ impl Agent {
             json!({
                 "name": zycode_mcp::COMMAND,
                 "description": zycode_mcp::COMMAND_DESCRIPTION,
+                "input": {"hint": "<args>"},
+            }),
+            json!({
+                "name": crate::goal::COMMAND,
+                "description": crate::goal::COMMAND_DESCRIPTION,
                 "input": {"hint": "<args>"},
             }),
         ];
@@ -1950,7 +1972,7 @@ impl Agent {
         }
         // Auto's model step reads what the user typed (never text of the assistant or a tool).
         state.auto.note_user_message(&text);
-        // `/auto-log` and `/mcp`: commands of the session, answered with no model call
+        // `/auto-log`, `/mcp` and `/goal`: commands of the session, answered with no model call
         // (`dispatch_command`).
         if let Some((name, args)) = slash_command(&text) {
             let output = match name {
@@ -1959,6 +1981,7 @@ impl Agent {
                     self.config().auto.classifier,
                 )),
                 zycode_mcp::COMMAND => Some(state.mcp.command(args).await),
+                crate::goal::COMMAND => Some(state.goal.command(args)),
                 _ => None,
             };
             if let Some(output) = output {
@@ -1970,11 +1993,12 @@ impl Agent {
         let limits = state.auto.limits.clone();
         let limits_for_call: zycode_tools::LimitsForCall =
             Arc::new(move |id: &str| limits.take(id));
-        // The built-in tools, the web tools (`pi-web-access`, an extension that `pi-python`
-        // loads before the MCP servers are ready), then those of the MCP servers that have been
-        // ready, in the order they came (`_put_extension_tool`). While Auto is on, all of them
-        // run one at a time.
+        // The built-in tools, those of `pi-goal-x` and `pi-web-access` (extensions that
+        // `pi-python` loads before the MCP servers are ready), then those of the MCP servers that
+        // have been ready, in the order they came (`_put_extension_tool`). While Auto is on, all
+        // of them run one at a time.
         let mut tools = zycode_tools::coding_tools_with_limits(&state.cwd, Some(limits_for_call));
+        tools.extend(state.goal.tools());
         tools.extend(zycode_web::web_tools());
         tools.extend(state.mcp.tools());
         let tools = AutoOrdered::wrap(tools, &state.auto);
@@ -2075,9 +2099,17 @@ impl Agent {
             token,
         )
         .await;
+        if result.is_err() {
+            // `_emit_run_failure` ends the run with a turn end: `pi-goal-x` checks the goal.
+            self.goal_turn_end(state);
+        }
         self.clear_undelivered_steers(state);
-        // The decisions that no turn end wrote (a run that failed).
+        // The decisions and goal states that no turn end wrote (a run that failed).
         self.write_auto_records(state).await;
+        {
+            let mut inner = state.inner.lock().await;
+            self.write_goal_records(state, &mut inner);
+        }
         if let Err(error) = &result {
             // As the Python `Agent` does: an error message that stops the run, stored and shown.
             let mut failure = zycode_core::AssistantMessage::empty(
@@ -2179,6 +2211,37 @@ impl Agent {
         }
     }
 
+    /// `pi-goal-x` at the end of a turn (`_check_goal_progress`): a goal whose steps are all
+    /// done puts a reminder in the steer queue. It has no steer id, so the client is not shown it
+    /// (`send_message`), and a run that ends before the model saw it leaves it for the next one.
+    fn goal_turn_end(&self, state: &SessionState) {
+        if let Some(text) = state.goal.turn_end() {
+            state.steers.lock().unwrap().queue.push(Steer {
+                id: String::new(),
+                message: user_message(text, Vec::new()),
+            });
+        }
+    }
+
+    /// Write the goal states that wait (`goal_state` custom entries), after those of Auto, as
+    /// the harness flushes its pending writes. A failed write stops the turn.
+    fn write_goal_records(&self, state: &SessionState, inner: &mut SessionInner) {
+        for data in state.goal.take_pending() {
+            if inner.write_error.is_some() {
+                return;
+            }
+            let mut fields = Map::new();
+            fields.insert("customType".into(), crate::goal::ENTRY_TYPE.into());
+            fields.insert("data".into(), data);
+            if let Err(error) = inner.file.append("custom", fields) {
+                inner.write_error = Some(write_error(&state.id, &error));
+                if let Some(token) = state.run.lock().unwrap().as_ref() {
+                    token.cancel();
+                }
+            }
+        }
+    }
+
     /// The records of Auto in this session: what the file holds, then what waits to be written
     /// (`get_custom_entries`).
     async fn auto_records(&self, state: &SessionState) -> Vec<Value> {
@@ -2223,6 +2286,9 @@ impl Agent {
                 self.say(&state.id, &output);
                 self.persist(&state, &mut inner, &Message::Assistant(reply));
             }
+            // The end of this turn (`turn_end`, then the pending writes), as for a model turn.
+            self.goal_turn_end(&state);
+            self.write_goal_records(&state, &mut inner);
         }
         drop(turn);
         if let Some(error) = state.inner.lock().await.write_error.take() {
@@ -2427,7 +2493,10 @@ impl LoopHooks for TurnHooks {
                 return Vec::new();
             }
             let steer = steers.queue.remove(0);
-            steers.taken.push(steer.clone());
+            // A reminder of `pi-goal-x` is not a steer of the user: nothing to show or report.
+            if !steer.id.is_empty() {
+                steers.taken.push(steer.clone());
+            }
             steer.message
         };
         self.agent.send_queue_update(&self.state, None);
@@ -2734,12 +2803,20 @@ impl EventSink for TurnSink {
             if let Message::Assistant(a) = message {
                 self.calls.lock().unwrap().push(a.clone());
             }
-            // The decisions of the turn go to the session file at its end (`pi.auto_decision`).
+            // The hooks of the turn end (`pi-goal-x`), then the pending writes: the decisions of
+            // the turn (`pi.auto_decision`) and the goal states (`goal_state`).
+            self.agent.goal_turn_end(&self.state);
             self.agent.write_auto_records(&self.state).await;
+            {
+                let mut inner = self.state.inner.lock().await;
+                self.agent.write_goal_records(&self.state, &mut inner);
+            }
             self.maybe_auto_compact().await;
         }
         if let AgentEventKind::AgentEnd { .. } = &event.kind {
             self.agent.write_auto_records(&self.state).await;
+            let mut inner = self.state.inner.lock().await;
+            self.agent.write_goal_records(&self.state, &mut inner);
         }
         if let AgentEventKind::MessageEnd { message } = &event.kind {
             if let Message::Assistant(a) = message {

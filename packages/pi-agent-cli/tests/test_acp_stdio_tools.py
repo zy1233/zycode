@@ -719,6 +719,171 @@ async def test_the_decisions_of_auto_are_in_the_session_file_without_the_content
     assert "the tool ran" not in json.dumps(record)
 
 
+# --- /goal (``pi-goal-x``; ``pi-rust`` has it built in) -----------------------------------------
+
+GOAL_SET = (
+    "🎯 Goal set: Build X\n\nI'll break this down into steps and track progress. "
+    "Use the goal_update and goal_complete tools to manage the plan."
+)
+GOAL_REMINDER = "All steps are done for goal: Build X\nCall goal_complete with a summary to finish."
+
+
+def session_entries(home: Path) -> list[dict[str, Any]]:
+    """The entries of the session files of *home*, without their ids and times."""
+    out = []
+    for path in sorted((home / "sessions").glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            entry = json.loads(line)
+            if entry.get("type") in ("message", "custom"):
+                out.append(entry)
+    return out
+
+
+def entry_summary(entry: dict[str, Any]) -> tuple[Any, ...]:
+    """An entry as its kind and the part a test checks: a custom entry's data, a message's
+    role and text (or the name of its tool call)."""
+    if entry["type"] == "custom":
+        return ("custom", entry["customType"], entry["data"])
+    message = entry["message"]
+    parts = []
+    content = message["content"]
+    for block in [content] if isinstance(content, str) else content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif block.get("type") == "text":
+            parts.append(block["text"])
+        elif block.get("type") == "toolCall":
+            parts.append(f"call {block['name']}")
+    return (message["role"], " ".join(parts))
+
+
+async def test_goal_sets_a_goal_reminds_twice_and_comes_back_with_the_session(tmp_path):
+    """``/goal`` is a turn with no model call; ``goal_update`` changes the plan without asking
+    in ``ask`` mode; when every step is done the model is reminded twice (the client does not
+    see the reminders); each change is saved, and a session that opens again has the goal."""
+    call = {
+        "id": "call_goal",
+        "name": "goal_update",
+        "arguments": {"description": "step A", "status": "done"},
+    }
+    client = ToolClient(allow_once)
+    async with tool_agent(tmp_path, client, permission="ask", call=call) as (
+        conn,
+        _process,
+        session_id,
+    ):
+        response = await asyncio.wait_for(
+            conn.prompt(session_id=session_id, prompt=[text_block("/goal  Build X ")]),
+            WIRE_TIMEOUT,
+        )
+        assert response.stop_reason == "end_turn"
+        assert client.agent_text() == GOAL_SET
+        commands = [
+            u
+            for u in client.updates
+            if getattr(u, "session_update", "") == "available_commands_update"
+        ]
+        names = [c.name for c in commands[-1].available_commands]
+        assert "goal" in names
+        assert names.index("goal") > names.index("mcp")
+
+        await prompt_once(conn, session_id)
+    assert not client.requests, "the goal tools are not put to the user"
+    results = [
+        u
+        for u in client.updates
+        if getattr(u, "session_update", "") == "tool_call_update" and u.status == "completed"
+    ]
+    (result,) = results
+    assert result.content[0].content.text == (
+        "Step updated: step A [done]\n\n## Current Goal: Build X\n\n  ✅ [0] step A\n\n"
+        "Progress: 1/1 steps completed"
+    )
+    # The reminders are user messages of the run, not shown: the client sees the two answers.
+    assert client.agent_text() == GOAL_SET + "\nHello from mock\nHello from mock"
+    started = {"description": "Build X", "steps": [], "completed": False, "summary": None}
+    done = {
+        "description": "Build X",
+        "steps": [{"description": "step A", "status": "done"}],
+        "completed": False,
+        "summary": None,
+    }
+    assert [entry_summary(e) for e in session_entries(tmp_path)] == [
+        ("user", "/goal  Build X "),
+        ("assistant", GOAL_SET),
+        ("custom", "goal_state", started),
+        ("user", "go"),
+        ("assistant", "call goal_update"),
+        ("toolResult", result.content[0].content.text),
+        ("custom", "goal_state", done),
+        ("user", GOAL_REMINDER),
+        ("assistant", "Hello from mock"),
+        ("user", GOAL_REMINDER),
+        ("assistant", "Hello from mock"),
+    ]
+
+    again = ToolClient(allow_once)
+    async with tool_agent(tmp_path, again, permission="ask", call=call) as (conn, _process, _new):
+        await asyncio.wait_for(
+            conn.load_session(cwd=str(tmp_path), session_id=session_id, mcp_servers=[]),
+            WIRE_TIMEOUT,
+        )
+        shown = len(again.updates)
+        await asyncio.wait_for(
+            conn.prompt(session_id=session_id, prompt=[text_block("/goal")]), WIRE_TIMEOUT
+        )
+        said = [
+            u.content.text
+            for u in again.updates[shown:]
+            if getattr(u, "session_update", "") == "agent_message_chunk"
+        ]
+        # The opened session counts its reminders from 0. The end of the command turn puts one
+        # in the queue; no run takes it, so the next prompt's run starts with it.
+        await prompt_once(conn, session_id)
+    status = (
+        "Current goal status:\n\n## Current Goal: Build X\n\n  ✅ [0] step A\n\n"
+        "Progress: 1/1 steps completed"
+    )
+    assert said == [status]
+    assert [entry_summary(e) for e in session_entries(tmp_path)][-7:] == [
+        ("user", "/goal"),
+        ("assistant", status),
+        ("user", "go"),
+        ("user", GOAL_REMINDER),
+        ("assistant", "Hello from mock"),
+        ("user", GOAL_REMINDER),
+        ("assistant", "Hello from mock"),
+    ]
+
+
+async def test_goal_complete_ends_the_run_and_the_goal(tmp_path):
+    """``goal_complete`` is the only call of its turn: the run ends without another model call
+    (Invariant 3), and the saved goal is complete."""
+    call = {"id": "call_done", "name": "goal_complete", "arguments": {"summary": "did it"}}
+    client = ToolClient(allow_once)
+    async with tool_agent(tmp_path, client, permission="ask", call=call) as (
+        conn,
+        _process,
+        session_id,
+    ):
+        await asyncio.wait_for(
+            conn.prompt(session_id=session_id, prompt=[text_block("/goal Build X")]),
+            WIRE_TIMEOUT,
+        )
+        response = await prompt_once(conn, session_id)
+    assert response.stop_reason == "end_turn"
+    assert "Hello from mock" not in client.agent_text()
+    entries = [entry_summary(e) for e in session_entries(tmp_path)]
+    assert entries[-2:] == [
+        ("toolResult", "✅ Goal completed: Build X\n\nSummary: did it"),
+        (
+            "custom",
+            "goal_state",
+            {"description": "Build X", "steps": [], "completed": True, "summary": "did it"},
+        ),
+    ]
+
+
 # --- a running tool: needs POSIX processes (``bash``, ``sleep``, ``kill -0``) --------------------
 
 

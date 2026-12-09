@@ -2,8 +2,8 @@
 
 The agent loop gives the hooks and the tool ``validate_tool_arguments(tool, call)``: the tool's
 pydantic model in lax mode. A call that does not pass gets ``str(ValidationError)``. Each case
-goes through the tools as pi-python builds them (the built-in tools and those of
-``pi-web-access``), so a change of a model shows here.
+goes through the tools as pi-python builds them (the built-in tools and those of ``pi-goal-x``
+and ``pi-web-access``), so a change of a model shows here.
 
 ``scripts/gen_tool_argument_vectors.py`` writes the file; the Rust consumer is
 ``crates/zycode-acp/tests/tool_arguments_conformance.rs`` (plan
@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pi_goal_x.goal_state import GoalState
+from pi_goal_x.goal_tool import create_goal_complete_tool, create_goal_update_tool
 from pi_web_access.fetch_url import create_fetch_url_tool
 from pi_web_access.web_search import create_web_search_tool
 from pydantic import ValidationError
@@ -34,7 +36,13 @@ LINK = re.compile(r"https://errors\.pydantic\.dev/[0-9.]+/v/")
 
 def _tools(cwd: Path) -> dict[str, AgentTool]:
     tools: dict[str, AgentTool] = dict(create_all_tools(str(cwd)))
-    for tool in (create_web_search_tool(), create_fetch_url_tool()):
+    goal = GoalState()
+    for tool in (
+        create_goal_update_tool(goal),
+        create_goal_complete_tool(goal),
+        create_web_search_tool(),
+        create_fetch_url_tool(),
+    ):
         tools[tool.name] = tool
     return tools
 

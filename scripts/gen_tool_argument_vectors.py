@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any
 
 import pydantic
+from pi_goal_x.goal_tool import GoalCompleteParams, GoalUpdateParams
 from pi_web_access.fetch_url import FetchUrlParams
 from pi_web_access.web_search import WebSearchParams
 from pydantic import BaseModel, ValidationError
@@ -60,6 +61,8 @@ TOOLS: dict[str, type[BaseModel]] = {
     "grep": GrepParams,
     "find": FindParams,
     "ls": LsParams,
+    "goal_update": GoalUpdateParams,
+    "goal_complete": GoalCompleteParams,
     "fetch_url": FetchUrlParams,
     "web_search": WebSearchParams,
 }
@@ -223,6 +226,8 @@ def _cases() -> list[dict[str, Any]]:
         "grep": {"pattern": "p"},
         "find": {"pattern": "*.py"},
         "ls": {},
+        "goal_update": {},
+        "goal_complete": {"summary": "s"},
         "fetch_url": {"url": "https://example.com/"},
         "web_search": {"query": "q"},
     }
@@ -252,6 +257,27 @@ def _cases() -> list[dict[str, Any]]:
         )
     )
     cases.extend(_with("read", {"path": "a"}, "path", ["", "a b", 7, 7.5, True]))
+    # The Literal field of goal_update: only the exact strings pass.
+    cases.extend(
+        _with(
+            "goal_update",
+            {"step_index": 0},
+            "status",
+            [
+                *("pending", "in_progress", "done", "blocked"),
+                *("DONE", "Done", " done", "done ", "finished", "in-progress", ""),
+                *(0, 1, True, 1.0, ["done"]),
+            ],
+        )
+    )
+    cases.extend(
+        _with(
+            "goal_update",
+            {"description": "d"},
+            "step_index",
+            ["0", " 2 ", "-1", "1.0", "x", 0, 0.0, 1.5, -1, True],
+        )
+    )
     # The list of replacements of edit.
     cases.extend(
         _with(

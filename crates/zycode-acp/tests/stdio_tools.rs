@@ -96,7 +96,8 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
         .iter()
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
-    // The built-in tools, then the web tools (`pi-web-access`).
+    // The built-in tools, then the goal tools (`pi-goal-x`), then the web tools
+    // (`pi-web-access`).
     assert_eq!(
         tools,
         [
@@ -107,6 +108,8 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
             "grep",
             "find",
             "ls",
+            "goal_update",
+            "goal_complete",
             "web_search",
             "fetch_url"
         ]
@@ -1497,6 +1500,8 @@ async fn usage_skills_and_commands_reach_the_client() {
                  "input": {"hint": "<args>"}},
                 {"name": "mcp", "description": "Show the MCP servers of this session (/mcp reconnect <name> to reconnect)",
                  "input": {"hint": "<args>"}},
+                {"name": "goal", "description": "Start goal-driven planning mode: /goal <description>",
+                 "input": {"hint": "<args>"}},
                 {"name": "web_search", "description": "Search the web for real-time information",
                  "input": {"hint": "<args>"}},
                 {"name": "fetch_url", "description": "Fetch and read the contents of a URL",
@@ -1923,7 +1928,10 @@ async fn a_side_question_is_answered_while_a_turn_runs_and_is_not_written() {
         .iter()
         .filter_map(|c| c["name"].as_str())
         .collect();
-    assert_eq!(names, ["auto-log", "mcp", "web_search", "fetch_url", "btw"]);
+    assert_eq!(
+        names,
+        ["auto-log", "mcp", "goal", "web_search", "fetch_url", "btw"]
+    );
 
     start_prompt(&mut client, 99, &session, "go").await;
     wait_for(&mut client, Duration::from_secs(10), is_tool_call).await;

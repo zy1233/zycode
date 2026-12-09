@@ -54,7 +54,9 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         ),
         "find" => ("Find files by glob pattern (respects .gitignore)", &[]),
         "ls" => ("List directory contents", &[]),
-        // The web tools (`pi-web-access`), built in.
+        // The tools of `pi-goal-x` and `pi-web-access`, built in.
+        crate::goal::UPDATE_NAME => (crate::goal::UPDATE_SNIPPET, &crate::goal::GUIDELINES),
+        crate::goal::COMPLETE_NAME => (crate::goal::COMPLETE_SNIPPET, &[]),
         zycode_web::search::NAME => (
             zycode_web::search::PROMPT_SNIPPET,
             &zycode_web::search::PROMPT_GUIDELINES,
@@ -549,6 +551,45 @@ mod tests {
              - Be concise in your responses\n"
         );
         assert!(prompt.contains(&expected), "{prompt}");
+    }
+
+    /// The lines of `pi-goal-x` (its snippets and `GOAL_SYSTEM_GUIDELINES`), as `pi-python`
+    /// writes them for the tools in the order of a turn of `pi-rust`.
+    #[test]
+    fn the_goal_tools_are_listed_and_guided_as_in_pi_python() {
+        let tools = [
+            "read",
+            "bash",
+            "edit",
+            "write",
+            "grep",
+            "find",
+            "ls",
+            "goal_update",
+            "goal_complete",
+            "web_search",
+            "fetch_url",
+        ];
+        let prompt = build_system_prompt(Path::new("/w"), &tools, &PromptOptions::default());
+        assert!(
+            prompt.contains(
+                "- ls: List directory contents\n\
+             - goal_update: Report progress on a goal step (mark as pending/in_progress/done/blocked)\n\
+             - goal_complete: Mark the current goal as completed and provide a summary\n\
+             - web_search: Search the web for real-time information\n"
+            ),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains(
+                "- Use write only for new files or complete rewrites.\n\
+             - Goal mode starts only when the user runs /goal <description>. Call goal_update and goal_complete only while a goal is active.\n\
+             - While a goal is active, break it into discrete, actionable steps and call goal_update after each step (status='blocked' with details when you hit a blocker).\n\
+             - When every step of an active goal is done, call goal_complete with a summary of what was accomplished.\n\
+             - Use web_search when the user asks about current events"
+            ),
+            "{prompt}"
+        );
     }
 
     #[test]
