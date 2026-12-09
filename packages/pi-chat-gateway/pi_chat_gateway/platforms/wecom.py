@@ -25,6 +25,15 @@ The rules of the platform (the long-connection docs, read 2026-11-29), and what 
   stream ends 10 minutes after it started, so the adapter closes it at 9.5 minutes and goes on in
   a new one. Replies and proactive messages share 30 a minute and 1000 an hour per chat: a
   live card takes an update every 2.5 s.
+- A stream changes its own message in place. A message that the adapter sends later (an
+  approval, a notice) stands below it, so the turn would go on above the approvals, and the
+  person would have to scroll up for the result (seen in the first runs on the real platform).
+  So after such a message the next update opens a new stream at the bottom, and the old message
+  becomes a line that points down (``WeComAdapter._stream``). The docs say that the first frame
+  with a new ``stream.id`` makes a new message, and that all replies to one callback use its
+  ``req_id`` (read 2026-12-08). If the platform refuses the new message, the turn goes on in the
+  old one, as before, and the last update tries once more. A stream is not such a message: two
+  live cards in one chat (a turn and a ``/btw``) would else move below each other without end.
 - Buttons are a template card (``button_interaction``): its subtitle holds 112 characters, so
   the whole request goes first as Markdown and the buttons follow. A tap
   (``template_card_event``) may change the card within 5 seconds (``aibot_respond_update_msg``),
@@ -56,6 +65,7 @@ from aibot import WSClient, WSClientOptions
 from ..config import PlatformConfig
 from ..render.cards import Card
 from ..render.text import utf8_len
+from ..texts import Texts
 from .base import (
     Capabilities,
     Chat,
@@ -283,6 +293,8 @@ class _Stream:
     stream_id: str = ""
     started: float = 0.0
     shown: str = ""  # what the current stream shows
+    posted: int = 0  # ``WeComAdapter._posted`` of the chat when the current stream began
+    moved_failed: bool = False  # the last try to go on below a new message did not work
 
 
 def _headers(frame: Mapping[str, Any]) -> dict[str, Any]:
@@ -382,6 +394,9 @@ class WeComAdapter:
         self._loop_handler: Callable[[asyncio.AbstractEventLoop, dict[str, Any]], Any] | None = None
         self._frames: dict[str, tuple[Mapping[str, Any], float]] = {}  # chat -> last callback
         self._streams: dict[str, _Stream] = {}
+        # chat -> the messages that the adapter has sent there, other than stream frames. A
+        # stream that began before the last of them is above it (``_stream``).
+        self._posted: dict[str, int] = {}
         self._cards: dict[str, str] = {}  # task id -> chat
         self._tapped: set[str] = set()  # task ids whose card a tap changed
 
@@ -681,7 +696,16 @@ class WeComAdapter:
             return None
         return entry[0]
 
+    def _note_post(self, chat_id: str) -> None:
+        """Count a message that the adapter sends: it stands below every stream that began before.
+
+        Call it just before the send: the client queues a reply at once, so a stream frame that
+        the adapter sends after this call is queued after the message.
+        """
+        self._posted[chat_id] = self._posted.get(chat_id, 0) + 1
+
     async def _markdown(self, chat_id: str, content: str) -> None:
+        self._note_post(chat_id)
         frame = self._frame_for(chat_id)
         if frame is not None:
             await self._client.reply(
@@ -696,6 +720,7 @@ class WeComAdapter:
         task_id = f"zy{uuid.uuid4().hex}"
         await self._markdown(chat_id, markdown_of(card))  # the whole request, then the buttons
         body = {"msgtype": "template_card", "template_card": template_card(card, task_id)}
+        self._note_post(chat_id)
         frame = self._frame_for(chat_id)
         if frame is not None:
             await self._client.reply(_headers(frame), body)
@@ -726,8 +751,55 @@ class WeComAdapter:
             await self._stream(stream, markdown_of(card), finish=False)
         return LiveCard(ref=ref, interval=LIVE_INTERVAL)
 
+    def _moved_text(self) -> str:
+        """What the old message of a stream says when the turn goes on below it."""
+        texts = getattr(self._sink, "t", None) or Texts()
+        return f"> {texts('stream_moved')}"
+
+    async def _move(self, stream: _Stream, content: str, *, finish: bool, posted: int) -> bool:
+        """Go on in a new stream at the bottom of the chat; the old message points down.
+
+        The new stream replies to the newest callback of the chat, as the approval does: the
+        client sends the replies to one callback in order, so the new message cannot come
+        before the approval. False: it did not work, and the old message goes on as before.
+        """
+        assert stream.frame is not None
+        old_id, old_frame = stream.stream_id, stream.frame
+        frame, new_id = self._frame_for(stream.chat_id) or old_frame, uuid.uuid4().hex
+        try:
+            await self._client.reply_stream(_headers(frame), new_id, content, finish=finish)
+        except Exception:
+            # Nothing else may keep the answer from the person: it shows in the old message,
+            # above the approvals, as before this change. The last update tries once more.
+            logger.warning(
+                "%s: the turn card could not go on below a new message; it stays where it is",
+                self.id,
+                exc_info=True,
+            )
+            stream.posted, stream.moved_failed = posted, True
+            return False
+        stream.stream_id, stream.frame, stream.started = new_id, frame, self._clock()
+        stream.posted, stream.moved_failed, stream.shown = posted, False, content
+        with contextlib.suppress(Exception):  # the old message must not stop the turn
+            await self._client.reply_stream(
+                _headers(old_frame), old_id, self._moved_text(), finish=True
+            )
+        return True
+
     async def _stream(self, stream: _Stream, content: str, *, finish: bool) -> None:
         assert stream.frame is not None
+        posted = self._posted.get(stream.chat_id, 0)
+        # A message of the adapter (an approval, a notice) came into the chat after this stream
+        # began, so the stream is above it. The turn would go on up there, and its result would
+        # be out of sight, above the approvals. So the turn goes on in a new stream at the
+        # bottom. After a failed move, only the last update tries again.
+        below = posted != stream.posted or (finish and stream.moved_failed)
+        if (
+            stream.stream_id
+            and below
+            and await self._move(stream, content, finish=finish, posted=posted)
+        ):
+            return
         if not stream.stream_id or self._clock() - stream.started > STREAM_SECONDS:
             if stream.stream_id:
                 # The platform ends a stream after some minutes: close this one with what it
@@ -736,6 +808,7 @@ class WeComAdapter:
                     _headers(stream.frame), stream.stream_id, stream.shown, finish=True
                 )
             stream.stream_id, stream.started = uuid.uuid4().hex, self._clock()
+            stream.posted = posted
         await self._client.reply_stream(
             _headers(stream.frame), stream.stream_id, content, finish=finish
         )
@@ -760,6 +833,12 @@ class WeComAdapter:
             # A card changes only within 5 s of a tap: a timeout or a cancel is a line instead.
             text = "\n\n".join(part for part in (f"**{card.title}**", *card.blocks[-1:]) if part)
             await self._markdown(chat_id, _fit(text))
+
+    def posted_after(self, ref: str) -> bool:
+        # ``False`` on purpose: ``_stream`` goes on in a new stream below a later message by
+        # itself, because a stream is tied to a callback and must answer the newest one. If the
+        # runner moved the card too, a turn would move twice.
+        return False
 
     async def react(self, message_id: str, reaction: str) -> None:
         raise NotImplementedError("WeCom has no reactions")  # the runner sends a line instead

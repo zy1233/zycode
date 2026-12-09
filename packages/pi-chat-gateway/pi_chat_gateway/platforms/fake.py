@@ -52,6 +52,9 @@ class FakePlatform:
         self._ids = itertools.count(1)
         self.changed = asyncio.Event()
         self.live_interval: float | None = None  # what send_live_card says a live card takes
+        # A test of the move below a later message turns this on: ``posted_after`` says ``False``
+        # until then, so that a test of something else sees the turn card where it began.
+        self.track_posts = False
 
     async def start(self, sink: InboundSink) -> None:
         self.sink = sink
@@ -87,6 +90,22 @@ class FakePlatform:
                 self.changed.set()
                 return
         raise KeyError(message_id)
+
+    def posted_after(self, ref: str) -> bool:
+        """With ``track_posts``: a card went into the chat (and thread) of the live card *ref*
+        after it did. A live card is no such card, and a card to a user (no chat) is not either."""
+        if not self.track_posts:
+            return False
+        index = next((i for i, s in enumerate(self.sent) if s.message_id == ref), None)
+        chat = self.sent[index].chat if index is not None else None
+        if index is None or chat is None:
+            return False
+        return any(
+            s.chat is not None
+            and (s.chat.chat_id, s.chat.thread_id) == (chat.chat_id, chat.thread_id)
+            and not s.live
+            for s in self.sent[index + 1 :]
+        )
 
     async def react(self, message_id: str, reaction: str) -> None:
         self.reactions.append((message_id, reaction))

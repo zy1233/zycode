@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import stat
 import sys
 import tomllib
@@ -75,6 +76,62 @@ def test_pair_unpair_and_status(home: Path, project: Path, capsys: pytest.Captur
     with pytest.raises(SystemExit) as done:
         cli.main(["unpair"])
     assert done.value.code == 0 and Store(home).owner("feishu") is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "prefixed"), [("slack", True), ("feishu", False), ("wecom", False)]
+)
+def test_pair_names_the_command_that_the_platform_lets_through(
+    home: Path, project: Path, capsys: pytest.CaptureFixture[str], kind: str, prefixed: bool
+):
+    domain = "feishu" if kind == "feishu" else ""
+    (home / "chat.toml").write_text(cli._template("demo", project, kind, domain, kind), "utf-8")
+    with pytest.raises(SystemExit) as done:
+        cli.main(["pair"])
+    printed = capsys.readouterr().out
+    assert done.value.code == 0
+    if prefixed:
+        # Slack takes a message that starts with "/" for a command of its own.
+        assert re.search(r"^\s+/zycode-pair \S+-\S+$", printed, re.M)
+        assert re.search(r'" /pair \S+-\S+"', printed), "or a space before the slash"
+    else:
+        assert re.search(r"^\s+/pair \S+-\S+$", printed, re.M) and "zycode-pair" not in printed
+
+
+def test_status_names_the_projects_root_and_the_projects_made_in_the_chat(
+    home: Path, project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    root = tmp_path / "root"
+    root.mkdir()
+    _setup_files(home, project)
+    path = home / "chat.toml"
+    text = path.read_text("utf-8")
+    assert "# projects_root" in text, "the template shows the setting"
+    path.write_text(
+        text.replace(
+            '# projects_root = "/absolute/folder"', f"projects_root = {cli._toml_string(str(root))}"
+        ),
+        "utf-8",
+    )
+    assert load_config(home).projects_root == root.resolve(), "the line of the template works"
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        cli.main(["status"])
+    assert f"projects root: {root.resolve()}" in capsys.readouterr().out
+    Store(home).add_chat_project("alpha", str(root / "alpha"), 1.0)
+    with pytest.raises(SystemExit):
+        cli.main(["status"])
+    printed = capsys.readouterr().out
+    assert f"project alpha: {root / 'alpha'} (made in the chat)" in printed
+
+
+def test_status_says_nothing_of_a_root_that_is_not_set(
+    home: Path, project: Path, capsys: pytest.CaptureFixture[str]
+):
+    _setup_files(home, project)
+    with pytest.raises(SystemExit):
+        cli.main(["status"])
+    assert "projects root" not in capsys.readouterr().out
 
 
 def test_a_missing_configuration_is_a_clear_error(home: Path, capsys: pytest.CaptureFixture[str]):

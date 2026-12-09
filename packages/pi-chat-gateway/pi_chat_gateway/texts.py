@@ -25,6 +25,7 @@ _ZH: Final[dict[str, str]] = {
     "tools_more": "……另有 {count} 个工具调用",
     "answer_continued": "（回答较长，后半部分见下面的消息）",
     "answer_part": "（续 {index}/{total}）",
+    "stream_moved": "↓ 进展和结果在下面的新消息里",
     "footer": "用量 {used}",
     "footer_context": "上下文 {used}/{size}",
     "stop_max_tokens": "回答达到长度上限，被截断",
@@ -66,9 +67,37 @@ _ZH: Final[dict[str, str]] = {
     "unknown_project": "没有这个项目：{name}。可选：{names}",
     "project_set": "项目：{name}。之后的消息在这个项目里开新会话。",
     "project_fixed": "这个群绑定的项目是 {name}，不能切换。",
+    "projects_list": "项目：\n{lines}",
+    "project_mark_current": "（当前）",
+    "project_mark_chat": "（聊天里新建）",
+    "project_usage": "用法：/project <名字> 切换；/project new <名字> 新建；/project remove <名字> 取消登记。",
+    "project_new_off": (
+        "聊天里不能新建项目。要打开它，请在本机 chat.toml 的 [gateway] 里设置 "
+        "projects_root（一个已有的文件夹），再重启网关。"
+    ),
+    "project_name_bad": (
+        "项目名只能用字母、数字、下划线和短横线，以字母或数字开头，最长 40 个字符；"
+        "new、remove 这类词不能用。"
+    ),
+    "project_exists": "已经有叫 {name} 的项目。",
+    "project_created": "已新建项目 {name}。",
+    "project_adopted": "项目根目录下已经有叫 {name} 的文件夹，已把它登记为项目。",
+    "project_path_bad": (
+        "没有登记 {name}：项目根目录下的这个名字不是一个普通文件夹"
+        "（它可能是文件，或是指向别处的链接）。"
+    ),
+    "project_create_failed": "没有新建项目 {name}：{error}",
+    "project_removed": "已取消登记项目 {name}。它的文件夹和里面的文件都没有动。",
+    "project_remove_config": "{name} 写在 chat.toml 里，聊天里不能取消登记。要去掉它，请在本机改 chat.toml。",
+    "project_remove_unknown": "聊天里新建的项目中没有 {name}。",
+    "project_in_use": "项目 {name} 里有任务在运行，请等它结束后再取消登记。",
     "resume_title": "选择要恢复的会话",
     "resume_none": "这个项目还没有会话。",
     "resume_recent": "（10 分钟内有改动，可能正在别处使用）",
+    "resume_current": "（当前）",
+    "resume_hint": "也可以发 /resume <序号> 恢复。",
+    "resume_no_list": "先发 /sessions 看会话列表，再用 /resume <序号> 恢复。",
+    "resume_bad_number": "没有第 {number} 个会话。可选：1 到 {count}。",
     "resume_button": "恢复",
     "resume_done": "已恢复会话：{title}",
     "resume_failed": "没有恢复这个会话：{error}",
@@ -78,14 +107,38 @@ _ZH: Final[dict[str, str]] = {
     "btw_unsupported": "这个 agent 不支持 /btw（需要 1.2.0 或更新的版本）。",
     "btw_failed": "旁路问答出错：{error}",
     "mode_set": "模式：{mode}",
-    "mode_current": "当前模式：{mode}。可选：ask{auto}",
-    "mode_refused_always": "聊天里不能进入 always-approve。",
+    "mode_set_always": (
+        "模式：always-approve。这个会话里 agent 的每个工具调用都不再问你，包括 bash。"
+        "它在你的电脑上，用你的权限运行。发 /mode ask 切回。"
+    ),
+    "mode_set_always_shared": (
+        "模式：always-approve。这个会话里 agent 的每个工具调用都不再问你，包括 bash。"
+        "它在你的电脑上，用你的权限运行。群里其他成员的消息暂时不处理，免得他们写的内容"
+        "不经审批就被执行。发 /mode ask 切回，他们才能再用。"
+    ),
+    "mode_new_session_shared": (
+        "群里可能有别人写过的内容，所以这里换成了一个新会话。旧会话还在：发 /mode ask 之后，"
+        "用 /sessions 和 /resume 找回。"
+    ),
+    "owner_only_now": (
+        "这个会话现在处于 always-approve，只处理所有者的消息。所有者发 /mode ask 之后，"
+        "才能再给它发任务。"
+    ),
+    "resume_refused_always": (
+        "always-approve 开着时，这个群不能恢复别的会话（里面可能有别人写的内容）。先发 /mode ask。"
+    ),
+    "mode_always_started": ("这个会话处于 always-approve：工具调用不再问你。发 /mode ask 切回。"),
+    "mode_current": "当前模式：{mode}。可选：ask{more}",
+    "mode_refused_always": "配置没有允许 always-approve（chat.toml 的 allow_always_approve）。",
     "mode_refused_auto": "配置没有允许 auto（chat.toml 的 allow_auto）。",
-    "mode_unknown": "不认识的模式：{mode}。可选：ask{auto}",
-    "mode_forced_back": "会话处于 {mode}，网关已把它切回 {target}。聊天里只用 ask 或 auto。",
+    "mode_unknown": "不认识的模式：{mode}。可选：ask{more}",
+    "mode_forced_back": (
+        "会话处于 {mode}，网关已把它切回 {target}。聊天会话的模式由 /mode 和 chat.toml 决定。"
+    ),
     "mode_unsafe": "会话处于 {mode}，而且没能切换到 {target}，所以没有把消息交给它。",
     "mode_unknown_value": "未知模式",
     "mode_change_failed": "没能把会话切换到 {target}，它仍处于 {mode}。",
+    "mode_always_failed": ("agent 没有进入 always-approve，会话处于 {mode}，工具调用仍会问你。"),
     "option_list": "{label}：{current}。可选：{values}",
     "option_set": "{label}：{value}",
     "option_missing": "这个 agent 没有公布 {label} 配置项。",
@@ -96,11 +149,26 @@ _ZH: Final[dict[str, str]] = {
     "state_idle": "空闲",
     "state_busy": "运行中",
     "session_none": "（还没有）",
+    "help_title": "命令",
+    "help_hint": "点下面的按钮，或直接发命令：",
     "help": (
         "直接发消息就是给 agent 派任务；任务进行中再发一条会作为补充（steer）交给它。\n"
-        "/new 开新会话 · /project <名字> 选项目 · /resume 恢复会话 · /stop 停止\n"
+        "/new 开新会话 · /sessions 会话列表 · /resume <序号> 恢复会话 · /stop 停止\n"
+        "/projects 项目列表 · /project <名字> 选项目 · /project new <名字> 新建 · "
+        "/project remove <名字> 取消登记\n"
         "/btw <问题> 旁路提问（不进入会话） · /mode ask|auto · /model · /thinking · /status"
     ),
+    "btn_cmd_new": "新会话",
+    "btn_cmd_stop": "停止",
+    "btn_cmd_status": "状态",
+    "btn_cmd_sessions": "会话列表",
+    "btn_cmd_projects": "项目列表",
+    "btn_cmd_model": "模型",
+    "tap_command_ok": "已发送",
+    "slash_not_here": (
+        "这个命令要在和应用的私聊里用。在频道里，先 @ 本应用，再写命令，例如：@应用 /status"
+    ),
+    "slash_unknown": "不认识的命令：{command}",
     "help_agent_commands": "agent 的命令：{commands}",
     "pair_ok": "已配对：你是这个机器人的所有者。",
     "pair_bad": "配对码不对或已过期。请在本机运行 zycode-chat pair 取一个新的。",
@@ -133,6 +201,7 @@ _EN: Final[dict[str, str]] = {
     "tools_more": "... and {count} more tool calls",
     "answer_continued": "(The answer is long: the rest is in the messages below.)",
     "answer_part": "(part {index}/{total})",
+    "stream_moved": "↓ The progress and the result are in the new message below",
     "footer": "usage {used}",
     "footer_context": "context {used}/{size}",
     "stop_max_tokens": "The answer hit the length limit and was cut",
@@ -178,9 +247,42 @@ _EN: Final[dict[str, str]] = {
     "unknown_project": "No such project: {name}. Choices: {names}",
     "project_set": "Project: {name}. The next message starts a session there.",
     "project_fixed": "This group is bound to the project {name}; it cannot change.",
+    "projects_list": "Projects:\n{lines}",
+    "project_mark_current": "(current)",
+    "project_mark_chat": "(made in the chat)",
+    "project_usage": (
+        "Usage: /project <name> switches; /project new <name> makes one; "
+        "/project remove <name> forgets one."
+    ),
+    "project_new_off": (
+        "The chat cannot make projects. To allow it, set projects_root (a folder that exists) "
+        "under [gateway] in chat.toml on the machine, and restart the gateway."
+    ),
+    "project_name_bad": (
+        "A project name has letters, digits, _ and - only, starts with a letter or a digit, "
+        "and has 40 characters at most. Words such as new and remove are not allowed."
+    ),
+    "project_exists": "A project named {name} exists already.",
+    "project_created": "Made the project {name}.",
+    "project_adopted": "The project root has a folder named {name} already. It is now a project.",
+    "project_path_bad": (
+        "{name} was not made a project: in the project root, that name is not a plain folder "
+        "(it may be a file, or a link that leads elsewhere)."
+    ),
+    "project_create_failed": "Could not make the project {name}: {error}",
+    "project_removed": "Forgot the project {name}. Its folder and the files in it are untouched.",
+    "project_remove_config": (
+        "{name} is in chat.toml. The chat cannot forget it; edit chat.toml on the machine."
+    ),
+    "project_remove_unknown": "No project that the chat made is called {name}.",
+    "project_in_use": "A task runs in the project {name}. Forget it after the task ends.",
     "resume_title": "Pick a session to resume",
     "resume_none": "This project has no sessions yet.",
     "resume_recent": "(changed in the last 10 minutes: it may be open elsewhere)",
+    "resume_current": "(current)",
+    "resume_hint": "You can also send /resume <number>.",
+    "resume_no_list": "Send /sessions for the list first, then /resume <number>.",
+    "resume_bad_number": "There is no session {number}. Choose 1 to {count}.",
     "resume_button": "Resume",
     "resume_done": "Resumed: {title}",
     "resume_failed": "Could not resume the session: {error}",
@@ -190,13 +292,41 @@ _EN: Final[dict[str, str]] = {
     "btw_unsupported": "This agent has no /btw (it needs version 1.2.0 or later).",
     "btw_failed": "The side chat failed: {error}",
     "mode_set": "Mode: {mode}",
-    "mode_current": "Mode: {mode}. Choices: ask{auto}",
-    "mode_refused_always": "always-approve cannot be turned on from the chat.",
+    "mode_set_always": (
+        "Mode: always-approve. No tool call of the agent asks you any more in this session, "
+        "bash included. The agent runs on your machine with your permissions. Send /mode ask "
+        "to go back."
+    ),
+    "mode_set_always_shared": (
+        "Mode: always-approve. No tool call of the agent asks you any more in this session, "
+        "bash included. The agent runs on your machine with your permissions. The messages of "
+        "the other members of this group are not taken for now, so that what they write does "
+        "not run with no question. Send /mode ask to go back; then they can use the bot again."
+    ),
+    "mode_new_session_shared": (
+        "Others in this group may have written in the old session, so this is a new session. "
+        "The old one is still there: after /mode ask, find it with /sessions and /resume."
+    ),
+    "owner_only_now": (
+        "This session is in always-approve now, and it takes the owner's messages only. It "
+        "takes yours again after the owner sends /mode ask."
+    ),
+    "resume_refused_always": (
+        "While always-approve is on, this group cannot resume another session (it may hold "
+        "what others wrote). Send /mode ask first."
+    ),
+    "mode_always_started": (
+        "This session is in always-approve: no tool call asks you. Send /mode ask to go back."
+    ),
+    "mode_current": "Mode: {mode}. Choices: ask{more}",
+    "mode_refused_always": (
+        "always-approve is not allowed by the configuration (allow_always_approve in chat.toml)."
+    ),
     "mode_refused_auto": "auto is not allowed by the configuration (allow_auto in chat.toml).",
-    "mode_unknown": "Unknown mode: {mode}. Choices: ask{auto}",
+    "mode_unknown": "Unknown mode: {mode}. Choices: ask{more}",
     "mode_forced_back": (
         "The session was in {mode}; the gateway put it back to {target}. "
-        "The chat uses ask or auto only."
+        "The mode of a chat session is set with /mode and chat.toml."
     ),
     "mode_unsafe": (
         "The session is in {mode} and could not be put in {target}, so the message was "
@@ -204,6 +334,10 @@ _EN: Final[dict[str, str]] = {
     ),
     "mode_unknown_value": "an unknown mode",
     "mode_change_failed": "The session could not be put in {target}; it stays in {mode}.",
+    "mode_always_failed": (
+        "The agent did not go into always-approve. The session is in {mode}, and tool calls "
+        "still ask you."
+    ),
     "option_list": "{label}: {current}. Choices: {values}",
     "option_set": "{label}: {value}",
     "option_missing": "This agent does not offer a {label} option.",
@@ -214,13 +348,30 @@ _EN: Final[dict[str, str]] = {
     "state_idle": "idle",
     "state_busy": "running",
     "session_none": "(none yet)",
+    "help_title": "Commands",
+    "help_hint": "Tap a button, or send a command:",
     "help": (
         "Send a message to give the agent a task; a message sent while it works is added to "
         "the task (steer).\n"
-        "/new new session · /project <name> pick a project · /resume resume · /stop stop\n"
+        "/new new session · /sessions list the sessions · /resume <number> resume one · "
+        "/stop stop\n"
+        "/projects list the projects · /project <name> pick one · /project new <name> make one "
+        "· /project remove <name> forget one\n"
         "/btw <question> side question (not saved) · /mode ask|auto · /model · /thinking · "
         "/status"
     ),
+    "btn_cmd_new": "New",
+    "btn_cmd_stop": "Stop",
+    "btn_cmd_status": "Status",
+    "btn_cmd_sessions": "Sessions",
+    "btn_cmd_projects": "Projects",
+    "btn_cmd_model": "Model",
+    "tap_command_ok": "Sent",
+    "slash_not_here": (
+        "Use this command in a direct message with the app. In a channel, mention the app "
+        "first, then write the command, for example: @app /status"
+    ),
+    "slash_unknown": "Unknown command: {command}",
     "help_agent_commands": "Commands of the agent: {commands}",
     "pair_ok": "Paired: you are the owner of this bot.",
     "pair_bad": "Wrong or expired code. Run zycode-chat pair on the machine for a new one.",

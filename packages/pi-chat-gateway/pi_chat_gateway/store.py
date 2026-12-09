@@ -1,9 +1,10 @@
 """The gateway's own state: ``<home>/chat/state.sqlite``.
 
 It holds who paired as owner, the pairing codes, which chat or thread maps to which session,
-the ids of the events already handled, and the ids of the cards that still change (a turn that
+the ids of the events already handled, the ids of the cards that still change (a turn that
 runs, an approval that waits), so that a gateway that starts again can close the cards that a
-previous process left open. It holds no conversation: the agent's JSONL session
+previous process left open, and the projects that the chat made (a name and the folder that the
+gateway made for it, ``projects.py``). It holds no conversation: the agent's JSONL session
 files stay the only record of what was said. ``zycode-chat pair`` writes a code here while the
 gateway runs, so both processes open the same file (SQLite handles that).
 """
@@ -59,6 +60,11 @@ CREATE TABLE IF NOT EXISTS open_cards (
     kind TEXT NOT NULL,
     opened_at REAL NOT NULL,
     PRIMARY KEY (platform, message_id)
+);
+CREATE TABLE IF NOT EXISTS projects (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    path TEXT NOT NULL,
+    created_at REAL NOT NULL
 );
 """
 
@@ -201,6 +207,34 @@ class Store:
                     binding.updated_at,
                 ),
             )
+
+    def forget_project_bindings(self, project: str) -> None:
+        """Drop every binding of *project*: the project is gone, and so is what it held."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM bindings WHERE project = ?", (project,))
+
+    # -- projects that the chat made -----------------------------------------------------------
+
+    def chat_projects(self) -> list[tuple[str, str]]:
+        """(name, folder) of each project that the chat made, the oldest first."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT name, path FROM projects ORDER BY created_at, name"
+            ).fetchall()
+        return [(name, path) for name, path in rows]
+
+    def add_chat_project(self, name: str, path: str, now: float) -> bool:
+        """False when a project of that name is there already (names ignore case)."""
+        with self._lock, self._db:
+            cursor = self._db.execute(
+                "INSERT OR IGNORE INTO projects VALUES (?, ?, ?)", (name, path, now)
+            )
+        return cursor.rowcount == 1
+
+    def remove_chat_project(self, name: str) -> bool:
+        with self._lock, self._db:
+            cursor = self._db.execute("DELETE FROM projects WHERE name = ?", (name,))
+        return cursor.rowcount > 0
 
     # -- open cards ----------------------------------------------------------------------------
 
