@@ -510,6 +510,8 @@ vscode/                     # 独立 TypeScript VS Code 插件（保持原路径
 | **任务效果与安全** | FrontierHarness 30 3 次均值通过率、Auto Mode 红队语料库、共享契约套件 | 固定不可变模型 ID + `tests/conformance/` | FrontierHarness 30 均值不低于同条件 `pi-python` **−2 个百分点**；Auto 漏放率 **0%** 且误杀率增幅 **≤ +1%**；共享契约套件 **100% 通过** |
 | **工程维护成本** | 新增模型/工具/扩展的平均改动量、CI 耗时、第三方扩展接入门槛 | v1 开发过程实录复盘 | 公开写入对比报告，作为路线决策的长期运维参考 |
 
+> **阈值的读法**（2026-12-09）：已定，“5,000 会话列表”指客户端打开列表时读的第一页（50 个）；“各项中位耗时 ≤ `pi-python` 的 0.5×”对 `grep` 也适用，虽然两个 agent 都运行 `rg`（用户，2026-12-09）。见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md) §6。
+
 3. **门禁之后的分支决策与能力范围透明披露（RM-4）**：
    - **路线 A（Rust 接管默认端侧运行时，Python 专注 SDK 与 Python 生态）**：仅当上表前 5 项硬阈值**全部达标**时方可启用，将桌面端、VS Code 内置二进制与 TUI 默认切到 `pi-rust`。启用路线 A 时必须明确接受以下两项功能边界：
      - **`workflow` 工具留驻 `pi-python`**：`pi-rust` v1 **不实现** `pi-dynamic-workflows`（`workflow` 工具及项目内已保存的 Python workflow）；依赖 `workflow` 的项目或会话需显式指定 `engine = "python"`（或在 `zycode-daemon` 中路由至 `pi-python` 引擎），桌面端进度树同步标注引擎能力归属；
