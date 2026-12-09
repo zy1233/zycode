@@ -1675,7 +1675,8 @@ impl Agent {
     /// question about the project, nor for a running turn.
     async fn side_answer(&self, run: &BtwRun) -> Result<BtwResult, RpcError> {
         let state = &run.state;
-        let tools = zycode_tools::coding_tools(&state.cwd);
+        let mut tools = zycode_tools::coding_tools(&state.cwd);
+        tools.extend(zycode_web::web_tools());
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         let kept = state.system_prompt.lock().await.clone();
         let system_prompt = match kept {
@@ -1803,9 +1804,10 @@ impl Agent {
         }
     }
 
-    /// `_advertise_commands`: the commands of the session (`/auto-log`, then `/mcp`, in the
-    /// order their extensions load), then its skills as `/skill:<name>` commands, then `/btw`
-    /// for a client that routes it.
+    /// `_advertise_commands`: the commands of the session (`/auto-log`, `/mcp`, then
+    /// `/web_search` and `/fetch_url`, in the order their extensions load), then its skills as
+    /// `/skill:<name>` commands, then `/btw` for a client that routes it. The web commands are
+    /// passthrough: the prompt goes to the model as it is, which calls the tool.
     fn advertise_commands(&self, state: &SessionState) {
         let mut seen: HashSet<String> =
             HashSet::from([LOG_COMMAND.to_string(), zycode_mcp::COMMAND.to_string()]);
@@ -1821,6 +1823,14 @@ impl Agent {
                 "input": {"hint": "<args>"},
             }),
         ];
+        for (name, description) in zycode_web::COMMANDS {
+            seen.insert(name.to_string());
+            commands.push(json!({
+                "name": name,
+                "description": description,
+                "input": {"hint": "<args>"},
+            }));
+        }
         for skill in state.skills().iter() {
             let name = format!("skill:{}", skill.name);
             if !seen.insert(name.clone()) {
@@ -1960,9 +1970,12 @@ impl Agent {
         let limits = state.auto.limits.clone();
         let limits_for_call: zycode_tools::LimitsForCall =
             Arc::new(move |id: &str| limits.take(id));
-        // The built-in tools, then those of the MCP servers that have been ready, in the order
-        // they came (`_put_extension_tool`). While Auto is on, all of them run one at a time.
+        // The built-in tools, the web tools (`pi-web-access`, an extension that `pi-python`
+        // loads before the MCP servers are ready), then those of the MCP servers that have been
+        // ready, in the order they came (`_put_extension_tool`). While Auto is on, all of them
+        // run one at a time.
         let mut tools = zycode_tools::coding_tools_with_limits(&state.cwd, Some(limits_for_call));
+        tools.extend(zycode_web::web_tools());
         tools.extend(state.mcp.tools());
         let tools = AutoOrdered::wrap(tools, &state.auto);
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();

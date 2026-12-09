@@ -31,6 +31,7 @@ zycode-mcp.workspace = true
 zycode-protocol.workspace = true
 zycode-safety.workspace = true
 zycode-tools.workspace = true
+zycode-web.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

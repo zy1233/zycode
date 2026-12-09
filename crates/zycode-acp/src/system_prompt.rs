@@ -50,6 +50,15 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         ),
         "find" => ("Find files by glob pattern (respects .gitignore)", &[]),
         "ls" => ("List directory contents", &[]),
+        // The web tools (`pi-web-access`), built in.
+        zycode_web::search::NAME => (
+            zycode_web::search::PROMPT_SNIPPET,
+            &zycode_web::search::PROMPT_GUIDELINES,
+        ),
+        zycode_web::fetch::NAME => (
+            zycode_web::fetch::PROMPT_SNIPPET,
+            &zycode_web::fetch::PROMPT_GUIDELINES,
+        ),
         _ => return None,
     })
 }
@@ -496,6 +505,40 @@ mod tests {
         );
         assert!(!prompt.contains("<name>demo</name>") && prompt.contains("<name>tidy</name>"));
         assert!(prompt.contains("- Keep edits[].oldText as small as possible while still being unique in the file. Do not pad with large unchanged regions.\n"));
+    }
+
+    /// The lines `pi-python` writes for the tools of `pi-web-access` (its `prompt_snippet`
+    /// and `prompt_guidelines`), after those of the built-in tools.
+    #[test]
+    fn the_web_tools_are_listed_and_guided_as_in_pi_python() {
+        let tools = [
+            "read",
+            "bash",
+            "edit",
+            "write",
+            "grep",
+            "find",
+            "ls",
+            "web_search",
+            "fetch_url",
+        ];
+        let prompt = build_system_prompt(Path::new("/w"), &tools, &PromptOptions::default());
+        assert!(
+            prompt.contains(
+                "- ls: List directory contents\n\
+             - web_search: Search the web for real-time information\n\
+             - fetch_url: Fetch and read the contents of a URL\n\n"
+            ),
+            "{prompt}"
+        );
+        assert!(prompt.contains(
+            "- Use write only for new files or complete rewrites.\n\
+             - Use web_search when the user asks about current events, recent news, or information that may not be in your training data.\n\
+             - Prefer web_search over guessing when you are unsure about facts.\n\
+             - Use fetch_url to read the full content of a web page when you have a specific URL.\n\
+             - Combine with web_search: search first, then fetch relevant URLs for details.\n\
+             - Be concise in your responses\n"
+        ), "{prompt}");
     }
 
     #[test]

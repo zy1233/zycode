@@ -14,6 +14,7 @@ This suite defines the **shared contract surface** that both `pi-python` and fut
 | [`acp/`](acp/) | **Standard ACP** + `X9` `steer` + `X10` `/btw` over real stdio (`PI_ACP_CONTRACT_COMMAND`) | Python (`pi-agent-cli`), frozen `zycode-agent`, future `zycode-acp` |
 | [`coding_tools/`](coding_tools/) | **7 built-in coding tools** (`read`/`write`/`edit`/`bash`/`grep`/`find`/`ls`) boundaries & Invariant 8 `ToolAnnotations` | Python (`test_coding_tools_conformance.py`), Rust (`crates/zycode-tools/tests/conformance.rs`) |
 | [`providers/`](providers/) | **Provider adapters**: Invariants 4–7, thinking gating, `reasoning_content` 400 downgrade cache, cross-provider `transform_messages` | Python (`test_provider_conformance.py`), Rust (`crates/zycode-llm/tests/conformance.rs`; known gaps listed in its `GAPS`) |
+| [`web_access/`](web_access/) | **`web_search` and `fetch_url`** (`packages/pi-web-access`): HTML to text, which addresses are public, what `fetch_url` refuses before any request, where a redirect leads, the text of search results | Python (`test_web_access_conformance.py`), Rust (`crates/zycode-web/tests/conformance.rs`) |
 | [`mcp/`](mcp/) | **MCP** `ClientMcpServer` hand-over, `mcp__<server>__<tool>` naming, deferred exposure | Python (`pi-agent-cli` / `pi-mcp`), future `zycode-mcp` |
 | [`daemon/`](daemon/) | **RM-1** `daemon_epoch` + `event_seq` + `gap: true` `SessionStateSnapshot` overflow & **RM-3** `zycode/workspace/*` Project Trust gate (0 `git` subprocesses on untrusted repos) | Python trust gates today; Phase 1 `zycode-daemon` & `zycode-client` |
 | [`benchmarks/bench_agent.py`](benchmarks/bench_agent.py) | **RM-5** cold vs warm startup (5-run median) & session listing benchmark harness aligned with §4.1 Route A thresholds | `pi-python`, frozen `zycode-agent`, future `pi-rust` |
@@ -27,7 +28,7 @@ This suite defines the **shared contract surface** that both `pi-python` and fut
 .venv/bin/pytest tests/conformance -v
 
 # Rust consumers of providers/ and coding_tools/ (also part of crates-ci.yml)
-(cd crates && cargo test -p zycode-llm --test conformance && cargo test -p zycode-tools --test conformance)
+(cd crates && cargo test -p zycode-llm --test conformance && cargo test -p zycode-tools --test conformance && cargo test -p zycode-web --test conformance)
 
 # Rust RM-7 home-dir conformance vectors (also part of tui-ci.yml / tui_baseline.toml)
 (cd tui && cargo test -p pi-home)
