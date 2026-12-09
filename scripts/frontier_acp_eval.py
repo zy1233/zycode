@@ -86,6 +86,7 @@ for extra in (REPO, REPO / "packages" / "pi-agent-cli", REPO / "packages" / "pi-
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
+from pi_agent_cli.benchmarks import docker_runner  # noqa: E402
 from pi_agent_cli.benchmarks.docker_runner import (  # noqa: E402
     DockerContainerSession,
     run_docker_sync,
@@ -417,10 +418,11 @@ class Run:
                 session.run_verifier, timeout_sec=task.verifier_timeout_sec
             )
             (trial_dir / "verifier_output.txt").write_text(verifier_output, encoding="utf-8")
-            status = run_docker_sync(
-                ["exec", session.container_name, "git", "-C", "/app", "status", "--short"]
-            )
-            (trial_dir / "workspace-status.txt").write_text(status.stdout or "", encoding="utf-8")
+            with contextlib.suppress(Exception):  # a record only; no git in some images
+                status = run_docker_sync(
+                    ["exec", session.container_name, "git", "-C", "/app", "status", "--short"]
+                )
+                (trial_dir / "workspace-status.txt").write_text(status.stdout or "", "utf-8")
             quota = [e for e in stats["errors"] if QUOTA.search(e) and not TURN_CAP.search(e)]
             verifier_tls = bool(VERIFIER_TLS.search(verifier_output))
             record["success"] = bool(passed)
@@ -442,7 +444,11 @@ class Run:
         except Exception as exc:  # the harness, not the agent: no score
             record.update({"status": "infra_invalid", "success": False, "infra_reason": repr(exc)})
         finally:
-            await asyncio.to_thread(session.teardown)
+            try:  # one trial's cleanup must not end the other trials
+                await asyncio.to_thread(session.teardown)
+            except Exception as exc:
+                record["teardown_error"] = repr(exc)[:300]
+                print(f"warning: {session.container_name} not removed: {exc!r}", flush=True)
             if not self.args.keep_workspace:
                 shutil.rmtree(workspace, ignore_errors=True)
         done.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -498,7 +504,10 @@ class Run:
                 )
             image = task.metadata.get("environment", {}).get("docker_image")
             if self.args.remove_images and image and image not in self.images_before:
-                await asyncio.to_thread(run_docker_sync, ["rmi", "-f", image])
+                try:
+                    await asyncio.to_thread(run_docker_sync, ["rmi", "-f", image])
+                except Exception as exc:
+                    print(f"warning: image {image} not removed: {exc!r}", flush=True)
             return records
 
     async def main(self) -> int:
@@ -763,7 +772,21 @@ def main() -> int:
         parser.error("--agent-toml is required")
     if os.geteuid() != 0 or sys.platform != "linux":
         parser.error("needs Linux and root (a mount namespace for each agent)")
+    pin_docker_cmd()
     return asyncio.run(Run(args).main())
+
+
+def pin_docker_cmd() -> None:
+    """Ask Docker once, with a long timeout, and keep the answer for the whole run.
+
+    ``get_docker_cmd`` runs ``docker version`` with a 5 s timeout before each Docker command.
+    With two trials busy (an image pull, a verifier), that check timed out and a working
+    daemon read as "Docker is not available." (pilot round 1, 2026-12-09).
+    """
+    probe = subprocess.run(["docker", "version"], capture_output=True, text=True, timeout=120)
+    if probe.returncode != 0:
+        raise SystemExit(f"Docker does not answer: {probe.stderr.strip()[:300]}")
+    docker_runner.get_docker_cmd = lambda: ["docker"]
 
 
 if __name__ == "__main__":
