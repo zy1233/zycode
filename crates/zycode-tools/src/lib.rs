@@ -8,6 +8,7 @@ pub mod edit;
 pub mod fs_tools;
 mod grep_engine;
 pub mod mutation;
+pub mod params;
 pub mod paths;
 pub mod process;
 pub mod search;

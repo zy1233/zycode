@@ -901,6 +901,9 @@ impl AgentTool for AutoOrdered {
     fn prepare_arguments(&self, args: Value) -> Value {
         self.inner.prepare_arguments(args)
     }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        self.inner.validate_arguments(args)
+    }
     async fn execute(
         &self,
         tool_call_id: &str,

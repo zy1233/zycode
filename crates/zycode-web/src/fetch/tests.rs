@@ -145,6 +145,8 @@ fn host_header(url: &Url) -> String {
 
 async fn fetch_with(net: &Arc<FakeNet>, limits: Limits, args: Value) -> ToolResult {
     let tool = FetchUrlTool::with_net(net.clone(), limits);
+    // As the agent loop calls it: the arguments checked by the model, then the tool.
+    let args = tool.validate_arguments(args).unwrap();
     tool.execute("tc-1", args, CancellationToken::new(), Arc::new(|_| {}))
         .await
         .unwrap()
@@ -1266,22 +1268,14 @@ async fn a_failure_is_reported_not_raised() {
     );
 }
 
-#[tokio::test]
-async fn a_missing_url_is_an_argument_error() {
+#[test]
+fn a_missing_url_is_an_argument_error() {
     let net = Arc::new(FakeNet::new());
     let tool = FetchUrlTool::with_net(net, Limits::default());
-    let error = tool
-        .execute(
-            "tc-1",
-            json!({}),
-            CancellationToken::new(),
-            Arc::new(|_| {}),
-        )
-        .await
-        .unwrap_err();
+    let error = tool.validate_arguments(json!({})).unwrap_err();
     assert_eq!(
         error,
-        "Invalid arguments for fetch_url: url: field required"
+        "1 validation error for FetchUrlParams\nurl\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
     );
 }
 

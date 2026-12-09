@@ -15,6 +15,7 @@ use url::Url;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ToolAnnotations, ToolResult};
 use zycode_llm::http::{ca_from_env, error_chain};
+use zycode_safety::pydantic::{DefaultValue, Field, Kind, Model};
 
 use crate::body::read_capped;
 use crate::net::{NetError, USER_AGENT, Vars, process_vars, proxy_for_vars};
@@ -375,6 +376,16 @@ fn text(message: impl Into<String>) -> ToolResult {
     ToolResult::text(message.into())
 }
 
+/// `WebSearchParams` of `pi_web_access/web_search.py`.
+static PARAMS: Model = Model {
+    name: "WebSearchParams",
+    fields: &[
+        Field::required("query", Kind::Str),
+        Field::optional("provider", Kind::Str),
+        Field::with_default("max_results", Kind::Int, DefaultValue::Int(5)).range(1, 20),
+    ],
+};
+
 #[async_trait]
 impl AgentTool for WebSearchTool {
     fn name(&self) -> &str {
@@ -418,6 +429,10 @@ impl AgentTool for WebSearchTool {
         })
     }
 
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        PARAMS.validate(&args)
+    }
+
     async fn execute(
         &self,
         _tool_call_id: &str,
@@ -425,27 +440,16 @@ impl AgentTool for WebSearchTool {
         _signal: CancellationToken,
         _on_update: UpdateSink,
     ) -> Result<ToolResult, String> {
+        // The arguments are those of `WebSearchParams`: `validate_arguments` has checked them.
         let query = args
             .get("query")
             .and_then(Value::as_str)
-            .ok_or("Invalid arguments for web_search: query: field required")?
+            .ok_or("query: field required")?
             .to_string();
-        let max_results = match args.get("max_results").filter(|v| !v.is_null()) {
-            None => 5,
-            Some(v) => {
-                let n = v
-                    .as_i64()
-                    .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
-                    .ok_or("Invalid arguments for web_search: max_results: expected integer")?;
-                if n < 1 {
-                    return Err("Invalid arguments for web_search: max_results: Input should be greater than or equal to 1".into());
-                }
-                if n > 20 {
-                    return Err("Invalid arguments for web_search: max_results: Input should be less than or equal to 20".into());
-                }
-                n as usize
-            }
-        };
+        let max_results = args
+            .get("max_results")
+            .and_then(Value::as_u64)
+            .map_or(5, |n| n as usize);
         let vars = (self.vars)();
         let named = args
             .get("provider")

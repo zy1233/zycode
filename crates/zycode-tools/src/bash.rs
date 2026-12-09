@@ -535,6 +535,9 @@ impl AgentTool for BashTool {
             "required": ["command"]
         })
     }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        crate::params::BASH.validate(&args)
+    }
     async fn execute(
         &self,
         id: &str,

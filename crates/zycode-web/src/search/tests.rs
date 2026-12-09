@@ -29,7 +29,9 @@ fn text_of(result: &ToolResult) -> String {
     }
 }
 
+/// A call as the agent loop makes it: the arguments checked by the model, then the tool.
 async fn search(tool: &WebSearchTool, args: Value) -> Result<ToolResult, String> {
+    let args = tool.validate_arguments(args)?;
     tool.execute("tc-1", args, CancellationToken::new(), Arc::new(|_| {}))
         .await
 }
@@ -194,7 +196,7 @@ async fn max_results_must_be_from_1_to_20() {
     let error = search(&tool, json!({})).await.unwrap_err();
     assert_eq!(
         error,
-        "Invalid arguments for web_search: query: field required"
+        "1 validation error for WebSearchParams\nquery\n  Field required [type=missing, input_value={}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
     );
 }
 

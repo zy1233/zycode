@@ -3,7 +3,8 @@
 //! also the ones that are written in that file and not in the vectors.
 //!
 //! A call goes the way the agent loop sends it: `prepare_arguments`, then the schema check
-//! (`validate_arguments`), then `execute`. An `Err` is what the Python tool raises.
+//! (the tool's `validate_arguments`, its pydantic model), then `execute`. An `Err` is what
+//! the Python tool raises.
 //!
 //! Not on Windows: the `bash` checks. `pi-rust` does not find `bash.exe` there yet
 //! (plan `docs/specs/2026-12-03-pi-rust-v1-plan.md` §6 item 7, M2.2).
@@ -15,7 +16,6 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use zycode_core::ToolRef;
-use zycode_core::validation::validate_arguments;
 use zycode_tools::coding_tools;
 
 fn vectors() -> Value {
@@ -33,7 +33,7 @@ fn tools(cwd: &Path) -> BTreeMap<String, ToolRef> {
 
 async fn call(tool: &ToolRef, id: &str, args: Value) -> Result<String, String> {
     let args = tool.prepare_arguments(args);
-    validate_arguments(tool.name(), &tool.parameters(), &args)?;
+    let args = tool.validate_arguments(args)?;
     let result = tool
         .execute(id, args, CancellationToken::new(), Arc::new(|_| {}))
         .await?;

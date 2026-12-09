@@ -2662,6 +2662,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zycode-core",
+ "zycode-safety",
 ]
 
 [[package]]

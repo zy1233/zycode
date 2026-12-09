@@ -28,6 +28,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ToolAnnotations, ToolResult};
+use zycode_safety::pydantic::{DefaultValue, Field, Kind, Model};
 use zycode_tools::truncate::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, format_size, truncate_head,
 };
@@ -414,6 +415,16 @@ pub fn limit_output(text: &str, max_lines: usize) -> (String, Option<String>) {
     )
 }
 
+/// `FetchUrlParams` of `pi_web_access/fetch_url.py`.
+static PARAMS: Model = Model {
+    name: "FetchUrlParams",
+    fields: &[
+        Field::required("url", Kind::Str),
+        Field::with_default("extract_text", Kind::Bool, DefaultValue::Bool(true)),
+        Field::optional("max_length", Kind::Int),
+    ],
+};
+
 /// The arguments of a call.
 struct Params {
     url: String,
@@ -421,11 +432,12 @@ struct Params {
     max_lines: usize,
 }
 
+/// The arguments are those of `FetchUrlParams`: `validate_arguments` has checked them.
 fn params(args: &Value) -> Result<Params, String> {
     let url = args
         .get("url")
         .and_then(Value::as_str)
-        .ok_or("Invalid arguments for fetch_url: url: field required")?
+        .ok_or("url: field required")?
         .to_string();
     let extract_text = args
         .get("extract_text")
@@ -433,10 +445,7 @@ fn params(args: &Value) -> Result<Params, String> {
         .unwrap_or(true);
     // `max_length or DEFAULT_MAX_LINES`: 0 and nothing mean the default. A count below 0 has
     // no sensible reading; it also means the default (plan §6).
-    let max_length = args.get("max_length").and_then(|v| {
-        v.as_i64()
-            .or_else(|| v.as_f64().filter(|f| f.fract() == 0.0).map(|f| f as i64))
-    });
+    let max_length = args.get("max_length").and_then(Value::as_i64);
     let max_lines = match max_length {
         Some(n) if n > 0 => n as usize,
         _ => DEFAULT_MAX_LINES,
@@ -636,6 +645,10 @@ impl AgentTool for FetchUrlTool {
             open_world_hint: Some(true),
             ..ToolAnnotations::default()
         })
+    }
+
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        PARAMS.validate(&args)
     }
 
     async fn execute(

@@ -120,6 +120,14 @@ pub trait AgentTool: Send + Sync {
     fn prepare_arguments(&self, args: Value) -> Value {
         args
     }
+    /// Check the arguments and give the ones the hooks and [`AgentTool::execute`] get
+    /// (`validate_tool_arguments`). A tool whose `pi-python` counterpart has a pydantic model
+    /// checks them with that model (`zycode_safety::pydantic`); an `Err` is the error result
+    /// the model sees. The default takes them as they are, as `pi-python` does for a tool
+    /// whose parameters are a JSON schema (an MCP tool).
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        Ok(args)
+    }
     /// Run the tool. An `Err` becomes an error result that the model sees.
     async fn execute(
         &self,

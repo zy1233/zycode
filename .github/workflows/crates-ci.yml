@@ -6,8 +6,8 @@ name: Daemon & Protocol Crates CI
 # across Linux, macOS, and Windows, plus real pi-python ACP worker E2E on Linux and the shared
 # ACP stdio contract, the tool calls over stdio (permission, cancel and Auto) and the
 # single-writer checks (X11, also with pi-python on the same chat) run against the pi-rust binary
-# on Linux. The Rust tests also read tests/conformance/providers, coding_tools, auto_mode, mcp and
-# web_access; on Linux the MCP client also runs against the servers of the MCP Python SDK
+# on Linux. The Rust tests also read tests/conformance/providers, coding_tools, auto_mode, mcp,
+# web_access and tool_arguments; on Linux the MCP client also runs against the servers of the MCP Python SDK
 # (packages/pi-mcp/tests/mock_server.py). On Linux the official TypeScript AHP client also drives
 # the daemon's AHP endpoint (VS Code Agents window; docs/specs/2026-12-05-ahp-host-design.md).
 
@@ -26,6 +26,7 @@ on:
       - "tests/conformance/auto_mode/**"
       - "tests/conformance/mcp/**"
       - "tests/conformance/web_access/**"
+      - "tests/conformance/tool_arguments/**"
       - "packages/pi-mcp/tests/mock_server.py"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
@@ -48,6 +49,7 @@ on:
       - "tests/conformance/auto_mode/**"
       - "tests/conformance/mcp/**"
       - "tests/conformance/web_access/**"
+      - "tests/conformance/tool_arguments/**"
       - "packages/pi-mcp/tests/mock_server.py"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"

@@ -21,7 +21,6 @@ use crate::messages::{AssistantMessage, Message, ToolCall, ToolResultMessage, Us
 use crate::model::{Model, ThinkingLevel};
 use crate::stream::{AssistantEventKind, LlmContext, PartialBuilder, StreamFn, StreamOptions};
 use crate::tool::{ExecutionMode, ToolRef, ToolResult, UpdateSink};
-use crate::validation::validate_arguments;
 
 /// The text of a `max_turns` error, up to the number. A caller that must know that the limit
 /// stopped the run (the ACP stop reason `max_turn_requests`) finds it by this text.
@@ -622,9 +621,11 @@ async fn prepare_tool_call_unguarded(
         return immediate(tool_call, format!("Tool {} not found", tool_call.name));
     };
     let args = tool.prepare_arguments(tool_call.arguments.clone());
-    if let Err(message) = validate_arguments(tool.name(), &tool.parameters(), &args) {
-        return immediate(tool_call, message);
-    }
+    // As `validate_tool_arguments`: the hooks and the tool get the checked arguments.
+    let args = match tool.validate_arguments(args) {
+        Ok(args) => args,
+        Err(message) => return immediate(tool_call, message),
+    };
     let before = config
         .hooks
         .before_tool_call(

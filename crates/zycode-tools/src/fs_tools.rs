@@ -122,6 +122,9 @@ impl AgentTool for ReadTool {
     fn annotations(&self) -> Option<ToolAnnotations> {
         Some(ToolAnnotations::READ_ONLY)
     }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        crate::params::READ.validate(&args)
+    }
     async fn execute(
         &self,
         _id: &str,
@@ -179,6 +182,9 @@ impl AgentTool for WriteTool {
             "required": ["path", "content"]
         })
     }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        crate::params::WRITE.validate(&args)
+    }
     async fn execute(
         &self,
         _id: &str,
@@ -229,6 +235,9 @@ impl AgentTool for LsTool {
     }
     fn annotations(&self) -> Option<ToolAnnotations> {
         Some(ToolAnnotations::READ_ONLY)
+    }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        crate::params::LS.validate(&args)
     }
     async fn execute(
         &self,

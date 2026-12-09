@@ -6,6 +6,7 @@
 
 mod bash;
 pub mod classifier;
+pub mod pydantic;
 #[doc(hidden)]
 pub mod pyglob;
 #[doc(hidden)]
