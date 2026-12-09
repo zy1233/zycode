@@ -17,6 +17,10 @@ them in place and so no message is a plain text that the client would preview li
 card (a turn, a ``/btw`` answer) is a CardKit entity that streams (``cardkit.py``), unless the
 platform says ``cardkit = false`` or CardKit refused to create one; then it is a plain card too.
 
+A live card changes in place, so a message that the adapter posts after it (an approval, a
+notice) stands below it. ``posted_after`` says so, from a count of the messages posted in each
+chat and thread (``postlog.py``); the runner then posts the card again at the bottom.
+
 Seen working in a live tenant (2026-11-29): the long connection, cards and their updates, the
 ``card.action.trigger`` callback, and the reactions ``OnIt`` and ``DONE``. Not verified yet: the
 reaction ``CrossMark`` and whether Feishu previews links inside a card (the gateway neutralizes
@@ -63,6 +67,7 @@ from .base import (
     LiveCard,
 )
 from .cardkit import STREAM_INTERVAL, CardKit, entity_message, parse_ref
+from .postlog import PostLog
 
 logger = logging.getLogger(__name__)
 
@@ -346,6 +351,9 @@ class FeishuAdapter:
         # Also with cardkit = false: a card entity that an earlier run left open is closed by it.
         self._cardkit = CardKit(self._client, _entity_json)
         self._stream = platform.cardkit
+        # What was posted in each chat or thread, and where each live card stands in that count:
+        # ``posted_after`` tells the runner when a card has to go below a later message.
+        self._log = PostLog()
 
     # -- life cycle ----------------------------------------------------------------------------
 
@@ -451,6 +459,8 @@ class FeishuAdapter:
 
     async def send_live_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> LiveCard:
         """A card entity that streams; a plain card when CardKit is off or refuses."""
+        place = (chat.chat_id, chat.thread_id)
+        before = self._log.count(place)  # before the request: see ``PostLog.began``
         if self._stream and self._cardkit.usable():
             try:
                 card_id = await self._cardkit.create(card)
@@ -458,7 +468,9 @@ class FeishuAdapter:
                 self._cardkit.failed(exc)
             else:
                 try:
-                    message_id = await self._post(chat, entity_message(card_id), reply_to)
+                    message_id = await self._post(
+                        chat, entity_message(card_id), reply_to, live=True
+                    )
                 except Exception:
                     logger.warning(
                         "%s: sending a card entity failed; sending a plain card",
@@ -467,10 +479,14 @@ class FeishuAdapter:
                     )
                 else:
                     ref = self._cardkit.adopt(card_id, message_id, card)
+                    self._log.began(ref, place, before)
                     return LiveCard(ref=ref, interval=STREAM_INTERVAL)
-        return LiveCard(ref=await self.send_card(chat, card, reply_to=reply_to))
+        message_id = await self._post(chat, self._content(card), reply_to, live=True)
+        self._log.began(message_id, place, before)
+        return LiveCard(ref=message_id)
 
-    async def _post(self, chat: Chat, content: str, reply_to: str) -> str:
+    async def _post(self, chat: Chat, content: str, reply_to: str, *, live: bool = False) -> str:
+        """A live card is no message that buries another live card: it is not counted."""
         if reply_to:
             request = (
                 ReplyMessageRequest.builder()
@@ -484,13 +500,23 @@ class FeishuAdapter:
                 )
                 .build()
             )
-            return self._message_id("reply", await self._client.im.v1.message.areply(request))
-        return await self._create("chat_id", chat.chat_id, content)
+            message_id = self._message_id("reply", await self._client.im.v1.message.areply(request))
+        else:
+            message_id = (await self._create("chat_id", chat.chat_id, content)).message_id
+        if not live:
+            self._log.posted((chat.chat_id, chat.thread_id))
+        return message_id
 
     async def send_card_to_user(self, user_id: str, card: Card) -> str:
-        return await self._create("open_id", user_id, self._content(card))
+        sent = await self._create("open_id", user_id, self._content(card))
+        # The direct chat of that user: a turn that runs there has a card above this one.
+        chat_id = getattr(sent, "chat_id", None)
+        if isinstance(chat_id, str) and chat_id:
+            self._log.posted((chat_id, ""))
+        return sent.message_id
 
-    async def _create(self, id_type: str, receive_id: str, content: str) -> str:
+    async def _create(self, id_type: str, receive_id: str, content: str) -> Any:
+        """The ``data`` of the answer: the id of the new message, and the chat it is in."""
         request = (
             CreateMessageRequest.builder()
             .receive_id_type(id_type)
@@ -503,21 +529,30 @@ class FeishuAdapter:
             )
             .build()
         )
-        return self._message_id("send", await self._client.im.v1.message.acreate(request))
+        response = await self._client.im.v1.message.acreate(request)
+        self._message_id("send", response)
+        return response.data
 
     async def update_card(self, message_id: str, card: Card, *, final: bool = False) -> None:
         if parse_ref(message_id) is not None:
             await self._cardkit.update(message_id, card, final=final)
-            return
-        request = (
-            PatchMessageRequest.builder()
-            .message_id(message_id)
-            .request_body(PatchMessageRequestBody.builder().content(self._content(card)).build())
-            .build()
-        )
-        response = await self._client.im.v1.message.apatch(request)
-        if not response.success():
-            raise FeishuError("update", response)
+        else:
+            request = (
+                PatchMessageRequest.builder()
+                .message_id(message_id)
+                .request_body(
+                    PatchMessageRequestBody.builder().content(self._content(card)).build()
+                )
+                .build()
+            )
+            response = await self._client.im.v1.message.apatch(request)
+            if not response.success():
+                raise FeishuError("update", response)
+        if final:
+            self._log.ended(message_id)
+
+    def posted_after(self, ref: str) -> bool:
+        return self._log.posted_after(ref)
 
     async def react(self, message_id: str, reaction: str) -> None:
         emoji = REACTIONS.get(reaction)

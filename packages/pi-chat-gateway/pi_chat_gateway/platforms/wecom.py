@@ -834,6 +834,12 @@ class WeComAdapter:
             text = "\n\n".join(part for part in (f"**{card.title}**", *card.blocks[-1:]) if part)
             await self._markdown(chat_id, _fit(text))
 
+    def posted_after(self, ref: str) -> bool:
+        # ``False`` on purpose: ``_stream`` goes on in a new stream below a later message by
+        # itself, because a stream is tied to a callback and must answer the newest one. If the
+        # runner moved the card too, a turn would move twice.
+        return False
+
     async def react(self, message_id: str, reaction: str) -> None:
         raise NotImplementedError("WeCom has no reactions")  # the runner sends a line instead
 

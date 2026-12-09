@@ -9,17 +9,24 @@ from __future__ import annotations
 
 import asyncio
 import io
+import itertools
 import json
+import os
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from gateway_support import SECRET, T, make_config
 
 lark = pytest.importorskip("lark_oapi")
 
 from lark_oapi.api.im.v1 import P2ImMessageReceiveV1  # noqa: E402
 from lark_oapi.event.callback.model.p2_card_action_trigger import P2CardActionTrigger  # noqa: E402
 
+from conftest import tool_agent_command  # noqa: E402
 from pi_chat_gateway.config import PlatformConfig  # noqa: E402
+from pi_chat_gateway.gateway import Gateway  # noqa: E402
 from pi_chat_gateway.platforms.base import ActionReply, Chat, ImageRef  # noqa: E402
 from pi_chat_gateway.platforms.cardkit import (  # noqa: E402
     SEQUENCE_JUMP,
@@ -35,6 +42,7 @@ from pi_chat_gateway.platforms.feishu import (  # noqa: E402
     parse_message_event,
 )
 from pi_chat_gateway.render.cards import Button, Card  # noqa: E402
+from pi_chat_gateway.store import Owner, Store  # noqa: E402
 
 BOT = "ou_bot"
 
@@ -133,14 +141,14 @@ def test_rich_text_images_and_files():
     assert file.has_files
 
 
-def _card_action(value: dict) -> P2CardActionTrigger:
+def _card_action(value: dict, message_id: str = "om_card") -> P2CardActionTrigger:
     payload = {
         "schema": "2.0",
         "header": {"event_id": "ev_tap", "event_type": "card.action.trigger", "tenant_key": "tk"},
         "event": {
             "operator": {"open_id": "ou_owner", "tenant_key": "tk"},
             "action": {"tag": "button", "value": value},
-            "context": {"open_message_id": "om_card", "open_chat_id": "oc_1"},
+            "context": {"open_message_id": message_id, "open_chat_id": "oc_1"},
         },
     }
     return lark.JSON.unmarshal(json.dumps(payload), P2CardActionTrigger)
@@ -487,3 +495,347 @@ async def test_cardkit_false_posts_plain_cards():
     adapter = _adapter(calls, cardkit=False)
     live = await adapter.send_live_card(DM, _turn("x"))
     assert calls.names() == ["create"] and live == type(live)(ref="om_new")
+
+
+# -- the result is the last message of a turn ---------------------------------------------------
+#
+# A live card (a CardKit entity, or a plain card) changes in place. A message that the adapter
+# posts after it (an approval, a notice) stands below it, and the answer of the turn would be
+# above that message. The adapter says so (``posted_after``); the runner then posts the card
+# again, below. The rule itself is tested in ``test_chat_result_last.py``; these tests have
+# Feishu's places, refs and calls, with a fake tenant that keeps the messages in order.
+
+
+class _Tenant:
+    """A fake Feishu tenant: the messages in the order that they were made, and the card
+    entities of CardKit, which refuse a ``sequence`` that does not grow (as the platform does)."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict] = []
+        self.entities: dict[str, dict] = {}
+        self.refused: list[str] = []  # entity operations with a sequence that did not grow
+        self.fail: dict[str, list] = {}  # name of a call -> answers to give first
+        self._ids = itertools.count(1)
+        self.reply_chat = "oc_1"
+        message = SimpleNamespace(
+            acreate=self._call("create", self._create),
+            areply=self._call("reply", self._reply),
+            apatch=self._call("patch", self._patch),
+        )
+        reaction = SimpleNamespace(
+            acreate=self._call("reaction", lambda request: _ok(reaction_id="re_1")),
+            adelete=self._call("unreact", lambda request: _ok()),
+        )
+        entity = SimpleNamespace(
+            acreate=self._call("entity_create", self._entity_create),
+            aupdate=self._call("entity_update", self._entity_update),
+            asettings=self._call("entity_settings", self._entity_settings),
+        )
+        self.client = SimpleNamespace(
+            im=SimpleNamespace(
+                v1=SimpleNamespace(
+                    message=message, message_reaction=reaction, message_resource=SimpleNamespace()
+                )
+            ),
+            cardkit=SimpleNamespace(
+                v1=SimpleNamespace(
+                    card=entity,
+                    card_element=SimpleNamespace(
+                        acontent=self._call("entity_text", self._entity_text)
+                    ),
+                )
+            ),
+        )
+
+    def _call(self, name: str, handler):
+        async def call(request):
+            queued = self.fail.get(name)
+            return queued.pop(0) if queued else handler(request)
+
+        return call
+
+    def _make(self, chat_id: str, content: str) -> dict:
+        message = {"id": f"om_{next(self._ids)}", "chat_id": chat_id, "content": content}
+        message["versions"] = [content]
+        self.messages.append(message)
+        return message
+
+    def _create(self, request):
+        body = request.request_body
+        # A card to a person (``open_id``) lands in the direct chat with that person.
+        chat_id = body.receive_id if request.receive_id_type == "chat_id" else "oc_dm"
+        message = self._make(chat_id, body.content)
+        return _ok(message_id=message["id"], chat_id=chat_id)
+
+    def _reply(self, request):
+        message = self._make(self.reply_chat, request.request_body.content)
+        return _ok(message_id=message["id"], chat_id=self.reply_chat)
+
+    def _patch(self, request):
+        message = next(m for m in self.messages if m["id"] == request.message_id)
+        message["content"] = request.request_body.content
+        message["versions"].append(message["content"])
+        return _ok()
+
+    def _entity_create(self, request):
+        card_id = f"ck_{next(self._ids)}"
+        data = request.request_body.data
+        self.entities[card_id] = {"json": data, "sequence": 0, "streaming": True}
+        return _ok(card_id=card_id)
+
+    def _next_sequence(self, request) -> dict | None:
+        """The entity of a request, or ``None``: the sequence did not grow (the platform says
+        300317 then)."""
+        entity = self.entities[request.card_id]
+        sequence = request.request_body.sequence
+        if sequence <= entity["sequence"]:
+            self.refused.append(request.card_id)
+            return None
+        entity["sequence"] = sequence
+        return entity
+
+    def _entity_update(self, request):
+        entity = self._next_sequence(request)
+        if entity is None:
+            return _fail(300317, "sequence")
+        entity["json"] = request.request_body.card.data
+        return _ok()
+
+    def _entity_settings(self, request):
+        entity = self._next_sequence(request)
+        if entity is None:
+            return _fail(300317, "sequence")
+        entity["streaming"] = json.loads(request.request_body.settings)["config"]["streaming_mode"]
+        return _ok()
+
+    def _entity_text(self, request):
+        entity = self._next_sequence(request)
+        if entity is None:
+            return _fail(300317, "sequence")
+        card = json.loads(entity["json"])
+        for element in card["body"]["elements"]:
+            if element.get("element_id") == request.element_id:
+                element["content"] = request.request_body.content
+        entity["json"] = json.dumps(card)
+        return _ok()
+
+    def shown(self, message: dict) -> dict:
+        """The card JSON that the chat shows for *message* now."""
+        content = json.loads(message["content"])
+        if content.get("type") == "card":  # an entity: the message holds only its id
+            return json.loads(self.entities[content["data"]["card_id"]]["json"])
+        return content
+
+    def words(self, message: dict) -> str:
+        card = self.shown(message)
+        parts = [card["header"]["title"]["content"]]
+        parts += [e["content"] for e in card["body"]["elements"] if e.get("tag") == "markdown"]
+        return "\n".join(parts)
+
+    def buttons(self, message: dict) -> list[dict]:
+        found = []
+        for element in self.shown(message)["body"]["elements"]:
+            for column in element.get("columns", []):
+                found += [e for e in column["elements"] if e.get("tag") == "button"]
+        return found
+
+
+class _Local(FeishuAdapter):
+    """The adapter without its long connection: the test delivers the events itself."""
+
+    async def start(self, sink) -> None:
+        self._loop, self._sink = asyncio.get_running_loop(), sink
+        self.bot_open_id = BOT
+
+
+def _tenant_adapter(platform: PlatformConfig | None = None, **options):
+    tenant = _Tenant()
+    platform = platform or PlatformConfig(id="f", type="feishu", domain="feishu", **options)
+    adapter = _Local(platform, {"app_id": "cli_x", "app_secret": SECRET}, client=tenant.client)
+    return adapter, tenant
+
+
+async def test_a_message_after_a_live_card_is_below_it_and_a_live_card_is_not_a_message():
+    adapter, _ = _tenant_adapter()
+    live = await adapter.send_live_card(DM, _turn("x"))
+    assert live.ref.startswith("cardkit:") and not adapter.posted_after(live.ref)
+    await adapter.update_card(live.ref, _turn("y"))
+    assert not adapter.posted_after(live.ref), "an update is no new message"
+    other = await adapter.send_live_card(DM, _turn("a /btw"))
+    assert not adapter.posted_after(live.ref), "a second live card is no message below"
+    await adapter.send_card(DM, _turn("an approval"))
+    assert adapter.posted_after(live.ref) and adapter.posted_after(other.ref)
+
+
+async def test_a_plain_live_card_is_asked_about_in_the_same_way():
+    adapter, _ = _tenant_adapter(cardkit=False)
+    live = await adapter.send_live_card(DM, _turn("x"))
+    assert not live.ref.startswith("cardkit:") and not adapter.posted_after(live.ref)
+    await adapter.send_card(DM, _turn("a notice"))
+    assert adapter.posted_after(live.ref)
+
+
+async def test_the_move_below_leaves_the_new_card_last_and_the_old_one_done():
+    adapter, tenant = _tenant_adapter()
+    live = await adapter.send_live_card(DM, _turn("x"))
+    await adapter.send_card(DM, _turn("approval"))
+    below = await adapter.send_live_card(DM, _turn("x again"))  # what the runner does
+    await adapter.update_card(live.ref, _turn("pointer"), final=True)
+    assert not adapter.posted_after(live.ref) and not adapter.posted_after(below.ref)
+    first, _, last = tenant.messages
+    assert below.ref.endswith(f":{last['id']}")
+    assert tenant.words(first).endswith("pointer"), "the old card shows the line"
+    assert [e["streaming"] for e in tenant.entities.values()] == [False, True]
+    assert tenant.refused == []
+
+
+async def test_the_last_update_ends_the_question():
+    adapter, _ = _tenant_adapter()
+    live = await adapter.send_live_card(DM, _turn("x"))
+    plain_adapter, _ = _tenant_adapter(cardkit=False)
+    plain = await plain_adapter.send_live_card(DM, _turn("x"))
+    for ask, ref in ((adapter, live.ref), (plain_adapter, plain.ref)):
+        await ask.send_card(DM, _turn("n"))
+        assert ask.posted_after(ref)
+        await ask.update_card(ref, _turn("y"), final=True)
+        assert not ask.posted_after(ref)
+        await ask.send_card(DM, _turn("n"))
+        assert not ask.posted_after(ref), "a card that is done is not asked about again"
+
+
+async def test_a_thread_and_its_chat_are_two_places():
+    adapter, tenant = _tenant_adapter()
+    tenant.reply_chat = "oc_g"
+    thread = Chat("f", "oc_g", False, "om_root")
+    live = await adapter.send_live_card(thread, _turn("x"), reply_to="om_in_thread")
+    await adapter.send_card(Chat("f", "oc_g", False, ""), _turn("the group itself"))
+    await adapter.send_card(Chat("f", "oc_g", False, "om_other"), _turn("another thread"))
+    await adapter.send_card(Chat("f", "oc_other", False, "om_root"), _turn("same root elsewhere"))
+    assert not adapter.posted_after(live.ref)
+    await adapter.send_card(thread, _turn("in the thread"), reply_to="om_in_thread")
+    assert adapter.posted_after(live.ref)
+
+
+async def test_a_card_to_a_person_is_below_the_live_card_of_their_direct_chat():
+    """The approval of a group's turn goes to the owner's direct chat, where a turn may run."""
+    adapter, _ = _tenant_adapter()
+    direct = await adapter.send_live_card(Chat("f", "oc_dm", True), _turn("x"))  # the owner's chat
+    group = await adapter.send_live_card(Chat("f", "oc_g", False, "om_root"), _turn("x"))
+    await adapter.send_card_to_user("ou_owner", _turn("approval"))  # Feishu names the chat oc_dm
+    assert adapter.posted_after(direct.ref) and not adapter.posted_after(group.ref)
+
+
+async def test_a_card_to_a_person_whose_chat_is_not_named_is_not_counted():
+    adapter, tenant = _tenant_adapter()
+    live = await adapter.send_live_card(Chat("f", "oc_dm", True), _turn("x"))
+    tenant.fail["create"] = [_ok(message_id="om_x")]  # an answer without ``chat_id``
+    assert await adapter.send_card_to_user("ou_owner", _turn("approval")) == "om_x"
+    assert not adapter.posted_after(live.ref), "no chat id in the answer: nothing to count"
+
+
+async def test_a_message_that_feishu_refuses_is_not_counted():
+    adapter, tenant = _tenant_adapter()
+    live = await adapter.send_live_card(DM, _turn("x"))
+    tenant.fail["create"] = [_fail(230002, "bot is not in the chat")]
+    with pytest.raises(Exception, match="230002"):
+        await adapter.send_card(DM, _turn("approval"))
+    assert not adapter.posted_after(live.ref)
+
+
+@pytest.mark.parametrize("options", [{}, {"cardkit": False}], ids=["cardkit", "plain"])
+async def test_a_message_that_lands_while_the_live_card_is_on_its_way_counts_as_below_it(options):
+    """The count is read before the first call. The answers may come in another order than
+    Feishu stored the messages in, and "below" is the safe answer: the card moves once more."""
+    adapter, tenant = _tenant_adapter(**options)
+    original = tenant.client.im.v1.message.acreate
+    landed: list[bool] = []
+
+    async def landing(request):
+        if not landed:
+            landed.append(True)
+            await adapter.send_card(DM, _turn("an approval"))
+        return await original(request)
+
+    tenant.client.im.v1.message.acreate = landing
+    live = await adapter.send_live_card(DM, _turn("x"))
+    assert landed and adapter.posted_after(live.ref)
+
+
+async def test_an_entity_that_cannot_be_sent_leaves_a_plain_live_card_that_is_asked_about():
+    adapter, tenant = _tenant_adapter()
+    tenant.fail["create"] = [_fail(230002, "bot is not in the chat")]
+    live = await adapter.send_live_card(DM, _turn("x"))
+    assert not live.ref.startswith("cardkit:")
+    assert not adapter.posted_after(live.ref)
+    await adapter.send_card(DM, _turn("approval"))
+    assert adapter.posted_after(live.ref)
+
+
+async def _until(predicate, timeout: float = 120.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        if loop.time() > deadline:
+            raise TimeoutError("the tenant never saw what the test waited for")
+        await asyncio.sleep(0.05)
+
+
+async def test_in_a_real_turn_with_an_approval_the_result_is_the_last_message(
+    home: Path, project: Path
+):
+    """The gateway, a real agent that asks to write a file, and this adapter with a fake tenant.
+
+    The agent asks while the turn card is on the screen. The turn goes on in a new card below
+    the request; the old card says so. The tap allows the write, and the answer is in the last
+    message of the chat.
+    """
+    call = {"name": "write", "arguments": {"path": "out.txt", "content": "from the chat"}}
+    credentials = {"app_id": "cli_x", "app_secret": SECRET}
+    config = replace(
+        make_config(home, project),
+        platforms=(PlatformConfig(id="f", type="feishu", domain="feishu"),),
+        agent_env={"PI_TEST_TOOL_CALL": json.dumps(call), "PI_TEST_PERMISSION": "ask"},
+    )
+    adapter, tenant = _tenant_adapter(config.platforms[0])
+    store = Store(home)
+    store.set_owner(Owner("f", "ou_owner", "tk", "oc_1", 0.0))
+    gateway = Gateway(
+        config,
+        {"f": credentials},
+        [adapter],
+        store=store,
+        base_env=dict(os.environ),
+        agent_command=tool_agent_command(),
+    )
+    await gateway.start()
+    try:
+        text = json.dumps({"text": "write the file"})
+        message = parse_message_event(_event({"content": text}), platform_id="f", bot_open_id=BOT)
+        await adapter._sink.on_message(message)
+
+        def asks():
+            return [m for m in tenant.messages if tenant.buttons(m)]
+
+        await _until(asks)
+        approval = asks()[0]
+        await _until(lambda: len(tenant.messages) == 3)  # the turn card below the request
+        allow = next(
+            b for b in tenant.buttons(approval) if b["text"]["content"] == T("btn_allow_once")
+        )
+        value = allow["behaviors"][0]["value"]
+        tap = parse_card_action(_card_action(value, approval["id"]), platform_id="f")
+        await adapter._sink.on_action(tap)
+        await _until(lambda: "Hello from mock" in tenant.words(tenant.messages[-1]))
+        await _until(lambda: T("status_done") in tenant.words(tenant.messages[-1]))
+        await _until(lambda: store.open_cards("f") == [])
+    finally:
+        await gateway.close()
+    assert (project / "out.txt").read_text(encoding="utf-8") == "from the chat"
+    first, ask, last = tenant.messages
+    assert ask is approval and len(tenant.messages) == 3
+    assert T("stream_moved") in tenant.words(first)
+    assert "Hello from mock" not in tenant.words(first)
+    assert T("approval_title_allowed") in tenant.words(ask)
+    assert T("status_done") in tenant.words(last), "the result is the last message"
+    assert [e["streaming"] for e in tenant.entities.values()] == [False, False], "no card runs"
+    assert tenant.refused == [], "the sequences of both entities grew"

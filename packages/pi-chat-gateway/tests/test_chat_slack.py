@@ -7,17 +7,23 @@ envelopes look like this there, and the scopes of the README's manifest are enou
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
+import os
 import re
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from gateway_support import T, make_config
 
 pytest.importorskip("slack_sdk")
 
+from conftest import tool_agent_command
 from pi_chat_gateway.commands import COMMANDS, NATIVE_PREFIX
 from pi_chat_gateway.config import PlatformConfig
+from pi_chat_gateway.gateway import Gateway
 from pi_chat_gateway.platforms.base import ActionReply, Chat, ImageRef
 from pi_chat_gateway.platforms.kinds import SLACK_STEPS
 from pi_chat_gateway.platforms.slack import (
@@ -32,6 +38,7 @@ from pi_chat_gateway.platforms.slack import (
     parse_slash,
 )
 from pi_chat_gateway.render.cards import Button, Card, help_card
+from pi_chat_gateway.store import Owner, Store
 from pi_chat_gateway.texts import Texts
 
 BOT = "UBOT"
@@ -140,13 +147,13 @@ def test_images_and_other_files():
     assert message.has_files
 
 
-def _tap(value: dict) -> dict:
+def _tap(value: dict, ts: str = "3.3") -> dict:
     return {
         "type": "block_actions",
         "user": {"id": "U1", "team_id": "T1"},
         "team": {"id": "T1"},
         "channel": {"id": "D1"},
-        "container": {"message_ts": "3.3", "channel_id": "D1"},
+        "container": {"message_ts": ts, "channel_id": "D1"},
         "trigger_id": "trig1",
         "actions": [{"action_id": "zycode_0", "value": json.dumps(value), "action_ts": "4.4"}],
     }
@@ -464,3 +471,226 @@ def test_the_help_card_has_buttons_that_come_back_as_commands():
     action = parse_action(_tap(json.loads(buttons[2]["value"])), platform_id="s")
     assert dict(action.value) == card.buttons[2].value
     assert action.value["a"] == "cmd" and action.chat_id == "D1"
+
+
+# -- the result is the last message of a turn ---------------------------------------------------
+#
+# A live card is changed in place with ``chat.update``. A message that the adapter posts after it
+# (an approval, a notice) stands below it, and the answer of the turn would be above that message.
+# The adapter says so (``posted_after``); the runner then posts the card again, below. The rule
+# itself is tested in ``test_chat_result_last.py``; these tests have Slack's places and calls.
+
+
+class _Workspace:
+    """A fake Web API that keeps the messages in the order that Slack shows them."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict] = []
+        self.calls: list[tuple[str, dict]] = []
+        self._ts = itertools.count(1)
+
+    def __getattr__(self, name: str):
+        async def call(**kwargs):
+            self.calls.append((name, kwargs))
+            if name == "chat_postMessage":
+                # Posting to a user id opens the direct message with that user: channel D9.
+                channel = "D9" if kwargs["channel"].startswith("U") else kwargs["channel"]
+                ts = f"{next(self._ts)}.000100"
+                self.messages.append(
+                    {
+                        "channel": channel,
+                        "ts": ts,
+                        "thread_ts": kwargs.get("thread_ts", ""),
+                        "versions": [kwargs["blocks"]],
+                    }
+                )
+                return {"channel": channel, "ts": ts}
+            if name == "chat_update":
+                where = (kwargs["channel"], kwargs["ts"])
+                message = next(m for m in self.messages if (m["channel"], m["ts"]) == where)
+                message["versions"].append(kwargs["blocks"])
+                return {"ok": True}
+            if name == "auth_test":
+                return {"user_id": BOT, "team_id": "T1", "user": "zycode", "team": "Acme"}
+            return {"ok": True}
+
+        return call
+
+
+def _workspace(config: PlatformConfig | None = None):
+    web, socket = _Workspace(), _Socket()
+    adapter = SlackAdapter(
+        config or PlatformConfig(id="s", type="slack", domain=""),
+        {"bot_token": "xoxb-1", "app_token": "xapp-1"},
+        web_client=web,
+        socket_client=socket,
+    )
+    return adapter, web
+
+
+_CARD = Card(title="t", blocks=("b",))
+_DM = Chat("s", "D1", True)
+
+
+async def test_a_message_after_a_live_card_is_below_it_and_a_live_card_is_not_a_message():
+    adapter, _ = _workspace()
+    live = await adapter.send_live_card(_DM, _CARD)
+    assert not adapter.posted_after(live.ref)
+    await adapter.update_card(live.ref, _CARD)
+    assert not adapter.posted_after(live.ref), "an update is no new message"
+    other = await adapter.send_live_card(_DM, _CARD)
+    assert not adapter.posted_after(live.ref), "a second live card (a /btw) is no message below"
+    await adapter.send_card(_DM, _CARD)
+    assert adapter.posted_after(live.ref) and adapter.posted_after(other.ref)
+
+
+async def test_the_move_below_leaves_the_new_card_last_and_the_old_one_done():
+    adapter, web = _workspace()
+    live = await adapter.send_live_card(_DM, _CARD)
+    await adapter.send_card(_DM, Card(title="approval"))
+    assert adapter.posted_after(live.ref)
+    below = await adapter.send_live_card(_DM, _CARD)  # what the runner does
+    await adapter.update_card(live.ref, Card(title="pointer"), final=True)
+    assert not adapter.posted_after(live.ref) and not adapter.posted_after(below.ref)
+    assert [m["ts"] for m in web.messages] == ["1.000100", "2.000100", "3.000100"]
+    assert below.ref == "D1:3.000100", "the new card is the newest message of the chat"
+
+
+async def test_the_last_update_ends_the_question():
+    adapter, _ = _workspace()
+    live = await adapter.send_live_card(_DM, _CARD)
+    await adapter.send_card(_DM, _CARD)
+    assert adapter.posted_after(live.ref)
+    await adapter.update_card(live.ref, _CARD, final=True)
+    assert not adapter.posted_after(live.ref)
+    await adapter.send_card(_DM, _CARD)
+    assert not adapter.posted_after(live.ref), "a card that is done is not asked about again"
+
+
+async def test_a_thread_and_its_channel_are_two_places():
+    adapter, web = _workspace()
+    thread = Chat("s", "C1", False, "C1:1.1")
+    live = await adapter.send_live_card(thread, _CARD, reply_to="C1:2.2")
+    assert web.messages[-1]["thread_ts"] == "1.1"
+    await adapter.send_card(Chat("s", "C1", False, ""), _CARD)  # the channel, not the thread
+    await adapter.send_card(Chat("s", "C2", False, "C2:1.1"), _CARD)  # the same ts elsewhere
+    await adapter.send_card(Chat("s", "C1", False, "C1:5.5"), _CARD)  # another thread
+    assert not adapter.posted_after(live.ref)
+    await adapter.send_card(thread, _CARD, reply_to="C1:3.3")
+    assert adapter.posted_after(live.ref)
+
+
+async def test_a_card_to_a_user_is_below_the_live_card_of_their_direct_chat():
+    """An approval of a channel's turn goes to the owner's direct chat, where a turn may run."""
+    adapter, _ = _workspace()
+    live = await adapter.send_live_card(Chat("s", "D9", True), _CARD)
+    elsewhere = await adapter.send_live_card(Chat("s", "C1", False, "C1:1.1"), _CARD)
+    await adapter.send_card_to_user("U1", _CARD)  # Slack names the chat D9
+    assert adapter.posted_after(live.ref) and not adapter.posted_after(elsewhere.ref)
+
+
+async def test_a_message_that_slack_refuses_is_not_counted():
+    adapter, web = _workspace()
+    live = await adapter.send_live_card(_DM, _CARD)
+
+    async def refuse(**kwargs):
+        raise RuntimeError("channel_not_found")
+
+    web.chat_postMessage = refuse
+    with pytest.raises(RuntimeError):
+        await adapter.send_card(_DM, _CARD)
+    assert not adapter.posted_after(live.ref)
+
+
+async def test_a_message_that_lands_while_the_live_card_is_on_its_way_counts_as_below_it():
+    """The count is read before the call. The answers may come in another order than Slack
+    stored the messages in, and "below" is the safe answer: the card moves once more."""
+    adapter, web = _workspace()
+    original = web.chat_postMessage
+    landed: list[bool] = []
+
+    async def landing(**kwargs):
+        if not landed:
+            landed.append(True)
+            await adapter.send_card(_DM, _CARD)
+        return await original(**kwargs)
+
+    web.chat_postMessage = landing
+    live = await adapter.send_live_card(_DM, _CARD)
+    assert landed and adapter.posted_after(live.ref)
+
+
+def _text_of(blocks: list[dict]) -> str:
+    return "\n".join(b["text"]["text"] for b in blocks if b["type"] in ("header", "section"))
+
+
+async def _until(predicate, timeout: float = 120.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not predicate():
+        if loop.time() > deadline:
+            raise TimeoutError("the workspace never saw what the test waited for")
+        await asyncio.sleep(0.05)
+
+
+async def test_in_a_real_turn_with_an_approval_the_result_is_the_last_message(
+    home: Path, project: Path
+):
+    """The gateway, a real agent that asks to write a file, and this adapter with a fake client.
+
+    The agent asks while the turn card is on the screen. The turn goes on in a new card below
+    the request; the old card says so. The tap allows the write, and the answer is in the last
+    message of the chat.
+    """
+    call = {"name": "write", "arguments": {"path": "out.txt", "content": "from the chat"}}
+    credentials = {"bot_token": "xoxb-1", "app_token": "xapp-1"}
+    config = replace(
+        make_config(home, project),
+        platforms=(PlatformConfig(id="s", type="slack", domain=""),),
+        agent_env={"PI_TEST_TOOL_CALL": json.dumps(call), "PI_TEST_PERMISSION": "ask"},
+    )
+    adapter, web = _workspace(config.platforms[0])
+    store = Store(home)
+    store.set_owner(Owner("s", "U1", "T1", "D1", 0.0))
+    gateway = Gateway(
+        config,
+        {"s": credentials},
+        [adapter],
+        store=store,
+        base_env=dict(os.environ),
+        agent_command=tool_agent_command(),
+    )
+    await gateway.start()
+    try:
+        message = _event(type="message", channel_type="im", channel="D1", text="write the file")
+        await adapter.handle(SimpleNamespace(type="events_api", envelope_id="e1", payload=message))
+
+        def asks():
+            return [
+                m for m in web.messages if any(b["type"] == "actions" for b in m["versions"][0])
+            ]
+
+        await _until(asks)
+        approval = asks()[0]
+        await _until(lambda: len(web.messages) == 3)  # the turn card below the request
+        buttons = [
+            e for b in approval["versions"][0] if b["type"] == "actions" for e in b["elements"]
+        ]
+        allow = next(b for b in buttons if b["text"]["text"] == T("btn_allow_once"))
+        tap = _tap(json.loads(allow["value"]), ts=approval["ts"])
+        await adapter.handle(SimpleNamespace(type="interactive", envelope_id="e2", payload=tap))
+        await _until(lambda: "Hello from mock" in _text_of(web.messages[-1]["versions"][-1]))
+        await _until(lambda: T("status_done") in _text_of(web.messages[-1]["versions"][-1]))
+        # The store has no card of this turn left open for a restart to mark.
+        await _until(lambda: store.open_cards("s") == [])
+    finally:
+        await gateway.close()
+    assert (project / "out.txt").read_text(encoding="utf-8") == "from the chat"
+    first, ask, last = web.messages
+    assert ask is approval and len(web.messages) == 3
+    assert [m["ts"] for m in web.messages] == sorted(m["ts"] for m in web.messages)
+    assert T("stream_moved") in _text_of(first["versions"][-1])
+    assert "Hello from mock" not in _text_of(first["versions"][-1])
+    assert T("approval_title_allowed") in _text_of(ask["versions"][-1])
+    assert T("status_done") in _text_of(last["versions"][-1]), "the result is the last message"
+    assert "Hello from mock" in _text_of(last["versions"][-1])

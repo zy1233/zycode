@@ -40,6 +40,13 @@ shows a diff (not yet seen in the WeCom client). What stays open is under
   gateway reads no file. `write` shows its whole text. A text too long for one card follows in
   full in more cards; nothing is cut silently. Only the owner (and, in a bound group, the listed
   `approvers`) can approve. An approval nobody answers in 30 minutes is rejected.
+- **The result is the last message.** The turn card changes in place, but an approval, a notice
+  or the answer to a command is a new message. It stands below the card, and the answer would be
+  above it, so you would scroll up for the result. When that happens, the gateway posts the
+  whole card again at the bottom, and the old card becomes one line that points down ("↓ The
+  progress and the result are in the new message below"; it follows `language`). Feishu, Slack
+  and WeCom do this. A message that you write yourself is not counted. If the platform refuses
+  the new message, the turn goes on in the old card, and the last update asks once more.
 - **Steer.** A message sent while a turn runs is added to it (`pi/session/steer`): ⏳ when it is
   queued, ✅ when the model read it, ❌ with a note when the turn ended first.
 - **`/btw`.** A side question answered in its own card from a copy of the session, never saved
@@ -240,9 +247,11 @@ How the gateway uses Slack: a direct message to the app, or an @mention in a bou
 which starts a thread (the thread is the session). Cards are Block Kit messages (a header,
 sections of at most 3,000 characters, a context line, buttons), posted with link and media
 unfurls off; a turn card is updated with `chat.update` every 1.5 s at most. The streaming API
-(`chat.startStream`) is not used yet. A warning for the person who tapped a button (a stranger,
-a closed request) is an ephemeral message. Images are downloaded with the bot token from Slack's
-own hosts only.
+(`chat.startStream`) is not used yet. The adapter counts the messages that it posts in each
+channel and thread. When one stands below a turn card (an approval, say), the next update posts
+the card again below it with `chat.postMessage`, and the old card becomes one line that points
+down. A warning for the person who tapped a button (a stranger, a closed request) is an
+ephemeral message. Images are downloaded with the bot token from Slack's own hosts only.
 
 ### WeCom (企业微信)
 
@@ -265,7 +274,9 @@ How the gateway uses WeCom, by the platform's rules (its long-connection docs, r
   the old message becomes one line that points down ("↓ The progress and the result are in the
   new message below"; it follows `language`). A new stream does not count as such a message, so
   two live cards in one chat (a turn and a `/btw`) do not move below each other without end. Each
-  move costs two frames of the 30 a minute. If the platform refuses the new message, the turn
+  move costs two frames of the 30 a minute. WeCom moves its streams in its own adapter, because
+  a stream is tied to a callback; Feishu and Slack move in the session runner (see
+  [What it does](#what-it-does)). If the platform refuses the new message, the turn
   goes on in the old one, as before (the answer is then above the approvals), and the last update
   tries once more. The docs (read 2026-12-08) say that the first frame with a new `stream.id`
   makes a new message, that a message is changed until a frame has `finish`, and that all replies
@@ -505,9 +516,22 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   is a message at the bottom of the chat (the docs say so), that the old message takes the
   pointer line (the docs allow it until `finish`; the close after 5 minutes has the same open
   question), and that a second stream may open on the callback of a later message (the new
-  stream answers the newest callback of the chat, as the approval does). The Feishu and Slack
-  adapters are not changed. They also change the turn card in place, so a later approval can
-  stand below the answer there too; that is not checked on a live tenant or workspace.
+  stream answers the newest callback of the chat, as the approval does).
+- Feishu and Slack, the order of the messages (2026-12-09): the same fault as on WeCom, found by
+  reading the code, because the turn card changes in place there too. The adapter counts the
+  messages that it posts in each chat and thread (`platforms/postlog.py`), and the session
+  runner posts the card again below a later message. Tested with a fake tenant and a fake
+  workspace that keep the messages in order (the Feishu one also keeps the `sequence` rule of
+  CardKit), and end to end with a real agent that asks to write a file
+  (`tests/test_chat_feishu.py`, `tests/test_chat_slack.py`, `tests/test_chat_result_last.py`).
+  Not seen on a live tenant or workspace: that the new card is a message at the bottom (a
+  CardKit entity or a plain card on Feishu; `chat.postMessage` on Slack), that the old card takes
+  the pointer line, how a turn with many approvals looks (each move leaves one pointer line),
+  and the limits of the platforms for the extra messages and entities. A message that a person
+  writes after the card is not counted, so it can stand below the card. In a group, the approval
+  goes to the owner's direct chat and a line about it stands in the thread: the card of the
+  thread moves below that line, and a turn card in the direct chat moves below the approval.
+  Both are tested with fakes only.
 - WeCom, the connection: the adapter's reconnection was tried with the real SDK against a fake
   server on the same machine (`tests/test_chat_wecom_server.py`; Windows and Linux; one test has
   a fake HTTP proxy that resets the connection). The platform's answer to a wrong Secret was

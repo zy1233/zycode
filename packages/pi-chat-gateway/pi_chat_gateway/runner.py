@@ -117,6 +117,10 @@ class SessionRunner:
         self.card_id = ""
         self.throttle: Throttle | None = None
         self.turn_task: asyncio.Task[None] | None = None
+        # One move of the turn card at a time (``_move_below``); and whether the platform refused
+        # one in this turn, so that only the last update asks again.
+        self._move_lock = asyncio.Lock()
+        self._move_failed = False
         # ``/stop`` came while the turn was starting (before its prompt went out).
         self.stop_requested = False
         self._tasks: set[asyncio.Task[None]] = set()
@@ -264,6 +268,7 @@ class SessionRunner:
                 return
             self.busy = True
             self.stop_requested = False
+            self._move_failed = False
             self.view = TurnView()
             card, _ = self._turn_card()
             live = await self.adapter.send_live_card(self.chat, card, reply_to=self._reply_to())
@@ -296,20 +301,81 @@ class SessionRunner:
         if self.view is None or not self.card_id:
             return
         card, _ = self._turn_card()
+        # ``Throttle.close`` cancels an update that runs when the turn ends. A move must not stop
+        # halfway: the new card would stay on the screen, and the next update would move again.
+        if self._below_a_message(final=final) and await asyncio.shield(
+            self._move_below(card, final=final)
+        ):
+            return
         await self.adapter.update_card(self.card_id, card, final=final)
 
-    async def _final_update(self, update: Callable[[], Awaitable[None]], what: str) -> None:
+    def _below_a_message(self, *, final: bool) -> bool:
+        """Whether a message that was posted after the turn card stands below it, and the card is
+        to move. After a refusal of the platform only the last update asks again."""
+        if self.s.closing or (self._move_failed and not final):
+            return False
+        try:
+            return self.adapter.posted_after(self.card_id)
+        except Exception:
+            logger.warning("asking where the turn card stands failed", exc_info=True)
+            return False
+
+    async def _move_below(self, card: Card, *, final: bool) -> bool:
+        """Post the turn card again at the bottom, below the messages that came after it.
+
+        The card changes in place, so an approval, a notice or the answer to a command stands
+        below it, and the answer of the turn would be above them: the person scrolls up for it
+        (found on WeCom, 2026-12-08; WeCom moves its streams itself, in its adapter). The new
+        card has the whole turn, and the old one becomes one line that points down. The last
+        update posts a plain card: no stream is left open behind it.
+
+        ``False``: no move, and the caller updates the card where it is. That is the case when
+        nothing stands below it any more (a move that ran meanwhile did it), and when the
+        platform refuses: the turn then goes on in the old card, as it did before there was a
+        move, and the last update asks once more.
+        """
+        async with self._move_lock:
+            if not self._below_a_message(final=final):
+                return False
+            old = self.card_id
+            try:
+                if final:
+                    new = await self.adapter.send_card(self.chat, card, reply_to=self._reply_to())
+                else:
+                    live = await self.adapter.send_live_card(
+                        self.chat, card, reply_to=self._reply_to()
+                    )
+                    new = live.ref
+            except Exception:
+                logger.warning("moving the turn card below the last message failed", exc_info=True)
+                self._move_failed = True
+                return False
+            self.card_id = new
+            if not final:
+                self.s.store.open_card(self.key.platform, new, "turn", self.s.clock())
+            pointer = notice_card(self.t, self.t("stream_moved"))
+            # Closed in the store only when it shows the line: a card that still says "running"
+            # is marked interrupted by the next start, as a card of a killed gateway is.
+            if await self._final_update(
+                lambda: self.adapter.update_card(old, pointer, final=True), "the old turn card"
+            ):
+                self.s.store.close_card(self.key.platform, old)
+            return True
+
+    async def _final_update(self, update: Callable[[], Awaitable[None]], what: str) -> bool:
         """The last change of a live card, tried twice: a streamed card that misses it goes on
-        showing that it runs (Feishu: until the platform ends the stream, 10 minutes on)."""
+        showing that it runs (Feishu: until the platform ends the stream, 10 minutes on).
+        ``True``: it went through."""
         for attempt in range(2):
             try:
                 await update()
-                return
+                return True
             except Exception:
                 logger.warning("the final update of %s failed", what, exc_info=True)
                 if attempt or self.s.closing:
-                    return
+                    return False
                 await asyncio.sleep(FINAL_RETRY_DELAY)
+        return False
 
     async def _run_turn(self, blocks: list[Any]) -> None:
         view = self.view

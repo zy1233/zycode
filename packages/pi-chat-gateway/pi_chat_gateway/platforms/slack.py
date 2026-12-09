@@ -18,7 +18,10 @@ What the gateway uses:
 - cards as Block Kit messages: a header, ``mrkdwn`` sections (3000 characters at most each),
   a context line, and buttons (``block_actions`` over Socket Mode). Posted with
   ``unfurl_links`` and ``unfurl_media`` off. A turn card is updated with ``chat.update`` every
-  1.5 s at most (``chat.update`` is Tier 3, about 50 a minute per workspace);
+  1.5 s at most (``chat.update`` is Tier 3, about 50 a minute per workspace). A message that
+  the adapter posts after a turn card (an approval, a notice) stands below it: ``posted_after``
+  says so, from a count of the messages posted in each channel and thread (``postlog.py``),
+  and the runner then posts the card again at the bottom;
 - reactions for a steer (⏳ ``hourglass_flowing_sand``, ✅ ``white_check_mark``, ❌ ``x``);
 - images of a message (``files[]``), downloaded with the bot token from Slack's own hosts only.
 
@@ -60,6 +63,7 @@ from .base import (
     InboundSink,
     LiveCard,
 )
+from .postlog import PostLog
 
 logger = logging.getLogger(__name__)
 
@@ -369,6 +373,9 @@ class SlackAdapter:
         self._tasks: set[asyncio.Task[Any]] = set()
         self.bot_user_id = ""
         self.team_id = ""
+        # What was posted in each channel or thread, and where each live card stands in that
+        # count: ``posted_after`` tells the runner when a card has to go below a later message.
+        self._log = PostLog()
 
     # -- life cycle ----------------------------------------------------------------------------
 
@@ -469,11 +476,18 @@ class SlackAdapter:
 
     # -- sending -------------------------------------------------------------------------------
 
-    async def _post(self, channel: str, card: Card, thread_ts: str = "") -> str:
+    async def _post(
+        self, channel: str, card: Card, thread_ts: str = "", *, live: bool = False
+    ) -> tuple[str, int]:
+        """The reference of the new message, and the count of the place from before the request.
+
+        A live card is no message that buries another live card: it is not counted.
+        """
         blocks, text = blocks_of(card)
         kwargs: dict[str, Any] = {}
         if thread_ts:
             kwargs["thread_ts"] = thread_ts
+        before = self._log.count((channel, thread_ts))
         response = await self._web.chat_postMessage(
             channel=channel,
             blocks=blocks,
@@ -482,25 +496,38 @@ class SlackAdapter:
             unfurl_media=False,
             **kwargs,
         )
-        return message_ref(str(response["channel"]), str(response["ts"]))
+        if not live:
+            # The channel that Slack names: a user id opens the direct message with that user.
+            self._log.posted((str(response["channel"]), thread_ts))
+        return message_ref(str(response["channel"]), str(response["ts"])), before
+
+    def _thread_ts(self, chat: Chat) -> str:
+        # A reply in a thread names the thread's first message, never a reply in it.
+        return parse_ref(chat.thread_id)[1] if chat.thread_id else ""
 
     async def send_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> str:
-        # A reply in a thread names the thread's first message, never a reply in it.
-        thread_ts = parse_ref(chat.thread_id)[1] if chat.thread_id else ""
-        return await self._post(chat.chat_id, card, thread_ts)
+        ref, _ = await self._post(chat.chat_id, card, self._thread_ts(chat))
+        return ref
 
     async def send_card_to_user(self, user_id: str, card: Card) -> str:
-        return await self._post(user_id, card)  # posting to a user id opens the direct message
+        ref, _ = await self._post(user_id, card)  # posting to a user id opens the direct message
+        return ref
 
     async def send_live_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> LiveCard:
-        return LiveCard(
-            ref=await self.send_card(chat, card, reply_to=reply_to), interval=LIVE_INTERVAL
-        )
+        thread_ts = self._thread_ts(chat)
+        ref, before = await self._post(chat.chat_id, card, thread_ts, live=True)
+        self._log.began(ref, (chat.chat_id, thread_ts), before)
+        return LiveCard(ref=ref, interval=LIVE_INTERVAL)
 
     async def update_card(self, message_id: str, card: Card, *, final: bool = False) -> None:
         channel, ts = parse_ref(message_id)
         blocks, text = blocks_of(card)
         await self._web.chat_update(channel=channel, ts=ts, blocks=blocks, text=text)
+        if final:
+            self._log.ended(message_id)
+
+    def posted_after(self, ref: str) -> bool:
+        return self._log.posted_after(ref)
 
     async def react(self, message_id: str, reaction: str) -> None:
         name = REACTIONS.get(reaction)

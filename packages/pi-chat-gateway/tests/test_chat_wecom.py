@@ -490,6 +490,17 @@ async def test_every_message_of_the_adapter_moves_the_turn_card_down():
     assert len(set(ids)) == len(ids)
 
 
+async def test_the_runner_is_told_to_leave_the_move_to_the_adapter():
+    """Feishu and Slack let the runner post the card again below a message; a stream is tied to
+    a callback, so this adapter does it itself. If it said ``True``, a turn would move twice."""
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    await adapter.send_card(_DM, _ASK)
+    assert adapter.posted_after(live.ref) is False
+    assert adapter.posted_after("unknown") is False
+
+
 async def test_a_message_in_another_chat_does_not_move_the_turn_card():
     adapter, client, _, _ = await _adapter()
     await _say(client)
