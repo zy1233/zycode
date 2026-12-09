@@ -38,6 +38,9 @@ bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures = "0.3"
 globset = "0.4"
+# ripgrep's search libraries (the in-process `grep`).
+grep-regex = "0.1"
+grep-searcher = "0.1"
 ignore = "0.4"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }

@@ -6,11 +6,13 @@ pub mod bash;
 pub mod difflib;
 pub mod edit;
 pub mod fs_tools;
+mod grep_engine;
 pub mod mutation;
 pub mod paths;
 pub mod process;
 pub mod search;
 pub mod truncate;
+mod walk;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -42,10 +44,7 @@ pub fn coding_tools_with_limits(cwd: &Path, limits: Option<LimitsForCall>) -> Ve
         }),
         Arc::new(EditTool { cwd: cwd.clone() }),
         Arc::new(WriteTool { cwd: cwd.clone() }),
-        Arc::new(GrepTool {
-            cwd: cwd.clone(),
-            force_fallback: false,
-        }),
+        Arc::new(GrepTool { cwd: cwd.clone() }),
         Arc::new(FindTool { cwd: cwd.clone() }),
         Arc::new(LsTool { cwd }),
     ]
