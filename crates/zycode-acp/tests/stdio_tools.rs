@@ -1527,7 +1527,9 @@ async fn usage_skills_and_commands_reach_the_client() {
     );
     // The model got the skill; the user's line is the readback.
     let sent = user_texts_of(&requests.lock().unwrap()[0]);
-    let skill_dir = home.path().join("myskills/demo");
+    // Both agents resolve the folders of `[skills]` (Python `Path.resolve()`): on macOS the
+    // temporary folder `/var/...` is `/private/var/...`.
+    let skill_dir = dunce::canonicalize(home.path().join("myskills/demo")).unwrap();
     let skill_dir = zycode_harness::skills::posix_path(&skill_dir);
     assert_eq!(
         sent.last().unwrap(),

@@ -1138,7 +1138,9 @@ mod tests {
     }
 
     /// The tree of the cross-check with `pi-python` (its digest was computed by
-    /// `gated_project_resources` and `fingerprint_resources` of `pi_agent_cli`).
+    /// `gated_project_resources` and `fingerprint_resources` of `pi_agent_cli`). Its one test
+    /// makes a symbolic link, so it runs on Unix only.
+    #[cfg(unix)]
     fn sample_project(root: &Path) {
         write(root, ".pi/SYSTEM.md", b"system\n");
         write(root, ".pi/APPEND_SYSTEM.md", b"append\r\n");
