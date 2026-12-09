@@ -517,6 +517,7 @@ vscode/                     # 独立 TypeScript VS Code 插件（保持原路径
      - **`workflow` 工具留驻 `pi-python`**：`pi-rust` v1 **不实现** `pi-dynamic-workflows`（`workflow` 工具及项目内已保存的 Python workflow）；依赖 `workflow` 的项目或会话需显式指定 `engine = "python"`（或在 `zycode-daemon` 中路由至 `pi-python` 引擎），桌面端进度树同步标注引擎能力归属；
      - **`codemode` 脚本语言差异**：若 `pi-rust` 默认内置 QuickJS/Starlark，依赖异步 Python 的既有 `codemode` skill/prompt 无法在默认引擎上免依赖运行，必须开启本地 Python Sidecar（将重新引入本地 Python 解释器依赖）或切回 `pi-python`。
    - **路线 B（按场景长期双引擎并存）**：若任一硬阈值未达标，或 `workflow` / Python `codemode` / LangChain 网关仍占高频核心比重，则在 `zycode-daemon` 中长期保留可按工作区/会话切换的双引擎配置（`engine = "python" | "rust"`）。
+   - **路线决议**（2026-12-09）：已定，采取路线 B（用户，2026-12-09）。默认引擎不切到 `pi-rust`（那是路线 A 的内容）。当时的门禁状态：硬阈值没有全部达标（平台 5/6，没有 Windows arm64）；JSONL 写入、Compaction 切片与参考机没有测；FrontierHarness 30 不是上面锁定的口径。见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md)。没有定：Phase 3 是否开始（README 写它只在 Phase 2 说“是”时开始）；D4（`codemode` 的语言）。
 
 ### 4.2 `pi-rust` 核心 Crate 分层设计（含共享 `zycode-client` 与范围边界）
 
