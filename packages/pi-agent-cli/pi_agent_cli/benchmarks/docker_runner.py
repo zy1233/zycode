@@ -34,8 +34,29 @@ _DESCRIPTION = (
 _DOCKER_MIN_TIMEOUT_SEC = 180.0
 
 
+# How long the first ``docker version`` may take. A busy daemon (an image pull, verifiers in
+# parallel) can need more than a few seconds.
+_DOCKER_PROBE_TIMEOUT_SEC = 30.0
+
+# The prefix found by the first probe that worked; None until one works.
+_docker_cmd_found: list[str] | None = None
+
+
 def get_docker_cmd() -> list[str] | None:
-    """Find the docker command prefix (native docker or via WSL)."""
+    """Find the docker command prefix (native docker or via WSL).
+
+    ``run_docker_sync`` calls this before each Docker command. A prefix that worked once is kept
+    for the life of the process: probing again each time made a busy daemon read as "not
+    available" when ``docker version`` timed out, and a whole run stopped. A miss is not kept,
+    so a daemon that starts later is still found.
+    """
+    global _docker_cmd_found
+    if _docker_cmd_found is None:
+        _docker_cmd_found = _probe_docker_cmd()
+    return list(_docker_cmd_found) if _docker_cmd_found else None
+
+
+def _probe_docker_cmd() -> list[str] | None:
     if shutil.which("docker"):
         # Test if docker daemon responds
         try:
@@ -43,7 +64,7 @@ def get_docker_cmd() -> list[str] | None:
                 ["docker", "version"],
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=_DOCKER_PROBE_TIMEOUT_SEC,
             )
             if res.returncode == 0:
                 return ["docker"]
@@ -56,7 +77,7 @@ def get_docker_cmd() -> list[str] | None:
                 ["wsl", "docker", "version"],
                 capture_output=True,
                 text=True,
-                timeout=5,
+                timeout=_DOCKER_PROBE_TIMEOUT_SEC,
             )
             if res.returncode == 0:
                 return ["wsl", "docker"]
@@ -372,7 +393,19 @@ class DockerContainerSession:
             mount_ws = to_docker_mount_path(self.workspace)
             with contextlib.suppress(Exception):
                 run_docker_sync(["cp", f"{self.container_name}:/app/.", mount_ws])
-            run_docker_sync(["rm", "-f", self.container_name])
+            # Callers run this in ``finally``: an error here must not replace the trial's result
+            # or end the other trials of a run.
+            try:
+                removed = run_docker_sync(["rm", "-f", self.container_name])
+            except Exception as exc:
+                print(f"[DOCKER] Container {self.container_name} not removed: {exc}")
+                return
+            if removed.returncode != 0:
+                print(
+                    f"[DOCKER] Container {self.container_name} not removed: "
+                    f"{(removed.stderr or '').strip()}"
+                )
+                return
             self.is_running = False
             print(f"[DOCKER] Container {self.container_name} removed.")
 

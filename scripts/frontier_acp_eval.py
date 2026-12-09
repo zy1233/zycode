@@ -458,11 +458,7 @@ class Run:
         except Exception as exc:  # the harness, not the agent: no score
             record.update({"status": "infra_invalid", "success": False, "infra_reason": repr(exc)})
         finally:
-            try:  # one trial's cleanup must not end the other trials
-                await asyncio.to_thread(session.teardown)
-            except Exception as exc:
-                record["teardown_error"] = repr(exc)[:300]
-                print(f"warning: {session.container_name} not removed: {exc!r}", flush=True)
+            await asyncio.to_thread(session.teardown)  # reports a failed removal; never raises
             if not self.args.keep_workspace:
                 shutil.rmtree(workspace, ignore_errors=True)
         done.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -786,21 +782,9 @@ def main() -> int:
         parser.error("--agent-toml is required")
     if os.geteuid() != 0 or sys.platform != "linux":
         parser.error("needs Linux and root (a mount namespace for each agent)")
-    pin_docker_cmd()
+    if docker_runner.get_docker_cmd() is None:  # an answer that works is kept for the run
+        parser.error("Docker does not answer (docker version)")
     return asyncio.run(Run(args).main())
-
-
-def pin_docker_cmd() -> None:
-    """Ask Docker once, with a long timeout, and keep the answer for the whole run.
-
-    ``get_docker_cmd`` runs ``docker version`` with a 5 s timeout before each Docker command.
-    With two trials busy (an image pull, a verifier), that check timed out and a working
-    daemon read as "Docker is not available." (pilot round 1, 2026-12-09).
-    """
-    probe = subprocess.run(["docker", "version"], capture_output=True, text=True, timeout=120)
-    if probe.returncode != 0:
-        raise SystemExit(f"Docker does not answer: {probe.stderr.strip()[:300]}")
-    docker_runner.get_docker_cmd = lambda: ["docker"]
 
 
 if __name__ == "__main__":
