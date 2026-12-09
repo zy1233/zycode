@@ -251,9 +251,15 @@ export function createAdeStore() {
       pushLog(`home resolve error: ${errorMessage(err)}`);
     }
     try {
-      configSummary.set(
-        JSON.parse(ZycodeEnv.readConfigSummary(chosen || null)) as ConfigSummary,
-      );
+      const nextSummary = JSON.parse(ZycodeEnv.readConfigSummary(chosen || null)) as ConfigSummary;
+      if (
+        !nextSummary.has_api_key &&
+        nextSummary.api_key_env &&
+        secretStatuses().some((s) => s.env_name === nextSummary.api_key_env && s.configured)
+      ) {
+        nextSummary.has_api_key = true;
+      }
+      configSummary.set(nextSummary);
     } catch (err) {
       pushLog(`config summary error: ${errorMessage(err)}`);
     }
@@ -264,10 +270,17 @@ export function createAdeStore() {
     try {
       const raw = await native.configGet();
       const resp = JSON.parse(raw) as ConfigGetResponse;
+      const cur = configSummary();
       batch(() => {
         fullConfig.set(resp.document);
         secretStatuses.set(resp.secret_statuses);
         skillsConfig.set(resp.document.skills);
+        if (cur) {
+          configSummary.set({
+            ...cur,
+            ...resp.overview,
+          });
+        }
       });
       return resp;
     } catch (err) {

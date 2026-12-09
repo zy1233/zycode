@@ -1167,7 +1167,7 @@ fn spawn_handoff_open(req: HandoffOpenRequest) -> Result<bool, RpcError> {
                 ];
                 spawn_detached("open", &args)
                     .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?;
-                return Ok(true);
+                Ok(true)
             }
             #[cfg(target_os = "linux")]
             {
@@ -1217,14 +1217,14 @@ fn spawn_handoff_open(req: HandoffOpenRequest) -> Result<bool, RpcError> {
                     ],
                 )
                 .map_err(|e| RpcError::new(error_codes::INTERNAL_ERROR, e.to_string()))?;
-                return Ok(true);
+                Ok(true)
             }
             #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             {
-                return Err(RpcError::new(
+                Err(RpcError::new(
                     error_codes::INTERNAL_ERROR,
                     "terminal handoff unsupported on this OS",
-                ));
+                ))
             }
         }
         "finder" | "file_manager" | "files" => {

@@ -301,11 +301,15 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
         expect(app.shows("id:menubar-file")).toBe(true);
         expect(app.shows("id:menubar-daemon")).toBe(true);
 
-        // 2. Boot isolated mock sandbox (fresh temp home with no agent.toml).
+        // 2. Boot isolated mock sandbox (fresh temp home with no agent.toml) and wait for initial session.
         await app.press("id:ade-sandbox-btn");
         await app.waitUntil(
           () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
           { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
         );
 
         // 3. Onboarding banner detects missing model config and opens Setup Wizard.

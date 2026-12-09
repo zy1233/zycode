@@ -870,12 +870,23 @@ async fn dispatch_authenticated(
             let home = state.home.clone();
             let (doc, overview, secret_statuses) = tokio::task::spawn_blocking(move || {
                 let doc = inspect_agent_config_document(&home);
-                let overview = inspect_agent_config(&home);
+                let mut overview = inspect_agent_config(&home);
                 let envs = collect_referenced_secret_envs(&home);
                 let statuses: Vec<_> = envs
                     .iter()
                     .map(|name| crate::keychain::secret_status(&home, name))
                     .collect();
+                if !overview.has_api_key
+                    && let Some(env_name) = overview.api_key_env.as_deref()
+                {
+                    let configured = statuses
+                        .iter()
+                        .any(|s| s.env_name == env_name && s.configured)
+                        || crate::keychain::secret_status(&home, env_name).configured;
+                    if configured {
+                        overview.has_api_key = true;
+                    }
+                }
                 (doc, overview, statuses)
             })
             .await
