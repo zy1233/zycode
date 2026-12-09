@@ -340,6 +340,9 @@ class CliConfig:
     # Whether the agent compacts the context by itself. ``None``: not set, and then
     # ``factory.auto_compact_enabled`` decides.
     auto_compact: bool | None = None
+    # ``auto_compact_window``: the most context, in tokens, before compaction, whatever the window
+    # of the model (``factory.compaction_settings``). ``None``: not set (400,000).
+    auto_compact_window: int | None = None
     api_key_env: str | None = None
     supports_images: bool | None = None
     # ``[model] context_window``: the window of the default model, in tokens. ``None``: not set
@@ -354,6 +357,7 @@ class CliConfig:
     replay_reasoning: bool = False
     skills_dirs: tuple[str, ...] = ()
     include_builtin_skills: bool = True
+    disabled_skills: tuple[str, ...] = ()
     agent_command: str | None = None
     no_context_files: bool = False
     custom_system_prompt: str | None = None
@@ -611,6 +615,23 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     elif auto_compact_raw is not None:
         compact_note = "auto_compact in agent.toml must be true or false, and it is ignored."
 
+    auto_compact_window_raw = data.get("auto_compact_window")
+    auto_compact_window: int | None = None
+    compact_window_note: str | None = None
+    if isinstance(auto_compact_window_raw, float) and auto_compact_window_raw.is_integer():
+        auto_compact_window_raw = int(auto_compact_window_raw)
+    if (
+        isinstance(auto_compact_window_raw, int)
+        and not isinstance(auto_compact_window_raw, bool)
+        and 0 < auto_compact_window_raw <= MAX_CONTEXT_WINDOW
+    ):
+        auto_compact_window = auto_compact_window_raw
+    elif auto_compact_window_raw is not None:
+        compact_window_note = (
+            "auto_compact_window in agent.toml must be a whole number of tokens from 1 to "
+            f"{MAX_CONTEXT_WINDOW}, and it is ignored."
+        )
+
     raw_paths = skills.get("paths") or skills.get("dirs") or []
     skills_dirs: tuple[str, ...] = ()
     if isinstance(raw_paths, list):
@@ -624,6 +645,16 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     elif include_builtin_raw is not None:
         include_builtin_note = (
             "include_builtin in [skills] must be true or false, and it is ignored."
+        )
+
+    raw_disabled = skills.get("disabled") or []
+    disabled_skills: tuple[str, ...] = ()
+    disabled_skills_note: str | None = None
+    if isinstance(raw_disabled, list):
+        disabled_skills = tuple(str(item).strip() for item in raw_disabled if str(item).strip())
+    elif raw_disabled is not None:
+        disabled_skills_note = (
+            "disabled in [skills] must be a list of skill names, and it is ignored."
         )
 
     supports_images_raw = model.get("supports_images")
@@ -728,7 +759,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
             *window_notes,
             *format_notes,
             compact_note,
+            compact_window_note,
             include_builtin_note,
+            disabled_skills_note,
         )
         if note is not None
     ]
@@ -752,6 +785,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         thinking_level=thinking,  # type: ignore[arg-type]
         max_turns=max_turns,
         auto_compact=auto_compact,
+        auto_compact_window=auto_compact_window,
         api_key_env=model.get("api_key_env") or data.get("api_key_env"),
         supports_images=supports_images,
         context_window=context_window,
@@ -760,6 +794,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         replay_reasoning=replay_reasoning,
         skills_dirs=skills_dirs,
         include_builtin_skills=include_builtin_skills,
+        disabled_skills=disabled_skills,
         agent_command=agent_command,
         no_context_files=bool(prompt.get("no_context_files", False)),
         custom_system_prompt=_optional_str(prompt.get("custom_system_prompt")),

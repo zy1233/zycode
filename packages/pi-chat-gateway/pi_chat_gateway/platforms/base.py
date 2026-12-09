@@ -115,6 +115,16 @@ class PlatformAdapter(Protocol):
         ``final``: the last change of a live card; a streamed card stops streaming.
         """
 
+    def posted_after(self, ref: str) -> bool:
+        """Whether the adapter has posted a message into the chat of the live card *ref* since
+        that card was posted. A live card is no such message.
+
+        The card changes in place, so such a message stands below it, and the result of the turn
+        would be above it. The runner then posts the card again, below that message
+        (``SessionRunner._move_below``). An adapter that keeps its live card last by itself says
+        ``False`` (WeCom: ``WeComAdapter._stream``). ``platforms/postlog.py`` has the counting.
+        """
+
     async def react(self, message_id: str, reaction: str) -> None:
         """``reaction`` is ``"queued"``, ``"done"`` or ``"failed"``."""
 

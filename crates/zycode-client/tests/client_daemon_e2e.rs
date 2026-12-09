@@ -48,6 +48,7 @@ async fn e2e_two_client_rm1_overflow_reconnect_matches_online_client() {
             session_id: Some("e2e-rm1".to_owned()),
             engine: Some("mock".to_owned()),
             permission_mode: Some("ask".to_owned()),
+            ..Default::default()
         })
         .await
         .expect("create session");
@@ -240,6 +241,7 @@ async fn e2e_rm2_concurrent_discover_or_spawn_converges_on_single_daemon() {
                 "30".to_owned(),
             ],
             spawn_timeout: Duration::from_secs(10),
+            ..Default::default()
         };
         handles.push(tokio::spawn(async move { discover_or_spawn(opts).await }));
     }
@@ -322,6 +324,7 @@ async fn e2e_daemon_drives_real_pi_python_acp_worker() {
             session_id: None,
             engine: Some("python".to_owned()),
             permission_mode: Some("auto".to_owned()),
+            ..Default::default()
         })
         .await
         .expect("create python session");
@@ -387,6 +390,7 @@ async fn e2e_daemon_drives_real_pi_python_acp_worker() {
             session_id: created.session_id.clone(),
             steer_id: "st-py-1".to_owned(),
             text: "nudge".to_owned(),
+            ..Default::default()
         })
         .await
         .expect("steer");
@@ -442,6 +446,7 @@ async fn e2e_cancel_clears_pending_approval_and_unblocks_drain_and_meta_broadcas
             session_id: Some("sess-cancel-meta".to_owned()),
             engine: Some("mock".to_owned()),
             permission_mode: Some("ask".to_owned()),
+            ..Default::default()
         })
         .await
         .expect("create");
@@ -649,6 +654,7 @@ for line in sys.stdin:
             session_id: Some("crash-sess".to_owned()),
             engine: Some("python".to_owned()),
             permission_mode: None,
+            ..Default::default()
         })
         .await
         .expect("create");
@@ -725,6 +731,7 @@ async fn e2e_auto_mode_startup_notice_stays_idle_and_history_reloads() {
             session_id: None,
             engine: Some("python".to_owned()),
             permission_mode: None,
+            ..Default::default()
         })
         .await
         .expect("create auto session");
@@ -892,4 +899,151 @@ async fn e2e_auto_mode_startup_notice_stays_idle_and_history_reloads() {
 
     drop(client2);
     server2.shutdown().await;
+}
+
+#[tokio::test]
+async fn e2e_new_rpcs_history_compact_config_secrets_mcp_skills_and_workspace() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::write(repo.join("README.md"), "# hi\n").unwrap();
+
+    let server = DaemonServer::start(DaemonConfig {
+        home: Some(home.clone()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: true,
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon");
+
+    let client = ZycodeClient::connect_home(&home, "new-rpc-test")
+        .await
+        .expect("connect");
+
+    // 1. Config & secret set/get/delete (never returns secret literal)
+    let updated_doc = client
+        .config_update(zycode_protocol::AgentConfigUpdateRequest {
+            permission: Some("auto".into()),
+            thinking_level: Some("medium".into()),
+            auto_compact: Some(Some(true)),
+            daemon_idle_timeout_secs: Some(Some(1200)),
+            primary_model: Some(zycode_protocol::ModelEntryConfig {
+                id: "claude-sonnet".into(),
+                name: None,
+                provider: Some("anthropic".into()),
+                base_url: None,
+                api_key_env: Some("E2E_TEST_ANTHROPIC_KEY".into()),
+                context_window: Some(200_000),
+                ..Default::default()
+            }),
+            models: None,
+            skills: None,
+        })
+        .await
+        .expect("config_update");
+    assert_eq!(updated_doc.permission, "auto");
+    assert_eq!(updated_doc.daemon_idle_timeout_secs, Some(1200));
+
+    let secret_marker = "sk-ant-never-leak-e2e-777";
+    let set_resp = client
+        .config_secret_set("E2E_TEST_ANTHROPIC_KEY", secret_marker)
+        .await
+        .expect("config_secret_set");
+    assert_eq!(set_resp["saved"], serde_json::json!(true));
+
+    let cfg_get = client.config_get().await.expect("config_get");
+    let cfg_json = serde_json::to_string(&cfg_get).unwrap();
+    assert!(!cfg_json.contains(secret_marker));
+
+    // 2. MCP save/list & skills update/list
+    let mcp_saved = client
+        .config_mcp_save(&[zycode_protocol::McpServerConfig {
+            name: "fs".into(),
+            transport: "stdio".into(),
+            enabled: true,
+            command: Some("npx".into()),
+            args: vec!["server".into()],
+            env: std::collections::BTreeMap::new(),
+            url: None,
+            headers: std::collections::BTreeMap::new(),
+        }])
+        .await
+        .expect("config_mcp_save");
+    assert_eq!(mcp_saved.len(), 1);
+    assert_eq!(client.config_mcp_list().await.unwrap().len(), 1);
+
+    std::fs::create_dir_all(home.join("skills/my-skill")).unwrap();
+    std::fs::write(
+        home.join("skills/my-skill/SKILL.md"),
+        "---\nname: my-skill\ndescription: Custom E2E skill\n---\nHello\n",
+    )
+    .unwrap();
+    let skills_res = client.config_skills_list(None).await.expect("skills list");
+    assert!(
+        skills_res["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == "my-skill")
+    );
+    let updated_skills = client
+        .config_skills_update(zycode_protocol::SkillsConfigSummary {
+            include_builtin: true,
+            paths: Vec::new(),
+            disabled: vec!["my-skill".into()],
+        })
+        .await
+        .expect("config_skills_update");
+    assert_eq!(updated_skills.disabled, vec!["my-skill".to_owned()]);
+
+    // 3. Session create, history_page, compact, close, delete
+    let created = client
+        .create_session(CreateSessionRequest {
+            cwd: repo.to_string_lossy().into_owned(),
+            workspace_root: Some(repo.to_string_lossy().into_owned()),
+            session_id: Some("sess-rpc".into()),
+            engine: Some("mock".into()),
+            ..Default::default()
+        })
+        .await
+        .expect("create session");
+    for i in 0..3 {
+        client
+            .prompt(&created.session_id, &format!("turn {i}"))
+            .await
+            .unwrap();
+    }
+    let page = client
+        .history_page(&created.session_id, 4, Some(2))
+        .await
+        .expect("history_page");
+    assert_eq!(page.messages.len(), 2);
+    assert_eq!(page.start_index, 2);
+    assert!(page.has_more);
+
+    let compact_stop = client
+        .compact_session(&created.session_id, None)
+        .await
+        .expect("compact");
+    assert_eq!(compact_stop, "end_turn");
+
+    // 4. Pure-FS workspace_list_files even when untrusted
+    let files = client
+        .workspace_list_files(&repo, Some("README".into()), Some(20))
+        .await
+        .expect("list_files");
+    assert_eq!(files, vec!["README.md".to_owned()]);
+
+    assert!(client.close_session(&created.session_id).await.unwrap());
+    assert!(!client.close_session(&created.session_id).await.unwrap());
+    client
+        .config_secret_delete("E2E_TEST_ANTHROPIC_KEY")
+        .await
+        .unwrap();
+
+    drop(client);
+    server.shutdown().await;
 }

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Semver string for the `zycode/*` daemon control-plane protocol.
-pub const PROTOCOL_VERSION: &str = "0.1.0";
+pub const PROTOCOL_VERSION: &str = "0.2.0";
 
 /// JSON-RPC 2.0 version literal.
 pub const JSONRPC_VERSION: &str = "2.0";
@@ -40,13 +40,19 @@ pub mod methods {
     pub const SESSION_CREATE: &str = "zycode/session/create";
     pub const SESSION_LIST: &str = "zycode/session/list";
     pub const SESSION_HISTORY: &str = "zycode/session/history";
+    pub const SESSION_HISTORY_PAGE: &str = "zycode/session/history_page";
     pub const SESSION_LOAD: &str = "zycode/session/load";
+    pub const SESSION_CLOSE: &str = "zycode/session/close";
+    pub const SESSION_DELETE: &str = "zycode/session/delete";
     pub const SESSION_PROMPT: &str = "zycode/session/prompt";
     pub const SESSION_CANCEL: &str = "zycode/session/cancel";
+    pub const SESSION_COMPACT: &str = "zycode/session/compact";
     pub const SESSION_STEER: &str = "zycode/session/steer";
     pub const SESSION_BTW: &str = "zycode/session/btw";
+    pub const SESSION_BTW_CANCEL: &str = "zycode/session/btw_cancel";
     pub const SESSION_SET_PERMISSION_MODE: &str = "zycode/session/set_permission_mode";
     pub const SESSION_SET_THINKING_LEVEL: &str = "zycode/session/set_thinking_level";
+    pub const SESSION_SET_MODEL: &str = "zycode/session/set_model";
 
     pub const APPROVAL_RESPOND: &str = "zycode/approval/respond";
 
@@ -62,10 +68,21 @@ pub mod methods {
     pub const WORKSPACE_GIT_STATUS: &str = "zycode/workspace/git_status";
     pub const WORKSPACE_GIT_DIFF: &str = "zycode/workspace/git_diff";
     pub const WORKSPACE_STAGE: &str = "zycode/workspace/stage";
+    pub const WORKSPACE_UNSTAGE: &str = "zycode/workspace/unstage";
+    pub const WORKSPACE_REVERT: &str = "zycode/workspace/revert";
     pub const WORKSPACE_COMMIT: &str = "zycode/workspace/commit";
     pub const WORKSPACE_PUSH: &str = "zycode/workspace/push";
+    pub const WORKSPACE_CREATE_PR: &str = "zycode/workspace/create_pr";
+    pub const WORKSPACE_LIST_FILES: &str = "zycode/workspace/list_files";
 
     pub const CONFIG_GET: &str = "zycode/config/get";
+    pub const CONFIG_UPDATE: &str = "zycode/config/update";
+    pub const CONFIG_SECRET_SET: &str = "zycode/config/secret_set";
+    pub const CONFIG_SECRET_DELETE: &str = "zycode/config/secret_delete";
+    pub const CONFIG_MCP_LIST: &str = "zycode/config/mcp_list";
+    pub const CONFIG_MCP_SAVE: &str = "zycode/config/mcp_save";
+    pub const CONFIG_SKILLS_LIST: &str = "zycode/config/skills_list";
+    pub const CONFIG_SKILLS_UPDATE: &str = "zycode/config/skills_update";
     pub const HANDOFF_OPEN: &str = "zycode/handoff/open";
 }
 

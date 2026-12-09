@@ -34,7 +34,7 @@ CREDENTIALS_FILE = Path("chat") / "credentials.toml"
 
 PLATFORM_TYPES = ("feishu", "slack", "wecom")
 FEISHU_DOMAINS = ("feishu", "lark")
-START_MODES = ("ask", "auto")
+START_MODES = ("ask", "auto", "always-approve")
 TOOL_OUTPUT = ("none",)
 ENV_MODES = ("login-shell", "inherit")
 
@@ -94,6 +94,10 @@ class GatewayConfig:
     agent_env: Mapping[str, str] = field(default_factory=dict)
     start_mode: str = "ask"
     allow_auto: bool = False
+    # ``always-approve``: no tool call of the session asks. Off unless the owner turns it on. A
+    # group with other users then takes the owner's messages only while one of its sessions is in
+    # the mode (``SessionRunner.owner_only``).
+    allow_always_approve: bool = False
     approval_timeout: float = 30 * 60.0
     approvals_in_dm: bool = True
     idle_agent_seconds: float = 20 * 60.0
@@ -107,6 +111,9 @@ class GatewayConfig:
     # Where the credentials are: "auto" (the credential manager, else the file), "keyring"
     # (the credential manager only) or "file" (``<home>/chat/credentials.toml`` only).
     credential_store: str = "auto"
+    # The one folder in which ``/project new <name>`` makes a folder. None: the chat makes no
+    # project. The chat gives a name, never a path (``projects.py``).
+    projects_root: Path | None = None
 
     def project(self, name: str) -> ProjectConfig | None:
         return next((p for p in self.projects if p.name == name), None)
@@ -151,17 +158,19 @@ def parse_config(
     platforms = tuple(_platform(item, source) for item in _array(data, "platforms", source))
     channels = tuple(_channel(item, source) for item in _array(data, "channels", source))
 
-    start_mode = _str(gateway, "start_mode", "ask", source)
-    if start_mode == "always-approve":
-        raise ConfigError(
-            f'{source}: start_mode = "always-approve" is refused. Nobody is at the machine '
-            'when a chat runs the agent, which is when the questions matter. Use "ask" or '
-            '"auto".'
-        )
-    _choice(start_mode, START_MODES, "start_mode", source)
+    start_mode = _choice(
+        _str(gateway, "start_mode", "ask", source), START_MODES, "start_mode", source
+    )
     allow_auto = _bool(gateway, "allow_auto", False, source)
     if start_mode == "auto" and not allow_auto:
         raise ConfigError(f'{source}: start_mode = "auto" needs allow_auto = true.')
+    allow_always_approve = _bool(gateway, "allow_always_approve", False, source)
+    if start_mode == "always-approve" and not allow_always_approve:
+        raise ConfigError(
+            f'{source}: start_mode = "always-approve" needs allow_always_approve = true. In that '
+            "mode no tool call asks the owner: the agent runs every command that the model "
+            "writes, on this machine, with your permissions."
+        )
 
     tool_output = _str(gateway, "tool_output", "none", source)
     if tool_output not in TOOL_OUTPUT:
@@ -197,6 +206,7 @@ def parse_config(
         agent_env=_env_table(gateway.get("agent_env", {}), source),
         start_mode=start_mode,
         allow_auto=allow_auto,
+        allow_always_approve=allow_always_approve,
         approval_timeout=timeout_minutes * 60.0,
         approvals_in_dm=_bool(gateway, "approvals_in_dm", True, source),
         idle_agent_seconds=idle_minutes * 60.0,
@@ -207,6 +217,7 @@ def parse_config(
         language=language,
         update_interval=interval,
         credential_store=store,
+        projects_root=_projects_root(gateway, source),
     )
     _check_references(config, source)
     return config
@@ -368,6 +379,21 @@ def _project(item: Mapping[str, Any], source: str) -> ProjectConfig:
     if not path.is_dir():
         raise ConfigError(f"{source}: the path of project {name!r} is not a directory: {path}")
     return ProjectConfig(name=name, path=path.resolve())
+
+
+def _projects_root(gateway: Mapping[str, Any], source: str) -> Path | None:
+    raw = _str(gateway, "projects_root", "", source)
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        raise ConfigError(
+            f"{source}: projects_root must be an absolute path (it is {raw!r}). "
+            "The chat can only name a project, never a path."
+        )
+    if not path.is_dir():
+        raise ConfigError(f"{source}: projects_root is not a directory: {path}")
+    return path.resolve()
 
 
 def _platform(item: Mapping[str, Any], source: str) -> PlatformConfig:

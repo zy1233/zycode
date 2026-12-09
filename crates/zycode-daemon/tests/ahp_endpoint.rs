@@ -554,6 +554,7 @@ async fn ahp_shows_other_clients_sessions_and_refuses_a_second_turn() {
             session_id: Some("other-1".to_owned()),
             engine: None,
             permission_mode: None,
+            ..Default::default()
         })
         .await
         .unwrap();

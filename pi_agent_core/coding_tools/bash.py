@@ -20,7 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -41,6 +41,21 @@ UPDATE_THROTTLE_SECONDS = 0.1
 # After process exit, how long to keep draining buffered pipe data before
 # dropping the pipe (a detached descendant may hold the write end open).
 DRAIN_GRACE_SECONDS = 0.25
+# How often the tool checks if the command has ended. The first check is after 1 ms, and each
+# wait is two times the one before it, to at most 20 ms. Thus the tool sees a short command
+# (``echo``, ``git status``) end after 1 to 2 ms, not after 20 ms. A long command is checked every
+# 20 ms, as before.
+EXIT_POLL_FIRST_SECONDS = 0.001
+EXIT_POLL_MAX_SECONDS = 0.02
+
+
+def _exit_poll_delays() -> Iterator[float]:
+    """The waits between two checks for the end of the command: 1, 2, 4, 8, 16, 20, 20, ... ms."""
+    delay = EXIT_POLL_FIRST_SECONDS
+    while True:
+        yield delay
+        delay = min(delay * 2, EXIT_POLL_MAX_SECONDS)
+
 
 _DESCRIPTION = (
     "Execute a bash command in the current working directory. Returns stdout and stderr. "
@@ -436,8 +451,9 @@ def create_bash_tool(
             # disconnected, so a surviving descendant holding the write end
             # would stall it past the kill. Poll the returncode instead
             # (pi's waitForChildProcess: keyed on exit, not stream close).
+            delays = _exit_poll_delays()
             while proc.returncode is None:
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(next(delays))
             return proc.returncode
 
         exit_task = asyncio.create_task(wait_exit())

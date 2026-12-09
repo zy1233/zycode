@@ -40,25 +40,82 @@ shows a diff (not yet seen in the WeCom client). What stays open is under
   gateway reads no file. `write` shows its whole text. A text too long for one card follows in
   full in more cards; nothing is cut silently. Only the owner (and, in a bound group, the listed
   `approvers`) can approve. An approval nobody answers in 30 minutes is rejected.
+- **The result is the last message.** The turn card changes in place, but an approval, a notice
+  or the answer to a command is a new message. It stands below the card, and the answer would be
+  above it, so you would scroll up for the result. When that happens, the gateway posts the
+  whole card again at the bottom, and the old card becomes one line that points down ("↓ The
+  progress and the result are in the new message below"; it follows `language`). Feishu, Slack
+  and WeCom do this. A message that you write yourself is not counted. If the platform refuses
+  the new message, the turn goes on in the old card, and the last update asks once more.
 - **Steer.** A message sent while a turn runs is added to it (`pi/session/steer`): ⏳ when it is
   queued, ✅ when the model read it, ❌ with a note when the turn ended first.
 - **`/btw`.** A side question answered in its own card from a copy of the session, never saved
   in it (`pi/session/btw`).
-- **Commands:** `/new`, `/project <name>`, `/resume`, `/stop`, `/btw <question>` (`/btw end`),
-  `/mode ask|auto`, `/model`, `/thinking`, `/status`, `/help`. Any other `/command` goes to the
-  agent (its `/skill:<name>` commands, say).
+- **Commands.** `/help` lists them, with a button for each command that needs no argument. A
+  tap runs the command in that chat. Sessions: `/new`, `/sessions` (the sessions of the
+  project, newest first, with a **Resume** button for each; `/resume` alone shows the same list),
+  `/resume <number>` (a number of that list), `/stop`, `/status`. Projects: `/projects`,
+  `/project <name>` (switch), `/project new <name>` and `/project remove <name>` (see
+  [Projects from the chat](#projects-from-the-chat)). Others: `/btw <question>` (`/btw end`),
+  `/mode ask|auto|always-approve` (the last two need a switch in `chat.toml`: see
+  [Safety rules](#safety-rules)), `/model`, `/thinking`. Any other `/command` goes to the agent (its
+  `/skill:<name>` commands, say). Slack reads a message that starts with `/` as a command of its
+  own: see [Slack](#slack).
 - **Groups (optional).** A group listed under `[[channels]]` is bound to one project. Mention the
   bot to start; each mention starts a thread with its own session. Approvals of group sessions
   go to the owner's direct chat.
 
 ## Safety rules
 
-These are fixed, not options:
+Rule 1 has a switch that only you can turn on. The other rules are fixed, not options:
 
-1. **Never `always-approve`.** `start_mode` is `ask` (default) or `auto` (only with
-   `allow_auto = true`). If `agent.toml` puts a session in `always-approve`, the gateway puts it
-   back to `ask` and says so; a session it cannot put back is not used. The gateway never sends
-   `pi/yolo_mode_changed`, which would move every session of an agent process.
+1. **No approval-free mode, unless you turn it on.** `start_mode` is `ask` (default), `auto`
+   (only with `allow_auto = true`) or `always-approve` (only with
+   `allow_always_approve = true`). In `always-approve` no tool call asks you: the agent runs
+   every command that the model writes, `bash` included, on your machine with your permissions.
+   The gateway is not a sandbox, and a prompt injection can use this path. Use it when the
+   questions cost more than they protect (the model writes a different `bash` command each
+   time, and you tap dozens of times in one turn). Then:
+   - **Groups.** In a group where only you talk (`users` is empty, or names you only), the mode
+     works as in a direct chat: you send `/mode always-approve` with the mention. In a group
+     where `users` names other people, they give the agent tasks too, and your approval of each
+     call is what stands between them and your machine. So there:
+     - A session starts in `ask`, also when `start_mode` says `always-approve`. `/mode
+       always-approve` (yours: a member's is refused) is the only way in.
+     - The session is a **new** one, because an older session may hold what a member wrote, and
+       that would run with no question. The old one stays: find it with `/sessions` after
+       `/mode ask`. The session that the mode opened is kept: it comes back as it is after the
+       agent stopped for being idle, and when you send `/mode ask` and `/mode always-approve`
+       again, as long as no member has written in it. The gateway knows that only while it
+       runs: after a restart, `/mode always-approve` opens a new session again.
+     - Until `/mode ask`, the chat takes **your messages only**. A member gets a notice, and
+       nothing of the message reaches the agent (`/status`, `/help`, `/stop` and `/btw` still
+       work for them: none of them runs a tool). `/resume` is refused too.
+     - Where each session is a thread (Feishu, Slack), the mode is for that thread; a thread
+       that someone else starts is a new session in `ask`. On WeCom, a group has one session, so
+       it is the whole group.
+   - **One session at a time.** `/mode always-approve` (owner only) puts the session of that
+     chat in the mode, when it is idle and nothing waits in its queue; `/mode ask` takes it
+     out. `start_mode = "always-approve"` starts each new session of a direct chat, or of a
+     group where only you talk, in it, and survives a restart of the gateway (the `/mode`
+     command does not). The gateway opens the session with
+     `_meta.yoloMode` (X7). It never sends `pi/yolo_mode_changed` (X8), which would move every
+     session of an agent process, those of the groups too. A session with messages is opened
+     again (the same session, the history stays). A session with no message gets a new session
+     id: the agent takes a request to open it again as "open already", and drops the flag. The
+     model and the thinking level that you chose in that session (`/model`, `/thinking`) go to
+     the new one. The gateway knows that a session has no message only when it made the session
+     itself. After a restart of the gateway, a session with no message is taken for one with
+     messages: `/mode always-approve` then ends with the notice that the agent did not go into
+     the mode, and nothing else changes. Send `/new` and then `/mode always-approve`, or set
+     `start_mode`.
+   - The project trust question (rule 2) is not a tool call. It is still answered no.
+   - The audit log has an `always_approve` line for each session that runs in it.
+   - If the agent does not take the mode (an old one), the session stays in a stricter mode, the
+     gateway tells you, and the chat goes back to `ask`.
+
+   If `agent.toml` puts a session in `always-approve` and the chat does not want that mode, the
+   gateway puts it back to `ask` and says so; a session it cannot put back is not used.
 2. **No project trust from the chat.** When the agent asks whether to trust the project (its
    extensions, saved workflows, prompt files or skills), the gateway answers no and tells you to
    trust the project on the machine (in `zypi` or VS Code). Trusting runs the project's code.
@@ -138,6 +195,7 @@ does not guard what a call reads.
 
 4. Run `zycode-chat run`, then `zycode-chat pair` in another terminal and send the code it prints
    to the bot in a direct chat: `/pair ABCD-EFGH`. The code is good for 10 minutes and one use.
+   On Slack, send `/zycode-pair ABCD-EFGH` (see [Slack](#slack)).
 
 To run it as a service, start `zycode-chat run` from a systemd user unit, a launchd agent or a
 Windows scheduled task. With `env = "login-shell"` (the default on Linux and macOS) the agents get
@@ -180,9 +238,24 @@ this manifest and install the app:
   "display_information": {"name": "zycode"},
   "features": {
     "bot_user": {"display_name": "zycode", "always_online": true},
-    "app_home": {"messages_tab_enabled": true, "messages_tab_read_only_enabled": false}
+    "app_home": {"messages_tab_enabled": true, "messages_tab_read_only_enabled": false},
+    "slash_commands": [
+      {"command": "/zycode-pair", "description": "Pair this chat with the gateway (the code of zycode-chat pair)", "should_escape": false, "usage_hint": "<code>"},
+      {"command": "/zycode-new", "description": "Start a new session in the current project", "should_escape": false},
+      {"command": "/zycode-sessions", "description": "List the sessions of the current project", "should_escape": false},
+      {"command": "/zycode-resume", "description": "Resume a session of the list", "should_escape": false, "usage_hint": "[number]"},
+      {"command": "/zycode-project", "description": "Pick a project, or create or remove one", "should_escape": false, "usage_hint": "[name | new <name> | remove <name>]"},
+      {"command": "/zycode-projects", "description": "List the projects", "should_escape": false},
+      {"command": "/zycode-stop", "description": "Stop the task that runs", "should_escape": false},
+      {"command": "/zycode-btw", "description": "Ask a side question that the session does not keep", "should_escape": false, "usage_hint": "<question> | end"},
+      {"command": "/zycode-mode", "description": "Show or change the permission mode", "should_escape": false, "usage_hint": "[ask | auto]"},
+      {"command": "/zycode-model", "description": "Show or change the model", "should_escape": false, "usage_hint": "[value]"},
+      {"command": "/zycode-thinking", "description": "Show or change the thinking level", "should_escape": false, "usage_hint": "[value]"},
+      {"command": "/zycode-status", "description": "Show the project, the session, the mode and the state", "should_escape": false},
+      {"command": "/zycode-help", "description": "List the commands", "should_escape": false}
+    ]
   },
-  "oauth_config": {"scopes": {"bot": ["app_mentions:read", "chat:write", "im:history",
+  "oauth_config": {"scopes": {"bot": ["app_mentions:read", "chat:write", "commands", "im:history",
     "im:write", "reactions:write", "files:read"]}},
   "settings": {
     "event_subscriptions": {"bot_events": ["app_mention", "message.im"]},
@@ -197,13 +270,32 @@ Then **Basic Information > App-Level Tokens**: generate one with the scope `conn
 (`xapp-...`); **OAuth & Permissions**: the Bot User OAuth Token (`xoxb-...`). `setup` asks for
 both. Invite the app to a channel that you list under `[[channels]]` (its id starts with `C`).
 
+**An app that you made with an earlier manifest** has no slash commands. Add the bot scope
+`commands` (**OAuth & Permissions**), add the commands (**Slash Commands**, or paste the manifest
+above again in **App Manifest**), and install the app to the workspace again: Slack asks for that
+after a change of scopes. The gateway works without the commands, but then a command needs a
+space before the slash (below).
+
+**Commands in Slack.** Slack reads a message that starts with `/` as a command of its own. A
+command that no app has gets an error from Slack, and the text does not reach the gateway. So a
+plain `/new` in a direct message does not work. There are two ways:
+
+- Use the command of the app: type `/`, and Slack lists `/zycode-new`, `/zycode-status` and the
+  others as you type. The gateway takes these in the direct message with the app only. Slack
+  allows no command in a thread, and the session of a channel is a thread. In a channel,
+  mention the app and write the command in the text: `@zycode /status`. A command of the app that
+  someone types in a channel gets a hint that only that person sees.
+- Put a space before the slash: ` /new`. Slack then sends it as a plain message.
+
 How the gateway uses Slack: a direct message to the app, or an @mention in a bound channel,
 which starts a thread (the thread is the session). Cards are Block Kit messages (a header,
 sections of at most 3,000 characters, a context line, buttons), posted with link and media
 unfurls off; a turn card is updated with `chat.update` every 1.5 s at most. The streaming API
-(`chat.startStream`) is not used yet. A warning for the person who tapped a button (a stranger,
-a closed request) is an ephemeral message. Images are downloaded with the bot token from Slack's
-own hosts only.
+(`chat.startStream`) is not used yet. The adapter counts the messages that it posts in each
+channel and thread. When one stands below a turn card (an approval, say), the next update posts
+the card again below it with `chat.postMessage`, and the old card becomes one line that points
+down. A warning for the person who tapped a button (a stranger, a closed request) is an
+ephemeral message. Images are downloaded with the bot token from Slack's own hosts only.
 
 ### WeCom (企业微信)
 
@@ -219,12 +311,30 @@ How the gateway uses WeCom, by the platform's rules (its long-connection docs, r
   proactively. A turn card is a stream reply (the whole text in each frame, 20,000 bytes at
   most), updated every 2.5 s: replies and proactive messages share 30 a minute per chat. A
   stream ends after 10 minutes, so a longer turn goes on in a new message.
+- The result is the last message. A stream changes its own message in place, so a message that
+  the gateway sends after it (an approval, the line of a queued steer, the line of a closed
+  approval, a command's answer) stands below it, and the answer would be above the approvals.
+  So after such a message the next update opens a new stream below it, with the whole card, and
+  the old message becomes one line that points down ("↓ The progress and the result are in the
+  new message below"; it follows `language`). A new stream does not count as such a message, so
+  two live cards in one chat (a turn and a `/btw`) do not move below each other without end. Each
+  move costs two frames of the 30 a minute. WeCom moves its streams in its own adapter, because
+  a stream is tied to a callback; Feishu and Slack move in the session runner (see
+  [What it does](#what-it-does)). If the platform refuses the new message, the turn
+  goes on in the old one, as before (the answer is then above the approvals), and the last update
+  tries once more. The docs (read 2026-12-08) say that the first frame with a new `stream.id`
+  makes a new message, that a message is changed until a frame has `finish`, and that all replies
+  to one callback use its `req_id`. (Seen on the real platform, 2026-12-08: the answer was far
+  above the approval.)
 - An approval is the whole request as Markdown (an `edit` as a diff), then a button card (its
   subtitle holds 112 characters). A tap changes the card in place (the platform allows that
   within 5 seconds of the tap only); an approval that times out or is cancelled gets a line of
   its own instead.
 - No reactions: a steer that is queued gets a line. No threads: a group has one current session,
   as a direct chat has (`/new` starts the next one).
+- No list of commands: WeCom has none. `/help` answers with the commands as Markdown, then a
+  card with six buttons (new session, stop, status, sessions, projects, model). A tap runs the
+  command as if you had typed it, and the card is not changed afterwards.
 - Images in direct chats are downloaded and decrypted by the SDK; WeCom sends none from groups.
 
 The adapter keeps the connection, not the SDK. SDK 1.0.2 does not connect again after a normal
@@ -251,8 +361,10 @@ any other error of a callback is logged as before.
 
 ```toml
 [gateway]
-start_mode = "ask"               # ask | auto (needs allow_auto = true)
+start_mode = "ask"               # ask | auto (needs allow_auto = true) | always-approve (needs
+                                 # allow_always_approve = true; rule 1 says where it applies)
 allow_auto = false
+allow_always_approve = false     # true: /mode always-approve works, and no call asks you then
 approval_timeout_minutes = 30
 approvals_in_dm = true
 idle_agent_minutes = 20          # an idle agent process is stopped, and started again when needed
@@ -261,6 +373,7 @@ show_thinking = false
 env = "login-shell"              # login-shell | inherit
 language = "zh"                  # zh | en
 credential_store = "auto"        # auto | keyring | file (rule 4)
+# projects_root = "/home/me/work/chat-projects"   # a folder that exists; see "Projects from the chat"
 
 [[projects]]
 name = "zycode"
@@ -291,10 +404,10 @@ approvers = []                   # besides the owner, who may approve there
 ```
 
 The gateway keeps its own state in `~/.zycode/chat/`: `state.sqlite` (the owner, the pairing
-codes as hashes, which chat maps to which session, the ids of handled events, and the ids of the
-cards that still change; no message text), `audit.log` (pairings, approvals, refusals) and
-`logs/` (the gateway's log and each agent's stderr, all mode 600). The conversations stay in the
-agent's session files. If the gateway stops while a turn runs or an approval waits (a crash, a
+codes as hashes, which chat maps to which session, the ids of handled events, the ids of the
+cards that still change, and the projects that the chat made; no message text), `audit.log`
+(pairings, approvals, refusals, projects made and forgotten) and `logs/` (the gateway's log and
+each agent's stderr, all mode 600). The conversations stay in the agent's session files. If the gateway stops while a turn runs or an approval waits (a crash, a
 killed process, a reboot), the turn and the request end with it; when it starts again, it marks
 those cards **interrupted**, so that no card asks for an answer that nothing waits for.
 
@@ -302,6 +415,38 @@ those cards **interrupted**, so that no card asks for an answer that nothing wai
 requests stay at INFO, and every line, tracebacks included, passes a filter that removes the
 credentials and the `access_key`, `ticket` and token parameters of a URL. The WeCom SDK logs
 through it too, without its DEBUG lines (which print every frame it receives).
+
+## Projects from the chat
+
+By default the chat can only pick a project that `chat.toml` lists. To let the owner make
+projects from the chat, set `projects_root` under `[gateway]` to an absolute path of a folder that
+exists, and restart the gateway. Use a folder that you made for this. Then, in a direct chat with
+the bot:
+
+- `/project new <name>` makes the folder `<name>` inside the root (or takes a folder of that
+  name that is there already), registers it as a project, and switches to it.
+- `/project remove <name>` forgets a project that the chat made.
+- `/projects` lists all the projects, and marks the current one and the ones that the chat made.
+
+The rules:
+
+- The chat gives a name and never a path. A name has letters, digits, `_` and `-`, starts with a
+  letter or a digit, and has 40 characters at most. The words `new`, `remove` and the like, and
+  the names of devices on Windows (`con`, `nul` and so on), are not allowed.
+- Only in a direct chat, where only the owner is heard. The gateway checks the owner once more
+  before it makes or forgets a project (a failed check is a `refused` line in the audit log). A
+  group keeps the project of its channel: `/project` there only names it.
+- The folder must be a plain folder directly inside the root. A file and a symbolic link are
+  refused (also a link to another folder of the root). So is any other link that leads out of
+  the root, a Windows junction say. The gateway looks at the folder again each time it uses the
+  project: one that is gone, or that a link now replaces, is no project.
+- `remove` forgets the project only. It never deletes the folder or a file. It does not remove a
+  project of `chat.toml` (edit that file on the machine), and it does not remove a project in
+  which a task runs.
+- The chat makes no trust decision for a project. A folder that you had there already may hold
+  extensions, skills or prompt files: they wait for trust on the machine (rule 2).
+- The audit log has a `project_created` line and a `project_removed` line. The projects that the
+  chat made are in `state.sqlite`, not in `chat.toml`.
 
 ## Live check (2026-11-29)
 
@@ -381,6 +526,24 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   clients. Open: the manifest above, the Socket Mode envelopes, Block Kit and `mrkdwn` as Slack
   shows them, `chat.update` limits in a busy workspace; for WeCom, whether stream updates count
   against the 30 a minute, and a group's `chatid` and @mention text.
+- The commands that were added on 2026-12-08 (`/sessions`, `/resume <number>`, `/projects`,
+  `/project new`, `/project remove`, the `/help` card and its buttons, and the Slack slash
+  commands). They are tested with a fake platform, real agents and hand-built events. Not tried
+  on a live platform: any of them; a tap on a button of the `/help` card on Feishu, Slack and
+  WeCom; on WeCom, whether the buttons of that card stay tappable after one tap (the docs do not
+  say); on Slack, that the workspace lists the commands of the manifest, that a plain `/new` does
+  not reach the app, and that a space before the slash makes it a message. The checks of a
+  project folder ran on Windows (symbolic links and a junction) and on Linux (symbolic links).
+  They did not run on macOS.
+- `always-approve` from the chat (added on 2026-12-09, for groups the same day). It is tested
+  with a fake platform, real agents (one that calls `write`, and one with the mock model), and
+  the wire requests of the gateway, on Windows and in WSL (Linux). Not tried: on a live
+  platform (a group that has other users, the notices that a member gets, and a thread of
+  Feishu or Slack beside the thread of the owner included), with a real model that runs many
+  `bash` commands in one turn, on macOS, and with an agent that is not this tree's (a bundled
+  one that is older may drop the flag; the gateway then says so and keeps `ask`). The rules
+  for a group with other users (a new session, your messages only, no `/resume`) are the
+  choice of the author and not yet confirmed by you.
 - The credential manager on a real machine: the tests use one in memory (none of them may touch
   the runner's own). Credential Manager on Windows was tried by hand on 2026-12-03: `setup`
   stores, `status` and `run` read, a delete removes, and several entries under the service
@@ -401,6 +564,29 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   sources say about 6); `from.userid` may be an encrypted id unless the bot's creator is a super
   admin, so `users` and `approvers` would need that form; the tenant check never refuses there
   (the tenant is the bot id).
+- WeCom, the order of the messages: tested with a fake client, and end to end with a real agent
+  (`tests/test_chat_wecom.py`; Windows and Linux): a turn that asks for an approval has two
+  stream messages, and the one with the answer first shows up after the approval; and a refused
+  new message leaves the answer in the old one. Not seen in a WeCom client: that the new stream
+  is a message at the bottom of the chat (the docs say so), that the old message takes the
+  pointer line (the docs allow it until `finish`; the close after 5 minutes has the same open
+  question), and that a second stream may open on the callback of a later message (the new
+  stream answers the newest callback of the chat, as the approval does).
+- Feishu and Slack, the order of the messages (2026-12-09): the same fault as on WeCom, found by
+  reading the code, because the turn card changes in place there too. The adapter counts the
+  messages that it posts in each chat and thread (`platforms/postlog.py`), and the session
+  runner posts the card again below a later message. Tested with a fake tenant and a fake
+  workspace that keep the messages in order (the Feishu one also keeps the `sequence` rule of
+  CardKit), and end to end with a real agent that asks to write a file
+  (`tests/test_chat_feishu.py`, `tests/test_chat_slack.py`, `tests/test_chat_result_last.py`).
+  Not seen on a live tenant or workspace: that the new card is a message at the bottom (a
+  CardKit entity or a plain card on Feishu; `chat.postMessage` on Slack), that the old card takes
+  the pointer line, how a turn with many approvals looks (each move leaves one pointer line),
+  and the limits of the platforms for the extra messages and entities. A message that a person
+  writes after the card is not counted, so it can stand below the card. In a group, the approval
+  goes to the owner's direct chat and a line about it stands in the thread: the card of the
+  thread moves below that line, and a turn card in the direct chat moves below the approval.
+  Both are tested with fakes only.
 - WeCom, the connection: the adapter's reconnection was tried with the real SDK against a fake
   server on the same machine (`tests/test_chat_wecom_server.py`; Windows and Linux; one test has
   a fake HTTP proxy that resets the connection). The platform's answer to a wrong Secret was

@@ -5,6 +5,11 @@ agent's Python process, so sessions of different projects never share one. Sessi
 project share a process; the gateway never sends ``pi/yolo_mode_changed``, the one item that
 moves every session of a process at once (audit 2026-11-28, RM-10).
 
+A session goes into ``always-approve`` in one way only: it is opened with ``_meta.yoloMode``
+(X7; ``new_session`` and ``resume_session`` below), which is a flag of that one session. The
+standard ``session/set_mode`` takes ``ask`` and ``auto`` only (decision D6 of the agent), and it
+is the way back out. ``SessionRunner`` decides when a session may be opened so.
+
 An agent with no session that runs a turn is stopped after ``idle_agent_minutes`` (its stdin is
 closed, the agent's own exit path). The next message starts it again and resumes the session.
 """
@@ -78,6 +83,13 @@ class SessionStart:
 def _mode_of(response: Any) -> str | None:
     modes = getattr(response, "modes", None)
     return getattr(modes, "current_mode_id", None) if modes is not None else None
+
+
+def _mode_meta(always_approve: bool) -> dict[str, Any]:
+    """The ``_meta`` items of a session request. The ACP client puts the keyword arguments that
+    it does not know into ``_meta``, so ``yoloMode=True`` is ``{"_meta": {"yoloMode": true}}``
+    on the wire. Nothing is sent when the flag is off: a flag that is false says nothing."""
+    return {"yoloMode": True} if always_approve else {}
 
 
 class AgentProcess:
@@ -193,19 +205,35 @@ class AgentProcess:
         self.touch()
         return await asyncio.wait_for(coroutine, timeout)
 
-    async def new_session(self) -> SessionStart:
+    async def new_session(self, *, always_approve: bool = False) -> SessionStart:
+        """``always_approve``: open the session in ``always-approve`` (X7, ``_meta.yoloMode``).
+
+        Without it the agent takes no flag, so the session starts in the mode of ``agent.toml``.
+        """
         response = await self._call(
-            self.conn.new_session(cwd=str(self.project.path), mcp_servers=[])
+            self.conn.new_session(
+                cwd=str(self.project.path), mcp_servers=[], **_mode_meta(always_approve)
+            )
         )
         self.sessions.add(response.session_id)
         return SessionStart(
             response.session_id, _mode_of(response), list(response.config_options or [])
         )
 
-    async def resume_session(self, session_id: str) -> SessionStart:
+    async def resume_session(
+        self, session_id: str, *, always_approve: bool = False
+    ) -> SessionStart:
+        """Open a session of the project again. ``always_approve``: as in ``new_session``.
+
+        For a session that is open already, the agent binds it again with a new harness, in the
+        mode that this call asks for.
+        """
         response = await self._call(
             self.conn.resume_session(
-                session_id=session_id, cwd=str(self.project.path), mcp_servers=[]
+                session_id=session_id,
+                cwd=str(self.project.path),
+                mcp_servers=[],
+                **_mode_meta(always_approve),
             )
         )
         self.sessions.add(session_id)
@@ -328,6 +356,12 @@ class AgentPool:
                 continue
             logger.info("stopping the idle agent for %s", name)
             del self._agents[name]
+            await agent.close()
+
+    async def drop(self, name: str) -> None:
+        """Stop the agent of the project *name*, if one runs (the project is gone)."""
+        agent = self._agents.pop(name, None)
+        if agent is not None:
             await agent.close()
 
     async def close_all(self) -> None:

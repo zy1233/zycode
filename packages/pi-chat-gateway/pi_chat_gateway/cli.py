@@ -2,6 +2,7 @@
 
 zycode-chat setup     write chat.toml (first time) and the credentials, then test them
 zycode-chat pair      print a one-time code; send "/pair <code>" to the bot in a direct chat
+                      (Slack: "/zycode-pair <code>")
 zycode-chat unpair    forget the owner of a platform
 zycode-chat run       run the gateway in the foreground
 zycode-chat status    the configuration, the owners and the chats that have a session
@@ -75,8 +76,9 @@ def _template(
 # Design: docs/specs/2026-11-28-chat-gateway-design.md in the zycode repository.
 
 [gateway]
-start_mode = "ask"               # ask | auto (auto needs allow_auto = true); never always-approve
+start_mode = "ask"               # ask | auto | always-approve (the last two need their allow_ key)
 allow_auto = false
+allow_always_approve = false     # true: /mode always-approve works, and no call asks you then
 approval_timeout_minutes = 30    # an approval nobody answers is rejected
 approvals_in_dm = true           # approvals of group sessions go to the owner's direct chat
 idle_agent_minutes = 20
@@ -86,6 +88,8 @@ env = "login-shell"              # login-shell | inherit: the environment of the
 language = "zh"                  # zh | en: the gateway's own words
 credential_store = "auto"        # auto | keyring | file: auto is the system's credential
                                  # manager, and chat/credentials.toml where there is none
+# projects_root = "/absolute/folder"   # a folder that exists; /project new <name> in a direct
+                                       # chat makes <name> inside it (a name, never a path)
 # agent_command = ["zycode-agent"]
 
 [[projects]]
@@ -276,6 +280,16 @@ def cmd_pair(args: argparse.Namespace) -> int:
         )
         return 1
     code = Pairing(store).create_code(platform_id)
+    platform = config.platform(platform_id)
+    if platform is not None and platform.type == "slack":
+        # Slack reads a message that starts with "/" as one of its own commands: the command of
+        # the app has a prefix. A space before the slash also makes it a plain message.
+        print(
+            "Send this to the app in a direct message within 10 minutes:\n\n"
+            f"    /zycode-pair {code}\n\n"
+            f'(or, with a space before the slash: " /pair {code}")\n'
+        )
+        return 0
     print(f"Send this to the bot in a direct chat within 10 minutes:\n\n    /pair {code}\n")
     return 0
 
@@ -295,9 +309,16 @@ def cmd_status(args: argparse.Namespace) -> int:
     config = load_config()
     store = Store(config.home)
     print(f"home: {config.home}")
-    print(f"start mode: {config.start_mode} (auto allowed: {config.allow_auto})")
+    print(
+        f"start mode: {config.start_mode} (auto allowed: {config.allow_auto}, "
+        f"always-approve allowed: {config.allow_always_approve})"
+    )
     for project in config.projects:
         print(f"project {project.name}: {project.path}")
+    if config.projects_root is not None:
+        print(f"projects root: {config.projects_root} (the chat makes projects here)")
+        for name, path in store.chat_projects():
+            print(f"project {name}: {path} (made in the chat)")
     for platform in config.platforms:
         owner = store.owner(platform.id)
         who = f"owner {owner.user_id} (tenant {owner.tenant or '?'})" if owner else "not paired"

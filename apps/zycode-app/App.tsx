@@ -1,4 +1,14 @@
-import { appInfo, effect, horizontalSizeClass, mount, platform, signal, Text, View } from "nsh";
+import {
+  appInfo,
+  effect,
+  horizontalSizeClass,
+  keymap,
+  mount,
+  platform,
+  signal,
+  Text,
+  View,
+} from "nsh";
 import {
   type ColumnVisibility,
   createNavStack,
@@ -22,6 +32,7 @@ import { ChatWorkspace } from "./src/ade/ChatWorkspace";
 import {
   buildApplicationMenu,
   buildTrayMenu,
+  CommandPalette,
   type DesktopActions,
   DesktopStatusBar,
   DesktopTitleBar,
@@ -106,7 +117,7 @@ function ZycodeAdeRoot() {
     quitting = true;
     void (async () => {
       try {
-        await store.shutdownDaemonForAppExit(true);
+        await store.shutdownDaemonForAppExit(false);
       } finally {
         if (desktopAvailable) {
           Tray.set(null);
@@ -130,6 +141,34 @@ function ZycodeAdeRoot() {
     toggleSidebar,
     quitApp,
   };
+
+  const switchTab = (tab: AdeTab) => {
+    store.setupWizardOpen.set(false);
+    store.activeTab.set(tab);
+  };
+
+  try {
+    keymap.bind({
+      "mod+k": () => store.commandPaletteOpen.update((v) => !v),
+      "mod+b": () => toggleSidebar(),
+      "mod+1": () => switchTab("chat"),
+      "mod+2": () => switchTab("diff"),
+      "mod+3": () => switchTab("approvals"),
+      "mod+4": () => switchTab("settings"),
+      "mod+,": () => switchTab("settings"),
+      "mod+n": () => {
+        switchTab("chat");
+        void store.createSession();
+      },
+      "mod+/": () => {
+        switchTab("chat");
+        store.btwOpen.update((v) => !v);
+      },
+      "mod+.": () => void store.cancelActiveTurn(),
+    });
+  } catch {
+    // Headless or restricted test hosts may omit global shortcut registration.
+  }
 
   // Wire desktop menus, system tray, single-instance reopen, and clean daemon exit on quit.
   if (desktopAvailable) {
@@ -285,6 +324,7 @@ function ZycodeAdeRoot() {
         </View>
 
         <DesktopStatusBar store={store} />
+        <CommandPalette store={store} actions={actions} />
       </View>
     </Window>
   );

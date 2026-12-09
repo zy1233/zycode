@@ -22,6 +22,7 @@ async fn main() -> ExitCode {
         .init();
 
     let mut cfg = DaemonConfig::default();
+    let mut idle_timeout_overridden = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -41,6 +42,7 @@ async fn main() -> ExitCode {
                 if let Some(val) = args.next()
                     && let Ok(secs) = val.parse::<u64>()
                 {
+                    idle_timeout_overridden = true;
                     cfg.idle_timeout = if secs == 0 {
                         None
                     } else {
@@ -105,6 +107,23 @@ async fn main() -> ExitCode {
             }
             _ => {}
         }
+    }
+
+    if !idle_timeout_overridden
+        && let Some(resolved) = zycode_protocol::resolve_home(cfg.home.as_deref())
+        && let Some(secs) = zycode_protocol::read_daemon_idle_timeout_secs(&resolved.write_path)
+    {
+        cfg.idle_timeout = if secs == 0 {
+            None
+        } else {
+            Some(Duration::from_secs(secs))
+        };
+    }
+
+    zycode_daemon::lifecycle::enrich_gui_path_once();
+    let reaped = zycode_daemon::lifecycle::reap_stale_socket_dirs();
+    if reaped > 0 {
+        tracing::info!(reaped, "cleaned up stale zycode-daemon socket directories");
     }
 
     match DaemonServer::start(cfg).await {

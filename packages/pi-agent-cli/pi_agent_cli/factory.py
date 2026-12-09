@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
+import os
+import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +44,8 @@ from pi_agent_harness import AgentHarness, AgentHarnessResources, LocalExecution
 from pi_agent_harness.compaction import CompactionSettings
 from pi_agent_harness.skills import load_skills
 from pi_agent_harness.types import Skill
+
+logger = logging.getLogger(__name__)
 
 
 def _detect_vlm_support(provider: str, model_id: str, configured: bool | None = None) -> bool:
@@ -107,25 +113,40 @@ def auto_compact_enabled(config: CliConfig, choice: ModelChoice) -> bool:
     return choice.context_window is not None
 
 
-def compaction_settings(choice: ModelChoice, *, auto_compact: bool) -> CompactionSettings:
+# Where compaction starts, as in Claude Code (2026-12): the context is compacted when it reaches
+# the auto-compact window less the room for the model's answer (20,000 tokens) and a buffer
+# (13,000 tokens). The window is the model's context window, but at most 400,000 tokens: a model
+# with a window of 1,000,000 tokens compacts near 367,000 tokens. ``auto_compact_window`` in
+# agent.toml changes the most (Claude Code: ``CLAUDE_CODE_AUTO_COMPACT_WINDOW``).
+AUTO_COMPACT_WINDOW = 400_000
+AUTO_COMPACT_RESERVE = 20_000 + 13_000
+
+
+def compaction_settings(
+    choice: ModelChoice, *, auto_compact: bool, auto_compact_window: int | None = None
+) -> CompactionSettings:
     """Compaction limits for ``choice``.
 
-    The defaults of the harness keep 16,384 tokens free (``reserve_tokens``) and keep the last
-    20,000 tokens as they are (``keep_recent_tokens``). They fit a window of about 64,000
-    tokens or more. In a smaller window the limit for compaction falls below the part that is
-    kept, and compaction would run again after every turn. So for a choice with a declared
-    ``context_window`` the two numbers are cut to a share of the window (a quarter and a
-    third); a large window keeps the defaults. A choice with no window keeps the defaults:
-    its window is the placeholder of the core (``model_for_choice``).
+    Compaction starts when the context is larger than the auto-compact window, which is the
+    model's window but not more than ``auto_compact_window`` (``AUTO_COMPACT_WINDOW`` when it is
+    not set), less ``AUTO_COMPACT_RESERVE``. That is Claude Code's default: 167,000 tokens of a
+    200,000-token window (83.5%), and about 367,000 tokens of a 1,000,000-token window.
+
+    A small window keeps a share of itself instead: at most a quarter of the window stays free,
+    and at most a third is kept as it is (``keep_recent_tokens``, 20,000 tokens or less). Without
+    these shares, the limit for compaction of a small window falls below the part that is kept,
+    and compaction would run again after every turn. A choice with no window uses the
+    placeholder of the core (``model_for_choice``), as the harness does.
     """
-    window = choice.context_window
-    if window is None:
-        return CompactionSettings(auto_compact=auto_compact)
+    window = choice.context_window or Model(provider="mock", model_id="m").context_window
+    compact_window = min(window, auto_compact_window or AUTO_COMPACT_WINDOW)
+    start = max(1, compact_window - min(AUTO_COMPACT_RESERVE, compact_window // 4))
     defaults = CompactionSettings()
     return CompactionSettings(
         auto_compact=auto_compact,
-        reserve_tokens=max(1, min(defaults.reserve_tokens, window // 4)),
-        keep_recent_tokens=max(1, min(defaults.keep_recent_tokens, window // 3)),
+        # The harness compacts when the context is larger than ``window - reserve_tokens``.
+        reserve_tokens=max(1, window - start),
+        keep_recent_tokens=max(1, min(defaults.keep_recent_tokens, compact_window // 3)),
     )
 
 
@@ -134,10 +155,64 @@ def api_key_for_choice(choice: ModelChoice) -> Callable[[str], str | None] | Non
     return api_key_getter(choice.api_key_env, choice.provider or "mock")
 
 
+# The preload of a warm standby agent (``start_stream_preload``): done when its thread has ended.
+_stream_preload: Future[None] | None = None
+
+
+def preload_stream_modules(provider: str) -> None:
+    """Import what the first LLM request with ``provider`` imports (``_lazy_langchain_stream``)."""
+    import pi_agent_core.adapters.langchain_stream as adapter
+
+    adapter.preload_chat_model(provider)
+
+
+def start_stream_preload(provider: str | None) -> bool:
+    """Import the LLM SDK of ``provider`` in a background thread, once for each process.
+
+    For the warm standby agent of zycode-daemon (``ZYCODE_WARM_STANDBY``): it calls this after
+    ``initialize``, while it waits for a session, so that the first prompt does not wait about a
+    second for LangChain and the provider SDK. The setup of a session imports none of these
+    modules (``test_startup_imports``), so it can run at the same time. The first LLM request
+    waits until the thread has ended (``wait_for_stream_preload``), so the two never import the
+    same module at the same time. A failure is only logged: the request imports again and
+    reports it. Nothing is done for the scripted LLM (``PI_USE_MOCK``) or a model that is not
+    set. The return value tells whether a thread started.
+    """
+    global _stream_preload
+    if _stream_preload is not None or os.environ.get("PI_USE_MOCK") == "1":
+        return False
+    if not provider or provider.casefold() == MOCK_PROVIDER:
+        return False
+    done: Future[None] = Future()
+    # A running future cannot be cancelled, so a request that is cancelled while it waits does
+    # not cancel the wait of another one.
+    done.set_running_or_notify_cancel()
+
+    def run() -> None:
+        try:
+            preload_stream_modules(provider)
+        except Exception:
+            logger.debug("could not import the LLM SDK in advance", exc_info=True)
+        finally:
+            done.set_result(None)
+
+    _stream_preload = done
+    threading.Thread(target=run, name="pi-stream-preload", daemon=True).start()
+    return True
+
+
+async def wait_for_stream_preload() -> None:
+    """Return when no preload thread is importing (at once when none was started)."""
+    done = _stream_preload
+    if done is not None and not done.done():
+        await asyncio.wrap_future(done)
+
+
 async def _lazy_langchain_stream(
     model: Model, context: LlmContext, options: StreamOptions
 ) -> AssistantMessageEventStream:
     """Defer importing LangChain and provider SDKs until the first real LLM request."""
+    await wait_for_stream_preload()
     import pi_agent_core.adapters.langchain_stream as adapter
 
     result = adapter.langchain_stream(model, context, options)
@@ -219,6 +294,8 @@ async def load_session_resources(
         result = await load_skills(env, paths)
         for skill in result.skills:
             by_name[skill.name] = skill
+    for disabled in getattr(config, "disabled_skills", ()):
+        by_name.pop(disabled, None)
     if not by_name:
         return AgentHarnessResources()
     return AgentHarnessResources(skills=sorted(by_name.values(), key=lambda skill: skill.name))
@@ -371,7 +448,11 @@ async def create_session_harness(
         system_prompt=system_prompt_callback,
         thinking_level=level,
         max_turns=config.max_turns,
-        compaction=compaction_settings(choice, auto_compact=auto_compact),
+        compaction=compaction_settings(
+            choice,
+            auto_compact=auto_compact,
+            auto_compact_window=config.auto_compact_window,
+        ),
         auto_discover_extensions=True,
         trust_project_extensions=(
             trust.trusted if trust is not None else project_extensions_trusted(config, cwd_s)

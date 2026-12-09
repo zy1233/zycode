@@ -1,18 +1,27 @@
 """Slack, through the official SDK ``slack_sdk`` (Socket Mode: the gateway connects out).
 
-Events and button taps come over the Socket Mode connection (app-level token ``xapp-...``,
-scope ``connections:write``); everything else goes through the Web API with the bot token
-(``xoxb-...``). Every envelope is acknowledged at once (Slack wants it within 3 seconds), then
-handled.
+Events, slash commands and button taps come over the Socket Mode connection (app-level token
+``xapp-...``, scope ``connections:write``); everything else goes through the Web API with the
+bot token (``xoxb-...``). Every envelope is acknowledged at once (Slack wants it within 3
+seconds), then handled.
 
 What the gateway uses:
 
 - direct messages to the app (``message.im``) and @mentions in a channel (``app_mention``); a
   mention starts a thread, and the session is that thread (``thread_ts``);
+- slash commands, one for each gateway command: ``/zycode-new`` is ``/new`` (``commands.py``).
+  Slack reads any message that starts with ``/`` as a command of its own, so a plain ``/new`` in
+  a direct message never reaches the app, and a command of the app cannot be given in a thread
+  at all. Slack shows the commands of the app when the person types ``/``, which is what the
+  platforms without commands (WeCom) lack. The gateway takes them from the direct message with
+  the app only; anywhere else the answer is a hint (shown to that person only);
 - cards as Block Kit messages: a header, ``mrkdwn`` sections (3000 characters at most each),
   a context line, and buttons (``block_actions`` over Socket Mode). Posted with
   ``unfurl_links`` and ``unfurl_media`` off. A turn card is updated with ``chat.update`` every
-  1.5 s at most (``chat.update`` is Tier 3, about 50 a minute per workspace);
+  1.5 s at most (``chat.update`` is Tier 3, about 50 a minute per workspace). A message that
+  the adapter posts after a turn card (an approval, a notice) stands below it: ``posted_after``
+  says so, from a count of the messages posted in each channel and thread (``postlog.py``),
+  and the runner then posts the card again at the bottom;
 - reactions for a steer (⏳ ``hourglass_flowing_sand``, ✅ ``white_check_mark``, ❌ ``x``);
 - images of a message (``files[]``), downloaded with the bot token from Slack's own hosts only.
 
@@ -39,9 +48,11 @@ from slack_sdk.socket_mode.aiohttp import SocketModeClient
 from slack_sdk.socket_mode.response import SocketModeResponse
 from slack_sdk.web.async_client import AsyncWebClient
 
+from ..commands import COMMANDS, NATIVE_PREFIX, native_command
 from ..config import PlatformConfig
 from ..render.cards import Card
 from ..render.text import code_spans, split_markdown
+from ..texts import Texts
 from .base import (
     ActionReply,
     Capabilities,
@@ -52,6 +63,7 @@ from .base import (
     InboundSink,
     LiveCard,
 )
+from .postlog import PostLog
 
 logger = logging.getLogger(__name__)
 
@@ -254,6 +266,57 @@ def parse_event(
     )
 
 
+def manifest_commands() -> list[dict[str, Any]]:
+    """``features.slash_commands`` of the app manifest: ``/zycode-<name>`` for each command.
+
+    The README holds the same list in the manifest that it shows (a test compares them). No
+    ``url``: Socket Mode delivers the commands. ``should_escape`` is off: a project name or a
+    question is plain text, and Slack must not turn ``@name`` into ``<@U...>``.
+    """
+    out: list[dict[str, Any]] = []
+    for spec in COMMANDS:
+        entry: dict[str, Any] = {
+            "command": f"/{NATIVE_PREFIX}{spec.name}",
+            "description": spec.summary,
+            "should_escape": False,
+        }
+        if spec.usage:
+            entry["usage_hint"] = spec.usage
+        out.append(entry)
+    return out
+
+
+def _is_direct(channel_id: str) -> bool:
+    """The ids of direct messages start with ``D`` (``C``: channel, ``G``: private group)."""
+    return channel_id.startswith("D")
+
+
+def parse_slash(payload: Mapping[str, Any], *, platform_id: str) -> InboundMessage | None:
+    """A ``slash_commands`` payload as the message that the gateway would get by typed text.
+
+    ``/zycode-new`` becomes ``/new``. Only the direct message with the app takes commands this
+    way: Slack does not allow a slash command in a thread, and the session of a channel is a
+    thread. ``None``: not a command of ours, or not in a direct message.
+    """
+    name = native_command(str(payload.get("command") or ""))
+    channel = str(payload.get("channel_id") or "")
+    user = str(payload.get("user_id") or "")
+    if name is None or not user or not _is_direct(channel):
+        return None
+    trigger = str(payload.get("trigger_id") or "")
+    text = str(payload.get("text") or "").strip()
+    return InboundMessage(
+        platform=platform_id,
+        tenant=str(payload.get("team_id") or ""),
+        chat=Chat(platform_id, channel, True, ""),
+        message_id=message_ref(channel, f"cmd-{trigger}"),
+        sender_id=user,
+        text=f"/{name} {text}".strip(),
+        event_id=f"cmd:{trigger}",
+        mentions_bot=True,
+    )
+
+
 def parse_action(payload: Mapping[str, Any], *, platform_id: str) -> InboundAction | None:
     """A ``block_actions`` payload (a tap on a button of ours) for the gateway."""
     if payload.get("type") != "block_actions":
@@ -310,6 +373,9 @@ class SlackAdapter:
         self._tasks: set[asyncio.Task[Any]] = set()
         self.bot_user_id = ""
         self.team_id = ""
+        # What was posted in each channel or thread, and where each live card stands in that
+        # count: ``posted_after`` tells the runner when a card has to go below a later message.
+        self._log = PostLog()
 
     # -- life cycle ----------------------------------------------------------------------------
 
@@ -347,15 +413,34 @@ class SlackAdapter:
 
     async def _on_request(self, client: Any, req: Any) -> None:
         """Acknowledge at once, then handle the envelope in its own task."""
-        await self._ack(req)
+        await self._ack(req, self._slash_hint(req))
         task = asyncio.get_running_loop().create_task(self.handle(req))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _ack(self, req: Any) -> None:
+    async def _ack(self, req: Any, payload: dict[str, str] | None = None) -> None:
         await self._socket.send_socket_mode_response(
-            SocketModeResponse(envelope_id=req.envelope_id)
+            SocketModeResponse(envelope_id=req.envelope_id, payload=payload)
         )
+
+    def _slash_hint(self, req: Any) -> dict[str, str] | None:
+        """The answer to a slash command that the gateway does not take (only its sender sees it).
+
+        The answer is the acknowledgement itself, as Slack wants it within 3 seconds. A command
+        that the gateway takes gets an empty acknowledgement: its answer is a card in the chat.
+        """
+        if req.type != "slash_commands":
+            return None
+        payload = req.payload or {}
+        command = str(payload.get("command") or "")
+        texts = getattr(self._sink, "t", None) or Texts("en")
+        if native_command(command) is None:
+            text = texts("slash_unknown", command=command)
+        elif not _is_direct(str(payload.get("channel_id") or "")):
+            text = texts("slash_not_here")
+        else:
+            return None
+        return {"response_type": "ephemeral", "text": _escape(text)}
 
     async def handle(self, req: Any) -> None:
         sink = self._sink
@@ -366,6 +451,10 @@ class SlackAdapter:
                 message = parse_event(
                     req.payload, platform_id=self.id, bot_user_id=self.bot_user_id
                 )
+                if message is not None:
+                    await sink.on_message(message)
+            elif req.type == "slash_commands":
+                message = parse_slash(req.payload, platform_id=self.id)
                 if message is not None:
                     await sink.on_message(message)
             elif req.type == "interactive":
@@ -387,11 +476,18 @@ class SlackAdapter:
 
     # -- sending -------------------------------------------------------------------------------
 
-    async def _post(self, channel: str, card: Card, thread_ts: str = "") -> str:
+    async def _post(
+        self, channel: str, card: Card, thread_ts: str = "", *, live: bool = False
+    ) -> tuple[str, int]:
+        """The reference of the new message, and the count of the place from before the request.
+
+        A live card is no message that buries another live card: it is not counted.
+        """
         blocks, text = blocks_of(card)
         kwargs: dict[str, Any] = {}
         if thread_ts:
             kwargs["thread_ts"] = thread_ts
+        before = self._log.count((channel, thread_ts))
         response = await self._web.chat_postMessage(
             channel=channel,
             blocks=blocks,
@@ -400,25 +496,38 @@ class SlackAdapter:
             unfurl_media=False,
             **kwargs,
         )
-        return message_ref(str(response["channel"]), str(response["ts"]))
+        if not live:
+            # The channel that Slack names: a user id opens the direct message with that user.
+            self._log.posted((str(response["channel"]), thread_ts))
+        return message_ref(str(response["channel"]), str(response["ts"])), before
+
+    def _thread_ts(self, chat: Chat) -> str:
+        # A reply in a thread names the thread's first message, never a reply in it.
+        return parse_ref(chat.thread_id)[1] if chat.thread_id else ""
 
     async def send_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> str:
-        # A reply in a thread names the thread's first message, never a reply in it.
-        thread_ts = parse_ref(chat.thread_id)[1] if chat.thread_id else ""
-        return await self._post(chat.chat_id, card, thread_ts)
+        ref, _ = await self._post(chat.chat_id, card, self._thread_ts(chat))
+        return ref
 
     async def send_card_to_user(self, user_id: str, card: Card) -> str:
-        return await self._post(user_id, card)  # posting to a user id opens the direct message
+        ref, _ = await self._post(user_id, card)  # posting to a user id opens the direct message
+        return ref
 
     async def send_live_card(self, chat: Chat, card: Card, *, reply_to: str = "") -> LiveCard:
-        return LiveCard(
-            ref=await self.send_card(chat, card, reply_to=reply_to), interval=LIVE_INTERVAL
-        )
+        thread_ts = self._thread_ts(chat)
+        ref, before = await self._post(chat.chat_id, card, thread_ts, live=True)
+        self._log.began(ref, (chat.chat_id, thread_ts), before)
+        return LiveCard(ref=ref, interval=LIVE_INTERVAL)
 
     async def update_card(self, message_id: str, card: Card, *, final: bool = False) -> None:
         channel, ts = parse_ref(message_id)
         blocks, text = blocks_of(card)
         await self._web.chat_update(channel=channel, ts=ts, blocks=blocks, text=text)
+        if final:
+            self._log.ended(message_id)
+
+    def posted_after(self, ref: str) -> bool:
+        return self._log.posted_after(ref)
 
     async def react(self, message_id: str, reaction: str) -> None:
         name = REACTIONS.get(reaction)

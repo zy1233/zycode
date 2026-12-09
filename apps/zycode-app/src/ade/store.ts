@@ -1,35 +1,47 @@
 // Reactive ADE store backed by ext/zycode-nshm (crates/zycode-client + crates/zycode-protocol).
 // Keeps UI state synchronized with zycode-daemon using RM-1 gap:true snapshots and rAF coalescing.
 
-import { batch, platform, setColorScheme, signal, Storage } from "nsh";
+import { batch, Clipboard, platform, setColorScheme, signal, Storage } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
 import type {
   AdeTab,
+  AgentConfigDocument,
+  AgentConfigUpdateRequest,
   ApprovalRespondResponse,
   AttachPayload,
   BtwResponse,
   BtwTurn,
+  CommittedMessage,
   ComputerUseConfig,
   ComputerUseConfigResult,
+  ConfigGetResponse,
   ConfigSummary,
   CreateSessionResponse,
   DaemonStatusResponse,
   DrainAndRestartResponse,
   GitStatusSummary,
   HandshakeResponse,
+  HistoryPageResponse,
   HomeMigrationReport,
   HomeSummary,
   InitialConfigRequest,
   InitialConfigResult,
   LoadSessionResponse,
+  McpServerConfig,
   NativeEventMessage,
   PendingApproval,
   PersistedSessionSummary,
+  PromptAttachment,
   ResolvedApprovalLog,
+  SecretStatusEntry,
   SessionMeta,
   SessionStateSnapshot,
+  SkillInfo,
+  SkillsConfigSummary,
+  SkillsListResponse,
   SteerResponse,
+  WorkspaceCreatePrResponse,
   WorkspaceRecord,
   WorktreeInfo,
 } from "./types";
@@ -42,6 +54,15 @@ function errorMessage(err: unknown): string {
 export function isUntrustedError(err: unknown): boolean {
   const msg = errorMessage(err);
   return msg.includes("reason=untrusted_project") || msg.includes("-32010");
+}
+
+function isProtocolMismatchError(err: unknown): boolean {
+  const msg = errorMessage(err).toLowerCase();
+  return (
+    msg.includes("incompatible") ||
+    msg.includes("protocol_version") ||
+    msg.includes("protocol version")
+  );
 }
 
 function nextClientId(prefix: string): string {
@@ -61,9 +82,12 @@ export function createAdeStore() {
   const native = new ZycodeNativeClient();
 
   const activeTab = signal<AdeTab>("chat");
+  const commandPaletteOpen = signal(false);
   const connected = signal(false);
   const connecting = signal(false);
   const connectionError = signal<string | null>(null);
+  const protocolMismatch = signal<string | null>(null);
+  const lastConnectParams = signal<ConnectParams | undefined>(undefined);
   const daemonEpoch = signal("");
   const daemonEngine = signal("");
   const daemonStatus = signal<DaemonStatusResponse | null>(null);
@@ -73,6 +97,18 @@ export function createAdeStore() {
   const homeInfo = signal<HomeSummary | null>(null);
   const configSummary = signal<ConfigSummary | null>(null);
 
+  const fullConfig = signal<AgentConfigDocument | null>(null);
+  const secretStatuses = signal<SecretStatusEntry[]>([]);
+  const mcpServers = signal<McpServerConfig[]>([]);
+  const skillsList = signal<SkillInfo[]>([]);
+  const skillsConfig = signal<SkillsConfigSummary>({
+    include_builtin: true,
+    paths: [],
+    disabled: [],
+  });
+  const configActionMessage = signal<string | null>(null);
+  const configActionError = signal<string | null>(null);
+
   const workspaces = signal<WorkspaceRecord[]>([]);
   const activeWorkspacePath = signal("");
   const worktrees = signal<WorktreeInfo[]>([]);
@@ -81,11 +117,18 @@ export function createAdeStore() {
   const diffStaged = signal(false);
   const diffTrustBlocked = signal(false);
   const diffError = signal<string | null>(null);
+  const diffActionMessage = signal<string | null>(null);
+  const diffPrResult = signal<WorkspaceCreatePrResponse | null>(null);
 
   const sessions = signal<SessionMeta[]>([]);
   const historySessions = signal<PersistedSessionSummary[]>([]);
   const activeSessionId = signal("");
   const snapshots = signal<Record<string, SessionStateSnapshot>>({});
+  const olderMessages = signal<Record<string, CommittedMessage[]>>({});
+  const historyPageMeta = signal<
+    Record<string, { startIndex: number; hasMore: boolean; total: number }>
+  >({});
+  const loadingEarlier = signal(false);
   const creatingSession = signal(false);
   const loadingSessionId = signal<string | null>(null);
   let pendingCreateSession: Promise<string | null> | null = null;
@@ -185,6 +228,10 @@ export function createAdeStore() {
       ev.type === "turn_finished" ||
       ev.type === "session_status_changed" ||
       ev.type === "session_meta_updated" ||
+      ev.type === "context_usage_updated" ||
+      ev.type === "turn_usage" ||
+      ev.type === "tool_start" ||
+      ev.type === "tool_end" ||
       ev.type === "steer_queued" ||
       ev.type === "steer_announced" ||
       ev.type === "steer_cleared";
@@ -192,7 +239,6 @@ export function createAdeStore() {
     scheduleSnapshot(msg.session_id, msg.snapshot, immediate);
 
     if (msg.kind === "gap") {
-      // Automatic RM-1 gap recovery via authoritative snapshot attach.
       void reattachSession(msg.session_id);
     }
   });
@@ -205,11 +251,69 @@ export function createAdeStore() {
       pushLog(`home resolve error: ${errorMessage(err)}`);
     }
     try {
-      configSummary.set(
-        JSON.parse(ZycodeEnv.readConfigSummary(chosen || null)) as ConfigSummary,
-      );
+      const nextSummary = JSON.parse(ZycodeEnv.readConfigSummary(chosen || null)) as ConfigSummary;
+      if (
+        !nextSummary.has_api_key &&
+        nextSummary.api_key_env &&
+        secretStatuses().some((s) => s.env_name === nextSummary.api_key_env && s.configured)
+      ) {
+        nextSummary.has_api_key = true;
+      }
+      configSummary.set(nextSummary);
     } catch (err) {
       pushLog(`config summary error: ${errorMessage(err)}`);
+    }
+  };
+
+  const refreshFullConfig = async () => {
+    if (!connected()) return null;
+    try {
+      const raw = await native.configGet();
+      const resp = JSON.parse(raw) as ConfigGetResponse;
+      const cur = configSummary();
+      batch(() => {
+        fullConfig.set(resp.document);
+        secretStatuses.set(resp.secret_statuses);
+        skillsConfig.set(resp.document.skills);
+        if (cur) {
+          configSummary.set({
+            ...cur,
+            ...resp.overview,
+          });
+        }
+      });
+      return resp;
+    } catch (err) {
+      pushLog(`config_get error: ${errorMessage(err)}`);
+      return null;
+    }
+  };
+
+  const refreshMcpServers = async () => {
+    if (!connected()) return [] as McpServerConfig[];
+    try {
+      const raw = await native.configMcpList();
+      const list = JSON.parse(raw) as McpServerConfig[];
+      mcpServers.set(list);
+      return list;
+    } catch (err) {
+      pushLog(`config_mcp_list error: ${errorMessage(err)}`);
+      return [];
+    }
+  };
+
+  const refreshSkills = async (cwdOverride?: string) => {
+    if (!connected()) return;
+    try {
+      const targetCwd = cwdOverride ?? (activeWorkspacePath() || null);
+      const raw = await native.configSkillsList(targetCwd);
+      const parsed = JSON.parse(raw) as SkillsListResponse;
+      batch(() => {
+        skillsList.set(parsed.skills);
+        skillsConfig.set(parsed.config);
+      });
+    } catch (err) {
+      pushLog(`config_skills_list error: ${errorMessage(err)}`);
     }
   };
 
@@ -316,17 +420,20 @@ export function createAdeStore() {
     }
   };
 
-  const connectDaemon = async (params?: ConnectParams) => {
+  const runConnect = async (params: ConnectParams | undefined, forceDrain: boolean) => {
     if (connecting()) return;
     connecting.set(true);
     connectionError.set(null);
+    protocolMismatch.set(null);
+    lastConnectParams.set(params);
     const chosenHome = params?.home !== undefined ? params.home : homeOverride();
     const useMock = params?.mockEngine !== undefined ? params.mockEngine : mockMode();
     if (params?.home !== undefined) homeOverride.set(params.home);
     if (params?.mockEngine !== undefined) mockMode.set(params.mockEngine);
 
     try {
-      const raw = await native.connect(
+      const fn = forceDrain ? native.connectForceDrain.bind(native) : native.connect.bind(native);
+      const raw = await fn(
         chosenHome || null,
         null,
         useMock,
@@ -340,6 +447,7 @@ export function createAdeStore() {
         daemonEpoch.set(hs.daemon_epoch);
         daemonEngine.set(hs.engine_default);
         connecting.set(false);
+        protocolMismatch.set(null);
       });
       pushLog(`connected daemon epoch=${hs.daemon_epoch} engine=${hs.engine_default}`);
       refreshEnvInfo(chosenHome);
@@ -348,18 +456,33 @@ export function createAdeStore() {
         refreshWorkspaces(),
         refreshSessions(),
         refreshSessionHistory(),
+        refreshFullConfig(),
+        refreshMcpServers(),
+        refreshSkills(),
       ]);
       if (activeWorkspacePath()) {
         await refreshGitState(activeWorkspacePath());
       }
     } catch (err) {
+      const msg = errorMessage(err);
       batch(() => {
         connected.set(false);
         connecting.set(false);
-        connectionError.set(errorMessage(err));
+        connectionError.set(msg);
+        if (isProtocolMismatchError(err)) {
+          protocolMismatch.set(msg);
+        }
       });
-      pushLog(`connect failed: ${errorMessage(err)}`);
+      pushLog(`connect failed: ${msg}`);
     }
+  };
+
+  const connectDaemon = async (params?: ConnectParams) => {
+    await runConnect(params, false);
+  };
+
+  const forceDrainAndReconnect = async () => {
+    await runConnect(lastConnectParams(), true);
   };
 
   const disconnectDaemon = () => {
@@ -401,7 +524,7 @@ export function createAdeStore() {
       await refreshWorkspaces();
       activeWorkspacePath.set(rec.path);
       pushLog(`registered workspace ${rec.path} (trusted=${rec.trusted})`);
-      await refreshGitState(rec.path);
+      await Promise.all([refreshGitState(rec.path), refreshSkills(rec.path)]);
     } catch (err) {
       pushLog(`register workspace error: ${errorMessage(err)}`);
     }
@@ -431,7 +554,7 @@ export function createAdeStore() {
 
   const selectWorkspace = async (path: string) => {
     activeWorkspacePath.set(path);
-    await refreshGitState(path);
+    await Promise.all([refreshGitState(path), refreshSkills(path)]);
   };
 
   const setWorkspaceTrust = async (path: string, trusted: boolean) => {
@@ -442,7 +565,7 @@ export function createAdeStore() {
       refreshEnvInfo();
       pushLog(`project trust updated: ${path} -> trusted=${trusted}`);
       if (activeWorkspacePath() === path) {
-        await refreshGitState(path);
+        await Promise.all([refreshGitState(path), refreshSkills(path)]);
       }
     } catch (err) {
       pushLog(`trust_set error: ${errorMessage(err)}`);
@@ -452,6 +575,122 @@ export function createAdeStore() {
   const toggleDiffStaged = async () => {
     diffStaged.update((v) => !v);
     await refreshGitState();
+  };
+
+  const stageFiles = async (paths: string[]) => {
+    const root = activeWorkspacePath();
+    if (!connected() || !root) return;
+    diffActionMessage.set(null);
+    try {
+      await native.workspaceStage(root, JSON.stringify(paths));
+      diffActionMessage.set(`Staged ${paths.length === 0 ? "all changes" : paths.join(", ")}`);
+      await refreshGitState(root);
+    } catch (err) {
+      diffError.set(errorMessage(err));
+    }
+  };
+
+  const unstageFiles = async (paths: string[]) => {
+    const root = activeWorkspacePath();
+    if (!connected() || !root) return;
+    diffActionMessage.set(null);
+    try {
+      await native.workspaceUnstage(root, JSON.stringify(paths));
+      diffActionMessage.set(`Unstaged ${paths.length === 0 ? "all staged files" : paths.join(", ")}`);
+      await refreshGitState(root);
+    } catch (err) {
+      diffError.set(errorMessage(err));
+    }
+  };
+
+  const revertFiles = async (files: string[], includeUntracked = false) => {
+    const root = activeWorkspacePath();
+    if (!connected() || !root) return false;
+    const scopeDesc =
+      files.length > 0 ? files.join(", ") : "all modified files in the active workspace";
+    const confirm = await AlertDialog.show({
+      title: "Revert Workspace Changes?",
+      description: `This will discard uncommitted changes for ${scopeDesc}${includeUntracked ? " (including untracked files)" : ""}. This cannot be undone.`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "revert", label: "Discard Changes", role: "destructive" },
+      ],
+      closeOnEscape: true,
+      closeOnBackdropPress: false,
+    });
+    if (confirm.action !== "revert") return false;
+    diffActionMessage.set(null);
+    try {
+      await native.workspaceRevert(root, JSON.stringify(files), includeUntracked);
+      diffActionMessage.set(`Reverted ${scopeDesc}`);
+      await refreshGitState(root);
+      return true;
+    } catch (err) {
+      diffError.set(errorMessage(err));
+      return false;
+    }
+  };
+
+  const commitWorkspace = async (message: string) => {
+    const root = activeWorkspacePath();
+    const trimmed = message.trim();
+    if (!connected() || !root || !trimmed) return null;
+    diffActionMessage.set(null);
+    try {
+      const out = await native.workspaceCommit(root, trimmed);
+      diffActionMessage.set(out.trim() || "Committed staged changes.");
+      await refreshGitState(root);
+      return out;
+    } catch (err) {
+      diffError.set(errorMessage(err));
+      return null;
+    }
+  };
+
+  const pushWorkspace = async (remote?: string, branch?: string) => {
+    const root = activeWorkspacePath();
+    if (!connected() || !root) return null;
+    diffActionMessage.set(null);
+    try {
+      const out = await native.workspacePush(root, remote ?? null, branch ?? null);
+      diffActionMessage.set(out.trim() || "Pushed commits to remote.");
+      await refreshGitState(root);
+      return out;
+    } catch (err) {
+      diffError.set(errorMessage(err));
+      return null;
+    }
+  };
+
+  const createPullRequest = async (
+    title: string,
+    body?: string,
+    base?: string,
+    draft?: boolean,
+  ) => {
+    const root = activeWorkspacePath();
+    const trimmed = title.trim();
+    if (!connected() || !root || !trimmed) return null;
+    diffActionMessage.set(null);
+    diffPrResult.set(null);
+    try {
+      const raw = await native.workspaceCreatePr(
+        root,
+        trimmed,
+        body ?? null,
+        base ?? null,
+        draft ?? false,
+      );
+      const resp = JSON.parse(raw) as WorkspaceCreatePrResponse;
+      diffPrResult.set(resp);
+      diffActionMessage.set(
+        resp.url ? `Created PR: ${resp.url}` : resp.output || "Pull request created.",
+      );
+      return resp;
+    } catch (err) {
+      diffError.set(errorMessage(err));
+      return null;
+    }
   };
 
   const createWorktree = async (branch: string, worktreePath: string) => {
@@ -470,6 +709,20 @@ export function createAdeStore() {
     }
   };
 
+  const mergeWorktree = async (branch: string) => {
+    const root = activeWorkspacePath();
+    if (!connected() || !root || !branch.trim()) return null;
+    try {
+      const out = await native.workspaceWorktreeMerge(root, branch.trim());
+      diffActionMessage.set(out.trim() || `Merged branch ${branch}`);
+      await refreshGitState(root);
+      return out;
+    } catch (err) {
+      diffError.set(errorMessage(err));
+      return null;
+    }
+  };
+
   const removeWorktree = async (worktreePath: string, force = false) => {
     const root = activeWorkspacePath();
     if (!connected() || !root) return;
@@ -482,7 +735,22 @@ export function createAdeStore() {
     }
   };
 
-  const createSession = async (cwdOverride?: string, permissionMode: string | null = null) => {
+  const listWorkspaceFiles = async (query?: string, limit = 30): Promise<string[]> => {
+    const root = activeSnapshot()?.session_meta.cwd || activeWorkspacePath();
+    if (!connected() || !root) return [];
+    try {
+      const raw = await native.workspaceListFiles(root, query ?? null, limit);
+      return JSON.parse(raw) as string[];
+    } catch {
+      return [];
+    }
+  };
+
+  const createSession = async (
+    cwdOverride?: string,
+    permissionMode: string | null = null,
+    options?: { workspaceRoot?: string; worktreePath?: string },
+  ) => {
     if (!connected()) {
       sessionError.set("Connect to zycode-daemon before creating a session.");
       return null;
@@ -493,24 +761,34 @@ export function createAdeStore() {
     sessionError.set(null);
     creatingSession.set(true);
     const cwd = cwdOverride ?? (activeWorkspacePath() || ZycodeEnv.currentDir());
-    // agent.toml can make always-approve the default (the setup wizard offers it). A workspace
-    // without Project Trust still starts in ask, as the Permission Mode menu requires.
     if (
       permissionMode === null &&
       configSummary()?.permission === "always-approve" &&
       !workspaceTrustedAt(cwd)
     ) {
       permissionMode = "ask";
-      pushLog("default always-approve not used: the workspace has no Project Trust; session starts in ask");
+      pushLog(
+        "default always-approve not used: the workspace has no Project Trust; session starts in ask",
+      );
     }
     const task = (async () => {
       try {
-        const raw = await native.createSession(
-          cwd,
-          null,
-          mockMode() ? "mock" : null,
-          permissionMode,
-        );
+        const raw =
+          options?.workspaceRoot || options?.worktreePath
+            ? await native.createSessionExt(
+                cwd,
+                null,
+                mockMode() ? "mock" : null,
+                permissionMode,
+                options.workspaceRoot ?? null,
+                options.worktreePath ?? null,
+              )
+            : await native.createSession(
+                cwd,
+                null,
+                mockMode() ? "mock" : null,
+                permissionMode,
+              );
         const created = JSON.parse(raw) as CreateSessionResponse;
         await refreshSessions();
         activeSessionId.set(created.session_id);
@@ -530,6 +808,82 @@ export function createAdeStore() {
     })();
     pendingCreateSession = task;
     return task;
+  };
+
+  const createSessionInWorktree = async (worktreePath: string) => {
+    const root = activeWorkspacePath();
+    return createSession(worktreePath, null, {
+      workspaceRoot: root || undefined,
+      worktreePath,
+    });
+  };
+
+  const closeSession = async (sessionId: string) => {
+    if (!connected() || !sessionId) return false;
+    try {
+      const ok = await native.closeSession(sessionId);
+      await Promise.all([refreshSessions(), refreshDaemonStatus(), refreshSessionHistory()]);
+      batch(() => {
+        snapshots.update((prev) => {
+          const next = { ...prev };
+          delete next[sessionId];
+          return next;
+        });
+        olderMessages.update((prev) => {
+          const next = { ...prev };
+          delete next[sessionId];
+          return next;
+        });
+        if (activeSessionId() === sessionId) {
+          activeSessionId.set(sessions()[0]?.session_id ?? "");
+        }
+      });
+      if (activeSessionId()) {
+        await reattachSession(activeSessionId());
+      }
+      return ok;
+    } catch (err) {
+      sessionError.set(errorMessage(err));
+      return false;
+    }
+  };
+
+  const deleteSession = async (sessionId: string) => {
+    if (!connected() || !sessionId) return false;
+    const confirm = await AlertDialog.show({
+      title: "Delete Saved Session?",
+      description: `Permanently delete session ${sessionId.slice(0, 12)} from disk? This cannot be undone.`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "delete", label: "Delete Session", role: "destructive" },
+      ],
+      closeOnEscape: true,
+      closeOnBackdropPress: false,
+    });
+    if (confirm.action !== "delete") return false;
+    try {
+      const ok = await native.deleteSession(sessionId);
+      await Promise.all([refreshSessions(), refreshSessionHistory(), refreshDaemonStatus()]);
+      batch(() => {
+        snapshots.update((prev) => {
+          const next = { ...prev };
+          delete next[sessionId];
+          return next;
+        });
+        olderMessages.update((prev) => {
+          const next = { ...prev };
+          delete next[sessionId];
+          return next;
+        });
+        if (activeSessionId() === sessionId) {
+          activeSessionId.set(sessions()[0]?.session_id ?? "");
+        }
+      });
+      return ok;
+    } catch (err) {
+      sessionError.set(errorMessage(err));
+      return false;
+    }
   };
 
   const openHistorySession = async (item: PersistedSessionSummary) => {
@@ -570,12 +924,76 @@ export function createAdeStore() {
     await reattachSession(sessionId);
   };
 
+  const loadEarlierHistory = async (limit = 100) => {
+    const sid = activeSessionId();
+    const snap = activeSnapshot();
+    if (!connected() || !sid || !snap || loadingEarlier()) return;
+    const meta = historyPageMeta()[sid];
+    const beforeIndex = meta ? meta.startIndex : (snap.history_start_index ?? 0);
+    if (beforeIndex <= 0) return;
+    loadingEarlier.set(true);
+    try {
+      const raw = await native.historyPage(sid, beforeIndex, limit);
+      const page = JSON.parse(raw) as HistoryPageResponse;
+      batch(() => {
+        olderMessages.update((prev) => {
+          const existing = prev[sid] ?? [];
+          const seen = new Set(existing.map((m) => m.id));
+          const fresh = page.messages.filter((m) => !seen.has(m.id));
+          return { ...prev, [sid]: [...fresh, ...existing] };
+        });
+        historyPageMeta.update((prev) => ({
+          ...prev,
+          [sid]: {
+            startIndex: page.start_index,
+            hasMore: page.has_more,
+            total: page.total_messages,
+          },
+        }));
+      });
+    } catch (err) {
+      sessionError.set(errorMessage(err));
+    } finally {
+      loadingEarlier.set(false);
+    }
+  };
+
+  const compactActiveSession = async (instructions?: string) => {
+    const sid = activeSessionId();
+    if (!connected() || !sid) return;
+    sessionError.set(null);
+    try {
+      const stopReason = await native.compactSession(sid, instructions ?? null);
+      pushLog(`compact finished (${sid}): ${stopReason}`);
+      await refreshDaemonStatus();
+    } catch (err) {
+      sessionError.set(errorMessage(err));
+    }
+  };
+
+  const setActiveModel = async (modelId: string) => {
+    const sid = activeSessionId();
+    if (!connected() || !sid || !modelId.trim()) return;
+    sessionError.set(null);
+    try {
+      const applied = await native.setModel(sid, modelId);
+      await reattachSession(sid);
+      await refreshSessions();
+      pushLog(`model -> ${applied}`);
+    } catch (err) {
+      sessionError.set(errorMessage(err));
+    }
+  };
+
+  let activeBtwId: string | null = null;
+
   const askBtw = async (question: string) => {
     const trimmed = question.trim();
     const sid = activeSessionId();
     if (!trimmed || !sid || !connected() || btwBusy()) return;
 
     const btwId = nextClientId("btw");
+    activeBtwId = btwId;
     const priorHistory = btwTurns()
       .filter((t) => t.status === "done")
       .flatMap((t) => [
@@ -611,15 +1029,27 @@ export function createAdeStore() {
         prev.map((t) => (t.id === btwId ? { ...t, status: "error", error: msg } : t)),
       );
     } finally {
+      activeBtwId = null;
       btwBusy.set(false);
     }
   };
 
-  const sendPromptOrSteer = async (rawText: string) => {
-    const trimmed = rawText.trim();
-    if (!trimmed || !connected()) return;
+  const cancelBtw = async () => {
+    const sid = activeSessionId();
+    if (!connected() || !sid) return;
+    try {
+      await native.cancelBtw(sid, activeBtwId);
+      btwBusy.set(false);
+    } catch (err) {
+      pushLog(`btw cancel error: ${errorMessage(err)}`);
+    }
+  };
 
-    if (trimmed.startsWith("/btw ")) {
+  const sendPromptOrSteer = async (rawText: string, attachments: PromptAttachment[] = []) => {
+    const trimmed = rawText.trim();
+    if ((!trimmed && attachments.length === 0) || !connected()) return;
+
+    if (trimmed.startsWith("/btw ") && attachments.length === 0) {
       await askBtw(trimmed.slice(5));
       return;
     }
@@ -636,7 +1066,10 @@ export function createAdeStore() {
     if (isBusy) {
       const steerId = nextClientId("steer");
       try {
-        const raw = await native.steer(sid, steerId, trimmed);
+        const raw =
+          attachments.length > 0
+            ? await native.steerWithAttachments(sid, steerId, trimmed, JSON.stringify(attachments))
+            : await native.steer(sid, steerId, trimmed);
         const resp = JSON.parse(raw) as SteerResponse;
         if (resp.queued) {
           lastSteerStatus.set(`steer queued (${resp.steer_id})`);
@@ -644,7 +1077,6 @@ export function createAdeStore() {
           return;
         }
         if (resp.reason === "idle") {
-          // Turn finished between snapshot render and steer send: fall through and submit as normal prompt!
           pushLog(`steer ${steerId}: session became idle; submitting as prompt`);
         } else {
           lastSteerStatus.set(`steer rejected (${resp.reason ?? "unknown"})`);
@@ -657,12 +1089,14 @@ export function createAdeStore() {
       }
     }
 
-    // Fire prompt asynchronously so the UI remains interactive for steer, /btw, cancel, and approvals!
     lastSteerStatus.set(null);
     sessionError.set(null);
     void (async () => {
       try {
-        const stopReason = await native.prompt(sid, trimmed);
+        const stopReason =
+          attachments.length > 0
+            ? await native.promptWithAttachments(sid, trimmed, JSON.stringify(attachments))
+            : await native.prompt(sid, trimmed);
         pushLog(`turn finished (${sid}): ${stopReason}`);
         await Promise.all([refreshDaemonStatus(), refreshSessionHistory()]);
       } catch (err) {
@@ -714,8 +1148,21 @@ export function createAdeStore() {
     }
   };
 
-  const openActiveWorkspaceInIde = (ide?: string) => {
+  const openActiveWorkspaceInIde = (ide?: string, file?: string, line?: number) => {
     const target = activeWorkspacePath() || ZycodeEnv.currentDir();
+    if (connected()) {
+      void (async () => {
+        try {
+          await native.handoffOpen(target, "ide", ide ?? "code", file ?? null, line ?? null);
+          const msg = `opened ${file ?? target} in ${ide ?? "IDE"}`;
+          handoffMessage.set(msg);
+          pushLog(`handoff: ${msg}`);
+        } catch (err) {
+          handoffMessage.set(errorMessage(err));
+        }
+      })();
+      return;
+    }
     try {
       const msg = ZycodeEnv.openInIde(target, ide ?? null);
       handoffMessage.set(msg);
@@ -725,6 +1172,44 @@ export function createAdeStore() {
       handoffMessage.set(msg);
       pushLog(`handoff error: ${msg}`);
     }
+  };
+
+  const openActiveWorkspaceTerminal = async () => {
+    const target = activeWorkspacePath() || ZycodeEnv.currentDir();
+    if (!connected()) {
+      handoffMessage.set("Connect to zycode-daemon to open an external terminal.");
+      return false;
+    }
+    try {
+      const opened = await native.handoffOpen(target, "terminal", null, null, null);
+      handoffMessage.set(
+        opened ? `Opened terminal in ${target}` : `Could not find a system terminal for ${target}`,
+      );
+      return opened;
+    } catch (err) {
+      handoffMessage.set(errorMessage(err));
+      return false;
+    }
+  };
+
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
+    try {
+      const status = await Clipboard.writeText(text);
+      if (status === "written" || status === "requested") {
+        return true;
+      }
+    } catch {
+      // Fallback to native helper on headless or unsupported test hosts.
+    }
+    try {
+      return ZycodeEnv.copyToClipboard(text);
+    } catch {
+      return false;
+    }
+  };
+
+  const readImageAttachment = (filePath: string): PromptAttachment => {
+    return JSON.parse(ZycodeEnv.readImageFileBase64(filePath)) as PromptAttachment;
   };
 
   const bootstrapSandboxDemo = async () => {
@@ -769,6 +1254,25 @@ export function createAdeStore() {
     return sid ? (snapshots()[sid] ?? null) : null;
   };
 
+  const activeCommittedMessages = (): CommittedMessage[] => {
+    const sid = activeSessionId();
+    const snap = activeSnapshot();
+    if (!sid || !snap) return [];
+    const older = olderMessages()[sid] ?? [];
+    if (older.length === 0) return snap.committed_messages;
+    const seen = new Set(older.map((m) => m.id));
+    return [...older, ...snap.committed_messages.filter((m) => !seen.has(m.id))];
+  };
+
+  const activeHasMoreHistory = (): boolean => {
+    const sid = activeSessionId();
+    const snap = activeSnapshot();
+    if (!sid || !snap) return false;
+    const meta = historyPageMeta()[sid];
+    if (meta) return meta.hasMore;
+    return Boolean(snap.has_more_history);
+  };
+
   const normalizePathForCompare = (p: string): string => {
     const trimmed = p.replace(/[\\/]+$/, "");
     if (platform.os === "windows") {
@@ -804,12 +1308,14 @@ export function createAdeStore() {
     return out;
   };
 
+  const pendingApprovalCountForSession = (sessionId: string): number =>
+    snapshots()[sessionId]?.pending_approvals.length ?? 0;
+
   const migrateLegacyHome = async (force = false) => {
     setupError.set(null);
     setupMessage.set(null);
     const wasConnected = connected();
     try {
-      // Stop exclusive legacy daemon before switching active home to ~/.zycode so no stale daemon lingers.
       if (wasConnected) {
         await native.shutdownForAppExit(true);
         batch(() => {
@@ -846,10 +1352,24 @@ export function createAdeStore() {
     setupError.set(null);
     setupMessage.set(null);
     try {
-      const raw = ZycodeEnv.saveInitialConfig(JSON.stringify(req), homeOverride() || null);
+      const apiKeyTrimmed = (req.api_key ?? "").trim();
+      const raw = ZycodeEnv.saveInitialConfig(
+        JSON.stringify(
+          connected() && apiKeyTrimmed ? { ...req, api_key: null } : req,
+        ),
+        homeOverride() || null,
+      );
       const saved = JSON.parse(raw) as InitialConfigResult;
+      let storedViaDaemon = false;
+      if (connected() && apiKeyTrimmed && req.api_key_env.trim()) {
+        await native.configSecretSet(req.api_key_env.trim(), apiKeyTrimmed);
+        storedViaDaemon = true;
+      }
       refreshEnvInfo();
-      const summary = `Saved ${saved.config_path}${saved.wrote_api_key ? " and updated local.env" : ""}.`;
+      if (connected()) {
+        await refreshFullConfig();
+      }
+      const summary = `Saved ${saved.config_path}${saved.wrote_api_key || storedViaDaemon ? " and updated credentials" : ""}.`;
       setupMessage.set(summary);
       setupWizardOpen.set(false);
       setupWizardDismissed.set(false);
@@ -862,6 +1382,93 @@ export function createAdeStore() {
       const msg = errorMessage(err);
       setupError.set(msg);
       pushLog(`save config error: ${msg}`);
+      return null;
+    }
+  };
+
+  const updateAgentConfig = async (patch: AgentConfigUpdateRequest) => {
+    if (!connected()) return null;
+    configActionError.set(null);
+    configActionMessage.set(null);
+    try {
+      const raw = await native.configUpdate(JSON.stringify(patch));
+      const updated = JSON.parse(raw) as AgentConfigDocument;
+      fullConfig.set(updated);
+      skillsConfig.set(updated.skills);
+      refreshEnvInfo();
+      await refreshFullConfig();
+      configActionMessage.set(`Updated ${updated.config_path}`);
+      return updated;
+    } catch (err) {
+      configActionError.set(errorMessage(err));
+      return null;
+    }
+  };
+
+  const setSecret = async (envName: string, value: string) => {
+    if (!connected()) return false;
+    configActionError.set(null);
+    configActionMessage.set(null);
+    try {
+      const raw = await native.configSecretSet(envName, value);
+      const parsed = JSON.parse(raw) as { env_name: string; backend: string };
+      refreshEnvInfo();
+      await refreshFullConfig();
+      configActionMessage.set(`Stored ${parsed.env_name} in ${parsed.backend}.`);
+      return true;
+    } catch (err) {
+      configActionError.set(errorMessage(err));
+      return false;
+    }
+  };
+
+  const deleteSecret = async (envName: string) => {
+    if (!connected()) return false;
+    configActionError.set(null);
+    configActionMessage.set(null);
+    try {
+      await native.configSecretDelete(envName);
+      refreshEnvInfo();
+      await refreshFullConfig();
+      configActionMessage.set(`Deleted secret ${envName}.`);
+      return true;
+    } catch (err) {
+      configActionError.set(errorMessage(err));
+      return false;
+    }
+  };
+
+  const saveMcpServers = async (servers: McpServerConfig[]) => {
+    if (!connected()) return null;
+    configActionError.set(null);
+    configActionMessage.set(null);
+    try {
+      const raw = await native.configMcpSave(JSON.stringify(servers));
+      const saved = JSON.parse(raw) as McpServerConfig[];
+      mcpServers.set(saved);
+      await refreshFullConfig();
+      configActionMessage.set(`Saved ${saved.length} MCP server(s) to mcp.json.`);
+      return saved;
+    } catch (err) {
+      configActionError.set(errorMessage(err));
+      return null;
+    }
+  };
+
+  const updateSkillsConfig = async (nextSkills: SkillsConfigSummary) => {
+    if (!connected()) return null;
+    configActionError.set(null);
+    configActionMessage.set(null);
+    try {
+      const raw = await native.configSkillsUpdate(JSON.stringify(nextSkills));
+      const saved = JSON.parse(raw) as SkillsConfigSummary;
+      skillsConfig.set(saved);
+      refreshEnvInfo();
+      await Promise.all([refreshFullConfig(), refreshSkills()]);
+      configActionMessage.set("Saved [skills] configuration (restart sessions to reload skills).");
+      return saved;
+    } catch (err) {
+      configActionError.set(errorMessage(err));
       return null;
     }
   };
@@ -944,7 +1551,7 @@ export function createAdeStore() {
     }
   };
 
-  const shutdownDaemonForAppExit = async (force = true) => {
+  const shutdownDaemonForAppExit = async (force = false) => {
     try {
       const drained = await native.shutdownForAppExit(force);
       batch(() => {
@@ -974,7 +1581,6 @@ export function createAdeStore() {
     void Storage.setItem("zycode.colorScheme", pref).catch(() => {});
   };
 
-  // Restore saved light/dark/system preference asynchronously; defaults to OS "system".
   void Storage.getItem("zycode.colorScheme")
     .then((saved) => {
       if (saved === "light" || saved === "dark" || saved === "system") {
@@ -984,14 +1590,15 @@ export function createAdeStore() {
     })
     .catch(() => {});
 
-  // Populate RM-7 home summary immediately on startup (read-only, zero side effects).
   refreshEnvInfo();
 
   return {
     activeTab,
+    commandPaletteOpen,
     connected,
     connecting,
     connectionError,
+    protocolMismatch,
     daemonEpoch,
     daemonEngine,
     daemonStatus,
@@ -1000,6 +1607,13 @@ export function createAdeStore() {
     pythonAvailable,
     homeInfo,
     configSummary,
+    fullConfig,
+    secretStatuses,
+    mcpServers,
+    skillsList,
+    skillsConfig,
+    configActionMessage,
+    configActionError,
     workspaces,
     activeWorkspacePath,
     activeWorkspace,
@@ -1010,14 +1624,20 @@ export function createAdeStore() {
     diffStaged,
     diffTrustBlocked,
     diffError,
+    diffActionMessage,
+    diffPrResult,
     sessions,
     historySessions,
     activeSessionId,
     snapshots,
+    loadingEarlier,
     creatingSession,
     loadingSessionId,
     activeSnapshot,
+    activeCommittedMessages,
+    activeHasMoreHistory,
     allPendingApprovals,
+    pendingApprovalCountForSession,
     resolvedApprovals,
     btwOpen,
     btwTurns,
@@ -1037,7 +1657,16 @@ export function createAdeStore() {
     colorSchemePref,
     setAppearance,
     refreshEnvInfo,
+    refreshFullConfig,
+    updateAgentConfig,
+    setSecret,
+    deleteSecret,
+    refreshMcpServers,
+    saveMcpServers,
+    refreshSkills,
+    updateSkillsConfig,
     connectDaemon,
+    forceDrainAndReconnect,
     disconnectDaemon,
     refreshDaemonStatus,
     drainAndRestartDaemon,
@@ -1048,23 +1677,41 @@ export function createAdeStore() {
     saveComputerUseConfig,
     setActivePermissionMode,
     setActiveThinkingLevel,
+    setActiveModel,
     registerWorkspace,
     removeWorkspace,
     selectWorkspace,
     setWorkspaceTrust,
     refreshGitState,
     toggleDiffStaged,
+    stageFiles,
+    unstageFiles,
+    revertFiles,
+    commitWorkspace,
+    pushWorkspace,
+    createPullRequest,
     createWorktree,
+    mergeWorktree,
     removeWorktree,
+    listWorkspaceFiles,
     createSession,
+    createSessionInWorktree,
+    closeSession,
+    deleteSession,
     refreshSessionHistory,
     openHistorySession,
     selectSession,
+    loadEarlierHistory,
+    compactActiveSession,
     sendPromptOrSteer,
     cancelActiveTurn,
     askBtw,
+    cancelBtw,
     respondApproval,
     openActiveWorkspaceInIde,
+    openActiveWorkspaceTerminal,
+    copyTextToClipboard,
+    readImageAttachment,
     bootstrapSandboxDemo,
     bootstrapPythonSandbox,
   };

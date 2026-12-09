@@ -125,6 +125,7 @@ impl Lab {
             session_id: Some(id.to_owned()),
             engine: engine.map(str::to_owned),
             permission_mode: None,
+            ..Default::default()
         }
     }
 }

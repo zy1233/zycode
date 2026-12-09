@@ -107,6 +107,7 @@ async fn the_daemon_drives_pi_rust_and_pi_python_continues_the_chat() {
             session_id: None,
             engine: None,
             permission_mode: Some("auto".to_owned()),
+            ..Default::default()
         })
         .await
         .expect("create a rust session");
@@ -160,6 +161,7 @@ async fn the_daemon_drives_pi_rust_and_pi_python_continues_the_chat() {
             session_id: created.session_id.clone(),
             steer_id: "st-rs-1".to_owned(),
             text: "nudge".to_owned(),
+            ..Default::default()
         })
         .await
         .expect("steer");

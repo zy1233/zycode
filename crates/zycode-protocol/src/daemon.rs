@@ -68,7 +68,7 @@ pub struct DaemonStatusResponse {
 }
 
 /// `zycode/session/create` request.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CreateSessionRequest {
     pub cwd: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,6 +79,10 @@ pub struct CreateSessionRequest {
     pub engine: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
 }
 
 /// `zycode/session/create` response.
@@ -108,6 +112,24 @@ pub struct ListSessionHistoryRequest {
     pub limit: Option<usize>,
 }
 
+/// `zycode/session/history_page` request for upward timeline pagination.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HistoryPageRequest {
+    pub session_id: String,
+    pub before_index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// `zycode/session/history_page` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HistoryPageResponse {
+    pub messages: Vec<crate::CommittedMessage>,
+    pub start_index: usize,
+    pub has_more: bool,
+    pub total_messages: usize,
+}
+
 /// `zycode/session/load` request (resumes a persisted JSONL conversation or returns an already-open session).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LoadSessionRequest {
@@ -132,19 +154,46 @@ pub struct LoadSessionResponse {
     pub already_open: bool,
 }
 
+/// Attachment (currently base64 image) included on `PromptRequest` or `SteerRequest`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PromptAttachment {
+    #[serde(default = "default_attachment_kind")]
+    pub kind: String,
+    pub mime_type: String,
+    pub data: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+fn default_attachment_kind() -> String {
+    "image".to_owned()
+}
+
 /// `zycode/session/prompt` request.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PromptRequest {
     pub session_id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<PromptAttachment>,
+}
+
+/// `zycode/session/compact` request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompactSessionRequest {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 /// `zycode/session/steer` (`X9`) request.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SteerRequest {
     pub session_id: String,
     pub steer_id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<PromptAttachment>,
 }
 
 /// `zycode/session/steer` response.
@@ -164,6 +213,14 @@ pub struct BtwRequest {
     pub text: String,
     #[serde(default)]
     pub history: Vec<Value>,
+}
+
+/// `zycode/session/btw_cancel` request.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BtwCancelRequest {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub btw_id: Option<String>,
 }
 
 /// `zycode/session/btw` response.
@@ -190,6 +247,65 @@ pub struct ApprovalRespondResponse {
     pub claimed: bool,
     pub request_id: String,
     pub decision: String,
+}
+
+/// `zycode/workspace/revert` request (trust-gated).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceRevertRequest {
+    pub path: String,
+    #[serde(default)]
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub include_untracked: bool,
+}
+
+/// `zycode/workspace/create_pr` request (trust-gated `gh pr create`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceCreatePrRequest {
+    pub path: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default)]
+    pub draft: bool,
+}
+
+/// `zycode/workspace/create_pr` response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceCreatePrResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    pub output: String,
+}
+
+/// `zycode/workspace/list_files` request (pure filesystem walk for `@` mentions).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceListFilesRequest {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// `zycode/handoff/open` request (IDE at file/line or system terminal).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HandoffOpenRequest {
+    pub path: String,
+    #[serde(default = "default_handoff_target")]
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ide: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+fn default_handoff_target() -> String {
+    "ide".to_owned()
 }
 
 /// Check major-version compatibility between client and daemon protocol versions.

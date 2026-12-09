@@ -372,12 +372,15 @@ async def _stream_assistant_response(
     partial_message: AssistantMessage | None = None
     added_partial = False
 
+    # The events carry shallow copies, as ``{ ...partialMessage }`` in agent-loop.ts. The
+    # copy stays as it was only while the stream function does not change a sent content list
+    # or block in place. ``langchain_stream`` puts a new content list in each partial.
     async for event in response:
         if event.type == "start":
             partial_message = event.partial
             context.messages.append(partial_message)
             added_partial = True
-            await _emit(emit, MessageStartEvent(message=partial_message.model_copy(deep=True)))
+            await _emit(emit, MessageStartEvent(message=partial_message.model_copy()))
         elif event.type in (
             "text_start",
             "text_delta",
@@ -396,7 +399,7 @@ async def _stream_assistant_response(
                     emit,
                     MessageUpdateEvent(
                         assistant_message_event=event,
-                        message=partial_message.model_copy(deep=True),
+                        message=partial_message.model_copy(),
                     ),
                 )
         elif event.type in ("done", "error"):
@@ -406,7 +409,7 @@ async def _stream_assistant_response(
             else:
                 context.messages.append(final_message)
             if not added_partial:
-                await _emit(emit, MessageStartEvent(message=final_message.model_copy(deep=True)))
+                await _emit(emit, MessageStartEvent(message=final_message.model_copy()))
             await _emit(emit, MessageEndEvent(message=final_message))
             return final_message
 
@@ -415,7 +418,7 @@ async def _stream_assistant_response(
         context.messages[-1] = final_message
     else:
         context.messages.append(final_message)
-        await _emit(emit, MessageStartEvent(message=final_message.model_copy(deep=True)))
+        await _emit(emit, MessageStartEvent(message=final_message.model_copy()))
     await _emit(emit, MessageEndEvent(message=final_message))
     return final_message
 

@@ -54,13 +54,16 @@ SLACK_STEPS = """\
 On https://api.slack.com/apps:
   1. Create New App > From a manifest, pick the workspace, and paste the manifest of the
      package README (Socket Mode, interactivity, the bot scopes app_mentions:read, chat:write,
-     im:history, im:write, reactions:write and files:read, and the events app_mention and
-     message.im). Install the app to the workspace.
+     commands, im:history, im:write, reactions:write and files:read, the events app_mention
+     and message.im, and one slash command for each gateway command: /zycode-new,
+     /zycode-status and so on). Install the app to the workspace.
   2. Basic Information > App-Level Tokens: generate one with the scope connections:write
      (xapp-...). OAuth & Permissions: the Bot User OAuth Token (xoxb-...).
   3. Direct-message the app (App Home > Messages tab), and invite it to a channel that you
      list under [[channels]].
-Then: `zycode-chat pair`, and send the code to the app in a direct message."""
+Then: `zycode-chat pair`, and send the code to the app in a direct message. Slack reads a
+message that starts with "/" as its own command, so send /zycode-pair CODE (or put a space
+before it: " /pair CODE"). Later, in a direct message, type "/" to see the commands of the app."""
 
 WECOM_STEPS = """\
 In the WeCom (企业微信) admin console:

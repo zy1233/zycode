@@ -22,12 +22,12 @@ AgentMessage[] → transform_context() → convert_to_llm() → LangChain BaseMe
 ### Module map
 
 | Module | Role | TS counterpart |
-|--------|------|----------------|
+|---|---|---|
 | `pi_agent_core/messages.py`, `types.py` | Messages, content blocks, `Usage`; `Model`, `AgentTool`, `ToolAnnotations`, events, `AgentLoopConfig` | `pi-ai` messages, `types.ts` |
 | `pi_agent_core/event_stream.py` | `EventStream`, `AssistantMessageEventStream` | `pi-ai` EventStream |
 | `pi_agent_core/agent_loop.py` | Core loop: turns, tool execution, hooks, events | `agent-loop.ts` |
 | `pi_agent_core/agent.py` | Stateful `Agent`: prompt, steer and follow-up queues, abort | `agent.ts` |
-| `pi_agent_core/adapters/` | pi ⇄ LangChain conversion; `StreamFn` over `astream()` | `stream.ts` |
+| `pi_agent_core/adapters/` | pi ⇄ LangChain conversion; `StreamFn` over `astream()` or `openai_native` | `stream.ts` |
 | `pi_agent_core/transform.py` | Cross-provider replay (ids, thinking downgrade, images) | `pi-ai` transforms |
 | `pi_agent_core/coding_tools/` | Built-in tools `read`, `bash`, `edit`, `write`, `grep`, `find`, `ls` | pi coding tools |
 | `pi_agent_core/sandbox/` | Process sandbox (`host.py` ⇄ stdlib-only `child.py`) for `workflow` and `codemode` | — |

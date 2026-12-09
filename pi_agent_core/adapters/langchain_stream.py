@@ -15,11 +15,14 @@ from urllib.parse import urlsplit
 
 from pi_agent_core.adapters.deepseek_replay import replaying_chat_deepseek
 from pi_agent_core.adapters.langchain_convert import agent_tool_to_lc_schema, convert_to_langchain
+from pi_agent_core.adapters.openai_native import NativeRequest, native_request, openai_messages
+from pi_agent_core.adapters.openai_native import preload as preload_native
 from pi_agent_core.adapters.openai_reasoning import (
     GOOGLE_THOUGHT_FLAG,
     ThoughtTagSplitter,
     reasoning_chat_openai,
 )
+from pi_agent_core.adapters.sdk_passthrough import pass_lists_through
 from pi_agent_core.event_stream import AssistantMessageEventStream
 from pi_agent_core.frozen import is_frozen
 from pi_agent_core.messages import (
@@ -115,7 +118,9 @@ _THINKING_OUTPUT_HEADROOM = 8192
 _RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504, 529}
 
 # Connection-level exceptions (openai/anthropic SDK and httpx) matched by name
-# so the optional provider packages are not imported here.
+# so the optional provider packages are not imported here. The names of the base
+# classes count too: langchain-openai raises its own subclasses of the SDK's
+# errors (``OpenAIConnectionError``, ``OpenAITimeoutError``).
 _RETRYABLE_EXC_NAMES = frozenset(
     {
         "APIConnectionError",
@@ -130,6 +135,23 @@ _RETRYABLE_EXC_NAMES = frozenset(
 )
 
 
+def _tool_call_slot(chunk: Any, calls: dict[int, dict], open_call: int | None) -> int:
+    """The tool call of ``calls`` that a streamed tool-call chunk belongs to.
+
+    That is the ``index`` of the chunk. Some OpenAI-format servers send no index (LangChain
+    then gives ``None``). For them this does what pi's ``openai-completions`` does: a chunk
+    with an id that is not the id of the open call starts a new call, and each other chunk
+    continues the open call.
+    """
+    index = chunk.get("index")
+    if isinstance(index, int):
+        return index
+    call_id = chunk.get("id")
+    if open_call is not None and (not call_id or calls[open_call]["id"] == call_id):
+        return open_call
+    return max(calls) + 1 if calls else 0
+
+
 class _Aborted(Exception):
     """Internal marker: the stream was aborted via options.signal."""
 
@@ -138,7 +160,7 @@ def _is_retryable_error(error: BaseException) -> bool:
     status = getattr(error, "status_code", None)
     if isinstance(status, int):
         return status in _RETRYABLE_STATUS
-    return type(error).__name__ in _RETRYABLE_EXC_NAMES
+    return any(cls.__name__ in _RETRYABLE_EXC_NAMES for cls in type(error).__mro__)
 
 
 def _retry_after_seconds(error: BaseException) -> float | None:
@@ -565,6 +587,18 @@ def _provider_missing(provider: str, package: str | None) -> ImportError:
     return ImportError(f"Install {package}: pip install 'pi-agent-core[{provider}]'")
 
 
+def _snapshot(partial: AssistantMessage) -> AssistantMessage:
+    """The partial message of one streamed event: a shallow copy.
+
+    ``_produce`` never changes a content block, a list or the usage of ``partial`` in place. For
+    each delta it puts a new list of new blocks in ``partial.content``. So a shallow copy does not
+    change when later deltas come, and it costs much less than a deep copy, which walks the whole
+    content again for each token. (pi-ai sends the live object; the copy keeps each event's
+    snapshot as it was.) The done and error events and the ``on_response`` hook keep deep copies.
+    """
+    return partial.model_copy()
+
+
 def resolve_chat_model(
     model: Model,
     api_key: str | None = None,
@@ -596,7 +630,7 @@ def resolve_chat_model(
         kwargs.setdefault("stream_usage", True)
         # The thinking goes back to the gateway only if the model entry asks for it.
         kwargs["replay_reasoning"] = _replays_reasoning(model, reasoning)
-        return chat_cls(**kwargs)
+        return pass_lists_through(chat_cls(**kwargs))
     if provider == "anthropic":
         try:
             from langchain_anthropic import ChatAnthropic
@@ -618,7 +652,7 @@ def resolve_chat_model(
         # was asked to think (and gets nothing it did not ask for); a gateway is left alone
         # unless the model entry asks for it.
         kwargs["replay_reasoning"] = _replays_reasoning(model, reasoning)
-        return chat_cls(**kwargs)
+        return pass_lists_through(chat_cls(**kwargs))
 
     try:
         from langchain.chat_models import init_chat_model
@@ -629,6 +663,26 @@ def resolve_chat_model(
     # avoid "got multiple values for argument 'model'".
     init_kwargs = {k: v for k, v in kwargs.items() if k != "model"}
     return init_chat_model(model.model_id, model_provider=provider, **init_kwargs)
+
+
+def preload_chat_model(provider: str) -> None:
+    """Import the chat model class that ``resolve_chat_model`` takes for ``provider``.
+
+    For the warm standby agent of zycode-daemon (``pi_agent_cli.factory.start_stream_preload``),
+    which imports it while it waits for a session. A package that is not installed raises
+    ``ImportError`` here, as it does in ``resolve_chat_model``.
+    """
+    provider = provider.lower()
+    if provider == "openai":
+        reasoning_chat_openai()
+        preload_native()
+    elif provider == "anthropic":
+        import langchain_anthropic  # noqa: F401
+    elif provider == "deepseek":
+        replaying_chat_deepseek()
+        preload_native()
+    else:
+        from langchain.chat_models import init_chat_model  # noqa: F401
 
 
 def _empty_assistant(model: Model) -> AssistantMessage:
@@ -679,8 +733,6 @@ async def langchain_stream(
                     f"{system_prompt}\n\n{instruction}" if system_prompt else instruction
                 )
 
-            lc_messages = convert_to_langchain(transformed, system_prompt, model)
-
             tools = context.tools or []
             schemas: list[dict] = []
             if tools:
@@ -718,17 +770,34 @@ async def langchain_stream(
                         "json_schema": {"name": "response", "schema": response_schema},
                     }
                 )
+                native: NativeRequest | None = None
+            else:
+                # ``openai`` and ``deepseek`` without LangChain messages (``openai_native``),
+                # when that gives the same request. ``bind_tools`` put the tools in the kwargs
+                # of the binding.
+                native = native_request(
+                    base_chat, model, getattr(chat, "kwargs", None) if chat is not base_chat else {}
+                )
+
+            lc_messages: Any = None
+            wire_messages: list[dict[str, Any]] = []
+            thinking_of: dict[int, str] = {}
+            if native is None:
+                lc_messages = convert_to_langchain(transformed, system_prompt, model)
+            else:
+                wire_messages, thinking_of = openai_messages(transformed, system_prompt, model)
 
             if signal is not None and getattr(signal, "aborted", False):
                 raise _Aborted()
 
             if options.on_payload:
+                given_messages = lc_messages if native is None else wire_messages
                 hook_result = options.on_payload(
                     {
                         "provider": model.provider,
                         "model": model.model_id,
                         "system_prompt": system_prompt,
-                        "messages": lc_messages,
+                        "messages": given_messages,
                         "tools": schemas,
                         "reasoning": options.reasoning,
                         "response_schema": response_schema,
@@ -739,13 +808,37 @@ async def langchain_stream(
                 if isinstance(hook_result, dict):
                     payload = hook_result.get("payload", hook_result)
                     if isinstance(payload, dict):
-                        if "system_prompt" in payload:
+                        replaced = payload.get("messages", given_messages)
+                        if replaced is not given_messages:
+                            if native is None:
+                                lc_messages = replaced
+                            elif isinstance(replaced, list) and all(
+                                isinstance(entry, dict) for entry in replaced
+                            ):
+                                wire_messages = replaced
+                            else:
+                                # LangChain messages from a hook: the request goes through
+                                # LangChain, which can send them.
+                                native = None
+                                lc_messages = replaced
+                        elif payload.get("system_prompt", system_prompt) != system_prompt:
+                            # A new system prompt with the given messages (or none): the
+                            # messages are made again with it. A new list of messages holds
+                            # its own system prompt, so it wins over a returned system_prompt.
                             system_prompt = payload["system_prompt"]
-                        if "messages" in payload:
-                            lc_messages = payload["messages"]
+                            if native is None:
+                                lc_messages = convert_to_langchain(
+                                    transformed, system_prompt, model
+                                )
+                            else:
+                                wire_messages, thinking_of = openai_messages(
+                                    transformed, system_prompt, model
+                                )
 
             text_index = 0
             tool_calls_acc: dict[int, dict] = {}
+            # The tool call that the last tool-call chunk went to (``_tool_call_slot``).
+            open_tool_call: int | None = None
             full_text = ""
             full_thinking = ""
             thinking_signature = ""
@@ -765,7 +858,7 @@ async def langchain_stream(
             else:
                 thought_splitter = None
 
-            stream.push(StartEvent(partial=partial.model_copy(deep=True)))
+            stream.push(StartEvent(partial=_snapshot(partial)))
             stream.set_final_message(partial)
 
             def current_blocks() -> list:
@@ -785,7 +878,7 @@ async def langchain_stream(
                     thinking_ended = True
                     stream.push(
                         ThinkingEndEvent(
-                            partial=partial.model_copy(deep=True),
+                            partial=_snapshot(partial),
                             content=full_thinking,
                             content_index=0,
                         )
@@ -797,14 +890,12 @@ async def langchain_stream(
                     return
                 if not thinking_started:
                     thinking_started = True
-                    stream.push(
-                        ThinkingStartEvent(partial=partial.model_copy(deep=True), content_index=0)
-                    )
+                    stream.push(ThinkingStartEvent(partial=_snapshot(partial), content_index=0))
                 full_thinking += thinking_delta
                 partial.content = current_blocks()
                 stream.push(
                     ThinkingDeltaEvent(
-                        partial=partial.model_copy(deep=True),
+                        partial=_snapshot(partial),
                         delta=thinking_delta,
                         content_index=0,
                     )
@@ -821,7 +912,7 @@ async def langchain_stream(
                     text_started = True
                     stream.push(
                         TextStartEvent(
-                            partial=partial.model_copy(deep=True),
+                            partial=_snapshot(partial),
                             content_index=text_index,
                         )
                     )
@@ -829,7 +920,7 @@ async def langchain_stream(
                 partial.content = current_blocks()
                 stream.push(
                     TextDeltaEvent(
-                        partial=partial.model_copy(deep=True),
+                        partial=_snapshot(partial),
                         delta=text_delta,
                         content_index=text_index,
                     )
@@ -844,7 +935,7 @@ async def langchain_stream(
                 emit_text(rem_text)
 
             def handle_chunk(chunk: Any) -> None:
-                nonlocal thinking_signature
+                nonlocal thinking_signature, open_tool_call
 
                 meta = _get_attr(chunk, "usage_metadata")
                 if meta:
@@ -878,12 +969,13 @@ async def langchain_stream(
                 if hasattr(chunk, "tool_call_chunks") and chunk.tool_call_chunks:
                     flush_thought_splitter()
                     for tcc in chunk.tool_call_chunks:
-                        idx = tcc.get("index", 0)
+                        idx = _tool_call_slot(tcc, tool_calls_acc, open_tool_call)
+                        open_tool_call = idx
                         if idx not in tool_calls_acc:
                             tool_calls_acc[idx] = {"id": "", "name": "", "args": ""}
                             stream.push(
                                 ToolCallStartEvent(
-                                    partial=partial.model_copy(deep=True),
+                                    partial=_snapshot(partial),
                                     content_index=idx + 1,
                                     tool_call_index=idx,
                                 )
@@ -896,7 +988,7 @@ async def langchain_stream(
                             tool_calls_acc[idx]["args"] += tcc["args"]
                             stream.push(
                                 ToolCallDeltaEvent(
-                                    partial=partial.model_copy(deep=True),
+                                    partial=_snapshot(partial),
                                     delta=tcc["args"],
                                     content_index=idx + 1,
                                     tool_call_index=idx,
@@ -921,7 +1013,17 @@ async def langchain_stream(
                 while True:
                     got_chunk = False
                     try:
-                        async for chunk in chat.astream(lc_messages):
+                        if native is None:
+                            source: Any = chat.astream(lc_messages)
+                        else:
+                            source = native.stream(
+                                native.finish(
+                                    wire_messages,
+                                    thinking_of,
+                                    replay=getattr(base_chat, "replay_reasoning", False) is True,
+                                )
+                            )
+                        async for chunk in source:
                             got_chunk = True
                             # Poll-based abort for signals without wait_aborted support.
                             if signal is not None and getattr(signal, "aborted", False):
@@ -1006,7 +1108,7 @@ async def langchain_stream(
             if text_started:
                 stream.push(
                     TextEndEvent(
-                        partial=partial.model_copy(deep=True),
+                        partial=_snapshot(partial),
                         content=full_text,
                         content_index=text_index,
                     )
@@ -1037,7 +1139,7 @@ async def langchain_stream(
                 stop_reason = "toolUse"
                 stream.push(
                     ToolCallEndEvent(
-                        partial=partial.model_copy(deep=True),
+                        partial=_snapshot(partial),
                         tool_call=tc_block,
                         content_index=idx + 1,
                         tool_call_index=idx,

@@ -15,6 +15,10 @@ use crate::trust::{
     is_project_relative_path, realpath,
 };
 
+/// Fewer model calls for one task (`PARALLEL_TOOL_CALLS_GUIDELINE` in `system_prompt.py`): tool
+/// calls that do not wait for each other go out in one response.
+const PARALLEL_TOOL_CALLS_GUIDELINE: &str = "You can call more than one tool in a response. When tool calls do not depend on each other (for example, reading several files, or searches and commands that do not need each other's results), make all of them in the same response instead of one per turn";
+
 const CONTEXT_FILENAMES: [&str; 5] = [
     "AGENTS.override.md",
     "AGENTS.md",
@@ -370,6 +374,9 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
             }
         }
     }
+    if !visible.is_empty() {
+        add(PARALLEL_TOOL_CALLS_GUIDELINE);
+    }
     add("Be concise in your responses");
     add("Show file paths clearly when working with files");
     let guidelines = guidelines
@@ -531,14 +538,17 @@ mod tests {
             ),
             "{prompt}"
         );
-        assert!(prompt.contains(
+        // As in pi-python: the guidelines of the extension tools, then the parallel calls line.
+        let expected = format!(
             "- Use write only for new files or complete rewrites.\n\
              - Use web_search when the user asks about current events, recent news, or information that may not be in your training data.\n\
              - Prefer web_search over guessing when you are unsure about facts.\n\
              - Use fetch_url to read the full content of a web page when you have a specific URL.\n\
              - Combine with web_search: search first, then fetch relevant URLs for details.\n\
+             - {PARALLEL_TOOL_CALLS_GUIDELINE}\n\
              - Be concise in your responses\n"
-        ), "{prompt}");
+        );
+        assert!(prompt.contains(&expected), "{prompt}");
     }
 
     #[test]
@@ -575,5 +585,26 @@ mod tests {
             prompt,
             format!("from the setting\n\nappended\nCurrent working directory: {cwd}")
         );
+    }
+
+    #[test]
+    fn prompt_asks_for_independent_tool_calls_in_one_response() {
+        let cwd = Path::new("/work");
+        let line = format!("- {PARALLEL_TOOL_CALLS_GUIDELINE}\n- Be concise in your responses");
+        let prompt = build_system_prompt(cwd, &["read", "bash"], &PromptOptions::default());
+        assert_eq!(prompt.matches(PARALLEL_TOOL_CALLS_GUIDELINE).count(), 1);
+        assert!(prompt.contains(&line));
+        let no_tools = build_system_prompt(cwd, &[], &PromptOptions::default());
+        assert!(!no_tools.contains(PARALLEL_TOOL_CALLS_GUIDELINE));
+    }
+
+    #[test]
+    fn the_guideline_is_the_one_pi_python_sends() {
+        // The golden prompt of pi-python. `lines()` also takes the CRLF of a Windows checkout.
+        let python = include_str!(
+            "../../../packages/pi-agent-cli/tests/snapshots/default_coding_tools_prompt.txt"
+        );
+        let line = format!("- {PARALLEL_TOOL_CALLS_GUIDELINE}");
+        assert!(python.lines().any(|l| l == line));
     }
 }

@@ -2,8 +2,10 @@
 
 What these tests cannot show: that a live tenant takes the stream and card bodies as the
 docs describe them, that the button styles look right, and how the clients show Markdown.
-The fake client also cannot show what the real SDK does when a connection ends: that is
-``test_chat_wecom_server.py``, which runs the SDK against a fake server on this machine.
+They also cannot show where the WeCom client puts a message: the tests of the order check the
+order of the calls of the fake client, and the stream id of each frame (a new id is a new
+message). The fake client also cannot show what the real SDK does when a connection ends: that
+is ``test_chat_wecom_server.py``, which runs the SDK against a fake server on this machine.
 """
 
 from __future__ import annotations
@@ -11,12 +13,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
+from gateway_support import SECRET, T, make_config
 
 pytest.importorskip("aibot")
 
+from conftest import tool_agent_command
 from pi_chat_gateway.config import PlatformConfig
+from pi_chat_gateway.gateway import Gateway
 from pi_chat_gateway.platforms import wecom
 from pi_chat_gateway.platforms.base import ActionReply, Chat, ImageRef
 from pi_chat_gateway.platforms.wecom import (
@@ -31,7 +39,9 @@ from pi_chat_gateway.platforms.wecom import (
     parse_message,
     template_card,
 )
-from pi_chat_gateway.render.cards import Button, Card
+from pi_chat_gateway.render.cards import Button, Card, help_card
+from pi_chat_gateway.store import Owner, Store
+from pi_chat_gateway.texts import Texts
 
 
 def _frame(body: dict, req_id: str = "req1") -> dict:
@@ -394,6 +404,365 @@ async def test_an_approval_closed_without_a_tap_gets_a_line():
     assert "已超时" in body["markdown"]["content"]
 
 
+# -- the result is the last message of a turn ---------------------------------------------------
+#
+# A stream changes its own message in place. A message that the adapter sends after the stream
+# began (an approval, a notice) stands below it. These tests say what the adapter then does: the
+# order of the calls of the fake client is the order of the messages in the chat, and a stream id
+# that shows up for the first time is a new message.
+
+_ASK = Card(
+    title="zycode · 需要审批",
+    blocks=("**bash**\n```bash\nmake\n```",),
+    buttons=(Button("允许一次", {"a": "approve", "r": "r1"}, "primary"),),
+)
+_DM = Chat("w", "zhang", True)
+
+
+def _stream_ids(client: _Client) -> list[str]:
+    """The ids of the streams, in the order of their first frame."""
+    ids: list[str] = []
+    for call in client.calls:
+        if call[0] == "stream" and call[2] not in ids:
+            ids.append(call[2])
+    return ids
+
+
+async def test_a_turn_card_goes_on_below_an_approval_and_the_old_one_points_down():
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    first = client.calls[-1]
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step 1",)))
+    assert client.calls[-1][2] == first[2], "no approval yet: the card changes in place"
+    await adapter.send_card(_DM, _ASK)  # a message and a card, both below the stream
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step 2",)))
+    opened, pointer = client.calls[-2:]
+    assert opened[0] == "stream" and opened[2] != first[2] and opened[4] is False
+    assert "step 2" in opened[3], "the new message has the whole card, not a part of it"
+    assert pointer[:3] == ("stream", "req1", first[2]) and pointer[4] is True
+    assert pointer[3] == f"> {T('stream_moved')}" and "step" not in pointer[3]
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step 3",)))
+    assert client.calls[-1][2] == opened[2], "below the approval it changes in place again"
+    await adapter.update_card(live.ref, Card(title="t", blocks=("the result",)), final=True)
+    last = client.calls[-1]
+    assert last[2] == opened[2] and last[4] is True and "the result" in last[3]
+    assert _stream_ids(client) == [first[2], opened[2]], "two messages in all"
+    approval_at = next(
+        i for i, c in enumerate(client.calls) if c[0] == "reply" and "template_card" in c[2]
+    )
+    assert client.calls.index(opened) > approval_at, "the message with the result is the last"
+
+
+async def test_every_message_of_the_adapter_moves_the_turn_card_down():
+    """A notice, an approval, the line of a closed approval, a message that goes to the DM."""
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+
+    async def update(text: str) -> str:
+        await adapter.update_card(live.ref, Card(title="t", blocks=(text,)))
+        return next(c for c in reversed(client.calls) if c[0] == "stream" and c[4] is False)[2]
+
+    ids = [_stream_ids(client)[0]]
+    task_id = ""
+
+    async def notice() -> None:
+        await adapter.send_card(_DM, Card(title="zycode · 通知", blocks=("queued",)))
+
+    async def approval() -> None:
+        nonlocal task_id
+        task_id = await adapter.send_card(_DM, _ASK)
+
+    async def closed_line() -> None:
+        await adapter.update_card(
+            task_id, Card(title="zycode · 审批：已超时", blocks=("x", "**已超时，已拒绝**"))
+        )
+
+    async def to_the_owner() -> None:
+        await adapter.send_card_to_user("zhang", _ASK)
+
+    for index, post in enumerate((notice, approval, closed_line, to_the_owner)):
+        await post()
+        ids.append(await update(f"step {index}"))
+        assert ids[-1] != ids[-2], f"{post.__name__}: the turn card stays above it"
+        assert await update("again") == ids[-1], f"{post.__name__}: it moves once, not twice"
+    assert len(set(ids)) == len(ids)
+
+
+async def test_the_runner_is_told_to_leave_the_move_to_the_adapter():
+    """Feishu and Slack let the runner post the card again below a message; a stream is tied to
+    a callback, so this adapter does it itself. If it said ``True``, a turn would move twice."""
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    await adapter.send_card(_DM, _ASK)
+    assert adapter.posted_after(live.ref) is False
+    assert adapter.posted_after("unknown") is False
+
+
+async def test_a_message_in_another_chat_does_not_move_the_turn_card():
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    first = client.calls[-1]
+    await adapter.send_card(Chat("w", "someone-else", True), _ASK)
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step",)))
+    assert client.calls[-1][2] == first[2]
+    assert _stream_ids(client) == [first[2]]
+
+
+async def test_two_live_cards_in_one_chat_do_not_move_each_other_for_ever():
+    """A turn and a ``/btw`` both stream in the chat. After an approval each goes below it once.
+    A stream that opens or moves is no message that buries the other."""
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    turn = await adapter.send_live_card(_DM, Card(title="turn", blocks=("start",)))
+    side = await adapter.send_live_card(_DM, Card(title="btw", blocks=("start",)))
+    assert len(_stream_ids(client)) == 2
+    await adapter.send_card(_DM, _ASK)
+    for round_ in range(4):
+        await adapter.update_card(turn.ref, Card(title="turn", blocks=(f"turn {round_}",)))
+        await adapter.update_card(side.ref, Card(title="btw", blocks=(f"btw {round_}",)))
+    assert len(_stream_ids(client)) == 4, "each moved once: two new messages, no more"
+    await adapter.update_card(turn.ref, Card(title="turn", blocks=("end",)), final=True)
+    await adapter.update_card(side.ref, Card(title="btw", blocks=("end",)), final=True)
+    assert len(_stream_ids(client)) == 4
+
+
+async def test_the_moved_card_replies_to_the_newest_callback_and_the_old_one_to_its_own():
+    """The client sends the replies to one callback in order. The approval answers the newest
+    callback of the chat, so the new message must too, or it could come before the approval."""
+    adapter, client, _, _ = await _adapter()
+    await _say(client, "start", "req1")
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    await _say(client, "more", "req2")
+    await adapter.send_card(_DM, _ASK)
+    assert [c[1] for c in client.calls[-2:]] == ["req2", "req2"]
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step",)))
+    opened, pointer = client.calls[-2:]
+    assert opened[1] == "req2", "the new message answers the newest callback"
+    assert pointer[1] == "req1", "the old message belongs to the callback that began it"
+    await adapter.update_card(live.ref, Card(title="t", blocks=("end",)), final=True)
+    assert client.calls[-1][1] == "req2"
+
+
+async def test_the_pointer_has_the_language_of_the_gateway():
+    class English:
+        t = Texts("en")
+
+        async def on_message(self, message): ...
+
+        async def on_action(self, action):
+            return ActionReply()
+
+    adapter, client, _, _ = await _adapter(English())
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    await adapter.send_card(_DM, _ASK)
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step",)))
+    assert client.calls[-1][3] == f"> {Texts('en')('stream_moved')}"
+    assert Texts("en")("stream_moved") != Texts("zh")("stream_moved")
+
+
+async def test_the_turn_goes_on_when_the_old_message_cannot_be_changed():
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    first = client.calls[-1]
+    record = client.reply_stream
+
+    async def refuse_the_old_one(frame, stream_id, content, finish=False):
+        if stream_id == first[2] and finish:
+            raise TimeoutError("ack timeout")  # what the SDK raises when the platform is silent
+        await record(frame, stream_id, content, finish)
+
+    client.reply_stream = refuse_the_old_one
+    await adapter.send_card(_DM, _ASK)
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step",)))  # raises nothing
+    assert client.calls[-1][2] != first[2] and "step" in client.calls[-1][3]
+    await adapter.update_card(live.ref, Card(title="t", blocks=("the result",)), final=True)
+    assert client.calls[-1][2] == _stream_ids(client)[-1] != first[2]
+    assert client.calls[-1][4] is True
+
+
+async def test_when_no_new_message_can_be_opened_the_answer_shows_in_the_old_one(caplog):
+    """The platform may refuse a second stream for one callback (the SDK raises an error for
+    an ack that says so). Then the turn must go on as before the change: the answer shows in the
+    old message, above the approvals, and not nowhere."""
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    first = client.calls[-1]
+    record = client.reply_stream
+    refused: list[str] = []
+
+    async def refuse_new_ones(frame, stream_id, content, finish=False):
+        if stream_id != first[2]:
+            refused.append(stream_id)
+            raise RuntimeError("Reply ack error: errcode=40008, errmsg=invalid")
+        await record(frame, stream_id, content, finish)
+
+    client.reply_stream = refuse_new_ones
+    await adapter.send_card(_DM, _ASK)
+    with caplog.at_level(logging.WARNING):
+        await adapter.update_card(live.ref, Card(title="t", blocks=("step",)))  # raises nothing
+    assert "stays where it is" in caplog.text
+    assert client.calls[-1][2] == first[2] and "step" in client.calls[-1][3]
+    assert len(refused) == 1
+    await adapter.update_card(live.ref, Card(title="t", blocks=("more",)))
+    assert len(refused) == 1, "no new try with each update"
+    assert client.calls[-1][2] == first[2] and "more" in client.calls[-1][3]
+    await adapter.update_card(live.ref, Card(title="t", blocks=("the result",)), final=True)
+    assert len(refused) == 2, "the last update tries once more"
+    last = client.calls[-1]
+    assert last[2] == first[2] and last[4] is True and "the result" in last[3]
+    assert _stream_ids(client) == [first[2]]
+
+
+async def test_a_move_that_failed_once_is_tried_again_by_the_last_update():
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    first = client.calls[-1]
+    record = client.reply_stream
+    refused: list[str] = []
+
+    async def refuse_once(frame, stream_id, content, finish=False):
+        if stream_id != first[2] and not refused:
+            refused.append(stream_id)
+            raise TimeoutError("ack timeout")
+        await record(frame, stream_id, content, finish)
+
+    client.reply_stream = refuse_once
+    await adapter.send_card(_DM, _ASK)
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step",)))
+    assert client.calls[-1][2] == first[2], "the card stays where it is for now"
+    await adapter.update_card(live.ref, Card(title="t", blocks=("the result",)), final=True)
+    opened, pointer = client.calls[-2:]
+    assert opened[2] not in (first[2], refused[0]) and opened[4] is True
+    assert "the result" in opened[3], "the answer is in a message below the approval"
+    assert pointer[2] == first[2] and pointer[4] is True
+
+
+async def test_a_move_that_failed_is_tried_again_after_the_next_message():
+    adapter, client, _, _ = await _adapter()
+    await _say(client)
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    first = client.calls[-1]
+    record = client.reply_stream
+    refused: list[str] = []
+
+    async def refuse_once(frame, stream_id, content, finish=False):
+        if stream_id != first[2] and not refused:
+            refused.append(stream_id)
+            raise TimeoutError("ack timeout")
+        await record(frame, stream_id, content, finish)
+
+    client.reply_stream = refuse_once
+    await adapter.send_card(_DM, _ASK)
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step",)))
+    assert client.calls[-1][2] == first[2]
+    await adapter.send_card(_DM, Card(title="zycode · 通知", blocks=("queued",)))
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step 2",)))
+    opened, pointer = client.calls[-2:]
+    assert opened[2] not in (first[2], refused[0]) and opened[4] is False
+    assert pointer[2] == first[2]
+    await adapter.update_card(live.ref, Card(title="t", blocks=("the result",)), final=True)
+    assert client.calls[-1][2] == opened[2] and client.calls[-1][4] is True
+
+
+async def test_a_turn_with_no_callback_to_reply_to_still_ends_below_the_approval():
+    """No stream (nothing to reply to): a card now and a card at the end, so the end is below."""
+    adapter, client, _, _ = await _adapter()
+    live = await adapter.send_live_card(_DM, Card(title="t", blocks=("start",)))
+    await adapter.send_card(_DM, _ASK)
+    await adapter.update_card(live.ref, Card(title="t", blocks=("step",)))
+    await adapter.update_card(live.ref, Card(title="t", blocks=("the result",)), final=True)
+    assert [c[0] for c in client.calls] == ["send"] * 4
+    assert "the result" in client.calls[-1][2]["markdown"]["content"]
+
+
+async def test_in_a_real_turn_with_an_approval_the_result_is_the_last_message(
+    home: Path, project: Path
+):
+    """The gateway, a real agent that asks to write a file, and this adapter with a fake client.
+
+    The agent asks while the turn card is on the screen. The tap allows it, and the agent
+    answers. The message with the answer must be below the approval, and the message that
+    began the turn must say that the turn went on below.
+    """
+    call = {"name": "write", "arguments": {"path": "out.txt", "content": "from the chat"}}
+    credentials = {"bot_id": "bot1", "secret": SECRET}
+    config = replace(
+        make_config(home, project),
+        platforms=(PlatformConfig(id="w", type="wecom", domain=""),),
+        agent_env={"PI_TEST_TOOL_CALL": json.dumps(call), "PI_TEST_PERMISSION": "ask"},
+    )
+    client = _Client("up")
+    adapter = WeComAdapter(
+        config.platforms[0], credentials, client=client, make_client=_Factory("up")
+    )
+    store = Store(home)
+    store.set_owner(Owner("w", "zhang", "bot1", "zhang", 0.0))
+    gateway = Gateway(
+        config,
+        {"w": credentials},
+        [adapter],
+        store=store,
+        base_env=dict(os.environ),
+        agent_command=tool_agent_command(),
+    )
+    await gateway.start()
+    try:
+        await _say(client, "write the file")
+
+        def cards():
+            return [c for c in client.calls if c[0] == "reply" and "template_card" in c[2]]
+
+        await _until(cards, 120)
+        ask = cards()[0]
+        asked_at = client.calls.index(ask)
+        card = ask[2]["template_card"]
+        key = next(b["key"] for b in card["button_list"] if b["text"] == T("btn_allow_once"))
+        await client.handlers["event.template_card_event"](
+            {
+                "headers": {"req_id": "ev1"},
+                "body": {
+                    "msgid": "e1",
+                    "aibotid": "bot1",
+                    "chattype": "single",
+                    "from": {"userid": "zhang"},
+                    "event": {
+                        "template_card_event": {"event_key": key, "task_id": card["task_id"]}
+                    },
+                },
+            }
+        )
+
+        def answered():
+            return [
+                c for c in client.calls if c[0] == "stream" and c[4] and "Hello from mock" in c[3]
+            ]
+
+        await _until(answered, 120)
+    finally:
+        await gateway.close()
+    assert (project / "out.txt").read_text(encoding="utf-8") == "from the chat"
+    answer = answered()[0]
+    ids = _stream_ids(client)
+    began = next(c for c in client.calls if c[0] == "stream")
+    assert client.calls.index(began) < asked_at, "the turn card was on the screen when it asked"
+    first_frame = client.calls.index(
+        next(c for c in client.calls if c[0] == "stream" and c[2] == answer[2])
+    )
+    assert first_frame > asked_at, "the message with the answer is below the approval"
+    assert answer[2] != began[2]
+    pointers = [c for c in client.calls if c[0] == "stream" and c[3] == f"> {T('stream_moved')}"]
+    assert [(c[2], c[4]) for c in pointers] == [(began[2], True)]
+    assert ids == [began[2], answer[2]], "two messages for the turn, no more"
+
+
 async def test_no_reactions_and_images_are_decrypted_by_the_sdk():
     adapter, client, _, _ = await _adapter()
     with pytest.raises(NotImplementedError):
@@ -738,3 +1107,74 @@ async def test_the_matcher_fits_the_real_error_of_websockets():
         assert wecom._websockets_noise(_loop_context(error))
     else:
         pytest.skip("websockets raises nothing here any more")
+
+
+# -- the /help card ----------------------------------------------------------------------------
+#
+# What these tests cannot show: how the WeCom clients draw this card, and whether its buttons
+# stay tappable after one tap (the platform's docs do not say).
+
+
+def _tap_frame(key: str, task_id: str = "zy1", req_id: str = "req9") -> dict:
+    return {
+        "cmd": "aibot_event_callback",
+        "headers": {"req_id": req_id},
+        "body": {
+            "msgid": f"e-{req_id}",
+            "aibotid": "bot1",
+            "chattype": "single",
+            "from": {"userid": "zhang"},
+            "event": {
+                "eventtype": "template_card_event",
+                "template_card_event": {"event_key": key, "task_id": task_id},
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_the_help_card_fits_a_template_card_and_each_button_comes_back(language: str):
+    # A long list of the agent's commands: it must not push a button off the card.
+    agent_commands = [f"skill:{'a-long-name-' * 4}{i}" for i in range(80)]
+    card = help_card(
+        Texts(language), chat_id="zhang", thread_key="", is_dm=True, agent_commands=agent_commands
+    )
+    body = template_card(card, "zy1")
+    buttons = body["button_list"]
+    assert len(buttons) == len(card.buttons) == 6, "no button is cut"
+    assert all(0 < len(b["text"]) <= 10 and len(b["key"].encode()) <= 1024 for b in buttons)
+    assert len({b["key"] for b in buttons}) == len(buttons), "each button has its own key"
+    assert 0 < len(body["main_title"]["title"]) <= 26 and len(body["sub_title_text"]) <= 112
+    assert len(markdown_of(card).encode()) <= 20_000
+    for button, expected in zip(buttons, card.buttons, strict=True):
+        action = parse_card_event(_tap_frame(button["key"]), platform_id="w")
+        assert dict(action.value) == expected.value
+        assert (action.chat_id, action.value["a"]) == ("zhang", "cmd")
+
+
+async def test_a_tap_on_the_help_card_runs_the_command_and_the_card_stays(caplog):
+    seen: list = []
+
+    class Sink:
+        async def on_message(self, message):
+            seen.append(message)
+
+        async def on_action(self, action):
+            seen.append(action)
+            return ActionReply(toast="sent", level="success")
+
+    adapter, client, _, _ = await _adapter(Sink())
+    await _say(client)
+    card = help_card(Texts("en"), chat_id="zhang", thread_key="", is_dm=True)
+    task_id = await adapter.send_card(Chat("w", "zhang", True), card)
+    text, buttons = client.calls[-2:]
+    assert text[2]["msgtype"] == "markdown" and "/status" in text[2]["markdown"]["content"]
+    body = buttons[2]["template_card"]
+    assert body["task_id"] == task_id and len(body["button_list"]) == 6
+    with caplog.at_level(logging.WARNING):
+        await client.handlers["event.template_card_event"](
+            _tap_frame(body["button_list"][2]["key"], task_id)
+        )
+    assert dict(seen[-1].value) == card.buttons[2].value
+    assert [c[0] for c in client.calls if c[0] == "update"] == [], "a command is not a decision"
+    assert caplog.records == [], "and nothing went wrong in the adapter"
