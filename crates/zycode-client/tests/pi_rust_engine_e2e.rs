@@ -14,26 +14,33 @@ use zycode_protocol::{
     SteerRequest,
 };
 
-/// `pi-rust` of this build: `target/<profile>/pi-rust`, built once if this test runs alone
-/// (`cargo test --workspace` has built it already).
+/// `pi-rust` of this build, as `cargo build` gives its path. The test does not derive the path
+/// from its own one: the folder of a test program changes with the cargo version (newer cargo
+/// puts it under `target/<profile>/build/<package>/<hash>/`).
 fn pi_rust() -> PathBuf {
-    static BUILT: std::sync::Once = std::sync::Once::new();
-    let exe = std::env::current_exe().unwrap();
-    // target/<profile>/deps/<test> -> target/<profile>
-    let profile_dir = exe.parent().and_then(Path::parent).unwrap().to_path_buf();
-    let path = profile_dir.join(format!("pi-rust{}", std::env::consts::EXE_SUFFIX));
-    BUILT.call_once(|| {
+    static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let mut build = std::process::Command::new(cargo);
         build
             .args(["build", "-p", "zycode-acp", "--bin", "pi-rust"])
-            .current_dir(env!("CARGO_MANIFEST_DIR"));
-        if profile_dir.file_name() == Some("release".as_ref()) {
+            .args(["--message-format", "json-render-diagnostics"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .stderr(std::process::Stdio::inherit());
+        if !cfg!(debug_assertions) {
             build.arg("--release");
         }
-        assert!(build.status().unwrap().success(), "pi-rust did not build");
-    });
-    path
+        let output = build.output().unwrap();
+        assert!(output.status.success(), "pi-rust did not build");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|message| message["reason"] == "compiler-artifact")
+            .filter(|message| message["target"]["name"] == "pi-rust")
+            .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+            .expect("cargo names the pi-rust program")
+    })
+    .clone()
 }
 
 fn venv_python() -> Option<PathBuf> {
