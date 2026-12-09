@@ -1519,6 +1519,11 @@ mod tests {
             .current_dir(repo.path())
             .status()
             .unwrap();
+        StdCommand::new("git")
+            .args(["config", "core.autocrlf", "false"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
 
         fs::write(repo.path().join("tracked.txt"), "hello\n").unwrap();
         StdCommand::new("git")
@@ -1577,7 +1582,9 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            fs::read_to_string(repo.path().join("tracked.txt")).unwrap(),
+            fs::read_to_string(repo.path().join("tracked.txt"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "hello\n"
         );
         assert!(repo.path().join("brand_new.rs").exists());
