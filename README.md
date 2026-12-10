@@ -58,7 +58,7 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 | `pi-chat-gateway-py` (`zycode-chat`) | **Alpha** | [PyPI](https://pypi.org/project/pi-chat-gateway-py/) (from 1.3.0; Feishu / Lark, Slack and WeCom; Slack has not run against a live workspace; the connection and the cards of WeCom were tried on a live tenant, on Windows) |
 | `zycode` desktop app (with `zycode-daemon`) | **Alpha** | [zycode.dev](https://zycode.dev/#apps) (`dl.zycode.dev`, latest) · [GitHub Releases](https://github.com/zy1233/zycode/releases) (from 1.3.0: Linux x86_64, macOS arm64, Windows x86_64 installer; not signed; CJK input on a real desktop is not signed off) |
 | `zycode-daemon` | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (from 1.3.0: Linux x86_64 and aarch64, macOS arm64, Windows x86_64; macOS x86_64 and opt-in AHP endpoint for the VS Code Agents window from 1.4.0) |
-| `pi-rust` (Rust ACP agent) | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (from 1.3.0: Linux x86_64 and aarch64, macOS arm64, Windows x86_64; macOS x86_64 from 1.4.0; 1.4.0 has no Auto mode, skills, MCP, `web_search`, `fetch_url` or `/goal`, and the repository adds them after 1.4.0: not released yet, verified on Linux only; no `workflow` or `codemode` yet) |
+| `pi-rust` (Rust ACP agent) | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases) · [crates.io](https://crates.io/crates/zycode-pi) (`zycode-pi`, from 1.5.0) (from 1.3.0: Linux x86_64 and aarch64, macOS arm64, Windows x86_64; macOS x86_64 from 1.4.0; from 1.5.0 it has Auto mode, skills, MCP, `web_search`, `fetch_url` and `/goal`, verified on Linux only; no `workflow` or `codemode` yet) |
 
 ## Features
 
@@ -99,8 +99,8 @@ Download the standalone bundle (contains both `zypi` and `zycode-agent`; no Pyth
 
 ```bash
 # Option 1: Standalone bundle (zypi + zycode-agent; no Python required)
-# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.4.0.tar.gz, zycode-darwin-aarch64-1.4.0.tar.gz.
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.4.0/zycode-linux-x86_64-1.4.0.tar.gz
+# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.5.0.tar.gz, zycode-darwin-aarch64-1.5.0.tar.gz.
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.5.0/zycode-linux-x86_64-1.5.0.tar.gz
 sudo mkdir -p /usr/local/lib/zycode
 sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
 sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
@@ -110,7 +110,7 @@ zypi --setup
 zypi
 ```
 
-The bundle file name holds the version, so the URL names the tag (`v1.4.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first).
+The bundle file name holds the version, so the URL names the tag (`v1.5.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first).
 
 ```bash
 # Option 2: zypi binary alone with the Python pip package
@@ -214,8 +214,8 @@ pip install -e "./packages/pi-computer-use"
 From 1.3.0, each release also has these files. They are alpha: expect changes, and report what you find.
 
 - **Desktop app**: `zycode-desktop-linux-x86_64-<version>.tar.gz`, `zycode-desktop-macos-arm64-<version>.tar.gz` and `zycode-desktop-windows-x86_64-<version>-setup.exe`. Each one holds the app, `zycode-daemon` and the `zycode-agent` of the same release. The latest builds are also available directly from [`zycode.dev`](https://zycode.dev/#apps) (`dl.zycode.dev`). The files are not signed: macOS and Windows show a warning the first time. The app uses the same home directory as the agent. Source and commands: [`apps/zycode-app/README.md`](apps/zycode-app/README.md).
-- **`zycode-daemon`**: `zycode-daemon-<target>` (`.exe` on Windows; includes `macos-x86_64` from 1.4.0). One daemon per user runs the agent sessions for the desktop app, keeps a warm-standby Python agent process ready, and from 1.4.0 serves an opt-in AHP endpoint for the VS Code Agents window. It starts `zycode-agent` from its own folder, else `python -m pi_agent_cli` (`PI_PYTHON`); `ZYCODE_AGENT_BIN` names another agent program.
-- **`pi-rust`**: `pi-rust-<target>` (`.exe` on Windows; includes `macos-x86_64` from 1.4.0), the Rust port of the agent (stdio ACP, like `zycode-agent`). It reads the same `agent.toml`, `local.env` and session files. From the next release it is also on crates.io as `zycode-pi` (`pi-rust` is the name of another crate there): `cargo binstall zycode-pi` downloads the program of the release, and `cargo install zycode-pi --locked` builds it (Rust 1.96 or later). Until then, `cargo install --git https://github.com/zy1233/zycode --locked zycode-pi` builds it from this repository. In 1.4.0 it has no Auto mode (`auto` is handled as `ask`), no project trust, no skills, no MCP, no automatic compaction or `/compact`, no X9 steer or X10 `/btw`, no `web_search` or `fetch_url`, and no `/goal`. The repository adds all of these after 1.4.0. They are not released yet, and they have run on Linux only. It has no `workflow` and no `codemode` yet. To try it in `zypi`, set `PI_AGENT_COMMAND=/path/to/pi-rust` (CI runs the stdio contract of `zypi`'s client against it; a person has not used it in `zypi` yet). The differences from the Python agent are in [`docs/specs/2026-12-03-pi-rust-v1-plan.md`](docs/specs/2026-12-03-pi-rust-v1-plan.md) §6.
+- **`zycode-daemon`**: `zycode-daemon-<target>` (`.exe` on Windows; includes `macos-x86_64` from 1.4.0). One daemon per user runs the agent sessions for the desktop app, keeps a warm-standby Python agent process ready, and from 1.4.0 serves an opt-in AHP endpoint for the VS Code Agents window. It starts `zycode-agent` from its own folder, else `python -m pi_agent_cli` (`PI_PYTHON`); `ZYCODE_AGENT_BIN` names another agent program. From 1.5.0 it can also run `pi-rust`: `--engine rust` makes it the default engine, and `zycode/session/create` and `zycode/session/load` take an `engine` (the desktop app and VS Code have no control for it yet).
+- **`pi-rust`**: `pi-rust-<target>` (`.exe` on Windows; includes `macos-x86_64` from 1.4.0), the Rust port of the agent (stdio ACP, like `zycode-agent`). It reads the same `agent.toml`, `local.env` and session files. From 1.5.0 it is also on crates.io as `zycode-pi` (`pi-rust` is the name of another crate there): `cargo binstall zycode-pi` downloads the program of the release, and `cargo install zycode-pi --locked` builds it (Rust 1.96 or later). Nobody has run these two commands against crates.io yet. From 1.5.0 it has Auto mode, project trust, skills, MCP, automatic compaction and `/compact`, X9 steer and X10 `/btw`, `web_search` and `fetch_url`, and `/goal` (1.4.0 had none of these, and handled `auto` as `ask`). They have run on Linux only; Windows, macOS and a live model API are not verified. It has no `workflow` and no `codemode` yet. To try it in `zypi`, set `PI_AGENT_COMMAND=/path/to/pi-rust` (CI runs the stdio contract of `zypi`'s client against it; a person has not used it in `zypi` yet). The differences from the Python agent are in [`docs/specs/2026-12-03-pi-rust-v1-plan.md`](docs/specs/2026-12-03-pi-rust-v1-plan.md) §6.
 
 ### Other ACP clients (DeepSeek Harness)
 
@@ -260,7 +260,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 
 ## Roadmap
 
-Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.4.0`, and the VS Code extension `1.18.0` (with agent and daemon `1.4.0`) is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
+Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.5.0`, and the VS Code extension `1.18.0` (with agent and daemon `1.4.0`) is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
 
 The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md) (in Chinese). No step has a date. The Python agent stays maintained until the Phase 2 comparison decides what comes next.
 
@@ -271,7 +271,7 @@ The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/spe
 | Phase 0 | The config directory `~/.zycode` with a fallback to `~/.pi-python` and the command `zycode migrate-home` (audit RM-7), and golden tests in `tests/conformance/` | **Released** in 1.3.0 |
 | Phase 0 | PyPI Trusted Publishing for the ten packages | Planned |
 | Phase 1 | A shared daemon and a desktop app that run the Python agent | **Alpha** released in 1.3.0 |
-| Phase 2 | A Rust engine (`pi-rust`) and a published comparison with the Python agent. The result decides if the Rust engine becomes the default | `pi-rust` v1 **alpha** released in 1.3.0; the comparison is not published |
+| Phase 2 | A Rust engine (`pi-rust`) and a published comparison with the Python agent. The result decides if the Rust engine becomes the default | `pi-rust` v1 **alpha** released in 1.3.0; in 1.5.0 it has most of the Python agent and is on crates.io. **Decided** (2026-12-09): route B, the Python agent stays the default engine and `zycode-daemon` can run either engine. A first, partial comparison is in [`docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md`](docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md); the full comparison is not done |
 | Phase 0 | A prebuilt `zypi` for Windows x86_64 (audit RM-15): it builds on native Windows, CI runs its unit tests there, and the Release workflow builds it | **Done** in the repository (2026-12-01); first shipped in 1.3.0 |
 | Phase 3 | `zypi` on the Rust engine | Proposed. It starts only if Phase 2 says yes |
 | Phase 4 | A remote relay and a mobile app | Proposed |

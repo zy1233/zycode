@@ -1,8 +1,8 @@
 # zycode 全平台重构方案与 Roadmap
 
-> **状态**：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已合并 `main`；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）；Phase 0 余项与 Phase 1–4 为架构设计与演进路线图  
-> **日期**：2026-11-25（2026-11-27 修订：按 [AUDIT-ROADMAP-2026-11-27.md](../AUDIT/AUDIT-ROADMAP-2026-11-27.md) 闭环 **RM-1 ~ RM-8**，并将跨平台桌面/移动 App 框架切换为 **`longbridge/nsh`（TSX UI + Rust `nshm`）**）  
-> **基线事实**：`zy1233/zycode` 当前 `main` @ `9ae0db8`（Python 包与 `zycode-agent` `1.1.0`，VS Code 插件 `zycode.zycode` `1.12.0`，Rust TUI `zypi` `1.1.0`）  
+> **状态**（2026-12-10，1.5.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；完整对比报告还没有完成。Phase 3 与 Phase 4 还没有开始。各阶段的进展见 §5.2。  
+> **日期**：2026-11-25（2026-11-27 修订：按 [AUDIT-ROADMAP-2026-11-27.md](../AUDIT/AUDIT-ROADMAP-2026-11-27.md) 闭环 **RM-1 ~ RM-8**，并将跨平台桌面/移动 App 框架切换为 **`longbridge/nsh`（TSX UI + Rust `nshm`）**；2026-12-10 修订：状态与基线事实更新到 1.5.0）  
+> **基线事实**（2026-12-10）：发布提交 `2b39354`（tag `v1.5.0`）：Python 包、`zycode-agent`、`zypi`、`zycode-daemon` 与 `pi-rust` 为 `1.5.0`；VS Code 插件 `zycode.zycode` 为 `1.18.0`（内置 agent 与 daemon `1.4.0`）。本文最初的基线（2026-11-25）：`main` @ `9ae0db8`（Python 包与 `zycode-agent` `1.1.0`，VS Code 插件 `1.12.0`，`zypi` `1.1.0`）。  
 > **目标范围**：
 > 0. **重构前置优化（已完成）**：在现有 `pi-python` + VS Code + TUI 体系上落地**对话中途引导（`steer`，X9）**与**无污染侧边聊天（`/btw`，X10）**，并完成 2026-11-27 审计的代码修复（C1–C3、C5）；
 > 1. **仓库更名（核心切换已完成，待验证发版与收尾）**：GitHub 仓库重命名为 `zy1233/zycode`，同步 OIDC / PyPI / 官网 / Registry，并落地跨语言统一的配置目录规范（RM-7）与 `tests/conformance/` 黄金测试集；
@@ -660,6 +660,7 @@ flowchart LR
 
 #### Phase 0：品牌统一收尾、配置目录统一（RM-7）与一致性测试基线
 
+- **进展**（2026-12-10）：仓库改名已完成（§2.5.1）；RM-7 配置目录（`~/.zycode`，回退 `~/.pi-python`，`zycode migrate-home`）与 `tests/conformance/` 已在 1.3.0 发布；Windows x86_64 的 `zypi` 自 1.3.0 起发布。PyPI 的 OIDC Trusted Publishing（下面第 2 项）还没有做，PyPI 仍用 API token 发布。
 - **核心交付**：
   1. **已完成（`9ae0db8`，见 §2.5.1）**：GitHub 仓库已改名为 `zy1233/zycode`；Open VSX 与 VS Code Marketplace OIDC 策略已重建；Cloudflare Workers Builds `repo_id` 绑定已核对；8 个 `pyproject.toml`、`vscode/`、`web/`、`README*`、`docs/`、`registry#735` 与 `omarchy#19501` 已同步。
   2. **（推荐）PyPI OIDC 切换**：为 8 个 PyPI 包切换到 OIDC Trusted Publishing（仓库 `zycode`，workflow `release.yml`，environment `pypi`），淘汰长期 `PYPI_API_TOKEN`。
@@ -682,6 +683,8 @@ flowchart LR
 ---
 
 #### Phase 1：Phase 1.0 NSH 技术 Spike → 独立 `zycode-daemon` + NSH 桌面 ADE MVP
+
+- **进展**（2026-12-10）：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布（桌面应用：Linux x86_64、macOS arm64、Windows x86_64；没有签名）。CJK 输入在真实桌面上的验收还没有完成，所以下面的退出门禁没有全部通过。
 
 > **策略**：本阶段底层运行**持续维护的 `pi-python`（`zycode-agent`）**，先用小成本 Spike 实机验真 `longbridge/nsh`（TSX + Rust `nshm`），验证通过后落地独立 `zycode-daemon` 与桌面端 ADE MVP，把多端复用的 `crates/zycode-client` 与断线快照底座一次性固化。
 
@@ -713,6 +716,15 @@ flowchart LR
 #### Phase 2：`pi-rust` v1 研发 + 预锁定客观对比门禁（可与 Phase 1 后期并行）
 
 > **关键原则**：本阶段 **`pi-python` 继续正常维护**；Phase 2 的交付重点是做出**稳定可用的 `pi-rust` v1** 并按 §4.1 **预先锁定的客观阈值**完成对比评测，**不做盲目的一刀切替换**。
+
+- **进展**（2026-12-10；每一项的细节见 [`2026-12-03-pi-rust-v1-plan.md`](2026-12-03-pi-rust-v1-plan.md)）：
+  - M2.1–M2.4 已完成，随 1.5.0 以 alpha 版发布：模型层与核心、7 个编码工具、Harness 的其余部分（Compaction 与 `/compact`、X9 steer、X10 `/btw`、Project Trust、Skills）、`zycode-safety`（Auto 规则与模型步骤）、`zycode-mcp`。路线 B 定下之后又加了 `web_search` 与 `fetch_url`（`zycode-web`）、`/goal`，以及与 `pi-python` 相同的工具参数校验（计划的 M2.6）。
+  - crates.io：自 1.5.0 起，`pi-rust` 以 `zycode-pi` 发布，它用的 8 个库以 `zycode-pi-*` 发布（`cargo install zycode-pi`、`cargo binstall zycode-pi`）。
+  - M2.5 的双引擎开关已完成：`zycode-daemon` 的 `--engine python|rust`，`zycode/session/create` 与 `zycode/session/load` 可带 `engine`。桌面应用与 VS Code 还没有对应的开关。
+  - M2.5 的对比报告：第一轮部分结果见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md)（只在一台 Linux 容器上测，不是参考机）。完整报告还没有完成。
+  - 路线：已定，路线 B（用户，2026-12-09），见 §4.1。默认引擎仍是 `pi-python`。
+  - 不在 v1 中：`workflow` 留在 `pi-python`（RM-4）；`codemode` 已定用 QuickJS（D4），还没有实现。
+  - 验证范围：上面的功能只在 Linux 上测过。Windows、macOS 与真实模型 API 没有验证。
 
 - **核心交付**：
   1. **M2.1 核心与模型层**：`zycode-llm`（OpenAI / Anthropic / DeepSeek / Gemini，完整满足 Invariants 4–7 与回放变换）+ `zycode-core`（含 `steer` / `follow_up` 队列与事件契约）。
