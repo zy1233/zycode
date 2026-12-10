@@ -2043,6 +2043,24 @@ pub fn read_daemon_idle_timeout_secs(home_dir: &Path) -> Option<u64> {
     u64::try_from(secs).ok()
 }
 
+/// Read `[daemon].remote_always_approve` from `<home>/agent.toml`: may a remote client (the
+/// chat gateway) put a session in `always-approve`? Off unless it is `true` (chat gateway
+/// design §13.8, the user, 2026-12-10). It is in the home, never in a project.
+pub fn read_daemon_remote_always_approve(home_dir: &Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(home_dir.join("agent.toml")) else {
+        return false;
+    };
+    let Ok(table) = toml::from_str::<toml::Table>(&raw) else {
+        return false;
+    };
+    table
+        .get("daemon")
+        .and_then(toml::Value::as_table)
+        .and_then(|d| d.get("remote_always_approve"))
+        .and_then(toml::Value::as_bool)
+        == Some(true)
+}
+
 /// Read full non-secret `AgentConfigDocument` from `<home>/agent.toml`.
 pub fn inspect_agent_config_document(home_dir: &Path) -> AgentConfigDocument {
     let config_path = home_dir.join("agent.toml");

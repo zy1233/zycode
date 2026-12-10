@@ -223,6 +223,7 @@ impl ZycodeClient {
                 protocol_version: String::new(),
                 compatible: false,
                 engine_default: String::new(),
+                client_scope: String::new(),
             },
             tasks: vec![writer, reader],
         };
@@ -235,6 +236,7 @@ impl ZycodeClient {
                     client_name: client_name.to_owned(),
                     client_version: env!("CARGO_PKG_VERSION").to_owned(),
                     protocol_version: PROTOCOL_VERSION.to_owned(),
+                    client_scope: None,
                 })?,
             )
             .await?;

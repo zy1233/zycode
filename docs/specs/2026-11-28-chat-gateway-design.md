@@ -1,12 +1,13 @@
 # zycode 聊天应用接入设计（Chat Gateway）
 
-> **状态**：第一版的范围已定（2026-11-28，见 §9）。G1 已实现（`packages/pi-chat-gateway`，`pi-chat-gateway-py`，alpha，没有发布），2026-11-29 在 macOS 上对真实的飞书租户跑过一次（记录在包的 README）。G2 进行中：CardKit 流式卡片与会话的单一写者已实现，2026-11-29 晚在同一个租户上实测过（macOS；流式模式 10 分钟到期没有测到；记录在包的 README「Second live check」）。G3 进行中（2026-11-29，所有者定的范围：先做 Slack 与企业微信，Teams 之后）：两个适配器已实现，先只用手写的事件和假的 SDK 客户端测过。企业微信 2026-12-08 在 Windows 上对真实租户跑过：连接、收消息、断线恢复；所有者报告卡片、按钮和审批显示正常（记录在包的 README「Not verified」）。Slack 还没有对真实的工作区跑过。
+> **状态**：第一版的范围已定（2026-11-28，见 §9）。G1 已实现（`packages/pi-chat-gateway`，`pi-chat-gateway-py`，alpha，没有发布），2026-11-29 在 macOS 上对真实的飞书租户跑过一次（记录在包的 README）。G2 进行中：CardKit 流式卡片与会话的单一写者已实现，2026-11-29 晚在同一个租户上实测过（macOS；流式模式 10 分钟到期没有测到；记录在包的 README「Second live check」）。G3 进行中（2026-11-29，所有者定的范围：先做 Slack 与企业微信，Teams 之后）：两个适配器已实现，先只用手写的事件和假的 SDK 客户端测过。企业微信 2026-12-08 在 Windows 上对真实租户跑过：连接、收消息、断线恢复；所有者报告卡片、按钮和审批显示正常（记录在包的 README「Not verified」）。Slack 还没有对真实的工作区跑过。G4（2026-12-10）：`DaemonBackend` 已实现（§13，`backend = "daemon"`，默认仍是 `agents`），daemon 对远程客户端的规则已实现并有一致性测试；只在 Linux 上用内存平台与真实的 `zycode-daemon`（mock 引擎）测过，没有对任何真实租户运行过。
 >
 > **修订记录**：
 > - 2026-11-28 第一版：架构、审批与安全规则。
 > - 2026-11-28 第二版：按"需支持主流办公软件（Slack、Teams、Lark/飞书、企业微信等）"修订。改动：平台分级，Slack、Microsoft Teams、飞书/Lark、企业微信为必须支持（§3）；Teams 只能经公网 HTTPS 收消息，新增"入口"一节（§2.5）；一个网关同时连多个平台（§2.6）；实现语言改为 TypeScript（§9 的 CG-D2）；新增企业部署的要求（§7.4）。
 > - 2026-11-28 第三版：所有者定了第一版的范围：**首发飞书，用 Python，只做个人功能，不引入团队**；其余按推荐（§9）。所以 §2.3 回到 Python 的包结构，G0（抽 `clients/core`）不再需要；§8 按实现改写（平台类型 `feishu` 加 `domain`，所有者存在 `state.sqlite`）；§11 的里程碑按新顺序排。Slack、Teams、企业微信、钉钉仍是后续的目标，第二版写的平台分析留着（§2.5、§3），实现语言到时再议（企业微信长连接的官方 SDK 只有 Node.js）。
 > - 2026-11-29 第四版：G2 的两项。CardKit 流式卡片（§3.3 飞书第 2 条）；会话的单一写者，由 agent 实现（登记项 X11，审计 RM-12，§4 第 6 条），网关处理它的错误与回放。
+> - 2026-12-10 第六版：G4。§13：`DaemonBackend`、daemon 对远程客户端的权限范围；用户定了 §13.8 的三点。
 > - 2026-11-29 第五版：G3 的 Slack 与企业微信（§3.3、CG-D11 已定、§11）。平台层改成按类型注册（`platforms/kinds.py`）：凭据、可选依赖、`setup` 的步骤与模板；没有话题的平台（企业微信）一个群一个当前会话。
 >
 > **一句话**：`zycode-chat` 是一个常驻的网关进程。它连到办公软件的机器人接口，把聊天里的消息、按钮和命令转成标准 ACP 请求，交给本机的 `zycode-agent`。用户可以在 Slack、Teams、飞书/Lark、企业微信等里面给 agent 派任务、看进度、审批命令、中途补一句（steer）、问旁路问题（`/btw`）。
@@ -31,7 +32,7 @@
 1. **团队模式**：多个用户各用自己的权限、自己的项目和自己的模型额度。它要按用户隔离进程或容器，另立设计（§12 第 1 条）。v1 是个人模式：一个所有者（可以另列审批人）。
 2. **个人微信**：没有官方机器人接口，不做。
 3. **在聊天里编辑代码或看完整文件树。** 聊天只用来指挥与审批，与路线图"ADE，不做 IDE"的定位一致。
-4. **daemon 模式。** v1 不依赖路线图的 Phase 1。daemon 做出来以后，网关换后端（§2.4）。
+4. **daemon 模式。** v1 不依赖路线图的 Phase 1。daemon 做出来以后，网关换后端（§2.4）。G4 已加 `DaemonBackend`（§13），作为可选的后端。
 5. **端到端加密。** 办公软件能看到发给它的明文（§7.3）。
 
 ---
@@ -134,6 +135,8 @@ identity.py      # 配对（一次有效、10 分钟、一个码错 5 次即作�
 trust.py         # 信任问题的识别（与 VS Code 插件的判断相同）与唯一的回答：不信任
 approvals.py     # 等待中的审批：请求 id、nonce、第一次有效点击生效、超时拒绝；allow_always 不做成按钮
 backend.py       # AgentPool：一个项目一个 zycode-agent 进程，initialize 带 pi/capabilities，空闲回收，退出检测
+daemon_client.py # G4：发现、拉起 zycode-daemon，以远程客户端握手，IPC 上的 JSON-RPC（§13.3）
+daemon_backend.py # G4：DaemonBackend，daemon 的事件翻译成 ACP 更新，审批仲裁，重连与快照（§13）
 acp_client.py    # ACP 的 Client 一侧：按 session id 把请求与通知交给会话；新会话的 id 登记前到达的消息稍等
 runner.py        # 每个聊天或话题一个 SessionRunner：prompt / steer / stop / btw、审批卡片、模式强制、回合外的消息
 gateway.py       # 入站的门（去重、配对、租户、授权、@）、命令、图片、按钮点击
@@ -464,6 +467,9 @@ env = "login-shell"              # login-shell | inherit
 language = "zh"                  # 网关自己的文字：zh | en
 update_interval_seconds = 1.0    # 卡片最多多久更新一次
 # projects_root = "/home/me/work/chat-projects"  # 不写：聊天里不能建项目；写了：必须是已有的绝对路径文件夹（§4 第 4 条）
+backend = "agents"               # agents | daemon（§13；已定，默认 agents（用户，2026-12-10））
+# daemon_command = ["zycode-daemon"]  # 不写：ZYCODE_DAEMON_BIN，再找本程序旁边与 PATH 上的 zycode-daemon
+# daemon_engine = "python"       # python | rust；不写：daemon 的默认引擎
 
 [[projects]]
 name = "zycode"
@@ -601,7 +607,7 @@ v1 只在前台运行，文档给出 systemd 用户单元、launchd 与 Windows 
 | G1：飞书个人模式 MVP | 核心、内存平台、飞书适配器；私聊与绑定的群（话题即会话，群里的审批进所有者私聊）；`ask` 与可选的 `auto`；审批卡片；steer；`/btw`；`/stop`、`/new`、`/project`、`/resume`、`/mode`、`/model`、`/thinking`、`/status`、`/help`；图片输入；节流更新的共享卡片；配对；审计日志 | **代码与自动测试已有**（§10）。还差：在真实飞书租户上走一遍手工清单（§10 第 4 条），之后才能标为可用 |
 | G2：飞书完整体验 | CardKit 流式卡片（已实现，2026-11-29）；会话的单一写者（已实现，2026-11-29，在 agent 里，X11）；`tool_output = "on_request"`（按钮取输出与 diff，发文件）；服务安装的示例；发布到 PyPI（`release.yml`） | 新增功能的测试；手工清单 |
 | G3：更多办公软件 | Slack（Socket Mode，已实现，2026-11-29）、企业微信（智能机器人长连接，已实现，2026-11-29）、Teams（本机入口与隧道，§2.5）、钉钉；那时再定实现语言是否仍是 Python；README 的 Status 表与网站同步；ACP 扩展登记补上信任问题的形状（网关作为 X9、X10 的客户端，G1 已登记） | 每个平台的测试与手工清单；入口的安全测试 |
-| G4：接 daemon（路线图 Phase 1 之后） | `DaemonBackend`；会话在各端之间共享；daemon 对远程客户端的权限范围沿用 §6 | daemon 的一致性用例：远程客户端不能信任项目、不能进入 `always-approve` |
+| G4：接 daemon（路线图 Phase 1 之后） | `DaemonBackend`；会话在各端之间共享；daemon 对远程客户端的权限范围沿用 §6（设计见 §13）。**代码与自动测试已有**（2026-12-10，§13.7）；还差：真实租户与 Windows | daemon 的一致性用例：远程客户端不能信任项目；不能进入 `always-approve`，除非 daemon 本机的 `[daemon] remote_always_approve` 打开（§13.8 第 1 项，用户，2026-12-10） |
 
 ---
 
@@ -617,6 +623,98 @@ v1 只在前台运行，文档给出 systemd 用户单元、launchd 与 Windows 
 8. **单一写者**：路线图 D8 定下来之前，同一会话两边同时继续的风险，只能靠 §4 第 6 条的提醒。
 9. **语音消息**：平台能转文字的是否收，v1 不做。
 10. **包名**：npm 包名（`zycode-chat` 是否可用）与路线图 D1 一起定。
+
+## 13. G4：`DaemonBackend`（网关作为 daemon 的远程客户端）
+
+> 2026-12-10 第一稿。第 13.8 条的三个点由用户在同一天决定。
+
+### 13.1 目的与范围
+
+1. 网关可以不自己启动 agent，而是连到本机的 `zycode-daemon`，作为它的一个**远程客户端**。会话在 daemon 里。桌面端、`zypi attach` 与聊天看到同一个会话：在桌面端开始的会话，可以在聊天里看进度、审批；反过来也可以。
+2. `AgentPool` 后端保留，不变。两种后端由 `chat.toml` 的 `[gateway] backend` 选（第 13.8 条第 2 项）。
+3. 不在本节：经 E2EE 中继连远端的 daemon（路线图 Phase 4）；网关与 daemon 不在同一台机器上的部署。
+
+### 13.2 接口：与 `AgentPool` 对齐
+
+`SessionRunner` 只用到后端的一小组操作。`DaemonBackend` 提供同名、同签名的操作，所以运行器的代码基本不变：
+
+| 运行器用到的（`AgentPool` / `AgentProcess`） | `DaemonBackend` 的做法 |
+|---|---|
+| `pool.get(project)` → 一个项目的句柄 | 返回 `DaemonProject`（一个项目一个；所有项目共用一条 daemon 连接） |
+| `running`、`reap_idle`、`drop`、`close_all` | `running`：句柄可用时为真。`reap_idle`：什么都不做（agent 由 daemon 管；会话保持附着，聊天才能看到别的客户端在里面做的事）。`drop`：`detach` 该项目的会话。`close_all`：关连接（daemon 照常运行） |
+| `new_session(always_approve)` | `zycode/session/create { cwd, permission_mode, engine? }`，再 `attach` |
+| `resume_session(id, always_approve)` | `zycode/session/load { session_id, cwd, permission_mode }`，再 `attach`。会话已在 daemon 里打开时（`already_open`），用 `set_permission_mode` 设模式 |
+| `list_sessions()` | `zycode/session/history { cwd, limit }`（含桌面端开的会话） |
+| `set_mode(id, mode)` | `zycode/session/set_permission_mode` |
+| `set_config_option(id, model / thought_level)` | `zycode/session/set_model`、`set_thinking_level`；配置项由 `SessionMeta.models` 与 `thinking_levels` 合成为 ACP 的形状 |
+| `prompt(id, blocks)` | `zycode/session/prompt { text, attachments }`；图片块变成 `attachments` |
+| `cancel`、`steer`、`btw`、`btw_cancel` | `zycode/session/cancel`、`steer`、`btw`、`btw_cancel` |
+| `info.steer`、`info.btw` | 总为真（daemon 一定提供） |
+| ACP 的回调（`session_update`、`request_permission`、`pi/queue_update`、`pi/btw_update`） | daemon 的事件经一个翻译层，变成同样的回调，交给同一个 `SessionRouter`（第 13.4 条） |
+
+agent 的环境照旧从 `agent_env.py` 来：网关拉起 daemon 时用去掉凭据的环境（§7.2 第 4 条），daemon 的 worker 继承它。网关连到一个**已经在运行**的 daemon 时，daemon 的环境不由网关决定。
+
+### 13.3 发现、拉起与鉴权
+
+1. **发现**：读 `<home>/daemon/daemon.json` 与 `daemon.token`（路线图 §3.2.2）。`<home>` 与网关的相同（`pi_home()`）。
+2. **连接**：Local IPC（POSIX 是 Unix domain socket，Windows 是 named pipe），一行一个 JSON-RPC 帧；只用 Python 标准库（`asyncio`）。不用 WebSocket 端口。
+3. **鉴权**：第一个请求是 `zycode/daemon/handshake { token, client_name: "zycode-chat", client_version, protocol_version, client_scope: "remote" }`。`compatible` 为假时，网关不使用这个 daemon，说明原因后退出。
+4. **拉起**：没有发现文件，或握手失败（进程已退出），网关以脱离父进程组的方式启动 `zycode-daemon --home <home>`（程序：`daemon_command`；否则 `ZYCODE_DAEMON_BIN`；否则网关旁边或 `PATH` 上的 `zycode-daemon`），然后最多等 15 秒，直到发现文件出现且握手成功。两个客户端同时拉起时，单实例锁（`daemon.lock`）只让一个留下；另一个读到发现文件后连它。
+5. **断线与重连**：连接断开时，网关每次等待更长（0.5 秒起，最长 30 秒）后重连，重新握手，再对每个已附着的会话 `attach { session_id, last_epoch, after_seq }`。daemon 的 idle 退出规则（路线图 §3.2.2 第 4 条）把已连接的客户端算作活动，所以网关连着时 daemon 不会因空闲退出。
+
+### 13.4 事件流与回合视图
+
+1. **附着**：运行器打开一个会话时，后端 `attach` 它。第一次附着得到 `gap: true` 与 `SessionStateSnapshot`。后端记下 `daemon_epoch` 与收到的最大 `seq`。
+2. **翻译**：`zycode/daemon/event` 的每个事件变成运行器已经处理的 ACP 更新：
+
+| daemon 事件 | 交给运行器的 |
+|---|---|
+| `text_delta`、`thinking_delta` | `agent_message_chunk`、`agent_thought_chunk` |
+| `tool_start`、`tool_update`、`tool_end`（带 `diffs`、`exit_code`） | `tool_call`、`tool_call_update`（`_meta["pi/toolName"]`、`rawInput`、`diff` 内容） |
+| `session_meta_updated` | 模式变了：`current_mode_update`；模型、思考级别：`config_option_update`；命令：`available_commands_update` |
+| `context_usage_updated` | `usage_update` |
+| `steer_announced`、`steer_cleared` | `user_message_chunk`（`pi/steered`、`pi/steerId`）、`pi/queue_update { clearedSteerIds }` |
+| `btw_delta`、`btw_done` | `pi/btw_update` |
+| `approval_requested`、`approval_resolved` | 第 13.5 条 |
+| `session_status_changed(busy)`、`turn_finished` | 回合的开始与结束（下面第 3 条） |
+| `message_committed` | 不画（回合视图已经从增量得到同样的内容） |
+
+3. **别的客户端开始的回合**：会话变成 `busy`，而网关自己没有发 `prompt` 时，运行器开一张回合卡片，开头写"这一轮从另一个客户端开始"，之后照常更新；`turn_finished` 时关掉它。用户的提问文字不发到聊天里（它可能来自桌面端的私密上下文；只写一行来源）。
+4. **网关开始的回合**：回合的结束是它的 `turn_finished` 事件。`prompt` 请求的应答可能先于这一轮最后的事件到达（daemon 从另一个任务发事件），所以应答到了以后，后端最多再等 5 秒的 `turn_finished`（实现时发现：只看应答，回合卡片会丢掉回答）。连接在回合中断开时，回合在 daemon 里继续（路线图 RM-2）；网关重连后等 `turn_finished` 事件，或快照里的 `status: idle`，再结束这张卡片。
+5. **缺口快照**（`gap: true`，重连后或 daemon 重启后）：
+   - `daemon_epoch` 没变：用快照替换后端的投影。快照里 `in_flight_assistant` 的文字替换回合卡片里的回答；`pending_approvals` 中网关没有卡片的，补发审批卡片；网关有卡片、快照里已经没有的，按"已在别处处理"关掉。
+   - `daemon_epoch` 变了（daemon 重启）：会话已不在 daemon 的内存里。正在跑的回合标为"已中断"，等待中的审批按"取消"关掉；下一条消息时再 `session/load`。
+
+### 13.5 多客户端审批：第一个有效回答生效
+
+1. daemon 的 `ApprovalBroker` 是唯一的仲裁者（路线图 §3.2.1：任一端响应即原子消费，并广播 `approval_resolved`）。
+2. `approval_requested` → 后端调用运行器的 `on_permission`，运行器照旧发审批卡片（含 §6.1 的全部规则）。卡片的按钮值仍带网关自己的审批 id 与 nonce；后端另记 daemon 的 `request_id`。
+3. 聊天里点了按钮：网关先按 §6.1 第 3 条检查，再发 `zycode/approval/respond { request_id, decision: <选项 id> }`。`claimed: false`（桌面端先答了）时，卡片改成"已在另一个客户端处理"。
+4. 桌面端先答：daemon 广播 `approval_resolved { request_id, decision }`。网关把对应的卡片改成"已在另一个客户端允许 / 拒绝 · 时间"，按钮去掉，审计日志记一行 `approval`（`actor` 为 `another-client`）。
+5. 超时（`approval_timeout_minutes`）只关网关的卡片，并发 `reject` 给 daemon；daemon 已被别处答过时，`claimed: false`，不影响结果。
+
+### 13.6 远程客户端的权限范围由 daemon 执行（审计 D9）
+
+1. **范围的来源**：握手的 `client_scope`（`"local"` 默认，`"remote"`）。连接一旦以 `remote` 握手，就不能再变成 `local`（再发一次握手时 `client_scope` 必须相同，否则拒绝）。网关只用 `remote`。
+2. **daemon 对 `remote` 连接执行的规则**（不依赖网关自己遵守）：
+   1. **方法白名单**：只允许握手、`daemon/status`、`attach`、`detach`、`session/create`、`list`、`history`、`history_page`、`load`、`prompt`、`cancel`、`steer`、`btw`、`btw_cancel`、`set_permission_mode`、`set_model`、`set_thinking_level`、`approval/respond`。别的方法（`workspace/*`，含 `trust_set`；`config/*`；`handoff/open`；`drain_and_restart`；`session/delete`、`close`、`compact`）一律拒绝，错误码 `-32060`（`REMOTE_CLIENT_FORBIDDEN`），`data.reason = "remote_client_forbidden"`。白名单是失败时关闭：新加的方法默认对远程客户端关闭。
+   2. **项目信任**：`approval/respond` 回答一个项目信任问题（`kind: project_trust`）时一律被拒绝（同一错误），"信任"与"不信任"都不行（第 13.8 条第 3 项）。网关也不答：它在聊天里写一行"这个项目在等本机信任"，等桌面端或 `zypi` 回答；`/stop` 照旧可以停止这一轮。
+   3. **`allow_always`**：`approval/respond` 选中 `kind` 为 `allow_always` 的选项（或 `decision = "allow_always"`），被拒绝。这与 §6.1 一致：聊天从不给"总是允许"。
+   4. **`always-approve`**（第 13.8 条第 1 项）：默认拒绝。`session/create` 与 `session/load` 的 `permission_mode = "always-approve"`、`set_permission_mode("always-approve")` 都被拒绝（同一错误）。只有 daemon 自己的配置 `<home>/agent.toml` 的 `[daemon] remote_always_approve = true` 打开时才放行；daemon 每次请求时读这个文件，所以改了不用重启。远程连接不能改它（`config/*` 不在白名单里），项目里的文件也不能（它在 home 里）。放行时 daemon 的其他规则照旧：文件夹要在 daemon 里被信任（`check_permission_mode_allowed`）。网关这一侧照旧要 `allow_always_approve = true`，并照旧执行 §6.2 第 3 条的群规则。
+3. **限度**（要写进用户文档）：daemon 信任的是"这条连接自己声明的范围"。拿到 `daemon.token` 的本机进程（同一用户）可以声明 `local`，所以这不是对同一用户的恶意进程的边界；它防住的是网关的缺陷与经聊天进来的请求（这些都走网关以 `remote` 打开的连接）。与 AHP 设计 D17 的说法相同：令牌就是完全控制权。
+
+### 13.7 测试（2026-12-10，只在 Linux 上运行过）
+
+1. Rust：`crates/zycode-daemon/tests/g4_remote_client.rs`（4 项，经真实的 IPC）：远程客户端不能 `workspace/trust_set`，也不能回答信任问题（"信任"与"不信任"都不行），本机客户端可以；不能进入 `always-approve`（`create`、`load`、`set_permission_mode`），`[daemon] remote_always_approve = true` 之后可以，且不用重启；不能选 `allow_always` 的选项，可以"允许一次"，第二个回答得到 `claimed: false`；白名单外的方法被拒绝；再握手不能变回 `local`，未知的范围被拒绝，本机连接可以收窄为 `remote`。变异检查：去掉远程检查后 4 项都失败。已有的 crates 测试照旧通过（`cargo test --workspace`：667 项）。
+2. Python：`packages/pi-chat-gateway/tests/test_chat_daemon.py`。单元测试 5 项：配置、事件翻译、设置与审批的形状、审批在别处被答（关闭，或聊天的回答输掉后重画）。集成测试 7 项，内存平台 + 真实的 `zycode-daemon` 二进制（`--mock-engine`，即 LLM 的替身，不联网），第二条本机连接扮演桌面端：网关拉起 daemon、一个回合、daemon 的环境里没有网关的凭据；审批由聊天回答；审批由本机客户端先回答，聊天的卡片改成"已在另一个客户端拒绝"，之后的点击无效，审计日志有记录；本机客户端开始的回合在聊天里显示，聊天能审批它，本机客户端的文字不发到聊天；信任问题等本机客户端，网关的连接回答被拒绝；连接断开后重连，审批不重复，点击照常生效；`always-approve` 没有 daemon 的开关时被拒绝，有开关时进入。
+3. 为了这些测试，daemon 的 mock 引擎的 `/approve` 改为也接受选项 id（`allow-once`、`reject-once`），与真实的 worker（`resolve_permission_outcome`）一致。
+4. 没有测：Windows（`daemon_client.py` 的 named pipe 没有运行过）与 macOS；网关后面是真实的 Python 或 Rust agent；回合中 daemon 重启；daemon 的缓冲区丢了事件后的缺口快照；图片附件。
+
+### 13.8 要用户决定的点
+
+1. **`always-approve` 的冲突。** §0.1 第 6 条与 §6.2 第 3 条（用户，2026-12-09）允许所有者在 `chat.toml` 打开 `allow_always_approve` 后从聊天进入 `always-approve`；§11 的 G4 门禁原来写的是"远程客户端不能进入 `always-approve`"。已定，daemon 默认拒绝远程客户端的 `always-approve`，只有 daemon 本机的开关（`agent.toml` 的 `[daemon] remote_always_approve = true`，网关不能改）打开时才放行；网关这一侧仍要 `allow_always_approve` 与 §6.2 的群规则；G4 门禁的文字照此改（用户，2026-12-10）。开关的名字与位置是实现者的选择。
+2. **默认后端与配置项。** 已定，`[gateway] backend = "agents" | "daemon"`，默认 `"agents"`（现在的 `AgentPool`）；选 `"daemon"` 时，没有运行的 daemon 由网关拉起（用户，2026-12-10）。
+3. **daemon 模式下的项目信任问题。** 现在（§6.3）`AgentPool` 后端里网关自己立刻答"不信任"。已定，daemon 后端里网关不答，等本机客户端（桌面端、`zypi`）回答；daemon 拒绝远程连接对信任问题的任何回答，包括"不信任"（用户，2026-12-10）。`AgentPool` 后端照旧答"不信任"。
 
 ---
 

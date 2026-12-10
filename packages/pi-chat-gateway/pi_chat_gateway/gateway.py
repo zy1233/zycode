@@ -31,6 +31,7 @@ from .audit import AuditLog
 from .backend import AgentPool, AgentProcess, resolve_agent_command
 from .commands import BUTTON_COMMANDS, Command, parse_command
 from .config import GatewayConfig, ProjectConfig, all_secret_values
+from .daemon_backend import DaemonBackend
 from .identity import Authorizer, Pairing, PairResult, Sender
 from .platforms.base import (
     ActionReply,
@@ -64,6 +65,7 @@ class Gateway:
         store: Store | None = None,
         base_env: Mapping[str, str] | None = None,
         agent_command: tuple[str, ...] | None = None,
+        daemon_command: tuple[str, ...] | None = None,
     ) -> None:
         self.config = config
         self.t = Texts(config.language)
@@ -83,13 +85,18 @@ class Gateway:
         env = agent_environment(
             base=base_env, secrets=secrets, extra=config.agent_env, home=config.home
         )
-        self.pool = AgentPool(
-            config,
-            client=self.client,
-            command=agent_command or resolve_agent_command(config),
-            env=env,
-            on_exit=self._agent_exited,
-        )
+        self.pool: AgentPool | DaemonBackend
+        if config.backend == "daemon":
+            # The sessions of the local zycode-daemon; the gateway is a remote client (§13).
+            self.pool = DaemonBackend(config, router=self.router, env=env, command=daemon_command)
+        else:
+            self.pool = AgentPool(
+                config,
+                client=self.client,
+                command=agent_command or resolve_agent_command(config),
+                env=env,
+                on_exit=self._agent_exited,
+            )
         self.broker = ApprovalBroker(
             timeout=config.approval_timeout, on_closed=self._approval_closed
         )

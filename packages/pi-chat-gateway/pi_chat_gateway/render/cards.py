@@ -114,6 +114,8 @@ def turn_card(
     """The card of the turn, and, once it is over, any further cards for a long answer."""
     title = f"{t('title')} · {_status_label(t, view.status)}"
     blocks: list[str] = []
+    if view.elsewhere:
+        blocks.append(t("turn_elsewhere"))
     if view.synced:
         blocks.append(t("session_synced", count=view.synced))
     tools = tool_lines(view, t, redact, names_only=tool_names_only)

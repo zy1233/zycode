@@ -121,7 +121,10 @@ Rule 1 has a switch that only you can turn on. The other rules are fixed, not op
    trust the project on the machine (in `zypi` or VS Code). Trusting runs the project's code.
    The agents of the chat never get `PI_TRUST_PROJECT_EXTENSIONS` (it trusts every project with
    no question): the gateway drops it from their environment and logs a warning, and
-   `[gateway.agent_env]` may not set it.
+   `[gateway.agent_env]` may not set it. With the daemon backend this holds for a daemon that
+   the gateway starts; a daemon that runs already has the environment it was started with.
+   With the daemon backend the gateway does not answer at all, and a client on the machine
+   answers (see "The daemon backend").
 3. **Only the owner is heard**, and in a bound group the `users` listed there. Messages from
    anyone else, or from another tenant, are dropped without an answer. `/pair` is answered only
    in a direct chat, and only while the platform has no owner (after that, only the owner gets
@@ -389,6 +392,9 @@ env = "login-shell"              # login-shell | inherit
 language = "zh"                  # zh | en
 credential_store = "auto"        # auto | keyring | file (rule 4)
 # projects_root = "/home/me/work/chat-projects"   # a folder that exists; see "Projects from the chat"
+backend = "agents"               # agents | daemon (see "The daemon backend")
+# daemon_command = ["zycode-daemon"]  # empty: ZYCODE_DAEMON_BIN, then next to this program or on PATH
+# daemon_engine = "python"       # python | rust; empty: the daemon's default
 
 [[projects]]
 name = "zycode"
@@ -432,6 +438,38 @@ those cards **interrupted**, so that no card asks for an answer that nothing wai
 requests stay at INFO, and every line, tracebacks included, passes a filter that removes the
 credentials and the `access_key`, `ticket` and token parameters of a URL. The WeCom SDK logs
 through it too, without its DEBUG lines (which print every frame it receives).
+
+## The daemon backend
+
+With `backend = "daemon"` the gateway does not start agents. It connects to the local
+`zycode-daemon` (and starts it when none runs, with the environment that an agent gets: the gateway's credentials taken out), and it is one
+of the daemon's clients, as the desktop app is. A session can start on the desktop and go on in
+the chat (`/sessions`, `/resume`), and the other way round:
+
+- A turn that the desktop starts in a chat's session shows in that chat, in a turn card that
+  says where it came from. The desktop's message text is not posted.
+- An approval shows in every client. The first answer that the daemon takes wins. When the
+  desktop answers first, the chat's card changes to "answered in another client".
+- When the connection breaks, the turn goes on in the daemon. The gateway connects again and
+  takes the events that it missed, or a snapshot. If the daemon restarted, the turn is lost
+  and the chat says so.
+
+The gateway connects as a **remote client** (`client_scope: "remote"`), and the daemon keeps
+these rules on that connection, whatever the gateway does (design doc, section 13.6):
+
+1. A remote client cannot trust a project. In this backend the chat does not answer the trust
+   question at all, not even "no": it says that the project waits for trust, and the desktop
+   app or `zypi` on this machine answers it.
+2. A remote client cannot choose "always allow", and it cannot call the daemon's configuration,
+   workspace (git) and hand-off methods.
+3. A remote client cannot turn on `always-approve`, unless `agent.toml` (in the home folder,
+   not in a project) has `[daemon] remote_always_approve = true`. The chat cannot set that. The
+   gateway's own `allow_always_approve` and the group rules (rule 1) still apply, and the
+   daemon also wants the folder to be trusted.
+
+These rules stop a fault in the gateway and requests that come through the chat. They are not
+a wall against another program of the same user: any program that can read `daemon.token` can
+connect as a local client.
 
 ## Projects from the chat
 
@@ -639,6 +677,17 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   agent of 1.2.0 or older (the one in VS Code extension 1.14.0) does not take the lock: with it
   on the other side, do not continue one session in two places at once.
 
+- **The daemon backend (`backend = "daemon"`, added on 2026-12-10) has not run against a live
+  tenant or workspace**: not Feishu, not Slack, not WeCom. It is tested on Linux only, with the
+  fake platform and the real `zycode-daemon` binary with its mock engine (no model, no real
+  agent): a turn, an approval answered in the chat, one answered first by a second (local)
+  client, a turn that the second client starts, the trust question, a broken connection, and
+  `always-approve` with and without the daemon's switch. Not tested: Windows (the named pipe of
+  `daemon_client.py` has not run) and macOS; the daemon with the real Python or Rust agent
+  behind the gateway; a daemon restart in the middle of a turn; a gap snapshot after the
+  daemon's buffer dropped events (the code asks for one, but no test makes the daemon drop
+  them); images sent to the daemon.
+
 ## Tests
 
 ```bash
@@ -650,4 +699,7 @@ The tests start real agents with the mock LLM and with the scripted tool agent o
 need their SDKs (`lark-oapi`, `slack-sdk`, `wecom-aibot-python-sdk`) and are skipped without
 them. The WeCom connection tests (`test_chat_wecom_server.py`) also need `websockets` 13 or later
 (the test with the proxy needs 15 or later, and is skipped with an older one), and they start a
-fake WeCom server and a fake HTTP proxy on `127.0.0.1`.
+fake WeCom server and a fake HTTP proxy on `127.0.0.1`. The daemon backend tests
+(`test_chat_daemon.py`) start the `zycode-daemon` binary of `ZYCODE_DAEMON_BIN`, else
+`crates/target/debug/zycode-daemon` (`cargo build --bin zycode-daemon` in `crates/`), with its
+mock engine; they are skipped when neither is there.

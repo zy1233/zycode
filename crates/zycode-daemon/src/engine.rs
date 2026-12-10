@@ -2189,6 +2189,13 @@ impl MockWorker {
                 )
                 .await;
             let decision = rx.await.unwrap_or_else(|_| "cancelled".to_owned());
+            // An option id, as the real worker takes it (`resolve_permission_outcome`): the
+            // decision becomes that option's kind.
+            let decision = match decision.as_str() {
+                "allow-once" => "allow_once".to_owned(),
+                "reject-once" => "reject_once".to_owned(),
+                _ => decision,
+            };
             if decision == "cancelled" {
                 self.bus
                     .emit(SessionEventKind::TurnFinished {

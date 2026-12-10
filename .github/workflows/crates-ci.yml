@@ -33,6 +33,7 @@ on:
       - "packages/pi-agent-cli/tests/test_acp_stdio_tools.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/file_lock.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/jsonl_storage.py"
+      - "packages/pi-chat-gateway/**"
       - ".github/workflows/crates-ci.yml"
   push:
     branches: [main]
@@ -56,6 +57,7 @@ on:
       - "packages/pi-agent-cli/tests/test_acp_stdio_tools.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/file_lock.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/jsonl_storage.py"
+      - "packages/pi-chat-gateway/**"
       - ".github/workflows/crates-ci.yml"
   workflow_dispatch:
 
@@ -143,6 +145,15 @@ jobs:
             packages/pi-agent-cli/tests/test_acp_stdio_contract.py \
             packages/pi-agent-cli/tests/test_acp_stdio_tools.py \
             packages/pi-agent-cli/tests/test_acp_single_writer.py -v -p no:cacheprovider
+
+      # G4: the chat gateway as a remote client of the daemon built above (mock engine).
+      - name: Chat gateway against zycode-daemon (Linux)
+        if: matrix.os == 'ubuntu-24.04'
+        shell: bash
+        run: |
+          pip install -e "./packages/pi-chat-gateway"
+          ZYCODE_DAEMON_BIN="$PWD/crates/target/debug/zycode-daemon" \
+            python -m pytest packages/pi-chat-gateway/tests/test_chat_daemon.py -v -p no:cacheprovider
 
       - name: Setup Node for the AHP conformance test (Linux)
         if: matrix.os == 'ubuntu-24.04'
