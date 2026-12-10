@@ -918,3 +918,29 @@ def test_a_private_key_in_progress_is_held_back_until_its_end_line():
     whole = partial + "-----END RSA PRIVATE KEY-----\nthere."
     assert redact.hold_back(whole) == whole
     assert "MIIE" not in redact(whole)
+
+
+def test_a_group_turn_card_names_the_tools_but_not_their_commands():
+    """Review of PR 158, item 14: the command can hold a secret or an internal address."""
+    view = TurnView(clock=lambda: 1.0)
+    for call_id, title, meta, kind in (
+        ("c1", "bash: curl https://intra.example/x?token=abc", {"pi/toolName": "bash"}, "execute"),
+        ("c2", "edit secret/config.yaml", None, "edit"),
+    ):
+        view.apply(
+            SimpleNamespace(
+                session_update="tool_call",
+                tool_call_id=call_id,
+                title=title,
+                kind=kind,
+                status="in_progress",
+                raw_input={},
+                field_meta=meta,
+            )
+        )
+    group, _ = turn_card(view, T, redact=None, show_thinking=False, tool_names_only=True)
+    body = "\n".join(group.blocks)
+    assert "`bash`" in body and "`edit`" in body
+    assert "intra.example" not in body and "config.yaml" not in body
+    direct, _ = turn_card(view, T, redact=None, show_thinking=False)
+    assert "intra.example" in "\n".join(direct.blocks)

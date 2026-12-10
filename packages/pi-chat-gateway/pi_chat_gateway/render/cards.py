@@ -54,14 +54,22 @@ def _status_label(t: Texts, status: str) -> str:
     return t(f"status_{status}")
 
 
-def tool_lines(view: TurnView, t: Texts, redact: Redactor | None) -> str:
+def tool_lines(
+    view: TurnView, t: Texts, redact: Redactor | None, *, names_only: bool = False
+) -> str:
+    """One line per tool call. ``names_only``: the tool's name, not the title, which holds the
+    command, the path or the code (a group, whose approvals go to the owner's direct chat:
+    design §5.2; review of PR 158, item 14)."""
     lines = list(view.tools.values())
     hidden = max(0, len(lines) - MAX_TOOL_LINES)
     out = []
     if hidden:
         out.append(t("tools_more", count=hidden))
     for line in lines[-MAX_TOOL_LINES:]:
-        title = preview(redact(line.title) if redact else line.title, 120)
+        if names_only:
+            title = line.name or line.kind or "tool"
+        else:
+            title = preview(redact(line.title) if redact else line.title, 120)
         icon = TOOL_ICONS.get(line.status, "🔧")
         seconds = ""
         if line.ended is not None:
@@ -101,13 +109,14 @@ def turn_card(
     redact: Redactor | None,
     show_thinking: bool,
     max_bytes: int = DEFAULT_CARD_BYTES,
+    tool_names_only: bool = False,
 ) -> tuple[Card, list[Card]]:
     """The card of the turn, and, once it is over, any further cards for a long answer."""
     title = f"{t('title')} · {_status_label(t, view.status)}"
     blocks: list[str] = []
     if view.synced:
         blocks.append(t("session_synced", count=view.synced))
-    tools = tool_lines(view, t, redact)
+    tools = tool_lines(view, t, redact, names_only=tool_names_only)
     if tools:
         blocks.append(tools)
     budget = max_bytes - utf8_len(tools) - 512

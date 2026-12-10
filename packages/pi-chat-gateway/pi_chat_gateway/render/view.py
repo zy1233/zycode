@@ -19,12 +19,21 @@ class ToolLine:
     raw_input: Any
     started: float
     ended: float | None = None
+    # The tool's own name (``bash``, ``edit``) from ``_meta["pi/toolName"]`` (X12), when the
+    # agent sends it. The title has the command in it; this does not.
+    name: str = ""
 
 
 def _text_of(content: Any) -> str:
     if getattr(content, "type", None) == "text":
         return getattr(content, "text", "") or ""
     return ""
+
+
+def _tool_name(update: Any) -> str:
+    meta = getattr(update, "field_meta", None) or {}
+    name = meta.get("pi/toolName") if isinstance(meta, dict) else None
+    return name if isinstance(name, str) else ""
 
 
 class TurnView:
@@ -77,6 +86,7 @@ class TurnView:
                 status=update.status or "pending",
                 raw_input=update.raw_input,
                 started=self._clock(),
+                name=_tool_name(update),
             )
             if self.status == "thinking":
                 self.status = "running"
@@ -91,6 +101,7 @@ class TurnView:
                     status=update.status or "pending",
                     raw_input=update.raw_input,
                     started=self._clock(),
+                    name=_tool_name(update),
                 )
                 self.tools[update.tool_call_id] = line
             if update.title:

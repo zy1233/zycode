@@ -439,6 +439,9 @@ class SessionRunner:
             redact=self.s.redact,
             show_thinking=self.s.config.show_thinking,
             max_bytes=self.adapter.capabilities.max_card_bytes,
+            # A group sees which tools run, not their commands, when its approvals (which show
+            # them) go to the owner's direct chat (review of PR 158, item 14).
+            tool_names_only=not self.chat.is_dm and self.s.config.approvals_in_dm,
         )
 
     async def _update_turn_card(self, *, final: bool = False) -> None:

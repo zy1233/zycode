@@ -158,7 +158,9 @@ Rule 1 has a switch that only you can turn on. The other rules are fixed, not op
    (`<!channel>`, `<@U...>`) are shown as text, in the card and in its notification line. Known
    secret values and common token formats are redacted (best effort); while a card still
    changes, an end that could be the start of a secret waits for the next piece.
-6. **Tool output is not posted.** A tool call shows as one line; its output stays on the machine.
+6. **Tool output is not posted.** A tool call shows as one line; its output stays on the machine. In a group whose
+   approvals go to your direct chat (`approvals_in_dm = true`, the default), the line names the
+   tool only (`bash`, `edit`), not its command, path or code.
 
 What is posted to the chat (answers, commands, paths, code) is stored on Feishu's servers. The
 gateway is not a sandbox: the agent runs on your machine with your permissions, and Auto mode
