@@ -152,6 +152,17 @@ def test_resolve_leaves_temperature_and_max_tokens_to_the_provider_by_default(mo
     assert "max_tokens" not in captured["kwargs"]
 
 
+def test_resolve_gives_no_stream_chunk_timeout_to_a_provider_that_has_none(monkeypatch):
+    """Only the chat classes of the OpenAI format have the field (``test_stream_chunk_timeout``).
+    ``init_chat_model`` would pass the argument on, and the endpoint would get it."""
+    captured = _capture_init_chat_model(monkeypatch)
+    model = Model(provider="other", model_id="m", reasoning=True, stream_chunk_timeout=45.0)
+
+    ls_mod.resolve_chat_model(model, api_key="k", reasoning="max")
+
+    assert "stream_chunk_timeout" not in captured["kwargs"]
+
+
 async def test_stream_options_temperature_and_max_tokens_reach_the_chat_model(monkeypatch):
     seen: dict[str, Any] = {}
 

@@ -169,6 +169,7 @@ messages → normalize_tool_call_ids → downgrade_thinking → strip_unsupporte
 ### 5.4 流式重试与失控保护
 
 - **重试**：首 token 前指数退避 + 抖动（`Retry-After` 感知），可配 `max_retries`
+- **块超时**：`openai`、`deepseek` 两个 provider 的流若在 `stream_chunk_timeout` 秒内没有新块，LangChain 就以 `No streaming chunk received for …` 结束该流；首块之后不重试，该轮以 error 结束。LangChain 默认 120 秒。`Model.stream_chunk_timeout`（`agent.toml` 的 `stream_chunk_timeout_seconds`，`0` 为不限）优先；未设置时依次取环境变量 `LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S`、思考等级默认值（`Model.reasoning` 且等级为 `high` / `xhigh` / `max` 时 900 / 1800 / 7200 秒）、LangChain 的 120 秒。见 `docs/specs/2026-12-10-stream-chunk-timeout.md`
 - **`max_turns`**：超限抛 `MaxTurnsExceededError`，Agent 转为 error-stop assistant message。错误文本以 `MAX_TURNS_MESSAGE` 开头；ACP CLI 靠它把这次停止报成 `max_turn_requests`（其他错误仍是 `end_turn`）。默认值是 `None`（不限制）
 - **`tool_timeout`**：单工具超时 → error tool result（LLM 可见可自纠）
 

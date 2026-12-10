@@ -76,6 +76,9 @@ def model_for_choice(choice: ModelChoice, *, reasoning: bool = False) -> Model:
     ``Model.context_window`` is set only when the choice has a ``context_window``. A choice
     with none keeps the default of the core (128,000), which is a placeholder: compaction uses
     it, and ``context_usage`` never sends it to a client.
+
+    ``Model.stream_chunk_timeout`` is the ``stream_chunk_timeout_seconds`` of the choice. A choice
+    with none leaves it unset, and ``resolve_chat_model`` then picks the limit for the level.
     """
     provider = choice.provider or "mock"
     model = Model(
@@ -86,6 +89,7 @@ def model_for_choice(choice: ModelChoice, *, reasoning: bool = False) -> Model:
         reasoning=reasoning,
         thinking_format=choice.thinking_format,
         replay_reasoning=choice.replay_reasoning,
+        stream_chunk_timeout=choice.stream_chunk_timeout_seconds,
     )
     if choice.context_window is not None:
         model.context_window = choice.context_window

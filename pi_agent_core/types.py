@@ -73,6 +73,13 @@ class Model:
     # request is made again without it (`langchain_stream`). DeepSeek's own API needs no flag: it
     # always gets the thinking back.
     replay_reasoning: bool = False
+    # How long to wait for the next chunk of a streamed answer, in seconds. When the time is up,
+    # the stream ends with an error. The adapter gives the value to LangChain's
+    # `stream_chunk_timeout` (providers "openai" and "deepseek"). `0` means no limit. `None`: not
+    # set, and the adapter decides (`resolve_chat_model`): the variable
+    # `LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S` if it is set, then a longer limit for a high
+    # thinking level, and else LangChain's own limit of 120 seconds.
+    stream_chunk_timeout: float | None = None
 
     @property
     def id(self) -> str:

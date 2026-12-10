@@ -97,3 +97,46 @@ async def test_the_harness_model_does_not_replay_reasoning_unless_asked(
     harness = await build_model(tmp_path, monkeypatch, config)
 
     assert harness.model.replay_reasoning is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("seconds", [600.0, 0.0, None])
+async def test_the_harness_model_keeps_stream_chunk_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seconds: float | None
+):
+    """``0`` (no limit) and ``None`` (not set) reach the model as they are written."""
+    config = CliConfig(
+        provider="openai",
+        model_id="model-a",
+        base_url="http://gw.test/v1",
+        thinking_level="high",
+        stream_chunk_timeout_seconds=seconds,
+    )
+    harness = await build_model(tmp_path, monkeypatch, config)
+
+    assert harness.model.stream_chunk_timeout == seconds
+    assert harness.model.reasoning is True
+
+
+def test_the_model_of_a_choice_keeps_its_own_stream_chunk_timeout():
+    from pi_agent_cli.config import ModelChoice
+    from pi_agent_cli.factory import model_for_choice
+
+    config = CliConfig(
+        provider="openai",
+        model_id="main",
+        stream_chunk_timeout_seconds=600.0,
+        models=(
+            ModelChoice(id="slow", stream_chunk_timeout_seconds=1800.0),
+            ModelChoice(id="plain"),
+        ),
+    )
+
+    choices = config.model_choices()
+    models = [model_for_choice(choice) for choice in choices]
+
+    assert [(m.model_id, m.stream_chunk_timeout) for m in models] == [
+        ("main", 600.0),
+        ("slow", 1800.0),
+        ("plain", None),  # not inherited from the default entry
+    ]
