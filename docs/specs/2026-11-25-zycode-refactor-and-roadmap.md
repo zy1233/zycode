@@ -2,7 +2,7 @@
 
 > **状态**（2026-12-10，1.5.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；完整对比报告还没有完成。Phase 3 与 Phase 4 还没有开始。各阶段的进展见 §5.2。  
 > **日期**：2026-11-25（2026-11-27 修订：按 [AUDIT-ROADMAP-2026-11-27.md](../AUDIT/AUDIT-ROADMAP-2026-11-27.md) 闭环 **RM-1 ~ RM-8**，并将跨平台桌面/移动 App 框架切换为 **`longbridge/nsh`（TSX UI + Rust `nshm`）**；2026-12-10 修订：状态与基线事实更新到 1.5.0）  
-> **基线事实**（2026-12-10）：发布提交 `2b39354`（tag `v1.5.0`）：Python 包、`zycode-agent`、`zypi`、`zycode-daemon` 与 `pi-rust` 为 `1.5.0`；VS Code 插件 `zycode.zycode` 为 `1.18.0`（内置 agent 与 daemon `1.4.0`）。本文最初的基线（2026-11-25）：`main` @ `9ae0db8`（Python 包与 `zycode-agent` `1.1.0`，VS Code 插件 `1.12.0`，`zypi` `1.1.0`）。  
+> **基线事实**（2026-12-10）：发布提交 `2b39354`（tag `v1.5.0`）：Python 包、`zycode-agent`、`zypi`、`zycode-daemon` 与 `pi-rust` 为 `1.5.0`；VS Code 插件 `zycode.zycode` 为 `1.20.0`（内置 agent 与 daemon `1.5.0`，2026-12-10 发布）。本文最初的基线（2026-11-25）：`main` @ `9ae0db8`（Python 包与 `zycode-agent` `1.1.0`，VS Code 插件 `1.12.0`，`zypi` `1.1.0`）。  
 > **目标范围**：
 > 0. **重构前置优化（已完成）**：在现有 `pi-python` + VS Code + TUI 体系上落地**对话中途引导（`steer`，X9）**与**无污染侧边聊天（`/btw`，X10）**，并完成 2026-11-27 审计的代码修复（C1–C3、C5）；
 > 1. **仓库更名（核心切换已完成，待验证发版与收尾）**：GitHub 仓库重命名为 `zy1233/zycode`，同步 OIDC / PyPI / 官网 / Registry，并落地跨语言统一的配置目录规范（RM-7）与 `tests/conformance/` 黄金测试集；

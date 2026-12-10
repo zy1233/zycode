@@ -262,7 +262,7 @@ cd vscode && npm run check
 
 ## 路线图
 
-核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.5.0` 稳定版，VS Code 扩展 `1.18.0`（内置 agent 与 daemon `1.4.0`）已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
+核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.5.0` 稳定版，VS Code 扩展 `1.20.0`（内置 agent 与 daemon `1.5.0`）已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
 
 完整计划见 [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md)。所有步骤都没有时间表。在第 2 阶段的对比结论出来之前，Python 版 agent 持续维护。
 

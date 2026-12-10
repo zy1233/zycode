@@ -46,7 +46,7 @@ To try a VSIX in VS Code: `code --install-extension out/zycode-linux-x64-*.vsix`
 
 A release goes out from the workflow `.github/workflows/vscode-extension.yml` (Trusted Publishing, started by hand on `main`). The steps, and what to do if the OIDC publish fails, are in `RELEASING.md`.
 
-Check before you upload a file made on your machine: `sha256sum -c out/SHA256SUMS`. The sha256 of a VSIX is not the same from build to build, so compare only with the `SHA256SUMS` of the same build. Each VSIX is between 47 and 64 MiB with agent and daemon 1.4.0 (extension 1.18.0; `darwin-x64` is the largest at 63.3 MiB, `linux-x64` is 48.4 MiB).
+Check before you upload a file made on your machine: `sha256sum -c out/SHA256SUMS`. The sha256 of a VSIX is not the same from build to build, so compare only with the `SHA256SUMS` of the same build. Each VSIX is between 48 and 64 MiB with agent and daemon 1.5.0 (extension 1.20.0; `darwin-x64` is the largest at 64.0 MiB, `linux-x64` is 49.1 MiB).
 
 ## Change the agent version
 
