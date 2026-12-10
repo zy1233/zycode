@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.4.0"
+version = "1.5.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/zy1233/zycode"
@@ -28,16 +28,16 @@ rust-version = "1.96"
 # takes no path-only dependency (scripts/tests/test_release_versions.py checks it). The crates
 # that `pi-rust` needs are published as `zycode-pi` and `zycode-pi-*` (`pi-rust` is another crate
 # on crates.io); each keeps its old library name, so the code still says `zycode_core` and so on.
-zycode-protocol = { path = "zycode-protocol", version = "1.4.0", package = "zycode-pi-protocol" }
-zycode-daemon = { path = "zycode-daemon", version = "1.4.0" }
-zycode-ahp = { path = "zycode-ahp", version = "1.4.0" }
-zycode-core = { path = "zycode-core", version = "1.4.0", package = "zycode-pi-core" }
-zycode-llm = { path = "zycode-llm", version = "1.4.0", package = "zycode-pi-llm" }
-zycode-tools = { path = "zycode-tools", version = "1.4.0", package = "zycode-pi-tools" }
-zycode-harness = { path = "zycode-harness", version = "1.4.0", package = "zycode-pi-harness" }
-zycode-safety = { path = "zycode-safety", version = "1.4.0", package = "zycode-pi-safety" }
-zycode-mcp = { path = "zycode-mcp", version = "1.4.0", package = "zycode-pi-mcp" }
-zycode-web = { path = "zycode-web", version = "1.4.0", package = "zycode-pi-web" }
+zycode-protocol = { path = "zycode-protocol", version = "1.5.0", package = "zycode-pi-protocol" }
+zycode-daemon = { path = "zycode-daemon", version = "1.5.0" }
+zycode-ahp = { path = "zycode-ahp", version = "1.5.0" }
+zycode-core = { path = "zycode-core", version = "1.5.0", package = "zycode-pi-core" }
+zycode-llm = { path = "zycode-llm", version = "1.5.0", package = "zycode-pi-llm" }
+zycode-tools = { path = "zycode-tools", version = "1.5.0", package = "zycode-pi-tools" }
+zycode-harness = { path = "zycode-harness", version = "1.5.0", package = "zycode-pi-harness" }
+zycode-safety = { path = "zycode-safety", version = "1.5.0", package = "zycode-pi-safety" }
+zycode-mcp = { path = "zycode-mcp", version = "1.5.0", package = "zycode-pi-mcp" }
+zycode-web = { path = "zycode-web", version = "1.5.0", package = "zycode-pi-web" }
 async-trait = "0.1"
 # Agent Host Protocol: wire types and the official reducers (AHP 1.1.0).
 ahp-types = "=1.1.0"

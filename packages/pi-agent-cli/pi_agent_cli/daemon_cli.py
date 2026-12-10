@@ -21,7 +21,7 @@ from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
 DEFAULT_PROTOCOL_VERSION = "0.2.0"
-CLIENT_VERSION = "1.4.0"
+CLIENT_VERSION = "1.5.0"
 SYSTEMD_UNIT_NAME = "zycode-daemon.service"
 LAUNCHD_LABEL = "dev.zycode.daemon"
 WINDOWS_TASK_NAME = "ZycodeDaemon"

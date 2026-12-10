@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pi-computer-use-py"
-version = "1.4.0"
+version = "1.5.0"
 description = "Cross-platform background computer use extension powered by cua-driver for pi-python"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -14,7 +14,7 @@ authors = [
 ]
 keywords = ["agent", "computer-use", "cua-driver", "mcp", "pi", "extension"]
 dependencies = [
-    "pi-agent-core-lc>=1.4.0",
+    "pi-agent-core-lc>=1.5.0",
     "mcp>=1.30,<2",
     "anyio>=4.5",
 ]
