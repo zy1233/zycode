@@ -236,6 +236,25 @@ class Store:
                 ),
             )
 
+    def keys_of_session(self, session_id: str) -> list[BindingKey]:
+        """The chats (and threads) that *session_id* is bound to."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT platform, chat_id, thread_key FROM bindings WHERE session_id = ?",
+                (session_id,),
+            ).fetchall()
+        return [BindingKey(*row) for row in rows]
+
+    def sessions_of_chat(self, platform: str, chat_id: str) -> set[str]:
+        """The sessions bound to a chat, in any of its threads."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT session_id FROM bindings WHERE platform = ? AND chat_id = ? "
+                "AND session_id != ''",
+                (platform, chat_id),
+            ).fetchall()
+        return {row[0] for row in rows}
+
     def forget_project_bindings(self, project: str) -> None:
         """Drop every binding of *project*: the project is gone, and so is what it held."""
         with self._lock, self._db:

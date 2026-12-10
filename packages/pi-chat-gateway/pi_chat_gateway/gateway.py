@@ -563,9 +563,14 @@ class Gateway:
         except Exception as exc:
             await runner.notify(self.t("agent_failed", error=str(exc)), color="red")
             return
+        if not runner.chat.is_dm:
+            # A group sees only the sessions that it had: the titles of the owner's other
+            # sessions (a direct chat, VS Code) are not for the group (review of PR 158, item 11).
+            own = self.store.sessions_of_chat(runner.key.platform, runner.key.chat_id)
+            sessions = [s for s in sessions if s.session_id in own]
         if not sessions:
             runner.listed = []
-            await runner.notify(self.t("resume_none"))
+            await runner.notify(self.t("resume_none" if runner.chat.is_dm else "resume_none_group"))
             return
         now = time.time()
         lines, buttons, listed = [], [], []
@@ -712,7 +717,13 @@ class Gateway:
         runner = self.runners.get(key)
         if runner is None:
             return ActionReply(toast=self.t("approval_gone"), level="warning")
-        self._spawn(runner.resume(value.get("s", ""), value.get("x", "")))
+        # Only a session of the list that this chat was shown last: the button's value comes
+        # back from the platform, and the tap must not name any other session (item 11).
+        listed = dict(runner.listed)
+        session_id = value.get("s", "")
+        if session_id not in listed:
+            return ActionReply(toast=self.t("approval_gone"), level="warning")
+        self._spawn(runner.resume(session_id, listed[session_id]))
         return ActionReply(toast=self.t("approval_ok"), level="success")
 
     def _tap_command(self, sender: Sender, action: InboundAction) -> ActionReply:

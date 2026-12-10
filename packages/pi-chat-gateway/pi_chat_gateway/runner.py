@@ -1175,6 +1175,11 @@ class SessionRunner:
                 # The session may hold what the others wrote, and it would run in the mode.
                 await self.notify(self.t("resume_refused_always"), color="orange")
                 return
+            if any(key != self.key for key in self.s.store.keys_of_session(session_id)):
+                # One session, one chat: two chats would write it in turn, and each would show
+                # only its own turns (review of PR 158, item 11). Checked before the binding.
+                await self.notify(self.t("resume_in_other_chat"), color="orange")
+                return
             binding = self._binding()
             now = self.s.clock()
             self.s.store.put_binding(
