@@ -537,3 +537,76 @@ async fn a_new_binding_of_the_session_ends_the_servers_of_the_old_one() {
     let second = read_pid(&pid_path).await;
     assert_ne!(first, second);
 }
+
+/// Two calls of a read-only MCP tool in one message, `PI_MCP_TEST_READONLY_SECONDS` long each:
+/// the lines of the server's log, in order.
+async fn two_readonly_calls(permission: &str, meta: Value) -> (Vec<String>, Vec<Value>) {
+    let calls: Vec<Value> = (0..2)
+        .map(|i| json!({"index": i, "id": format!("call_{i}"), "function": {"name": "mcp__mock__readonly", "arguments": "{}"}}))
+        .collect();
+    let body = sse(&[
+        json!({"choices": [{"delta": {"tool_calls": calls}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ]);
+    let log = tempfile::tempdir().unwrap();
+    let path = log.path().join("calls.log");
+    let server = mock_server(&[
+        ("PI_MCP_TEST_READONLY_LOG", path.to_str().unwrap()),
+        ("PI_MCP_TEST_READONLY_SECONDS", "0.4"),
+    ]);
+    let (url, _requests) = fake_model(vec![body, text_reply("done")]).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, project) = (tmp.path().join("home"), tmp.path().join("project"));
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&project).unwrap();
+    agent_toml(&home, &url, permission);
+    let mut toml = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+    toml.push_str("[auto]\nclassifier = \"rules\"\n");
+    std::fs::write(home.join("agent.toml"), toml).unwrap();
+    let mut client = Client::spawn(&home, json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call(
+            "session/new",
+            json!({"cwd": project, "mcpServers": [server], "_meta": meta}),
+        )
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let answer = client
+        .call(
+            "session/prompt",
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": "read twice"}]}),
+        )
+        .await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    let asked: Vec<Value> = client
+        .seen
+        .iter()
+        .filter(|m| m["method"] == "session/request_permission")
+        .cloned()
+        .collect();
+    assert_eq!(client.close().await, 0);
+    let lines = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    (lines, asked)
+}
+
+/// Invariant 9d ("it judges each call when it runs"): while Auto is on, the tools of the MCP
+/// servers run one at a time too (`AutoOrdered` wraps them with the built-in tools), as in
+/// Python (`tool_execution == "sequential"`). Without Auto, the same two read-only calls run
+/// at the same time, so the test can see an overlap.
+#[tokio::test]
+async fn auto_runs_the_mcp_calls_of_one_message_one_by_one() {
+    let (lines, asked) = two_readonly_calls("ask", json!({})).await;
+    assert!(asked.is_empty(), "a read-only tool runs with no question");
+    assert_eq!(lines, ["start", "start", "end", "end"], "in parallel");
+
+    let (lines, asked) = two_readonly_calls("ask", json!({"autoMode": true})).await;
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(lines, ["start", "end", "start", "end"], "one at a time");
+}

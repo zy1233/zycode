@@ -393,6 +393,58 @@ async fn a_slow_model_times_out_and_three_failures_open_the_breaker() {
     assert_eq!(classifier.stats().breaker_opened, 1);
 }
 
+/// A model that fails while it starts (a fault in the code of a provider).
+struct Broken;
+
+#[async_trait]
+impl StreamFn for Broken {
+    async fn stream(
+        &self,
+        _model: &Model,
+        _context: LlmContext,
+        _options: StreamOptions,
+    ) -> AssistantStream {
+        panic!("the provider failed (test)")
+    }
+}
+
+/// Invariants 9b to 9d: a fault in the model step is an ASK, never an ALLOW, and it counts as
+/// a failure of the step (the circuit breaker sees it).
+#[tokio::test]
+async fn a_fault_in_the_model_step_is_an_ask() {
+    let classifier = ModelClassifier::default();
+    let signal = CancellationToken::new();
+    let broken_target = || -> Option<ModelTarget> { panic!("no model (test)") };
+    let broken_stream = || {
+        Some(ModelTarget {
+            model: Model::new("test", "judge"),
+            stream_fn: Arc::new(Broken),
+            api_key: None,
+            label: "judge".into(),
+        })
+    };
+    let first = classifier
+        .classify(&bash("make"), broken_target, 8.0, &signal)
+        .await;
+    let second = classifier
+        .classify(&bash("make"), broken_stream, 8.0, &signal)
+        .await;
+    // A target that cannot be made fails the step itself; a provider that fails is a request
+    // that failed. Both ask.
+    for (answer, reason, rule) in [
+        (first, Reason::InternalError, "model.error"),
+        (second, Reason::CheckerUnavailable, "model.request_failed"),
+    ] {
+        assert_eq!(answer.outcome, Outcome::Ask);
+        assert_eq!(
+            (answer.reason, answer.rule_id.as_str(), answer.by),
+            (reason, rule, "error")
+        );
+        assert!(answer.failure);
+    }
+    assert_eq!(classifier.stats().failures, 2);
+}
+
 #[tokio::test]
 async fn a_cancel_ends_the_request_as_a_cancelled_ask() {
     let stream = Scripted::new(vec![Reply::Hang]);

@@ -111,7 +111,33 @@ impl Server {
             }
             "fail" => error_result(format!("Error executing tool fail: {}", text("message"))),
             "big" => text_result("x".repeat(arg("size").as_u64().unwrap_or(0) as usize)),
-            "readonly" => text_result("read"),
+            "readonly" => {
+                // `PI_MCP_TEST_READONLY_LOG`: each call adds a `start` and an `end` line to this
+                // file, `PI_MCP_TEST_READONLY_SECONDS` apart (the tests of the Auto order).
+                if let Ok(path) = std::env::var("PI_MCP_TEST_READONLY_LOG") {
+                    let seconds = std::env::var("PI_MCP_TEST_READONLY_SECONDS")
+                        .ok()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0.0);
+                    // One write of the whole line, under a lock: with `writeln!` the two calls
+                    // that run at the same time can mix their lines ("startstart").
+                    static LOG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                    let note = |line: &str| {
+                        use std::io::Write as _;
+                        let _held = LOG.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut file = std::fs::OpenOptions::new()
+                            .create(true)
+                            .append(true)
+                            .open(&path)
+                            .unwrap();
+                        let _ = file.write_all(format!("{line}\n").as_bytes());
+                    };
+                    note("start");
+                    tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
+                    note("end");
+                }
+                text_result("read")
+            }
             "env_names" => {
                 let mut names: Vec<String> = std::env::vars_os()
                     .map(|(k, _)| k.to_string_lossy().into_owned())
@@ -359,6 +385,19 @@ async fn streamable_http(server: Arc<Server>, port: u16) {
             let Some(request) = read_request(&mut stream).await else {
                 return;
             };
+            // `/redirect/<status>?to=<url>`: an answer that sends the client on (the tests of
+            // the redirect policy).
+            if let Some(rest) = request.target.strip_prefix("/redirect/")
+                && let Some((code, to)) = rest.split_once("?to=")
+            {
+                let status = match code {
+                    "302" => "302 Found",
+                    "303" => "303 See Other",
+                    "307" => "307 Temporary Redirect",
+                    _ => "308 Permanent Redirect",
+                };
+                return respond(&mut stream, status, &[("location", to.to_string())], b"").await;
+            }
             if !request.target.starts_with("/mcp") {
                 return respond(&mut stream, "404 Not Found", &[], b"").await;
             }
@@ -439,7 +478,11 @@ async fn sse(server: Arc<Server>, port: u16) {
                 if !open_stream(&mut stream).await {
                     return;
                 }
-                let first = event("endpoint", &format!("/messages/?session_id={id}"));
+                // `PI_MCP_TEST_SSE_ENDPOINT` (with `{id}`): another endpoint, for the origin check.
+                let endpoint = std::env::var("PI_MCP_TEST_SSE_ENDPOINT")
+                    .unwrap_or_else(|_| "/messages/?session_id={id}".into())
+                    .replace("{id}", &id);
+                let first = event("endpoint", &endpoint);
                 if stream.get_mut().write_all(first.as_bytes()).await.is_err() {
                     return;
                 }

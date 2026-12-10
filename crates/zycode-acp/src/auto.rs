@@ -566,6 +566,11 @@ pub struct AutoSession {
     /// The mode came from `permission = "auto"` in `agent.toml`: the first entry message says
     /// what that means now.
     from_config: AtomicBool,
+    /// The time one decision may take: `None` is [`decision_budget`]. A test sets a short one.
+    budget: Option<f64>,
+    /// A test makes the session code fail inside a decision, to see that the call asks.
+    #[cfg(test)]
+    fault: AtomicBool,
 }
 
 impl AutoSession {
@@ -581,6 +586,9 @@ impl AutoSession {
             classifier: ModelClassifier::new(notify),
             pending: Mutex::new(Vec::new()),
             from_config: AtomicBool::new(false),
+            budget: None,
+            #[cfg(test)]
+            fault: AtomicBool::new(false),
         }
     }
 
@@ -711,7 +719,9 @@ impl AutoSession {
         signal: &CancellationToken,
     ) -> AutoVerdict {
         let started = Instant::now();
-        let budget = decision_budget(&inputs.config);
+        let budget = self
+            .budget
+            .unwrap_or_else(|| decision_budget(&inputs.config));
         let work = std::panic::AssertUnwindSafe(self.decide_inner(&call, inputs, target, signal))
             .catch_unwind();
         let mut verdict = match tokio::time::timeout(Duration::from_secs_f64(budget), work).await {
@@ -729,7 +739,11 @@ impl AutoSession {
                 call.id,
                 BashLimits {
                     timeout_seconds: Some(auto.bash_timeout_seconds),
-                    max_output_bytes: Some((auto.bash_max_output_mb * 1024 * 1024) as usize),
+                    // A value of `[auto]` too large for this machine is no smaller limit.
+                    max_output_bytes: Some(
+                        usize::try_from(auto.bash_max_output_mb.saturating_mul(1 << 20))
+                            .unwrap_or(usize::MAX),
+                    ),
                 },
             );
         }
@@ -744,6 +758,10 @@ impl AutoSession {
         target: impl FnOnce() -> Option<ModelTarget>,
         signal: &CancellationToken,
     ) -> AutoVerdict {
+        #[cfg(test)]
+        if self.fault.load(Ordering::SeqCst) {
+            panic!("a fault in the session code of Auto (test)");
+        }
         self.ensure_checked(inputs).await;
         let start_failed = self
             .start_problems
@@ -934,9 +952,14 @@ fn decision_budget(config: &AgentConfig) -> f64 {
 /// with.
 fn live_problems(config: &AgentConfig) -> Vec<String> {
     let path = std::env::var_os("PATH").map(|p| p.to_string_lossy().into_owned());
+    live_problems_of(config, path.as_deref(), bash_shell().as_deref())
+}
+
+/// [`live_problems`] for a `PATH` and the shell of the Bash tool.
+fn live_problems_of(config: &AgentConfig, path: Option<&str>, shell: Option<&Path>) -> Vec<String> {
     let mut problems = config.auto.problems.clone();
-    problems.extend(path_problems(path.as_deref()));
-    problems.extend(shell_problems(bash_shell().as_deref()));
+    problems.extend(path_problems(path));
+    problems.extend(shell_problems(shell));
     problems
 }
 
@@ -964,6 +987,205 @@ fn make_context(inputs: &AutoInputs) -> AutoContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zycode_core::Model;
+    use zycode_core::stream::{AssistantStream, LlmContext, StreamOptions};
+
+    /// A home with `agent.toml` (`toml`) and a trusted project, both absolute.
+    fn auto_world(toml: &str) -> (tempfile::TempDir, AutoInputs) {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, project) = (tmp.path().join("home"), tmp.path().join("project"));
+        std::fs::create_dir(&home).unwrap();
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(home.join("agent.toml"), toml).unwrap();
+        let inputs = AutoInputs {
+            config: crate::config::load_config(&home),
+            cwd: project.to_string_lossy().into_owned(),
+            trusted: true,
+        };
+        (tmp, inputs)
+    }
+
+    /// A model that never answers.
+    struct Silent;
+
+    #[async_trait]
+    impl zycode_core::StreamFn for Silent {
+        async fn stream(&self, _: &Model, _: LlmContext, _: StreamOptions) -> AssistantStream {
+            Box::pin(futures::stream::pending())
+        }
+    }
+
+    fn silent_judge() -> Option<ModelTarget> {
+        Some(ModelTarget {
+            model: Model::new("test", "judge"),
+            stream_fn: Arc::new(Silent),
+            api_key: None,
+            label: "judge".into(),
+        })
+    }
+
+    /// Invariants 9b to 9d: Auto fails closed. A decision that takes longer than its time is an
+    /// ASK (`session.timeout`), a fault in the session code is an ASK (`session.error`), and a
+    /// fault in the model step is an ASK (`model.error`). None of them is an ALLOW.
+    #[tokio::test]
+    async fn a_decision_that_hangs_or_fails_asks() {
+        let (_tmp, inputs) = auto_world("[auto]\ntimeout_seconds = 60\n");
+        let signal = CancellationToken::new();
+        // The rules cannot prove this command: it goes to the model step.
+        let command = json!({"command": "python3 run.py"});
+        let bash = |id| AutoCall {
+            id,
+            name: "bash",
+            input: &command,
+            annotations: None,
+            builtin: true,
+        };
+        let mut session = AutoSession::new(None);
+        session.budget = Some(0.3);
+        let started = Instant::now();
+        let verdict = session
+            .decide(bash("c1"), &inputs, silent_judge, &signal)
+            .await;
+        assert_eq!(
+            (
+                verdict.outcome,
+                verdict.rule_id.as_str(),
+                verdict.by.as_str()
+            ),
+            (Outcome::Ask, "session.timeout", "error")
+        );
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(
+            session.limits.take("c1").is_none(),
+            "no limits for a call that asks"
+        );
+
+        let session = AutoSession::new(None);
+        session.fault.store(true, Ordering::SeqCst);
+        let verdict = session
+            .decide(bash("c2"), &inputs, silent_judge, &signal)
+            .await;
+        assert_eq!(
+            (
+                verdict.outcome,
+                verdict.rule_id.as_str(),
+                verdict.by.as_str()
+            ),
+            (Outcome::Ask, "session.error", "error")
+        );
+
+        // The model step: a target that fails while it is made.
+        let session = AutoSession::new(None);
+        let verdict = session
+            .decide(
+                bash("c3"),
+                &inputs,
+                || -> Option<ModelTarget> { panic!("no model (test)") },
+                &signal,
+            )
+            .await;
+        assert_eq!(
+            (verdict.outcome, verdict.rule_id.as_str()),
+            (Outcome::Ask, "model.error")
+        );
+    }
+
+    /// Invariant 9d: a call that is decided while another call of its message still runs (a
+    /// batch that was being prepared when Auto was turned on) asks (`session.parallel_batch`).
+    /// The call's own start does not count, and the end of the other one frees it.
+    #[tokio::test]
+    async fn a_call_decided_while_another_runs_asks() {
+        let (_tmp, inputs) = auto_world("[auto]\nclassifier = \"rules\"\n");
+        let session = AutoSession::new(None);
+        let signal = CancellationToken::new();
+        let write = json!({"path": "ok.txt", "content": "x"});
+        let call = |id| AutoCall {
+            id,
+            name: "write",
+            input: &write,
+            annotations: None,
+            builtin: true,
+        };
+        assert!(
+            session
+                .decide(call("c0"), &inputs, || None, &signal)
+                .await
+                .allows()
+        );
+        session.on_event("tool_execution_start", Some("c1"));
+        let verdict = session.decide(call("c2"), &inputs, || None, &signal).await;
+        assert_eq!(
+            (verdict.outcome, verdict.rule_id.as_str()),
+            (Outcome::Ask, "session.parallel_batch")
+        );
+        session.on_event("tool_execution_start", Some("c2"));
+        session.on_event("tool_execution_end", Some("c1"));
+        assert!(
+            session
+                .decide(call("c2"), &inputs, || None, &signal)
+                .await
+                .allows()
+        );
+    }
+
+    /// The output limit of a `bash` call that Auto lets run: `[auto] bash_max_output_mb` in
+    /// bytes; a value too large for this machine is the largest limit, not a smaller one.
+    #[tokio::test]
+    async fn an_allowed_bash_call_gets_the_output_limit_of_the_auto_table() {
+        let signal = CancellationToken::new();
+        let ls = json!({"command": "ls"});
+        for (mb, bytes) in [("2", 2 << 20), ("17592186044416", usize::MAX)] {
+            let (_tmp, inputs) = auto_world(&format!(
+                "[auto]\nclassifier = \"rules\"\nbash_max_output_mb = {mb}\n"
+            ));
+            let session = AutoSession::new(None);
+            let call = AutoCall {
+                id: "c1",
+                name: "bash",
+                input: &ls,
+                annotations: None,
+                builtin: true,
+            };
+            assert!(
+                session
+                    .decide(call, &inputs, || None, &signal)
+                    .await
+                    .allows()
+            );
+            let limits = session.limits.take("c1").expect("limits for the call");
+            assert_eq!(limits.max_output_bytes, Some(bytes), "{mb}");
+        }
+    }
+
+    /// The checks before every call (`live_problems`): a relative `PATH` entry, a shell that
+    /// is not bash, and a value of `[auto]` that Auto cannot work with each make a problem.
+    #[test]
+    fn the_live_checks_see_the_path_the_shell_and_the_auto_table() {
+        let (_tmp, inputs) = auto_world("");
+        let config = &inputs.config;
+        let sep = PATH_SEPARATOR;
+        let (good, bash) = if cfg!(windows) {
+            (format!("C:\\bin{sep}C:\\tools"), "C:\\Git\\bin\\bash.exe")
+        } else {
+            (format!("/usr/bin{sep}/bin"), "/usr/bin/bash")
+        };
+        let bash = Some(Path::new(bash));
+        assert!(live_problems_of(config, Some(&good), bash).is_empty());
+        assert_eq!(
+            live_problems_of(config, Some(&format!(".{sep}{good}")), bash).len(),
+            1
+        );
+        assert_eq!(
+            live_problems_of(config, Some(&good), Some(Path::new("/bin/zsh"))),
+            ["The Bash tool runs zsh, not bash."]
+        );
+        let (_tmp, bad) = auto_world("[auto]\nprotected = \"*.pem\"\n");
+        assert!(!bad.config.auto.problems.is_empty());
+        assert_eq!(
+            live_problems_of(&bad.config, Some(&good), bash),
+            bad.config.auto.problems
+        );
+    }
 
     #[test]
     fn path_and_shell_checks_follow_pi_python() {

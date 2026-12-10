@@ -156,6 +156,18 @@ fn is_failure(stop: StopReason) -> bool {
     matches!(stop, StopReason::Error | StopReason::Aborted)
 }
 
+/// The error of a summary call that failed, in the words of `compact_preparation` (Python):
+/// `/compact` shows it to the user after "Compaction failed: ".
+fn summary_failure(stop: StopReason, error_message: Option<&str>) -> String {
+    if stop == StopReason::Aborted {
+        return "Compaction cancelled".into();
+    }
+    let text = error_message
+        .filter(|m| !m.is_empty())
+        .unwrap_or("Unknown error");
+    format!("Summarization failed: {text}")
+}
+
 /// `estimate_context_tokens`: the provider's count at the last assistant message that has one
 /// (and did not fail), plus an estimate of what came after it; all of it estimated when no
 /// message has a count.
@@ -606,8 +618,12 @@ pub async fn compact_preparation(
     let mut last = None;
     while let Some(event) = stream.next().await {
         let terminal = event.is_terminal();
-        if let AssistantEventKind::Error { error_message, .. } = &event.kind {
-            return Err(error_message.clone());
+        if let AssistantEventKind::Error {
+            reason,
+            error_message,
+        } = &event.kind
+        {
+            return Err(summary_failure(*reason, Some(error_message)));
         }
         last = Some(event.partial);
         if terminal {
@@ -616,9 +632,10 @@ pub async fn compact_preparation(
     }
     let message = last.ok_or("the summary stream ended without a message")?;
     if is_failure(message.stop_reason) {
-        return Err(message
-            .error_message
-            .unwrap_or_else(|| "the summary call failed".into()));
+        return Err(summary_failure(
+            message.stop_reason,
+            message.error_message.as_deref(),
+        ));
     }
     let mut summary = assistant_text(&message).trim().to_string();
     if let Some(split) = &preparation.split_turn_summary {

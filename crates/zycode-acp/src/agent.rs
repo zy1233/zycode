@@ -466,6 +466,32 @@ fn slash_command(text: &str) -> Option<(&str, &str)> {
     ))
 }
 
+/// `/compact`: the command that compacts the context now (`_advertise_commands`).
+const COMPACT_COMMAND: &str = "compact";
+const COMPACT_COMMAND_DESCRIPTION: &str =
+    "Summarize older conversation turns to free context space";
+
+/// `/compact [instructions]` as a prompt (`_LITERAL_COMPACT_RE`:
+/// `^\s*/compact(?:\s+(?P<instructions>.*))?$`, any case): `Some` with the instructions
+/// (stripped; `None` when there are none), `None` when the prompt is not this command.
+fn literal_compact(text: &str) -> Option<Option<String>> {
+    let rest = text.trim_start_matches(zycode_safety::pytext::is_space);
+    // The command is ASCII, and no other character matches one of its letters in any case.
+    let name = rest.get(..COMPACT_COMMAND.len() + 1)?;
+    if !name.eq_ignore_ascii_case(&format!("/{COMPACT_COMMAND}")) {
+        return None;
+    }
+    let after = &rest[name.len()..];
+    if after.is_empty() {
+        return Some(None);
+    }
+    if !after.starts_with(zycode_safety::pytext::is_space) {
+        return None;
+    }
+    let instructions = zycode_safety::pytext::strip(after);
+    Some((!instructions.is_empty()).then(|| instructions.to_string()))
+}
+
 /// A string parameter by its ACP name or its snake_case name, trimmed; `None` when blank.
 fn trimmed_param(params: &Value, name: &str, snake: &str) -> Option<String> {
     params
@@ -1820,8 +1846,8 @@ impl Agent {
 
     /// `_advertise_commands`: the commands of the session (`/auto-log`, `/mcp`, then `/goal`,
     /// `/web_search` and `/fetch_url`, in the order their extensions load), then its skills as
-    /// `/skill:<name>` commands, then `/btw` for a client that routes it. The web commands are
-    /// passthrough: the prompt goes to the model as it is, which calls the tool.
+    /// `/skill:<name>` commands, then `/btw` for a client that routes it, then `/compact`. The
+    /// web commands are passthrough: the prompt goes to the model as it is, which calls the tool.
     fn advertise_commands(&self, state: &SessionState) {
         let mut seen: HashSet<String> = HashSet::from([
             LOG_COMMAND.to_string(),
@@ -1869,6 +1895,13 @@ impl Agent {
                 "name": "btw",
                 "description": "Ask a quick side question without polluting the main chat",
                 "input": {"hint": "<question>"},
+            }));
+        }
+        if !seen.contains(COMPACT_COMMAND) {
+            commands.push(json!({
+                "name": COMPACT_COMMAND,
+                "description": COMPACT_COMMAND_DESCRIPTION,
+                "input": {"hint": "[instructions]"},
             }));
         }
         self.update(
@@ -1968,6 +2001,17 @@ impl Agent {
                 &state.id,
                 crate::projection::chunk("agent_message_chunk", LITERAL_BTW_NOTICE, None),
             );
+            return Ok(json!({"stopReason": "end_turn"}));
+        }
+        // `/compact [instructions]`: the context is compacted now. No turn runs, and the prompt
+        // is not written; the user sees what came of it (`harness.compact`).
+        if let Some(instructions) = literal_compact(&text) {
+            let answer = self.compact_now(&state, instructions.as_deref()).await;
+            self.update(
+                &state.id,
+                crate::projection::chunk("agent_message_chunk", &answer, None),
+            );
+            drop(turn);
             return Ok(json!({"stopReason": "end_turn"}));
         }
         // Auto's model step reads what the user typed (never text of the assistant or a tool).
@@ -2082,7 +2126,11 @@ impl Agent {
             last_stop: Mutex::new((StopReason::Stop, None)),
             calls: Mutex::new(Vec::new()),
             compaction: CompactionRun {
-                settings: compaction_settings(&choice, config.auto_compact_enabled(&choice)),
+                settings: compaction_settings(
+                    &choice,
+                    config.auto_compact_enabled(&choice),
+                    config.auto_compact_window,
+                ),
                 model: loop_config.model.clone(),
                 stream_fn: stream_fn.clone(),
                 api_key: loop_config.api_key.clone(),
@@ -2258,6 +2306,102 @@ impl Agent {
         };
         records.extend(state.auto.pending());
         records
+    }
+
+    /// `/compact` (`harness.compact`): the model summarizes the older part of the chat now, with
+    /// the limits of auto-compaction, and a `compaction` entry replaces it. The answer is the
+    /// text for the user: the count before and the summary, or why nothing was done. As in
+    /// Python, the summary call does not end on `session/cancel`.
+    async fn compact_now(&self, state: &Arc<SessionState>, instructions: Option<&str>) -> String {
+        let failed = |error: &dyn std::fmt::Display| format!("Compaction failed: {error}");
+        // Held to the end: the summary is of the branch as it is in the file (X11).
+        let path = state.inner.lock().await.file.path().to_path_buf();
+        let _held = match hold_async(&path, zycode_harness::file_lock::RUN_WAIT).await {
+            Ok(held) => held,
+            Err(busy) => {
+                let who = zycode_harness::file_lock::describe_holder(busy.holder.as_ref());
+                return failed(&format!(
+                    "Session file {} is being written by another process{who}",
+                    busy.path.display()
+                ));
+            }
+        };
+        if let Err(error) = self.take_in_other_writes(state).await {
+            return failed(&error.message);
+        }
+        let config = self.config();
+        let choice = config
+            .choice(&state.model_id())
+            .cloned()
+            .unwrap_or_else(|| config.default_choice().clone());
+        let (model, stream_fn) = self.model_and_stream(&config, &choice, state.thinking());
+        let settings = compaction_settings(
+            &choice,
+            config.auto_compact_enabled(&choice),
+            config.auto_compact_window,
+        );
+        let preparation = {
+            let inner = state.inner.lock().await;
+            prepare_compaction(&inner.file.branch(), &settings)
+        };
+        let Some(preparation) = preparation else {
+            return failed(&"Nothing to compact");
+        };
+        let options = zycode_core::stream::StreamOptions {
+            api_key: choice.api_key(),
+            signal: CancellationToken::new(),
+            session_id: None,
+            reasoning: None,
+            max_retries: 2,
+            temperature: None,
+            max_tokens: None,
+            response_schema: None,
+        };
+        let result = match compact_preparation(
+            &preparation,
+            stream_fn.as_ref(),
+            &model,
+            instructions,
+            options,
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => return failed(&error),
+        };
+        let estimate = {
+            let mut inner = state.inner.lock().await;
+            if let Err(error) = inner.file.append_compaction(
+                &result.summary,
+                &result.first_kept_entry_id,
+                result.tokens_before,
+                &result.details,
+            ) {
+                return failed(&error);
+            }
+            let context = inner.file.build_context().messages;
+            inner.messages = convert_to_llm(&context);
+            estimated_context_tokens(&context)
+        };
+        tracing::info!(session = %state.id, tokens_before = result.tokens_before, "compacted the context (/compact)");
+        // `_context_after_compaction`: only a session that has a count has one to correct.
+        let corrected = {
+            let mut used = state.context_used.lock().unwrap();
+            used.as_mut().map(|used| *used = estimate).is_some()
+        };
+        if corrected {
+            self.send_context_use(state);
+        }
+        let header = format!(
+            "Compacted context ({} tokens before).",
+            result.tokens_before
+        );
+        let summary = zycode_safety::pytext::strip(&result.summary);
+        if summary.is_empty() {
+            header
+        } else {
+            format!("{header}\n\n{summary}")
+        }
     }
 
     /// A command (`/auto-log`, `/mcp`) as a turn of its own (`_try_slash_dispatch`): the user's
@@ -2618,8 +2762,7 @@ struct CompactionRun {
 impl TurnSink {
     /// `_maybe_auto_compact`: when the context is near the window, the model summarizes the
     /// older part and a `compaction` entry replaces it. Best effort, as in Python: a failure
-    /// is logged and the session goes on as it was. One difference: a summary call that fails
-    /// writes nothing (`pi-python` writes the empty text of the failed call as the summary).
+    /// is logged and the session goes on as it was; a summary call that fails writes nothing.
     async fn maybe_auto_compact(&self) {
         let run = &self.compaction;
         // A cancelled turn has no model call left to make (Python's call fails at once).
@@ -2914,4 +3057,31 @@ pub fn config_notes_message(notes: &[String]) -> String {
     let mut lines = vec!["Settings in agent.toml that are not used:".to_string()];
     lines.extend(notes.iter().map(|n| format!("- {n}")));
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::literal_compact;
+
+    /// The answers of `_LITERAL_COMPACT_RE` and `.strip()` in `pi-python` on the same texts.
+    #[test]
+    fn a_literal_compact_is_read_as_python_reads_it() {
+        let some = |s: &str| Some(Some(s.to_string()));
+        let cases: [(&str, Option<Option<String>>); 11] = [
+            ("/compact", Some(None)),
+            ("/compactx", None),
+            (" /Compact  a b ", some("a b")),
+            ("/compact\n", Some(None)),
+            ("/compact\u{1f}foo", some("foo")),
+            ("x /compact", None),
+            ("/compact\u{a0}foo\nbar", some("foo\nbar")),
+            ("\u{2003}/COMPACT", Some(None)),
+            ("/compact \u{200b}", some("\u{200b}")),
+            ("/ compact", None),
+            ("/compact\u{212a}", None),
+        ];
+        for (text, want) in cases {
+            assert_eq!(literal_compact(text), want, "{text:?}");
+        }
+    }
 }

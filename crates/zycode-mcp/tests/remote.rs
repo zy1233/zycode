@@ -253,6 +253,113 @@ async fn a_server_that_comes_back_is_used_again() {
     assert_eq!(state(&manager, "web"), State::Ready);
 }
 
+/// A listener on a port of this machine that counts the connections it gets: the other
+/// origin of the redirect and endpoint tests. It must get none, so the headers of the user
+/// (a token, often) never reach it.
+async fn other_origin() -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = hits.clone();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(socket);
+        }
+    });
+    (port, hits)
+}
+
+/// The redirect policy of Streamable HTTP (plan section 6 item 20): a redirect is followed only
+/// when it keeps the method (307, 308) and the origin. A 302 or 303, and a 307 to another
+/// origin, are not followed: the server does not start, the error names the redirect, and the
+/// other origin gets no request.
+#[tokio::test]
+async fn only_a_redirect_that_keeps_the_method_and_the_origin_is_followed() {
+    let remote = Remote::start("http");
+    let (port, hits) = other_origin().await;
+    let base = format!("http://127.0.0.1:{}", remote.port);
+    let cases = [
+        ("307", "/mcp".to_string(), true),
+        ("308", "/mcp".to_string(), true),
+        ("302", "/mcp".to_string(), false),
+        ("303", "/mcp".to_string(), false),
+        ("307", format!("http://127.0.0.1:{port}/mcp"), false),
+        (
+            "308",
+            format!("http://localhost:{}/mcp", remote.port),
+            false,
+        ),
+    ];
+    for (code, to, followed) in cases {
+        let mut server = remote.client_view("web");
+        server.url = format!("{base}/redirect/{code}?to={to}");
+        let mut lab = Lab::new();
+        let manager = lab.start(vec![server]).await;
+        let web = connection(&manager, "web");
+        if followed {
+            assert_eq!(web.state(), State::Ready, "{code} {to}");
+            assert_eq!(
+                text(&manager, "mcp__web__echo", json!({"text": "via"})).await,
+                "echo: via"
+            );
+        } else {
+            assert_eq!(web.state(), State::Failed, "{code} {to}");
+            let error = web.error().unwrap_or_default();
+            assert!(
+                error.contains(&format!("Redirect response '{code} ")),
+                "{code} {to}: {error}"
+            );
+            assert!(lab.notices()[0].contains("MCP server \"web\" did not start:"));
+        }
+        lab.close().await;
+    }
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// The `endpoint` event of an SSE server must name the origin of the connection (the check of
+/// the MCP SDK's `sse_client`). One for another origin is refused, and that origin gets no
+/// request; a relative one is joined to the connection's URL and used.
+#[tokio::test]
+async fn an_sse_endpoint_of_another_origin_is_refused() {
+    let (port, hits) = other_origin().await;
+    let remote = Remote::start_with(
+        "sse",
+        &[(
+            "PI_MCP_TEST_SSE_ENDPOINT",
+            format!("http://127.0.0.1:{port}/messages/?session_id={{id}}"),
+        )],
+    );
+    let mut lab = Lab::new();
+    let manager = lab.start(vec![remote.client_view("web")]).await;
+    let web = connection(&manager, "web");
+    assert_eq!(web.state(), State::Failed);
+    let error = web.error().unwrap_or_default();
+    assert!(
+        error.contains("Endpoint origin does not match connection origin"),
+        "{error}"
+    );
+    lab.close().await;
+    assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // A relative endpoint (a path of its own) is the same origin.
+    let remote = Remote::start_with(
+        "sse",
+        &[(
+            "PI_MCP_TEST_SSE_ENDPOINT",
+            "messages/?session_id={id}".to_string(),
+        )],
+    );
+    let mut lab = Lab::new();
+    let manager = lab.start(vec![remote.client_view("web")]).await;
+    assert_eq!(state(&manager, "web"), State::Ready);
+    assert_eq!(
+        text(&manager, "mcp__web__echo", json!({"text": "relative"})).await,
+        "echo: relative"
+    );
+    lab.close().await;
+}
+
 // -- Streamable HTTP in more detail -----------------------------------------------------------
 
 #[tokio::test]

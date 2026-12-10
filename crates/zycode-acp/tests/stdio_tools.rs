@@ -1308,6 +1308,69 @@ async fn a_project_question_comes_after_the_response_and_a_yes_is_remembered() {
     assert_eq!(client.close().await, 0);
 }
 
+/// Invariant 9: a yes is about the files that the question described. After it, the agent
+/// checks the project again: files that changed while the question was open are not trusted,
+/// and nothing is saved (`_ask_about_project`; in `pi-python` the test
+/// `test_files_that_change_while_the_question_is_open_are_not_trusted`).
+#[tokio::test]
+async fn files_that_change_while_the_question_is_open_are_not_trusted() {
+    let (mut client, home, work, session, requests) = project_session(
+        json!({"outcome": "selected", "optionId": "trust-project"}),
+        &[],
+    )
+    .await;
+    let prompt_file = work.join(".pi/SYSTEM.md");
+    client.before_answer = Some(Box::new(move |_| {
+        std::fs::write(&prompt_file, "changed prompt\n").unwrap();
+    }));
+    let answer = prompt(&mut client, &session, "hi").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    let questions = client
+        .seen
+        .iter()
+        .filter(|m| m["method"] == "session/request_permission")
+        .count();
+    assert_eq!(questions, 1);
+    // Not trusted: neither the old nor the new prompt file, and no `git` for `<git_status>`.
+    let system = system_prompt_of(&requests.lock().unwrap()[0]);
+    assert!(
+        !system.contains("project prompt") && !system.contains("changed prompt"),
+        "{system}"
+    );
+    assert!(!system.contains("<git_status>"), "{system}");
+    let notice = agent_texts(&client, &session)
+        .into_iter()
+        .find(|t| t.starts_with("Skipped project resources"))
+        .expect("the notice");
+    assert!(
+        notice.contains(
+            "this project's files changed while you were being asked, so your answer was not applied"
+        ),
+        "{notice}"
+    );
+    // Nothing is saved: the next session asks again.
+    let store = std::fs::read_to_string(home.path().join("agent/trust.json")).unwrap_or_default();
+    let key = dunce::canonicalize(&work).unwrap();
+    assert!(
+        !store.contains(&json!(key.to_str().unwrap()).to_string()),
+        "{store}"
+    );
+    client.before_answer = None;
+    client.seen.clear();
+    let second = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let second = second["result"]["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut client, &second, "hi").await;
+    assert!(
+        client
+            .seen
+            .iter()
+            .any(|m| m["method"] == "session/request_permission")
+    );
+    assert_eq!(client.close().await, 0);
+}
+
 #[tokio::test]
 async fn a_declined_project_runs_without_its_files_and_says_so() {
     let (mut client, home, work, session, requests) = project_session(
@@ -1509,6 +1572,8 @@ async fn usage_skills_and_commands_reach_the_client() {
                 {"name": "fetch_url", "description": "Fetch and read the contents of a URL",
                  "input": {"hint": "<args>"}},
                 {"name": "skill:demo", "description": "A demo skill", "input": {"hint": "<args>"}},
+                {"name": "compact", "description": "Summarize older conversation turns to free context space",
+                 "input": {"hint": "[instructions]"}},
             ]})
         ]
     );
@@ -1712,6 +1777,122 @@ async fn a_full_context_is_compacted_at_the_end_of_a_turn() {
     assert!(used[1] > 1600, "{used:?}");
     assert!(used[2] < 1500, "{used:?}");
     assert_eq!(used[3], 605);
+    assert_eq!(client.close().await, 0);
+}
+
+/// `/compact [instructions]` (PR #176 of `pi-python`): no turn runs and the prompt is not
+/// written. An empty chat has nothing to compact (no model call); otherwise the model writes a
+/// summary with the user's instructions, a `compaction` entry replaces the old part, the
+/// client gets the count before and the summary, and the next prompt sees the summary. A
+/// summary call that fails writes nothing and says why.
+#[tokio::test]
+async fn slash_compact_compacts_now() {
+    let long_a = "A".repeat(3000);
+    let long_b = "B".repeat(3000);
+    let small =
+        |text: &str| reply_with_usage(text, json!({"prompt_tokens": 100, "completion_tokens": 5}));
+    let (url, requests) = fake_model(vec![
+        small("one"),
+        small("two"),
+        text_reply("MANUAL SUMMARY"),
+        small("three"),
+        refused_call("no summary today"),
+    ])
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    // A window of 2,000 tokens: the last 666 tokens are kept as they are.
+    std::fs::write(
+        home.path().join("agent.toml"),
+        format!(
+            "permission = \"always-approve\"\n[model]\nprovider = \"openai\"\nid = \"fake-model\"\nbase_url = \"{url}\"\napi_key_env = \"FAKE_KEY\"\ncontext_window = 2000\n[git]\nenabled = false\n"
+        ),
+    )
+    .unwrap();
+    let work = home.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let said = |client: &Client| -> Vec<String> {
+        client
+            .updates("agent_message_chunk")
+            .iter()
+            .map(|u| u["content"]["text"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let answer = prompt(&mut client, &session, "/compact").await;
+    assert_eq!(answer["result"], json!({"stopReason": "end_turn"}));
+    assert_eq!(said(&client), ["Compaction failed: Nothing to compact"]);
+    assert!(requests.lock().unwrap().is_empty(), "no model call");
+
+    prompt(&mut client, &session, &long_a).await;
+    prompt(&mut client, &session, &long_b).await;
+    let counted = client.updates("usage_update").len();
+    let answer = prompt(&mut client, &session, "  /COMPACT  keep the names\n").await;
+    assert_eq!(answer["result"], json!({"stopReason": "end_turn"}));
+    let seen = requests.lock().unwrap().clone();
+    assert_eq!(seen.len(), 3, "two turns and the summary");
+    assert_eq!(
+        system_prompt_of(&seen[2]),
+        zycode_harness::compaction::COMPACTION_SYSTEM_PROMPT
+    );
+    let summarized = user_texts_of(&seen[2]).join("\n");
+    assert!(summarized.contains("keep the names"), "{summarized}");
+    assert!(summarized.contains("AAAA") && !summarized.contains("BBBB"));
+    let entries = session_entries(home.path());
+    let compaction = entries
+        .iter()
+        .find(|e| e["type"] == "compaction")
+        .expect("a compaction entry");
+    let summary = compaction["summary"].as_str().unwrap();
+    assert!(summary.starts_with("MANUAL SUMMARY"), "{summary}");
+    assert_eq!(
+        said(&client).last().unwrap(),
+        &format!(
+            "Compacted context ({} tokens before).\n\n{summary}",
+            compaction["tokensBefore"]
+        )
+    );
+    assert!(
+        entries
+            .iter()
+            .all(|e| !e.to_string().to_lowercase().contains("/compact")),
+        "the command is not written"
+    );
+    // The count falls to the estimate of what is left.
+    let used = client.updates("usage_update");
+    assert_eq!(used.len(), counted + 1);
+    assert!(used[counted]["used"].as_u64().unwrap() < 1500, "{used:?}");
+
+    // The next prompt sees the summary and the kept turn.
+    prompt(&mut client, &session, "after").await;
+    let next = user_texts_of(&requests.lock().unwrap()[3]);
+    assert_eq!(
+        next[0],
+        format!(
+            "{}{summary}\n",
+            zycode_harness::session::COMPACTION_SUMMARY_PREFIX
+        )
+    );
+    assert_eq!(next[1], long_b);
+
+    // A summary call that fails: nothing written, and the user learns why.
+    let before = session_entries(home.path()).len();
+    let answer = prompt(&mut client, &session, "/compact").await;
+    assert_eq!(answer["result"], json!({"stopReason": "end_turn"}));
+    let last = said(&client).last().unwrap().clone();
+    assert!(
+        last.starts_with("Compaction failed: Summarization failed: ")
+            && last.contains("no summary today"),
+        "{last}"
+    );
+    assert_eq!(session_entries(home.path()).len(), before);
     assert_eq!(client.close().await, 0);
 }
 
@@ -1934,7 +2115,15 @@ async fn a_side_question_is_answered_while_a_turn_runs_and_is_not_written() {
         .collect();
     assert_eq!(
         names,
-        ["auto-log", "mcp", "goal", "web_search", "fetch_url", "btw"]
+        [
+            "auto-log",
+            "mcp",
+            "goal",
+            "web_search",
+            "fetch_url",
+            "btw",
+            "compact"
+        ]
     );
 
     start_prompt(&mut client, 99, &session, "go").await;
@@ -2280,6 +2469,193 @@ async fn a_bash_call_that_auto_allowed_stops_at_the_time_limit() {
     let second = requests.lock().unwrap()[1].to_string();
     assert!(second.contains("Command timed out after"), "{second}");
     assert_eq!(client.close().await, 0);
+}
+
+/// One Auto session with one call of the model (`name`, `arguments`) and the client refusing
+/// every question: `extra` goes at the end of `agent.toml`, `env` to the agent, and `prepare`
+/// makes files in the project first.
+struct AutoRun {
+    questions: Vec<Value>,
+    records: Vec<Value>,
+    requests: Vec<Value>,
+    project: std::path::PathBuf,
+    _tmp: tempfile::TempDir,
+}
+
+async fn auto_run(
+    name: &str,
+    arguments: Value,
+    extra: &str,
+    env: &[(&str, &str)],
+    prepare: impl FnOnce(&Path),
+) -> AutoRun {
+    let call = sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_x", "function": {"name": name, "arguments": arguments.to_string()}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ]);
+    let (url, requests) = fake_model(vec![call, text_reply("done")]).await;
+    let (tmp, home, project) = auto_folders(&url, "ask", extra);
+    prepare(&project);
+    let mut client = Client::spawn_with_env(&home, json!({"outcome": "cancelled"}), env);
+    let session = auto_session(&mut client, &project, json!({"autoMode": true})).await;
+    prompt(&mut client, &session, "go").await;
+    let questions = asked(&client);
+    assert_eq!(client.close().await, 0);
+    let records = auto_records(&home);
+    let requests = requests.lock().unwrap().clone();
+    AutoRun {
+        questions,
+        records,
+        requests,
+        project,
+        _tmp: tmp,
+    }
+}
+
+impl AutoRun {
+    /// The one call asked the user, with this rule; the question's title names the tool.
+    fn asked_by(&self, tool: &str, rule_id: &str) {
+        assert_eq!(self.records.len(), 1, "{:?}", self.records);
+        let record = &self.records[0];
+        assert_eq!(
+            (record["outcome"].as_str(), record["rule_id"].as_str()),
+            (Some("ask"), Some(rule_id)),
+            "{record}"
+        );
+        assert_eq!(self.questions.len(), 1, "{:?}", self.questions);
+        let title = self.questions[0]["params"]["toolCall"]["title"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(title.starts_with(&format!("{tool} (Auto: ")), "{title}");
+    }
+}
+
+const RULES_ONLY: &str = "[auto]\nclassifier = \"rules\"\n";
+
+/// Invariant 9: what `AutoSession` gives to the rules (`make_context`). The protected globs
+/// of the agent (a CI workflow), those of the user (`[auto] protected`), and the files that a
+/// project gates for trust (its folder of skills, here in a trusted project) ask; a plain file
+/// of the project does not.
+#[tokio::test]
+async fn auto_protects_the_default_globs_the_users_globs_and_the_gated_files() {
+    let write = |path: &str| json!({"path": path, "content": "x"});
+    let plain = auto_run("write", write("ok.txt"), RULES_ONLY, &[], |_| {}).await;
+    assert!(plain.questions.is_empty(), "{:?}", plain.questions);
+    assert_eq!(plain.records[0]["outcome"], "allow");
+    assert!(plain.project.join("ok.txt").exists());
+
+    let workflow = auto_run(
+        "write",
+        write(".github/workflows/ci.yml"),
+        RULES_ONLY,
+        &[],
+        |_| {},
+    )
+    .await;
+    workflow.asked_by("write", "path.protected_glob");
+    assert!(!workflow.project.join(".github/workflows/ci.yml").exists());
+
+    let users = auto_run(
+        "write",
+        write("keys/a.secret"),
+        &format!("{RULES_ONLY}protected = [\"*.secret\"]\n"),
+        &[],
+        |_| {},
+    )
+    .await;
+    users.asked_by("write", "path.protected_glob");
+
+    // A folder of skills that the project gives (`[skills] paths` relative to it): a resource
+    // of the project that waits for trust, outside `.pi` (which the rules protect anyway).
+    let gated = auto_run(
+        "write",
+        write("skills/demo/SKILL.md"),
+        &format!("{RULES_ONLY}[skills]\npaths = [\"skills\"]\n"),
+        &[("PI_TRUST_PROJECT_EXTENSIONS", "1")],
+        |project| {
+            let skill = project.join("skills/demo");
+            std::fs::create_dir_all(&skill).unwrap();
+            std::fs::write(
+                skill.join("SKILL.md"),
+                "---\nname: demo\ndescription: d\n---\nbody\n",
+            )
+            .unwrap();
+        },
+    )
+    .await;
+    gated.asked_by("write", "path.gated_resource");
+}
+
+/// Invariant 9: in a project that is not trusted, a command that runs the project's code asks,
+/// and the question says why (`project_trusted` of the rules comes from the session's trust).
+#[tokio::test]
+async fn auto_asks_before_it_runs_the_code_of_an_untrusted_project() {
+    let run = auto_run(
+        "bash",
+        json!({"command": "cargo test"}),
+        &format!("{RULES_ONLY}[extensions]\ndefault_project_trust = \"never\"\n"),
+        &[],
+        |project| {
+            std::fs::create_dir_all(project.join(".pi")).unwrap();
+            std::fs::write(project.join(".pi/SYSTEM.md"), "project prompt\n").unwrap();
+        },
+    )
+    .await;
+    run.asked_by("bash", "bash.untrusted_project_code");
+    let title = run.questions[0]["params"]["toolCall"]["title"]
+        .as_str()
+        .unwrap();
+    assert!(
+        title.contains("runs code of an untrusted project"),
+        "{title}"
+    );
+}
+
+/// Invariants 9b and 9d: the checks of the session. A relative entry in `PATH`, or a value
+/// of `[auto]` that Auto cannot work with, makes every call ask (`session.check_failed`), also
+/// a write that would run.
+#[tokio::test]
+async fn a_session_check_that_fails_makes_every_call_ask() {
+    let write = json!({"path": "ok.txt", "content": "x"});
+    let bad_table = auto_run(
+        "write",
+        write.clone(),
+        &format!("{RULES_ONLY}protected = \"*.pem\"\n"),
+        &[],
+        |_| {},
+    )
+    .await;
+    bad_table.asked_by("write", "session.check_failed");
+    assert!(!bad_table.project.join("ok.txt").exists());
+    if cfg!(unix) {
+        let path = std::env::var("PATH").unwrap_or_default();
+        let relative = format!(".:{path}");
+        let bad_path = auto_run("write", write, RULES_ONLY, &[("PATH", &relative)], |_| {}).await;
+        bad_path.asked_by("write", "session.check_failed");
+    }
+}
+
+/// `[auto] classifier = "rules"`: a command that the rules cannot prove asks the user
+/// (`pipeline.unclear`), and no request goes to a model.
+#[tokio::test]
+async fn the_rules_only_mode_asks_and_calls_no_model() {
+    // A trusted project: the command is not refused as code of an untrusted project.
+    let run = auto_run(
+        "bash",
+        json!({"command": "python3 run.py"}),
+        RULES_ONLY,
+        &[("PI_TRUST_PROJECT_EXTENSIONS", "1")],
+        |_| {},
+    )
+    .await;
+    run.asked_by("bash", "pipeline.unclear");
+    assert_eq!(run.requests.len(), 2, "the turn and the one after the call");
+    assert!(
+        run.requests
+            .iter()
+            .all(|r| r["messages"][0]["content"] != zycode_safety::classifier::POLICY)
+    );
 }
 
 /// A `bash` call that the rules leave open, judged by the model step with `answer`.

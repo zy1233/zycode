@@ -13,7 +13,8 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
-/// Answers each request with the next SSE body; records the request bodies.
+/// Answers each request with the next SSE body; records the request bodies. A body that starts
+/// with `HTTP/` is a whole answer and goes out as it is (a failed call, say).
 pub async fn fake_model(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -51,10 +52,14 @@ pub async fn fake_model(bodies: Vec<String>) -> (String, Arc<Mutex<Vec<Value>>>)
                 .lock()
                 .unwrap()
                 .push(serde_json::from_slice(&buf[start..start + len]).unwrap());
-            let reply = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
+            let reply = if body.starts_with("HTTP/") {
+                body
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            };
             socket.write_all(reply.as_bytes()).await.unwrap();
             let _ = socket.shutdown().await;
         }
@@ -76,9 +81,21 @@ pub fn write_call(path: &str, content: &str) -> String {
     ])
 }
 
+/// A call that the server refuses with status 400 (not retried).
+pub fn refused_call(message: &str) -> String {
+    let body = json!({"error": {"message": message}}).to_string();
+    format!(
+        "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 pub fn text_reply(text: &str) -> String {
     sse(&[json!({"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]})])
 }
+
+/// Runs before the client answers a permission request; it gets the request.
+pub type BeforeAnswer = Box<dyn FnMut(&Value) + Send>;
 
 pub struct Client {
     pub child: Child,
@@ -89,6 +106,8 @@ pub struct Client {
     pub seen: Vec<Value>,
     /// The answer to `session/request_permission`.
     pub permission_answer: Value,
+    /// Runs with each `session/request_permission`, before the answer goes out.
+    pub before_answer: Option<BeforeAnswer>,
 }
 
 impl Client {
@@ -119,6 +138,7 @@ impl Client {
             next_id: 0,
             seen: Vec::new(),
             permission_answer,
+            before_answer: None,
         }
     }
 
@@ -142,6 +162,9 @@ impl Client {
             let message: Value = serde_json::from_str(&line).unwrap();
             self.seen.push(message.clone());
             if message["method"] == "session/request_permission" {
+                if let Some(before) = self.before_answer.as_mut() {
+                    before(&message);
+                }
                 let answer = json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self.permission_answer}});
                 self.send(answer).await;
                 continue;

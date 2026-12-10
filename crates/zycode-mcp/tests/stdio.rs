@@ -17,6 +17,22 @@ fn mock() -> zycode_mcp::ClientMcpServer {
 
 // -- connecting and registering ----------------------------------------------------------------
 
+/// A time limit too large for a `Duration` (`PI_MCP_STARTUP_TIMEOUT=1e30`, which `pi-python`
+/// takes) is no limit: the server starts and its tools answer.
+#[tokio::test]
+async fn a_huge_time_limit_is_no_limit() {
+    let mut lab = Lab::new();
+    let manager = lab
+        .start_with(vec![mock()], settings(1e30, 1e300), true)
+        .await;
+    assert_eq!(state(&manager, "mock"), State::Ready);
+    assert_eq!(
+        text(&manager, "mcp__mock__echo", json!({"text": "hi"})).await,
+        "echo: hi"
+    );
+    lab.close().await;
+}
+
 #[tokio::test]
 async fn each_tool_of_the_server_is_registered_with_a_prefixed_name() {
     let mut lab = Lab::new();

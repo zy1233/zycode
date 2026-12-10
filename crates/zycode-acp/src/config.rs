@@ -124,6 +124,9 @@ pub struct AgentConfig {
     /// `auto_compact`: whether the agent compacts by itself; `None` lets
     /// [`AgentConfig::auto_compact_enabled`] decide.
     pub auto_compact: Option<bool>,
+    /// `auto_compact_window`: the most context, in tokens, before compaction, whatever the
+    /// window of the model ([`compaction_settings`]).
+    pub auto_compact_window: Option<u64>,
     /// `[skills] paths` (or `dirs`): folders of skills; a relative entry is the project's.
     pub skills_dirs: Vec<String>,
     /// `[skills] include_builtin`.
@@ -447,23 +450,40 @@ fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
 /// A session with `max_turns` of this many or more compacts by itself (`factory.py`).
 pub const AUTO_COMPACT_MIN_TURNS: u32 = 30;
 
-/// `compaction_settings`: the defaults keep 16,384 tokens free and the last 20,000 tokens as
-/// they are, which fits a window of about 64,000 tokens or more. For a choice with a declared
-/// window the two numbers are cut to a quarter and a third of it; a choice with no window
-/// keeps the defaults (its window is the placeholder of the core).
-pub fn compaction_settings(choice: &ModelChoice, auto_compact: bool) -> CompactionSettings {
+/// Where compaction starts, as `factory.py` has it (from Claude Code, 2026-12): the context is
+/// compacted when it reaches the auto-compact window less the room for the model's answer
+/// (20,000 tokens) and a buffer (13,000 tokens). The auto-compact window is the model's window,
+/// but at most 400,000 tokens; `auto_compact_window` in agent.toml changes that most.
+pub const AUTO_COMPACT_WINDOW: u64 = 400_000;
+pub const AUTO_COMPACT_RESERVE: u64 = 20_000 + 13_000;
+/// The largest `auto_compact_window` that agent.toml can give (`MAX_CONTEXT_WINDOW`).
+pub const MAX_CONTEXT_WINDOW: i64 = 1_000_000_000;
+
+/// `compaction_settings`: compaction starts when the context is larger than the auto-compact
+/// window (the model's window, at most `auto_compact_window`, else [`AUTO_COMPACT_WINDOW`]) less
+/// [`AUTO_COMPACT_RESERVE`]: 167,000 tokens of a 200,000-token window, about 367,000 of a
+/// 1,000,000-token window. A small window keeps a share of itself instead: at most a quarter of
+/// it stays free, and at most a third is kept as it is (`keep_recent_tokens`, 20,000 or less).
+/// A choice with no window uses the placeholder window of the core, as `pi-python` does.
+pub fn compaction_settings(
+    choice: &ModelChoice,
+    auto_compact: bool,
+    auto_compact_window: Option<u64>,
+) -> CompactionSettings {
     let defaults = CompactionSettings::default();
-    match choice.context_window {
-        None => CompactionSettings {
-            auto_compact,
-            ..defaults
-        },
-        Some(window) => CompactionSettings {
-            auto_compact,
-            reserve_tokens: defaults.reserve_tokens.min(window / 4).max(1),
-            keep_recent_tokens: defaults.keep_recent_tokens.min(window / 3).max(1),
-            ..defaults
-        },
+    let window = choice
+        .context_window
+        .unwrap_or_else(|| Model::new(MOCK_PROVIDER, "m").context_window);
+    let compact_window = window.min(auto_compact_window.unwrap_or(AUTO_COMPACT_WINDOW));
+    let start = compact_window
+        .saturating_sub(AUTO_COMPACT_RESERVE.min(compact_window / 4))
+        .max(1);
+    CompactionSettings {
+        auto_compact,
+        // The harness compacts when the context is larger than `window - reserve_tokens`.
+        reserve_tokens: window.saturating_sub(start).max(1),
+        keep_recent_tokens: defaults.keep_recent_tokens.min(compact_window / 3).max(1),
+        ..defaults
     }
 }
 
@@ -769,7 +789,8 @@ pub fn load_config(home: &Path) -> AgentConfig {
         }
     }
     let max_turns = match table.get("max_turns") {
-        Some(Toml::Integer(n)) if *n > 0 => Some(*n as u32),
+        // A number too large for a `u32` is a limit that a session never reaches.
+        Some(Toml::Integer(n)) if *n > 0 => u32::try_from(*n).ok(),
         _ => None,
     };
     let auto_compact = match table.get("auto_compact") {
@@ -779,6 +800,22 @@ pub fn load_config(home: &Path) -> AgentConfig {
             notes.push(
                 "auto_compact in agent.toml must be true or false, and it is ignored.".into(),
             );
+            None
+        }
+    };
+    // A float with no fraction counts as the whole number, as `pi-python` reads it.
+    let auto_compact_window = match table.get("auto_compact_window") {
+        None => None,
+        Some(Toml::Integer(n)) if (1..=MAX_CONTEXT_WINDOW).contains(n) => Some(*n as u64),
+        Some(Toml::Float(f))
+            if f.fract() == 0.0 && *f >= 1.0 && *f <= MAX_CONTEXT_WINDOW as f64 =>
+        {
+            Some(*f as u64)
+        }
+        Some(_) => {
+            notes.push(format!(
+                "auto_compact_window in agent.toml must be a whole number of tokens from 1 to {MAX_CONTEXT_WINDOW}, and it is ignored."
+            ));
             None
         }
     };
@@ -836,6 +873,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         thinking_level,
         max_turns,
         auto_compact,
+        auto_compact_window,
         skills_dirs,
         include_builtin_skills,
         no_context_files: as_bool(prompt.get("no_context_files"), false),
@@ -990,6 +1028,12 @@ id = "c"
     }
 
     #[test]
+    fn a_max_turns_too_large_for_the_type_is_no_limit() {
+        assert_eq!(config_of("max_turns = 5\n").max_turns, Some(5));
+        assert_eq!(config_of("max_turns = 4294967296\n").max_turns, None);
+    }
+
+    #[test]
     fn values_that_are_not_used_are_noted() {
         let config = config_of("permission = \"bogus\"\nthinking_level = \"bogus\"\n");
         assert_eq!(config.permission, PermissionMode::Ask);
@@ -1055,21 +1099,45 @@ id = "c"
         assert!(noted.notes.contains(
             &"auto_compact in agent.toml must be true or false, and it is ignored.".into()
         ));
-        for (window, reserve, keep) in [
-            (None, 16_384, 20_000),
-            (Some(2000), 500, 666),
-            (Some(100_000), 16_384, 20_000),
-            (Some(3), 1, 1),
+        // The numbers `pi-python` gives (`factory.compaction_settings`): compaction starts at
+        // 167,000 tokens of a 200,000-token window and at 367,000 of a 1,000,000-token window.
+        for (window, most, reserve, keep) in [
+            (None, None, 32_000, 20_000),
+            (Some(2000), None, 500, 666),
+            (Some(3), None, 1, 1),
+            (Some(10_000), None, 2_500, 3_333),
+            (Some(100_000), None, 25_000, 20_000),
+            (Some(132_000), None, 33_000, 20_000),
+            (Some(200_000), None, 33_000, 20_000),
+            (Some(1_000_000), None, 633_000, 20_000),
+            (Some(1_000_000), Some(50_000), 962_500, 16_666),
+            (Some(200_000), Some(500_000), 33_000, 20_000),
         ] {
             let mut choice = config_of(model).default_choice().clone();
             choice.context_window = window;
-            let settings = compaction_settings(&choice, true);
+            let settings = compaction_settings(&choice, true, most);
             assert_eq!(
                 (settings.reserve_tokens, settings.keep_recent_tokens),
                 (reserve, keep),
-                "{window:?}"
+                "{window:?} {most:?}"
             );
             assert!(settings.auto_compact && settings.enabled);
+        }
+        assert_eq!(
+            config_of("auto_compact_window = 50000\n").auto_compact_window,
+            Some(50_000)
+        );
+        assert_eq!(
+            config_of("auto_compact_window = 50000.0\n").auto_compact_window,
+            Some(50_000)
+        );
+        let note = "auto_compact_window in agent.toml must be a whole number of tokens from 1 to 1000000000, and it is ignored.";
+        for bad in ["0", "-5", "1.5", "true", "\"9\"", "1000000001", "nan"] {
+            let config = config_of(&format!(
+                "auto_compact = true\nauto_compact_window = {bad}\n"
+            ));
+            assert_eq!(config.auto_compact_window, None, "{bad}");
+            assert_eq!(config.notes, vec![note.to_string()], "{bad}");
         }
     }
     /// `[auto]` as `pi-python` reads it (`_auto_config`), with the same notes and problems.

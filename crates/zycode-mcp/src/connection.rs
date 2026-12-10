@@ -247,7 +247,9 @@ impl ServerConnection {
         let mut failure: Option<String> = None;
         let mut peer: Option<Arc<Peer>> = None;
         // `initialize` and the tool list, with a time limit; told to stop meanwhile: `None`.
-        let limit = Duration::from_secs_f64(self.settings.startup_timeout);
+        // A value too large for a `Duration` is no limit (`PI_MCP_STARTUP_TIMEOUT=1e30`).
+        let limit =
+            Duration::try_from_secs_f64(self.settings.startup_timeout).unwrap_or(Duration::MAX);
         let start_up = async {
             let opened =
                 Peer::connect(|core| open(&self.server, core, self.cwd.as_deref(), log)).await?;
@@ -547,7 +549,8 @@ impl ServerConnection {
             let Some(peer) = peer else {
                 return Err(format!("MCP server \"{name}\" is not connected (ready)."));
             };
-            let timeout = Duration::from_secs_f64(self.settings.call_timeout);
+            let timeout =
+                Duration::try_from_secs_f64(self.settings.call_timeout).unwrap_or(Duration::MAX);
             let outcome = tokio::select! {
                 biased;
                 result = peer.call_tool(tool, arguments.clone()) => result,
