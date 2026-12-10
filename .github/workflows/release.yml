@@ -470,11 +470,12 @@ jobs:
   # version twice: scripts/publish_crates.py skips the crates that have this version already, so
   # a second run continues where a failed one stopped.
   #
-  # Trusted Publishing: the job gets a short-lived token from crates.io with the OIDC token of
-  # GitHub (`id-token: write`), and the repository keeps no secret. crates.io sets a trusted
-  # publisher only for a crate that exists, so the first version of each crate needs an API
-  # token: save it as the secret CARGO_REGISTRY_TOKEN of the environment `crates-io` for that one
-  # release, then delete it. While the secret is set, the job uses it and not Trusted Publishing.
+  # The job publishes with an API token of crates.io: the secret CARGO_REGISTRY_TOKEN of the
+  # GitHub environment `crates-io`. There is no Trusted Publishing, so a new crate needs no set-up
+  # on crates.io (the owner's decision of 2026-12-10). The token needs the scopes publish-new and
+  # publish-update; if it names crates, it must match each published crate (`zycode-pi*`). A
+  # token can expire. Then the upload fails: save a new token and re-run the job, which continues
+  # where it stopped. With no token, scripts/publish_crates.py stops and publishes nothing.
   publish-crates:
     name: Publish to crates.io
     needs: [package-crates, github-release]
@@ -484,25 +485,13 @@ jobs:
     environment: crates-io
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Is a first-release token set?
-        id: first
-        env:
-          HAS_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
-        run: echo "token=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
-
-      - name: Get a token from crates.io (Trusted Publishing)
-        if: steps.first.outputs.token != 'true'
-        id: auth
-        uses: rust-lang/crates-io-auth-action@v1
-
       - name: Publish the crates
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: python3 scripts/publish_crates.py --tag "$GITHUB_REF_NAME"

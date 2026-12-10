@@ -222,8 +222,12 @@ def test_crates_are_published_only_for_a_tag_and_after_the_github_release():
     job = _job("publish-crates")
     assert "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')" in job
     assert "needs: [package-crates, github-release]" in job
-    assert "id-token: write" in job
-    assert "rust-lang/crates-io-auth-action@v1" in job
+    # The owner's decision of 2026-12-10: publish with the API token of the environment
+    # `crates-io`, and no Trusted Publishing (a new crate needs no set-up on crates.io).
+    assert "environment: crates-io" in job
+    assert "CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}" in job
+    assert "id-token" not in job
+    assert "crates-io-auth-action" not in job
     assert 'python3 scripts/publish_crates.py --tag "$GITHUB_REF_NAME"' in job
 
 
