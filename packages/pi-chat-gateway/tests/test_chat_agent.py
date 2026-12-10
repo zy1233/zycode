@@ -504,3 +504,81 @@ async def test_an_image_over_the_limit_is_left_out_and_said(home: Path, project:
         await platform.say("look", images=(ImageRef("om_img", "big"),))
         await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
         assert T("image_too_large", limit=0) in notices_text(platform)
+
+
+async def test_a_long_request_puts_its_full_text_above_the_card(home: Path, project: Path):
+    """Review of PR 158, finding 40 (a): the card says where the full text is, and it is there."""
+    content = "\n".join(f"line {n} of a long file" for n in range(3000))
+    config = make_config(home, project)
+    async with running_gateway(
+        config, command=tool_agent_command(), agent_env=_write_call("long.txt", content)
+    ) as (_, platform):
+        await platform.say("write the long file")
+        await platform.wait_for(lambda: _approval(platform) is not None, 120)
+        card = _approval(platform)
+        assert T("approval_full_above") in card.text
+        index = platform.sent.index(card)
+        parts = [
+            s
+            for s in platform.sent[:index]
+            if T("approval_full_part", index=1, total=1)[:4] in s.card.title
+        ]
+        assert parts, "the full text comes before the card"
+        assert not any(
+            T("approval_full_part", index=1, total=1)[:4] in s.card.title
+            for s in platform.sent[index + 1 :]
+        )
+        await platform.tap(card.message_id, T("btn_reject"))
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+
+
+async def test_an_approval_card_that_cannot_be_posted_is_a_refusal_that_is_said(
+    home: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Review of PR 158, finding 40 (b); the audit line has no credential (item 16)."""
+    name = f"{SECRET}.txt"
+    config = make_config(home, project)
+    async with running_gateway(
+        config, command=tool_agent_command(), agent_env=_write_call(name, "x")
+    ) as (gateway, platform):
+        send = platform.send_card
+
+        async def failing(chat, card, *, reply_to=""):
+            if card.buttons:
+                raise RuntimeError("the platform said no")
+            return await send(chat, card, reply_to=reply_to)
+
+        monkeypatch.setattr(platform, "send_card", failing)
+        await platform.say("write the file")
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        assert T("approval_not_posted") in notices_text(platform)
+        assert not (project / name).exists()
+        log = (home / "chat" / "audit.log").read_text(encoding="utf-8")
+        assert "approval_not_posted" in log and SECRET not in log
+        assert not gateway.broker.open_for(next(iter(gateway.runners)))
+
+
+async def test_strangers_leave_one_audit_line_an_hour_and_no_dedupe_row(home: Path, project: Path):
+    """Review of PR 158, item 16."""
+    config = make_config(home, project)
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        ids = [await platform.say(f"hello {n}", user="ou_someone") for n in range(5)]
+        lines = (home / "chat" / "audit.log").read_text(encoding="utf-8").splitlines()
+        assert sum('"ignored"' in line for line in lines) == 1
+        # The dedupe table took nothing of theirs: their event ids are still new to it.
+        assert gateway.store.first_time(f"fake:ev_{ids[0]}", 0.0)
+
+
+def test_the_audit_log_keeps_one_older_file(tmp_path: Path):
+    from pi_chat_gateway.audit import AuditLog
+
+    log = AuditLog(tmp_path, max_bytes=300)
+    for n in range(20):
+        log.write("event", n=n)
+    assert log.path.stat().st_size <= 300
+    older = log.path.with_name("audit.log.1")
+    assert older.exists() and older.stat().st_size <= 300
+    assert '"n":19' in log.path.read_text(encoding="utf-8")

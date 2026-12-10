@@ -739,7 +739,22 @@ class SessionRunner:
         )
         pending.detail = detail
         try:
-            await self._post_approval(pending)
+            try:
+                await self._post_approval(pending)
+            except Exception as exc:
+                # No card, so nobody can answer: the request is refused (fail closed), and the
+                # chat and the audit log say so (review of PR 158, finding 40 (b)).
+                logger.warning("posting an approval card failed", exc_info=True)
+                self.s.broker.cancel(pending.request_id)
+                self.s.audit.write(
+                    "approval_not_posted",
+                    platform=self.key.platform,
+                    session=self.session_id,
+                    tool=preview(self.s.redact(title), 120),
+                    error=type(exc).__name__,
+                )
+                await self.notify(self.t("approval_not_posted"), color="red")
+                return trust.refuse(options)
             if self.view is not None:
                 self.view.waiting()
                 if self.throttle is not None:
@@ -757,7 +772,7 @@ class SessionRunner:
             "approval",
             platform=self.key.platform,
             session=self.session_id,
-            tool=preview(title, 120),
+            tool=preview(self.s.redact(title), 120),
             outcome=pending.resolution.value if pending.resolution else "",
             actor=pending.actor,
         )

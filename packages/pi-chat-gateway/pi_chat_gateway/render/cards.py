@@ -284,7 +284,7 @@ def approval_cards(
     blocks = [pieces[0]]
     extra_cards: list[Card] = []
     if len(pieces) > 1:
-        blocks.append(t("approval_full_below"))
+        blocks.append(t("approval_full_above"))
         for index, piece in enumerate(pieces, start=1):
             extra_cards.append(
                 Card(

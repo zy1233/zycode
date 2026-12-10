@@ -50,6 +50,7 @@ from .texts import Texts
 logger = logging.getLogger(__name__)
 
 HOUSEKEEPING_SECONDS = 60.0
+IGNORED_EVERY = 3600.0  # one ``ignored`` audit line per sender and chat in this time
 RESUME_LIST_LIMIT = 10
 
 
@@ -110,6 +111,7 @@ class Gateway:
         self._dm_projects: dict[tuple[str, str], str] = {}
         self._background: set[asyncio.Task[Any]] = set()
         self._stopped = asyncio.Event()
+        self._ignored: dict[tuple[str, str, str], float] = {}
 
     # -- life cycle ----------------------------------------------------------------------------
 
@@ -175,26 +177,25 @@ class Gateway:
             logger.exception("handling a message failed")
 
     async def _on_message(self, message: InboundMessage) -> None:
-        if not self.store.first_time(
-            f"{message.platform}:{message.event_id or message.message_id}", time.time()
-        ):
-            return
         adapter = self.adapters.get(message.platform)
         if adapter is None:
             return
         command = parse_command(message.text)
-        if command is not None and command.name == "pair":
-            await self._pair(adapter, message, command.arg)
-            return
         sender = Sender(message.platform, message.tenant, message.sender_id)
-        if not self.auth.may_talk(sender, message.chat.chat_id, is_dm=message.chat.is_dm):
-            self.audit.write(
-                "ignored",
-                platform=message.platform,
-                user=message.sender_id,
-                chat=message.chat.chat_id,
-                reason="not allowed",
-            )
+        pairing = command is not None and command.name == "pair"
+        if not pairing and not self.auth.may_talk(
+            sender, message.chat.chat_id, is_dm=message.chat.is_dm
+        ):
+            # Before the dedupe: what strangers send fills no table (review of PR 158, item 16).
+            self._audit_ignored(message)
+            return
+        if not self.store.first_time(
+            f"{message.platform}:{message.event_id or message.message_id}", time.time()
+        ):
+            return
+        if pairing:
+            assert command is not None
+            await self._pair(adapter, message, command.arg)
             return
         if not message.chat.is_dm and not message.mentions_bot:
             return
@@ -219,6 +220,24 @@ class Gateway:
         blocks = await self._blocks(runner, adapter, message)
         if blocks:
             await runner.submit(blocks, message.message_id, message.text, sender=sender)
+
+    def _audit_ignored(self, message: InboundMessage) -> None:
+        """One ``ignored`` line per sender and chat an hour, not one per message: a stranger in
+        a busy group would fill the log (review of PR 158, item 16)."""
+        key = (message.platform, message.sender_id, message.chat.chat_id)
+        now = time.monotonic()
+        if now - self._ignored.get(key, -IGNORED_EVERY) < IGNORED_EVERY:
+            return
+        if len(self._ignored) > 4096:
+            self._ignored = {k: v for k, v in self._ignored.items() if now - v < IGNORED_EVERY}
+        self._ignored[key] = now
+        self.audit.write(
+            "ignored",
+            platform=message.platform,
+            user=message.sender_id,
+            chat=message.chat.chat_id,
+            reason="not allowed",
+        )
 
     async def _pair(self, adapter: PlatformAdapter, message: InboundMessage, code: str) -> None:
         chat = message.chat

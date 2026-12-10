@@ -314,14 +314,16 @@ In the WeCom admin console, create a smart bot (智能机器人) in API mode wit
 connection** (长连接), copy its Bot ID and Secret, set who may use it (可见范围), and add it to a
 group that you list under `[[channels]]` (the group's `chatid`). Send the bot a message first: it
 can write only to a chat that wrote to it. One bot keeps one long connection, so run one gateway
-per bot (a second one takes the connection over, and the first logs it).
+per bot (a second one takes the connection over; the first logs an error and stops using WeCom
+until it is restarted, so that the two do not push each other off for ever).
 
 How the gateway uses WeCom, by the platform's rules (its long-connection docs, read 2026-11-29):
 
 - A reply goes to the last message of the chat (for 24 hours); without one the gateway sends
   proactively. A turn card is a stream reply (the whole text in each frame, 20,000 bytes at
-  most), updated every 2.5 s: replies and proactive messages share 30 a minute per chat. A
-  stream ends after 10 minutes, so a longer turn goes on in a new message.
+  most), updated every 4 s: replies and proactive messages share 30 a minute per chat. The doc
+  says a stream ends after 10 minutes (other sources say about 6), so the gateway ends it after
+  5 minutes, and a longer turn goes on in a new message.
 - The result is the last message. A stream changes its own message in place, so a message that
   the gateway sends after it (an approval, the line of a queued steer, the line of a closed
   approval, a command's answer) stands below it, and the answer would be above the approvals.
@@ -419,7 +421,9 @@ approvers = []                   # besides the owner, who may approve there
 The gateway keeps its own state in `~/.zycode/chat/`: `state.sqlite` (the owner, the pairing
 codes as hashes, which chat maps to which session, the ids of handled events, the ids of the
 cards that still change, and the projects that the chat made; no message text), `audit.log`
-(pairings, approvals, refusals, projects made and forgotten) and `logs/` (the gateway's log and
+(pairings, approvals, refusals, projects made and forgotten; one `ignored` line per stranger
+and chat an hour; at most 10 MiB, then it becomes `audit.log.1`, and one older file is kept)
+and `logs/` (the gateway's log and
 each agent's stderr, all mode 600). The conversations stay in the agent's session files. If the gateway stops while a turn runs or an approval waits (a crash, a
 killed process, a reboot), the turn and the request end with it; when it starts again, it marks
 those cards **interrupted**, so that no card asks for an answer that nothing waits for.

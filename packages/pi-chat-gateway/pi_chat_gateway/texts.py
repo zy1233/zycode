@@ -2,7 +2,8 @@
 
 The words of the agent (answers, Auto notices, the trust explanation) are not here: the agent
 writes them, and the gateway only passes them on. Keep the two tables with the same keys;
-``test_texts.py`` checks that every placeholder of one language is in the other.
+a test in ``tests/test_chat_units.py`` checks that every placeholder of one language is in the
+other.
 """
 
 from __future__ import annotations
@@ -38,7 +39,8 @@ _ZH: Final[dict[str, str]] = {
     "approval_title_cancelled": "审批：已取消",
     "approval_title_interrupted": "审批：已中断",
     "approval_tool": "工具：{title}",
-    "approval_full_below": "完整内容超过卡片长度，后面附了全文。",
+    "approval_not_posted": "审批卡片发不出去，所以这个工具调用已被拒绝。",
+    "approval_full_above": "完整内容超过卡片长度，全文在这张卡片上面的消息里。",
     "approval_full_part": "审批内容全文（{index}/{total}）",
     "approval_allowed": "已允许 · {who} · {time}",
     "approval_rejected": "已拒绝 · {who} · {time}",
@@ -215,7 +217,8 @@ _EN: Final[dict[str, str]] = {
     "approval_title_cancelled": "Approval: cancelled",
     "approval_title_interrupted": "Approval: interrupted",
     "approval_tool": "Tool: {title}",
-    "approval_full_below": "The full text does not fit on the card; it follows below.",
+    "approval_not_posted": "The approval card could not be posted, so this tool call was rejected.",
+    "approval_full_above": "The full text does not fit on the card; it is in the messages above this card.",
     "approval_full_part": "Full text of the request ({index}/{total})",
     "approval_allowed": "Allowed · {who} · {time}",
     "approval_rejected": "Rejected · {who} · {time}",
