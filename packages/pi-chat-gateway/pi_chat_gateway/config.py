@@ -454,6 +454,11 @@ def _env_table(value: Any, source: str) -> dict[str, str]:
         isinstance(k, str) and isinstance(v, str) for k, v in value.items()
     ):
         raise ConfigError(f"{source}: [gateway.agent_env] must map names to strings.")
+    if "PI_TRUST_PROJECT_EXTENSIONS" in value:
+        raise ConfigError(
+            f"{source}: [gateway.agent_env] may not set PI_TRUST_PROJECT_EXTENSIONS: it trusts "
+            "every project with no question. Trust a project on the machine instead."
+        )
     return dict(value)
 
 

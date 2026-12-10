@@ -119,6 +119,9 @@ Rule 1 has a switch that only you can turn on. The other rules are fixed, not op
 2. **No project trust from the chat.** When the agent asks whether to trust the project (its
    extensions, saved workflows, prompt files or skills), the gateway answers no and tells you to
    trust the project on the machine (in `zypi` or VS Code). Trusting runs the project's code.
+   The agents of the chat never get `PI_TRUST_PROJECT_EXTENSIONS` (it trusts every project with
+   no question): the gateway drops it from their environment and logs a warning, and
+   `[gateway.agent_env]` may not set it.
 3. **Only the owner is heard**, and in a bound group the `users` listed there. Messages from
    anyone else, or from another tenant, are dropped without an answer. `/pair` is answered only
    in a direct chat, and only while the platform has no owner (after that, only the owner gets

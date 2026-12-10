@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import stat
@@ -19,6 +20,7 @@ from pi_chat_gateway.approvals import ApprovalBroker, Resolution, TapResult
 from pi_chat_gateway.commands import parse_command
 from pi_chat_gateway.config import (
     ConfigError,
+    load_config,
     load_credentials,
     parse_config,
     write_private_file,
@@ -766,6 +768,32 @@ def test_no_credential_reaches_the_agent(tmp_path: Path):
             extra={"X": "the-app-secret-123"},
             home=tmp_path,
         )
+
+
+def test_the_environment_does_not_trust_projects(tmp_path: Path):
+    """Review of PR 158, item 19: an inherited PI_TRUST_PROJECT_EXTENSIONS=1 would remove the
+    trust question for every chat session."""
+    env = agent_environment(
+        base={"PATH": "/usr/bin", "PI_TRUST_PROJECT_EXTENSIONS": "1"},
+        secrets=[],
+        extra={},
+        home=tmp_path,
+    )
+    assert "PI_TRUST_PROJECT_EXTENSIONS" not in env and env["PATH"] == "/usr/bin"
+    with pytest.raises(ValueError):
+        agent_environment(
+            base={}, secrets=[], extra={"PI_TRUST_PROJECT_EXTENSIONS": "1"}, home=tmp_path
+        )
+    project = tmp_path / "p"
+    project.mkdir()
+    (tmp_path / "chat.toml").write_text(
+        '[gateway.agent_env]\nPI_TRUST_PROJECT_EXTENSIONS = "1"\n'
+        f'[[projects]]\nname = "p"\npath = {json.dumps(str(project))}\n'
+        '[[platforms]]\nid = "f"\ntype = "feishu"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="PI_TRUST_PROJECT_EXTENSIONS"):
+        load_config(tmp_path)
 
 
 # -- fixes from the live run of 2026-11-29 -------------------------------------------------------

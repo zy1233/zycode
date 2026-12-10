@@ -9,6 +9,11 @@ Two rules (design section 7.2):
    manager's environment, where ``PATH`` often has only the system folders, and ``bash`` would not
    find the user's ``node`` or ``cargo`` (audit 2026-11-28, RM-18). With ``env = "login-shell"``
    the gateway asks the user's login shell for its environment once, as VS Code does.
+3. No project is trusted by the environment. ``PI_TRUST_PROJECT_EXTENSIONS=1`` trusts every
+   project of the agent with no question; a shell profile or a service unit that sets it would
+   turn off the trust question for every chat session (review of PR 158, item 19). The gateway
+   drops it, and ``agent_env`` may not set it: a project is trusted on the machine
+   (``zypi``, VS Code, or ``[extensions] trusted_projects`` in ``agent.toml``).
 """
 
 from __future__ import annotations
@@ -23,6 +28,8 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 GATEWAY_PREFIX = "ZYCODE_CHAT_"
+# Names that would decide project trust from the environment (pi-python and pi-rust read it).
+TRUST_VARIABLES = frozenset({"PI_TRUST_PROJECT_EXTENSIONS"})
 _SHELL_TIMEOUT = 10.0
 
 
@@ -61,14 +68,27 @@ def agent_environment(
     home: Path,
 ) -> dict[str, str]:
     secret_values = {value for value in secrets if value}
+    dropped = sorted(name for name in base if name in TRUST_VARIABLES)
+    if dropped:
+        logger.warning(
+            "%s is set; the agents of the chat do not get it (a project is trusted on the machine)",
+            ", ".join(dropped),
+        )
     env = {
         name: value
         for name, value in base.items()
-        if not name.startswith(GATEWAY_PREFIX) and value not in secret_values
+        if not name.startswith(GATEWAY_PREFIX)
+        and value not in secret_values
+        and name not in TRUST_VARIABLES
     }
     for name, value in extra.items():
         if value in secret_values or name.startswith(GATEWAY_PREFIX):
             raise ValueError(f"agent_env: {name} would hand a credential to the agent")
+        if name in TRUST_VARIABLES:
+            raise ValueError(
+                f"agent_env: {name} would trust every project with no question; "
+                "trust a project on the machine instead"
+            )
         env[name] = value
     env["PI_HOME"] = str(home)
     return env
