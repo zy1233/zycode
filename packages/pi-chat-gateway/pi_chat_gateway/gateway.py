@@ -32,7 +32,14 @@ from .backend import AgentPool, AgentProcess, resolve_agent_command
 from .commands import BUTTON_COMMANDS, Command, parse_command
 from .config import GatewayConfig, ProjectConfig, all_secret_values
 from .identity import Authorizer, Pairing, PairResult, Sender
-from .platforms.base import ActionReply, Chat, InboundAction, InboundMessage, PlatformAdapter
+from .platforms.base import (
+    ActionReply,
+    Chat,
+    ImageTooLarge,
+    InboundAction,
+    InboundMessage,
+    PlatformAdapter,
+)
 from .projects import FolderError, is_direct_child, make_folder, valid_name
 from .render.cards import Button, Card, help_card, notice_card
 from .render.text import Redactor, preview, sanitize
@@ -647,7 +654,12 @@ class Gateway:
         limit = self.config.max_image_bytes
         for image in message.images:
             try:
-                data, mime = await adapter.download_image(image)
+                data, mime = await adapter.download_image(image, max_bytes=limit)
+            except ImageTooLarge:
+                await runner.notify(
+                    self.t("image_too_large", limit=limit // (1024 * 1024)), color="orange"
+                )
+                continue
             except Exception:
                 logger.warning("downloading an image failed", exc_info=True)
                 await runner.notify(self.t("image_failed"), color="orange")

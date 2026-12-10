@@ -489,3 +489,18 @@ async def test_a_failed_mode_change_leaves_the_chat_usable(
             lambda: sum(1 for s in platform.sent if "Hello from mock" in s.text) >= 2, 120
         )
         assert T("mode_unsafe", mode="ask", target="auto") not in notices_text(platform)
+
+
+async def test_an_image_over_the_limit_is_left_out_and_said(home: Path, project: Path):
+    """Review of PR 158, item 36: the adapter gets the limit and refuses a larger image."""
+    from pi_chat_gateway.platforms.base import ImageRef
+
+    config = replace(make_config(home, project), max_image_bytes=8)
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        _,
+        platform,
+    ):
+        platform.images["big"] = (b"\x89PNG" + b"x" * 100, "image/png")
+        await platform.say("look", images=(ImageRef("om_img", "big"),))
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        assert T("image_too_large", limit=0) in notices_text(platform)

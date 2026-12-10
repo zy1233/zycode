@@ -234,6 +234,9 @@ In the Feishu (or Lark) developer console, create an app in your tenant:
    - publish a version and have it approved in your tenant (with only you, or up to 5 more
      members, in its availability, Feishu publishes it with no review).
 
+Images: the Feishu SDK hands the gateway the whole file. The gateway copies out at most the
+limit (10 MiB) and one byte more, and refuses a larger image.
+
 ### Slack
 
 On https://api.slack.com/apps, **Create New App > From a manifest**, pick the workspace, paste
@@ -301,7 +304,9 @@ unfurls off; a turn card is updated with `chat.update` every 1.5 s at most. The 
 channel and thread. When one stands below a turn card (an approval, say), the next update posts
 the card again below it with `chat.postMessage`, and the old card becomes one line that points
 down. A warning for the person who tapped a button (a stranger, a closed request) is an
-ephemeral message. Images are downloaded with the bot token from Slack's own hosts only.
+ephemeral message. Images are downloaded with the bot token from Slack's own hosts only, and
+an image larger than the limit (10 MiB) is refused from its `Content-Length` or after the first
+part past the limit.
 
 ### WeCom (企业微信)
 
@@ -342,6 +347,8 @@ How the gateway uses WeCom, by the platform's rules (its long-connection docs, r
   card with six buttons (new session, stop, status, sessions, projects, model). A tap runs the
   command as if you had typed it, and the card is not changed afterwards.
 - Images in direct chats are downloaded and decrypted by the SDK; WeCom sends none from groups.
+  The SDK reads a whole file with no limit: the gateway checks the size (10 MiB) only after
+  that.
 
 The adapter keeps the connection, not the SDK. SDK 1.0.2 does not connect again after a normal
 close (code 1000 or 1001), and its receive loop ends at its first failed reconnect when nothing

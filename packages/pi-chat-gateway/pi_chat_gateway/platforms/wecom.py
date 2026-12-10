@@ -70,6 +70,7 @@ from .base import (
     Capabilities,
     Chat,
     ImageRef,
+    ImageTooLarge,
     InboundAction,
     InboundMessage,
     InboundSink,
@@ -843,9 +844,15 @@ class WeComAdapter:
     async def react(self, message_id: str, reaction: str) -> None:
         raise NotImplementedError("WeCom has no reactions")  # the runner sends a line instead
 
-    async def download_image(self, image: ImageRef) -> tuple[bytes, str]:
+    async def download_image(
+        self, image: ImageRef, *, max_bytes: int | None = None
+    ) -> tuple[bytes, str]:
         info = json.loads(image.key)
+        # The SDK reads and decrypts the whole file, with no limit; the size is checked after
+        # (review of PR 158, item 36; named in the README).
         data, _ = await self._client.download_file(info["url"], info.get("aeskey") or None)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise ImageTooLarge(f"{len(data)} bytes")
         return data, image_type(data)
 
 

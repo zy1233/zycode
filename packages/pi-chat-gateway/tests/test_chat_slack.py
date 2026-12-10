@@ -694,3 +694,75 @@ async def test_in_a_real_turn_with_an_approval_the_result_is_the_last_message(
     assert T("approval_title_allowed") in _text_of(ask["versions"][-1])
     assert T("status_done") in _text_of(last["versions"][-1]), "the result is the last message"
     assert "Hello from mock" in _text_of(last["versions"][-1])
+
+
+class _Body:
+    def __init__(self, parts: list[bytes]) -> None:
+        self.parts = parts
+        self.read_parts = 0
+
+    async def iter_chunked(self, size: int):
+        for part in self.parts:
+            self.read_parts += 1
+            yield part
+
+
+class _Response:
+    def __init__(self, parts: list[bytes], length: int | None) -> None:
+        self.headers = {"Content-Type": "image/png"}
+        self.content_length = length
+        self.content = _Body(parts)
+
+    def raise_for_status(self) -> None:
+        return None
+
+    async def read(self) -> bytes:
+        return b"".join(self.content.parts)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+class _Session:
+    def __init__(self, response: _Response) -> None:
+        self.response = response
+
+    def get(self, url: str, **kwargs) -> _Response:
+        return self.response
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        return None
+
+
+async def test_an_image_larger_than_the_limit_is_not_read_whole(monkeypatch):
+    """Review of PR 158, item 36: the size is checked before and while the body comes."""
+    import pi_chat_gateway.platforms.slack as slack_module
+    from pi_chat_gateway.platforms.base import ImageTooLarge
+
+    adapter, _, _ = _adapter()
+    url = ImageRef("D1:1.1", "https://files.slack.com/files-pri/T1-F1/x.png")
+
+    def use(response: _Response) -> _Response:
+        monkeypatch.setattr(slack_module.aiohttp, "ClientSession", lambda: _Session(response))
+        return response
+
+    # A Content-Length above the limit: no part of the body is read.
+    told = use(_Response([b"x" * 10] * 10, length=100))
+    with pytest.raises(ImageTooLarge):
+        await adapter.download_image(url, max_bytes=50)
+    assert told.content.read_parts == 0
+    # No Content-Length: reading stops at the first part past the limit.
+    untold = use(_Response([b"x" * 10] * 10, length=None))
+    with pytest.raises(ImageTooLarge):
+        await adapter.download_image(url, max_bytes=25)
+    assert untold.content.read_parts == 3
+    # Within the limit: the whole image.
+    use(_Response([b"x" * 10] * 2, length=20))
+    data, mime = await adapter.download_image(url, max_bytes=20)
+    assert (len(data), mime) == (20, "image/png")

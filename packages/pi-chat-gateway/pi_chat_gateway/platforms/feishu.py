@@ -61,6 +61,7 @@ from .base import (
     Capabilities,
     Chat,
     ImageRef,
+    ImageTooLarge,
     InboundAction,
     InboundMessage,
     InboundSink,
@@ -597,7 +598,9 @@ class FeishuAdapter:
         if not response.success():
             logger.info("taking a reaction off failed: %s", getattr(response, "msg", ""))
 
-    async def download_image(self, image: ImageRef) -> tuple[bytes, str]:
+    async def download_image(
+        self, image: ImageRef, *, max_bytes: int | None = None
+    ) -> tuple[bytes, str]:
         request = (
             GetMessageResourceRequest.builder()
             .message_id(image.message_id)
@@ -608,5 +611,9 @@ class FeishuAdapter:
         response = await self._client.im.v1.message_resource.aget(request)
         if not response.success() or response.file is None:
             raise FeishuError("image download", response)
-        data = response.file.read()
+        # The SDK has the whole body by now; at most the limit and one byte more is copied out
+        # of it (review of PR 158, item 36).
+        data = response.file.read() if max_bytes is None else response.file.read(max_bytes + 1)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise ImageTooLarge(f"more than {max_bytes} bytes")
         return data, image_type(data)

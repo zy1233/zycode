@@ -13,6 +13,7 @@ from .base import (
     Capabilities,
     Chat,
     ImageRef,
+    ImageTooLarge,
     InboundAction,
     InboundMessage,
     InboundSink,
@@ -111,8 +112,13 @@ class FakePlatform:
         self.reactions.append((message_id, reaction))
         self.changed.set()
 
-    async def download_image(self, image: ImageRef) -> tuple[bytes, str]:
-        return self.images[image.key]
+    async def download_image(
+        self, image: ImageRef, *, max_bytes: int | None = None
+    ) -> tuple[bytes, str]:
+        data, mime = self.images[image.key]
+        if max_bytes is not None and len(data) > max_bytes:
+            raise ImageTooLarge(f"{len(data)} bytes")
+        return data, mime
 
     # -- the test's side -----------------------------------------------------------------------
 
