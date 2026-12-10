@@ -23,7 +23,10 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install packages (dev)
-        run: pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode" -e "./packages/pi-computer-use" -e "./packages/pi-chat-gateway[feishu,slack,wecom]"
+        # The same line as the `test` job of ci.yml; a test in scripts/tests/test_repo_policy.py
+        # keeps the two equal. The first v1.5.0 tag failed here because this line had fewer
+        # extras than CI: tests that passed in CI failed here.
+        run: pip install -e ".[dev,deepseek]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode" -e "./packages/pi-computer-use" -e "./packages/pi-chat-gateway[feishu,slack,wecom]"
       - name: Run tests
         run: pytest -v
       - name: Lint

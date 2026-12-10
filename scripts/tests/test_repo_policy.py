@@ -193,6 +193,27 @@ def test_the_publish_workflow_and_its_environment_keep_their_names():
     )
 
 
+def _install_lines(workflow: str) -> list[str]:
+    text = (REPO / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+    step = re.compile(r"^\s*- name: Install packages \(dev\)\n(?:\s*#.*\n)*\s*run: (.+)$", re.M)
+    return step.findall(text)
+
+
+def test_the_release_tests_install_what_ci_tests_install():
+    """The pre-release tests of release.yml run on the packages that the CI tests run on.
+
+    The first v1.5.0 tag failed: release.yml installed fewer extras than ci.yml, so tests that
+    passed in CI failed in the release, and nothing was published.
+    """
+    ci = _install_lines("ci.yml")
+    release = _install_lines("release.yml")
+    assert len(ci) == 1, "ci.yml: expected one 'Install packages (dev)' step"
+    assert len(release) == 1, "release.yml: expected one 'Install packages (dev)' step"
+    assert release == ci, (
+        "Give the 'Install packages (dev)' step of release.yml the same line as ci.yml"
+    )
+
+
 # --- git workflow ---------------------------------------------------------------------------
 
 
