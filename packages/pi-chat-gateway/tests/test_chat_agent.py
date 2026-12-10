@@ -294,6 +294,29 @@ async def test_strangers_are_not_heard_and_pairing_works(home: Path, project: Pa
         assert gateway.store.owner("fake").tenant == TENANT
         await platform.say("/status", user="ou_someone")
         assert T("pair_ok") in platform.sent[-1].text, "a stranger still gets no answer"
+        # Once there is an owner, /pair answers no one else (review of PR 158, item 18) ...
+        count = len(platform.sent)
+        await platform.say("/pair AAAA-BBBB", user="ou_someone")
+        assert len(platform.sent) == count
+        # ... and the owner hears "taken".
+        await platform.say("/pair AAAA-BBBB", user=OWNER)
+        assert T("pair_taken") in platform.sent[-1].text
+
+
+async def test_pair_is_not_answered_in_a_group(home: Path, project: Path):
+    config = make_config(home, project)
+    async with running_gateway(
+        config, command=mock_agent_command(), agent_env=MOCK, paired=False
+    ) as (gateway, platform):
+        code = Pairing(gateway.store).create_code("fake")
+        await platform.say(f"/pair {code}", user=OWNER, chat_id="oc_group", is_dm=False)
+        assert platform.sent == []
+        assert gateway.store.owner("fake") is None
+        log = (home / "chat" / "audit.log").read_text(encoding="utf-8")
+        assert "ignored_not_dm" in log
+        # The code was not used up: it still pairs in a direct chat.
+        await platform.say(f"/pair {code}", user=OWNER)
+        assert T("pair_ok") in platform.sent[-1].text
 
 
 async def test_a_redelivered_event_is_handled_once(home: Path, project: Path):

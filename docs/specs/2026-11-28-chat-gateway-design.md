@@ -130,7 +130,7 @@ flowchart LR
 cli.py           # zycode-chat：setup | pair | unpair | run | status
 config.py        # chat.toml 与 chat/credentials.toml；拒绝没有 allow_always_approve 的 always-approve、相对路径、未知平台、权限太宽的凭据
 store.py         # chat/state.sqlite：所有者、配对码（只存哈希）、绑定、处理过的事件 id
-identity.py      # 配对（一次有效、10 分钟、错 5 次锁 1 小时）与授权（租户、所有者、群的 users 与 approvers）
+identity.py      # 配对（一次有效、10 分钟、一个码错 5 次即作废）与授权（租户、所有者、群的 users 与 approvers）
 trust.py         # 信任问题的识别（与 VS Code 插件的判断相同）与唯一的回答：不信任
 approvals.py     # 等待中的审批：请求 id、nonce、第一次有效点击生效、超时拒绝；allow_always 不做成按钮
 backend.py       # AgentPool：一个项目一个 zycode-agent 进程，initialize 带 pi/capabilities，空闲回收，退出检测
@@ -320,7 +320,7 @@ texts.py         # 网关自己的文字，zh 与 en
 
 | 命令 | 作用 | 谁能用 |
 |------|------|--------|
-| `/pair <码>` | 配对所有者 | 任何人（码一次有效，10 分钟过期；连续输错 5 次锁 1 小时） |
+| `/pair <码>` | 配对所有者 | 只在私聊里、只在还没有所有者时回答（2026-12-10 改，PR 158 评审第 18 条；有所有者以后只回答所有者）。码一次有效，10 分钟过期；一个码错 5 次即作废，所有者在本机重新生成（原来是"错 5 次锁 1 小时"，陌生人能借此把所有者锁在外面） |
 | `/new` | 当前聊天开新会话 | 所有者、白名单用户 |
 | `/projects` | 列出项目：当前的、聊天里建的各有标记 | 所有者（私聊） |
 | `/project <名字>` | 选项目（`chat.toml` 里的，或聊天里建的） | 所有者（私聊；群里只回绑定的项目） |

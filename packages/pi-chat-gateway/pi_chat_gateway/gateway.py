@@ -215,8 +215,18 @@ class Gateway:
 
     async def _pair(self, adapter: PlatformAdapter, message: InboundMessage, code: str) -> None:
         chat = message.chat
-        if not chat.is_dm:
-            await adapter.send_card(chat, notice_card(self.t, self.t("pair_dm_only")))
+        sender = Sender(message.platform, message.tenant, message.sender_id)
+        owner = self.store.owner(message.platform)
+        if not chat.is_dm or (owner is not None and not self.auth.is_owner(sender)):
+            # No answer outside a direct chat, and none to anyone once there is an owner: an
+            # answer would tell a stranger that the bot is a zycode gateway, and whether it has
+            # an owner (review of PR 158, item 18). The owner hears "taken".
+            self.audit.write(
+                "pair",
+                platform=message.platform,
+                user=message.sender_id,
+                result="ignored_not_dm" if not chat.is_dm else "ignored_has_owner",
+            )
             return
         result = self.pairing.attempt(
             platform=message.platform,

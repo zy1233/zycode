@@ -120,9 +120,10 @@ Rule 1 has a switch that only you can turn on. The other rules are fixed, not op
    extensions, saved workflows, prompt files or skills), the gateway answers no and tells you to
    trust the project on the machine (in `zypi` or VS Code). Trusting runs the project's code.
 3. **Only the owner is heard**, and in a bound group the `users` listed there. Messages from
-   anyone else, or from another tenant, are dropped without an answer, except `/pair`, which
-   always gets one (whether the code worked). The owner pairs with a one-time code printed in the
-   machine's terminal.
+   anyone else, or from another tenant, are dropped without an answer. `/pair` is answered only
+   in a direct chat, and only while the platform has no owner (after that, only the owner gets
+   an answer). The owner pairs with a one-time code printed in the machine's terminal. Five wrong
+   tries burn the code; run `zycode-chat pair` again for a new one.
 4. **The credentials are in the system's credential manager, not in a file.** macOS Keychain,
    Windows Credential Manager, or the Secret Service on Linux (GNOME Keyring, KWallet), through
    `keyring`: service `zycode-chat`, account `<platform id>@<home>`. Not in `local.env`, which

@@ -210,18 +210,44 @@ def test_a_code_pairs_once_and_expires(home: Path):
     )
 
 
-def test_five_wrong_codes_lock_pairing(home: Path):
+def test_five_wrong_tries_burn_the_code_but_lock_nobody_out(home: Path):
+    # Review of PR 158, item 18: a stranger's wrong tries used to lock pairing for an hour.
     store = Store(home)
     pairing = Pairing(store, _Clock())
+
+    def attempt(code: str, user: str = "stranger") -> PairResult:
+        return pairing.attempt(platform="p", user_id=user, tenant="t", dm_chat_id="c", code=code)
+
     good = pairing.create_code("p")
-    for _ in range(5):
-        assert (
-            pairing.attempt(platform="p", user_id="x", tenant="t", dm_chat_id="c", code="AAAA-AAAA")
-            is PairResult.BAD
+    assert [attempt("AAAA-AAAA") for _ in range(5)] == [PairResult.BAD] * 4 + [PairResult.LOCKED]
+    assert attempt(good, "owner") is PairResult.BAD  # the code is burned
+    assert attempt("AAAA-AAAA") is PairResult.BAD  # no open code: nothing more to burn
+    fresh = pairing.create_code("p")  # the owner prints a new one at once
+    assert attempt("BBBB-BBBB") is PairResult.BAD
+    assert attempt(fresh, "owner") is PairResult.OK
+    assert store.owner("p").user_id == "owner"
+
+
+def test_an_old_state_file_gets_the_failure_count(home: Path):
+    import sqlite3
+
+    path = home / "chat" / "state.sqlite"
+    path.parent.mkdir(parents=True)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE pairing_codes (code_hash TEXT PRIMARY KEY, platform TEXT NOT NULL, "
+            "expires_at REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0)"
         )
+    store = Store(home)
+    pairing = Pairing(store, _Clock())
+    code = pairing.create_code("p")
     assert (
-        pairing.attempt(platform="p", user_id="x", tenant="t", dm_chat_id="c", code=good)
-        is PairResult.LOCKED
+        pairing.attempt(platform="p", user_id="x", tenant="t", dm_chat_id="c", code="AAAA-AAAA")
+        is PairResult.BAD
+    )
+    assert (
+        pairing.attempt(platform="p", user_id="u", tenant="t", dm_chat_id="c", code=code)
+        is PairResult.OK
     )
 
 

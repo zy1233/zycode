@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS pairing_codes (
     code_hash TEXT PRIMARY KEY,
     platform TEXT NOT NULL,
     expires_at REAL NOT NULL,
-    used INTEGER NOT NULL DEFAULT 0
+    used INTEGER NOT NULL DEFAULT 0,
+    failures INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS pairing_failures (
     platform TEXT NOT NULL,
@@ -109,6 +110,12 @@ class Store:
         self._db = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(_SCHEMA)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(pairing_codes)")}
+        if "failures" not in columns:
+            # Added 2026-12-10: wrong tries are counted per code (review of PR 158, item 18).
+            self._db.execute(
+                "ALTER TABLE pairing_codes ADD COLUMN failures INTEGER NOT NULL DEFAULT 0"
+            )
         self._db.commit()
 
     def close(self) -> None:
@@ -153,7 +160,8 @@ class Store:
                 "DELETE FROM pairing_codes WHERE platform = ? AND used = 0", (platform,)
             )
             self._db.execute(
-                "INSERT INTO pairing_codes VALUES (?, ?, ?, 0)", (code_hash, platform, expires_at)
+                "INSERT INTO pairing_codes (code_hash, platform, expires_at) VALUES (?, ?, ?)",
+                (code_hash, platform, expires_at),
             )
 
     def take_pairing_code(self, platform: str, code_hash: str, now: float) -> bool:
@@ -165,6 +173,26 @@ class Store:
                 (code_hash, platform, now),
             )
         return cursor.rowcount == 1
+
+    def fail_open_code(self, platform: str, now: float, limit: int) -> bool | None:
+        """Count a wrong try against the open code of *platform*. ``True``: that was try
+        number *limit*, and the code is gone now. ``False``: counted. None: no open code."""
+        with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT code_hash, failures FROM pairing_codes "
+                "WHERE platform = ? AND used = 0 AND expires_at > ?",
+                (platform, now),
+            ).fetchone()
+            if row is None:
+                return None
+            code_hash, failures = row[0], int(row[1]) + 1
+            if failures >= limit:
+                self._db.execute("DELETE FROM pairing_codes WHERE code_hash = ?", (code_hash,))
+                return True
+            self._db.execute(
+                "UPDATE pairing_codes SET failures = ? WHERE code_hash = ?", (failures, code_hash)
+            )
+            return False
 
     def record_pairing_failure(self, platform: str, now: float) -> None:
         with self._lock, self._db:
