@@ -285,6 +285,12 @@ impl DaemonState {
         (active_turns, pending_approvals, buses.len())
     }
 
+    /// `[daemon] remote_always_approve` of `<home>/agent.toml`, read on each call, so a
+    /// change needs no restart.
+    pub fn remote_always_approve_allowed(&self) -> bool {
+        zycode_protocol::read_daemon_remote_always_approve(&self.home)
+    }
+
     async fn check_permission_mode_allowed(
         &self,
         mode: Option<&str>,

@@ -23,7 +23,13 @@ pub mod error_codes {
     pub const APPROVAL_ALREADY_RESOLVED: i32 = -32030;
     pub const VERSION_MISMATCH: i32 = -32040;
     pub const ENGINE_ERROR: i32 = -32050;
+    /// A remote client (`client_scope: "remote"`) asked for something only a local client may
+    /// do. `data.reason` is [`super::REMOTE_CLIENT_FORBIDDEN_REASON`].
+    pub const REMOTE_CLIENT_FORBIDDEN: i32 = -32060;
 }
+
+/// `data.reason` of [`error_codes::REMOTE_CLIENT_FORBIDDEN`].
+pub const REMOTE_CLIENT_FORBIDDEN_REASON: &str = "remote_client_forbidden";
 
 /// Canonical machine-readable error reason string for RM-3 Project Trust rejection.
 pub const UNTRUSTED_PROJECT_REASON: &str = "untrusted_project";
@@ -138,6 +144,14 @@ impl RpcError {
             error_codes::UNTRUSTED_PROJECT,
             UNTRUSTED_PROJECT_REASON,
             format!("Project is not trusted for git/worktree operations: {path}"),
+        )
+    }
+
+    pub fn remote_client_forbidden(detail: impl Into<String>) -> Self {
+        Self::with_reason(
+            error_codes::REMOTE_CLIENT_FORBIDDEN,
+            REMOTE_CLIENT_FORBIDDEN_REASON,
+            detail,
         )
     }
 
