@@ -48,7 +48,7 @@ were not checked: they need a mutation run and a live tenant.
       §5.2 now says so next to §6.1 item 5. No new setting (an implementer's choice). The design sends group approvals to
       the owner's DM for exactly that reason. Show only the tool name in a group, or add
       `[gateway] group_tool_lines`. Also make lines 300 and 337 of the design agree.
-- [x] **16. The audit log.** Fixed (the commit after `b4d7dc1`): at most 10 MiB, then
+- [x] **16. The audit log.** Fixed in `8e69f6e`: at most 10 MiB, then
       `audit.log.1` (one older file); one `ignored` line per sender and chat an hour; tool titles
       pass the redactor; the dedupe runs after `may_talk` (`/pair` is deduplicated too).
       - It has no size limit.
@@ -75,10 +75,10 @@ were not checked: they need a mutation run and a live tenant.
 ## Gateway: life cycle
 
 - [x] **40 (a).** The approval text says the full text follows "below", but the extra cards come
-      before the approval card. Fixed (same commit): the text says "above"; the order stays, so
+      before the approval card. Fixed in `8e69f6e`: the text says "above"; the order stays, so
       the card with the buttons is the last message.
 - [x] **40 (b).** If the approval card cannot be posted, the call fails closed, but neither the
-      chat nor the audit log gets a line. Fixed (same commit): the request is refused, the chat
+      chat nor the audit log gets a line. Fixed in `8e69f6e`: the request is refused, the chat
       gets a line, and the audit log `approval_not_posted`.
 - [ ] **40 (d).** A second SIGINT or SIGTERM only sets the same event, and `adapter.stop()` has no
       timeout. Add a timeout, and force an exit on the second signal.
@@ -146,7 +146,7 @@ were not checked: they need a mutation run and a live tenant.
       - It still says TypeScript, vitest and 60 tests.
       - It promises an X8 test that does not exist.
 - [x] **38 (f).** `texts.py` names `test_texts.py`; the test is in `test_chat_units.py`. Fixed
-      (same commit).
+      in `8e69f6e`.
 - [ ] **38 (g). README "Not verified" misses:** (2026-12-10: "`/resume` from two chats" is no
       longer needed, item 11 is fixed.)
       - the `set_mode` failure path;
@@ -154,7 +154,7 @@ were not checked: they need a mutation run and a live tenant.
       - findings 5, 6, 31, 35 and 37.
 - [ ] **38 (h).** Audit item RM-14 counts 6 of 23 `vscode/src/core` modules that use Node.
       `diff-store.ts`, `chat-controller.ts` and `agent-process.ts` use `Buffer` or `process` too.
-- [x] **WeCom numbers.** Fixed (same commit): the docstring and the README say 5 minutes and
+- [x] **WeCom numbers.** Fixed in `8e69f6e`: the docstring and the README say 5 minutes and
       4 s, as the code does, and that the first gateway stops using WeCom after a take-over.
       - The docstring and README still say 9.5 minutes, 2.5 s and 10 minutes. The code says
         300 s and 4 s.
