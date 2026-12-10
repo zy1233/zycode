@@ -21,7 +21,7 @@ import {
   type SlashCommandInfo,
 } from "./composer.js";
 import { DiffTracker, type DiffInfo } from "./diff-tracker.js";
-import { classifyAuthRequired, classifyTurnFailure, failureNotice, setupText } from "./first-run.js";
+import { classifyAuthRequired, classifyTurnFailure, failureNotice, setupText, turnFailed } from "./first-run.js";
 import type { Host, McpServerConfig, Settings } from "./host.js";
 import {
   prepareBundledBinary,
@@ -1354,10 +1354,14 @@ export class ChatController {
     if (stopReason !== "end_turn" && stopReason !== "cancelled" && stopReason !== "error") {
       this.pushNotice("info", `The turn ended: ${stopReason}.`);
     }
+    // A turn that failed has no token count from the model server, so the agent sends no usage_update for it,
+    // whatever `context_window` says. Its silence is no sign that the setting is missing, and the tip waits for a
+    // turn that ended well.
     if (
       stopReason === "end_turn" &&
       this.usage === undefined &&
       !this.contextHintShown &&
+      !turnFailed(this.turnAgentText()) &&
       this.command?.source === "bundled" &&
       agentVersionAtLeast(this.initResult?.agentInfo?.version, MAX_LEVEL_SINCE)
     ) {
@@ -1402,15 +1406,20 @@ export class ChatController {
     }
   }
 
-  /** A failed model call is an agent message `Error: ...`. A known kind gets a hint and a button. */
-  private noteTurnFailure(): void {
-    const text = this.items
+  /** The text of the agent messages of the turn that ends, one below the other. */
+  private turnAgentText(): string {
+    return this.items
       .slice(this.turnStart)
       .flatMap((item) => (item.type === "agent" ? [item.text] : []))
       .join("\n");
+  }
+
+  /** A failed model call is an agent message `Error: ...`. A known kind gets a hint and a button. */
+  private noteTurnFailure(): void {
+    const text = this.turnAgentText();
     const kind = classifyTurnFailure(text);
     if (kind === undefined) return;
-    const hint = failureNotice(kind);
+    const hint = failureNotice(kind, { text, agentVersion: this.initResult?.agentInfo?.version });
     this.pushNotice("warning", hint.text, hint.actions);
   }
 

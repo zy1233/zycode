@@ -53,4 +53,5 @@ Check before you upload a file made on your machine: `sha256sum -c out/SHA256SUM
 1. Publish the agent Release first (`agent-binaries.yml`).
 2. Change `zycodeAgentVersion` in `package.json`, and `agent-assets.json` (version, tag, `pythonPackages`, and for each target `size` and `sha256` of the asset). `test/packaging.test.ts` fails when these disagree.
 3. Check `MAX_LEVEL_SINCE` in `src/core/thinking.ts`. It must be the first agent release that has the thinking level `max` (`ThinkingLevel` in `pi_agent_core/types.py`), or a later one. The Thinking menu offers `max` to every agent of that version or later. A number that is too low shows `max` to an agent that reads it as `off` and says nothing.
-4. Make the files again.
+4. Check `STREAM_TIMEOUT_KEY_SINCE` in `src/core/first-run.ts`. It must be the first agent release that reads `stream_chunk_timeout_seconds` in `[model]` of `agent.toml` (`ModelChoice` in `packages/pi-agent-cli/pi_agent_cli/config.py`), or a later one. The notice for a stream that sent nothing for a long time names that key to every agent of that version or later, and the variable `LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S` to an older agent. A number that is too low names a key that an older agent ignores. A number that is too high only hides the key from the notice.
+5. Make the files again.

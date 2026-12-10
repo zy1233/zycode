@@ -43,6 +43,7 @@ What the chat does when the first start does not work:
 | The provider refuses the key | *The model provider did not accept the API key* | **Change the key** (runs the setup again) |
 | The provider does not know the model id | *The provider does not know this model* | **Open agent.toml**, correct `id` or `base_url`, then **Restart** |
 | The model server cannot be reached | *zycode could not reach the model server* | Check `base_url` and your network |
+| The model server sends nothing for a long time | *The model server sent nothing for 120 seconds, so zycode stopped waiting* | Lower the thinking level, or raise `stream_chunk_timeout_seconds` in `[model]` of `agent.toml` (`0` turns the limit off), then **Restart**. An older agent reads the variable `LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S` in `local.env` instead. |
 
 ## Past chats
 
