@@ -9,7 +9,7 @@ file. It drives each agent as a child process over stdio, as ``zypi`` and VS Cod
     # one-time: a Python with pi_agent_cli, and a built pi-rust
     uv venv --python 3.12 .venv
     uv pip install --python .venv -e . -e ./packages/pi-agent-harness -e ./packages/pi-agent-cli
-    cargo build --manifest-path crates/Cargo.toml -p zycode-acp
+    cargo build --manifest-path crates/Cargo.toml -p zycode-pi
 
     # check the script and the machine with the built-in fake model (no key, no network)
     .venv/bin/python scripts/pi_rust_real_check.py --self-test
@@ -672,7 +672,7 @@ def main() -> int:
     agents: dict[str, list[str]] = {}
     if args.agent in ("both", "pi-rust"):
         if not pi_rust.is_file():
-            build = "cargo build --manifest-path crates/Cargo.toml -p zycode-acp"
+            build = "cargo build --manifest-path crates/Cargo.toml -p zycode-pi"
             print(f"pi-rust not found at {pi_rust}; build it: {build}", file=sys.stderr)
             return 2
         agents["pi-rust"] = [str(pi_rust)]

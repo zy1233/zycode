@@ -23,7 +23,7 @@ fn pi_rust() -> PathBuf {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let mut build = std::process::Command::new(cargo);
         build
-            .args(["build", "-p", "zycode-acp", "--bin", "pi-rust"])
+            .args(["build", "-p", "zycode-pi", "--bin", "pi-rust"])
             .args(["--message-format", "json-render-diagnostics"])
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .stderr(std::process::Stdio::inherit());

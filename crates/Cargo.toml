@@ -20,18 +20,24 @@ version = "1.4.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/zy1233/zycode"
+# The highest `rust-version` of the dependencies (grep-matcher, grep-regex, grep-searcher).
+rust-version = "1.96"
 
 [workspace.dependencies]
-zycode-protocol = { path = "zycode-protocol" }
-zycode-daemon = { path = "zycode-daemon" }
-zycode-ahp = { path = "zycode-ahp" }
-zycode-core = { path = "zycode-core" }
-zycode-llm = { path = "zycode-llm" }
-zycode-tools = { path = "zycode-tools" }
-zycode-harness = { path = "zycode-harness" }
-zycode-safety = { path = "zycode-safety" }
-zycode-mcp = { path = "zycode-mcp" }
-zycode-web = { path = "zycode-web" }
+# The crates of this workspace. `version` must be the version of [workspace.package]: crates.io
+# takes no path-only dependency (scripts/tests/test_release_versions.py checks it). The crates
+# that `pi-rust` needs are published as `zycode-pi-*` (`pi-rust` is another crate on crates.io);
+# each keeps its old library name, so the code still says `zycode_core` and so on.
+zycode-protocol = { path = "zycode-protocol", version = "1.4.0" }
+zycode-daemon = { path = "zycode-daemon", version = "1.4.0" }
+zycode-ahp = { path = "zycode-ahp", version = "1.4.0" }
+zycode-core = { path = "zycode-core", version = "1.4.0", package = "zycode-pi-core" }
+zycode-llm = { path = "zycode-llm", version = "1.4.0", package = "zycode-pi-llm" }
+zycode-tools = { path = "zycode-tools", version = "1.4.0", package = "zycode-pi-tools" }
+zycode-harness = { path = "zycode-harness", version = "1.4.0", package = "zycode-pi-harness" }
+zycode-safety = { path = "zycode-safety", version = "1.4.0", package = "zycode-pi-safety" }
+zycode-mcp = { path = "zycode-mcp", version = "1.4.0", package = "zycode-pi-mcp" }
+zycode-web = { path = "zycode-web", version = "1.4.0", package = "zycode-pi-web" }
 async-trait = "0.1"
 # Agent Host Protocol: wire types and the official reducers (AHP 1.1.0).
 ahp-types = "=1.1.0"

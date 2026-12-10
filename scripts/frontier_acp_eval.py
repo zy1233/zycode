@@ -44,7 +44,7 @@ Each trial records two scans of the agent's tool calls (see the report's validit
 
 Usage (from the repository root, as root, with Docker running)::
 
-    cargo build --release -p zycode-acp --bin pi-rust   # in crates/
+    cargo build --release -p zycode-pi --bin pi-rust   # in crates/
     .venv/bin/python scripts/frontier_acp_eval.py --agent-toml PATH/agent.toml \\
         --out .pi-eval/rm5-frontier/RUN [--tasks regex-log,...] [--parallel 3] [--runs 1]
 
