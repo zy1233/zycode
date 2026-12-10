@@ -180,6 +180,20 @@ _ZH: Final[dict[str, str]] = {
     "file_unsupported": "目前只收文字和图片，文件没有交给 agent。",
     "agent_failed": "agent 出错：{error}",
     "session_in_use": "这个会话正在另一个 zycode 进程里写入{who}：同一时间只有一个进程能写一个会话。等那边这一轮结束后再发一次。",
+    "mode_refused_daemon": (
+        "zycode-daemon 不让聊天进入 always-approve：这要在本机的 agent.toml 里打开 "
+        "[daemon] remote_always_approve = true。聊天里不能打开它。"
+    ),
+    "turn_elsewhere": "这一轮从另一个客户端（桌面端或 zypi）开始。",
+    "approval_title_elsewhere": "审批：已在别处处理",
+    "approval_elsewhere": "已在另一个客户端处理 · {time}",
+    "approval_elsewhere_allowed": "已在另一个客户端允许 · {time}",
+    "approval_elsewhere_rejected": "已在另一个客户端拒绝 · {time}",
+    "trust_waiting_local": (
+        "这个项目在等本机信任：它自带的扩展、skills 或提示文件要先被信任。"
+        "聊天不能回答这个问题。请在本机的桌面端或 zypi 里回答；需要的话，用 /stop 停止这一轮。"
+    ),
+    "daemon_turn_lost": "zycode-daemon 重启了，这一轮已中断。需要的话请再发一次。",
     "session_synced": "这个会话在别处继续过：那里的 {count} 轮对话已经带进上下文。",
     "agent_exited": "agent 进程退出了。下一条消息会重新启动它。",
     "agent_start_failed": "agent 没能启动：{error}",
@@ -383,6 +397,21 @@ _EN: Final[dict[str, str]] = {
     "file_unsupported": "Only text and images are taken for now; the file was not passed on.",
     "agent_failed": "The agent failed: {error}",
     "session_in_use": "This session is being written by another zycode process{who}: one process writes a session at a time. Send it again once the turn there has ended.",
+    "mode_refused_daemon": (
+        "zycode-daemon does not let the chat turn on always-approve: turn on "
+        "[daemon] remote_always_approve = true in agent.toml on this machine. The chat cannot."
+    ),
+    "turn_elsewhere": "This turn was started in another client (the desktop app or zypi).",
+    "approval_title_elsewhere": "Approval: answered elsewhere",
+    "approval_elsewhere": "Answered in another client · {time}",
+    "approval_elsewhere_allowed": "Allowed in another client · {time}",
+    "approval_elsewhere_rejected": "Rejected in another client · {time}",
+    "trust_waiting_local": (
+        "This project waits for trust on this machine: its own extensions, skills or prompt "
+        "files must be trusted first. The chat cannot answer this question. Answer it in the "
+        "desktop app or zypi on this machine; use /stop to stop this turn if needed."
+    ),
+    "daemon_turn_lost": "zycode-daemon restarted, and this turn was lost. Send it again if needed.",
     "session_synced": "This session was continued elsewhere: the {count} turns taken there are now in its context.",
     "agent_exited": "The agent process exited. The next message starts it again.",
     "agent_start_failed": "The agent did not start: {error}",

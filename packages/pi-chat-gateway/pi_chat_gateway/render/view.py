@@ -41,6 +41,8 @@ class TurnView:
         self.error_plain = False
         # Turns that another process took on this session since this one last wrote (X11).
         self.synced = 0
+        # The turn was started by another client of the daemon (desktop, zypi), not by the chat.
+        self.elsewhere = False
 
     @property
     def text(self) -> str:
@@ -107,6 +109,12 @@ class TurnView:
             self.size = getattr(update, "size", None)
             return True
         return False
+
+    def replace_text(self, text: str) -> None:
+        """The answer so far, whole (from a daemon snapshot, after deltas were missed)."""
+        self.text_parts = [text]
+        if self.status == "thinking":
+            self.status = "running"
 
     def raw_input_of(self, tool_call_id: str) -> Any:
         line = self.tools.get(tool_call_id)
