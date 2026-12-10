@@ -913,6 +913,32 @@ class TestHarnessSubagentExecutor:
         plain = Model(provider="openai", model_id="deepseek-flash", base_url="https://gw/v1")
         assert _parse_model_id("deepseek-flash", plain).replay_reasoning is False
 
+    def test_parse_model_id_preserves_stream_chunk_timeout_only_for_same_model(self) -> None:
+        """The pause that a gateway makes belongs to one model entry, as the other two keys do."""
+        from pi_dynamic_workflows.subagent import _parse_model_id
+
+        from pi_agent_core.types import Model
+
+        parent = Model(
+            provider="openai",
+            model_id="model-a",
+            base_url="https://gw/v1",
+            stream_chunk_timeout=600.0,
+        )
+
+        for same_spec in ("model-a", "openai/model-a", "OpenAI/model-a"):
+            assert _parse_model_id(same_spec, parent).stream_chunk_timeout == 600.0
+
+        for other_spec in ("gpt-4o", "openai/gpt-4o", "anthropic/model-a"):
+            assert _parse_model_id(other_spec, parent).stream_chunk_timeout is None
+
+        # "No limit" (0) is a value too, and it is kept.
+        no_limit = Model(provider="openai", model_id="model-a", stream_chunk_timeout=0.0)
+        assert _parse_model_id("model-a", no_limit).stream_chunk_timeout == 0.0
+
+        plain = Model(provider="openai", model_id="model-a", base_url="https://gw/v1")
+        assert _parse_model_id("model-a", plain).stream_chunk_timeout is None
+
     async def test_subagent_asks_for_the_key_of_the_provider_it_actually_uses(self) -> None:
         """End to end: which provider a sub-agent runs on, and which key it is handed."""
         from pi_dynamic_workflows.subagent import HarnessSubagentExecutor

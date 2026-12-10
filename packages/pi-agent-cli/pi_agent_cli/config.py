@@ -138,9 +138,10 @@ class ModelChoice:
     In ``[[models]]`` entries unset fields inherit from the default ``[model]`` table, but
     ``base_url`` / ``api_key_env`` / ``supports_images`` are only inherited when ``provider``
     is unset or equals the default provider (credentials never leak across providers).
-    ``context_window``, ``thinking_format`` and ``replay_reasoning`` are never inherited: each
-    belongs to one model, and another model of the same provider or gateway can have another size,
-    protocol, or idea of the field ``reasoning_content``.
+    ``context_window``, ``thinking_format``, ``replay_reasoning`` and
+    ``stream_chunk_timeout_seconds`` are never inherited: each belongs to one model, and another
+    model of the same provider or gateway can have another size, protocol, idea of the field
+    ``reasoning_content``, or pause between two chunks of an answer.
     """
 
     id: str
@@ -157,11 +158,19 @@ class ModelChoice:
     # Send the thinking of earlier assistant messages back to the endpoint
     # (``Model.replay_reasoning``).
     replay_reasoning: bool = False
+    # The seconds that the agent waits for the next chunk of an answer before it ends the stream
+    # with an error (``Model.stream_chunk_timeout``). ``0``: no limit. ``None``: not written, and
+    # the default applies (``resolve_chat_model``).
+    stream_chunk_timeout_seconds: float | None = None
 
 
 # The largest ``context_window`` that is accepted. It is far above any model that exists. A
 # value above it is a typing error, and a client could not read it as a size.
 MAX_CONTEXT_WINDOW = 1_000_000_000
+
+# The largest ``stream_chunk_timeout_seconds`` that is accepted: one day. A longer wait is not a
+# limit, and ``0`` is the way to say "no limit". A value above it is a typing error.
+MAX_STREAM_CHUNK_TIMEOUT_SECONDS = 86_400.0
 
 AutoClassifier = Literal["rules", "model"]
 
@@ -355,6 +364,10 @@ class CliConfig:
     # ``[model] replay_reasoning``: send the thinking of earlier assistant messages back to the
     # endpoint of the default model (``Model.replay_reasoning``). Off unless the user asks.
     replay_reasoning: bool = False
+    # ``[model] stream_chunk_timeout_seconds``: the seconds that the agent waits for the next chunk
+    # of an answer of the default model (``ModelChoice.stream_chunk_timeout_seconds``). ``None``:
+    # not set.
+    stream_chunk_timeout_seconds: float | None = None
     skills_dirs: tuple[str, ...] = ()
     include_builtin_skills: bool = True
     disabled_skills: tuple[str, ...] = ()
@@ -405,6 +418,7 @@ class CliConfig:
             context_window=self.context_window,
             thinking_format=self.thinking_format,
             replay_reasoning=self.replay_reasoning,
+            stream_chunk_timeout_seconds=self.stream_chunk_timeout_seconds,
         )
 
     def model_choices(self) -> tuple[ModelChoice, ...]:
@@ -434,6 +448,7 @@ class CliConfig:
                     context_window=item.context_window,
                     thinking_format=item.thinking_format,
                     replay_reasoning=item.replay_reasoning,
+                    stream_chunk_timeout_seconds=item.stream_chunk_timeout_seconds,
                 )
             )
         return tuple(out)
@@ -705,6 +720,17 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         replay_reasoning_raw = data.get("replay_reasoning")
     replay_reasoning = _model_replay_reasoning(replay_reasoning_raw, "[model]")
 
+    def _model_stream_chunk_timeout(value: object, where: str) -> float | None:
+        seconds, note = _stream_chunk_timeout(value, where)
+        if note is not None:
+            format_notes.append(note)
+        return seconds
+
+    # A key of this release: it has no older place at the top of the file.
+    stream_chunk_timeout_seconds = _model_stream_chunk_timeout(
+        model.get("stream_chunk_timeout_seconds"), "[model]"
+    )
+
     agent_command = agent.get("command")
     if agent_command is not None:
         agent_command = str(agent_command).strip() or None
@@ -746,6 +772,10 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
                     ),
                     replay_reasoning=_model_replay_reasoning(
                         item.get("replay_reasoning"), f'the "{model_id}" entry of [[models]]'
+                    ),
+                    stream_chunk_timeout_seconds=_model_stream_chunk_timeout(
+                        item.get("stream_chunk_timeout_seconds"),
+                        f'the "{model_id}" entry of [[models]]',
                     ),
                 )
             )
@@ -792,6 +822,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         reasoning=reasoning,
         thinking_format=thinking_format,
         replay_reasoning=replay_reasoning,
+        stream_chunk_timeout_seconds=stream_chunk_timeout_seconds,
         skills_dirs=skills_dirs,
         include_builtin_skills=include_builtin_skills,
         disabled_skills=disabled_skills,
@@ -1390,6 +1421,30 @@ def _replay_reasoning(value: object, where: str) -> tuple[bool, str | None]:
     if isinstance(value, bool):
         return value, None
     return False, f"replay_reasoning of {where} must be true or false. It is ignored."
+
+
+def _stream_chunk_timeout(value: object, where: str) -> tuple[float | None, str | None]:
+    """The ``stream_chunk_timeout_seconds`` of one model: ``(seconds, None)``, or ``(None, note)``.
+
+    The value is a number from 0 to ``MAX_STREAM_CHUNK_TIMEOUT_SECONDS``, and ``0`` means no
+    limit. A key that is not there gives ``(None, None)``. Any other value cannot be used: a
+    text, a boolean, a negative number, ``inf`` and ``nan`` are dropped, and the note says so. The
+    default limit of the agent then applies to that model. The agent never guesses a number for
+    a value that it cannot read.
+    """
+    if value is None:
+        return None, None
+    if (
+        isinstance(value, int | float)
+        and not isinstance(value, bool)
+        and 0 <= value <= MAX_STREAM_CHUNK_TIMEOUT_SECONDS
+    ):
+        return float(value), None
+    return None, (
+        f"stream_chunk_timeout_seconds of {where} must be a number of seconds from 0 to "
+        f"{MAX_STREAM_CHUNK_TIMEOUT_SECONDS:g} (0 means no limit). The agent ignores it and uses "
+        "the default limit for that model."
+    )
 
 
 def _as_bool(value: object, default: bool) -> bool:

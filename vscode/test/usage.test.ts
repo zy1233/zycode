@@ -105,26 +105,52 @@ describe("context window from the agent (design section 7d)", () => {
     expect(controller.stateMessage().usage).toBeUndefined();
   });
 
-  it("shows a one-time context_window discoverability hint for bundled agent >= 1.0.0 when no usage_update arrives", async () => {
-    const { controller, messages } = setup();
+  /** Makes the controller see a bundled agent of version 1.0.0, the first that sends `usage_update`. */
+  async function startWithBundledAgent(controller: ChatController): Promise<void> {
     await controller.start();
-    // Simulate a bundled agent >= 1.0.0
     const internal = controller as unknown as {
       command: { command: string; args: string[]; source: "bundled" | "setting" };
       initResult: { protocolVersion: number; agentInfo: { name: string; version: string } };
     };
     internal.command = { ...internal.command, source: "bundled" };
     internal.initResult = { ...internal.initResult, agentInfo: { name: "pi-agent-cli", version: "1.0.0" } };
+  }
+
+  const contextHints = (messages: HostMessage[]) => ofType(messages, "notice").filter((n) => n.text.includes("context_window"));
+
+  it("shows a one-time context_window discoverability hint for bundled agent >= 1.0.0 when no usage_update arrives", async () => {
+    const { controller, messages } = setup();
+    await startWithBundledAgent(controller);
 
     await controller.send("hello");
-    const hints1 = ofType(messages, "notice").filter((n) => n.text.includes("context_window"));
+    const hints1 = contextHints(messages);
     expect(hints1).toHaveLength(1);
     expect(hints1[0]?.actions).toEqual([{ id: "openAgentConfig", label: "Open agent.toml" }]);
 
     // Second turn without usage_update does not repeat the hint.
     await controller.send("hello");
-    const hints2 = ofType(messages, "notice").filter((n) => n.text.includes("context_window"));
-    expect(hints2).toHaveLength(1);
+    expect(contextHints(messages)).toHaveLength(1);
+  });
+
+  it("gives no context_window hint after a turn that failed: a failed call sends no usage_update, with or without the setting", async () => {
+    const { controller, messages } = setup();
+    await startWithBundledAgent(controller);
+
+    await controller.send("error:conn");
+    await controller.send("error:stalled");
+    expect(contextHints(messages)).toEqual([]);
+
+    // The hint is not used up: a turn that ends well and still sends no usage_update gets it.
+    await controller.send("hello");
+    expect(contextHints(messages)).toHaveLength(1);
+  });
+
+  it("still gives the hint after a normal answer that has the words `Error:` in the middle of a line", async () => {
+    const { controller, messages } = setup();
+    await startWithBundledAgent(controller);
+
+    await controller.send("What is an API key? Error: none");
+    expect(contextHints(messages)).toHaveLength(1);
   });
 });
 
