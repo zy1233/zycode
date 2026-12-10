@@ -40,17 +40,19 @@ were not checked: they need a mutation run and a live tenant.
       refuses a session that another chat is bound to, before the binding is written; a tap
       must name a session of the list that the chat was shown last; a group's `/sessions` lists
       only the sessions that the group has used (`chat_sessions` in `state.sqlite`, since
-      the commit after `7624957`; an older state file knows only the sessions bound now). `resume` writes the binding before it
-      checks who uses the session. Also, `_tap_resume` does not check the session id against the
+      `b4d7dc1`; an older state file knows only the sessions bound now).
+      The finding: `resume` writes the binding before it checks who uses the session. Also, `_tap_resume` does not check the session id against the
       card, and in a group `/resume` lists every session of the project. Fix all three.
 - [x] **14. A group's turn card shows the full tool command.** Fixed in `d4b741f`: with
       `approvals_in_dm` (the default) a group's tool lines show the tool's name only; design
-      §5.2 now says so next to §6.1 item 5. No new setting (an implementer's choice). The design sends group approvals to
+      §5.2 now says so next to §6.1 item 5. No new setting (an implementer's choice).
+      The finding: the design sends group approvals to
       the owner's DM for exactly that reason. Show only the tool name in a group, or add
       `[gateway] group_tool_lines`. Also make lines 300 and 337 of the design agree.
 - [x] **16. The audit log.** Fixed in `8e69f6e`: at most 10 MiB, then
       `audit.log.1` (one older file); one `ignored` line per sender and chat an hour; tool titles
       pass the redactor; the dedupe runs after `may_talk` (`/pair` is deduplicated too).
+      The finding:
       - It has no size limit.
       - It writes an `ignored` line for every message of an unknown sender.
       - Tool titles (commands) are not scrubbed.
@@ -58,12 +60,14 @@ were not checked: they need a mutation run and a live tenant.
 - [x] **18. Pairing.** Fixed in `d3b06dd`: `/pair` is answered only in a direct chat and only
       while the platform has no owner (then only the owner hears "taken"); wrong tries count
       against the open code, and the fifth burns it. (It was DM-only already.)
+      The finding:
       - `/pair` answers anyone, in any chat.
       - Five wrong codes from a stranger lock the owner out for an hour.
       - Answer `/pair` only in a DM and only while there is no owner, and count failures per code.
 - [x] **19. An inherited `PI_TRUST_PROJECT_EXTENSIONS=1` removes the trust question for chat
       sessions.** Fixed in `b514f37`: dropped from the agents' environment with a warning;
-      `[gateway.agent_env]` may not set it; README rule 2 says so. Drop it from the agents' environment, or warn about it, and say so in README rule 2.
+      `[gateway.agent_env]` may not set it; README rule 2 says so.
+      The finding: drop it from the agents' environment, or warn about it, and say so in README rule 2.
 - [ ] **N7. The last-resort `defang` also changes code.** It breaks `a[0][1]`, `x<y` and
       `http://` inside code blocks and spans. It fires on common answers: a link text in
       backticks, citation links `[[1]](...)`, a URL with parentheses, reference links,
@@ -86,6 +90,7 @@ were not checked: they need a mutation run and a live tenant.
       `7624957`: `download_image(max_bytes=)` and `ImageTooLarge`; Slack as asked; Feishu copies
       at most the limit and one byte (the SDK holds the whole body already); WeCom checks after
       the SDK's read, and the README says so.
+      The finding:
       - Slack: check `Content-Length` and read in chunks.
       - Feishu: read at most the limit plus one byte.
       - WeCom: the SDK has no limit; document it.
@@ -156,6 +161,7 @@ were not checked: they need a mutation run and a live tenant.
       `diff-store.ts`, `chat-controller.ts` and `agent-process.ts` use `Buffer` or `process` too.
 - [x] **WeCom numbers.** Fixed in `8e69f6e`: the docstring and the README say 5 minutes and
       4 s, as the code does, and that the first gateway stops using WeCom after a take-over.
+      The finding:
       - The docstring and README still say 9.5 minutes, 2.5 s and 10 minutes. The code says
         300 s and 4 s.
       - README says the first of two gateways "logs it". It now stops using WeCom.
