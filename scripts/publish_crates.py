@@ -1,9 +1,8 @@
 """Publish the crates that ``pi-rust`` needs to crates.io (the ``Release`` workflow runs this).
 
 The crates to publish are the members of the ``crates/`` workspace whose ``publish`` is not
-``false``: ``zycode-pi`` (the program ``pi-rust``), the ``zycode-pi-*`` crates and
-``zycode-protocol``. ``cargo publish`` puts them in the order of their dependencies (Cargo 1.90
-or later).
+``false``: ``zycode-pi`` (the program ``pi-rust``) and the ``zycode-pi-*`` crates. ``cargo publish``
+puts them in the order of their dependencies (Cargo 1.90 or later).
 
 crates.io never takes a version twice, and ``cargo publish`` of several crates is not atomic: when
 one upload fails, the crates before it are already on crates.io. So this script first asks the

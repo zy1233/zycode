@@ -355,7 +355,7 @@ jobs:
           name: rust-bin-${{ matrix.target }}
           path: rust-bin/
 
-  # The crates that `pi-rust` needs (`zycode-pi`, `zycode-pi-*`, `zycode-protocol`): package each
+  # The crates that `pi-rust` needs (`zycode-pi` and the `zycode-pi-*` crates): package each
   # one and build it from its package, as `cargo install zycode-pi` does. Nothing is uploaded, so a
   # manual run checks them too. publish-crates uploads them after a tag push.
   package-crates:

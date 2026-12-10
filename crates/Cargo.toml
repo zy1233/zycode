@@ -26,9 +26,9 @@ rust-version = "1.96"
 [workspace.dependencies]
 # The crates of this workspace. `version` must be the version of [workspace.package]: crates.io
 # takes no path-only dependency (scripts/tests/test_release_versions.py checks it). The crates
-# that `pi-rust` needs are published as `zycode-pi-*` (`pi-rust` is another crate on crates.io);
-# each keeps its old library name, so the code still says `zycode_core` and so on.
-zycode-protocol = { path = "zycode-protocol", version = "1.4.0" }
+# that `pi-rust` needs are published as `zycode-pi` and `zycode-pi-*` (`pi-rust` is another crate
+# on crates.io); each keeps its old library name, so the code still says `zycode_core` and so on.
+zycode-protocol = { path = "zycode-protocol", version = "1.4.0", package = "zycode-pi-protocol" }
 zycode-daemon = { path = "zycode-daemon", version = "1.4.0" }
 zycode-ahp = { path = "zycode-ahp", version = "1.4.0" }
 zycode-core = { path = "zycode-core", version = "1.4.0", package = "zycode-pi-core" }

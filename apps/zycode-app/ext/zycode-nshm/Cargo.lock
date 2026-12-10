@@ -1708,7 +1708,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "windows-sys 0.61.2",
- "zycode-protocol",
+ "zycode-pi-protocol",
 ]
 
 [[package]]
@@ -1720,11 +1720,11 @@ dependencies = [
  "serde_json",
  "tokio",
  "zycode-client",
- "zycode-protocol",
+ "zycode-pi-protocol",
 ]
 
 [[package]]
-name = "zycode-protocol"
+name = "zycode-pi-protocol"
 version = "1.4.0"
 dependencies = [
  "dirs",

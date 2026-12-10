@@ -2458,7 +2458,7 @@ dependencies = [
  "ahp-types",
  "serde",
  "serde_json",
- "zycode-protocol",
+ "zycode-pi-protocol",
 ]
 
 [[package]]
@@ -2475,7 +2475,7 @@ dependencies = [
  "tokio-tungstenite",
  "windows-sys 0.61.2",
  "zycode-daemon",
- "zycode-protocol",
+ "zycode-pi-protocol",
 ]
 
 [[package]]
@@ -2500,7 +2500,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "zycode-ahp",
- "zycode-protocol",
+ "zycode-pi-protocol",
 ]
 
 [[package]]
@@ -2525,10 +2525,10 @@ dependencies = [
  "zycode-pi-harness",
  "zycode-pi-llm",
  "zycode-pi-mcp",
+ "zycode-pi-protocol",
  "zycode-pi-safety",
  "zycode-pi-tools",
  "zycode-pi-web",
- "zycode-protocol",
 ]
 
 [[package]]
@@ -2607,6 +2607,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "zycode-pi-protocol"
+version = "1.4.0"
+dependencies = [
+ "dirs",
+ "dunce",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "toml_edit",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "zycode-pi-safety"
 version = "1.4.0"
 dependencies = [
@@ -2670,19 +2685,4 @@ dependencies = [
  "zycode-pi-llm",
  "zycode-pi-safety",
  "zycode-pi-tools",
-]
-
-[[package]]
-name = "zycode-protocol"
-version = "1.4.0"
-dependencies = [
- "dirs",
- "dunce",
- "libc",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
- "toml_edit",
- "windows-sys 0.61.2",
 ]

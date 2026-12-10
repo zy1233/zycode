@@ -25,8 +25,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 # The crates on crates.io. `pi-rust` is the name of another crate there, so the program comes in
-# `zycode-pi` (decided by the user on 2026-12-10). `zycode-protocol` is the protocol of the daemon
-# and keeps its name.
+# `zycode-pi`, and every other crate has the prefix `zycode-pi-` (decided by the user on
+# 2026-12-10).
 PUBLISHED = {
     "zycode-acp": "zycode-pi",
     "zycode-core": "zycode-pi-core",
@@ -36,7 +36,7 @@ PUBLISHED = {
     "zycode-safety": "zycode-pi-safety",
     "zycode-tools": "zycode-pi-tools",
     "zycode-web": "zycode-pi-web",
-    "zycode-protocol": "zycode-protocol",
+    "zycode-protocol": "zycode-pi-protocol",
 }
 
 

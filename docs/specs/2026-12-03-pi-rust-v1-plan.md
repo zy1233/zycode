@@ -27,7 +27,7 @@ v1 的交付形态：一个独立的 stdio ACP agent，二进制名 `pi-rust`（
 | `zycode-acp` | stdio JSON-RPC、ACP 1.0 方法、`session/update` 投影、二进制 `pi-rust` | `pi-agent-cli` |
 | `zycode-web` | `web_search`（Brave、Tavily、SearXNG）与 `fetch_url`，内置在 `pi-rust` 里 | `pi-web-access` |
 
-表里是目录名与 Rust 库名（代码里的 `zycode_core` 等）。crates.io 上的包名（2026-12-10）：`zycode-acp` 发布为 `zycode-pi`（`cargo install zycode-pi` 安装 `pi-rust`；crates.io 上的 `pi-rust` 是另一个项目的包），其他目录发布为 `zycode-pi-core`、`zycode-pi-llm`、`zycode-pi-tools`、`zycode-pi-harness`、`zycode-pi-safety`、`zycode-pi-mcp`、`zycode-pi-web`；`zycode-protocol` 是 daemon 的协议，名字不变；`zycode-daemon`、`zycode-ahp`、`zycode-client` 不发布。已定，包名用 `zycode-pi-*`，主包叫 `zycode-pi`，并加 cargo-binstall 的元数据（用户，2026-12-10）。`cargo build` 与 `cargo test` 的 `-p` 用包名（如 `-p zycode-pi`）。
+表里是目录名与 Rust 库名（代码里的 `zycode_core` 等）。crates.io 上的包名（2026-12-10）：`zycode-acp` 发布为 `zycode-pi`（`cargo install zycode-pi` 安装 `pi-rust`；crates.io 上的 `pi-rust` 是另一个项目的包），其他目录发布为 `zycode-pi-protocol`、`zycode-pi-core`、`zycode-pi-llm`、`zycode-pi-tools`、`zycode-pi-harness`、`zycode-pi-safety`、`zycode-pi-mcp`、`zycode-pi-web`；`zycode-daemon`、`zycode-ahp`、`zycode-client` 不发布。已定，包名用 `zycode-pi-*`，主包叫 `zycode-pi`，并加 cargo-binstall 的元数据（用户，2026-12-10）。已定，`zycode-protocol` 也改为 `zycode-pi-protocol`，统一前缀（用户，2026-12-10）。`cargo build` 与 `cargo test` 的 `-p` 用包名（如 `-p zycode-pi`）。
 
 依赖方向：`zycode-protocol` ← `zycode-core` ← `zycode-llm` / `zycode-tools` ← `zycode-harness` ← `zycode-acp`。`zycode-core` 不依赖 HTTP 库。
 
