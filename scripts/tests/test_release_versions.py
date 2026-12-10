@@ -99,6 +99,25 @@ def test_crates_workspace_carries_the_release_version():
     assert set(locked.values()) == {_release_version()}, locked
 
 
+def test_crates_internal_dependencies_carry_the_release_version():
+    # crates.io takes no path-only dependency, so each crate of the workspace is named with its
+    # version too (`cargo publish` of zycode-pi and the zycode-pi-* crates; see
+    # scripts/tests/test_publish_crates.py).
+    workspace = _toml(CRATES_MANIFEST)["workspace"]
+    internal = {
+        key: spec
+        for key, spec in workspace["dependencies"].items()
+        if isinstance(spec, dict) and "path" in spec
+    }
+    assert internal
+    wrong = {key: spec.get("version") for key, spec in internal.items()}
+    wrong = {key: v for key, v in wrong.items() if v != workspace["package"]["version"]}
+    assert not wrong, (
+        f"{wrong}: set `version` of these [workspace.dependencies] entries in crates/Cargo.toml "
+        f"to {workspace['package']['version']}, the version of [workspace.package]."
+    )
+
+
 def test_desktop_app_carries_the_release_version():
     app = json.loads((DESKTOP_APP / "nsh.json").read_text(encoding="utf-8"))
     assert app["version"] == _release_version()

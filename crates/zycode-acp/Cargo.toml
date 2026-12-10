@@ -1,10 +1,14 @@
 [package]
-name = "zycode-acp"
+name = "zycode-pi"
 description = "pi-rust: the Rust ACP agent of zycode (stdio)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "zycode_acp"
 
 [[bin]]
 name = "pi-rust"
@@ -35,3 +39,26 @@ zycode-web.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+
+# `cargo binstall zycode-pi` downloads `pi-rust` from the GitHub Release of the same version: the
+# files that the `build-rust` job of .github/workflows/release.yml makes (the names are checked by
+# scripts/tests/test_release_versions.py). For another target, binstall builds from source.
+# QuickInstall (programs that a third party builds) is off.
+[package.metadata.binstall]
+pkg-fmt = "bin"
+disabled-strategies = ["quick-install"]
+
+[package.metadata.binstall.overrides.x86_64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/pi-rust-linux-x86_64"
+
+[package.metadata.binstall.overrides.aarch64-unknown-linux-gnu]
+pkg-url = "{ repo }/releases/download/v{ version }/pi-rust-linux-aarch64"
+
+[package.metadata.binstall.overrides.aarch64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/pi-rust-macos-arm64"
+
+[package.metadata.binstall.overrides.x86_64-apple-darwin]
+pkg-url = "{ repo }/releases/download/v{ version }/pi-rust-macos-x86_64"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-url = "{ repo }/releases/download/v{ version }/pi-rust-windows-x86_64.exe"

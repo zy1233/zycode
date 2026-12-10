@@ -23,7 +23,7 @@ Measured, each as the median of 5 runs unless the item says otherwise:
   of 10,000 files.
 - ``binary_mb``: the size of the ``pi-rust`` file.
 
-Usage (from the repository root, after ``cargo build --release -p zycode-acp``)::
+Usage (from the repository root, after ``cargo build --release -p zycode-pi``)::
 
     .venv/bin/python scripts/rm5_bench.py --rust crates/target/release/pi-rust \\
         --python .venv/bin/python --out rm5.json

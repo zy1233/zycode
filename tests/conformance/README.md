@@ -29,7 +29,7 @@ This suite defines the **shared contract surface** that both `pi-python` and fut
 .venv/bin/pytest tests/conformance -v
 
 # Rust consumers of providers/ and coding_tools/ (also part of crates-ci.yml)
-(cd crates && cargo test -p zycode-llm --test conformance && cargo test -p zycode-tools --test conformance && cargo test -p zycode-web --test conformance)
+(cd crates && cargo test -p zycode-pi-llm --test conformance && cargo test -p zycode-pi-tools --test conformance && cargo test -p zycode-pi-web --test conformance)
 
 # Rust RM-7 home-dir conformance vectors (also part of tui-ci.yml / tui_baseline.toml)
 (cd tui && cargo test -p pi-home)

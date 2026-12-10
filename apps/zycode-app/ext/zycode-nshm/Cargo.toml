@@ -12,4 +12,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 zycode-client = { path = "../../../../crates/zycode-client" }
-zycode-protocol = { path = "../../../../crates/zycode-protocol" }
+# The package of crates/zycode-protocol is `zycode-pi-protocol` (its name on crates.io).
+zycode-protocol = { path = "../../../../crates/zycode-protocol", package = "zycode-pi-protocol" }

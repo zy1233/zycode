@@ -33,7 +33,7 @@ fn test_server() -> PathBuf {
             .args([
                 "build",
                 "-p",
-                "zycode-mcp",
+                "zycode-pi-mcp",
                 "--bin",
                 "zycode-mcp-test-server",
             ])
