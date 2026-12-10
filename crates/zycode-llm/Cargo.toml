@@ -1,10 +1,14 @@
 [package]
-name = "zycode-llm"
+name = "zycode-pi-llm"
 description = "pi-rust stream functions: mock and OpenAI-format streaming"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "zycode_llm"
 
 [dependencies]
 async-trait.workspace = true

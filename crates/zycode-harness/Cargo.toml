@@ -1,10 +1,14 @@
 [package]
-name = "zycode-harness"
+name = "zycode-pi-harness"
 description = "pi-rust sessions: JSONL v3 storage compatible with pi v3 and pi-python"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "zycode_harness"
 
 [dependencies]
 base64 = "0.22"
