@@ -1,74 +1,74 @@
 {
-  "version": "1.4.0",
-  "tag": "v1.4.0",
+  "version": "1.5.0",
+  "tag": "v1.5.0",
   "repository": "zy1233/zycode",
   "pythonPackages": [
-    "pi-agent-cli-lc==1.4.0",
-    "pi-web-access-py==1.4.0",
-    "pi-goal-x-py==1.4.0",
-    "pi-dynamic-workflows-py==1.4.0",
-    "pi-mcp-py==1.4.0",
-    "pi-codemode-py==1.4.0",
-    "pi-computer-use-py==1.4.0"
+    "pi-agent-cli-lc==1.5.0",
+    "pi-web-access-py==1.5.0",
+    "pi-goal-x-py==1.5.0",
+    "pi-dynamic-workflows-py==1.5.0",
+    "pi-mcp-py==1.5.0",
+    "pi-codemode-py==1.5.0",
+    "pi-computer-use-py==1.5.0"
   ],
   "targets": {
     "linux-x64": {
-      "asset": "zycode-agent-linux-x86_64-1.4.0.tar.gz",
-      "size": 43021613,
-      "sha256": "6f8ca37deae4aee236bd1f3cfa76c69e6549686a3898a357edbc5dd14ae71bfc",
+      "asset": "zycode-agent-linux-x86_64-1.5.0.tar.gz",
+      "size": 43186241,
+      "sha256": "2be5b7f0b0b18284e2b29d28de3edc62d79e07464975fc58bfe1eabc8c0c9341",
       "program": "zycode-agent",
       "daemon": {
         "asset": "zycode-daemon-linux-x86_64",
-        "size": 13329480,
-        "sha256": "4dc7f814ed41bc669790c4ffef8b4fa092f3780c3e6a8872ae725a4461de8181",
+        "size": 14572568,
+        "sha256": "058dfdcd2f01dd1136c5a6bfd48a5d69e1e0a8d49947af5931dec90fed0f4297",
         "program": "zycode-daemon"
       }
     },
     "linux-arm64": {
-      "asset": "zycode-agent-linux-aarch64-1.4.0.tar.gz",
-      "size": 42087002,
-      "sha256": "00ce0756a55d4eb0ffc72119052dbfac7c6ce6e670c3741dcb342e9e3fe4d19f",
+      "asset": "zycode-agent-linux-aarch64-1.5.0.tar.gz",
+      "size": 42244402,
+      "sha256": "06cbf4ed876ff0f5ae4a19df55e23f63c73f265282a779e2383afc98c76df4b3",
       "program": "zycode-agent",
       "daemon": {
         "asset": "zycode-daemon-linux-aarch64",
-        "size": 11430856,
-        "sha256": "6d2ede805b6b69db09e0d26b6cdc3a484cef1ddcbd37ecb8b2ad75cceab60cc8",
+        "size": 12520456,
+        "sha256": "abf84c24a6c1c21ac47b378c96f5672b775b9e622c384fc4f5e59a4d0e45406f",
         "program": "zycode-daemon"
       }
     },
     "darwin-arm64": {
-      "asset": "zycode-agent-darwin-aarch64-1.4.0.tar.gz",
-      "size": 55552881,
-      "sha256": "c05f62498c711ce96e2530c0581a367c6bd82a442962d5a59edd7cd316d402b2",
+      "asset": "zycode-agent-darwin-aarch64-1.5.0.tar.gz",
+      "size": 55718442,
+      "sha256": "4504de4c8d5e22656c50a5eec98e095296b16dc8fd008c83ca56b8e92b7070ba",
       "program": "zycode-agent",
       "daemon": {
         "asset": "zycode-daemon-macos-arm64",
-        "size": 14746832,
-        "sha256": "d86a15c8d1b4153aebc371d3b377df9041bd9ad751eb96ef8a8d2a741f5cffe4",
+        "size": 16216416,
+        "sha256": "3d8cd302fbbebe9cd3ccc48846da53d770ed2b9ffdf89f4204ae06a294ee82ff",
         "program": "zycode-daemon"
       }
     },
     "darwin-x64": {
-      "asset": "zycode-agent-darwin-x86_64-1.4.0.tar.gz",
-      "size": 58580502,
-      "sha256": "e409d5750ca70cb3e11c0eaa2a8f8819f0b007cfc39b21216f22f267ffe30da5",
+      "asset": "zycode-agent-darwin-x86_64-1.5.0.tar.gz",
+      "size": 58735505,
+      "sha256": "4ffa5a78617229b685643fa131c4fcff4f6950a8860be8846d9e81f89e77c2a4",
       "program": "zycode-agent",
       "daemon": {
         "asset": "zycode-daemon-macos-x86_64",
-        "size": 15415272,
-        "sha256": "1db729dc6c821458c57cc2c701559da1886f58136f4dcc65b84ac29ff55729b2",
+        "size": 16950752,
+        "sha256": "9a3d767f014bc3dc87fe551a2eeeb98094f0bb06381ad88e65718f5319267847",
         "program": "zycode-daemon"
       }
     },
     "win32-x64": {
-      "asset": "zycode-agent-windows-x86_64-1.4.0.zip",
-      "size": 43160464,
-      "sha256": "f51f617d433e005113b2daa3dafdd72f59834023bb2f3f818086036c621a5d65",
+      "asset": "zycode-agent-windows-x86_64-1.5.0.zip",
+      "size": 43317104,
+      "sha256": "f489d88750d1197f7735e79cd189b5801d3238d22d05b57b8c292b56e38ae140",
       "program": "zycode-agent.exe",
       "daemon": {
         "asset": "zycode-daemon-windows-x86_64.exe",
-        "size": 16020992,
-        "sha256": "84f670c61aca7ccdc11aefbd8fae7e9c9270519b302d28bbead844fc6af554c8",
+        "size": 17580544,
+        "sha256": "08a7f25d7b2c2531b10c3d3066391af7b6e7088d28f6e564a184c44b31f4fbb7",
         "program": "zycode-daemon.exe"
       }
     }

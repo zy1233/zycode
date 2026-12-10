@@ -1,15 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.20.0 (2026-12-10)
+
+Stable release. It follows 1.18.0 and bundles agent 1.5.0 and `zycode-daemon` 1.5.0 (1.18.0 had 1.4.0 of both). A user of 1.18.0 gets it as an update.
 
 ### New
 
-- **zycode: Choose the folder for the Agents window...**: the system's folder dialog. The chosen folder is where the Agents window's folder picker for zycode ("Select Folder on zycode") starts, and the picker can show it. VS Code reads it when the Agents window connects to zycode, so in the Agents window the command offers to reload it. Needs a `zycode-daemon` with this change.
+- **zycode: Choose the folder for the Agents window...**: the system's folder dialog. The chosen folder is where the Agents window's folder picker for zycode ("Select Folder on zycode") starts, and the picker can show it. VS Code reads it when the Agents window connects to zycode, so in the Agents window the command offers to reload it. The bundled `zycode-daemon` 1.5.0 has this change.
 
 ### Changed
 
 - **The Agents window starts in the folder that VS Code has open.** While `zycode.agentsWindow.enabled` is on, the editor window that has the focus records its local folder as the start folder of the folder picker for zycode (the last one wins). VS Code does not carry a local folder over to a remote agent host such as zycode, so you still confirm the folder in the picker once.
-- **Real folders outside the home directory no longer show as "does not exist" in the folder picker** (with the daemon of this change): it also shows trusted folders, the folders of sessions and the start folder. A folder outside all of these is still refused, and VS Code shows that as "does not exist".
+- **Real folders outside the home directory no longer show as "does not exist" in the folder picker** (with the bundled `zycode-daemon` 1.5.0): it also shows trusted folders, the folders of sessions and the start folder. A folder outside all of these is still refused, and VS Code shows that as "does not exist".
+- **Bundles `zycode-agent` 1.5.0 and `zycode-daemon` 1.5.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.4.0 of both). The agent has the key `stream_chunk_timeout_seconds` (see the first item under Fixed), waits longer for a silent stream at the thinking levels `high`, `xhigh` and `max`, and retries a connection error and a timeout of the model server. The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 
 ### Fixed
 
