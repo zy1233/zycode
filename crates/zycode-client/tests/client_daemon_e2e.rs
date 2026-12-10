@@ -853,6 +853,7 @@ async fn e2e_auto_mode_startup_notice_stays_idle_and_history_reloads() {
             session_id: created.session_id.clone(),
             cwd: Some(work.to_string_lossy().into_owned()),
             permission_mode: None,
+            engine: None,
         })
         .await
         .expect("load persisted session");

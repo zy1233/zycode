@@ -191,13 +191,35 @@ pub async fn post(
     b: &mut PartialBuilder,
     tx: &UnboundedSender<AssistantMessageEvent>,
 ) -> Outcome {
+    let never = |_: u16, _: &str| false;
+    match post_with(http, url, headers, body, max_retries, signal, b, tx, &never).await {
+        Ok(outcome) => outcome,
+        Err(_) => unreachable!("`never` refuses nothing"),
+    }
+}
+
+/// [`post`], and an answer that `refused` takes (status, body) is handed back as `Err` with
+/// its message: the builder is not ended, so the caller can change the request and send it
+/// again (`langchain_stream.py` asks again without `reasoning_content`).
+#[allow(clippy::too_many_arguments)]
+pub async fn post_with(
+    http: &HttpSettings,
+    url: &str,
+    headers: &[(&str, String)],
+    body: &Value,
+    max_retries: u32,
+    signal: &CancellationToken,
+    b: &mut PartialBuilder,
+    tx: &UnboundedSender<AssistantMessageEvent>,
+    refused: &(dyn Fn(u16, &str) -> bool + Sync),
+) -> Result<Outcome, String> {
     let mut attempt = 0u32;
     loop {
         // A cancelled run sends no request (the loop asks for one more answer after a cancel).
         if signal.is_cancelled() {
             b.fail(true, ABORTED);
             send_all(b, tx);
-            return Outcome::Ended;
+            return Ok(Outcome::Ended);
         }
         let mut request = http.client.post(url).json(body);
         for (name, value) in headers {
@@ -208,21 +230,26 @@ pub async fn post(
             _ = signal.cancelled() => {
                 b.fail(true, ABORTED);
                 send_all(b, tx);
-                return Outcome::Ended;
+                return Ok(Outcome::Ended);
             }
             r = request.send() => r,
         };
         let (message, retryable, server_wait) = match sent {
-            Ok(response) if response.status().is_success() => return Outcome::Response(response),
+            Ok(response) if response.status().is_success() => {
+                return Ok(Outcome::Response(response));
+            }
             Ok(response) => {
                 let status = response.status().as_u16();
                 let wait = retry_after(&response);
                 let Some(text) = error_body(response, signal).await else {
                     b.fail(true, ABORTED);
                     send_all(b, tx);
-                    return Outcome::Ended;
+                    return Ok(Outcome::Ended);
                 };
                 let text: String = text.chars().take(2000).collect();
+                if refused(status, &text) {
+                    return Err(format!("HTTP {status}: {}", text.trim()));
+                }
                 (
                     format!("HTTP {status}: {}", text.trim()),
                     RETRYABLE_STATUS.contains(&status),
@@ -238,7 +265,7 @@ pub async fn post(
         if !retryable || attempt >= max_retries {
             b.fail(false, message);
             send_all(b, tx);
-            return Outcome::Ended;
+            return Ok(Outcome::Ended);
         }
         let delay = server_wait
             .unwrap_or_else(|| http.retry_base_delay * 2u32.saturating_pow(attempt))
@@ -250,7 +277,7 @@ pub async fn post(
             _ = signal.cancelled() => {
                 b.fail(true, ABORTED);
                 send_all(b, tx);
-                return Outcome::Ended;
+                return Ok(Outcome::Ended);
             }
             _ = tokio::time::sleep(delay) => {}
         }

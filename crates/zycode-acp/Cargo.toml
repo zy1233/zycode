@@ -13,9 +13,11 @@ path = "src/main.rs"
 [dependencies]
 async-trait.workspace = true
 futures.workspace = true
+dirs.workspace = true
 dunce.workspace = true
 regex.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 toml.workspace = true
@@ -25,8 +27,11 @@ uuid.workspace = true
 zycode-core.workspace = true
 zycode-harness.workspace = true
 zycode-llm.workspace = true
+zycode-mcp.workspace = true
 zycode-protocol.workspace = true
+zycode-safety.workspace = true
 zycode-tools.workspace = true
+zycode-web.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

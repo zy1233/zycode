@@ -1,13 +1,21 @@
 //! OpenAI-format chat completions with streaming (`/chat/completions`, `stream: true`).
 //!
 //! The message conversion follows `pi_agent_core/adapters/langchain_convert.py`; the thinking
-//! parameters follow `langchain_stream.py` (Invariant 5).
+//! parameters follow `langchain_stream.py` (Invariant 5). `provider = "deepseek"` is DeepSeek's
+//! own API or a gateway that serves DeepSeek models: the own API gets `thinking` switched on or
+//! off and the thinking of earlier messages back as `reasoning_content` (`deepseek_replay.py`);
+//! a gateway gets no thinking parameters, and the thinking back only when the model entry asks
+//! (`replay_reasoning`), as `provider = "openai"` does.
+
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use zycode_core::model::ThinkingFormat;
 use zycode_core::stream::{LlmContext, PartialBuilder, StreamOptions};
+use zycode_core::structured;
 use zycode_core::{
     AssistantMessageEvent, AssistantStream, ContentBlock, Message, Model, StopReason, StreamFn,
     ThinkingLevel, Usage, UserContent,
@@ -16,6 +24,10 @@ use zycode_core::{
 use crate::http::{self, HttpSettings, Outcome, send_all};
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+/// `langchain_deepseek`'s `DEFAULT_API_BASE`; `DEEPSEEK_API_BASE` replaces it.
+pub const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
+/// The field of an assistant message that carries its thinking back.
+pub const REASONING_CONTENT: &str = "reasoning_content";
 const IMAGE_REMOVED: &str = "[image content removed]";
 
 pub struct OpenAiStream {
@@ -47,14 +59,11 @@ pub fn gemini_level(level: ThinkingLevel) -> Option<&'static str> {
     }
 }
 
-/// Google's own OpenAI-compatible hosts (Gemini Developer API, Vertex AI).
-pub fn is_google_openai_api(base_url: Option<&str>) -> bool {
-    let Some(url) = base_url.map(str::trim).filter(|u| !u.is_empty()) else {
-        return false;
-    };
+/// The host of a URL, lowercase (`urlsplit(url).hostname`); a URL without a scheme is read
+/// as `//url`.
+fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
-    let host = rest
-        .split(['/', '?', '#'])
+    rest.split(['/', '?', '#'])
         .next()
         .unwrap_or("")
         .rsplit('@')
@@ -63,7 +72,15 @@ pub fn is_google_openai_api(base_url: Option<&str>) -> bool {
         .split(':')
         .next()
         .unwrap_or("")
-        .to_ascii_lowercase();
+        .to_ascii_lowercase()
+}
+
+/// Google's own OpenAI-compatible hosts (Gemini Developer API, Vertex AI).
+pub fn is_google_openai_api(base_url: Option<&str>) -> bool {
+    let Some(url) = base_url.map(str::trim).filter(|u| !u.is_empty()) else {
+        return false;
+    };
+    let host = host_of(url);
     [
         "generativelanguage.googleapis.com",
         "aiplatform.googleapis.com",
@@ -90,6 +107,110 @@ pub fn thinking_format(model: &Model) -> ThinkingFormat {
     } else {
         ThinkingFormat::Openai
     }
+}
+
+/// `DEEPSEEK_API_BASE`, when it is set and not blank.
+fn deepseek_env_base() -> Option<String> {
+    std::env::var("DEEPSEEK_API_BASE")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+}
+
+/// DeepSeek's own API (`_is_deepseek_api`): no endpoint (`base_url`, else
+/// `DEEPSEEK_API_BASE`), or one on deepseek.com. A gateway that serves DeepSeek models has its
+/// own idea of thinking and may refuse these parameters, so it is left alone.
+pub fn is_deepseek_api(base_url: Option<&str>) -> bool {
+    let url = base_url
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(str::to_string)
+        .or_else(deepseek_env_base)
+        .unwrap_or_default();
+    let url = url.trim();
+    if url.is_empty() {
+        return true;
+    }
+    let host = host_of(url);
+    host == "deepseek.com" || host.ends_with(".deepseek.com")
+}
+
+/// `provider = "deepseek"` on DeepSeek's own API (`_replay_is_required`): it thinks unless told
+/// not to, and with thinking on it answers 400 to a request with tools whose earlier assistant
+/// messages do not bring their thinking back.
+pub fn is_official_deepseek(model: &Model) -> bool {
+    model.provider.eq_ignore_ascii_case("deepseek") && is_deepseek_api(model.base_url.as_deref())
+}
+
+/// `reasoning_effort` of DeepSeek's own API (`_DEEPSEEK_EFFORT`, DeepSeek's mapping for pi):
+/// every level below `xhigh` is `high`; `xhigh` and `max` are `max`.
+pub fn deepseek_effort(level: ThinkingLevel) -> Option<&'static str> {
+    match level {
+        ThinkingLevel::Off => None,
+        ThinkingLevel::Minimal
+        | ThinkingLevel::Low
+        | ThinkingLevel::Medium
+        | ThinkingLevel::High => Some("high"),
+        ThinkingLevel::Xhigh | ThinkingLevel::Max => Some("max"),
+    }
+}
+
+/// Endpoints that refused `reasoning_content`, as `(base_url, model_id)` (`_REPLAY_REFUSED`).
+/// The later requests of this process leave the thinking out from the start: a refusal costs
+/// one request, not one for each turn.
+static REPLAY_REFUSED: LazyLock<Mutex<HashSet<(String, String)>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn replay_key(model: &Model) -> (String, String) {
+    let base = model.base_url.as_deref().unwrap_or("").trim();
+    (
+        base.trim_end_matches('/').to_lowercase(),
+        model.model_id.clone(),
+    )
+}
+
+/// Whether the request carries the thinking of the earlier assistant messages
+/// (`_replays_reasoning`). Both gates of thinking must be open; then DeepSeek's own API always
+/// gets it, and another endpoint only when the model entry asks (`replay_reasoning`) and the
+/// endpoint has not refused it in this process.
+pub fn replays_reasoning(model: &Model, level: Option<ThinkingLevel>) -> bool {
+    let provider = model.provider.to_ascii_lowercase();
+    if provider != "openai" && provider != "deepseek" {
+        return false;
+    }
+    if !model.thinking_enabled(level) {
+        return false;
+    }
+    if is_official_deepseek(model) {
+        return true;
+    }
+    model.replay_reasoning
+        && !REPLAY_REFUSED
+            .lock()
+            .map(|set| set.contains(&replay_key(model)))
+            .unwrap_or(false)
+}
+
+/// An answer that refuses `reasoning_content` on a message (`_is_replay_refusal`): 400 (OpenAI:
+/// "Unknown parameter: 'messages[1].reasoning_content'") or 422 (pydantic: "Extra inputs are
+/// not permitted") that names the field. Another error (a request that grew too large, for
+/// example) must not make the agent drop the thinking for good.
+pub fn is_replay_refusal(status: u16, body: &str) -> bool {
+    matches!(status, 400 | 422) && body.to_lowercase().contains(REASONING_CONTENT)
+}
+
+/// The thinking of one assistant message as it goes back (`reasoning_text`): the thinking
+/// blocks that say something, joined by a newline.
+fn reasoning_text(blocks: &[ContentBlock]) -> String {
+    blocks
+        .iter()
+        .filter_map(|b| match b {
+            ContentBlock::Thinking { thinking, .. } if !thinking.trim().is_empty() => {
+                Some(thinking.as_str())
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// `reasoning_effort` for a level (`_OPENAI_EFFORT`).
@@ -134,10 +255,29 @@ fn user_content(content: &UserContent, supports_images: bool) -> Value {
     Value::Array(parts)
 }
 
-/// The `messages` of the request.
+/// The `messages` of the request, without the thinking of earlier messages.
 pub fn convert_messages(model: &Model, context: &LlmContext) -> Vec<Value> {
+    convert_messages_with(model, context, false)
+}
+
+/// The `messages` of the request. With `replay`, every assistant message carries its thinking
+/// as `reasoning_content` (an empty string when it has none: DeepSeek wants the field on all
+/// of them), and one with tool calls has `""` as its content, not `null`
+/// (`apply_reasoning_replay`).
+pub fn convert_messages_with(model: &Model, context: &LlmContext, replay: bool) -> Vec<Value> {
+    convert_messages_for(model, context, context.system_prompt.as_deref(), replay)
+}
+
+/// The `messages` of the request with `system` as the system prompt (the context's, or the
+/// context's with the schema instruction of structured output).
+fn convert_messages_for(
+    model: &Model,
+    context: &LlmContext,
+    system: Option<&str>,
+    replay: bool,
+) -> Vec<Value> {
     let mut out = Vec::new();
-    if let Some(system) = context.system_prompt.as_deref()
+    if let Some(system) = system
         && !system.is_empty()
     {
         out.push(json!({"role": "system", "content": system}));
@@ -196,6 +336,15 @@ pub fn convert_messages(model: &Model, context: &LlmContext) -> Vec<Value> {
                     );
                     entry.insert("tool_calls".into(), Value::Array(calls));
                 }
+                if replay {
+                    if entry.get("content") == Some(&Value::Null) {
+                        entry.insert("content".into(), Value::String(String::new()));
+                    }
+                    entry.insert(
+                        REASONING_CONTENT.into(),
+                        Value::String(reasoning_text(&assistant.content)),
+                    );
+                }
                 out.push(Value::Object(entry));
             }
             Message::ToolResult(result) => {
@@ -244,16 +393,47 @@ pub fn convert_messages(model: &Model, context: &LlmContext) -> Vec<Value> {
     out
 }
 
-/// The request body.
+/// The request body. It carries the thinking of earlier messages when [`replays_reasoning`]
+/// says so.
 pub fn request_body(model: &Model, context: &LlmContext, options: &StreamOptions) -> Value {
+    let replay = replays_reasoning(model, options.reasoning);
+    request_body_with(model, context, options, replay)
+}
+
+/// The request body, with or without the thinking of earlier messages.
+pub fn request_body_with(
+    model: &Model,
+    context: &LlmContext,
+    options: &StreamOptions,
+    replay: bool,
+) -> Value {
     let mut body = Map::new();
     body.insert("model".into(), model.model_id.clone().into());
+    let system = structured::system_prompt(context, options);
     body.insert(
         "messages".into(),
-        Value::Array(convert_messages(model, context)),
+        Value::Array(convert_messages_for(
+            model,
+            context,
+            system.as_deref(),
+            replay,
+        )),
     );
     body.insert("stream".into(), true.into());
     body.insert("stream_options".into(), json!({"include_usage": true}));
+    if let Some(schema) = &options.response_schema
+        && context.tools.is_empty()
+    {
+        // No `strict: true`: OpenAI's strict mode refuses many valid schemas (one without
+        // `additionalProperties: false`, for example); the instruction and the parse cover
+        // the rest. Not with tools: the Python agent then streams through the SDK's parse
+        // helper, which refuses tools that are not strict, so it leaves `response_format`
+        // out there and `pi-rust` does the same.
+        body.insert(
+            "response_format".into(),
+            json!({"type": "json_schema", "json_schema": {"name": "response", "schema": schema}}),
+        );
+    }
     if !context.tools.is_empty() {
         let tools: Vec<Value> = context
             .tools
@@ -266,7 +446,27 @@ pub fn request_body(model: &Model, context: &LlmContext, options: &StreamOptions
             .collect();
         body.insert("tools".into(), Value::Array(tools));
     }
-    if model.thinking_enabled(options.reasoning)
+    if model.provider.eq_ignore_ascii_case("deepseek") {
+        // DeepSeek's own API thinks unless told not to, so "off" is a request too
+        // (`_apply_deepseek_thinking`; `thinking` goes through `extra_body`, that is, to the
+        // root). A gateway gets no thinking parameters (`_apply_reasoning_params`).
+        if is_deepseek_api(model.base_url.as_deref()) {
+            let level = options
+                .reasoning
+                .filter(|_| model.thinking_enabled(options.reasoning));
+            match level {
+                None => {
+                    body.insert("thinking".into(), json!({"type": "disabled"}));
+                }
+                Some(level) => {
+                    body.insert("thinking".into(), json!({"type": "enabled"}));
+                    if let Some(effort) = deepseek_effort(level) {
+                        body.insert("reasoning_effort".into(), effort.into());
+                    }
+                }
+            }
+        }
+    } else if model.thinking_enabled(options.reasoning)
         && let Some(level) = options.reasoning
     {
         if thinking_format(model) == ThinkingFormat::Gemini {
@@ -294,12 +494,15 @@ pub fn request_body(model: &Model, context: &LlmContext, options: &StreamOptions
 }
 
 fn endpoint(model: &Model) -> String {
-    let base = model
-        .base_url
-        .as_deref()
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or(DEFAULT_BASE_URL);
-    format!("{}/chat/completions", base.trim_end_matches('/'))
+    let base = match model.base_url.as_deref().filter(|u| !u.trim().is_empty()) {
+        Some(url) => url.to_string(),
+        // ChatDeepSeek reads DEEPSEEK_API_BASE, else its own default.
+        None if model.provider.eq_ignore_ascii_case("deepseek") => {
+            deepseek_env_base().unwrap_or_else(|| DEEPSEEK_BASE_URL.to_string())
+        }
+        None => DEFAULT_BASE_URL.to_string(),
+    };
+    format!("{}/chat/completions", base.trim().trim_end_matches('/'))
 }
 
 fn usage_of(value: &Value) -> Usage {
@@ -473,28 +676,50 @@ async fn run(
     tx: UnboundedSender<AssistantMessageEvent>,
 ) {
     let mut b = PartialBuilder::new(&model);
+    b.parse_structured_output(options.response_schema.is_some());
     b.start();
     send_all(&mut b, &tx);
-    let body = request_body(&model, &context, &options);
+    let replay = replays_reasoning(&model, options.reasoning);
+    // DeepSeek's own API needs the thinking, so it is not asked again without it.
+    let replay_can_be_dropped = replay && !is_official_deepseek(&model);
+    let mut replay_dropped = false;
+    let mut body = request_body_with(&model, &context, &options, replay);
     let mut headers = Vec::new();
     if let Some(key) = options.api_key.as_deref().filter(|k| !k.is_empty()) {
         headers.push(("authorization", format!("Bearer {key}")));
     }
     let signal = options.signal.clone();
-    let response = match http::post(
-        &http,
-        &endpoint(&model),
-        &headers,
-        &body,
-        options.max_retries,
-        &signal,
-        &mut b,
-        &tx,
-    )
-    .await
-    {
-        Outcome::Response(r) => r,
-        Outcome::Ended => return,
+    let response = loop {
+        let may_refuse = replay_can_be_dropped && !replay_dropped;
+        let refused = move |status: u16, text: &str| may_refuse && is_replay_refusal(status, text);
+        match http::post_with(
+            &http,
+            &endpoint(&model),
+            &headers,
+            &body,
+            options.max_retries,
+            &signal,
+            &mut b,
+            &tx,
+            &refused,
+        )
+        .await
+        {
+            Ok(Outcome::Response(r)) => break r,
+            Ok(Outcome::Ended) => return,
+            Err(message) => {
+                // The refusal came before the first chunk, so nothing was shown: ask again at
+                // once, without the thinking. It is not a retry of a transient failure.
+                tracing::warn!(
+                    endpoint = %endpoint(&model),
+                    model = %model.model_id,
+                    %message,
+                    "the endpoint refused reasoning_content on the earlier messages; asking again without it"
+                );
+                replay_dropped = true;
+                body = request_body_with(&model, &context, &options, false);
+            }
+        }
     };
     let mut state = ChunkState::new(&model, &options);
     let ok = http::read_sse(response, &signal, &mut b, &tx, |b, chunk| {
@@ -504,6 +729,20 @@ async fn run(
     .await;
     if !ok {
         return;
+    }
+    if replay_dropped {
+        // The request without the thinking worked, so the endpoint refused the thinking and
+        // nothing else.
+        if let Ok(mut set) = REPLAY_REFUSED.lock() {
+            set.insert(replay_key(&model));
+        }
+        tracing::warn!(
+            endpoint = %endpoint(&model),
+            model = %model.model_id,
+            "the endpoint takes the request without reasoning_content; no thinking goes back to it \
+             until the agent restarts (set replay_reasoning = false for this model in agent.toml \
+             to skip the first refused request)"
+        );
     }
     state.flush_splitter(&mut b);
     state.finish_calls(&mut b);
@@ -556,6 +795,161 @@ mod tests {
             request_body(&model, &ctx, &options)["reasoning_effort"],
             "high"
         );
+    }
+
+    #[test]
+    fn deepseek_hosts_and_effort() {
+        for (url, official) in [
+            ("https://api.deepseek.com", true),
+            ("https://API.DeepSeek.com/v1/", true),
+            ("api.deepseek.com/v1", true),
+            ("https://deepseek.com", true),
+            ("https://user@api.deepseek.com:443/v1", true),
+            ("https://gateway.example.test/v1", false),
+            ("https://evil-deepseek.com/v1", false),
+            ("https://api.deepseek.com.example.test/v1", false),
+        ] {
+            assert_eq!(is_deepseek_api(Some(url)), official, "{url}");
+        }
+        if std::env::var_os("DEEPSEEK_API_BASE").is_none() {
+            assert!(is_deepseek_api(None));
+            assert!(is_deepseek_api(Some("  ")));
+            assert_eq!(
+                endpoint(&Model::new("deepseek", "d")),
+                "https://api.deepseek.com/v1/chat/completions"
+            );
+        }
+        let mut model = Model::new("deepseek", "d");
+        model.base_url = Some("https://gateway.example.test/v1/".into());
+        assert_eq!(
+            endpoint(&model),
+            "https://gateway.example.test/v1/chat/completions"
+        );
+        assert_eq!(
+            endpoint(&Model::new("openai", "o")),
+            "https://api.openai.com/v1/chat/completions"
+        );
+        assert_eq!(deepseek_effort(ThinkingLevel::Off), None);
+        for level in [
+            ThinkingLevel::Minimal,
+            ThinkingLevel::Low,
+            ThinkingLevel::Medium,
+            ThinkingLevel::High,
+        ] {
+            assert_eq!(deepseek_effort(level), Some("high"));
+        }
+        assert_eq!(deepseek_effort(ThinkingLevel::Xhigh), Some("max"));
+        assert_eq!(deepseek_effort(ThinkingLevel::Max), Some("max"));
+    }
+
+    #[test]
+    fn replay_needs_both_gates_and_an_asking_entry_or_deepseek() {
+        let high = Some(ThinkingLevel::High);
+        let mut model = Model::new("openai", "o");
+        model.base_url = Some("https://gateway.example.test/v1".into());
+        model.reasoning = true;
+        assert!(!replays_reasoning(&model, high), "the entry does not ask");
+        model.replay_reasoning = true;
+        assert!(replays_reasoning(&model, high));
+        assert!(!replays_reasoning(&model, Some(ThinkingLevel::Off)));
+        assert!(!replays_reasoning(&model, None));
+        model.reasoning = false;
+        assert!(!replays_reasoning(&model, high));
+
+        let mut other = Model::new("anthropic", "c");
+        other.reasoning = true;
+        other.replay_reasoning = true;
+        assert!(!replays_reasoning(&other, high), "only the OpenAI format");
+
+        let mut official = Model::new("deepseek", "deepseek-reasoner");
+        official.base_url = Some("https://api.deepseek.com".into());
+        official.reasoning = true;
+        assert!(is_official_deepseek(&official));
+        assert!(replays_reasoning(&official, high), "DeepSeek needs it");
+        // A refusal is never remembered for DeepSeek's own API, but even one in the set
+        // does not stop the replay there.
+        REPLAY_REFUSED.lock().unwrap().insert(replay_key(&official));
+        assert!(replays_reasoning(&official, high));
+        assert!(!replays_reasoning(&official, Some(ThinkingLevel::Off)));
+
+        let mut gateway = official.clone();
+        gateway.base_url = Some("https://gateway.example.test/deepseek".into());
+        assert!(!is_official_deepseek(&gateway));
+        assert!(!replays_reasoning(&gateway, high));
+        gateway.replay_reasoning = true;
+        assert!(replays_reasoning(&gateway, high));
+        REPLAY_REFUSED.lock().unwrap().insert(replay_key(&gateway));
+        assert!(!replays_reasoning(&gateway, high), "it refused before");
+    }
+
+    #[test]
+    fn only_a_400_or_422_that_names_the_field_is_a_refusal() {
+        let openai =
+            r#"{"error": {"message": "Unknown parameter: 'messages[1].reasoning_content'."}}"#;
+        let pydantic = r#"{"detail": [{"loc": ["body", "messages", 1, "Reasoning_Content"], "msg": "Extra inputs are not permitted"}]}"#;
+        assert!(is_replay_refusal(400, openai));
+        assert!(is_replay_refusal(422, pydantic));
+        assert!(!is_replay_refusal(400, "context length exceeded"));
+        assert!(!is_replay_refusal(500, openai));
+        assert!(!is_replay_refusal(429, openai));
+    }
+
+    #[test]
+    fn a_replayed_history_carries_the_thinking_of_every_assistant_message() {
+        let mut model = Model::new("deepseek", "deepseek-reasoner");
+        model.reasoning = true;
+        let mut first = AssistantMessage::empty("langchain", "deepseek", "deepseek-reasoner");
+        first.content = vec![
+            ContentBlock::Thinking {
+                thinking: "look".into(),
+                signature: None,
+            },
+            ContentBlock::Thinking {
+                thinking: "  ".into(),
+                signature: None,
+            },
+            ContentBlock::Thinking {
+                thinking: "then read".into(),
+                signature: None,
+            },
+            ContentBlock::ToolCall(ToolCall {
+                id: "call_1".into(),
+                name: "read".into(),
+                arguments: json!({}),
+                thought_signature: None,
+            }),
+        ];
+        let mut second = AssistantMessage::empty("langchain", "deepseek", "deepseek-reasoner");
+        second.content = vec![ContentBlock::text("done")];
+        let ctx = LlmContext {
+            system_prompt: None,
+            messages: vec![
+                Message::User(UserMessage::text("hi")),
+                Message::Assistant(first),
+                Message::ToolResult(ToolResultMessage {
+                    tool_call_id: "call_1".into(),
+                    tool_name: "read".into(),
+                    content: vec![ContentBlock::text("x")],
+                    details: Value::Null,
+                    is_error: false,
+                    timestamp: 0,
+                }),
+                Message::Assistant(second),
+                Message::User(UserMessage::text("more")),
+            ],
+            tools: vec![],
+        };
+        let replayed = convert_messages_with(&model, &ctx, true);
+        assert_eq!(replayed[1]["content"], "");
+        assert_eq!(replayed[1]["reasoning_content"], "look\nthen read");
+        assert_eq!(replayed[3]["content"], "done");
+        assert_eq!(replayed[3]["reasoning_content"], "");
+        assert!(replayed[0].get("reasoning_content").is_none());
+        assert!(replayed[2].get("reasoning_content").is_none());
+
+        let plain = convert_messages_with(&model, &ctx, false);
+        assert_eq!(plain[1]["content"], Value::Null);
+        assert!(plain.iter().all(|m| m.get("reasoning_content").is_none()));
     }
 
     #[test]

@@ -369,6 +369,9 @@ impl AgentTool for EditTool {
     fn prepare_arguments(&self, args: Value) -> Value {
         prepare_edit_arguments(args)
     }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        crate::params::EDIT.validate(&args)
+    }
     async fn execute(
         &self,
         _id: &str,

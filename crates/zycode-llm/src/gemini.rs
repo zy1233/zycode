@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use zycode_core::stream::{LlmContext, PartialBuilder, StreamOptions};
+use zycode_core::structured;
 use zycode_core::{
     AssistantMessageEvent, AssistantStream, ContentBlock, Message, Model, StopReason, StreamFn,
     ThinkingLevel, Usage, UserContent,
@@ -206,7 +207,7 @@ pub fn request_body(model: &Model, context: &LlmContext, options: &StreamOptions
         "contents".into(),
         Value::Array(convert_contents(model, &context.messages)),
     );
-    if let Some(system) = context.system_prompt.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(system) = structured::system_prompt(context, options) {
         body.insert(
             "systemInstruction".into(),
             json!({"parts": [{"text": system}]}),
@@ -338,6 +339,7 @@ async fn run(
     tx: UnboundedSender<AssistantMessageEvent>,
 ) {
     let mut b = PartialBuilder::new(&model);
+    b.parse_structured_output(options.response_schema.is_some());
     b.start();
     send_all(&mut b, &tx);
     let body = request_body(&model, &context, &options);

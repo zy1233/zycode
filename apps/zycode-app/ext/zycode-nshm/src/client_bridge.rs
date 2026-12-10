@@ -961,6 +961,7 @@ impl ZycodeNativeClient {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
             permission_mode,
+            engine: None,
         };
         let resp = run_on_rt(async move { client.load_session(req).await }).await?;
         serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))

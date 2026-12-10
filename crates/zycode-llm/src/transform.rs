@@ -3,22 +3,23 @@
 
 use std::collections::HashMap;
 
+use sha2::{Digest, Sha256};
 use zycode_core::{ContentBlock, Message, Model, ToolResultMessage, UserContent};
 
 const IMAGE_REMOVED: &str = "[image content removed]";
 
-fn random_suffix(len: usize) -> String {
-    // 24 characters of [A-Za-z0-9], from two v4 UUIDs (122 random bits each).
-    let alphabet: Vec<char> = ('a'..='z').chain('A'..='Z').chain('0'..='9').collect();
-    let bytes: Vec<u8> = [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()]
-        .iter()
-        .flat_map(|u| u.as_bytes().to_vec())
-        .collect();
-    bytes
-        .iter()
-        .take(len)
-        .map(|b| alphabet[*b as usize % alphabet.len()])
-        .collect()
+/// A suffix made from `id` itself: the first `len` lowercase hex characters of its SHA-256
+/// (`_stable_suffix` of `pi_agent_core/transform.py`). The same id gets the same new id in
+/// each request, so the history gives the same request prefix every time and the prompt cache
+/// of a provider can use it. A random suffix gave a new prefix for each request.
+fn stable_suffix(id: &str, len: usize) -> String {
+    let digest = Sha256::digest(id.as_bytes());
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    hex.truncate(len);
+    hex
 }
 
 fn target_prefix(provider: &str) -> &'static str {
@@ -39,7 +40,7 @@ fn rewrite_id(id: &str, prefix: &str) -> String {
         id.strip_prefix("toolu_").unwrap_or(id)
     };
     let suffix = if suffix.is_empty() || suffix == id {
-        random_suffix(24)
+        stable_suffix(id, 24)
     } else {
         suffix.to_string()
     };
@@ -322,8 +323,44 @@ mod tests {
     }
 
     #[test]
-    fn a_foreign_id_gets_a_random_suffix() {
-        let id = rewrite_id("x1", "toolu_");
-        assert!(id.starts_with("toolu_") && id.len() == 6 + 24, "{id}");
+    fn a_foreign_id_gets_the_same_new_id_in_every_request() {
+        // The suffixes are SHA-256 of the id, as `hashlib.sha256(id).hexdigest()[:24]` gives.
+        let cases = [
+            ("chatcmpl-tool-9f2c", "3cf6af820a93fa64a7488c32"),
+            ("functions.read:0", "c216cab2de2e56d547b4e634"),
+            ("tool_0", "ac007a64a8f035e6329e3fce"),
+            ("x1", "ec31682fde561917952ff78a"),
+        ];
+        let history = || -> Vec<Message> {
+            cases
+                .iter()
+                .flat_map(|(id, _)| {
+                    let mut a = AssistantMessage::empty("langchain", "openai", "m");
+                    a.content.push(call(id, "echo"));
+                    [Message::Assistant(a), result(id)]
+                })
+                .collect()
+        };
+        let ids = |messages: &[Message]| -> Vec<String> {
+            messages
+                .iter()
+                .map(|m| match m {
+                    Message::Assistant(a) => a.tool_calls().next().unwrap().id.clone(),
+                    Message::ToolResult(r) => r.tool_call_id.clone(),
+                    other => other.role().to_string(),
+                })
+                .collect()
+        };
+        for (provider, prefix) in [("openai", "call_"), ("anthropic", "toolu_")] {
+            let model = Model::new(provider, "m");
+            let first = ids(&normalize_tool_call_ids(history(), &model));
+            let second = ids(&normalize_tool_call_ids(history(), &model));
+            let expected: Vec<String> = cases
+                .iter()
+                .flat_map(|(_, suffix)| [format!("{prefix}{suffix}"), format!("{prefix}{suffix}")])
+                .collect();
+            assert_eq!(first, expected);
+            assert_eq!(second, expected);
+        }
     }
 }

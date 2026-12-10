@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use toml::Value as Toml;
 use zycode_core::model::ThinkingFormat;
 use zycode_core::{Model, ThinkingLevel};
+use zycode_harness::compaction::CompactionSettings;
 
 /// The provider of a configuration with no model; also the name of the scripted test model.
 pub const MOCK_PROVIDER: &str = "mock";
@@ -105,6 +106,14 @@ impl ModelChoice {
     }
 }
 
+/// `default_project_trust` of `[extensions]`: what to do about a project nobody vouched for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefaultProjectTrust {
+    Ask,
+    Never,
+    Always,
+}
+
 #[derive(Debug, Clone)]
 pub struct AgentConfig {
     pub home: PathBuf,
@@ -112,13 +121,398 @@ pub struct AgentConfig {
     pub permission: PermissionMode,
     pub thinking_level: ThinkingLevel,
     pub max_turns: Option<u32>,
+    /// `auto_compact`: whether the agent compacts by itself; `None` lets
+    /// [`AgentConfig::auto_compact_enabled`] decide.
+    pub auto_compact: Option<bool>,
+    /// `auto_compact_window`: the most context, in tokens, before compaction, whatever the
+    /// window of the model ([`compaction_settings`]).
+    pub auto_compact_window: Option<u64>,
+    /// `[skills] paths` (or `dirs`): folders of skills; a relative entry is the project's.
+    pub skills_dirs: Vec<String>,
+    /// `[skills] include_builtin`.
+    pub include_builtin_skills: bool,
+    /// `[prompt]`.
+    pub no_context_files: bool,
+    pub custom_system_prompt: Option<String>,
+    pub custom_system_prompt_file: Option<String>,
+    pub append_system_prompt: Option<String>,
+    pub append_system_prompt_file: Option<String>,
+    /// `[git]`: the `<git_status>` block of the system prompt.
+    pub git_enabled: bool,
+    pub git_timeout_seconds: f64,
+    pub git_max_status_lines: i64,
+    /// `[extensions]`: project trust (Invariant 9).
+    pub trust_project_extensions: bool,
+    pub trusted_projects: Vec<String>,
+    pub default_project_trust: Option<DefaultProjectTrust>,
+    /// `[btw]`: the `/btw` side chat (register item X10).
+    pub btw: BtwConfig,
+    /// `[auto]`: the Auto permission mode.
+    pub auto: AutoConfig,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
 }
 
+/// `[auto] classifier`: who judges a `bash` call that the rules leave open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoClassifier {
+    /// A model (`[auto] model`, else the model of the session).
+    Model,
+    /// No model: such a call asks.
+    Rules,
+}
+
+impl AutoClassifier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::Rules => "rules",
+        }
+    }
+}
+
+/// What a `bash` call that Auto let through is held to (`[auto] bash_timeout_seconds` and
+/// `bash_max_output_mb`). Auto runs only commands that it can show to be harmless, and none of
+/// those should take minutes or print without end; the limits are what stops one that does.
+pub const DEFAULT_AUTO_BASH_TIMEOUT_SECONDS: f64 = 300.0;
+pub const DEFAULT_AUTO_BASH_MAX_OUTPUT_MB: u64 = 64;
+/// The largest timeout of the Bash tool (`MAX_TIMEOUT_SECONDS`).
+const MAX_BASH_TIMEOUT_SECONDS: f64 = zycode_tools::bash::MAX_TIMEOUT_MS / 1000.0;
+
+/// `[auto]` of `agent.toml` (`AutoConfig`): settings of the Auto permission mode.
+///
+/// It is read from the home file only, never from a file of the project: what a project can
+/// set, a project can loosen (invariant 9). A folder that is not absolute is kept as it is, so
+/// that Auto can see it is wrong and ask about every call. The values that were read and not
+/// used go to the notes of the config. `problems` are values that Auto cannot work with safely
+/// (an entry of `protected` that is not text, for example): while there is one, Auto asks
+/// about every call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutoConfig {
+    pub classifier: AutoClassifier,
+    /// The id of the `[model]` or `[[models]]` entry that judges; empty: the session's model.
+    pub model: String,
+    /// The seconds that the model has to answer.
+    pub timeout_seconds: f64,
+    /// Folders that count like the project folder.
+    pub extra_roots: Vec<String>,
+    /// Globs that always ask, on top of the built-in list.
+    pub protected: Vec<String>,
+    pub bash_timeout_seconds: f64,
+    pub bash_max_output_mb: u64,
+    pub problems: Vec<String>,
+}
+
+impl Default for AutoConfig {
+    fn default() -> Self {
+        Self {
+            classifier: AutoClassifier::Model,
+            model: String::new(),
+            timeout_seconds: zycode_safety::classifier::DEFAULT_TIMEOUT_SECONDS,
+            extra_roots: Vec::new(),
+            protected: Vec::new(),
+            bash_timeout_seconds: DEFAULT_AUTO_BASH_TIMEOUT_SECONDS,
+            bash_max_output_mb: DEFAULT_AUTO_BASH_MAX_OUTPUT_MB,
+            problems: Vec::new(),
+        }
+    }
+}
+
+const AUTO_KEYS: [&str; 7] = [
+    "classifier",
+    "model",
+    "timeout_seconds",
+    "extra_roots",
+    "protected",
+    "bash_timeout_seconds",
+    "bash_max_output_mb",
+];
+
+/// A number of TOML that is not a boolean (Python: `int` or `float`, not `bool`).
+fn toml_number(value: &Toml) -> Option<f64> {
+    match value {
+        Toml::Integer(n) => Some(*n as f64),
+        Toml::Float(f) => Some(*f),
+        _ => None,
+    }
+}
+
+/// `{value:g}` of Python for the defaults of `[auto]` (`8`, `300`).
+fn format_g(value: f64) -> String {
+    let text = format!("{value}");
+    text.strip_suffix(".0").map(str::to_string).unwrap_or(text)
+}
+
+/// `_auto_config`: the `[auto]` table. A value that cannot be used is dropped, and a note
+/// names it. Dropping is the safe side for what loosens Auto (a folder in `extra_roots`, a
+/// limit). What tightens Auto (an entry of `protected`) is not dropped silently: it goes to
+/// `problems`, and Auto asks about every call until the file is right. (The keys of a TOML
+/// table are read in sorted order here, so two unknown keys can be named in another order than
+/// `pi-python` names them.)
+fn read_auto(value: Option<&Toml>, notes: &mut Vec<String>) -> AutoConfig {
+    use zycode_safety::classifier::{DEFAULT_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS};
+    use zycode_safety::pytext;
+
+    let mut config = AutoConfig::default();
+    let Some(value) = value else {
+        return config;
+    };
+    let Toml::Table(table) = value else {
+        notes.push("auto in agent.toml is not a table, and it is ignored.".into());
+        return config;
+    };
+    for key in table.keys() {
+        if !AUTO_KEYS.contains(&key.as_str()) {
+            notes.push(format!(
+                "The key \"{key}\" in [auto] is not known, and it is ignored."
+            ));
+        }
+    }
+    // A value that is not one of the two names is read as "rules": the side that sends nothing
+    // to a model.
+    if let Some(raw) = table.get("classifier") {
+        let name = raw
+            .as_str()
+            .map(|text| pytext::strip(text).to_lowercase())
+            .unwrap_or_default();
+        config.classifier = match name.as_str() {
+            "model" => AutoClassifier::Model,
+            "rules" => AutoClassifier::Rules,
+            _ => {
+                notes.push(
+                    "classifier in [auto] must be \"rules\" or \"model\". Auto uses \"rules\"."
+                        .into(),
+                );
+                AutoClassifier::Rules
+            }
+        };
+    }
+    if let Some(raw) = table.get("model") {
+        match raw.as_str() {
+            Some(text) => config.model = pytext::strip(text).to_string(),
+            None => notes.push(
+                "model in [auto] must be the id of a model of this file, as text. Auto uses the model of the session."
+                    .into(),
+            ),
+        }
+    }
+    if let Some(raw) = table.get("timeout_seconds") {
+        match toml_number(raw) {
+            Some(seconds) if seconds > 0.0 && seconds <= MAX_TIMEOUT_SECONDS => {
+                config.timeout_seconds = seconds;
+            }
+            _ => notes.push(format!(
+                "timeout_seconds in [auto] must be a number above 0 and not above {}. Auto uses {} seconds.",
+                MAX_TIMEOUT_SECONDS as i64,
+                format_g(DEFAULT_TIMEOUT_SECONDS)
+            )),
+        }
+    }
+    match table.get("extra_roots") {
+        Some(Toml::Array(items)) => {
+            for item in items {
+                match item.as_str().map(pytext::strip) {
+                    Some(text) if !text.is_empty() => {
+                        config.extra_roots.push(zycode_safety::expanduser(text));
+                    }
+                    _ => notes.push(
+                        "An entry of extra_roots in [auto] is not a folder, and it is ignored."
+                            .into(),
+                    ),
+                }
+            }
+        }
+        Some(_) => {
+            notes.push("extra_roots in [auto] must be a list of folders, and it is ignored.".into())
+        }
+        None => {}
+    }
+    match table.get("protected") {
+        Some(Toml::Array(items)) => {
+            for item in items {
+                match item.as_str().map(pytext::strip) {
+                    None => config
+                        .problems
+                        .push("An entry of protected in [auto] is not text.".into()),
+                    Some("") => notes.push(
+                        "An entry of protected in [auto] is empty, and it is ignored.".into(),
+                    ),
+                    Some(text) => config.protected.push(zycode_safety::expanduser(text)),
+                }
+            }
+        }
+        Some(_) => config
+            .problems
+            .push("protected in [auto] must be a list of globs.".into()),
+        None => {}
+    }
+    if let Some(raw) = table.get("bash_timeout_seconds") {
+        match toml_number(raw) {
+            Some(seconds) if seconds > 0.0 && seconds <= MAX_BASH_TIMEOUT_SECONDS => {
+                config.bash_timeout_seconds = seconds;
+            }
+            _ => notes.push(format!(
+                "bash_timeout_seconds in [auto] must be a number above 0 and not above {}. Auto uses {} seconds.",
+                MAX_BASH_TIMEOUT_SECONDS as i64,
+                format_g(DEFAULT_AUTO_BASH_TIMEOUT_SECONDS)
+            )),
+        }
+    }
+    if let Some(raw) = table.get("bash_max_output_mb") {
+        match raw {
+            Toml::Integer(n) if *n >= 1 => config.bash_max_output_mb = *n as u64,
+            _ => notes.push(format!(
+                "bash_max_output_mb in [auto] must be a whole number of 1 or more. Auto uses {DEFAULT_AUTO_BASH_MAX_OUTPUT_MB} MB."
+            )),
+        }
+    }
+    config
+}
+
+/// `[btw]` of `agent.toml` (`BtwConfig`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BtwConfig {
+    /// The id of a `[model]` / `[[models]]` entry; empty: the session's model.
+    pub model: String,
+    /// `inherit`: the session's thinking level; else none.
+    pub inherit_thinking: bool,
+    pub timeout_seconds: f64,
+}
+
+pub const DEFAULT_BTW_TIMEOUT_SECONDS: f64 = 120.0;
+const MIN_BTW_TIMEOUT_SECONDS: f64 = 5.0;
+const MAX_BTW_TIMEOUT_SECONDS: f64 = 600.0;
+
+impl Default for BtwConfig {
+    fn default() -> Self {
+        Self {
+            model: String::new(),
+            inherit_thinking: false,
+            timeout_seconds: DEFAULT_BTW_TIMEOUT_SECONDS,
+        }
+    }
+}
+
+/// `_btw_config`: an entry that is not valid falls back to the default and leaves a note.
+fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
+    let mut config = BtwConfig::default();
+    let table = match value {
+        None => return config,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("btw in agent.toml is not a table, and it is ignored.".into());
+            return config;
+        }
+    };
+    for key in table.keys() {
+        if !["model", "thinking", "timeout_seconds"].contains(&key.as_str()) {
+            notes.push(format!(
+                "The key \"{key}\" in [btw] is not known, and it is ignored."
+            ));
+        }
+    }
+    match table.get("model") {
+        None => {}
+        Some(Toml::String(model)) => config.model = model.trim().to_string(),
+        Some(_) => {
+            notes.push("model in [btw] must be a string. The agent uses the session model.".into())
+        }
+    }
+    if let Some(raw) = table.get("thinking") {
+        match raw.as_str().map(|t| t.trim().to_lowercase()).as_deref() {
+            Some("off") => {}
+            Some("inherit") => config.inherit_thinking = true,
+            _ => notes.push(
+                "thinking in [btw] must be \"off\" or \"inherit\". The agent uses \"off\".".into(),
+            ),
+        }
+    }
+    if let Some(raw) = table.get("timeout_seconds") {
+        let seconds = match raw {
+            Toml::Integer(n) => Some(*n as f64),
+            Toml::Float(f) => Some(*f),
+            _ => None,
+        };
+        match seconds {
+            Some(s) if (MIN_BTW_TIMEOUT_SECONDS..=MAX_BTW_TIMEOUT_SECONDS).contains(&s) => {
+                config.timeout_seconds = s
+            }
+            _ => notes.push(format!(
+                "timeout_seconds in [btw] must be a number from {} to {}. The agent uses {} seconds.",
+                MIN_BTW_TIMEOUT_SECONDS as i64, MAX_BTW_TIMEOUT_SECONDS as i64,
+                DEFAULT_BTW_TIMEOUT_SECONDS as i64
+            )),
+        }
+    }
+    config
+}
+
+/// A session with `max_turns` of this many or more compacts by itself (`factory.py`).
+pub const AUTO_COMPACT_MIN_TURNS: u32 = 30;
+
+/// Where compaction starts, as `factory.py` has it (from Claude Code, 2026-12): the context is
+/// compacted when it reaches the auto-compact window less the room for the model's answer
+/// (20,000 tokens) and a buffer (13,000 tokens). The auto-compact window is the model's window,
+/// but at most 400,000 tokens; `auto_compact_window` in agent.toml changes that most.
+pub const AUTO_COMPACT_WINDOW: u64 = 400_000;
+pub const AUTO_COMPACT_RESERVE: u64 = 20_000 + 13_000;
+/// The largest `auto_compact_window` that agent.toml can give (`MAX_CONTEXT_WINDOW`).
+pub const MAX_CONTEXT_WINDOW: i64 = 1_000_000_000;
+
+/// `compaction_settings`: compaction starts when the context is larger than the auto-compact
+/// window (the model's window, at most `auto_compact_window`, else [`AUTO_COMPACT_WINDOW`]) less
+/// [`AUTO_COMPACT_RESERVE`]: 167,000 tokens of a 200,000-token window, about 367,000 of a
+/// 1,000,000-token window. A small window keeps a share of itself instead: at most a quarter of
+/// it stays free, and at most a third is kept as it is (`keep_recent_tokens`, 20,000 or less).
+/// A choice with no window uses the placeholder window of the core, as `pi-python` does.
+pub fn compaction_settings(
+    choice: &ModelChoice,
+    auto_compact: bool,
+    auto_compact_window: Option<u64>,
+) -> CompactionSettings {
+    let defaults = CompactionSettings::default();
+    let window = choice
+        .context_window
+        .unwrap_or_else(|| Model::new(MOCK_PROVIDER, "m").context_window);
+    let compact_window = window.min(auto_compact_window.unwrap_or(AUTO_COMPACT_WINDOW));
+    let start = compact_window
+        .saturating_sub(AUTO_COMPACT_RESERVE.min(compact_window / 4))
+        .max(1);
+    CompactionSettings {
+        auto_compact,
+        // The harness compacts when the context is larger than `window - reserve_tokens`.
+        reserve_tokens: window.saturating_sub(start).max(1),
+        keep_recent_tokens: defaults.keep_recent_tokens.min(compact_window / 3).max(1),
+        ..defaults
+    }
+}
+
 impl AgentConfig {
+    /// `auto_model_is_unknown`: `[auto] model` names an id that no `[model]` or `[[models]]`
+    /// entry has. Empty means the model of the session, and that is never unknown. With such an
+    /// id the model step has no model to ask, and every call that needs a judge asks
+    /// (`model.no_model`).
+    pub fn auto_model_is_unknown(&self) -> bool {
+        let wanted = &self.auto.model;
+        !wanted.is_empty() && self.models.iter().all(|m| &m.id != wanted)
+    }
+
     pub fn agent_toml(&self) -> PathBuf {
         self.home.join("agent.toml")
+    }
+
+    /// `auto_compact_enabled`: `auto_compact` decides when it is set; else compaction is on
+    /// for a session with `max_turns` of [`AUTO_COMPACT_MIN_TURNS`] or more, and for a model
+    /// with a declared `context_window`. A model with no window does not compact by itself:
+    /// the agent does not guess a window.
+    pub fn auto_compact_enabled(&self, choice: &ModelChoice) -> bool {
+        if let Some(on) = self.auto_compact {
+            return on;
+        }
+        if self.max_turns.is_some_and(|n| n >= AUTO_COMPACT_MIN_TURNS) {
+            return true;
+        }
+        choice.context_window.is_some()
     }
 
     pub fn default_choice(&self) -> &ModelChoice {
@@ -128,6 +522,83 @@ impl AgentConfig {
     pub fn choice(&self, id: &str) -> Option<&ModelChoice> {
         self.models.iter().find(|m| m.id == id)
     }
+}
+
+/// `_as_bool`: a TOML boolean, or a string that says yes (`1`, `true`, `yes`, `on`).
+fn as_bool(value: Option<&Toml>, default: bool) -> bool {
+    match value {
+        None => default,
+        Some(Toml::Boolean(b)) => *b,
+        Some(Toml::String(s)) => matches!(
+            s.trim().to_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
+        Some(Toml::Integer(n)) => *n != 0,
+        Some(Toml::Float(f)) => *f != 0.0,
+        Some(_) => true,
+    }
+}
+
+/// `_as_float`: a number, or a string that holds one.
+fn as_float(value: Option<&Toml>, default: f64) -> f64 {
+    match value {
+        Some(Toml::Float(f)) => *f,
+        Some(Toml::Integer(n)) => *n as f64,
+        Some(Toml::Boolean(b)) => f64::from(u8::from(*b)),
+        Some(Toml::String(s)) => s.trim().parse().unwrap_or(default),
+        _ => default,
+    }
+}
+
+/// `_as_int`: a whole number, a float (cut toward zero), or a string that holds a whole
+/// number.
+fn as_int(value: Option<&Toml>, default: i64) -> i64 {
+    match value {
+        Some(Toml::Integer(n)) => *n,
+        Some(Toml::Float(f)) if f.is_finite() => f.trunc() as i64,
+        Some(Toml::Boolean(b)) => i64::from(*b),
+        Some(Toml::String(s)) => s.trim().parse().unwrap_or(default),
+        _ => default,
+    }
+}
+
+/// `_optional_str`: the text of a value, trimmed; nothing when it is empty.
+fn optional_str(value: Option<&Toml>) -> Option<String> {
+    let text = match value? {
+        Toml::String(s) => s.trim().to_string(),
+        Toml::Integer(n) => n.to_string(),
+        Toml::Float(f) => f.to_string(),
+        Toml::Boolean(b) => if *b { "True" } else { "False" }.to_string(),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// The strings of a TOML list, each as Python's `str(item)` gives it, without empty ones.
+fn string_list(value: Option<&Toml>, trim: bool) -> Vec<String> {
+    let Some(Toml::Array(items)) = value else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let text = match item {
+                Toml::String(s) => s.clone(),
+                Toml::Integer(n) => n.to_string(),
+                Toml::Float(f) => f.to_string(),
+                Toml::Boolean(b) => if *b { "True" } else { "False" }.to_string(),
+                _ => return None,
+            };
+            if text.trim().is_empty() {
+                return None;
+            }
+            Some(if trim { text.trim().to_string() } else { text })
+        })
+        .collect()
+}
+
+fn sub_table<'a>(table: &'a toml::Table, key: &str) -> Option<&'a toml::Table> {
+    table.get(key).and_then(Toml::as_table)
 }
 
 fn str_key(table: &toml::Table, key: &str) -> Option<String> {
@@ -251,13 +722,6 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let permission = match table.get("permission") {
         None => PermissionMode::Ask,
         Some(raw) => match raw.as_str().and_then(PermissionMode::parse) {
-            Some(PermissionMode::Auto) => {
-                notes.push(
-                    "permission = \"auto\": pi-rust has no Auto mode yet. The agent uses \"ask\"."
-                        .into(),
-                );
-                PermissionMode::Auto
-            }
             Some(mode) => mode,
             None => {
                 notes.push(
@@ -325,15 +789,106 @@ pub fn load_config(home: &Path) -> AgentConfig {
         }
     }
     let max_turns = match table.get("max_turns") {
-        Some(Toml::Integer(n)) if *n > 0 => Some(*n as u32),
+        // A number too large for a `u32` is a limit that a session never reaches.
+        Some(Toml::Integer(n)) if *n > 0 => u32::try_from(*n).ok(),
         _ => None,
     };
+    let auto_compact = match table.get("auto_compact") {
+        None => None,
+        Some(Toml::Boolean(b)) => Some(*b),
+        Some(_) => {
+            notes.push(
+                "auto_compact in agent.toml must be true or false, and it is ignored.".into(),
+            );
+            None
+        }
+    };
+    // A float with no fraction counts as the whole number, as `pi-python` reads it.
+    let auto_compact_window = match table.get("auto_compact_window") {
+        None => None,
+        Some(Toml::Integer(n)) if (1..=MAX_CONTEXT_WINDOW).contains(n) => Some(*n as u64),
+        Some(Toml::Float(f))
+            if f.fract() == 0.0 && *f >= 1.0 && *f <= MAX_CONTEXT_WINDOW as f64 =>
+        {
+            Some(*f as u64)
+        }
+        Some(_) => {
+            notes.push(format!(
+                "auto_compact_window in agent.toml must be a whole number of tokens from 1 to {MAX_CONTEXT_WINDOW}, and it is ignored."
+            ));
+            None
+        }
+    };
+    let empty = toml::Table::new();
+    let skills = sub_table(&table, "skills").unwrap_or(&empty);
+    let prompt = sub_table(&table, "prompt").unwrap_or(&empty);
+    let git = sub_table(&table, "git").unwrap_or(&empty);
+    let extensions = sub_table(&table, "extensions").unwrap_or(&empty);
+    // `paths or dirs`: an empty or false `paths` falls through to `dirs`; a value that is not
+    // a list gives no folders.
+    let truthy = |v: &Toml| match v {
+        Toml::Array(a) => !a.is_empty(),
+        Toml::String(s) => !s.is_empty(),
+        Toml::Table(t) => !t.is_empty(),
+        Toml::Boolean(b) => *b,
+        Toml::Integer(n) => *n != 0,
+        Toml::Float(f) => *f != 0.0,
+        Toml::Datetime(_) => true,
+    };
+    let skills_dirs = match skills.get("paths").filter(|v| truthy(v)) {
+        Some(paths) => string_list(Some(paths), false),
+        None => string_list(skills.get("dirs"), false),
+    };
+    let include_builtin_skills = match skills.get("include_builtin") {
+        None => true,
+        Some(Toml::Boolean(b)) => *b,
+        Some(_) => {
+            notes.push(
+                "include_builtin in [skills] must be true or false, and it is ignored.".into(),
+            );
+            true
+        }
+    };
+    let default_project_trust = extensions
+        .get("default_project_trust")
+        .and_then(Toml::as_str)
+        .and_then(|v| match v.trim().to_lowercase().as_str() {
+            "ask" => Some(DefaultProjectTrust::Ask),
+            "never" => Some(DefaultProjectTrust::Never),
+            "always" => Some(DefaultProjectTrust::Always),
+            _ => None,
+        });
+    let btw = read_btw(table.get("btw"), &mut notes);
+    let auto = read_auto(table.get("auto"), &mut notes);
+    if !btw.model.is_empty() && !models.iter().any(|m| m.id == btw.model) {
+        notes.push(format!(
+            "model in [btw] is \"{}\", which is not the id of a model in [model] or [[models]]. /btw falls back to the session model.",
+            btw.model
+        ));
+    }
     AgentConfig {
         home: home.to_path_buf(),
         models,
         permission,
         thinking_level,
         max_turns,
+        auto_compact,
+        auto_compact_window,
+        skills_dirs,
+        include_builtin_skills,
+        no_context_files: as_bool(prompt.get("no_context_files"), false),
+        custom_system_prompt: optional_str(prompt.get("custom_system_prompt")),
+        custom_system_prompt_file: optional_str(prompt.get("custom_system_prompt_file")),
+        append_system_prompt: optional_str(prompt.get("append_system_prompt")),
+        append_system_prompt_file: optional_str(prompt.get("append_system_prompt_file")),
+        git_enabled: as_bool(git.get("enabled"), true),
+        git_timeout_seconds: as_float(git.get("timeout_seconds"), 2.0),
+        git_max_status_lines: as_int(git.get("max_status_lines"), 40),
+        trust_project_extensions: as_bool(extensions.get("trust_project_extensions"), false),
+        trusted_projects: string_list(extensions.get("trusted_projects"), true),
+        default_project_trust,
+        btw,
+        auto,
         notes,
     }
 }
@@ -473,6 +1028,12 @@ id = "c"
     }
 
     #[test]
+    fn a_max_turns_too_large_for_the_type_is_no_limit() {
+        assert_eq!(config_of("max_turns = 5\n").max_turns, Some(5));
+        assert_eq!(config_of("max_turns = 4294967296\n").max_turns, None);
+    }
+
+    #[test]
     fn values_that_are_not_used_are_noted() {
         let config = config_of("permission = \"bogus\"\nthinking_level = \"bogus\"\n");
         assert_eq!(config.permission, PermissionMode::Ask);
@@ -485,10 +1046,8 @@ id = "c"
             ]
         );
         let config = config_of("permission = \"auto\"\n");
-        assert_eq!(
-            config.notes,
-            ["permission = \"auto\": pi-rust has no Auto mode yet. The agent uses \"ask\"."]
-        );
+        assert_eq!(config.permission, PermissionMode::Auto);
+        assert!(config.notes.is_empty(), "{:?}", config.notes);
         let config = config_of("permission = [\n");
         assert_eq!(config.notes.len(), 1);
         assert!(
@@ -519,5 +1078,158 @@ id = "c"
         );
         assert_eq!(parse_local_env_line("# c"), None);
         assert_eq!(parse_local_env_line("novalue"), None);
+    }
+    /// `auto_compact_enabled` and `compaction_settings` give what `pi-python` gives.
+    #[test]
+    fn auto_compaction_and_its_limits_follow_the_window() {
+        let model = "[model]\nprovider = \"openai\"\nid = \"m\"\n";
+        let cases = [
+            ("auto_compact = false\n", "context_window = 2000\n", false),
+            ("max_turns = 30\n", "", true),
+            ("max_turns = 29\n", "", false),
+            ("", "context_window = 2000\n", true),
+            ("auto_compact = 1\n", "", false),
+        ];
+        for (top, window, on) in cases {
+            let config = config_of(&format!("{top}{model}{window}"));
+            let choice = config.default_choice().clone();
+            assert_eq!(config.auto_compact_enabled(&choice), on, "{top}{window}");
+        }
+        let noted = config_of(&format!("auto_compact = 1\n{model}"));
+        assert!(noted.notes.contains(
+            &"auto_compact in agent.toml must be true or false, and it is ignored.".into()
+        ));
+        // The numbers `pi-python` gives (`factory.compaction_settings`): compaction starts at
+        // 167,000 tokens of a 200,000-token window and at 367,000 of a 1,000,000-token window.
+        for (window, most, reserve, keep) in [
+            (None, None, 32_000, 20_000),
+            (Some(2000), None, 500, 666),
+            (Some(3), None, 1, 1),
+            (Some(10_000), None, 2_500, 3_333),
+            (Some(100_000), None, 25_000, 20_000),
+            (Some(132_000), None, 33_000, 20_000),
+            (Some(200_000), None, 33_000, 20_000),
+            (Some(1_000_000), None, 633_000, 20_000),
+            (Some(1_000_000), Some(50_000), 962_500, 16_666),
+            (Some(200_000), Some(500_000), 33_000, 20_000),
+        ] {
+            let mut choice = config_of(model).default_choice().clone();
+            choice.context_window = window;
+            let settings = compaction_settings(&choice, true, most);
+            assert_eq!(
+                (settings.reserve_tokens, settings.keep_recent_tokens),
+                (reserve, keep),
+                "{window:?} {most:?}"
+            );
+            assert!(settings.auto_compact && settings.enabled);
+        }
+        assert_eq!(
+            config_of("auto_compact_window = 50000\n").auto_compact_window,
+            Some(50_000)
+        );
+        assert_eq!(
+            config_of("auto_compact_window = 50000.0\n").auto_compact_window,
+            Some(50_000)
+        );
+        let note = "auto_compact_window in agent.toml must be a whole number of tokens from 1 to 1000000000, and it is ignored.";
+        for bad in ["0", "-5", "1.5", "true", "\"9\"", "1000000001", "nan"] {
+            let config = config_of(&format!(
+                "auto_compact = true\nauto_compact_window = {bad}\n"
+            ));
+            assert_eq!(config.auto_compact_window, None, "{bad}");
+            assert_eq!(config.notes, vec![note.to_string()], "{bad}");
+        }
+    }
+    /// `[auto]` as `pi-python` reads it (`_auto_config`), with the same notes and problems.
+    #[test]
+    fn the_auto_table_is_read_with_notes_and_problems() {
+        let config = config_of("");
+        assert_eq!(config.auto, AutoConfig::default());
+        assert_eq!(config.auto.classifier, AutoClassifier::Model);
+        let config = config_of(
+            "[auto]\nclassifier = \" RULES \"\nmodel = \" judge \"\ntimeout_seconds = 30\n\
+             extra_roots = [\"/srv/data\", \"\", 3]\nprotected = [\"*.pem\", \" \"]\n\
+             bash_timeout_seconds = 60.5\nbash_max_output_mb = 2\n",
+        );
+        let auto = &config.auto;
+        assert_eq!(auto.classifier, AutoClassifier::Rules);
+        assert_eq!(auto.model, "judge");
+        assert_eq!(auto.timeout_seconds, 30.0);
+        assert_eq!(auto.extra_roots, ["/srv/data"]);
+        assert_eq!(auto.protected, ["*.pem"]);
+        assert_eq!(auto.bash_timeout_seconds, 60.5);
+        assert_eq!(auto.bash_max_output_mb, 2);
+        assert!(auto.problems.is_empty());
+        assert!(config.auto_model_is_unknown());
+        assert_eq!(
+            config.notes,
+            [
+                "An entry of extra_roots in [auto] is not a folder, and it is ignored.",
+                "An entry of extra_roots in [auto] is not a folder, and it is ignored.",
+                "An entry of protected in [auto] is empty, and it is ignored.",
+            ]
+        );
+        let config = config_of(
+            "[auto]\nclassifier = \"llm\"\nmodel = 1\ntimeout_seconds = 0\nextra_roots = \"/x\"\n\
+             protected = [1]\nbash_timeout_seconds = true\nbash_max_output_mb = 0.5\nmode = 1\n",
+        );
+        assert_eq!(config.auto.classifier, AutoClassifier::Rules);
+        assert_eq!(config.auto.model, "");
+        assert_eq!(
+            config.auto.problems,
+            ["An entry of protected in [auto] is not text."]
+        );
+        assert_eq!(
+            config.notes,
+            [
+                "The key \"mode\" in [auto] is not known, and it is ignored.",
+                "classifier in [auto] must be \"rules\" or \"model\". Auto uses \"rules\".",
+                "model in [auto] must be the id of a model of this file, as text. Auto uses the model of the session.",
+                "timeout_seconds in [auto] must be a number above 0 and not above 120. Auto uses 8 seconds.",
+                "extra_roots in [auto] must be a list of folders, and it is ignored.",
+                "bash_timeout_seconds in [auto] must be a number above 0 and not above 2147483. Auto uses 300 seconds.",
+                "bash_max_output_mb in [auto] must be a whole number of 1 or more. Auto uses 64 MB.",
+            ]
+        );
+        let config = config_of("[auto]\nprotected = \"*.pem\"\n");
+        assert_eq!(
+            config.auto.problems,
+            ["protected in [auto] must be a list of globs."]
+        );
+        assert_eq!(
+            config_of("auto = 1\n").notes,
+            ["auto in agent.toml is not a table, and it is ignored."]
+        );
+    }
+
+    /// `[btw]` as `pi-python` reads it, with the same notes.
+    #[test]
+    fn the_btw_table_is_read_with_notes() {
+        let config = config_of(
+            "[model]\nprovider = \"openai\"\nid = \"big\"\n[[models]]\nprovider = \"openai\"\nid = \"small\"\n[btw]\nmodel = \"small\"\nthinking = \"inherit\"\ntimeout_seconds = 45\n",
+        );
+        assert_eq!(
+            config.btw,
+            BtwConfig {
+                model: "small".into(),
+                inherit_thinking: true,
+                timeout_seconds: 45.0
+            }
+        );
+        assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let config = config_of(
+            "[model]\nprovider = \"openai\"\nid = \"big\"\n[btw]\nthinking = \"max\"\ntimeout_seconds = 1\nunknown_key = true\nmodel = \"nope\"\n",
+        );
+        assert_eq!(config.btw.timeout_seconds, 120.0);
+        assert!(!config.btw.inherit_thinking);
+        assert_eq!(
+            config.notes,
+            vec![
+                "The key \"unknown_key\" in [btw] is not known, and it is ignored.",
+                "thinking in [btw] must be \"off\" or \"inherit\". The agent uses \"off\".",
+                "timeout_seconds in [btw] must be a number from 5 to 600. The agent uses 120 seconds.",
+                "model in [btw] is \"nope\", which is not the id of a model in [model] or [[models]]. /btw falls back to the session model.",
+            ]
+        );
     }
 }

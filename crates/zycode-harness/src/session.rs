@@ -60,6 +60,7 @@ pub enum ContextMessage {
     },
     /// A `custom_message` entry: content shown to the model as a user message.
     Custom {
+        custom_type: String,
         content: Value,
         timestamp: i64,
     },
@@ -125,6 +126,7 @@ fn append_message_from_entry(out: &mut Vec<ContextMessage>, entry: &Entry) {
             }
         }
         "custom_message" => out.push(ContextMessage::Custom {
+            custom_type: str_of(entry, "customType").unwrap_or("").into(),
             content: entry.get("content").cloned().unwrap_or(Value::Null),
             timestamp: str_of(entry, "timestamp").map(iso_to_ms).unwrap_or(0),
         }),
@@ -256,7 +258,9 @@ pub fn convert_to_llm(messages: &[ContextMessage]) -> Vec<Message> {
                 format!("{BRANCH_SUMMARY_PREFIX}{summary}\n"),
                 *timestamp,
             )),
-            ContextMessage::Custom { content, timestamp } => {
+            ContextMessage::Custom {
+                content, timestamp, ..
+            } => {
                 let content = match content {
                     Value::String(text) => {
                         vec![zycode_core::ContentBlock::text(text.clone())]
@@ -783,6 +787,22 @@ impl Session {
             serde_json::to_value(message).expect("a message is JSON"),
         );
         self.append("message", fields)
+    }
+
+    /// `append_compaction` (a summary written by the model: no `fromHook`).
+    pub fn append_compaction(
+        &mut self,
+        summary: &str,
+        first_kept_entry_id: &str,
+        tokens_before: u64,
+        details: &Value,
+    ) -> Result<String, SessionError> {
+        let mut fields = Map::new();
+        fields.insert("summary".into(), summary.into());
+        fields.insert("firstKeptEntryId".into(), first_kept_entry_id.into());
+        fields.insert("tokensBefore".into(), tokens_before.into());
+        fields.insert("details".into(), details.clone());
+        self.append("compaction", fields)
     }
 
     pub fn append_model_change(

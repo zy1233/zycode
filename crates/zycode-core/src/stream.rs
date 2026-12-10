@@ -105,6 +105,8 @@ pub struct StreamOptions {
     pub max_retries: u32,
     pub temperature: Option<f64>,
     pub max_tokens: Option<u64>,
+    /// A JSON schema the answer must follow (Invariant 7; see [`crate::structured`]).
+    pub response_schema: Option<Value>,
 }
 
 #[async_trait]
@@ -125,6 +127,7 @@ pub struct PartialBuilder {
     open: Option<OpenBlock>,
     tool_args: String,
     events: Vec<AssistantMessageEvent>,
+    parse_structured: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +145,15 @@ impl PartialBuilder {
             open: None,
             tool_args: String::new(),
             events: Vec::new(),
+            parse_structured: false,
         }
+    }
+
+    /// Parse the text of a message that ends with `stop` into `structured_output` (when
+    /// `StreamOptions::response_schema` is set). A message with tool calls is not the final
+    /// answer and is not parsed.
+    pub fn parse_structured_output(&mut self, on: bool) {
+        self.parse_structured = on;
     }
 
     pub fn message(&self) -> &AssistantMessage {
@@ -325,6 +336,17 @@ impl PartialBuilder {
             reason
         };
         self.message.stop_reason = reason;
+        if self.parse_structured && reason == StopReason::Stop {
+            let text: String = self
+                .message
+                .content
+                .iter()
+                .filter_map(ContentBlock::as_text)
+                .collect();
+            if !text.is_empty() {
+                self.message.structured_output = crate::structured::parse_structured_output(&text);
+            }
+        }
         self.push(AssistantEventKind::Done { reason });
         self.message.clone()
     }

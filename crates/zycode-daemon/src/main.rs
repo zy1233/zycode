@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use zycode_daemon::engine::Engine;
 use zycode_daemon::lifecycle::LifecycleError;
 use zycode_daemon::{DaemonConfig, DaemonError, DaemonServer};
 
@@ -71,14 +72,33 @@ async fn main() -> ExitCode {
                 cfg.use_mock_engine = true;
             }
             "--pi-use-mock" => {
-                cfg.python_worker
-                    .extra_env
-                    .push(("PI_USE_MOCK".to_owned(), "1".to_owned()));
+                // Both agents read it: every model is the mock one, with no network.
+                for worker in [&mut cfg.python_worker, &mut cfg.rust_worker] {
+                    worker
+                        .extra_env
+                        .push(("PI_USE_MOCK".to_owned(), "1".to_owned()));
+                }
             }
             "--python-bin" => {
                 if let Some(val) = args.next() {
                     cfg.python_worker.program = val;
                     cfg.python_worker.args = vec!["-m".to_owned(), "pi_agent_cli".to_owned()];
+                }
+            }
+            "--engine" => {
+                let val = args.next().unwrap_or_default();
+                match Engine::parse(&val) {
+                    Some(engine) => cfg.default_engine = engine,
+                    None => {
+                        eprintln!("zycode-daemon: --engine must be python or rust, not {val:?}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--rust-bin" => {
+                if let Some(val) = args.next() {
+                    cfg.rust_worker.program = val;
+                    cfg.rust_worker.args = Vec::new();
                 }
             }
             "--version" | "-V" => {

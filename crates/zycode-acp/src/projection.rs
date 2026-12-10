@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use zycode_core::{AgentEventKind, AssistantEventKind, ContentBlock, Message, ToolResult};
+use zycode_harness::skills::skill_invocation_command;
 use zycode_protocol::ACP_TOOL_NAME_META;
 
 pub fn tool_kind(name: &str) -> &'static str {
@@ -383,7 +384,10 @@ pub fn project_replay(message: &Message) -> Vec<Value> {
             if text.is_empty() {
                 Vec::new()
             } else {
-                vec![chunk("user_message_chunk", &text, Some(replay()))]
+                // A prompt that ran a skill is stored with the text of the skill. The replay
+                // shows the line that the user typed, as the client showed it the first time.
+                let shown = skill_invocation_command(&text).unwrap_or(text);
+                vec![chunk("user_message_chunk", &shown, Some(replay()))]
             }
         }
         Message::Assistant(assistant) => {

@@ -10,6 +10,9 @@ members = [
     "zycode-tools",
     "zycode-harness",
     "zycode-acp",
+    "zycode-safety",
+    "zycode-mcp",
+    "zycode-web",
 ]
 
 [workspace.package]
@@ -26,6 +29,9 @@ zycode-core = { path = "zycode-core" }
 zycode-llm = { path = "zycode-llm" }
 zycode-tools = { path = "zycode-tools" }
 zycode-harness = { path = "zycode-harness" }
+zycode-safety = { path = "zycode-safety" }
+zycode-mcp = { path = "zycode-mcp" }
+zycode-web = { path = "zycode-web" }
 async-trait = "0.1"
 # Agent Host Protocol: wire types and the official reducers (AHP 1.1.0).
 ahp-types = "=1.1.0"
@@ -33,7 +39,9 @@ ahp = { version = "=1.1.0", default-features = false }
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures = "0.3"
-globset = "0.4"
+# ripgrep's search libraries (the in-process `grep`).
+grep-regex = "0.1"
+grep-searcher = "0.1"
 ignore = "0.4"
 similar = "2"
 regex = "1"
@@ -48,7 +56,7 @@ getrandom = "0.3"
 hex = "0.4"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 sha2 = "0.10"
 subtle = "2.6"
 tempfile = "3"
@@ -60,4 +68,6 @@ toml_edit = "0.22"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v7", "v4", "serde"] }
+# The frontmatter of a skill (`SKILL.md`), which pi-python reads with `yaml.safe_load`.
+yaml-rust2 = "0.13"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }

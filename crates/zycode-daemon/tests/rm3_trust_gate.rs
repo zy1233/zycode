@@ -430,6 +430,7 @@ async fn rm3_always_approve_requires_trusted_workspace() {
             session_id: "nonexistent-session".to_owned(),
             cwd: Some(cwd.clone()),
             permission_mode: Some("always-approve".to_owned()),
+            engine: None,
         })
         .await
         .expect_err("untrusted load_session(always-approve) must fail");

@@ -1,12 +1,15 @@
 name: Daemon & Protocol Crates CI
 
 # Phase 1 zero-UI MIT Rust foundation under crates/ (zycode-protocol, zycode-daemon, zycode-client)
-# and the Phase 2 pi-rust crates (zycode-core, -llm, -tools, -harness, -acp).
+# and the Phase 2 pi-rust crates (zycode-core, -llm, -tools, -harness, -acp, -safety, -mcp, -web).
 # Enforces formatting, clippy (-D warnings), RM-1/RM-2/RM-3/RM-7 conformance & integration tests
 # across Linux, macOS, and Windows, plus real pi-python ACP worker E2E on Linux and the shared
-# ACP stdio contract and the single-writer checks (X11, also with pi-python on the same chat) run
-# against the pi-rust binary on Linux. On Linux the official TypeScript AHP client also drives the
-# daemon's AHP endpoint (VS Code Agents window; docs/specs/2026-12-05-ahp-host-design.md).
+# ACP stdio contract, the tool calls over stdio (permission, cancel and Auto) and the
+# single-writer checks (X11, also with pi-python on the same chat) run against the pi-rust binary
+# on Linux. The Rust tests also read tests/conformance/providers, coding_tools, auto_mode, mcp,
+# web_access and tool_arguments; on Linux the MCP client also runs against the servers of the MCP Python SDK
+# (packages/pi-mcp/tests/mock_server.py). On Linux the official TypeScript AHP client also drives
+# the daemon's AHP endpoint (VS Code Agents window; docs/specs/2026-12-05-ahp-host-design.md).
 
 on:
   pull_request:
@@ -17,8 +20,17 @@ on:
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
       - "tests/conformance/jsonl_v3/**"
+      - "tests/conformance/providers/**"
+      - "tests/conformance/coding_tools/**"
+      - "tests/conformance/acp/**"
+      - "tests/conformance/auto_mode/**"
+      - "tests/conformance/mcp/**"
+      - "tests/conformance/web_access/**"
+      - "tests/conformance/tool_arguments/**"
+      - "packages/pi-mcp/tests/mock_server.py"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
+      - "packages/pi-agent-cli/tests/test_acp_stdio_tools.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/file_lock.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/jsonl_storage.py"
       - ".github/workflows/crates-ci.yml"
@@ -31,8 +43,17 @@ on:
       - "tests/conformance/home-dir-vectors.json"
       - "tests/conformance/daemon/**"
       - "tests/conformance/jsonl_v3/**"
+      - "tests/conformance/providers/**"
+      - "tests/conformance/coding_tools/**"
+      - "tests/conformance/acp/**"
+      - "tests/conformance/auto_mode/**"
+      - "tests/conformance/mcp/**"
+      - "tests/conformance/web_access/**"
+      - "tests/conformance/tool_arguments/**"
+      - "packages/pi-mcp/tests/mock_server.py"
       - "packages/pi-agent-cli/tests/test_acp_stdio_contract.py"
       - "packages/pi-agent-cli/tests/test_acp_single_writer.py"
+      - "packages/pi-agent-cli/tests/test_acp_stdio_tools.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/file_lock.py"
       - "packages/pi-agent-harness/pi_agent_harness/session/jsonl_storage.py"
       - ".github/workflows/crates-ci.yml"
@@ -90,6 +111,10 @@ jobs:
         run: |
           pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" pytest pytest-asyncio
           echo "PI_E2E_PYTHON=$(which python)" >> "$GITHUB_ENV"
+          # zycode-mcp's reference tests start the MCP SDK's servers (pi-mcp's mock_server.py)
+          # with this Python. Only the SDK: pi-mcp itself would join pi-python's extensions here.
+          pip install "mcp>=1.30,<2"
+          echo "PI_MCP_REFERENCE_PYTHON=$(which python)" >> "$GITHUB_ENV"
 
       - name: Check formatting
         working-directory: crates
@@ -108,13 +133,15 @@ jobs:
         # Every test binary runs, also after one fails (a Windows failure hid the rest once).
         run: cargo test --workspace --no-fail-fast
 
-      - name: ACP stdio contract and single writer against pi-rust (Linux)
+      - name: ACP wire contract (X9, X10), stdio contract, tool calls and single writer against pi-rust (Linux)
         if: matrix.os == 'ubuntu-24.04'
         shell: bash
         run: |
           cargo build --manifest-path crates/Cargo.toml --bin pi-rust
           PI_ACP_CONTRACT_COMMAND="$PWD/crates/target/debug/pi-rust" \
-            python -m pytest packages/pi-agent-cli/tests/test_acp_stdio_contract.py \
+            python -m pytest tests/conformance/acp \
+            packages/pi-agent-cli/tests/test_acp_stdio_contract.py \
+            packages/pi-agent-cli/tests/test_acp_stdio_tools.py \
             packages/pi-agent-cli/tests/test_acp_single_writer.py -v -p no:cacheprovider
 
       - name: Setup Node for the AHP conformance test (Linux)

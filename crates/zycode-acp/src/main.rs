@@ -17,9 +17,15 @@ fn main() {
         println!("{AGENT_NAME} {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    if let Some(other) = args.first() {
-        eprintln!("{AGENT_NAME}: unknown argument {other} (pi-rust speaks ACP on stdio)");
-        std::process::exit(2);
+    for arg in &args {
+        if arg == "--trust-project-extensions" {
+            // As in `pi-python`: `PI_TRUST_PROJECT_EXTENSIONS=1` for this process. Set before
+            // any thread starts.
+            unsafe { std::env::set_var(zycode_acp::trust::TRUST_ENV, "1") };
+        } else {
+            eprintln!("{AGENT_NAME}: unknown argument {arg} (pi-rust speaks ACP on stdio)");
+            std::process::exit(2);
+        }
     }
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
@@ -40,15 +46,44 @@ fn main() {
     std::process::exit(code);
 }
 
+/// The mock model of `PI_USE_MOCK=1`. `PI_TEST_TOOL_CALL` (the JSON of
+/// `packages/pi-agent-cli/tests/_tool_agent.py`) makes it call one tool in each turn that has
+/// no tool result yet; the tool tests over stdio use it. A value that does not parse is
+/// reported and the mock model answers as usual.
+fn mock_stream() -> zycode_llm::MockStream {
+    let Ok(text) = std::env::var("PI_TEST_TOOL_CALL") else {
+        return zycode_llm::MockStream::new();
+    };
+    match zycode_llm::mock::ScriptedCall::parse(&text) {
+        Ok(call) => zycode_llm::MockStream::with_tool_call(call),
+        Err(error) => {
+            tracing::error!(%error, "PI_TEST_TOOL_CALL is not a tool call; it is not used");
+            zycode_llm::MockStream::new()
+        }
+    }
+}
+
+/// The most that the writer puts together for one write to stdout.
+const WRITE_BATCH_BYTES: usize = 1 << 20;
+
 async fn serve(home: std::path::PathBuf) -> i32 {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
+        let mut buffer = Vec::new();
         while let Some(line) = rx.recv().await {
-            if out.write_all(line.as_bytes()).await.is_err()
-                || out.write_all(b"\n").await.is_err()
-                || out.flush().await.is_err()
-            {
+            // Each write of tokio's stdout is a hand-off to a blocking thread: the lines that
+            // are already waiting go out in one write and one flush (a replay of a long chat
+            // is thousands of lines). The bytes and their order do not change.
+            buffer.clear();
+            buffer.extend_from_slice(line.as_bytes());
+            buffer.push(b'\n');
+            while buffer.len() < WRITE_BATCH_BYTES {
+                let Ok(line) = rx.try_recv() else { break };
+                buffer.extend_from_slice(line.as_bytes());
+                buffer.push(b'\n');
+            }
+            if out.write_all(&buffer).await.is_err() || out.flush().await.is_err() {
                 return;
             }
         }
@@ -56,7 +91,7 @@ async fn serve(home: std::path::PathBuf) -> i32 {
     let conn = Arc::new(Connection::new(tx));
     let mock = std::env::var("PI_USE_MOCK").as_deref() == Ok("1");
     let stream_fn: Arc<dyn StreamFn> = if mock {
-        Arc::new(zycode_llm::MockStream)
+        Arc::new(mock_stream())
     } else {
         Arc::new(zycode_llm::ProviderRouter::default())
     };
@@ -128,6 +163,23 @@ async fn serve(home: std::path::PathBuf) -> i32 {
                     conn.respond(id, result);
                 });
             }
+            (Some(method), Some(id)) if method == "_pi/session/btw" => {
+                // X10: the checks and the slot before the next line is read; the side chat
+                // runs while other requests (a prompt, `btw_cancel`) are read.
+                let run = match agent.start_btw(&params) {
+                    Ok(run) => run,
+                    Err(e) => {
+                        conn.respond(id, Err(e));
+                        continue;
+                    }
+                };
+                let agent = agent.clone();
+                let conn = conn.clone();
+                prompts.spawn(async move {
+                    let result = agent.run_btw(run).await;
+                    conn.respond(id, result);
+                });
+            }
             (Some(method), Some(id)) if method == "session/set_config_option" => {
                 // It can wait for the chat lock (2 s at most); the reader goes on meanwhile, as
                 // each request is a task of its own in Python (review finding 29).
@@ -144,7 +196,7 @@ async fn serve(home: std::path::PathBuf) -> i32 {
                 // The notices of a session that was just set up go out after its response.
                 agent.send_notices();
             }
-            (Some(method), None) => agent.handle_notification(&method, params),
+            (Some(method), None) => agent.handle_notification(&method, params).await,
             (None, Some(_)) => conn.take_response(&message),
             (None, None) => {}
         }
@@ -163,6 +215,9 @@ async fn serve(home: std::path::PathBuf) -> i32 {
         while prompts.join_next().await.is_some() {}
     })
     .await;
+    // The MCP servers of the sessions: a stdio server is a child process, which would outlive
+    // this one (as `asyncio.run` ends the tasks of `pi-mcp`, whose transports end their servers).
+    let _ = tokio::time::timeout(Duration::from_secs(10), agent.close_all_mcp()).await;
     drop(agent);
     drop(conn);
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;

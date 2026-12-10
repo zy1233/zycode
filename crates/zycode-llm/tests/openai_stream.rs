@@ -415,3 +415,160 @@ async fn an_error_body_is_read_only_up_to_the_cap() {
     let error = message.error_message.unwrap_or_default();
     assert!(error.len() < 16 * 1024, "{} bytes", error.len());
 }
+
+/// A history whose assistant message thought before its tool call.
+fn history() -> LlmContext {
+    let mut assistant = AssistantMessage::empty("langchain", "openai", "gw-model");
+    assistant.content = vec![
+        ContentBlock::Thinking {
+            thinking: "plan".into(),
+            signature: None,
+        },
+        ContentBlock::ToolCall(zycode_core::messages::ToolCall {
+            id: "call_1".into(),
+            name: "read".into(),
+            arguments: json!({"path": "a"}),
+            thought_signature: None,
+        }),
+    ];
+    LlmContext {
+        system_prompt: Some("sys".into()),
+        messages: vec![
+            Message::User(UserMessage::text("hi")),
+            Message::Assistant(assistant),
+            Message::ToolResult(zycode_core::messages::ToolResultMessage {
+                tool_call_id: "call_1".into(),
+                tool_name: "read".into(),
+                content: vec![ContentBlock::text("x")],
+                details: Value::Null,
+                is_error: false,
+                timestamp: 0,
+            }),
+        ],
+        tools: vec![],
+    }
+}
+
+async fn run_history(stream_fn: &OpenAiStream, model: &Model) -> AssistantMessage {
+    let options = StreamOptions {
+        reasoning: Some(zycode_core::ThinkingLevel::High),
+        ..Default::default()
+    };
+    let mut stream = stream_fn.stream(model, history(), options).await;
+    let mut last = None;
+    while let Some(event) = stream.next().await {
+        last = Some(event.partial);
+    }
+    last.unwrap()
+}
+
+fn replaying_gateway(url: String) -> Model {
+    let mut model = Model::new("openai", "gw-model");
+    model.base_url = Some(url);
+    model.reasoning = true;
+    model.replay_reasoning = true;
+    model
+}
+
+fn reply() -> Answer {
+    ok(sse(&[
+        json!({"choices": [{"delta": {"content": "ok"}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+    ]))
+}
+
+#[tokio::test]
+async fn a_refused_replay_is_asked_again_without_thinking_and_remembered() {
+    let refusal = Answer {
+        status: 400,
+        body: r#"{"error": {"message": "Unknown parameter: 'messages[2].reasoning_content'."}}"#
+            .into(),
+        stall: Duration::ZERO,
+    };
+    let (url, bodies) = fake_server(vec![refusal, reply(), reply()]).await;
+    let model = replaying_gateway(url);
+    let stream_fn = fast_stream();
+
+    let message = run_history(&stream_fn, &model).await;
+    assert_eq!(message.stop_reason, StopReason::Stop, "{message:?}");
+    assert_eq!(message.content[0].as_text(), Some("ok"));
+    {
+        let bodies = bodies.lock().unwrap();
+        assert_eq!(
+            bodies.len(),
+            2,
+            "one refusal, one request without the thinking"
+        );
+        let replayed = &bodies[0]["messages"][2];
+        assert_eq!(replayed["reasoning_content"], "plan");
+        assert_eq!(replayed["content"], "");
+        let plain = &bodies[1]["messages"][2];
+        assert!(plain.get("reasoning_content").is_none(), "{plain}");
+        assert_eq!(plain["content"], Value::Null);
+    }
+
+    // The next request of this process leaves the thinking out from the start.
+    let message = run_history(&stream_fn, &model).await;
+    assert_eq!(message.stop_reason, StopReason::Stop);
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies[2]["messages"][2].get("reasoning_content").is_none());
+}
+
+#[tokio::test]
+async fn another_client_error_does_not_drop_the_thinking() {
+    let other = Answer {
+        status: 400,
+        body: r#"{"error": {"message": "This model's maximum context length is 8192 tokens."}}"#
+            .into(),
+        stall: Duration::ZERO,
+    };
+    let (url, bodies) = fake_server(vec![other, reply()]).await;
+    let model = replaying_gateway(url);
+    let stream_fn = fast_stream();
+
+    let message = run_history(&stream_fn, &model).await;
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert!(
+        message
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .contains("maximum context length"),
+        "{message:?}"
+    );
+    assert_eq!(bodies.lock().unwrap().len(), 1, "not asked again");
+
+    let message = run_history(&stream_fn, &model).await;
+    assert_eq!(message.stop_reason, StopReason::Stop);
+    let bodies = bodies.lock().unwrap();
+    assert_eq!(bodies[1]["messages"][2]["reasoning_content"], "plan");
+}
+
+#[tokio::test]
+async fn a_refusal_of_the_request_without_thinking_is_an_error() {
+    let refusal = || Answer {
+        status: 422,
+        body: r#"{"detail": "reasoning_content: Extra inputs are not permitted"}"#.into(),
+        stall: Duration::ZERO,
+    };
+    let (url, bodies) = fake_server(vec![refusal(), refusal(), reply()]).await;
+    let mut model = replaying_gateway(url);
+    model.model_id = "gw-model-2".into();
+    let message = run_history(&fast_stream(), &model).await;
+    assert_eq!(message.stop_reason, StopReason::Error);
+    assert_eq!(bodies.lock().unwrap().len(), 2, "asked again once, no more");
+}
+
+#[tokio::test]
+async fn without_replay_reasoning_no_thinking_goes_back() {
+    let (url, bodies) = fake_server(vec![reply()]).await;
+    let mut model = replaying_gateway(url);
+    model.replay_reasoning = false;
+    let message = run_history(&fast_stream(), &model).await;
+    assert_eq!(message.stop_reason, StopReason::Stop);
+    let bodies = bodies.lock().unwrap();
+    let assistant = &bodies[0]["messages"][2];
+    assert!(assistant.get("reasoning_content").is_none());
+    assert_eq!(assistant["content"], Value::Null);
+}

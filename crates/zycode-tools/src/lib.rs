@@ -6,10 +6,14 @@ pub mod bash;
 pub mod difflib;
 pub mod edit;
 pub mod fs_tools;
+mod grep_engine;
 pub mod mutation;
+pub mod params;
 pub mod paths;
+pub mod process;
 pub mod search;
 pub mod truncate;
+mod walk;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,26 +22,30 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use zycode_core::ToolRef;
 
-pub use bash::BashTool;
+pub use bash::{BashLimits, BashTool, LimitsForCall};
 pub use edit::EditTool;
 pub use fs_tools::{LsTool, ReadTool, WriteTool};
 pub use search::{FindTool, GrepTool};
 
 /// The coding tools bound to `cwd`, in the order `pi-python` registers them.
 pub fn coding_tools(cwd: &Path) -> Vec<ToolRef> {
+    coding_tools_with_limits(cwd, None)
+}
+
+/// The coding tools, with the limits that the `bash` tool asks for each call
+/// (`limits_for_call` of `create_bash_tool`).
+pub fn coding_tools_with_limits(cwd: &Path, limits: Option<LimitsForCall>) -> Vec<ToolRef> {
     let cwd: PathBuf = cwd.to_path_buf();
     vec![
         Arc::new(ReadTool { cwd: cwd.clone() }),
         Arc::new(BashTool {
             cwd: cwd.clone(),
             shell_path: None,
+            limits_for_call: limits,
         }),
         Arc::new(EditTool { cwd: cwd.clone() }),
         Arc::new(WriteTool { cwd: cwd.clone() }),
-        Arc::new(GrepTool {
-            cwd: cwd.clone(),
-            force_fallback: false,
-        }),
+        Arc::new(GrepTool { cwd: cwd.clone() }),
         Arc::new(FindTool { cwd: cwd.clone() }),
         Arc::new(LsTool { cwd }),
     ]

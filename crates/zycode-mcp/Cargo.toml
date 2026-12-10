@@ -1,0 +1,37 @@
+[package]
+name = "zycode-mcp"
+description = "pi-rust MCP client: the servers that an ACP client passes (stdio, Streamable HTTP, SSE)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+futures.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url = "2"
+zycode-core.workspace = true
+zycode-llm.workspace = true
+zycode-safety.workspace = true
+zycode-tools.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# A small MCP server for the tests (stdio, Streamable HTTP and SSE). It is not shipped.
+[[bin]]
+name = "zycode-mcp-test-server"
+path = "src/bin/test_server.rs"
+test = false
+doc = false

@@ -1,23 +1,23 @@
 //! `find` and `grep` (`coding_tools/find.py`, `grep.py`).
 //!
-//! `grep` runs ripgrep when `rg` is on `PATH` (it honours `.gitignore`), and otherwise a
-//! built-in walker that skips `DEFAULT_IGNORE_DIRS` and binary files, as `pi-python` does.
+//! Both read folders on worker threads (`walk.rs`) and give their results in a fixed order.
+//! `grep` searches in-process with ripgrep's libraries and rules (`grep_engine.rs`), where
+//! `pi-python` runs `rg`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 
 use async_trait::async_trait;
-use regex::{Regex, RegexBuilder};
 use serde_json::{Map, Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio_util::sync::CancellationToken;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ToolAnnotations, ToolResult};
 
 use crate::fs_tools::finish_listing;
+use crate::grep_engine::{Match, Query};
 use crate::paths::{DEFAULT_IGNORE_DIRS, compile_glob, relative_slash, resolve_to_cwd};
 use crate::truncate::{GREP_MAX_LINE_LENGTH, truncate_line};
+use crate::walk::{Folder, Reader, ordered_walk};
 use crate::{abort_check, opt_bool, opt_str, opt_u64, req_str};
 
 pub const DEFAULT_FIND_LIMIT: usize = 1000;
@@ -29,8 +29,6 @@ pub struct FindTool {
 
 pub struct GrepTool {
     pub cwd: PathBuf,
-    /// Never run ripgrep (tests; also what happens when `rg` is not on `PATH`).
-    pub force_fallback: bool,
 }
 
 fn ignored(name: &str) -> bool {
@@ -53,38 +51,6 @@ fn sorted_entries(dir: &Path) -> Vec<(String, bool)> {
     entries
 }
 
-/// Called with a folder's relative prefix, its sub-folders and its files; `false` stops.
-type Visit<'a> = dyn FnMut(&str, &[String], &[String]) -> bool + 'a;
-
-/// Walk like `os.walk` (top-down, sorted, ignored folders pruned): calls `visit` with each
-/// folder's relative prefix, its sub-folders and its files.
-fn walk(root: &Path, signal: &CancellationToken, visit: &mut Visit<'_>) -> Result<(), String> {
-    let mut stack = vec![(root.to_path_buf(), String::new())];
-    while let Some((dir, prefix)) = stack.pop() {
-        if signal.is_cancelled() {
-            return Err("Operation aborted".into());
-        }
-        let entries = sorted_entries(&dir);
-        let dirs: Vec<String> = entries
-            .iter()
-            .filter(|(n, d)| *d && !ignored(n))
-            .map(|(n, _)| n.clone())
-            .collect();
-        let files: Vec<String> = entries
-            .iter()
-            .filter(|(_, d)| !*d)
-            .map(|(n, _)| n.clone())
-            .collect();
-        if !visit(&prefix, &dirs, &files) {
-            return Ok(());
-        }
-        for name in dirs.iter().rev() {
-            stack.push((dir.join(name), format!("{prefix}{name}/")));
-        }
-    }
-    Ok(())
-}
-
 pub fn find_matches(
     root: &Path,
     pattern: &str,
@@ -92,18 +58,46 @@ pub fn find_matches(
     signal: &CancellationToken,
 ) -> Result<Vec<String>, String> {
     let (regex, by_path) = compile_glob(pattern);
-    let mut results = Vec::new();
-    walk(root, signal, &mut |prefix, dirs, files| {
-        let mut names: Vec<&String> = dirs.iter().chain(files.iter()).collect();
-        names.sort();
-        for name in names {
-            let relative = format!("{prefix}{name}");
-            let candidate = if by_path { relative.as_str() } else { name };
+    // One folder: its entries sorted by name, ignored folders left out (as `os.walk` with
+    // sorted, pruned `dirnames`); the matching paths, and the sub-folders to walk.
+    let read = |folder: &Folder<()>| {
+        let mut found = Vec::new();
+        let mut children = Vec::new();
+        for (name, is_dir) in sorted_entries(&folder.path) {
+            if is_dir && ignored(&name) {
+                continue;
+            }
+            let relative = format!("{}{name}", folder.prefix);
+            let candidate = if by_path { relative.as_str() } else { &name };
             if regex.is_match(candidate) {
-                results.push(relative);
-                if results.len() >= limit {
-                    return false;
-                }
+                found.push(relative.clone());
+            }
+            if is_dir {
+                children.push(Folder {
+                    path: folder.path.join(&name),
+                    prefix: relative + "/",
+                    ctx: (),
+                });
+            }
+        }
+        (children, found)
+    };
+    let reader = Reader {
+        read,
+        weight: |found: &Vec<String>| found.len() + 1,
+        max_held: limit.saturating_add(4096),
+    };
+    let root = Folder {
+        path: root.to_path_buf(),
+        prefix: String::new(),
+        ctx: (),
+    };
+    let mut results = Vec::new();
+    ordered_walk(root, signal, reader, |found| {
+        for relative in found {
+            results.push(relative);
+            if results.len() >= limit {
+                return false;
             }
         }
         true
@@ -132,6 +126,9 @@ impl AgentTool for FindTool {
     }
     fn annotations(&self) -> Option<ToolAnnotations> {
         Some(ToolAnnotations::READ_ONLY)
+    }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        crate::params::FIND.validate(&args)
     }
     async fn execute(
         &self,
@@ -169,184 +166,6 @@ impl AgentTool for FindTool {
         }
         Ok(finish_listing(results, notices, details, None))
     }
-}
-
-#[derive(Debug, Clone)]
-struct Match {
-    file: PathBuf,
-    line_number: usize,
-    line_text: Option<String>,
-}
-
-struct GrepParams {
-    pattern: String,
-    glob: Option<String>,
-    ignore_case: bool,
-    literal: bool,
-}
-
-fn build_regex(p: &GrepParams) -> Result<Regex, String> {
-    let source = if p.literal {
-        regex::escape(&p.pattern)
-    } else {
-        p.pattern.clone()
-    };
-    RegexBuilder::new(&source)
-        .case_insensitive(p.ignore_case)
-        .build()
-        .map_err(|e| e.to_string())
-}
-
-fn search_fallback(
-    p: &GrepParams,
-    root: &Path,
-    is_dir: bool,
-    limit: usize,
-    signal: &CancellationToken,
-) -> Result<(Vec<Match>, bool), String> {
-    let regex = build_regex(p)?;
-    let glob = p.glob.as_deref().map(compile_glob);
-    let mut files: Vec<(PathBuf, String)> = Vec::new();
-    if is_dir {
-        walk(root, signal, &mut |prefix, _dirs, names| {
-            for name in names {
-                files.push((
-                    root.join(format!("{prefix}{name}")),
-                    format!("{prefix}{name}"),
-                ));
-            }
-            true
-        })?;
-    } else {
-        let name = root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        files.push((root.to_path_buf(), name));
-    }
-    let mut matches = Vec::new();
-    for (path, relative) in files {
-        if signal.is_cancelled() {
-            return Err("Operation aborted".into());
-        }
-        if let Some((glob_re, by_path)) = &glob {
-            let base = relative.rsplit('/').next().unwrap_or(&relative);
-            let candidate = if is_dir && *by_path { &relative } else { base };
-            if !glob_re.is_match(candidate) {
-                continue;
-            }
-        }
-        let Ok(data) = std::fs::read(&path) else {
-            continue;
-        };
-        if data[..data.len().min(8192)].contains(&0) {
-            continue;
-        }
-        let text = String::from_utf8_lossy(&data)
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
-        for (i, line) in text.split('\n').enumerate() {
-            if regex.is_match(line) {
-                matches.push(Match {
-                    file: path.clone(),
-                    line_number: i + 1,
-                    line_text: Some(line.to_string()),
-                });
-                if matches.len() >= limit {
-                    return Ok((matches, true));
-                }
-            }
-        }
-    }
-    Ok((matches, false))
-}
-
-async fn search_rg(
-    rg: &Path,
-    p: &GrepParams,
-    root: &Path,
-    limit: usize,
-    signal: &CancellationToken,
-) -> Result<(Vec<Match>, bool), String> {
-    let mut cmd = tokio::process::Command::new(rg);
-    cmd.args(["--json", "--line-number", "--color=never", "--hidden"]);
-    if p.ignore_case {
-        cmd.arg("--ignore-case");
-    }
-    if p.literal {
-        cmd.arg("--fixed-strings");
-    }
-    if let Some(glob) = &p.glob {
-        cmd.args(["--glob", glob]);
-    }
-    cmd.arg("--").arg(&p.pattern).arg(root);
-    cmd.stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to run ripgrep: {e}"))?;
-    let stdout = child.stdout.take().expect("piped stdout");
-    let mut stderr = child.stderr.take().expect("piped stderr");
-    let stderr_task = tokio::spawn(async move {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf).await;
-        buf
-    });
-    let mut lines = BufReader::new(stdout).lines();
-    let mut matches = Vec::new();
-    let mut killed = false;
-    loop {
-        let line = tokio::select! {
-            _ = signal.cancelled() => {
-                let _ = child.kill().await;
-                return Err("Operation aborted".into());
-            }
-            l = lines.next_line() => l.map_err(|e| e.to_string())?,
-        };
-        let Some(line) = line else { break };
-        let Ok(event) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        if event["type"] != "match" {
-            continue;
-        }
-        let data = &event["data"];
-        if let (Some(path), Some(n)) = (
-            data.pointer("/path/text").and_then(Value::as_str),
-            data["line_number"].as_u64(),
-        ) {
-            matches.push(Match {
-                file: PathBuf::from(path),
-                line_number: n as usize,
-                line_text: data
-                    .pointer("/lines/text")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            });
-        }
-        if matches.len() >= limit {
-            killed = true;
-            let _ = child.kill().await;
-            break;
-        }
-    }
-    let status = child.wait().await.map_err(|e| e.to_string())?;
-    let stderr = stderr_task.await.unwrap_or_default();
-    if signal.is_cancelled() {
-        return Err("Operation aborted".into());
-    }
-    let code = status.code();
-    if !killed && !matches!(code, Some(0) | Some(1)) {
-        let message = String::from_utf8_lossy(&stderr).trim().to_string();
-        return Err(if message.is_empty() {
-            format!("ripgrep exited with code {}", code.unwrap_or(-1))
-        } else {
-            message
-        });
-    }
-    Ok((matches, killed))
 }
 
 fn format_matches(
@@ -419,13 +238,6 @@ fn format_matches(
     (out, truncated_any)
 }
 
-fn which(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(program))
-        .find(|p| p.is_file())
-}
-
 #[async_trait]
 impl AgentTool for GrepTool {
     fn name(&self) -> &str {
@@ -452,6 +264,9 @@ impl AgentTool for GrepTool {
     fn annotations(&self) -> Option<ToolAnnotations> {
         Some(ToolAnnotations::READ_ONLY)
     }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        crate::params::GREP.validate(&args)
+    }
     async fn execute(
         &self,
         _id: &str,
@@ -467,29 +282,24 @@ impl AgentTool for GrepTool {
         let is_dir = root.is_dir();
         let context = usize::try_from(opt_u64(&args, "context").unwrap_or(0)).unwrap_or(usize::MAX);
         let limit = (opt_u64(&args, "limit").unwrap_or(DEFAULT_GREP_LIMIT as u64) as usize).max(1);
-        let params = GrepParams {
-            pattern: req_str(&args, "pattern")?.to_string(),
-            glob: opt_str(&args, "glob").map(str::to_string),
-            ignore_case: opt_bool(&args, "ignoreCase"),
-            literal: opt_bool(&args, "literal"),
-        };
-        let rg = if self.force_fallback {
-            None
-        } else {
-            which("rg")
-        };
-        let (matches, limit_reached) = match rg {
-            Some(rg) => search_rg(&rg, &params, &root, limit, &signal).await?,
-            None => {
-                let sig = signal.clone();
-                let root = root.clone();
-                tokio::task::spawn_blocking(move || {
-                    search_fallback(&params, &root, is_dir, limit, &sig)
-                })
-                .await
-                .map_err(|e| e.to_string())??
-            }
-        };
+        let pattern = req_str(&args, "pattern")?.to_string();
+        let glob = opt_str(&args, "glob").map(str::to_string);
+        let ignore_case = opt_bool(&args, "ignoreCase");
+        let literal = opt_bool(&args, "literal");
+        let sig = signal.clone();
+        let search_root = root.clone();
+        let (matches, limit_reached) = tokio::task::spawn_blocking(move || {
+            let query = Query {
+                pattern: &pattern,
+                glob: glob.as_deref(),
+                ignore_case,
+                literal,
+                limit,
+            };
+            crate::grep_engine::search(&search_root, &query, &sig)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         abort_check(&signal)?;
         if matches.is_empty() {
             return Ok(ToolResult::text("No matches found"));
@@ -537,13 +347,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn grep_fallback_formats_like_pi() {
+    async fn grep_formats_like_pi() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.txt"), "one\ntwo needle\nthree\n").unwrap();
         std::fs::write(dir.path().join("bin.dat"), b"needle\0").unwrap();
         let tool = GrepTool {
             cwd: dir.path().to_path_buf(),
-            force_fallback: true,
         };
         let noop: UpdateSink = std::sync::Arc::new(|_| {});
         let r = tool
@@ -578,7 +387,6 @@ mod tests {
         std::fs::write(dir.path().join("a.txt"), "one\ntwo needle\nthree\n").unwrap();
         let tool = GrepTool {
             cwd: dir.path().to_path_buf(),
-            force_fallback: true,
         };
         let noop: UpdateSink = std::sync::Arc::new(|_| {});
         let r = tool

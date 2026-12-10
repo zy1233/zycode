@@ -21,7 +21,6 @@ use crate::messages::{AssistantMessage, Message, ToolCall, ToolResultMessage, Us
 use crate::model::{Model, ThinkingLevel};
 use crate::stream::{AssistantEventKind, LlmContext, PartialBuilder, StreamFn, StreamOptions};
 use crate::tool::{ExecutionMode, ToolRef, ToolResult, UpdateSink};
-use crate::validation::validate_arguments;
 
 /// The text of a `max_turns` error, up to the number. A caller that must know that the limit
 /// stopped the run (the ACP stop reason `max_turn_requests`) finds it by this text.
@@ -189,6 +188,8 @@ pub struct AgentLoopConfig {
     /// Wall-clock limit of one tool call; a timeout is an error result the model sees.
     pub tool_timeout: Option<Duration>,
     pub max_retries: Option<u32>,
+    /// A JSON schema for the answers (Invariant 7): it goes to every LLM call of the run.
+    pub response_schema: Option<Value>,
 }
 
 impl AgentLoopConfig {
@@ -204,6 +205,7 @@ impl AgentLoopConfig {
             max_turns: None,
             tool_timeout: None,
             max_retries: None,
+            response_schema: None,
         }
     }
 }
@@ -474,6 +476,7 @@ async fn stream_assistant_response(
         max_retries: config.max_retries.unwrap_or(2),
         temperature: None,
         max_tokens: None,
+        response_schema: config.response_schema.clone(),
     };
     let mut stream = config
         .stream_fn
@@ -618,9 +621,11 @@ async fn prepare_tool_call_unguarded(
         return immediate(tool_call, format!("Tool {} not found", tool_call.name));
     };
     let args = tool.prepare_arguments(tool_call.arguments.clone());
-    if let Err(message) = validate_arguments(tool.name(), &tool.parameters(), &args) {
-        return immediate(tool_call, message);
-    }
+    // As `validate_tool_arguments`: the hooks and the tool get the checked arguments.
+    let args = match tool.validate_arguments(args) {
+        Ok(args) => args,
+        Err(message) => return immediate(tool_call, message),
+    };
     let before = config
         .hooks
         .before_tool_call(

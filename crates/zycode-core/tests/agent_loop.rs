@@ -25,6 +25,7 @@ enum Reply {
 struct Scripted {
     replies: Mutex<Vec<Reply>>,
     seen: Mutex<Vec<LlmContext>>,
+    schemas: Mutex<Vec<Option<Value>>>,
 }
 
 impl Scripted {
@@ -33,6 +34,7 @@ impl Scripted {
         Arc::new(Self {
             replies: Mutex::new(replies),
             seen: Mutex::new(Vec::new()),
+            schemas: Mutex::new(Vec::new()),
         })
     }
 }
@@ -43,9 +45,10 @@ impl StreamFn for Scripted {
         &self,
         model: &Model,
         context: LlmContext,
-        _options: StreamOptions,
+        options: StreamOptions,
     ) -> AssistantStream {
         self.seen.lock().unwrap().push(context);
+        self.schemas.lock().unwrap().push(options.response_schema);
         let reply = self
             .replies
             .lock()
@@ -87,6 +90,17 @@ impl AgentTool for Sleeper {
     }
     fn parameters(&self) -> Value {
         json!({"type": "object", "properties": {"ms": {"type": "integer"}, "terminate": {"type": "boolean"}}, "required": ["ms"]})
+    }
+    /// As a pydantic model in lax mode: `"5"` becomes `5`, other keys are dropped.
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        let ms = match &args["ms"] {
+            Value::Number(n) => n.as_u64(),
+            Value::String(s) => s.parse().ok(),
+            _ => None,
+        }
+        .ok_or("ms: not an integer")?;
+        let terminate = args.get("terminate").and_then(Value::as_bool);
+        Ok(json!({"ms": ms, "terminate": terminate}))
     }
     async fn execute(
         &self,
@@ -350,8 +364,58 @@ async fn unknown_tool_and_bad_arguments_are_error_results() {
         results[1].content[0]
             .as_text()
             .unwrap()
-            .contains("ms: expected integer")
+            .contains("ms: not an integer")
     );
+}
+
+/// Record the arguments that the `before_tool_call` hook gets.
+#[derive(Default)]
+struct ArgsSeen(Mutex<Vec<Value>>);
+
+#[async_trait]
+impl LoopHooks for ArgsSeen {
+    async fn before_tool_call(
+        &self,
+        ctx: zycode_core::agent_loop::BeforeToolCallContext<'_>,
+        _signal: &CancellationToken,
+    ) -> Option<zycode_core::agent_loop::BeforeToolCallResult> {
+        self.0.lock().unwrap().push(ctx.args.clone());
+        None
+    }
+}
+
+#[tokio::test]
+async fn the_hooks_and_the_tool_get_the_checked_arguments() {
+    // As `validate_tool_arguments` of pi-python: the converted values go on, not the raw ones.
+    let llm = Scripted::new(vec![
+        Reply::Calls(vec![("a", "sleep", json!({"ms": "1", "other": true}))]),
+        Reply::Text("ok"),
+    ]);
+    let hooks = Arc::new(ArgsSeen::default());
+    let mut config = AgentLoopConfig::new(Model::new("mock", "mock"), llm);
+    config.hooks = hooks.clone();
+    let new = run_agent_loop(
+        prompt("go"),
+        &context(vec![Arc::new(Sleeper)]),
+        &config,
+        &Recorder::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *hooks.0.lock().unwrap(),
+        vec![json!({"ms": 1, "terminate": null})]
+    );
+    let result = new
+        .iter()
+        .find_map(|m| match m {
+            Message::ToolResult(r) => Some(r),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!result.is_error);
+    assert_eq!(result.content[0].as_text(), Some("slept 1"));
 }
 
 #[tokio::test]
@@ -589,4 +653,33 @@ async fn a_hook_that_panics_gives_an_error_result() {
         );
         assert_eq!(events.names().last().unwrap(), "agent_end");
     }
+}
+
+#[tokio::test]
+async fn invariant_7_the_response_schema_goes_to_every_llm_call() {
+    let llm = Scripted::new(vec![
+        Reply::Calls(vec![("a", "sleep", json!({"ms": 1}))]),
+        Reply::Text("{}"),
+    ]);
+    let mut config = AgentLoopConfig::new(Model::new("mock", "mock"), llm.clone());
+    let schema = json!({"type": "object"});
+    config.response_schema = Some(schema.clone());
+    run_agent_loop(
+        prompt("go"),
+        &context(vec![Arc::new(Sleeper)]),
+        &config,
+        &Recorder::default(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        *llm.schemas.lock().unwrap(),
+        vec![Some(schema.clone()), Some(schema)]
+    );
+    // The loop does not touch the system prompt: the stream function adds the instruction.
+    assert_eq!(
+        llm.seen.lock().unwrap()[0].system_prompt.as_deref(),
+        Some("sys")
+    );
 }

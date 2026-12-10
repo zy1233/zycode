@@ -1,0 +1,711 @@
+{
+  "version": 1,
+  "description": "web_search and fetch_url (packages/pi-web-access): HTML to text, which addresses are public, what fetch_url refuses before any request (exact text), where a redirect leads (Location joined as httpx and urljoin join it), and the text web_search makes of a provider's answer. Computed with pi-python; consumers: tests/conformance/web_access/test_web_access_conformance.py and crates/zycode-web/tests/conformance.rs.",
+  "html_to_text": [
+    {
+      "html": "<p>Hello <b>world</b></p>",
+      "text": "Hello world"
+    },
+    {
+      "html": "a<!-- hidden -->b",
+      "text": "ab"
+    },
+    {
+      "html": "<!DOCTYPE html><p>x</p>",
+      "text": "x"
+    },
+    {
+      "html": "<?xml version='1.0'?><p>x</p>",
+      "text": "x"
+    },
+    {
+      "html": "<![CDATA[ not shown ]]>after",
+      "text": "after"
+    },
+    {
+      "html": "<p>one</p><p>two</p>",
+      "text": "one\n\ntwo"
+    },
+    {
+      "html": "a<br>b",
+      "text": "a\nb"
+    },
+    {
+      "html": "1 < 2 and 3 > 2",
+      "text": "1 < 2 and 3 > 2"
+    },
+    {
+      "html": "<p>a   \t b</p>",
+      "text": "a b"
+    },
+    {
+      "html": "a &amp; b&nbsp;c &#65;&#x42;",
+      "text": "a & b c AB"
+    },
+    {
+      "html": "x&#99999999999999999999y",
+      "text": "x�y"
+    },
+    {
+      "html": "x&#xfffffffffy",
+      "text": "x�y"
+    },
+    {
+      "html": "x&#1114112;y&#0000065;",
+      "text": "x�yA"
+    },
+    {
+      "html": "<SCRIPT>x</SCRIPT>y",
+      "text": "y"
+    },
+    {
+      "html": "<script type='x'>if (a<b) { s = '</p>' }</script>after",
+      "text": "after"
+    },
+    {
+      "html": "<style>p { color: red }</style>after",
+      "text": "after"
+    },
+    {
+      "html": "<div>a</div>\n\n\n\n<div>b</div>",
+      "text": "a\n\nb"
+    },
+    {
+      "html": "a \n b",
+      "text": "a\nb"
+    },
+    {
+      "html": "a\r\nb",
+      "text": "a\nb"
+    },
+    {
+      "html": "a<!-- x > y -->b",
+      "text": "ab"
+    },
+    {
+      "html": "<h1>T</h1>x",
+      "text": "T\nx"
+    },
+    {
+      "html": "a</script>b",
+      "text": "ab"
+    },
+    {
+      "html": "a<div>b</div>c",
+      "text": "a\nb\nc"
+    },
+    {
+      "html": "&#128512;&#x1F600;&#x10FFFD;",
+      "text": "😀😀􏿽"
+    },
+    {
+      "html": "<title>T</title><p>x</p>",
+      "text": "T\n\nx"
+    },
+    {
+      "html": "<a title=\"a>b\">tail</a>",
+      "text": "b\">tail"
+    },
+    {
+      "html": "before<script>alert(1)",
+      "text": "before"
+    },
+    {
+      "html": "a<style>b<p>c</p>",
+      "text": "a"
+    },
+    {
+      "html": "before<!-- never closed",
+      "text": "before"
+    },
+    {
+      "html": "before<a href='x'",
+      "text": "before"
+    },
+    {
+      "html": "before</script",
+      "text": "before"
+    },
+    {
+      "html": "&notit; &notin; &amp &ampx &AElig &AElig; &unknown; &",
+      "text": "¬it; ∉ & &x Æ Æ &unknown; &"
+    },
+    {
+      "html": "&#x80;&#x9F;&#0;&#xD800;&#1;&#xB;&#x10FFFE;&#65&#x41",
+      "text": "€Ÿ��AA"
+    },
+    {
+      "html": "<P>caps</P><Td>cell</tD>",
+      "text": "caps\n\ncell"
+    },
+    {
+      "html": "a  b",
+      "text": "a b"
+    },
+    {
+      "html": "a\u000b\fb",
+      "text": "a b"
+    },
+    {
+      "html": "<my-tag>c</my-tag>d",
+      "text": "cd"
+    },
+    {
+      "html": "  \n\n  lead and trail  \n\n  ",
+      "text": "lead and trail"
+    }
+  ],
+  "is_public": [
+    {
+      "address": "93.184.216.34",
+      "public": true
+    },
+    {
+      "address": "8.8.8.8",
+      "public": true
+    },
+    {
+      "address": "127.0.0.1",
+      "public": false
+    },
+    {
+      "address": "0.0.0.0",
+      "public": false
+    },
+    {
+      "address": "10.0.0.5",
+      "public": false
+    },
+    {
+      "address": "172.16.0.1",
+      "public": false
+    },
+    {
+      "address": "192.168.1.1",
+      "public": false
+    },
+    {
+      "address": "169.254.169.254",
+      "public": false
+    },
+    {
+      "address": "100.64.0.1",
+      "public": false
+    },
+    {
+      "address": "224.0.0.1",
+      "public": false
+    },
+    {
+      "address": "240.0.0.1",
+      "public": false
+    },
+    {
+      "address": "255.255.255.255",
+      "public": false
+    },
+    {
+      "address": "192.0.0.9",
+      "public": true
+    },
+    {
+      "address": "192.0.0.8",
+      "public": false
+    },
+    {
+      "address": "192.0.2.1",
+      "public": false
+    },
+    {
+      "address": "198.18.0.1",
+      "public": false
+    },
+    {
+      "address": "::1",
+      "public": false
+    },
+    {
+      "address": "::",
+      "public": false
+    },
+    {
+      "address": "fe80::1",
+      "public": false
+    },
+    {
+      "address": "fc00::1",
+      "public": false
+    },
+    {
+      "address": "fd00:ec2::254",
+      "public": false
+    },
+    {
+      "address": "ff02::1",
+      "public": false
+    },
+    {
+      "address": "fec0::1",
+      "public": false
+    },
+    {
+      "address": "2606:4700::1111",
+      "public": true
+    },
+    {
+      "address": "2001:4:112::1",
+      "public": true
+    },
+    {
+      "address": "2001:4:113::1",
+      "public": false
+    },
+    {
+      "address": "2001:db8::1",
+      "public": false
+    },
+    {
+      "address": "::ffff:8.8.8.8",
+      "public": true
+    },
+    {
+      "address": "::ffff:127.0.0.1",
+      "public": false
+    },
+    {
+      "address": "::ffff:7f00:1",
+      "public": false
+    },
+    {
+      "address": "::7f00:1",
+      "public": false
+    },
+    {
+      "address": "64:ff9b::808:808",
+      "public": true
+    },
+    {
+      "address": "64:ff9b::a00:1",
+      "public": false
+    },
+    {
+      "address": "64:ff9b:1::1",
+      "public": false
+    },
+    {
+      "address": "2002:808:808::",
+      "public": true
+    },
+    {
+      "address": "2002:7f00:1::",
+      "public": false
+    }
+  ],
+  "embedded_ipv4": [
+    {
+      "address": "::ffff:8.8.8.8",
+      "ipv4": "8.8.8.8"
+    },
+    {
+      "address": "::ffff:808:808",
+      "ipv4": "8.8.8.8"
+    },
+    {
+      "address": "2002:808:808::",
+      "ipv4": "8.8.8.8"
+    },
+    {
+      "address": "64:ff9b::808:808",
+      "ipv4": "8.8.8.8"
+    },
+    {
+      "address": "2606:4700::1111",
+      "ipv4": null
+    },
+    {
+      "address": "::1",
+      "ipv4": null
+    },
+    {
+      "address": "64:ff9b:1::1",
+      "ipv4": null
+    },
+    {
+      "address": "fe80::1",
+      "ipv4": null
+    }
+  ],
+  "dns": {
+    "evil.example": [
+      "127.0.0.1"
+    ],
+    "rebind.example": [
+      "93.184.216.34",
+      "10.0.0.7"
+    ],
+    "empty.example": [],
+    "example.com": [
+      "93.184.216.34"
+    ],
+    "b.example": [
+      "93.184.216.35"
+    ],
+    "internal.example": [
+      "10.0.0.9"
+    ]
+  },
+  "refusals": [
+    {
+      "url": "http://127.0.0.1/admin",
+      "text": "Refusing to fetch http://127.0.0.1/admin: that address is not on the public internet"
+    },
+    {
+      "url": "http://127.1/",
+      "text": "Refusing to fetch http://127.1/: that address is not on the public internet"
+    },
+    {
+      "url": "http://2130706433/",
+      "text": "Refusing to fetch http://2130706433/: that address is not on the public internet"
+    },
+    {
+      "url": "http://0x7f.1/",
+      "text": "Refusing to fetch http://0x7f.1/: that address is not on the public internet"
+    },
+    {
+      "url": "http://0177.0.0.1/",
+      "text": "Refusing to fetch http://0177.0.0.1/: not a valid URL"
+    },
+    {
+      "url": "http://[::1]/",
+      "text": "Refusing to fetch http://[::1]/: that address is not on the public internet"
+    },
+    {
+      "url": "http://[::ffff:7f00:1]/",
+      "text": "Refusing to fetch http://[::ffff:7f00:1]/: that address is not on the public internet"
+    },
+    {
+      "url": "http://[64:ff9b::7f00:1]/",
+      "text": "Refusing to fetch http://[64:ff9b::7f00:1]/: that address is not on the public internet"
+    },
+    {
+      "url": "http://127.0.0.1./",
+      "text": "Refusing to fetch http://127.0.0.1./: that address is not on the public internet"
+    },
+    {
+      "url": "http://１２７.０.０.１/",
+      "text": "Refusing to fetch http://１２７.０.０.１/: not a valid URL"
+    },
+    {
+      "url": "http://localhost/",
+      "text": "Refusing to fetch http://localhost/: that name is not on the public internet"
+    },
+    {
+      "url": "http://LOCALHOST./",
+      "text": "Refusing to fetch http://LOCALHOST./: that name is not on the public internet"
+    },
+    {
+      "url": "http://app.localhost/",
+      "text": "Refusing to fetch http://app.localhost/: that name is not on the public internet"
+    },
+    {
+      "url": "http://printer.local/",
+      "text": "Refusing to fetch http://printer.local/: that name is not on the public internet"
+    },
+    {
+      "url": "http://metadata.google.internal/",
+      "text": "Refusing to fetch http://metadata.google.internal/: that name is not on the public internet"
+    },
+    {
+      "url": "http://box.localdomain/",
+      "text": "Refusing to fetch http://box.localdomain/: that name is not on the public internet"
+    },
+    {
+      "url": "http://router.home.arpa/",
+      "text": "Refusing to fetch http://router.home.arpa/: that name is not on the public internet"
+    },
+    {
+      "url": "http://intranet/",
+      "text": "Refusing to fetch http://intranet/: that name is not on the public internet"
+    },
+    {
+      "url": "file:///etc/passwd",
+      "text": "Refusing to fetch file:///etc/passwd: only http and https URLs are fetched"
+    },
+    {
+      "url": "ftp://example.com/x",
+      "text": "Refusing to fetch ftp://example.com/x: only http and https URLs are fetched"
+    },
+    {
+      "url": "example.com/no-scheme",
+      "text": "Refusing to fetch example.com/no-scheme: only http and https URLs are fetched"
+    },
+    {
+      "url": "//example.com/x",
+      "text": "Refusing to fetch //example.com/x: only http and https URLs are fetched"
+    },
+    {
+      "url": " http://example.com/",
+      "text": "Refusing to fetch  http://example.com/: only http and https URLs are fetched"
+    },
+    {
+      "url": "http:///no-host",
+      "text": "Refusing to fetch http:///no-host: the URL has no host"
+    },
+    {
+      "url": "http://",
+      "text": "Refusing to fetch http://: the URL has no host"
+    },
+    {
+      "url": "http:example.com",
+      "text": "Refusing to fetch http:example.com: the URL has no host"
+    },
+    {
+      "url": "http://:80/",
+      "text": "Refusing to fetch http://:80/: the URL has no host"
+    },
+    {
+      "url": "https://user:secret@example.com/",
+      "text": "Refusing to fetch https://user:secret@example.com/: URLs with credentials in them are not fetched"
+    },
+    {
+      "url": "https://user@example.com/",
+      "text": "Refusing to fetch https://user@example.com/: URLs with credentials in them are not fetched"
+    },
+    {
+      "url": "http://a.example\\@b.example/",
+      "text": "Refusing to fetch http://a.example\\@b.example/: URLs with credentials in them are not fetched"
+    },
+    {
+      "url": "http://%31%32%37.0.0.1/",
+      "text": "Refusing to fetch http://%31%32%37.0.0.1/: the host name is not valid"
+    },
+    {
+      "url": "http://exa mple.com/",
+      "text": "Refusing to fetch http://exa mple.com/: the host name is not valid"
+    },
+    {
+      "url": "http://exa\tmple.com/",
+      "text": "Refusing to fetch http://exa\tmple.com/: not a valid URL"
+    },
+    {
+      "url": "http://[::1/",
+      "text": "Refusing to fetch http://[::1/: not a valid URL"
+    },
+    {
+      "url": "http://example.com:abc/",
+      "text": "Refusing to fetch http://example.com:abc/: not a valid URL"
+    },
+    {
+      "url": "https://evil.example/",
+      "text": "Refusing to fetch https://evil.example/: the name resolves to an address that is not on the public internet"
+    },
+    {
+      "url": "https://rebind.example/",
+      "text": "Refusing to fetch https://rebind.example/: the name resolves to an address that is not on the public internet"
+    },
+    {
+      "url": "https://empty.example/",
+      "text": "Refusing to fetch https://empty.example/: the name has no address"
+    }
+  ],
+  "redirects": {
+    "base": "http://example.com/dir/start",
+    "cases": [
+      {
+        "location": "/next?x=1",
+        "requests": 2,
+        "finalUrl": "http://example.com/next?x=1"
+      },
+      {
+        "location": "next",
+        "requests": 2,
+        "finalUrl": "http://example.com/dir/next"
+      },
+      {
+        "location": "../up",
+        "requests": 2,
+        "finalUrl": "http://example.com/up"
+      },
+      {
+        "location": "http:next",
+        "requests": 1,
+        "text": "Failed to fetch http://example.com/dir/start: For absolute URLs, path must be empty or begin with '/'"
+      },
+      {
+        "location": "HTTP:/top",
+        "requests": 2,
+        "finalUrl": "http://example.com/top"
+      },
+      {
+        "location": "///x",
+        "requests": 2,
+        "finalUrl": "http://example.com/x"
+      },
+      {
+        "location": "http:///x",
+        "requests": 2,
+        "finalUrl": "http://example.com/x"
+      },
+      {
+        "location": " //evil.example/",
+        "requests": 2,
+        "finalUrl": "http://example.com/dir/%20/evil.example/"
+      },
+      {
+        "location": "a//b/./c/../d",
+        "requests": 2,
+        "finalUrl": "http://example.com/dir/a/b/d"
+      },
+      {
+        "location": "..",
+        "requests": 2,
+        "finalUrl": "http://example.com/"
+      },
+      {
+        "location": "./",
+        "requests": 2,
+        "finalUrl": "http://example.com/dir/"
+      },
+      {
+        "location": "//b.example/x",
+        "requests": 2,
+        "finalUrl": "http://b.example/x"
+      },
+      {
+        "location": "https://b.example/y",
+        "requests": 2,
+        "finalUrl": "https://b.example/y"
+      },
+      {
+        "location": "https:elsewhere",
+        "requests": 1,
+        "text": "Failed to fetch http://example.com/dir/start: For absolute URLs, path must be empty or begin with '/'"
+      },
+      {
+        "location": "ftp://b.example/",
+        "requests": 1,
+        "text": "Refusing to fetch http://example.com/dir/start: only http and https URLs are fetched"
+      },
+      {
+        "location": "http://169.254.169.254/latest/",
+        "requests": 1,
+        "text": "Refusing to fetch http://example.com/dir/start: that address is not on the public internet"
+      },
+      {
+        "location": "http://internal.example/",
+        "requests": 1,
+        "text": "Refusing to fetch http://example.com/dir/start: the name resolves to an address that is not on the public internet"
+      },
+      {
+        "location": "http://[::1/",
+        "requests": 1,
+        "text": "Failed to fetch http://example.com/dir/start: Invalid URL in location header: "
+      },
+      {
+        "location": "/a\tb",
+        "requests": 1,
+        "text": "Failed to fetch http://example.com/dir/start: Invalid URL in location header: "
+      },
+      {
+        "location": "http://user@b.example/",
+        "requests": 1,
+        "text": "Refusing to fetch http://example.com/dir/start: URLs with credentials in them are not fetched"
+      },
+      {
+        "location": "//%31%32%37.0.0.1/",
+        "requests": 1,
+        "text": "Refusing to fetch http://example.com/dir/start: the host name is not valid"
+      },
+      {
+        "location": "#frag",
+        "requests": 2,
+        "finalUrl": "http://example.com/dir/start#frag"
+      },
+      {
+        "location": "?q=2",
+        "requests": 2,
+        "finalUrl": "http://example.com/dir/start?q=2"
+      },
+      {
+        "location": "",
+        "requests": 2,
+        "finalUrl": "http://example.com/dir/start"
+      }
+    ]
+  },
+  "web_search": [
+    {
+      "provider": "brave",
+      "args": {
+        "query": "a b&c",
+        "max_results": 3
+      },
+      "answer": {
+        "web": {
+          "results": [
+            {
+              "title": "Result 1",
+              "url": "https://example.com",
+              "description": "Snippet 1"
+            },
+            {
+              "title": "No snippet",
+              "url": "https://example.org",
+              "description": ""
+            },
+            {
+              "title": null,
+              "url": "https://example.net"
+            },
+            {
+              "title": "Fourth",
+              "url": "https://four.example",
+              "description": "four"
+            }
+          ]
+        }
+      },
+      "text": "Search results for: a b&c\n\n1. Result 1\n   https://example.com\n   Snippet 1\n\n2. No snippet\n   https://example.org\n\n3. None\n   https://example.net\n",
+      "details": {
+        "provider": "brave",
+        "resultCount": 3
+      }
+    },
+    {
+      "provider": "tavily",
+      "args": {
+        "query": "q"
+      },
+      "answer": {
+        "results": [
+          {
+            "title": "T",
+            "url": "https://t.example",
+            "content": "C"
+          },
+          {
+            "title": true,
+            "url": 7,
+            "content": 0
+          }
+        ]
+      },
+      "text": "Search results for: q\n\n1. T\n   https://t.example\n   C\n\n2. True\n   7\n",
+      "details": {
+        "provider": "tavily",
+        "resultCount": 2
+      }
+    },
+    {
+      "provider": "searxng",
+      "args": {
+        "query": "nothing"
+      },
+      "answer": {
+        "results": []
+      },
+      "text": "No results found for: nothing",
+      "details": null
+    }
+  ]
+}
