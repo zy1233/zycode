@@ -104,6 +104,22 @@ _GEMINI_THINKING_LEVEL: dict[ThinkingLevel, str | None] = {
     "max": "high",
 }
 
+# LangChain ends a stream when no chunk comes for 120 seconds (``stream_chunk_timeout``). A model
+# that thinks at a high level can be silent for longer: the gateway sends no chunk while the model
+# thinks, and the answer was going well. So these levels get more time. A level that is not in
+# the table keeps the limit of LangChain. ``Model.stream_chunk_timeout`` and the variable
+# ``LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S`` replace the table (``_stream_chunk_timeout``). The
+# values are a decision of the owner (2026-12-10): docs/specs/2026-12-10-stream-chunk-timeout.md.
+_STREAM_CHUNK_TIMEOUT_BY_LEVEL: dict[ThinkingLevel, float] = {
+    "high": 900.0,
+    "xhigh": 1800.0,
+    "max": 7200.0,
+}
+
+# The variable that sets the limit of LangChain for all chat models of the process. It is read by
+# LangChain when the chat model is made.
+_STREAM_CHUNK_TIMEOUT_ENV = "LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S"
+
 _GOOGLE_OPENAI_HOSTS = (
     "generativelanguage.googleapis.com",
     "aiplatform.googleapis.com",
@@ -599,6 +615,38 @@ def _snapshot(partial: AssistantMessage) -> AssistantMessage:
     return partial.model_copy()
 
 
+def _stream_chunk_timeout(model: Model, level: ThinkingLevel | None) -> float | None:
+    """The seconds to give to ``stream_chunk_timeout`` of the chat model, or ``None`` for none.
+
+    ``None`` means: leave the limit to LangChain, which reads the variable
+    ``LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S`` or else uses 120 seconds. The sources, in order:
+
+    1. ``Model.stream_chunk_timeout`` (the model entry of agent.toml). ``0`` means no limit.
+    2. The variable, when it has a value. The user set it for this process, so it is not changed.
+    3. A longer limit for a high thinking level (``_STREAM_CHUNK_TIMEOUT_BY_LEVEL``). It needs
+       both gates, as the thinking parameters do (``_apply_reasoning_params``): the model can
+       reason (``model.reasoning``) and the request asks for a level.
+    """
+    if model.stream_chunk_timeout is not None:
+        return model.stream_chunk_timeout
+    if os.environ.get(_STREAM_CHUNK_TIMEOUT_ENV, "").strip():
+        return None
+    if not level or not model.reasoning:
+        return None
+    return _STREAM_CHUNK_TIMEOUT_BY_LEVEL.get(level)
+
+
+def _with_stream_chunk_timeout(
+    kwargs: dict[str, Any], chat_cls: Any, model: Model, level: ThinkingLevel | None
+) -> None:
+    """Put ``stream_chunk_timeout`` into *kwargs* when ``_stream_chunk_timeout`` gives a value."""
+    seconds = _stream_chunk_timeout(model, level)
+    # A version of langchain-openai that has no such field would take the argument as a field of
+    # the request (``model_kwargs``), and the endpoint would then refuse the request.
+    if seconds is not None and "stream_chunk_timeout" in chat_cls.model_fields:
+        kwargs["stream_chunk_timeout"] = seconds
+
+
 def resolve_chat_model(
     model: Model,
     api_key: str | None = None,
@@ -630,6 +678,7 @@ def resolve_chat_model(
         kwargs.setdefault("stream_usage", True)
         # The thinking goes back to the gateway only if the model entry asks for it.
         kwargs["replay_reasoning"] = _replays_reasoning(model, reasoning)
+        _with_stream_chunk_timeout(kwargs, chat_cls, model, reasoning)
         return pass_lists_through(chat_cls(**kwargs))
     if provider == "anthropic":
         try:
@@ -652,6 +701,7 @@ def resolve_chat_model(
         # was asked to think (and gets nothing it did not ask for); a gateway is left alone
         # unless the model entry asks for it.
         kwargs["replay_reasoning"] = _replays_reasoning(model, reasoning)
+        _with_stream_chunk_timeout(kwargs, chat_cls, model, reasoning)
         return pass_lists_through(chat_cls(**kwargs))
 
     try:

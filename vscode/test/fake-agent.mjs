@@ -137,6 +137,11 @@ async function runPrompt(ctx, sessionId, prompt) {
       key: "Error: Error code: 401 - {'error': {'message': 'Incorrect API key provided: sk-fake-123', 'type': 'invalid_request_error'}}",
       model: "Error: Error code: 404 - {'error': {'message': 'The model `nope` does not exist', 'code': 'model_not_found'}}",
       conn: "Error: Connection error.",
+      // The text of langchain-openai for a stream that went silent (the hint at its end has `timeout` twice).
+      stalled:
+        "Error: No streaming chunk received for 120.0s (model=fake-model, chunks_received=11). The connection may be alive at the TCP layer but is not producing content. " +
+        "Tune or disable via the `stream_chunk_timeout` constructor kwarg (set to None or 0 to disable) or the `LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S` env var. " +
+        "See also `http_socket_options` for the kernel-level TCP timeout that catches dead TCP peers.",
     };
     await notify(text(sessionId, "agent_message_chunk", texts[prompt.slice(6)] ?? "Error: boom"));
     return "end_turn";

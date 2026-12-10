@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ChatController } from "../src/core/chat-controller.js";
+import { STREAM_TIMEOUT_KEY_SINCE } from "../src/core/first-run.js";
 import { TestHost, newController, ofType, tempDir, waitFor } from "./helpers.js";
 
 const hosts: TestHost[] = [];
@@ -127,6 +128,43 @@ describe("first run: failures that come with the first message", () => {
     await controller.send("What is an API key? Error: none");
     await waitFor(() => controller.currentStatus === "ready", "turn");
     expect(ofType(messages, "notice").filter((n) => n.actions !== undefined)).toEqual([]);
+  });
+});
+
+describe("a stream that goes silent", () => {
+  const noticesOf = (messages: Parameters<typeof ofType>[0]) => ofType(messages, "notice").filter((n) => n.actions !== undefined);
+
+  it("is not called a connection failure: the server sent nothing for the whole limit", async () => {
+    const { controller, messages } = setup();
+    await controller.start();
+    await controller.send("error:stalled");
+    await waitFor(() => controller.currentStatus === "ready", "turn");
+    const notices = noticesOf(messages);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]?.text).toContain("The model server sent nothing for 120 seconds");
+    expect(notices[0]?.text).not.toContain("could not reach the model server");
+    expect(notices[0]?.actions?.map((a) => a.id)).toEqual(["openAgentConfig", "openLog"]);
+  });
+
+  it("names the variable to an agent of the old kind (the fake agent reports 0.8.0)", async () => {
+    const { controller, messages } = setup();
+    await controller.start();
+    await controller.send("error:stalled");
+    await waitFor(() => controller.currentStatus === "ready", "turn");
+    const text = noticesOf(messages)[0]?.text ?? "";
+    expect(text).toContain("LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S");
+    expect(text).not.toContain("stream_chunk_timeout_seconds");
+  });
+
+  it("names the key of agent.toml to an agent that reads it", async () => {
+    withEnv({ FAKE_AGENT_VERSION: STREAM_TIMEOUT_KEY_SINCE });
+    const { controller, messages } = setup();
+    await controller.start();
+    await controller.send("error:stalled");
+    await waitFor(() => controller.currentStatus === "ready", "turn");
+    const text = noticesOf(messages)[0]?.text ?? "";
+    expect(text).toContain("stream_chunk_timeout_seconds");
+    expect(text).not.toContain("LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S");
   });
 });
 

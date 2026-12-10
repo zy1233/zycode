@@ -11,6 +11,11 @@
 - **The Agents window starts in the folder that VS Code has open.** While `zycode.agentsWindow.enabled` is on, the editor window that has the focus records its local folder as the start folder of the folder picker for zycode (the last one wins). VS Code does not carry a local folder over to a remote agent host such as zycode, so you still confirm the folder in the picker once.
 - **Real folders outside the home directory no longer show as "does not exist" in the folder picker** (with the daemon of this change): it also shows trusted folders, the folders of sessions and the start folder. A folder outside all of these is still refused, and VS Code shows that as "does not exist".
 
+### Fixed
+
+- **A stream that sends nothing for a long time is no longer reported as "zycode could not reach the model server".** The text of langchain-openai for it (`No streaming chunk received for 120.0s ...`) ends with a hint that has the word `timeout`, and the chat read that as a connection error. The chat now says that the model server sent nothing for that many seconds, and offers **Open agent.toml** and **Show log**. It tells you to lower the thinking level or to raise the limit. For an agent that has the key (agent 1.5.0 or later) the limit is `stream_chunk_timeout_seconds` in `[model]` of `agent.toml`; for an older agent it is the variable `LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S` in `local.env`. The number 1.5.0 is checked at each change of the agent pin (`PACKAGING.md`). **Not verified:** a real agent that stalls (the tests use the text that langchain-openai makes, in a fake agent), and VS Code on macOS and Linux.
+- **The tip "set `context_window` in `agent.toml`" is not shown after a turn that failed.** A failed model call sends no `usage_update`, whatever `context_window` says, so the tip was wrong there: it also showed to a user who had set the key. The tip now waits for a turn that ended well.
+
 ## 1.18.0 (2026-12-07)
 
 Stable release. It follows 1.16.0 and bundles agent 1.4.0 and `zycode-daemon` 1.4.0 (1.16.0 had agent 1.3.0 and no daemon). A user of 1.16.0 gets it as an update.

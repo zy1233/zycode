@@ -75,12 +75,22 @@ api_key_env = "REAL_LLM_API_KEY" # key for `provider` only; other providers use 
 # context size and does not guess one (compaction then assumes 128,000 tokens). Use the real window
 # that your provider serves: a wrong number gives a wrong percent.
 # context_window = 1000000
+# How long the agent waits for the next piece of an answer, in seconds, before it ends the stream
+# with an error ("No streaming chunk received for ..."). A model at a high thinking level can send
+# nothing for minutes while it thinks. Unset: 120 seconds, but for a model that can think (see
+# `reasoning`) 900, 1800 and 7200 seconds at the levels `high`, `xhigh` and `max`. The variable
+# `LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S` sets one limit for the whole process; this key wins
+# over it. `0` means no limit: a stream that is dead then waits until you stop it. A number from
+# 0 to 86400. Only for `provider = "openai"` and `provider = "deepseek"`. In a `[[models]]` entry
+# the key is lost when you add or remove a model in the settings of the desktop app (the app writes
+# the list again and does not know this key). `[model]` keeps it.
+# stream_chunk_timeout_seconds = 600
 
 # Extra models for the TUI `/model` picker (ACP session config option "model").
 # `[model]` above is always offered first; unset fields inherit from it, but
 # base_url / api_key_env / supports_images only when `provider` is unset or the same.
-# `context_window`, `thinking_format` and `replay_reasoning` are never inherited: each belongs to
-# one model, so set it in each entry that needs it.
+# `context_window`, `thinking_format`, `replay_reasoning` and `stream_chunk_timeout_seconds` are
+# never inherited: each belongs to one model, so set it in each entry that needs it.
 # [[models]]
 # id = "deepseek-ai/DeepSeek-V4-Pro"
 # name = "DeepSeek V4 Pro"

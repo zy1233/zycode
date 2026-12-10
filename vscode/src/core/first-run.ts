@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { NoticeAction, SetupInfo } from "./protocol.js";
+import { agentVersionAtLeast } from "./version.js";
 
 /** What `session/new` said when the agent has no model or key. */
 export function classifyAuthRequired(message: string): SetupInfo {
@@ -35,11 +36,33 @@ export function setupText(info: SetupInfo | undefined): string {
   }
 }
 
-export type TurnFailure = "key" | "model" | "connection";
+export type TurnFailure = "key" | "model" | "connection" | "stalled";
 
 const KEY = /error code:\s*(401|403)\b|incorrect api key|invalid[ _]api[ _]key|missing credentials|authentication|unauthori[sz]ed|permission denied for this key/i;
 const MODEL = /error code:\s*404\b|model\b[^\n]{0,80}(not found|does not exist|not exist)|no such model|unknown model|unsupported model/i;
 const CONNECTION = /connection error|timed? ?out|econn(refused|reset)|enotfound|getaddrinfo|name or service not known|certificate verify|ssl:/i;
+/**
+ * A stream that sent nothing for the whole limit (langchain-openai: `No streaming chunk received for 120.0s
+ * (model=..., chunks_received=11). ...`). It is not a failure of the connection: the request was sent, and
+ * the server did not send the next chunk in time (a model that thinks hard can do that). The text ends with a
+ * hint that has the word `stream_chunk_timeout`, which `CONNECTION` reads as a time-out. So
+ * `classifyTurnFailure` tests this pattern first: the text also holds the model id, which is the user's own
+ * text and must not decide the kind.
+ */
+const STALLED = /no streaming chunk received for/i;
+/** The seconds of the limit in that text (`received for 120.0s`). */
+const STALLED_SECONDS = /received for\s+(\d+(?:\.\d+)?)\s*s\b/i;
+
+/**
+ * The first agent release that reads `stream_chunk_timeout_seconds` in `[model]` of agent.toml (and that gives
+ * the thinking levels high, xhigh and max a longer wait of their own). The notice for a stalled stream names
+ * the key only to an agent of this version or later; an older agent gets the variable
+ * `LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S` in local.env, which every release reads. It is a statement about a
+ * release that is not made yet: it must be the first release that has the key, or a later one. A number that
+ * is too high only hides the key from the notice. A number that is too low names a key that an older agent
+ * ignores. Check it at each change of the agent version (vscode/PACKAGING.md, "Change the agent version").
+ */
+export const STREAM_TIMEOUT_KEY_SINCE = "1.5.0";
 
 /**
  * The kind of failure that an agent message names, or `undefined`. The agent writes a failed model
@@ -50,14 +73,51 @@ export function classifyTurnFailure(agentText: string): TurnFailure | undefined 
   const at = agentText.lastIndexOf("Error: ");
   if (at < 0) return undefined;
   const text = agentText.slice(at, at + 1500);
+  if (STALLED.test(text)) return "stalled";
   if (KEY.test(text)) return "key";
   if (MODEL.test(text)) return "model";
   if (CONNECTION.test(text)) return "connection";
   return undefined;
 }
 
-export function failureNotice(kind: TurnFailure): { text: string; actions: NoticeAction[] } {
+/**
+ * Whether a turn ended with a failed model call: some agent message of it starts with `Error: `. The
+ * agent writes the message of a failed call as one message of its own, so a line that starts so is a
+ * failure; the same words in the middle of a line of a normal answer are not.
+ */
+export function turnFailed(agentText: string): boolean {
+  return /^Error: /m.test(agentText);
+}
+
+/** What the notice may say about the failed turn. */
+export interface FailureContext {
+  /** The text of the failed message. The notice names the numbers that it holds. */
+  text?: string;
+  /** `agentInfo.version` of `initialize`. The notice names only what this agent can do. */
+  agentVersion?: string;
+}
+
+export function failureNotice(kind: TurnFailure, context: FailureContext = {}): { text: string; actions: NoticeAction[] } {
   switch (kind) {
+    case "stalled": {
+      // The text does not say whether the server sent a part of the answer (`chunks_received` can be 0), so the
+      // notice does not either.
+      const seconds = STALLED_SECONDS.exec(context.text ?? "")?.[1];
+      const whole = seconds === undefined ? undefined : Math.round(Number(seconds));
+      const waited = whole === undefined ? "for a long time" : `for ${whole} ${whole === 1 ? "second" : "seconds"}`;
+      const raise = agentVersionAtLeast(context.agentVersion, STREAM_TIMEOUT_KEY_SINCE)
+        ? "raise stream_chunk_timeout_seconds in agent.toml (0 turns the limit off)"
+        : "raise the limit with the variable LANGCHAIN_OPENAI_STREAM_CHUNK_TIMEOUT_S in local.env (0 turns the limit off)";
+      return {
+        text:
+          `The model server sent nothing ${waited}, so zycode stopped waiting. ` +
+          `A model that thinks hard can need more time: lower the thinking level, or ${raise}, then restart the agent.`,
+        actions: [
+          { id: "openAgentConfig", label: "Open agent.toml" },
+          { id: "openLog", label: "Show log" },
+        ],
+      };
+    }
     case "key":
       return {
         text:

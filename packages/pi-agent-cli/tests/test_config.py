@@ -794,3 +794,142 @@ def test_a_bad_replay_reasoning_in_a_models_entry_names_the_entry(tmp_path: Path
     assert [c.replay_reasoning for c in config.model_choices()] == [False, False]
     (note,) = config.auto.notes
     assert 'the "h" entry of [[models]]' in note
+
+
+# ---------------------------------------------------------------------------------------------
+# ``stream_chunk_timeout_seconds``
+# ---------------------------------------------------------------------------------------------
+
+
+def test_stream_chunk_timeout_is_not_set_unless_it_is_written(tmp_path: Path):
+    config = _load(tmp_path, '[model]\nprovider = "openai"\nid = "g"\n')
+
+    assert config.stream_chunk_timeout_seconds is None
+    assert config.default_choice().stream_chunk_timeout_seconds is None
+    assert config.auto.notes == ()
+
+
+@pytest.mark.parametrize(
+    ("raw", "seconds"),
+    [("600", 600.0), ("90.5", 90.5), ("0", 0.0), ("0.0", 0.0), ("1e3", 1000.0), ("86400", 86400.0)],
+)
+def test_stream_chunk_timeout_is_read_from_the_model_table(
+    tmp_path: Path, raw: str, seconds: float
+):
+    """``0`` is a value: it means no limit, and the config keeps it apart from "not set"."""
+    config = _load(
+        tmp_path,
+        f'[model]\nprovider = "openai"\nid = "g"\nstream_chunk_timeout_seconds = {raw}\n',
+    )
+
+    assert config.stream_chunk_timeout_seconds == seconds
+    assert isinstance(config.stream_chunk_timeout_seconds, float)
+    assert config.default_choice().stream_chunk_timeout_seconds == seconds
+    assert config.auto.notes == ()
+
+
+def test_stream_chunk_timeout_in_models_list_and_not_inherited(tmp_path: Path):
+    config = _load(
+        tmp_path,
+        """
+[model]
+provider = "openai"
+id = "main"
+base_url = "http://gw.test/v1"
+stream_chunk_timeout_seconds = 600
+
+[[models]]
+id = "other"
+
+[[models]]
+id = "secondary"
+stream_chunk_timeout_seconds = 1800
+
+[[models]]
+id = "tertiary"
+stream_chunk_timeout_seconds = 0
+""".strip(),
+    )
+    choices = config.model_choices()
+
+    assert [c.id for c in choices] == ["main", "other", "secondary", "tertiary"]
+    # Not inherited, not even from the same provider and gateway: it is the pause of one model.
+    assert [c.stream_chunk_timeout_seconds for c in choices] == [600.0, None, 1800.0, 0.0]
+    assert config.auto.notes == ()
+
+
+def test_stream_chunk_timeout_of_the_first_entry_does_not_reach_a_model_of_another_provider(
+    tmp_path: Path,
+):
+    config = _load(
+        tmp_path,
+        """
+[model]
+provider = "openai"
+id = "main"
+stream_chunk_timeout_seconds = 600
+
+[[models]]
+provider = "anthropic"
+id = "claude"
+""".strip(),
+    )
+
+    assert [c.stream_chunk_timeout_seconds for c in config.model_choices()] == [600.0, None]
+
+
+def test_stream_chunk_timeout_is_not_read_from_the_top_of_the_file(tmp_path: Path):
+    """A key of this release belongs to ``[model]`` and ``[[models]]``; it has no older place."""
+    config = _load(
+        tmp_path,
+        'stream_chunk_timeout_seconds = 600\n[model]\nprovider = "openai"\nid = "g"\n',
+    )
+
+    assert config.stream_chunk_timeout_seconds is None
+    assert config.auto.notes == ()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '"600"',
+        "true",
+        "false",
+        "-1",
+        "-0.5",
+        "86400.5",
+        "100000000000000000000000",
+        "inf",
+        "nan",
+        "[]",
+    ],
+)
+def test_a_stream_chunk_timeout_that_cannot_be_used_is_ignored_with_a_note(
+    tmp_path: Path, raw: str
+):
+    """A text, a boolean, a negative number and a number that is not finite are typing errors.
+    The agent does not guess a number: it drops the value, and the default limit applies."""
+    config = _load(
+        tmp_path,
+        f'[model]\nprovider = "openai"\nid = "g"\nstream_chunk_timeout_seconds = {raw}\n',
+    )
+
+    assert config.stream_chunk_timeout_seconds is None
+    assert config.default_choice().stream_chunk_timeout_seconds is None
+    (note,) = config.auto.notes
+    assert note == (
+        "stream_chunk_timeout_seconds of [model] must be a number of seconds from 0 to 86400 "
+        "(0 means no limit). The agent ignores it and uses the default limit for that model."
+    )
+
+
+def test_a_bad_stream_chunk_timeout_in_a_models_entry_names_the_entry(tmp_path: Path):
+    config = _load(
+        tmp_path,
+        '[model]\nprovider = "openai"\nid = "g"\n\n'
+        '[[models]]\nid = "h"\nstream_chunk_timeout_seconds = -5\n',
+    )
+
+    assert [c.stream_chunk_timeout_seconds for c in config.model_choices()] == [None, None]
+    (note,) = config.auto.notes
+    assert 'the "h" entry of [[models]]' in note
