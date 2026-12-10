@@ -51,6 +51,13 @@ CREATE TABLE IF NOT EXISTS bindings (
     updated_at REAL NOT NULL,
     PRIMARY KEY (platform, chat_id, thread_key)
 );
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    platform TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    at REAL NOT NULL,
+    PRIMARY KEY (platform, chat_id, session_id)
+);
 CREATE TABLE IF NOT EXISTS seen_events (
     key TEXT PRIMARY KEY,
     at REAL NOT NULL
@@ -235,6 +242,13 @@ class Store:
                     binding.updated_at,
                 ),
             )
+            if binding.session_id:
+                # Every session a chat had, also after ``/new`` replaced it: a group's
+                # ``/sessions`` lists these only (review of PR 158, item 11).
+                self._db.execute(
+                    "INSERT OR IGNORE INTO chat_sessions VALUES (?, ?, ?, ?)",
+                    (key.platform, key.chat_id, binding.session_id, binding.updated_at),
+                )
 
     def keys_of_session(self, session_id: str) -> list[BindingKey]:
         """The chats (and threads) that *session_id* is bound to."""
@@ -246,12 +260,14 @@ class Store:
         return [BindingKey(*row) for row in rows]
 
     def sessions_of_chat(self, platform: str, chat_id: str) -> set[str]:
-        """The sessions bound to a chat, in any of its threads."""
+        """The sessions that a chat had, in any of its threads (the ones bound now, and the
+        ones bound before; a state file from before 2026-12-10 knows only the first)."""
         with self._lock:
             rows = self._db.execute(
                 "SELECT session_id FROM bindings WHERE platform = ? AND chat_id = ? "
-                "AND session_id != ''",
-                (platform, chat_id),
+                "AND session_id != '' UNION SELECT session_id FROM chat_sessions "
+                "WHERE platform = ? AND chat_id = ?",
+                (platform, chat_id, platform, chat_id),
             ).fetchall()
         return {row[0] for row in rows}
 

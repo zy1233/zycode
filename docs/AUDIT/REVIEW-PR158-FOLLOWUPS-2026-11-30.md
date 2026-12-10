@@ -14,6 +14,12 @@ personal mode.** Numbers are those of the review comments on the PR.
 
 Tick an item when a commit fixes it, and name the commit.
 
+**Checked against the code on 2026-12-10** (branch `claude/chat-gateway-followups`, from `main`
+at `5a89863`). Fixed on that branch: 11, 14, 18, 19 and 36. Partly done before: one test of 39
+(X8 is never sent: `test_chat_always_approve.py`). Every other item was read against the code
+and is still open as written, with the notes below. 27 (mutations) and 37 (a live WeCom run)
+were not checked: they need a mutation run and a live tenant.
+
 ## Gateway: security and policy
 
 - [ ] **3 (rest). The file on a machine without a credential manager.** On a server without a
@@ -30,10 +36,16 @@ Tick an item when a commit fixes it, and name the commit.
         (code reading only).
       - `load` and `save` have no timeout. A locked Secret Service collection over SSH can hang
         `run` before it prints anything. Use a thread with a 30 s timeout.
-- [ ] **11. `/resume` can bind one session to two chats.** `resume` writes the binding before it
+- [x] **11. `/resume` can bind one session to two chats.** Fixed in `84e6d99`: `resume`
+      refuses a session that another chat is bound to, before the binding is written; a tap
+      must name a session of the list that the chat was shown last; a group's `/sessions` lists
+      only the sessions that the group has used (`chat_sessions` in `state.sqlite`, since
+      the commit after `7624957`; an older state file knows only the sessions bound now). `resume` writes the binding before it
       checks who uses the session. Also, `_tap_resume` does not check the session id against the
       card, and in a group `/resume` lists every session of the project. Fix all three.
-- [ ] **14. A group's turn card shows the full tool command.** The design sends group approvals to
+- [x] **14. A group's turn card shows the full tool command.** Fixed in `d4b741f`: with
+      `approvals_in_dm` (the default) a group's tool lines show the tool's name only; design
+      §5.2 now says so next to §6.1 item 5. No new setting (an implementer's choice). The design sends group approvals to
       the owner's DM for exactly that reason. Show only the tool name in a group, or add
       `[gateway] group_tool_lines`. Also make lines 300 and 337 of the design agree.
 - [ ] **16. The audit log.**
@@ -41,12 +53,15 @@ Tick an item when a commit fixes it, and name the commit.
       - It writes an `ignored` line for every message of an unknown sender.
       - Tool titles (commands) are not scrubbed.
       - The event dedupe runs before `may_talk`.
-- [ ] **18. Pairing.**
+- [x] **18. Pairing.** Fixed in `d3b06dd`: `/pair` is answered only in a direct chat and only
+      while the platform has no owner (then only the owner hears "taken"); wrong tries count
+      against the open code, and the fifth burns it. (It was DM-only already.)
       - `/pair` answers anyone, in any chat.
       - Five wrong codes from a stranger lock the owner out for an hour.
       - Answer `/pair` only in a DM and only while there is no owner, and count failures per code.
-- [ ] **19. An inherited `PI_TRUST_PROJECT_EXTENSIONS=1` removes the trust question for chat
-      sessions.** Drop it from the agents' environment, or warn about it, and say so in README rule 2.
+- [x] **19. An inherited `PI_TRUST_PROJECT_EXTENSIONS=1` removes the trust question for chat
+      sessions.** Fixed in `b514f37`: dropped from the agents' environment with a warning;
+      `[gateway.agent_env]` may not set it; README rule 2 says so. Drop it from the agents' environment, or warn about it, and say so in README rule 2.
 - [ ] **N7. The last-resort `defang` also changes code.** It breaks `a[0][1]`, `x<y` and
       `http://` inside code blocks and spans. It fires on common answers: a link text in
       backticks, citation links `[[1]](...)`, a URL with parentheses, reference links,
@@ -63,7 +78,10 @@ Tick an item when a commit fixes it, and name the commit.
       chat nor the audit log gets a line.
 - [ ] **40 (d).** A second SIGINT or SIGTERM only sets the same event, and `adapter.stop()` has no
       timeout. Add a timeout, and force an exit on the second signal.
-- [ ] **36. Image downloads have no size cap before the bytes are in memory.**
+- [x] **36. Image downloads have no size cap before the bytes are in memory.** Fixed in
+      `7624957`: `download_image(max_bytes=)` and `ImageTooLarge`; Slack as asked; Feishu copies
+      at most the limit and one byte (the SDK holds the whole body already); WeCom checks after
+      the SDK's read, and the README says so.
       - Slack: check `Content-Length` and read in chunks.
       - Feishu: read at most the limit plus one byte.
       - WeCom: the SDK has no limit; document it.
@@ -91,7 +109,8 @@ Tick an item when a commit fixes it, and name the commit.
       - One `.lock` stays for every chat ever written.
       - `discard()` on POSIX unlinks a file that another process may hold open.
       - `JsonlSessionRepo.delete` takes no lock.
-- [ ] **N5. The holder text is not typed or bounded when it is read.** A lock file that another
+- [ ] **N5. The holder text is not typed or bounded when it is read.** (2026-12-10: the read
+      is bounded to 4096 bytes, `_HOLDER_LIMIT`; the fields are still not typed or cut.) A lock file that another
       process wrote can put any type and any length into the error. Keep only a `str` client
       (printable, 64 characters), an `int` pid and a short `since`.
 
@@ -123,7 +142,8 @@ Tick an item when a commit fixes it, and name the commit.
       - It still says TypeScript, vitest and 60 tests.
       - It promises an X8 test that does not exist.
 - [ ] **38 (f).** `texts.py` names `test_texts.py`; the test is in `test_chat_units.py`.
-- [ ] **38 (g). README "Not verified" misses:**
+- [ ] **38 (g). README "Not verified" misses:** (2026-12-10: "`/resume` from two chats" is no
+      longer needed, item 11 is fixed.)
       - the `set_mode` failure path;
       - `/resume` from two chats;
       - findings 5, 6, 31, 35 and 37.
@@ -136,8 +156,10 @@ Tick an item when a commit fixes it, and name the commit.
 
 ## Tests
 
-- [ ] **39 and N11. Tests still missing:**
-      - X8 (`pi/yolo_mode_changed`) is never sent;
+- [ ] **39 and N11. Tests still missing:** (2026-12-10: the X8 test exists,
+      `test_chat_always_approve.py`; a group test now covers `users` and `approvals_in_dm` for
+      the turn card and the approval in the DM, `test_chat_commands.py`, but not `approvers`.)
+      - ~~X8 (`pi/yolo_mode_changed`) is never sent;~~
       - no card holds tool output;
       - a group end to end (`users`, `approvers`, `approvals_in_dm`);
       - `trust.py` pinned to the agent;
