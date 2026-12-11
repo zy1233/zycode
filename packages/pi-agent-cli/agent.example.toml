@@ -116,8 +116,13 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # idle_timeout_secs = 1800
 
 [agent]
-# Used by the Rust TUI when PI_AGENT_COMMAND is unset (Windows: prefer a venv python.exe).
-command = "python -m pi_agent_cli"
+# Read by the Rust TUI (`zypi`) only. Its interactive sessions run the Rust agent `pi-rust` by
+# default; `zypi -p` and `zypi --setup` always run the Python agent, because pi-rust has neither.
+# engine = "python"            # "rust" (default) or "python"; the variable ZYCODE_ENGINE wins.
+#                              # pi-rust has no `workflow`, no `codemode` and no Python extensions:
+#                              # use "python" for a project that needs them.
+# A command wins over `engine` (and PI_AGENT_COMMAND wins over it; Windows: prefer a venv python.exe):
+# command = "python -m pi_agent_cli"
 
 [prompt]
 # no_context_files = false

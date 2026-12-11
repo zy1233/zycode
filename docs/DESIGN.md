@@ -310,7 +310,7 @@ pi (Rust TUI)  --stdio 标准 ACP-->  python -m pi_agent_cli  -->  AgentHarness
 
 ### 8.3 TUI 改造要点
 
-spawn 默认为 `zycode-agent`（先找 `zypi` 旁边，再找 `PATH`；`PI_AGENT_COMMAND`、`[agent].command` 与 `PI_PYTHON` 可覆盖。只有设了 `PI_PYTHON`，才会运行 `python -m pi_agent_cli`；没有 Python 回退）。`acp_send` 丢弃 `x.ai/*` 扩展 RPC；空 `auth_methods` 跳过 xAI 登录；auto-update 关闭；交互路径不装 otel。家目录由 `pi-home` 定（与 Python `pi_agent_core/home.py` 同一规则）：`ZYCODE_HOME` > `PI_HOME` > 已有的 `~/.zycode` > 已有的 `~/.pi-python` > 新建 `~/.zycode`。斜杠菜单只有 `/new` `/resume` `/model` `/exit`（别名 `/quit`）与本地命令（`/help` `/theme` `/settings` `/multiline` `/home`）；`/resume` 走标准 `session/list` + `session/load`，`/model` 走 ACP Session Config Options（`session/set_config_option`）。`pi -p` 转发到同一个 agent 命令的 `-p`，不复用 grok headless。
+交互会话的 spawn 顺序：`PI_AGENT_COMMAND`，然后 `[agent].command`，然后按引擎选程序。引擎取 `ZYCODE_ENGINE`（`rust` 或 `python`），没有则取 `[agent].engine`，没有则设了 `PI_PYTHON` 时取 `python`，否则取 `rust`（1.5.0 之后；已定，TUI 默认引擎换成 `pi-rust`（用户，2026-12-11））。`rust` 运行 `ZYCODE_RUST_AGENT_BIN`，没有则 `pi-rust`（先找 `zypi` 旁边，再找 `PATH`）。`python` 运行 `PI_PYTHON -m pi_agent_cli`（只有设了 `PI_PYTHON`），没有则 `zycode-agent`（先找 `zypi` 旁边，再找 `PATH`；没有 Python 回退）。两个引擎之间不自动回退；不认识的引擎值是启动错误。`zypi -p` 与 `zypi --setup` 不选引擎，总用 Python agent（`pi-rust` 没有这两个）。`acp_send` 丢弃 `x.ai/*` 扩展 RPC；空 `auth_methods` 跳过 xAI 登录；auto-update 关闭；交互路径不装 otel。家目录由 `pi-home` 定（与 Python `pi_agent_core/home.py` 同一规则）：`ZYCODE_HOME` > `PI_HOME` > 已有的 `~/.zycode` > 已有的 `~/.pi-python` > 新建 `~/.zycode`。斜杠菜单只有 `/new` `/resume` `/model` `/exit`（别名 `/quit`）与本地命令（`/help` `/theme` `/settings` `/multiline` `/home`）；`/resume` 走标准 `session/list` + `session/load`，`/model` 走 ACP Session Config Options（`session/set_config_option`）。`pi -p` 转发到 Python agent 命令的 `-p`，不复用 grok headless。
 
 ### 8.4 权限与配置
 

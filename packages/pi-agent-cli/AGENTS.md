@@ -131,18 +131,17 @@ The question to the user holds the reason as one fixed sentence (`auto_reasons.s
 
 ## TUI spawn
 
-The Rust TUI (`zypi`) spawns the ACP agent via (priority order):
+The Rust TUI (`zypi`) spawns the ACP agent of an interactive session via (priority order; `acp/spawn.rs`, `interactive_agent_command`):
 
 1. `PI_AGENT_COMMAND` env var
 2. `[agent].command` in `agent.toml`, then in `config.toml`
-3. `PI_PYTHON` env var: ONLY when `PI_PYTHON` is explicitly set in the environment and non-empty (appends `["-m", "pi_agent_cli"]`)
-4. Default (when none of the above is set): `zycode-agent` (`zycode-agent.exe` on Windows) with empty args:
-   - Sibling binary next to the current `zypi` executable
-   - Sibling binary next to the canonicalized target (following symlinks, e.g. for `~/.local/bin/zypi` symlinks)
-   - Fall back to searching `PATH` for `zycode-agent`
-   - Notice: `zypi` does NOT fall back to bare `python` or `python3` when `PI_PYTHON` is unset.
+3. Otherwise the **engine**. `ZYCODE_ENGINE` (`rust` or `python`, any case), else `[agent].engine` in `agent.toml`, then in `config.toml`, else `python` when `PI_PYTHON` is set and not empty, else **`rust`** (the default from the release after 1.5.0; decided by the owner on 2026-12-11 for the TUI only: the desktop app and the VS Code extension keep the Python agent). Any other value is an error at start, so a typo does not start the other engine.
+   - `rust`: `ZYCODE_RUST_AGENT_BIN` when set and not empty, else `pi-rust` (`pi-rust.exe` on Windows) next to `zypi` (also next to the target of a symlink), else `pi-rust` on `PATH`. No fall-back to the Python agent.
+   - `python`: `PI_PYTHON -m pi_agent_cli` when `PI_PYTHON` is set and not empty, else `zycode-agent` (`zycode-agent.exe`) next to `zypi` (a symlink is followed), else `zycode-agent` on `PATH`. No fall-back to bare `python` or `python3`.
 
-`zypi --setup` runs the setup command (`--setup`) directly on the resolved agent program, allowing users to configure their provider, model, and API key immediately in the terminal.
+`zypi -p` and `zypi --setup` do not follow the engine: `pi-rust` has neither mode, so they run the Python agent (`python_agent_command`: steps 1 and 2, then the `python` rule above). `zypi --setup` writes `agent.toml` and `local.env`, which `pi-rust` reads too.
+
+`pi-rust` has no `workflow`, no `codemode` / `tool_search`, no computer use and loads no Python extension (so no saved workflows as slash commands). It does not say so in a session; the model only sees the tools that it has. A project that needs them uses `ZYCODE_ENGINE=python` or `engine = "python"`.
 
 **The agent's stderr.** The TUI owns the screen, and its own fd 2 is `/dev/null` (`pi_tty_utils::redirect_native_stderr`), so the agent's stderr goes to `<home>/logs/agent.stderr.log` instead (`acp/spawn.rs`, `agent_stderr`): appended across runs, one `--- agent started <time> (zypi pid N) ---` line per spawn, mode 0600 on Unix (a traceback can quote prompts, paths and keys), and a log longer than 1 MiB is moved to `agent.stderr.log.1` at the next spawn. A log that cannot be opened is skipped, not fatal. This is where a Python traceback or a warning from the agent ends up; the agent should still write diagnostics to stderr, not stdout (stdout is the ACP channel). `-p` runs are not redirected: there the agent's stderr is the user's terminal.
 

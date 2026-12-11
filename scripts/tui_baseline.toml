@@ -133,7 +133,7 @@ timeout_minutes = 60
 # Several pager tests assert colour / cursor output and need a capable terminal environment.
 # The home / agent / sandbox variables are unset so a developer's shell cannot change results
 # (`PI_HOME` outranks the `GROK_HOME` that the config-isolation tests set for themselves).
-unset_env = ["NO_COLOR", "ZYCODE_HOME", "PI_HOME", "GROK_HOME", "PI_AGENT_COMMAND", "PI_PYTHON", "GROK_SANDBOX"]
+unset_env = ["NO_COLOR", "ZYCODE_HOME", "PI_HOME", "GROK_HOME", "PI_AGENT_COMMAND", "PI_PYTHON", "ZYCODE_ENGINE", "ZYCODE_RUST_AGENT_BIN", "GROK_SANDBOX"]
 
 [test.env]
 TERM = "xterm-256color"
@@ -244,7 +244,9 @@ targets = [
 # `PI_E2E_REQUIRED=1`, so the 15 cases of `python_agent_e2e` ran and were not skipped).
 # Then +4 for Omarchy & 1.0.0 standalone agent resolution and --setup (3 in `spawn.rs`, 1 in `cli.rs`):
 # 5,519 + 4 = 5523.
-reference_passed = 5523
+# Then +7 in `spawn.rs` for the engine choice of an interactive session (`pi-rust` by default,
+# `ZYCODE_ENGINE` and `[agent].engine`; the owner's decision of 2026-12-11): 5,530.
+reference_passed = 5530
 min_passed = 5301
 
 # Lib tests only; they were outside the manifest until r8 (plan section 10.10: 1,092 passed,

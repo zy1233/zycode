@@ -1,7 +1,8 @@
-//! Agent spawning — creates a Python stdio ACP bridge process and channels.
+//! Agent spawning — creates a stdio ACP bridge process and channels.
 //!
-//! Interactive TUI spawns `python -m pi_agent_cli` (or `[agent].command`) and
-//! bridges JSON-RPC over stdio into an [`AcpClientChannel`].
+//! An interactive session spawns `PI_AGENT_COMMAND` or `[agent].command` when one is set, else
+//! the engine that [`agent_engine`] chooses (`pi-rust` by default, or the Python agent
+//! `zycode-agent`), and bridges JSON-RPC over stdio into an [`AcpClientChannel`].
 
 use std::io::IsTerminal;
 use std::thread;
@@ -239,7 +240,7 @@ async fn stop_child(child: &mut tokio::process::Child, grace: Duration) -> StopO
     }
 }
 
-/// Spawn the standard-ACP agent (`python -m pi_agent_cli` by default) as a child
+/// Spawn the standard-ACP agent (`pi-rust` by default; see [`interactive_agent_command`]) as a child
 /// process and bridge its stdio JSON-RPC into an [`AcpClientChannel`].
 ///
 /// The agent runs out of process. `AuthManager` is still constructed for pager
@@ -299,16 +300,95 @@ fn windows_path_to_wsl(path: &str) -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(format!("/mnt/{drive}/{rest}")))
 }
 
-/// The binary name of the standalone ACP agent program.
+/// The binary name of the standalone Python ACP agent program.
 pub const AGENT_BINARY_NAME: &str = if cfg!(windows) {
     "zycode-agent.exe"
 } else {
     "zycode-agent"
 };
 
+/// The binary name of the Rust ACP agent program (`pi-rust`, crate `zycode-acp`).
+pub const RUST_AGENT_BINARY_NAME: &str = if cfg!(windows) {
+    "pi-rust.exe"
+} else {
+    "pi-rust"
+};
+
+/// The environment variable that chooses the engine of an interactive session: `rust` or `python`.
+pub const ENGINE_ENV: &str = "ZYCODE_ENGINE";
+
+/// The environment variable that names the `pi-rust` program (the same name as in `zycode-daemon`).
+pub const RUST_AGENT_BIN_ENV: &str = "ZYCODE_RUST_AGENT_BIN";
+
+/// The agent engine of an interactive `zypi` session when no command is configured.
+///
+/// The default is [`AgentEngine::Rust`] (the owner's decision of 2026-12-11; the desktop app and
+/// the VS Code extension keep the Python agent). `-p` and `--setup` always use the Python agent,
+/// because `pi-rust` has neither mode ([`python_agent_command`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentEngine {
+    /// `pi-rust`, the Rust port of the agent.
+    #[default]
+    Rust,
+    /// `pi-python` (`zycode-agent` or `python -m pi_agent_cli`).
+    Python,
+}
+
+impl AgentEngine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::Python => "python",
+        }
+    }
+
+    /// `rust` or `python`, with any letter case and spaces at the ends. Anything else is `None`.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "rust" => Some(Self::Rust),
+            "python" => Some(Self::Python),
+            _ => None,
+        }
+    }
+}
+
+/// The agent program that `zypi` starts, and what to tell the user when it cannot be started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCommand {
+    pub program: std::ffi::OsString,
+    pub args: Vec<std::ffi::OsString>,
+    /// The engine, when the command came from the engine choice. `None` for a configured command
+    /// (`PI_AGENT_COMMAND` or `[agent].command`), which can be any ACP agent.
+    pub engine: Option<AgentEngine>,
+}
+
+impl AgentCommand {
+    /// The last line of the message when the program cannot be started.
+    pub fn spawn_hint(&self) -> &'static str {
+        match self.engine {
+            Some(AgentEngine::Rust) => {
+                "Put pi-rust next to zypi or on PATH (the bundle has it; `cargo binstall zycode-pi` \
+                 installs it), or set ZYCODE_RUST_AGENT_BIN to its path. To use the Python agent, \
+                 set ZYCODE_ENGINE=python or `engine = \"python\"` in [agent] of agent.toml."
+            }
+            Some(AgentEngine::Python) => PYTHON_SPAWN_HINT,
+            None => "Check PI_AGENT_COMMAND or [agent].command in agent.toml.",
+        }
+    }
+}
+
+/// The last line of the message when the Python agent cannot be started.
+pub const PYTHON_SPAWN_HINT: &str =
+    "Put zycode-agent next to zypi or on PATH, or set PI_AGENT_COMMAND or PI_PYTHON.";
+
 /// Check if `AGENT_BINARY_NAME` exists as a file in the same directory as `exe`.
 pub fn sibling_agent_binary(exe: &std::path::Path) -> Option<std::path::PathBuf> {
-    let candidate = exe.parent()?.join(AGENT_BINARY_NAME);
+    sibling_binary(exe, AGENT_BINARY_NAME)
+}
+
+/// Check if a file `name` exists in the same directory as `exe`.
+fn sibling_binary(exe: &std::path::Path, name: &str) -> Option<std::path::PathBuf> {
+    let candidate = exe.parent()?.join(name);
     if candidate.is_file() {
         Some(candidate)
     } else {
@@ -316,44 +396,151 @@ pub fn sibling_agent_binary(exe: &std::path::Path) -> Option<std::path::PathBuf>
     }
 }
 
-/// Resolve the default agent program when no command or Python interpreter is configured.
-pub fn default_agent_program(current_exe: Option<&std::path::Path>) -> std::ffi::OsString {
-    if let Some(sibling) = current_exe.and_then(sibling_agent_binary) {
+/// The program `name` next to `zypi` (also next to the target of a symlink to `zypi`), else the
+/// bare name, which the OS looks up on `PATH`.
+fn program_next_to_exe(current_exe: Option<&std::path::Path>, name: &str) -> std::ffi::OsString {
+    if let Some(sibling) = current_exe.and_then(|exe| sibling_binary(exe, name)) {
         return sibling.into_os_string();
     }
     if let Some(sibling) = current_exe
         .and_then(|p| std::fs::canonicalize(p).ok())
         .as_deref()
-        .and_then(sibling_agent_binary)
+        .and_then(|exe| sibling_binary(exe, name))
     {
         return sibling.into_os_string();
     }
-    std::ffi::OsString::from(AGENT_BINARY_NAME)
+    std::ffi::OsString::from(name)
 }
 
-/// Resolve the Python ACP agent command (`PI_AGENT_COMMAND` / `PI_PYTHON` / `zycode-agent`).
-pub fn pi_agent_command() -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+/// Resolve the default Python agent program when no command or Python interpreter is configured.
+pub fn default_agent_program(current_exe: Option<&std::path::Path>) -> std::ffi::OsString {
+    program_next_to_exe(current_exe, AGENT_BINARY_NAME)
+}
+
+/// Resolve the default `pi-rust` program when `ZYCODE_RUST_AGENT_BIN` is not set.
+pub fn default_rust_agent_program(current_exe: Option<&std::path::Path>) -> std::ffi::OsString {
+    program_next_to_exe(current_exe, RUST_AGENT_BINARY_NAME)
+}
+
+/// A configured command: `PI_AGENT_COMMAND`, then `[agent].command` in `agent.toml`, then in
+/// `config.toml`. It comes before the engine choice.
+fn configured_agent_command(
+    home: &std::path::Path,
+) -> Option<(std::ffi::OsString, Vec<std::ffi::OsString>)> {
     if let Ok(raw) = std::env::var("PI_AGENT_COMMAND")
         && let Some((prog, args)) = parse_agent_command(&raw)
     {
-        return (resolve_spawn_program(&prog), args);
+        return Some((resolve_spawn_program(&prog), args));
     }
-    if let Some((prog, args)) = agent_command_from_config(&grok_home()) {
-        return (resolve_spawn_program(&prog), args);
+    agent_command_from_config(home).map(|(prog, args)| (resolve_spawn_program(&prog), args))
+}
+
+/// The Python agent when no command is configured: `PI_PYTHON -m pi_agent_cli` when `PI_PYTHON`
+/// is set and not empty, else `zycode-agent`.
+fn python_engine_command() -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+    if let Ok(python) = std::env::var("PI_PYTHON")
+        && !python.trim().is_empty()
+    {
+        return (
+            resolve_spawn_program(std::ffi::OsStr::new(&python)),
+            vec!["-m".into(), "pi_agent_cli".into()],
+        );
     }
-    if let Ok(python) = std::env::var("PI_PYTHON") {
-        if !python.trim().is_empty() {
-            return (
-                resolve_spawn_program(std::ffi::OsStr::new(&python)),
-                vec!["-m".into(), "pi_agent_cli".into()],
-            );
-        }
+    let current_exe = std::env::current_exe().ok();
+    (default_agent_program(current_exe.as_deref()), Vec::new())
+}
+
+/// `pi-rust`: `ZYCODE_RUST_AGENT_BIN` when it is set and not empty, else `pi-rust` next to `zypi`
+/// or on `PATH`. It takes no argument.
+fn rust_engine_command() -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+    if let Ok(path) = std::env::var(RUST_AGENT_BIN_ENV)
+        && !path.trim().is_empty()
+    {
+        return (
+            resolve_spawn_program(std::ffi::OsStr::new(path.trim())),
+            Vec::new(),
+        );
     }
     let current_exe = std::env::current_exe().ok();
     (
-        default_agent_program(current_exe.as_deref()),
+        default_rust_agent_program(current_exe.as_deref()),
         Vec::new(),
     )
+}
+
+/// The Python ACP agent command for `-p` and `--setup` (`PI_AGENT_COMMAND` / `[agent].command` /
+/// `PI_PYTHON` / `zycode-agent`). `pi-rust` has no `-p` and no `--setup`, so these two modes do not
+/// follow the engine choice.
+pub fn python_agent_command() -> (std::ffi::OsString, Vec<std::ffi::OsString>) {
+    configured_agent_command(&grok_home()).unwrap_or_else(python_engine_command)
+}
+
+/// The engine of an interactive session, from (in this order) `ZYCODE_ENGINE`, `[agent].engine`
+/// in `agent.toml` then `config.toml`, and `PI_PYTHON`: a `PI_PYTHON` that is set and not empty
+/// chooses the Python agent, as it always did. Else `pi-rust`. A value that is not `rust` or
+/// `python` is an error, so a typo does not start the other engine.
+pub fn agent_engine(
+    env_engine: Option<&str>,
+    config_engine: Option<&str>,
+    pi_python_set: bool,
+) -> Result<AgentEngine, String> {
+    if let Some(raw) = env_engine.filter(|v| !v.trim().is_empty()) {
+        return AgentEngine::parse(raw).ok_or_else(|| {
+            format!("{ENGINE_ENV}={raw:?} is not an engine: use \"rust\" or \"python\"")
+        });
+    }
+    if let Some(raw) = config_engine.filter(|v| !v.trim().is_empty()) {
+        return AgentEngine::parse(raw).ok_or_else(|| {
+            format!(
+                "engine = {raw:?} in [agent] of agent.toml is not an engine: use \"rust\" or \"python\""
+            )
+        });
+    }
+    if pi_python_set {
+        return Ok(AgentEngine::Python);
+    }
+    Ok(AgentEngine::default())
+}
+
+/// The agent command of an interactive session: a configured command (`PI_AGENT_COMMAND`, then
+/// `[agent].command`), else the engine of [`agent_engine`].
+pub fn interactive_agent_command() -> Result<AgentCommand, String> {
+    let home = grok_home();
+    if let Some((program, args)) = configured_agent_command(&home) {
+        return Ok(AgentCommand {
+            program,
+            args,
+            engine: None,
+        });
+    }
+    let env_engine = std::env::var(ENGINE_ENV).ok();
+    let config_engine = agent_engine_from_config(&home);
+    let pi_python_set = std::env::var("PI_PYTHON").is_ok_and(|v| !v.trim().is_empty());
+    let engine = agent_engine(
+        env_engine.as_deref(),
+        config_engine.as_deref(),
+        pi_python_set,
+    )?;
+    let (program, args) = match engine {
+        AgentEngine::Rust => rust_engine_command(),
+        AgentEngine::Python => python_engine_command(),
+    };
+    Ok(AgentCommand {
+        program,
+        args,
+        engine: Some(engine),
+    })
+}
+
+/// `[agent].engine` from `agent.toml`, then from `config.toml`. A value that is not a string is
+/// ignored, like a wrong type for `[agent].command`.
+fn agent_engine_from_config(home: &std::path::Path) -> Option<String> {
+    ["agent.toml", "config.toml"].iter().find_map(|name| {
+        let content = std::fs::read_to_string(home.join(name)).ok()?;
+        let table: toml::Table = toml::from_str(&content).ok()?;
+        let engine = table.get("agent")?.as_table()?.get("engine")?.as_str()?;
+        Some(engine.to_owned())
+    })
 }
 
 fn agent_command_from_config(
@@ -520,6 +707,121 @@ mod pi_agent_command_tests {
         let resolved = default_agent_program(Some(&symlink_zypi));
         let expected = std::fs::canonicalize(&real_agent).unwrap().into_os_string();
         assert_eq!(resolved, expected);
+    }
+
+    #[test]
+    fn the_default_engine_is_rust() {
+        assert_eq!(agent_engine(None, None, false), Ok(AgentEngine::Rust));
+        // An empty variable or key is the same as none.
+        assert_eq!(
+            agent_engine(Some(" "), Some(""), false),
+            Ok(AgentEngine::Rust)
+        );
+    }
+
+    #[test]
+    fn the_variable_comes_before_the_config_and_pi_python() {
+        assert_eq!(
+            agent_engine(Some("python"), Some("rust"), false),
+            Ok(AgentEngine::Python)
+        );
+        assert_eq!(
+            agent_engine(Some(" Rust "), Some("python"), true),
+            Ok(AgentEngine::Rust)
+        );
+        assert_eq!(
+            agent_engine(None, Some("python"), false),
+            Ok(AgentEngine::Python)
+        );
+        assert_eq!(
+            agent_engine(None, Some("rust"), true),
+            Ok(AgentEngine::Rust)
+        );
+    }
+
+    #[test]
+    fn pi_python_alone_keeps_the_python_agent() {
+        assert_eq!(agent_engine(None, None, true), Ok(AgentEngine::Python));
+    }
+
+    #[test]
+    fn an_unknown_engine_is_an_error_not_the_other_engine() {
+        let error = agent_engine(Some("pyhton"), None, false).unwrap_err();
+        assert!(error.contains("ZYCODE_ENGINE"), "{error}");
+        assert!(error.contains("pyhton"), "{error}");
+        let error = agent_engine(None, Some("go"), true).unwrap_err();
+        assert!(error.contains("[agent]"), "{error}");
+        assert!(error.contains("\"go\""), "{error}");
+    }
+
+    #[test]
+    fn agent_engine_from_config_prefers_agent_toml_and_skips_other_types() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(agent_engine_from_config(tmp.path()), None);
+        std::fs::write(
+            tmp.path().join("config.toml"),
+            "[agent]\nengine = \"rust\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            agent_engine_from_config(tmp.path()).as_deref(),
+            Some("rust")
+        );
+        std::fs::write(
+            tmp.path().join("agent.toml"),
+            "[agent]\nengine = \"python\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            agent_engine_from_config(tmp.path()).as_deref(),
+            Some("python")
+        );
+        // A value that is not a string is ignored, and `config.toml` is read next.
+        std::fs::write(tmp.path().join("agent.toml"), "[agent]\nengine = 1\n").unwrap();
+        assert_eq!(
+            agent_engine_from_config(tmp.path()).as_deref(),
+            Some("rust")
+        );
+    }
+
+    #[test]
+    fn default_rust_agent_program_finds_pi_rust_next_to_zypi_else_on_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zypi = tmp.path().join("zypi");
+        std::fs::write(&zypi, "").unwrap();
+        // Only the Python agent next to zypi: pi-rust is looked up on PATH, not replaced by it.
+        std::fs::write(tmp.path().join(AGENT_BINARY_NAME), "").unwrap();
+        assert_eq!(
+            default_rust_agent_program(Some(&zypi)),
+            std::ffi::OsString::from(RUST_AGENT_BINARY_NAME)
+        );
+        let pi_rust = tmp.path().join(RUST_AGENT_BINARY_NAME);
+        std::fs::write(&pi_rust, "").unwrap();
+        assert_eq!(
+            default_rust_agent_program(Some(&zypi)),
+            pi_rust.into_os_string()
+        );
+        assert_eq!(
+            default_rust_agent_program(None),
+            std::ffi::OsString::from(RUST_AGENT_BINARY_NAME)
+        );
+    }
+
+    #[test]
+    fn the_spawn_hint_names_the_way_back_to_python() {
+        let command = |engine| AgentCommand {
+            program: "x".into(),
+            args: Vec::new(),
+            engine,
+        };
+        let rust = command(Some(AgentEngine::Rust)).spawn_hint();
+        assert!(rust.contains("pi-rust"), "{rust}");
+        assert!(rust.contains("ZYCODE_ENGINE=python"), "{rust}");
+        assert_eq!(
+            command(Some(AgentEngine::Python)).spawn_hint(),
+            PYTHON_SPAWN_HINT
+        );
+        assert!(command(None).spawn_hint().contains("PI_AGENT_COMMAND"));
     }
 
     #[test]
@@ -695,7 +997,9 @@ async fn spawn_python_stdio_bridge(
 
     const MAX_BUF: usize = 8 * 1024 * 1024;
 
-    let (program, args) = pi_agent_command();
+    let command = interactive_agent_command().map_err(|e| anyhow::anyhow!(e))?;
+    let spawn_hint = command.spawn_hint();
+    let AgentCommand { program, args, .. } = command;
     let home = grok_home();
     let rt = tokio::task::spawn_blocking(|| {
         let mut builder = tokio::runtime::Builder::new_current_thread();
@@ -721,8 +1025,7 @@ async fn spawn_python_stdio_bridge(
                     .spawn()
                     .map_err(|e| {
                         anyhow::anyhow!(
-                            "failed to spawn ACP agent {program:?} {args:?}: {e}\n\
-                             Put zycode-agent next to zypi or on PATH, or set PI_AGENT_COMMAND or PI_PYTHON."
+                            "failed to spawn ACP agent {program:?} {args:?}: {e}\n{spawn_hint}"
                         )
                     })?;
 
