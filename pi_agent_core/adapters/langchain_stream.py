@@ -22,6 +22,7 @@ from pi_agent_core.adapters.openai_reasoning import (
     ThoughtTagSplitter,
     reasoning_chat_openai,
 )
+from pi_agent_core.adapters.openrouter import endpoint_of, missing_headers
 from pi_agent_core.adapters.sdk_passthrough import pass_lists_through
 from pi_agent_core.event_stream import AssistantMessageEventStream
 from pi_agent_core.frozen import is_frozen
@@ -647,6 +648,24 @@ def _with_stream_chunk_timeout(
         kwargs["stream_chunk_timeout"] = seconds
 
 
+def _with_openrouter_attribution(
+    kwargs: dict[str, Any], provider: str, base_url: str | None
+) -> None:
+    """Add zycode's app headers (``openrouter.attribution_headers``) for a request to OpenRouter.
+
+    Only for the chat classes whose endpoint is known here (``openai``, ``deepseek``,
+    ``anthropic``); each takes ``default_headers``, and the SDK client sends them with each
+    request, on the LangChain path and on the ``openai_native`` path. A header already in
+    ``default_headers`` is kept.
+    """
+    if provider not in ("openai", "deepseek", "anthropic"):
+        return
+    have = dict(kwargs.get("default_headers") or {})
+    extra = missing_headers(have, endpoint_of(provider, base_url))
+    if extra:
+        kwargs["default_headers"] = {**have, **extra}
+
+
 def resolve_chat_model(
     model: Model,
     api_key: str | None = None,
@@ -668,6 +687,7 @@ def resolve_chat_model(
         kwargs["max_tokens"] = max_tokens
 
     provider = model.provider.lower()
+    _with_openrouter_attribution(kwargs, provider, model.base_url)
     if provider == "openai":
         try:
             # A ChatOpenAI that also keeps the ``reasoning_content`` of a gateway.

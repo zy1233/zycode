@@ -22,6 +22,7 @@ use zycode_core::{
 };
 
 use crate::http::{self, HttpSettings, Outcome, send_all};
+use crate::openrouter;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 /// `langchain_deepseek`'s `DEFAULT_API_BASE`; `DEEPSEEK_API_BASE` replaces it.
@@ -688,13 +689,15 @@ async fn run(
     if let Some(key) = options.api_key.as_deref().filter(|k| !k.is_empty()) {
         headers.push(("authorization", format!("Bearer {key}")));
     }
+    let url = endpoint(&model);
+    openrouter::add_attribution(&mut headers, &url);
     let signal = options.signal.clone();
     let response = loop {
         let may_refuse = replay_can_be_dropped && !replay_dropped;
         let refused = move |status: u16, text: &str| may_refuse && is_replay_refusal(status, text);
         match http::post_with(
             &http,
-            &endpoint(&model),
+            &url,
             &headers,
             &body,
             options.max_retries,
