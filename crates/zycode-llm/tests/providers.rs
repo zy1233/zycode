@@ -619,3 +619,86 @@ async fn structured_output_on_gemini_is_the_instruction_and_a_tool_turn_is_not_p
     );
     assert!(body.get("response_format").is_none());
 }
+
+/// Settings whose client sends `openrouter.ai` to the fake server, so a request goes to an
+/// OpenRouter URL without leaving the machine.
+fn openrouter_http(url: &str) -> (zycode_llm::http::HttpSettings, String) {
+    let addr: std::net::SocketAddr = url.trim_start_matches("http://").parse().unwrap();
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .resolve("openrouter.ai", addr)
+        .build()
+        .unwrap();
+    let http = zycode_llm::http::HttpSettings {
+        client,
+        ..Default::default()
+    };
+    (http, format!("http://openrouter.ai:{}/api", addr.port()))
+}
+
+fn assert_attribution(head: &str, present: bool) {
+    let head = head.to_lowercase();
+    for line in [
+        "http-referer: https://zycode.dev",
+        "x-openrouter-title: zycode",
+        "x-openrouter-categories: cli-agent,ide-extension",
+    ] {
+        assert_eq!(head.contains(line), present, "{line} in {head}");
+    }
+    assert!(!head.contains("x-openrouter-app-visibility"), "{head}");
+}
+
+#[tokio::test]
+async fn openai_format_names_zycode_to_openrouter_only() {
+    let body =
+        sse_data(&[json!({"choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]})]);
+    let (url, seen) = fake_server(vec![(200, body.clone()), (200, body)]).await;
+    let (http, openrouter) = openrouter_http(&url);
+    let stream = OpenAiStream { http };
+
+    let mut model = Model::new("openai", "deepseek/deepseek-v4.1-flash");
+    model.base_url = Some(format!("{openrouter}/v1"));
+    collect(&stream, &model, context(), thinking(ThinkingLevel::Off)).await;
+    model.base_url = Some(format!("{url}/v1"));
+    collect(&stream, &model, context(), thinking(ThinkingLevel::Off)).await;
+
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen[0].head.starts_with("POST /api/v1/chat/completions "),
+        "{}",
+        seen[0].head
+    );
+    assert_attribution(&seen[0].head, true);
+    assert!(
+        seen[0]
+            .head
+            .to_lowercase()
+            .contains("authorization: bearer k-test")
+    );
+    assert_attribution(&seen[1].head, false);
+}
+
+#[tokio::test]
+async fn anthropic_format_names_zycode_to_openrouter() {
+    let body = sse_events(&[
+        (
+            "message_start",
+            json!({"type": "message_start", "message": {"usage": {"input_tokens": 1, "output_tokens": 1}}}),
+        ),
+        ("message_stop", json!({"type": "message_stop"})),
+    ]);
+    let (url, seen) = fake_server(vec![(200, body)]).await;
+    let (http, openrouter) = openrouter_http(&url);
+    let stream = AnthropicStream { http };
+    let mut model = Model::new("anthropic", "anthropic/claude-x");
+    model.base_url = Some(openrouter);
+    collect(&stream, &model, context(), thinking(ThinkingLevel::Off)).await;
+
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen[0].head.starts_with("POST /api/v1/messages "),
+        "{}",
+        seen[0].head
+    );
+    assert_attribution(&seen[0].head, true);
+}

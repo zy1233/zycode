@@ -5,6 +5,7 @@ pub mod gemini;
 pub mod http;
 pub mod mock;
 pub mod openai;
+pub mod openrouter;
 pub mod sse;
 pub mod thought;
 pub mod transform;

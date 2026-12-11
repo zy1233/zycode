@@ -51,6 +51,9 @@ provider = "deepseek"
 id = "deepseek-ai/DeepSeek-V4-Flash"
 base_url = "https://api.siliconflow.cn/v1"
 api_key_env = "REAL_LLM_API_KEY" # key for `provider` only; other providers use their own (e.g. ANTHROPIC_API_KEY)
+# OpenRouter (a `base_url` on openrouter.ai): each request also has the headers `HTTP-Referer:
+# https://zycode.dev`, `X-OpenRouter-Title: zycode` and `X-OpenRouter-Categories: cli-agent,ide-extension`,
+# so OpenRouter shows the requests as the app zycode (public). Other endpoints get none of them.
 # Can the model reason? A thinking_level other than "off" is sent to the provider only if so.
 # Unset: any level but "off" says it can. `false` keeps a model that rejects reasoning parameters out of them.
 # reasoning = true

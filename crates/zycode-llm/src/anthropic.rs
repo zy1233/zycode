@@ -17,6 +17,7 @@ use zycode_core::{
 };
 
 use crate::http::{self, HttpSettings, Outcome, send_all};
+use crate::openrouter;
 
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com";
 pub const API_VERSION: &str = "2023-06-01";
@@ -354,10 +355,12 @@ async fn run(
     if let Some(key) = options.api_key.as_deref().filter(|k| !k.is_empty()) {
         headers.push(("x-api-key", key.to_string()));
     }
+    let url = endpoint(&model);
+    openrouter::add_attribution(&mut headers, &url);
     let signal = options.signal.clone();
     let response = match http::post(
         &http,
-        &endpoint(&model),
+        &url,
         &headers,
         &body,
         options.max_retries,
