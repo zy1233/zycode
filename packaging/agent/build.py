@@ -36,6 +36,8 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CHILD_SCRIPT = ROOT / "pi_agent_core/sandbox/child.py"
 PROGRAM = "zycode-agent"
+# The Rust agent that a bundle carries next to ``zypi`` (``--rust-agent-binary``).
+RUST_PROGRAM = "pi-rust"
 # The name of the program inside an agent archive (``pack`` writes the second one on Windows).
 PROGRAM_FILES = (PROGRAM, PROGRAM + ".exe")
 _EXECUTABLE_NAMES = frozenset((*PROGRAM_FILES, "pi-sandbox-child", "pi-sandbox-child.exe"))
@@ -201,7 +203,15 @@ def pack_bundle(
     out: Path,
     target: str,
     version: str,
+    rust_agent_program: Path | None = None,
 ) -> Path:
+    """Pack ``zypi``, the Python agent and, when given, the Rust agent ``pi-rust``.
+
+    ``pi-rust`` is the engine of an interactive ``zypi`` session from the release after 1.5.0;
+    ``zycode-agent`` stays in the bundle for ``zypi -p``, ``zypi --setup`` and
+    ``ZYCODE_ENGINE=python``. ``zypi`` looks for both next to itself under these names
+    (tui/.../acp/spawn.rs).
+    """
     out.mkdir(parents=True, exist_ok=True)
     is_windows = target.startswith("windows-")
     tui_arc = "zypi.exe" if is_windows else "zypi"
@@ -210,11 +220,17 @@ def pack_bundle(
     else:
         agent_arc = "zycode-agent.exe" if is_windows else "zycode-agent"
         agent_items = [(agent_path, agent_arc, 0o755)]
+    if rust_agent_program is not None:
+        if not rust_agent_program.is_file():
+            raise FileNotFoundError(f"pi-rust program not found: {rust_agent_program}")
+        rust_arc = RUST_PROGRAM + (".exe" if is_windows else "")
+        if any(arcname == rust_arc for _, arcname, _ in agent_items):
+            raise ValueError(f"The agent archive already holds {rust_arc}")
+        agent_items = [*agent_items, (rust_agent_program, rust_arc, 0o755)]
 
     if is_windows:
-        # A Windows bundle is a .zip of `zypi.exe`, `zycode-agent.exe`, and `_internal/` (when
-        # present): `zypi` looks for the agent next to itself under that name
-        # (tui/.../acp/spawn.rs), and Explorer opens a zip.
+        # A Windows bundle is a .zip of `zypi.exe`, `zycode-agent.exe`, `_internal/` (when
+        # present) and `pi-rust.exe` (when given), and Explorer opens a zip.
         archive = out / f"zycode-{target}-{version}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
             _write_zip_member(zf, tui_program, tui_arc, 0o755)
@@ -235,6 +251,7 @@ def bundle_from_agent_archive(
     out: Path,
     target: str,
     version: str,
+    rust_agent_program: Path | None = None,
 ) -> Path:
     import tempfile
 
@@ -282,7 +299,7 @@ def bundle_from_agent_archive(
             p.name not in PROGRAM_FILES for p in agent_dir.iterdir()
         )
         agent_input = agent_dir if has_extra_files else extracted_program
-        return pack_bundle(tui_program, agent_input, out, target, version)
+        return pack_bundle(tui_program, agent_input, out, target, version, rust_agent_program)
 
 
 def main() -> None:
@@ -301,6 +318,12 @@ def main() -> None:
         default=None,
         help="Path to zypi binary for combined bundle",
     )
+    parser.add_argument(
+        "--rust-agent-binary",
+        type=Path,
+        default=None,
+        help="Path to the pi-rust program for the combined bundle (the default zypi engine)",
+    )
     parser.add_argument("--target", type=str, default=None, help="Target name (e.g. linux-x86_64)")
     parser.add_argument("--version", type=str, default=None, help="Version string (e.g. 1.0.0)")
     args = parser.parse_args()
@@ -311,7 +334,12 @@ def main() -> None:
         target = args.target or target_name()
         version = args.version or agent_version()
         archive = bundle_from_agent_archive(
-            args.tui_binary, args.bundle_from_archive, args.out, target, version
+            args.tui_binary,
+            args.bundle_from_archive,
+            args.out,
+            target,
+            version,
+            args.rust_agent_binary,
         )
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         print(f"target:  {target}")

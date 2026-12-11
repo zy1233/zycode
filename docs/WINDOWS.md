@@ -59,8 +59,11 @@ Priority:
 
 1. `PI_AGENT_COMMAND` — full command string, e.g. `D:\work\pi-python\.venv\Scripts\python.exe -m pi_agent_cli`
 2. `[agent].command` in `agent.toml`
-3. `PI_PYTHON` (only when it is set and not empty) + default args `-m pi_agent_cli`
-4. `zycode-agent` (`zycode-agent.exe` on Windows): next to the `zypi` file, then on `PATH`. There is no fall-back to `python`.
+3. The engine of an interactive session: `ZYCODE_ENGINE` (`rust` or `python`), else `[agent].engine` in `agent.toml`, else `python` when `PI_PYTHON` is set and not empty, else `rust` (after 1.5.0).
+   - `rust`: `ZYCODE_RUST_AGENT_BIN`, else `pi-rust.exe` next to the `zypi` file, then on `PATH`.
+   - `python`: `PI_PYTHON` + default args `-m pi_agent_cli` (only when it is set and not empty), else `zycode-agent.exe` next to the `zypi` file, then on `PATH`. There is no fall-back to `python`.
+
+`zypi -p` and `zypi --setup` skip the engine choice and use the Python agent (steps 1 and 2, then the `python` rule).
 
 On Windows, **prefer pointing at your venv** — the Store `python` stub is unreliable.
 
@@ -72,7 +75,7 @@ The `bash` coding tool runs **Git Bash** (`bash.exe` on `PATH`). Install [Git fo
 
 ### Native Windows
 
-From 1.3.0, each release has `zypi-windows-x86_64.exe` and the bundle `zycode-windows-x86_64-<version>.zip` (`zypi.exe`, `zycode-agent.exe`, and `_internal/` from 1.4.0). Unpack the bundle into one folder and run `zypi.exe --setup`, then `zypi.exe` in your project; `zypi.exe` starts the `zycode-agent.exe` next to it (or the agent that `PI_AGENT_COMMAND` or `PI_PYTHON` names, see above). Neither file is code-signed, so SmartScreen may ask before the first start.
+From 1.3.0, each release has `zypi-windows-x86_64.exe` and the bundle `zycode-windows-x86_64-<version>.zip` (`zypi.exe`, `zycode-agent.exe`, `_internal/` from 1.4.0, and `pi-rust.exe` after 1.5.0). Unpack the bundle into one folder and run `zypi.exe --setup`, then `zypi.exe` in your project; `zypi.exe` starts the `pi-rust.exe` next to it after 1.5.0 (`zycode-agent.exe` up to 1.5.0, with `ZYCODE_ENGINE=python`, or the agent that `PI_AGENT_COMMAND` or `PI_PYTHON` names, see above). `pi-rust` has not been run on Windows by a person yet. Neither file is code-signed, so SmartScreen may ask before the first start.
 
 What is checked (audit RM-15, 2026-12-01): the workspace builds with `cargo build` on native Windows (`windows-2025` runner, MSVC); `TUI CI` builds `zypi.exe` on every pull request that touches `tui/`, runs `zypi.exe --version`, and runs the 6,291 unit tests of `pi-pager-render` and `pi-pager`; 60 of them are skipped on Windows only, each with its reason in the code (most use Unix path fixtures, nine test the bash-mode Tab completion, which is off on Windows). What is **not** checked: nobody has run `zypi.exe` in a real Windows terminal yet, link and path handling with Windows paths has no unit test, and the integration tests of `pi-pager` do not run on Windows. The tests assume a modern console (Windows Terminal, the default on Windows 11); in the old console host, `zypi` replaces some symbols with ASCII (`GROK_FORCE_LEGACY_CONSOLE=0` or `1` overrides the detection).
 

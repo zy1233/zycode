@@ -1,6 +1,6 @@
 # zycode 全平台重构方案与 Roadmap
 
-> **状态**（2026-12-10，1.5.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；完整对比报告还没有完成。Phase 3 与 Phase 4 还没有开始。各阶段的进展见 §5.2。  
+> **状态**（2026-12-10，1.5.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11），1.5.0 之后（见 §4.1）；完整对比报告还没有完成。Phase 3 与 Phase 4 还没有开始。各阶段的进展见 §5.2。  
 > **日期**：2026-11-25（2026-11-27 修订：按 [AUDIT-ROADMAP-2026-11-27.md](../AUDIT/AUDIT-ROADMAP-2026-11-27.md) 闭环 **RM-1 ~ RM-8**，并将跨平台桌面/移动 App 框架切换为 **`longbridge/nsh`（TSX UI + Rust `nshm`）**；2026-12-10 修订：状态与基线事实更新到 1.5.0）  
 > **基线事实**（2026-12-10）：发布提交 `2b39354`（tag `v1.5.0`）：Python 包、`zycode-agent`、`zypi`、`zycode-daemon` 与 `pi-rust` 为 `1.5.0`；VS Code 插件 `zycode.zycode` 为 `1.20.0`（内置 agent 与 daemon `1.5.0`，2026-12-10 发布）。本文最初的基线（2026-11-25）：`main` @ `9ae0db8`（Python 包与 `zycode-agent` `1.1.0`，VS Code 插件 `1.12.0`，`zypi` `1.1.0`）。  
 > **目标范围**：
@@ -518,6 +518,7 @@ vscode/                     # 独立 TypeScript VS Code 插件（保持原路径
      - **`codemode` 脚本语言差异**：若 `pi-rust` 默认内置 QuickJS/Starlark，依赖异步 Python 的既有 `codemode` skill/prompt 无法在默认引擎上免依赖运行，必须开启本地 Python Sidecar（将重新引入本地 Python 解释器依赖）或切回 `pi-python`。
    - **路线 B（按场景长期双引擎并存）**：若任一硬阈值未达标，或 `workflow` / Python `codemode` / LangChain 网关仍占高频核心比重，则在 `zycode-daemon` 中长期保留可按工作区/会话切换的双引擎配置（`engine = "python" | "rust"`）。
    - **路线决议**（2026-12-09）：已定，采取路线 B（用户，2026-12-09）。默认引擎不切到 `pi-rust`（那是路线 A 的内容）。当时的门禁状态：硬阈值没有全部达标（平台 5/6，没有 Windows arm64）；JSONL 写入、Compaction 切片与参考机没有测；FrontierHarness 30 不是上面锁定的口径。见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md)。没有定：Phase 3 是否开始（README 写它只在 Phase 2 说“是”时开始）。D4 已定，`codemode` 用 QuickJS（见 §7）。
+   - **TUI 默认引擎**（2026-12-11）：已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11）。这只改 `zypi`；`zycode-daemon` 的默认引擎（桌面应用与 VS Code 插件经 daemon 用它）仍是 `python`。实现（不是用户的决定）：`zypi` 仍经 ACP 子进程启动 `pi-rust`，不是 Phase 3 的进程内直连；`zypi -p` 与 `zypi --setup` 仍用 Python agent；`ZYCODE_ENGINE=python` 或 `agent.toml` 的 `[agent] engine = "python"` 切回 Python agent。`pi-rust` 还没有 `workflow`、`codemode`、computer use 与 Python 扩展（保存的 workflow 命令），会话里不提示。没有定：Phase 3 是否开始。
 
 ### 4.2 `pi-rust` 核心 Crate 分层设计（含共享 `zycode-client` 与范围边界）
 
@@ -722,7 +723,7 @@ flowchart LR
   - crates.io：自 1.5.0 起，`pi-rust` 以 `zycode-pi` 发布，它用的 8 个库以 `zycode-pi-*` 发布（`cargo install zycode-pi`、`cargo binstall zycode-pi`）。
   - M2.5 的双引擎开关已完成：`zycode-daemon` 的 `--engine python|rust`，`zycode/session/create` 与 `zycode/session/load` 可带 `engine`。桌面应用与 VS Code 还没有对应的开关。
   - M2.5 的对比报告：第一轮部分结果见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md)（只在一台 Linux 容器上测，不是参考机）。完整报告还没有完成。
-  - 路线：已定，路线 B（用户，2026-12-09），见 §4.1。默认引擎仍是 `pi-python`。
+  - 路线：已定，路线 B（用户，2026-12-09），见 §4.1。已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11），见 §4.1；`zycode-daemon` 的默认引擎仍是 `pi-python`。
   - 不在 v1 中：`workflow` 留在 `pi-python`（RM-4）；`codemode` 已定用 QuickJS（D4），还没有实现。
   - 验证范围：上面的功能只在 Linux 上测过。Windows、macOS 与真实模型 API 没有验证。
 

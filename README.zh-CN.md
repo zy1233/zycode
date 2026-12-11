@@ -46,7 +46,7 @@
 
 | 组件 | 状态 | 发布渠道 |
 |------|------|----------|
-| `zypi`（Rust 终端界面） | **稳定** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（Linux x86_64 与 aarch64、macOS arm64；Windows x86_64 从 1.3.0 起：CI 已构建并跑过单元测试，尚未在真实 Windows 终端中运行） |
+| `zypi`（Rust 终端界面） | **稳定** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（Linux x86_64 与 aarch64、macOS arm64；Windows x86_64 从 1.3.0 起：CI 已构建并跑过单元测试，尚未在真实 Windows 终端中运行；1.5.0 之后，交互会话默认运行 `pi-rust`，`ZYCODE_ENGINE=python` 运行 Python 版 agent） |
 | `zycode.zycode`（VS Code 扩展） | **稳定** | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=zycode.zycode) 与 [Open VSX](https://open-vsx.org/extension/zycode/zycode)（五个平台；项目所有者已在 Windows 上测试 1.0.0 安装与 0.1.0→1.0.0 更新（2026-11-12），并于 2026-11-17 在 Windows 上用真实模型实测 1.4.0 的 `max` 思考等级与 Context 行；Windows 其余流程、macOS 与 Linux 真实 VS Code 环境尚未验证） |
 | `pi-agent-cli-lc` | **稳定** | [PyPI](https://pypi.org/project/pi-agent-cli-lc/) |
 | `pi-agent-core-lc` | **稳定** | [PyPI](https://pypi.org/project/pi-agent-core-lc/) |
@@ -60,7 +60,7 @@
 | `pi-chat-gateway-py`（`zycode-chat`） | **Alpha** | [PyPI](https://pypi.org/project/pi-chat-gateway-py/)（自 1.3.0 起；飞书 / Lark、Slack 与企业微信；Slack 尚未在真实的工作区中运行过；企业微信的连接与卡片显示在真实租户上试过，Windows） |
 | `zycode` 桌面应用（含 `zycode-daemon`） | **Alpha** | [zycode.dev](https://zycode.dev/zh/#apps)（`dl.zycode.dev`，最新版）· [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64、macOS arm64、Windows x86_64 安装程序；未签名；中日韩输入法尚未在真实桌面上验收） |
 | `zycode-daemon` | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases)（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64 与可选的 VS Code Agents 窗口 AHP 端点） |
-| `pi-rust`（Rust 版 ACP 智能体） | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases) · [crates.io](https://crates.io/crates/zycode-pi)（`zycode-pi`，自 1.5.0 起）（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64；自 1.5.0 起有 Auto 模式、技能、MCP、`web_search`、`fetch_url` 与 `/goal`，只在 Linux 上验证；暂无 `workflow` 与 `codemode`） |
+| `pi-rust`（Rust 版 ACP 智能体） | **Alpha** | [GitHub Releases](https://github.com/zy1233/zycode/releases) · [crates.io](https://crates.io/crates/zycode-pi)（`zycode-pi`，自 1.5.0 起）（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64；自 1.5.0 起有 Auto 模式、技能、MCP、`web_search`、`fetch_url` 与 `/goal`，只在 Linux 上验证；暂无 `workflow` 与 `codemode`；1.5.0 之后是 `zypi` 的默认引擎，桌面应用与 VS Code 还不是） |
 
 ## 核心特性
 
@@ -73,7 +73,8 @@
   - 与 pi 对齐的系统提示词引擎：支持工具说明注入、`AGENTS.md` / `CLAUDE.md` 项目上下文文件、`<available_skills>`，以及可选的 `<git_status>` 快照（仅在受信任项目中启用；可通过 `--no-git-context` 或 `[git] enabled = false` 关闭）。
 - **全屏终端界面（`zypi`）**
   - Rust 编写的交互式 TUI，支持会话历史、Markdown 渲染、Mermaid 图表以及 Shift+Tab 切换权限模式。
-  - 提供独立压缩包（`zycode-<target>-<version>.tar.gz`），同时打包 `zypi` 与 `zycode-agent`，无需预先安装 Python。
+  - 提供独立压缩包（`zycode-<target>-<version>.tar.gz`），同时打包 `zypi` 与 `zycode-agent`，无需预先安装 Python；1.5.0 之后还包含 `pi-rust`。
+  - 引擎：1.5.0 之后，交互会话默认运行 Rust 版智能体 `pi-rust`（项目负责人 2026-12-11 的决定）。`ZYCODE_ENGINE=python`，或在 `agent.toml` 的 `[agent]` 里写 `engine = "python"`，运行 Python 版 agent；`pi-rust` 没有 `workflow`、`codemode` 与 Python 扩展。`zypi -p` 与 `zypi --setup` 始终运行 Python 版 agent。见 [Where the agent comes from](tui/crates/codegen/pi-pager/docs/user-guide/01-getting-started.md#where-the-agent-comes-from)。
   - 详见 [TUI 与编程智能体指南](docs/TUI-AND-CODE-AGENT.md)。
 - **VS Code 扩展（`zycode.zycode`）**
   - 内置聊天视图、非只读工具审批卡片、`write`/`edit` 的 **Show diff** 差异预览、**Past chats** 历史会话列表、新手引导、权限模式菜单（**Ask** / **Auto** / **Always approve**）、**Thinking** 思考等级菜单，以及 **Context** 上下文用量条（在 `agent.toml` 中设置 `context_window` 后显示）。
@@ -112,7 +113,7 @@ zypi --setup
 zypi
 ```
 
-独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.5.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。
+独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.5.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。1.5.0 之后，独立包还包含 `pi-rust`，交互式 `zypi` 默认运行它；`zypi -p` 与 `zypi --setup` 仍运行 `zycode-agent`。
 
 ```bash
 # 方式二：单独使用 zypi 二进制 + pip 安装的 Python 智能体
@@ -125,7 +126,9 @@ export PI_PYTHON=python3
 zypi --setup
 ```
 
-Windows x86_64（从 1.3.0 起）：从 [GitHub Releases](https://github.com/zy1233/zycode/releases) 下载 `zycode-windows-x86_64-<版本>.zip`，把 `zypi.exe`、`zycode-agent.exe` 与 `_internal/`（1.4.0 起）解压到同一个文件夹，先运行 `zypi.exe --setup`，再运行 `zypi.exe`。CI 会在 Windows 上构建它并跑单元测试；还没有人在真实的 Windows 终端里用过它，遇到问题请反馈。1.2.0 没有 Windows 版 `zypi`：请从源码构建，或使用 WSL2。
+设置了 `PI_PYTHON`（且没有设置 `ZYCODE_ENGINE` 或 `[agent].engine`）时，`zypi` 仍运行 Python 版 agent。没有设置时，1.5.0 之后的 `zypi` 在自己旁边或 `PATH` 上找 `pi-rust`（`cargo binstall zycode-pi`）。
+
+Windows x86_64（从 1.3.0 起）：从 [GitHub Releases](https://github.com/zy1233/zycode/releases) 下载 `zycode-windows-x86_64-<版本>.zip`，把 `zypi.exe`、`zycode-agent.exe`、`_internal/`（1.4.0 起）与 `pi-rust.exe`（1.5.0 之后）解压到同一个文件夹，先运行 `zypi.exe --setup`，再运行 `zypi.exe`。CI 会在 Windows 上构建它并跑单元测试；还没有人在真实的 Windows 终端里用过它，遇到问题请反馈。1.2.0 没有 Windows 版 `zypi`：请从源码构建，或使用 WSL2。
 
 也可从源码构建 `zypi`（需 Rust 工具链；Linux、macOS 与原生 Windows 上都能构建）：
 
@@ -217,7 +220,7 @@ pip install -e "./packages/pi-computer-use"
 
 - **桌面应用**：`zycode-desktop-linux-x86_64-<版本>.tar.gz`、`zycode-desktop-macos-arm64-<版本>.tar.gz` 与 `zycode-desktop-windows-x86_64-<版本>-setup.exe`。每个文件都包含应用、`zycode-daemon` 和同一版本的 `zycode-agent`。最新版也可直接从 [`zycode.dev`](https://zycode.dev/zh/#apps)（`dl.zycode.dev`）下载。文件没有签名：macOS 与 Windows 首次打开时会显示警告。应用与智能体使用同一个主目录。源码与命令见 [`apps/zycode-app/README.md`](apps/zycode-app/README.md)。
 - **`zycode-daemon`**：`zycode-daemon-<平台>`（Windows 为 `.exe`；自 1.4.0 起含 `macos-x86_64`）。每个用户一个 daemon，为桌面应用运行智能体会话、常驻预热一个 Python 智能体进程，并自 1.4.0 起提供可选的 AHP 端点以接入 VS Code Agents 窗口。它先找自身目录下的 `zycode-agent`，否则运行 `python -m pi_agent_cli`（`PI_PYTHON`）；`ZYCODE_AGENT_BIN` 可指定其他智能体程序。自 1.5.0 起它也能运行 `pi-rust`：`--engine rust` 把它设为默认引擎，`zycode/session/create` 与 `zycode/session/load` 可带 `engine`（桌面应用与 VS Code 暂无对应的开关）。
-- **`pi-rust`**：`pi-rust-<平台>`（Windows 为 `.exe`；自 1.4.0 起含 `macos-x86_64`），Rust 版智能体（stdio ACP，与 `zycode-agent` 相同）。它读取同一份 `agent.toml`、`local.env` 与会话文件。自 1.5.0 起它也发布到 crates.io，包名 `zycode-pi`（crates.io 上的 `pi-rust` 是另一个包）：`cargo binstall zycode-pi` 下载这个版本的程序，`cargo install zycode-pi --locked` 从源码构建（需要 Rust 1.96 或更新）。2026-12-10 在 Linux x86_64 上对 crates.io 运行过这两条命令；Windows 与 macOS 上未验证。自 1.5.0 起它有 Auto 模式、项目信任、技能、MCP、自动 compaction 与 `/compact`、X9 steer 与 X10 `/btw`、`web_search` 与 `fetch_url`，以及 `/goal`（1.4.0 中这些都没有，`auto` 按 `ask` 处理）。这些功能只在 Linux 上运行过；Windows、macOS 与真实模型 API 未验证。暂无 `workflow` 与 `codemode`。在 `zypi` 中试用：设置 `PI_AGENT_COMMAND=/path/to/pi-rust`（CI 用 `zypi` 客户端的 stdio 契约测试过它；尚无人在 `zypi` 中实际使用）。与 Python 版的差异见 [`docs/specs/2026-12-03-pi-rust-v1-plan.md`](docs/specs/2026-12-03-pi-rust-v1-plan.md) §6。
+- **`pi-rust`**：`pi-rust-<平台>`（Windows 为 `.exe`；自 1.4.0 起含 `macos-x86_64`），Rust 版智能体（stdio ACP，与 `zycode-agent` 相同）。它读取同一份 `agent.toml`、`local.env` 与会话文件。自 1.5.0 起它也发布到 crates.io，包名 `zycode-pi`（crates.io 上的 `pi-rust` 是另一个包）：`cargo binstall zycode-pi` 下载这个版本的程序，`cargo install zycode-pi --locked` 从源码构建（需要 Rust 1.96 或更新）。2026-12-10 在 Linux x86_64 上对 crates.io 运行过这两条命令；Windows 与 macOS 上未验证。自 1.5.0 起它有 Auto 模式、项目信任、技能、MCP、自动 compaction 与 `/compact`、X9 steer 与 X10 `/btw`、`web_search` 与 `fetch_url`，以及 `/goal`（1.4.0 中这些都没有，`auto` 按 `ask` 处理）。这些功能只在 Linux 上运行过；Windows、macOS 与真实模型 API 未验证。暂无 `workflow` 与 `codemode`。1.5.0 之后它是交互式 `zypi` 的默认引擎（项目负责人 2026-12-11 的决定；桌面应用与 VS Code 待定，仍用 Python 版 agent）：`zypi` 在自己旁边或 `PATH` 上找它，`ZYCODE_ENGINE=python` 切回 Python 版 agent。CI 用 `zypi` 客户端的 stdio 契约测试过它；尚无人在 `zypi` 中实际使用。与 Python 版的差异见 [`docs/specs/2026-12-03-pi-rust-v1-plan.md`](docs/specs/2026-12-03-pi-rust-v1-plan.md) §6。
 
 ### 其他 ACP 客户端（DeepSeek Harness）
 
@@ -273,7 +276,7 @@ cd vscode && npm run check
 | 第 0 阶段 | 配置目录 `~/.zycode`（回退到 `~/.pi-python`）与 `zycode migrate-home` 命令（审计 RM-7）、`tests/conformance/` 黄金测试集 | 1.3.0 **已发布** |
 | 第 0 阶段 | 10 个 PyPI 包改用 Trusted Publishing | 计划中 |
 | 第 1 阶段 | 共享守护进程与桌面应用，底层运行 Python 版 agent | 1.3.0 发布 **alpha** 版 |
-| 第 2 阶段 | Rust 引擎（`pi-rust`），并发布与 Python 版 agent 的对比；结论决定 Rust 引擎是否成为默认引擎 | 1.3.0 发布 `pi-rust` v1 **alpha** 版；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io。**已定**（2026-12-09）：路线 B，默认引擎仍是 Python 版 agent，`zycode-daemon` 可运行两种引擎。第一轮部分对比见 [`docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md`](docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md)；完整对比尚未完成 |
+| 第 2 阶段 | Rust 引擎（`pi-rust`），并发布与 Python 版 agent 的对比；结论决定 Rust 引擎是否成为默认引擎 | 1.3.0 发布 `pi-rust` v1 **alpha** 版；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io。**已定**（2026-12-09）：路线 B，默认引擎仍是 Python 版 agent，`zycode-daemon` 可运行两种引擎。**已定**（2026-12-11）：`zypi` 的默认引擎换成 `pi-rust`（仍是独立的 ACP 进程）；桌面应用与 VS Code 插件待定。第一轮部分对比见 [`docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md`](docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md)；完整对比尚未完成 |
 | 第 0 阶段 | Windows x86_64 的 `zypi` 预编译版（审计 RM-15）：原生 Windows 能构建，CI 在 Windows 上跑单元测试，Release 流程会构建它 | 仓库内**已完成**（2026-12-01）；从 1.3.0 起发布 |
 | 第 3 阶段 | `zypi` 改用 Rust 引擎 | 提案；仅当第 2 阶段的结论为“是”时开始 |
 | 第 4 阶段 | 远程中继与移动端应用 | 提案 |

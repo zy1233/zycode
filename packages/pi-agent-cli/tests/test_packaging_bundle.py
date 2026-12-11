@@ -314,3 +314,90 @@ def test_iter_bundle_files_symlinks(tmp_path: Path) -> None:
     os.symlink(outside, bundle / "_internal" / "leak")
     with pytest.raises(ValueError, match="outside bundle directory"):
         build_mod._iter_bundle_files(bundle)
+
+
+def test_a_bundle_carries_pi_rust_when_given(tmp_path: Path) -> None:
+    # `pi-rust` is the default engine of an interactive `zypi`; `zycode-agent` stays for `-p`,
+    # `--setup` and `ZYCODE_ENGINE=python`.
+    agent_dir = _make_onedir_agent(tmp_path)
+    archive = build_mod.pack(agent_dir, tmp_path / "dist", "linux-x86_64", "1.2.3")
+    tui = tmp_path / "zypi"
+    tui.write_bytes(b"tui-bin")
+    rust = tmp_path / "pi-rust-linux-x86_64"
+    rust.write_bytes(b"rust-agent")
+
+    bundle = build_mod.bundle_from_agent_archive(
+        tui, archive, tmp_path / "out", "linux-x86_64", "1.2.3", rust
+    )
+
+    with tarfile.open(bundle, "r:gz") as tf:
+        names = set(tf.getnames())
+        assert {"zypi", "zycode-agent", "pi-rust", "_internal/libexample.so"} <= names
+        assert tf.getmember("pi-rust").mode == 0o755
+    assert _read_member(bundle, "pi-rust") == b"rust-agent"
+
+
+def test_a_windows_bundle_carries_pi_rust_exe(tmp_path: Path) -> None:
+    agent_zip = tmp_path / "zycode-agent-windows-x86_64-1.0.0.zip"
+    with zipfile.ZipFile(agent_zip, "w") as zf:
+        zf.writestr("zycode-agent.exe", b"agent-payload")
+    tui = tmp_path / "zypi-windows-x86_64.exe"
+    tui.write_bytes(b"tui-bin")
+    rust = tmp_path / "pi-rust-windows-x86_64.exe"
+    rust.write_bytes(b"rust-agent")
+
+    bundle = bundle_from_agent_archive(
+        tui, agent_zip, tmp_path / "out", "windows-x86_64", "1.0.0", rust
+    )
+
+    with zipfile.ZipFile(bundle) as zf:
+        assert set(zf.namelist()) == {"zypi.exe", "zycode-agent.exe", "pi-rust.exe"}
+        assert zf.read("pi-rust.exe") == b"rust-agent"
+
+
+def test_a_missing_pi_rust_program_stops_the_bundle(tmp_path: Path) -> None:
+    tui = tmp_path / "zypi"
+    tui.write_bytes(b"tui-bin")
+    agent = tmp_path / "zycode-agent"
+    agent.write_bytes(b"agent")
+
+    with pytest.raises(FileNotFoundError, match="pi-rust program not found"):
+        pack_bundle(tui, agent, tmp_path / "out", "linux-x86_64", "1.0.0", tmp_path / "nope")
+
+
+def test_cli_puts_pi_rust_in_the_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The command that `.github/workflows/agent-binaries.yml` runs for a release after 1.5.0.
+    program = tmp_path / "zycode-agent"
+    program.write_bytes(b"agent-payload")
+    archives = tmp_path / "archives"
+    archives.mkdir()
+    agent_archive = build_mod.pack(program, archives, "darwin-aarch64", "1.0.0")
+    tui_bin = tmp_path / "zypi"
+    tui_bin.write_bytes(b"tui-payload")
+    rust = tmp_path / "pi-rust-macos-arm64"
+    rust.write_bytes(b"rust-agent")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build.py",
+            "--bundle-from-archive",
+            str(agent_archive),
+            "--tui-binary",
+            str(tui_bin),
+            "--rust-agent-binary",
+            str(rust),
+            "--target",
+            "darwin-aarch64",
+            "--version",
+            "1.0.0",
+            "--out",
+            str(archives),
+        ],
+    )
+
+    build_mod.main()
+
+    bundle = archives / "zycode-darwin-aarch64-1.0.0.tar.gz"
+    assert _read_member(bundle, "pi-rust") == b"rust-agent"
+    assert _read_member(bundle, "zycode-agent") == b"agent-payload"

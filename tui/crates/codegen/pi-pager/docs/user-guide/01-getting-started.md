@@ -81,10 +81,20 @@ The command palette lists every key and every command. Press `Ctrl+P` when you d
 
 1. The `PI_AGENT_COMMAND` environment variable.
 2. `[agent].command` in `agent.toml`.
-3. The `PI_PYTHON` environment variable, only when it is set and not empty. `zypi` adds `-m pi_agent_cli` to it.
-4. `zycode-agent` (`zycode-agent.exe` on Windows): next to the `zypi` file (a symlink is followed), and then on `PATH`.
+3. The engine: the `ZYCODE_ENGINE` environment variable (`rust` or `python`), else `engine` in `[agent]` of `agent.toml`, else `python` when the `PI_PYTHON` environment variable is set and not empty, else `rust`.
+   - `rust` (the default): `pi-rust` (`pi-rust.exe` on Windows) next to the `zypi` file (a symlink is followed), and then on `PATH`. `ZYCODE_RUST_AGENT_BIN` names another file.
+   - `python`: with `PI_PYTHON`, `zypi` adds `-m pi_agent_cli` to it. Else `zycode-agent` (`zycode-agent.exe` on Windows) next to the `zypi` file, and then on `PATH`.
 
-There is no fall-back to `python`. If you installed the agent with `pip` and you use a `zypi` that is not in the bundle, set `PI_PYTHON` to the Python that has `pi-agent-cli-lc`.
+The bundle has `zypi`, `pi-rust` and `zycode-agent`. `zypi -p` and `zypi --setup` always use the Python agent (`zycode-agent`, or `PI_PYTHON`), because `pi-rust` has no such modes.
+
+`pi-rust` has no `workflow`, no `codemode` and no Python extensions. To use them, start `zypi` with `ZYCODE_ENGINE=python`, or write this in `~/.zycode/agent.toml`:
+
+```toml
+[agent]
+engine = "python"
+```
+
+There is no fall-back to `python`, and no fall-back from `pi-rust` to `zycode-agent`. If you installed the agent with `pip` and you use a `zypi` that is not in the bundle, set `PI_PYTHON` to the Python that has `pi-agent-cli-lc`.
 
 The agent writes its error output to `~/.zycode/logs/agent.stderr.log`. Read this file when the agent stops or does not answer.
 

@@ -398,12 +398,13 @@ fn refuse_interactive_flags(args: &PagerArgs) -> Option<i32> {
     Some(interactive_flags::REFUSED_EXIT_CODE)
 }
 
-/// Run `--setup` on the resolved ACP agent: choose a model and save its API key in the terminal.
+/// Run `--setup` on the Python ACP agent: choose a model and save its API key in the terminal.
+/// `pi-rust` has no `--setup`; it reads the `agent.toml` and `local.env` that this writes.
 fn dispatch_python_setup(args: &PagerArgs) -> Option<i32> {
     if args.version || args.command.is_some() || !args.setup {
         return None;
     }
-    let (program, mut agent_args) = pi_pager::acp::spawn::pi_agent_command();
+    let (program, mut agent_args) = pi_pager::acp::spawn::python_agent_command();
     agent_args.push("--setup".into());
     let home = pi_shell::util::grok_home::grok_home();
     match print_mode::agent_command(&program, &agent_args)
@@ -414,15 +415,16 @@ fn dispatch_python_setup(args: &PagerArgs) -> Option<i32> {
         Ok(status) => Some(status.code().unwrap_or(1)),
         Err(err) => {
             eprintln!(
-                "failed to spawn ACP agent {program:?} {agent_args:?}: {err}\n\
-                 Put zycode-agent next to zypi or on PATH, or set PI_AGENT_COMMAND or PI_PYTHON."
+                "failed to spawn ACP agent {program:?} {agent_args:?}: {err}\n{}",
+                pi_pager::acp::spawn::PYTHON_SPAWN_HINT
             );
             Some(1)
         }
     }
 }
 
-/// Phase 4 P3: `pi -p` is pure Python headless, not grok `run_headless`.
+/// Phase 4 P3: `pi -p` is pure Python headless, not grok `run_headless`. It stays on the Python
+/// agent when the interactive engine is `pi-rust`, which has no `-p`.
 fn dispatch_python_print(args: &PagerArgs) -> Option<i32> {
     if args.version || args.command.is_some() {
         return None;
@@ -443,7 +445,7 @@ fn run_python_print(args: &PagerArgs) -> i32 {
     for flag in print_mode::ignored_flags(args) {
         eprintln!("warning: {flag} has no effect with -p and was ignored");
     }
-    let (program, mut agent_args) = pi_pager::acp::spawn::pi_agent_command();
+    let (program, mut agent_args) = pi_pager::acp::spawn::python_agent_command();
     if let Some(prompt) = &args.single {
         agent_args.push("-p".into());
         agent_args.push(prompt.into());
@@ -481,8 +483,8 @@ fn run_python_print(args: &PagerArgs) -> i32 {
         Ok(status) => status.code().unwrap_or(1),
         Err(err) => {
             eprintln!(
-                "failed to spawn ACP agent {program:?} {agent_args:?}: {err}\n\
-                 Put zycode-agent next to zypi or on PATH, or set PI_AGENT_COMMAND or PI_PYTHON."
+                "failed to spawn ACP agent {program:?} {agent_args:?}: {err}\n{}",
+                pi_pager::acp::spawn::PYTHON_SPAWN_HINT
             );
             1
         }

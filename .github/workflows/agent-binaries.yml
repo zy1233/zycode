@@ -230,9 +230,14 @@ jobs:
           # and a bundle that fails below must not hold them back.
           gh release upload "$TAG" archives/zycode-agent-* --clobber
 
-          # A bundle is the zypi file of the release and the agent archive of the same platform.
+          # A bundle is the zypi file of the release and the agent archive of the same platform,
+          # and from the release after 1.5.0 also the pi-rust file of the release: pi-rust is the
+          # default engine of an interactive zypi, and zycode-agent stays for `zypi -p`,
+          # `zypi --setup` and ZYCODE_ENGINE=python.
           # The build.py of a tag from before the bundles has no --bundle-from-archive. That tag
           # gets no bundle, because this step is also the way to repair the release of an old tag.
+          # The build.py of a tag from before pi-rust became the default (1.5.0 and older) has no
+          # --rust-agent-binary, and its zypi starts zycode-agent: that bundle gets no pi-rust.
           help_text="$(python3 packaging/agent/build.py --help)"
           case "$help_text" in
             *--bundle-from-archive*) bundles=yes ;;
@@ -240,6 +245,10 @@ jobs:
               bundles=no
               echo "::notice::build.py of $TAG has no --bundle-from-archive, so this tag gets no bundles."
               ;;
+          esac
+          case "$help_text" in
+            *--rust-agent-binary*) with_rust=yes ;;
+            *) with_rust=no ;;
           esac
 
           if [ "$bundles" = yes ]; then
@@ -249,10 +258,13 @@ jobs:
             # Without a bundle, the download links in the README and on the web site give a 404,
             # and the run would still be green.
             # Windows: the agent archive and the bundle are .zip files (build.py), and the
-            # bundle holds zypi.exe and zycode-agent.exe.
-            for pair in "zypi-linux-x86_64:linux-x86_64" "zypi-linux-aarch64:linux-aarch64" "zypi-macos-arm64:darwin-aarch64" "zypi-windows-x86_64.exe:windows-x86_64"; do
-              asset="${pair%%:*}"
-              target="${pair##*:}"
+            # bundle holds zypi.exe, zycode-agent.exe and pi-rust.exe.
+            # Each entry: the zypi file, the target of the agent archive, the pi-rust file.
+            for entry in "zypi-linux-x86_64:linux-x86_64:pi-rust-linux-x86_64" "zypi-linux-aarch64:linux-aarch64:pi-rust-linux-aarch64" "zypi-macos-arm64:darwin-aarch64:pi-rust-macos-arm64" "zypi-windows-x86_64.exe:windows-x86_64:pi-rust-windows-x86_64.exe"; do
+              asset="${entry%%:*}"
+              rest="${entry#*:}"
+              target="${rest%%:*}"
+              rust_asset="${rest#*:}"
               ext=tar.gz
               case "$target" in windows-*) ext=zip ;; esac
               tui_bin="tui-downloads/$asset"
@@ -268,9 +280,19 @@ jobs:
               [ -f "$tui_bin" ] || { echo "::error::The release $TAG has no file $asset."; exit 1; }
               [ -f "$agent_archive" ] || { echo "::error::There is no agent archive $agent_archive."; exit 1; }
               chmod +x "$tui_bin"
+              rust_args=()
+              if [ "$with_rust" = yes ]; then
+                # The zypi of this tag starts pi-rust by default, so a bundle without it would
+                # not start: a missing pi-rust file stops the step.
+                gh release download "$TAG" -p "$rust_asset" -D tui-downloads
+                [ -f "tui-downloads/$rust_asset" ] || { echo "::error::The release $TAG has no file $rust_asset."; exit 1; }
+                chmod +x "tui-downloads/$rust_asset"
+                rust_args=(--rust-agent-binary "tui-downloads/$rust_asset")
+              fi
               python3 packaging/agent/build.py \
                 --bundle-from-archive "$agent_archive" \
                 --tui-binary "$tui_bin" \
+                "${rust_args[@]}" \
                 --target "$target" \
                 --version "$VERSION" \
                 --out archives
