@@ -2389,7 +2389,16 @@ impl MockWorker {
                 .emit(SessionEventKind::TextDelta { delta: msg.clone() })
                 .await;
             msg
-        } else if let Some(body) = text.strip_prefix("/slow ") {
+        } else if let Some((body, await_steer)) = text
+            .strip_prefix("/slow ")
+            .map(|b| (b, false))
+            .or_else(|| text.strip_prefix("/await-steer ").map(|b| (b, true)))
+        {
+            // `/slow`: four steps of 80 ms, then the steers that came in the meantime.
+            // `/await-steer`: the same, but after the first step the turn waits (up to 10 s)
+            // until a steer is pending or a cancel comes. A test that steers this turn does not
+            // depend on how fast it is: 320 ms is too short for a debug build of the desktop
+            // app on a loaded CI runner (ADE E2E 1 on macOS).
             let body = body.trim();
             let mut acc = String::new();
             for step in 1..=4u8 {
@@ -2401,6 +2410,16 @@ impl MockWorker {
                 self.bus
                     .emit(SessionEventKind::TextDelta { delta: piece })
                     .await;
+                if await_steer && step == 1 {
+                    for _ in 0..1000 {
+                        if self.cancel_requested.load(Ordering::SeqCst)
+                            || self.bus.pending_steer_count().await > 0
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(80)).await;
             }
             // Announce any queued steers gathered while busy.
@@ -2702,6 +2721,79 @@ mod tests {
             steers,
         )
         .await;
+    }
+
+    /// `/await-steer` keeps its turn busy until a steer comes, however late, and then takes
+    /// the steer into the turn. ADE E2E 1 steers this turn: with `/slow` (320 ms) a debug
+    /// build on a loaded macOS runner sometimes missed the busy turn or steered too late.
+    #[tokio::test]
+    async fn the_mock_await_steer_turn_waits_for_a_late_steer() {
+        let bus = Arc::new(steer_bus());
+        let mock = MockWorker::new(Arc::clone(&bus));
+        let turn = tokio::spawn({
+            let mock = Arc::clone(&mock);
+            async move {
+                mock.submit_prompt("/await-steer build".to_owned(), None)
+                    .await
+            }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !bus.is_busy().await {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the turn starts");
+        // Longer than the whole `/slow` turn.
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        assert!(bus.is_busy().await, "the turn waits for the steer");
+
+        let answer = mock
+            .steer("st-late".to_owned(), "check docs too".to_owned())
+            .await
+            .unwrap();
+        assert!(answer.queued);
+        let stop = tokio::time::timeout(std::time::Duration::from_secs(5), turn)
+            .await
+            .expect("the turn ends after the steer")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stop, "end_turn");
+        let snap = bus.snapshot().await;
+        assert!(!bus.is_busy().await);
+        assert!(snap.pending_steers.is_empty());
+        let reply = snap.committed_messages.last().unwrap();
+        assert_eq!(reply.role, "assistant");
+        assert!(
+            reply.text.contains("step 4: build")
+                && reply.text.contains("[steered: check docs too]"),
+            "{}",
+            reply.text
+        );
+    }
+
+    /// `/await-steer` does not wait for a steer after a cancel.
+    #[tokio::test]
+    async fn the_mock_await_steer_turn_ends_on_cancel() {
+        let bus = Arc::new(steer_bus());
+        let mock = MockWorker::new(Arc::clone(&bus));
+        let turn = tokio::spawn({
+            let mock = Arc::clone(&mock);
+            async move {
+                mock.submit_prompt("/await-steer build".to_owned(), None)
+                    .await
+            }
+        });
+        while !bus.is_busy().await {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        mock.cancel().await.unwrap();
+        let stop = tokio::time::timeout(std::time::Duration::from_secs(2), turn)
+            .await
+            .expect("the turn ends soon after the cancel")
+            .unwrap()
+            .unwrap();
+        assert_eq!(stop, "cancelled");
     }
 
     /// F3: the agent drops a steer at the end of its run before the daemon reads the answer
