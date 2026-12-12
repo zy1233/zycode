@@ -546,6 +546,10 @@ impl SessionBus {
         self.state.lock().await.meta.status != SessionStatus::Idle
     }
 
+    pub async fn pending_steer_count(&self) -> usize {
+        self.state.lock().await.pending_steers.len()
+    }
+
     pub async fn pending_approval_count(&self) -> usize {
         self.state.lock().await.pending_approvals.len()
     }

@@ -37,8 +37,10 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
           { timeout: 10000 },
         );
 
-        // 2. Trigger slow turn and send X9 mid-turn steer while status=busy.
-        await app.type("id:chat-composer", "/slow build");
+        // 2. Start a turn and send X9 mid-turn steer while status=busy. The mock's
+        // `/await-steer` turn stays busy until the steer reaches the daemon; a fixed-length
+        // turn (`/slow`, 320 ms) raced the UI on slow CI runners and made this test flaky.
+        await app.type("id:chat-composer", "/await-steer build");
         await app.press("id:chat-send-btn");
         await app.waitUntil(
           () => app.texts().some((t) => t.startsWith("status=busy |")),
