@@ -1633,6 +1633,71 @@ async fn usage_skills_and_commands_reach_the_client() {
     assert_eq!(client.close().await, 0);
 }
 
+/// X13 `pi/session/context`: the agent announces it, and it gives every part of the context
+/// with the skill in its own part, the turn's messages, the provider's count and the window
+/// (`test_context_breakdown.py` of `pi-python`).
+#[tokio::test]
+async fn the_context_breakdown_reaches_the_client() {
+    let (url, _requests) = fake_model(vec![reply_with_usage(
+        "done",
+        json!({"prompt_tokens": 300, "completion_tokens": 20, "total_tokens": 320}),
+    )])
+    .await;
+    let home = usage_home(&url, Some(1000));
+    let work = home.path().join("work");
+    std::fs::write(work.join("AGENTS.md"), "be kind").unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    let init = client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    assert_eq!(
+        init["result"]["_meta"]["pi/capabilities"]["contextBreakdown"],
+        json!(true)
+    );
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let before = client
+        .call("_pi/session/context", json!({"sessionId": session}))
+        .await;
+    let result = &before["result"];
+    assert_eq!(result["estimator"], "chars/4");
+    assert_eq!(result["size"], json!(1000));
+    assert!(result.get("used").is_none());
+    assert_eq!(result["prefixTokens"], result["estimatedTokens"]);
+    let part = |r: &Value, kind: &str| {
+        r["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["kind"] == kind)
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(part(result, "skills")["count"], json!(1));
+    assert_eq!(part(result, "context_files")["count"], json!(1));
+    assert!(part(result, "tool_definitions")["count"].as_u64().unwrap() >= 7);
+
+    prompt(&mut client, &session, "q").await;
+    let after = client
+        .call("_pi/session/context", json!({"sessionId": session}))
+        .await;
+    let result = &after["result"];
+    assert_eq!(result["used"], json!(320));
+    assert_eq!(
+        part(result, "user_messages"),
+        json!({"kind": "user_messages", "tokens": 1, "count": 1})
+    );
+    assert_eq!(
+        part(result, "assistant_text"),
+        json!({"kind": "assistant_text", "tokens": 1})
+    );
+    let refused = client.call("_pi/session/context", json!({})).await;
+    assert!(refused.get("error").is_some());
+    assert_eq!(client.close().await, 0);
+}
+
 /// A model with no window gets no `usage_update` (the agent does not guess a size); the
 /// response still has the usage. A prompt that is not a known skill goes as typed.
 #[tokio::test]

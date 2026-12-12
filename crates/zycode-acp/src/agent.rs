@@ -32,6 +32,7 @@ use crate::btw::{
 };
 use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, compaction_settings, load_config};
 use crate::context_usage::{
+    CONTEXT_BREAKDOWN_METHOD, context_breakdown, context_breakdown_result,
     estimated_context_tokens, prompt_usage, stored_context_tokens, turn_context_tokens,
     usage_update,
 };
@@ -613,6 +614,8 @@ impl Agent {
                 self.run_btw(run).await
             }
             "_pi/session/btw_cancel" => self.btw_cancel(&params),
+            // Register item X13.
+            "_pi/session/context" => self.context_breakdown(&params).await,
             other => Err(RpcError::method_not_found(other)),
         }
     }
@@ -678,9 +681,10 @@ impl Agent {
             },
             // One writer per chat (X11): `session_in_use`, and `pi/synced` replays.
             // X12: tool calls name their tool in `_meta["pi/toolName"]`.
-            // X9 steer and X10 `/btw`.
+            // X9 steer and X10 `/btw`. X13: `pi/session/context`, the parts of the context.
             "_meta": {"pi/capabilities": {
                 "steer": true, "btw": true, "singleWriter": true, "toolName": true,
+                "contextBreakdown": true,
             }},
         })
     }
@@ -1815,6 +1819,53 @@ impl Agent {
             token.cancel();
         }
         Ok(json!({"sessionId": id, "btwId": btw_id, "cancelled": true}))
+    }
+
+    /// X13 `pi/session/context`: the estimated tokens of each part of what the next model call
+    /// carries (`_handle_context_breakdown`). It reads and changes nothing, so it can run while
+    /// a turn runs. `used` is the last count of `usage_update`, `size` the model's window.
+    async fn context_breakdown(&self, params: &Value) -> RpcResult {
+        let id = trimmed_param(params, "sessionId", "session_id").ok_or_else(|| {
+            RpcError::invalid_params(
+                json!({"reason": "sessionId is required", "method": CONTEXT_BREAKDOWN_METHOD}),
+            )
+        })?;
+        let state = self.session(&id)?;
+        // The tools of a turn (`run_turn`): the built-in ones, `pi-goal-x`, `pi-web-access`,
+        // then those of the MCP servers that are ready.
+        let mut tools = zycode_tools::coding_tools(&state.cwd);
+        tools.extend(state.goal.tools());
+        tools.extend(zycode_web::web_tools());
+        tools.extend(state.mcp.tools());
+        let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+        let kept = state.system_prompt.lock().await.clone();
+        let system_prompt = match kept {
+            Some(prompt) => prompt,
+            None => self
+                .build_system_prompt(&state, &tool_names)
+                .await
+                .map_err(|e| {
+                    RpcError::internal(format!("could not build the system prompt: {e}"))
+                })?,
+        };
+        let definitions: Vec<(String, String, Value)> = tools
+            .iter()
+            .map(|t| {
+                (
+                    t.name().to_string(),
+                    t.description().to_string(),
+                    t.parameters(),
+                )
+            })
+            .collect();
+        let messages = state.inner.lock().await.file.build_context().messages;
+        let parts = context_breakdown(&system_prompt, &definitions, &messages);
+        let used = *state.context_used.lock().unwrap();
+        let size = self
+            .config()
+            .choice(&state.model_id())
+            .and_then(|c| c.context_window);
+        Ok(context_breakdown_result(&id, &parts, used, size))
     }
 
     /// `_cancel_session_btw_tasks`: a closed or deleted session's side chats end.

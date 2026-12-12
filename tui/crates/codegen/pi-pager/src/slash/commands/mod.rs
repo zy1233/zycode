@@ -6,9 +6,10 @@
 //!
 //! The builtin set is the pi-python TUI's own: standard-ACP session commands
 //! (`/new`, `/resume`, `/quit`, `/model`) plus local chrome (`/help`,
-//! `/theme`, `/settings`, `/multiline`, `/home`). Everything else the agent
+//! `/theme`, `/settings`, `/multiline`, `/home`, `/context`). Everything else the agent
 //! offers arrives over ACP (`available_commands_update`) and is registered
 //! by [`CommandRegistry::set_acp_commands`](super::registry::CommandRegistry).
+pub(crate) mod context;
 pub(crate) mod effort_levels;
 pub(crate) mod exit;
 pub(crate) mod help;
@@ -32,6 +33,7 @@ pub fn builtin_commands() -> Vec<Arc<dyn SlashCommand>> {
         Arc::new(resume::ResumeCommand),
         Arc::new(theme::ThemeCommand),
         Arc::new(multiline::MultilineCommand),
+        Arc::new(context::ContextCommand),
         Arc::new(home::HomeCommand),
         Arc::new(help::HelpCommand),
         Arc::new(exit::ExitCommand),
@@ -96,6 +98,7 @@ mod tests {
             "multiline",
             "model",
             "home",
+            "context",
         ] {
             assert!(reg.get(name).is_some(), "/{name} should be registered");
         }

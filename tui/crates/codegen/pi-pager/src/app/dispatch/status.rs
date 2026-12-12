@@ -85,3 +85,32 @@ pub(super) fn dispatch_copy_session_id(app: &mut AppView, index: usize) -> Vec<E
     }
     vec![]
 }
+
+/// `/context` and a click on the context chip: ask the agent for its context part by part
+/// (`pi/session/context`, ACP extension X13). The answer lands as a block in scrollback through
+/// [`crate::app::actions::TaskResult::ContextBreakdownFetched`].
+pub(super) fn dispatch_show_context_breakdown(app: &mut AppView) -> Vec<Effect> {
+    let ActiveView::Agent(id) = app.active_view else {
+        return vec![];
+    };
+    let supported = app.pi_capabilities.context_breakdown;
+    let Some(agent) = app.agents.get_mut(&id) else {
+        return vec![];
+    };
+    if !supported {
+        agent.scrollback.push_block(RenderBlock::system(
+            "This agent does not report its context part by part.",
+        ));
+        return vec![];
+    }
+    let Some(session_id) = agent.session.session_id.clone() else {
+        agent
+            .scrollback
+            .push_block(RenderBlock::system("No active session yet."));
+        return vec![];
+    };
+    vec![Effect::FetchContextBreakdown {
+        agent_id: id,
+        session_id,
+    }]
+}

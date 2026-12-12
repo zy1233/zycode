@@ -4,6 +4,7 @@
 
 mod agent;
 mod btw;
+mod context_breakdown;
 mod context_info;
 pub(crate) mod markdown_content;
 pub mod mermaid_content;
@@ -16,6 +17,7 @@ mod user;
 
 pub use agent::AgentMessageBlock;
 pub use btw::BtwBlock;
+pub use context_breakdown::ContextBreakdownBlock;
 pub use context_info::ContextInfoBlock;
 pub use session_event::{SessionEvent, SessionEventBlock};
 pub use system::SystemMessageBlock;

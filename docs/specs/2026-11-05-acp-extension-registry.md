@@ -57,6 +57,7 @@ For an item that is in use and fails a rule, `docs/DESIGN.md` section 8.5 says: 
 | X10 | `pi/session/btw`, `pi/session/btw_cancel`, `pi/btw_update` | requests + notification | bidirectional | in use (Pre-Refactor spec 2026-11-26) |
 | X11 | One writer per chat: the error `session_in_use`, and `_meta["pi/synced"]` on the replay of what another process wrote | error data + key in `session/update` | agent to client | in use (2026-11-29; audit item RM-12) |
 | X12 | `_meta["pi/toolName"]`: the tool's own name | key in `tool_call` and in the `toolCall` of each tool `session/request_permission` (not the project-trust question) | agent to client | in use (2026-12-05; AHP host, phase H0) |
+| X13 | `pi/session/context`: the context of the next model call, part by part | request | client to agent | in use (2026-12-12; `docs/specs/2026-12-12-context-breakdown.md`) |
 
 Registered in another spec: the terminal login (`clientCapabilities.auth.terminal`, `_meta["terminal-auth"]`, the authentication method `pi-setup`). Zed defines the first two. The spec `docs/specs/2026-10-28-acp-terminal-auth-setup-design.md` (section 3.2) describes all three. They are not repeated here.
 
@@ -198,6 +199,15 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 - **Tests.** `test_acp_agent.py` (`test_tool_calls_carry_the_tool_name_in_meta`, `test_project_event_bash_lifecycle_terminal_meta`, `test_project_message_replay_bash`), `test_steer_and_btw.py` (the capability), `crates/zycode-acp/tests/stdio_tools.rs`, `crates/zycode-ahp` unit tests, `crates/zycode-daemon/tests/ahp_endpoint.rs`.
 - **Status.** In use. Rule 1: ACP v1 has no tool-name field. Rule 4: one constant in `zycode-protocol`, next to the daemon's wire types. Rule 5: announced in `initialize`; a client that does not know the key ignores it.
 
+### X13. `pi/session/context` (the context, part by part)
+
+- **Capability.** Announced by the agent in the `initialize` response: `_meta["pi/capabilities"]["contextBreakdown"] = true`. The client sends nothing for it.
+- **Wire.** Request, client to agent: `pi/session/context` (wire `_pi/session/context`). Params: `{"sessionId": string}`. Result: `{"sessionId": string, "estimator": "chars/4", "parts": [{"kind": string, "tokens": number, "count"?: number}], "estimatedTokens": number, "prefixTokens": number, "used"?: number, "size"?: number}`. `parts` has the ten kinds in this order: `system_prompt`, `context_files`, `skills`, `tool_definitions`, `user_messages`, `assistant_text`, `reasoning`, `tool_calls`, `tool_results`, `summaries`. `count` is there for `context_files`, `skills`, `tool_definitions`, `user_messages`, `tool_calls`, `tool_results` and `summaries`. `estimatedTokens` is the sum of the parts; `prefixTokens` is the sum of the first four (the stable prefix). `used` is the count of the last `usage_update` (absent before the first reply); `size` is the declared context window (absent when the model has none). A request with no `sessionId`, or with a session the agent does not know, is answered with the error `-32602`.
+- **Effect.** None. The agent reads what its next model call would carry (the system prompt as the turn would build it, the active tools, the messages of the session's current branch) and counts it with the 4-characters-per-token estimate that compaction uses. It writes nothing and sends no `session/update`. A client may send it while a turn runs.
+- **Sent by / Read by.** Python agent: `_handle_context_breakdown` in `agent.py`, `context_breakdown` and `split_system_prompt` in `context_usage.py`, `AgentHarness.snapshot_request_context`. Rust agent (`pi-rust`): `context_breakdown` in `crates/zycode-acp/src/agent.rs` and `crates/zycode-acp/src/context_usage.rs`. Rust types: `pi-acp-lib/src/extensions/context.rs`. Pager: `/context` and a click on the context chip (`Effect::FetchContextBreakdown`), drawn by `scrollback/blocks/context_breakdown.rs`. VS Code and the desktop app do not send it yet.
+- **Tests.** `packages/pi-agent-cli/tests/test_context_breakdown.py`, `test_steer_and_btw.py` (the capability), `crates/zycode-acp/src/context_usage.rs` unit tests (the same numbers as the Python tests), `crates/zycode-acp/tests/stdio_tools.rs`, `tests/conformance/acp` (also against `pi-rust`), `pi-acp-lib` unit tests, the pager's `app/acp_handler/tests/context_breakdown.rs` and the block's unit tests.
+- **Status.** In use. Meets all five admission rules.
+
 ## 4. The admission check
 
 Each cell says how the item stands against the five rules. "Harmless" means: a client that does not know the item ignores it, and the agent works without it.
@@ -216,6 +226,7 @@ Each cell says how the item stands against the five rules. "Harmless" means: a c
 | X10 | meets: ACP v1 has no ephemeral read-only side-chat channel | yes | yes | yes (`extensions/btw.rs`) | negotiated (`_meta["pi/capabilities"]["btw"]`); harmless |
 | X11 | meets: ACP has no notion of a writer of a session | yes | yes | no Rust party | announced (`_meta["pi/capabilities"]["singleWriter"]`); harmless (a readable error; replays are X5 history) |
 | X12 | meets: ACP v1 has no tool-name field | yes | yes | yes (`ACP_TOOL_NAME_META` in `zycode-protocol`) | announced (`_meta["pi/capabilities"]["toolName"]`); harmless |
+| X13 | meets: ACP's `usage_update` carries one total (`used`, `size`), with no parts | yes | yes | yes (`extensions/context.rs`) | announced (`_meta["pi/capabilities"]["contextBreakdown"]`); harmless (a request only the client sends) |
 
 Result. Four items fail rule 1 (X1, X4, X7, X8). Each of them has a decision that keeps it (section 3). Six items have a Rust party (X1, X2, X4, X5, X7, X8) and none of them has its type in `pi-acp-lib`. No item is negotiated in `initialize`: the `initialize` response of the agent has no `_meta` (plan item 1.P5). Rule 3 is met by this document. The owner decided on 2026-11-05 that rules 4 and 5 apply to new items only (section 7), so the gap in rules 4 and 5 does not change any item.
 

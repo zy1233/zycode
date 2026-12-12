@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Standard ACP + X9 steer + X10 /btw wire contract specification (shared by pi-python and pi-rust).",
+  "description": "Standard ACP + X9 steer + X10 /btw + X13 context breakdown wire contract specification (shared by pi-python and pi-rust).",
   "registry_ref": "docs/specs/2026-11-05-acp-extension-registry.md",
   "extensions": {
     "X9_steer": {
@@ -27,6 +27,36 @@
       "max_history_utf8_bytes": 32768,
       "must_not_mutate_main_jsonl": true,
       "opt_in_command_broadcast_only": true
+    },
+    "X13_context_breakdown": {
+      "capability_key": "pi/capabilities",
+      "capability_flag": "contextBreakdown",
+      "request_method": "pi/session/context",
+      "wire_request_method": "_pi/session/context",
+      "estimator": "chars/4",
+      "parts": [
+        "system_prompt",
+        "context_files",
+        "skills",
+        "tool_definitions",
+        "user_messages",
+        "assistant_text",
+        "reasoning",
+        "tool_calls",
+        "tool_results",
+        "summaries"
+      ],
+      "prefix_parts": 4,
+      "counted_parts": [
+        "context_files",
+        "skills",
+        "tool_definitions",
+        "user_messages",
+        "tool_calls",
+        "tool_results",
+        "summaries"
+      ],
+      "must_not_mutate_main_jsonl": true
     }
   }
 }

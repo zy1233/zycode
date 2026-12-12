@@ -14,7 +14,7 @@ use pi_pager_diff::DiffHunk;
 
 use super::blocks::mermaid_content::DiagramAffordance;
 use super::blocks::{
-    AgentMessageBlock, BtwBlock, ContextInfoBlock, EditToolCallBlock,
+    AgentMessageBlock, BtwBlock, ContextBreakdownBlock, ContextInfoBlock, EditToolCallBlock,
     ExecuteToolCallBlock, LineRange, ListDirToolCallBlock, OtherToolCallBlock, ReadToolCallBlock,
     SearchFileMatch, SearchToolCallBlock, SessionEvent, SessionEventBlock, SystemMessageBlock,
     ThinkingBlock, ToolCallBlock, UserPromptBlock,
@@ -386,6 +386,8 @@ pub enum RenderBlock {
     Btw(BtwBlock),
     /// `/context` snapshot with categorical bar + breakdown.
     ContextInfo(ContextInfoBlock),
+    /// `/context` part-by-part view of what the next model call carries (X13).
+    ContextBreakdown(ContextBreakdownBlock),
 }
 
 /// Delegate a method call to the inner block variant.
@@ -401,6 +403,7 @@ macro_rules! delegate_block {
             RenderBlock::SessionEvent(b) => b.$method($($arg),*),
             RenderBlock::Btw(b) => b.$method($($arg),*),
             RenderBlock::ContextInfo(b) => b.$method($($arg),*),
+            RenderBlock::ContextBreakdown(b) => b.$method($($arg),*),
         }
     };
 }
@@ -765,6 +768,13 @@ impl RenderBlock {
         RenderBlock::ContextInfo(ContextInfoBlock::new(snapshot, model))
     }
 
+    /// Create a `/context` part-by-part block from a `pi/session/context` response.
+    pub fn context_breakdown(
+        snapshot: pi_acp_lib::extensions::context::ContextBreakdownResponse,
+    ) -> Self {
+        RenderBlock::ContextBreakdown(ContextBreakdownBlock::new(snapshot))
+    }
+
     /// Create a session event block.
     pub fn session_event(event: SessionEvent) -> Self {
         RenderBlock::SessionEvent(SessionEventBlock::new(event))
@@ -929,7 +939,8 @@ impl RenderBlock {
             RenderBlock::Thinking(_) => Some(theme.accent_thinking),
             RenderBlock::System(_)
             | RenderBlock::SessionEvent(_)
-            | RenderBlock::ContextInfo(_) => None,
+            | RenderBlock::ContextInfo(_)
+            | RenderBlock::ContextBreakdown(_) => None,
             RenderBlock::Btw(_) => Some(theme.accent_plan),
             RenderBlock::Stub(block) => Some(block.accent_color),
         }
@@ -1050,6 +1061,7 @@ impl RenderBlock {
                 Some(b.content().rendered_plain_text()),
             ]),
             RenderBlock::ContextInfo(b) => join_searchable([Some(b.model.clone())]),
+            RenderBlock::ContextBreakdown(_) => None,
             RenderBlock::ToolCall(tc) => tc.searchable_text(),
         }
     }

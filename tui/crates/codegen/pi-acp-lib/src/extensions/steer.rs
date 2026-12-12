@@ -26,6 +26,9 @@ pub struct PiCapabilities {
     pub steer: bool,
     #[serde(default)]
     pub btw: bool,
+    /// `pi/session/context` (X13): the agent reports its context part by part.
+    #[serde(default, rename = "contextBreakdown")]
+    pub context_breakdown: bool,
 }
 
 impl PiCapabilities {
@@ -41,6 +44,10 @@ impl PiCapabilities {
         Self {
             steer: caps.get("steer").and_then(|v| v.as_bool()).unwrap_or(false),
             btw: caps.get("btw").and_then(|v| v.as_bool()).unwrap_or(false),
+            context_breakdown: caps
+                .get("contextBreakdown")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
         }
     }
 }
@@ -105,15 +112,17 @@ mod tests {
             PiCapabilities::from_meta(Some(&empty)),
             PiCapabilities::default()
         );
-        let full = json!({ "pi/capabilities": { "steer": true, "btw": true } })
-            .as_object()
-            .unwrap()
-            .clone();
+        let full =
+            json!({ "pi/capabilities": { "steer": true, "btw": true, "contextBreakdown": true } })
+                .as_object()
+                .unwrap()
+                .clone();
         assert_eq!(
             PiCapabilities::from_meta(Some(&full)),
             PiCapabilities {
                 steer: true,
-                btw: true
+                btw: true,
+                context_breakdown: true,
             }
         );
     }

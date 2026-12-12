@@ -223,6 +223,9 @@ pub enum Action {
         session_id: acp::SessionId,
         btw_id: String,
     },
+    /// Ask the agent for its context part by part (`pi/session/context`, X13) and show it in
+    /// scrollback. A click on the context chip sends this; `/context` takes the same path.
+    ShowContextBreakdown,
     /// Cycle session mode (Shift+Tab): Normal → Plan → Auto → Always-Approve →
     /// Normal (Auto skipped when the feature gate is off).
     /// Plan mode sends a signal to the shell; always-approve is local.
@@ -1035,6 +1038,11 @@ pub enum Effect {
         session_id: acp::SessionId,
         btw_id: String,
     },
+    /// Ask for the context part by part (`pi/session/context`, X13).
+    FetchContextBreakdown {
+        agent_id: AgentId,
+        session_id: acp::SessionId,
+    },
 }
 /// Result from a completed async [`Effect`].
 ///
@@ -1238,6 +1246,11 @@ pub enum TaskResult {
     },
     /// Result of `Effect::CancelBtw` (fire-and-forget).
     BtwCancelComplete,
+    /// Result of `Effect::FetchContextBreakdown`.
+    ContextBreakdownFetched {
+        agent_id: AgentId,
+        result: Result<pi_acp_lib::extensions::context::ContextBreakdownResponse, String>,
+    },
 }
 #[cfg(test)]
 mod tests {

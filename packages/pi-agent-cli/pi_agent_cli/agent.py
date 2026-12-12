@@ -87,6 +87,9 @@ from pi_agent_cli.config import (
     load_local_env,
 )
 from pi_agent_cli.context_usage import (
+    CONTEXT_BREAKDOWN_METHOD,
+    context_breakdown,
+    context_breakdown_result,
     estimated_context_tokens,
     prompt_usage,
     stored_context_tokens,
@@ -342,6 +345,8 @@ class PiAcpAgent(Agent):
                     "singleWriter": True,
                     # X12: tool calls name their tool in ``_meta["pi/toolName"]``.
                     "toolName": True,
+                    # X13: ``pi/session/context``, the tokens of each part of the context.
+                    "contextBreakdown": True,
                 }
             },
         )
@@ -774,7 +779,32 @@ class PiAcpAgent(Agent):
             return await self._handle_btw(params)
         if method == "pi/session/btw_cancel":
             return await self._handle_btw_cancel(params)
+        if method == CONTEXT_BREAKDOWN_METHOD:
+            return await self._handle_context_breakdown(params)
         raise RequestError.method_not_found(method)
+
+    async def _handle_context_breakdown(self, params: dict[str, Any]) -> dict[str, Any]:
+        """X13 ``pi/session/context``: the estimated tokens of each part of the context.
+
+        It reads what the next model call would carry and changes nothing, so it can run while
+        a turn runs. ``used`` is the last count that ``usage_update`` sent, ``size`` the window
+        of the model (``context_usage.context_breakdown_result``).
+        """
+        session_id_raw = params.get("sessionId", params.get("session_id"))
+        if not isinstance(session_id_raw, str) or not session_id_raw.strip():
+            raise RequestError.invalid_params(
+                {"reason": "sessionId is required", "method": CONTEXT_BREAKDOWN_METHOD}
+            )
+        session_id = session_id_raw.strip()
+        harness = self._require_harness(session_id)
+        request = await harness.snapshot_request_context()
+        parts = context_breakdown(request.system_prompt, request.tools, request.messages)
+        return context_breakdown_result(
+            session_id,
+            parts,
+            used=self._context_used.get(session_id),
+            size=self._current_choice(session_id).context_window,
+        )
 
     def _cancel_session_btw_tasks(self, session_id: str) -> None:
         keys = [key for key in self._btw_tasks if key[0] == session_id]

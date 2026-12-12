@@ -475,6 +475,7 @@ pub(crate) fn dispatch(action: Action, app: &mut AppView) -> Vec<Effect> {
                 after: crate::app::actions::AfterSessionDelete::Stay,
             }]
         }
+        Action::ShowContextBreakdown => super::status::dispatch_show_context_breakdown(app),
         Action::CancelBtw { session_id, btw_id } => {
             vec![Effect::CancelBtw { session_id, btw_id }]
         }

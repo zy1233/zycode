@@ -41,6 +41,7 @@ pub(crate) const PI_STANDARD_SLASH_NAMES: &[&str] = &[
     "multiline",
     "model",
     "home",
+    "context",
 ];
 
 /// Source of a command in the registry. Used for precedence and replacement.

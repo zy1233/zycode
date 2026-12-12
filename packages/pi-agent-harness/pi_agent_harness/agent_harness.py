@@ -1472,6 +1472,26 @@ class AgentHarness:
             thinking_level=self.thinking_level,
         )
 
+    async def snapshot_request_context(self) -> AgentContext:
+        """Read-only snapshot of what the next model call carries: the system prompt, the
+        messages of the branch and the active tools (the parts of the context breakdown).
+
+        Like ``snapshot_context_for_btw``, it takes no lock and writes nothing. The extensions'
+        ``context`` hooks can still change the messages before a real call; this is the
+        session's own view.
+        """
+        context = await self.session.build_context()
+        active_tools = [self._tools[name] for name in self.active_tool_names if name in self._tools]
+        if self._cached_system_prompt is not None:
+            system_prompt = self._cached_system_prompt
+        else:
+            system_prompt = await self._compute_system_prompt(active_tools)
+        return AgentContext(
+            system_prompt=system_prompt,
+            messages=list(context.messages),
+            tools=active_tools,
+        )
+
     async def _create_turn_state(self) -> _TurnState:
         context = await self.session.build_context()
         metadata = await self.session.get_metadata()

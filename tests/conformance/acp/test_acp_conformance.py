@@ -1,4 +1,4 @@
-"""ACP wire + X9 steer + X10 /btw stdio conformance suite (Phase 0).
+"""ACP wire + X9 steer + X10 /btw + X13 context breakdown stdio conformance suite (Phase 0).
 
 Drives any stdio ACP agent over real JSON-RPC stdio. Set ``PI_ACP_CONTRACT_COMMAND``
 to test another implementation (e.g. ``zycode-agent`` or future ``pi-rust``).
@@ -188,3 +188,36 @@ async def test_x10_btw_zero_jsonl_pollution_and_opt_in_isolation(tmp_path: Path)
         )
         assert res.stop_reason == "end_turn"
         assert list((other_home / "sessions").rglob("*.jsonl")) == []
+
+
+async def test_x13_context_breakdown_shape(tmp_path: Path) -> None:
+    """X13: every part in the contract's order, the counts, the sums, and no write."""
+    x13 = CONTRACT["extensions"]["X13_context_breakdown"]
+    async with _running_agent(tmp_path) as (conn, _client, _proc):
+        init = await _wire(conn.initialize(protocol_version=PROTOCOL_VERSION))
+        pi_caps = (init.field_meta or {}).get(x13["capability_key"], {})
+        assert pi_caps.get(x13["capability_flag"]) is True
+        created = await _wire(conn.new_session(cwd=str(tmp_path), mcp_servers=[]))
+        sid = created.session_id
+        await _wire(conn.prompt(session_id=sid, prompt=[text_block("conformance hi")]))
+        sessions = sorted(p for p in tmp_path.rglob("*.jsonl") if "sessions" in p.parts)
+        before = [p.read_bytes() for p in sessions]
+
+        result = await _wire(conn.ext_method(x13["request_method"], {"sessionId": sid}))
+
+        assert result["sessionId"] == sid
+        assert result["estimator"] == x13["estimator"]
+        assert [row["kind"] for row in result["parts"]] == x13["parts"]
+        for row in result["parts"]:
+            assert isinstance(row["tokens"], int) and row["tokens"] >= 0
+            assert ("count" in row) == (row["kind"] in x13["counted_parts"])
+        tokens = [row["tokens"] for row in result["parts"]]
+        assert result["estimatedTokens"] == sum(tokens)
+        assert result["prefixTokens"] == sum(tokens[: x13["prefix_parts"]])
+        by_kind = {row["kind"]: row for row in result["parts"]}
+        assert by_kind["user_messages"]["count"] == 1
+        assert by_kind["assistant_text"]["tokens"] > 0
+        assert by_kind["tool_definitions"]["count"] > 0
+        assert [p.read_bytes() for p in sessions] == before
+        with pytest.raises(RequestError):
+            await _wire(conn.ext_method(x13["request_method"], {}))

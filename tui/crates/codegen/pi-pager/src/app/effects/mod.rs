@@ -921,6 +921,35 @@ pub(crate) fn execute(
                 TaskResult::BtwCancelComplete
             });
         }
+        Effect::FetchContextBreakdown {
+            agent_id,
+            session_id,
+        } => {
+            let tx = acp_tx.clone();
+            tasks.spawn(async move {
+                let req = pi_acp_lib::extensions::context::ContextBreakdownRequest {
+                    session_id: session_id.0.to_string(),
+                };
+                let result = match serde_json::value::to_raw_value(&req) {
+                    Ok(raw) => {
+                        let ext = acp::ExtRequest::new(
+                            pi_acp_lib::extensions::context::CONTEXT_METHOD,
+                            raw.into(),
+                        );
+                        match acp_send(ext, &tx).await {
+                            Ok(resp) => serde_json::to_value(&resp)
+                                .and_then(serde_json::from_value::<
+                                    pi_acp_lib::extensions::context::ContextBreakdownResponse,
+                                >)
+                                .map_err(|e| sanitize_user_error(&e.to_string())),
+                            Err(error) => Err(sanitize_user_error(&error.to_string())),
+                        }
+                    }
+                    Err(error) => Err(sanitize_user_error(&error.to_string())),
+                };
+                TaskResult::ContextBreakdownFetched { agent_id, result }
+            });
+        }
     }
     (false, meta)
 }

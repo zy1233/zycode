@@ -2,6 +2,7 @@
 //! `_meta`). The pager decodes them; the types do not depend on any agent runtime.
 
 pub mod btw;
+pub mod context;
 mod feedback;
 mod image_normalize;
 pub mod notification;

@@ -12,10 +12,10 @@
 //! replaces it with a number of the provider. `cost` is never sent.
 
 use serde_json::{Map, Value, json};
-use zycode_core::{AssistantMessage, Message, StopReason, ToolResultMessage};
+use zycode_core::{AssistantMessage, ContentBlock, Message, StopReason, ToolResultMessage};
 use zycode_harness::compaction::{
     calculate_context_tokens, estimate_context_tokens, estimate_core_message_tokens,
-    estimate_message_tokens,
+    estimate_message_tokens, estimate_tokens, python_dumps_sorted,
 };
 use zycode_harness::{ContextMessage, Entry, build_session_context};
 
@@ -113,6 +113,196 @@ pub fn stored_context_tokens(branch: &[&Entry]) -> Option<u64> {
     ))
 }
 
+// ── The context breakdown: `pi/session/context` (ACP extension register X13) ───────────────
+//
+// The tokens of each part of the context, for a client that opens the context number. Every
+// number is an estimate (4 characters for 1 token, as compaction counts). The same code is in
+// `context_usage.py` of `pi-python`: keep the two the same. Record:
+// `docs/specs/2026-12-12-context-breakdown.md`.
+
+/// The extension request (wire name `_pi/session/context`).
+pub const CONTEXT_BREAKDOWN_METHOD: &str = "pi/session/context";
+/// How the parts are counted.
+pub const ESTIMATOR: &str = "chars/4";
+
+/// The parts, in the order a client shows them. The first four are the stable prefix of each
+/// request ([`PREFIX_PARTS`]).
+pub const CONTEXT_PARTS: [&str; 10] = [
+    "system_prompt",
+    "context_files",
+    "skills",
+    "tool_definitions",
+    "user_messages",
+    "assistant_text",
+    "reasoning",
+    "tool_calls",
+    "tool_results",
+    "summaries",
+];
+/// How many of [`CONTEXT_PARTS`] make the stable prefix.
+pub const PREFIX_PARTS: usize = 4;
+
+/// The parts that give a count too.
+fn is_counted(part: &str) -> bool {
+    matches!(
+        part,
+        "context_files"
+            | "skills"
+            | "tool_definitions"
+            | "user_messages"
+            | "tool_calls"
+            | "tool_results"
+            | "summaries"
+    )
+}
+
+const SKILLS_PREAMBLE: &str =
+    "The following skills provide specialized instructions for specific tasks.";
+
+/// Take the first `start` … `end` section out of `text`: `(section, rest)`. A `preamble` before
+/// `start` belongs to the section. With no complete section, nothing is taken.
+fn cut_section(text: &str, start: &str, end: &str, preamble: Option<&str>) -> (String, String) {
+    let Some(mut begin) = text.find(start) else {
+        return (String::new(), text.to_string());
+    };
+    let Some(finish) = text[begin..].find(end).map(|i| begin + i + end.len()) else {
+        return (String::new(), text.to_string());
+    };
+    if let Some(lead) = preamble.and_then(|p| text[..begin].rfind(p)) {
+        begin = lead;
+    }
+    (
+        text[begin..finish].to_string(),
+        format!("{}{}", &text[..begin], &text[finish..]),
+    )
+}
+
+/// The system prompt in three parts, `(part, text, count)`: the system prompt itself, the
+/// project instructions (the `<project_context>` block) and the skills (`<available_skills>`).
+pub fn split_system_prompt(system_prompt: &str) -> [(&'static str, String, u64); 3] {
+    let (files, rest) = cut_section(
+        system_prompt,
+        "<project_context>",
+        "</project_context>",
+        None,
+    );
+    let (skills, rest) = cut_section(
+        &rest,
+        "<available_skills>",
+        "</available_skills>",
+        Some(SKILLS_PREAMBLE),
+    );
+    let files_count = files.matches("<project_instructions ").count() as u64;
+    let skills_count = skills.matches("<skill>").count() as u64;
+    [
+        ("system_prompt", rest, 0),
+        ("context_files", files, files_count),
+        ("skills", skills, skills_count),
+    ]
+}
+
+/// The estimate of one tool definition: its name, its description and its JSON schema.
+pub fn tool_definition_tokens(name: &str, description: &str, parameters: &Value) -> u64 {
+    let schema = if parameters.is_null() {
+        String::new()
+    } else {
+        python_dumps_sorted(parameters)
+    };
+    estimate_tokens(name) + estimate_tokens(description) + estimate_tokens(&schema)
+}
+
+/// The tokens and the count of each part of one request, in [`CONTEXT_PARTS`] order.
+/// `tools` are `(name, description, parameters)`. A user message, a `!` command and a message
+/// of an extension are `user_messages`. A pure function: it runs on a saved session too.
+pub fn context_breakdown(
+    system_prompt: &str,
+    tools: &[(String, String, Value)],
+    messages: &[ContextMessage],
+) -> Vec<(&'static str, u64, u64)> {
+    let mut out: Vec<(&'static str, u64, u64)> = CONTEXT_PARTS.iter().map(|p| (*p, 0, 0)).collect();
+    let mut add = |part: &str, tokens: u64, count: u64| {
+        if let Some(row) = out.iter_mut().find(|r| r.0 == part) {
+            row.1 += tokens;
+            row.2 += count;
+        }
+    };
+    for (part, text, count) in split_system_prompt(system_prompt) {
+        add(part, estimate_tokens(&text), count);
+    }
+    for (name, description, parameters) in tools {
+        add(
+            "tool_definitions",
+            tool_definition_tokens(name, description, parameters),
+            1,
+        );
+    }
+    for message in messages {
+        match message {
+            ContextMessage::Core(Message::Assistant(a)) => {
+                for block in &a.content {
+                    match block {
+                        ContentBlock::Text { text } => {
+                            add("assistant_text", estimate_tokens(text), 0)
+                        }
+                        ContentBlock::Thinking { thinking, .. } => {
+                            add("reasoning", estimate_tokens(thinking), 0)
+                        }
+                        ContentBlock::ToolCall(call) => add(
+                            "tool_calls",
+                            estimate_tokens(&call.name)
+                                + estimate_tokens(&python_dumps_sorted(&call.arguments)),
+                            1,
+                        ),
+                        ContentBlock::Image { .. } => {}
+                    }
+                }
+            }
+            ContextMessage::Core(Message::ToolResult(_)) => {
+                add("tool_results", estimate_message_tokens(message), 1)
+            }
+            ContextMessage::CompactionSummary { .. } | ContextMessage::BranchSummary { .. } => {
+                add("summaries", estimate_message_tokens(message), 1)
+            }
+            _ => add("user_messages", estimate_message_tokens(message), 1),
+        }
+    }
+    out
+}
+
+/// The result of `pi/session/context`. `used` is the last count of `usage_update`, `size` the
+/// declared window; each is left out when there is none.
+pub fn context_breakdown_result(
+    session_id: &str,
+    parts: &[(&'static str, u64, u64)],
+    used: Option<u64>,
+    size: Option<u64>,
+) -> Value {
+    let rows: Vec<Value> = parts
+        .iter()
+        .map(|(part, tokens, count)| {
+            let mut row = json!({"kind": part, "tokens": tokens});
+            if is_counted(part) {
+                row["count"] = json!(count);
+            }
+            row
+        })
+        .collect();
+    let mut result = json!({
+        "sessionId": session_id,
+        "estimator": ESTIMATOR,
+        "parts": rows,
+        "estimatedTokens": parts.iter().map(|r| r.1).sum::<u64>(),
+        "prefixTokens": parts.iter().take(PREFIX_PARTS).map(|r| r.1).sum::<u64>(),
+    });
+    if let Some(used) = used {
+        result["used"] = json!(used);
+    }
+    if let Some(size) = size {
+        result["size"] = json!(size);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,5 +376,127 @@ mod tests {
             assert_eq!(branch[n].get("id").and_then(Value::as_str), Some(*id));
             assert_eq!(stored_context_tokens(&branch[..=n]), *count, "after {id}");
         }
+    }
+    const PROJECT: &str = "\n\n<project_context>\n\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"/r/AGENTS.md\">\nbe kind\n</project_instructions>\n\n<project_instructions path=\"/r/CLAUDE.md\">\nbe brief\n</project_instructions>\n\n</project_context>";
+
+    fn skills_block() -> String {
+        let skills: Vec<zycode_harness::skills::Skill> = ["alpha", "beta", "gamma"]
+            .iter()
+            .map(|name| zycode_harness::skills::Skill {
+                name: (*name).into(),
+                description: "does a thing".into(),
+                content: String::new(),
+                file_path: format!("/s/{name}/SKILL.md"),
+                disable_model_invocation: false,
+            })
+            .collect();
+        zycode_harness::skills::format_skills_for_system_prompt(&skills)
+    }
+
+    #[test]
+    fn the_system_prompt_is_cut_into_its_three_parts() {
+        let base = format!("You are an expert coding assistant.{}", "x".repeat(80));
+        let prompt = format!(
+            "{base}{PROJECT}\n\nGit status here{}\nCurrent working directory: /r",
+            skills_block()
+        );
+        let [
+            (_, rest, _),
+            (_, files, files_count),
+            (_, skills, skills_count),
+        ] = split_system_prompt(&prompt);
+        assert!(files.starts_with("<project_context>") && files.ends_with("</project_context>"));
+        assert_eq!(files_count, 2);
+        assert!(skills.starts_with("The following skills"));
+        assert!(skills.ends_with("</available_skills>"));
+        assert_eq!(skills_count, 3);
+        assert!(rest.starts_with(&base) && rest.contains("Git status here"));
+        assert!(!rest.contains("be kind") && !rest.contains("<skill>"));
+        assert_eq!(rest.len() + files.len() + skills.len(), prompt.len());
+    }
+
+    #[test]
+    fn a_prompt_with_no_blocks_is_all_system_prompt() {
+        let [(_, rest, _), (_, files, _), (_, skills, _)] =
+            split_system_prompt("base <project_context> never closed");
+        assert_eq!(rest, "base <project_context> never closed");
+        assert!(files.is_empty() && skills.is_empty());
+    }
+
+    /// The same messages and numbers as `test_the_messages_go_to_their_parts` of `pi-python`.
+    #[test]
+    fn the_messages_go_to_their_parts() {
+        let mut a = AssistantMessage::empty("api", "p", "m");
+        a.content.push(ContentBlock::Thinking {
+            thinking: "t".repeat(40),
+            signature: None,
+        });
+        a.content.push(ContentBlock::text("a".repeat(20)));
+        for (id, path) in [("c1", "x"), ("c2", "y")] {
+            a.content
+                .push(ContentBlock::ToolCall(zycode_core::ToolCall {
+                    id: id.into(),
+                    name: "read".into(),
+                    arguments: json!({"path": path}),
+                    thought_signature: None,
+                }));
+        }
+        a.stop_reason = StopReason::ToolUse;
+        let result = |id: &str| {
+            ContextMessage::Core(Message::ToolResult(ToolResultMessage {
+                tool_call_id: id.into(),
+                tool_name: "read".into(),
+                content: vec![ContentBlock::text("r".repeat(400))],
+                details: Value::Null,
+                is_error: false,
+                timestamp: 1,
+            }))
+        };
+        let messages = vec![
+            ContextMessage::CompactionSummary {
+                summary: "s".repeat(80),
+                tokens_before: 1,
+                timestamp: 1,
+            },
+            ContextMessage::Core(Message::User(zycode_core::UserMessage::text("u".repeat(8)))),
+            ContextMessage::Core(Message::Assistant(a)),
+            result("c1"),
+            result("c2"),
+        ];
+        let tools = vec![(
+            "read".to_string(),
+            "Read a file".to_string(),
+            json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+        )];
+        let parts = context_breakdown(&"p".repeat(40), &tools, &messages);
+        let get = |part: &str| {
+            let row = parts.iter().find(|r| r.0 == part).unwrap();
+            (row.1, row.2)
+        };
+        assert_eq!(parts.iter().map(|r| r.0).collect::<Vec<_>>(), CONTEXT_PARTS);
+        assert_eq!(get("system_prompt"), (10, 0));
+        // read (1) + "Read a file" (3) + the schema of 62 characters (16).
+        assert_eq!(get("tool_definitions"), (20, 1));
+        assert_eq!(get("summaries"), (20, 1));
+        assert_eq!(get("user_messages"), (2, 1));
+        assert_eq!(get("reasoning"), (10, 0));
+        assert_eq!(get("assistant_text"), (5, 0));
+        assert_eq!(get("tool_calls"), (2 * (1 + 4), 2));
+        assert_eq!(get("tool_results"), (200, 2));
+
+        let out = context_breakdown_result("s1", &parts, Some(1234), None);
+        assert_eq!(out["estimator"], "chars/4");
+        assert_eq!(out["estimatedTokens"], json!(277));
+        assert_eq!(out["prefixTokens"], json!(30));
+        assert_eq!(out["used"], json!(1234));
+        assert!(out.get("size").is_none());
+        assert_eq!(
+            out["parts"][0],
+            json!({"kind": "system_prompt", "tokens": 10})
+        );
+        assert_eq!(
+            out["parts"][3],
+            json!({"kind": "tool_definitions", "tokens": 20, "count": 1})
+        );
     }
 }

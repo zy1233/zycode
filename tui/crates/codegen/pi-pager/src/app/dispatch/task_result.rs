@@ -441,5 +441,19 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             vec![]
         }
         TaskResult::BtwCancelComplete => vec![],
+        TaskResult::ContextBreakdownFetched { agent_id, result } => {
+            match result {
+                Ok(snapshot) => {
+                    if let Some(agent) = app.agents.get_mut(&agent_id) {
+                        super::queue::push_and_page_flip(
+                            &mut agent.scrollback,
+                            RenderBlock::context_breakdown(snapshot),
+                        );
+                    }
+                }
+                Err(error) => app.show_toast(&format!("Context breakdown failed: {error}")),
+            }
+            vec![]
+        }
     }
 }

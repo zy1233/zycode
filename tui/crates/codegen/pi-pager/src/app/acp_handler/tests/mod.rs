@@ -621,4 +621,5 @@ mod session_routing;
 mod interactions;
 mod models;
 mod git_head;
+mod context_breakdown;
 mod steer_and_btw;
