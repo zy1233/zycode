@@ -1716,7 +1716,9 @@ async fn connect_inner(
 
     let connected = run_on_rt(async move { discover_or_spawn(opts).await }).await?;
     let hs = connected.handshake().clone();
+    let mut changes = connected.subscribe_sessions_changed();
     let client_arc = Arc::new(connected);
+    let pump_client = Arc::clone(&client_arc);
 
     this.with_mut(|state| {
         state.client = Some(client_arc);
@@ -1725,6 +1727,39 @@ async fn connect_inner(
         state.projections.clear();
         for generation in state.pump_generations.values_mut() {
             *generation = generation.wrapping_add(1);
+        }
+    });
+
+    // A session that another client opened or closed (the chat gateway, say): the TSX side
+    // refreshes its lists (`{ kind: "sessions_changed", session_id, change }`). The pump stops
+    // when this client is replaced or dropped.
+    let this_pump = this.clone();
+    spawn(async move {
+        loop {
+            let change = match changes.recv().await {
+                Ok(change) => Some(change),
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => None,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            };
+            let listeners = this_pump.with(|state| match &state.client {
+                Some(current) if Arc::ptr_eq(current, &pump_client) => {
+                    Some(state.listeners.clone())
+                }
+                _ => None,
+            });
+            let Some(listeners) = listeners else {
+                break;
+            };
+            // Missed ones (lagged): an empty id still asks for a refresh.
+            let payload = json!({
+                "kind": "sessions_changed",
+                "session_id": change.as_ref().map(|c| c.session_id.as_str()).unwrap_or(""),
+                "change": change.as_ref().map(|c| c.change.as_str()).unwrap_or("unknown"),
+            })
+            .to_string();
+            for cb in listeners {
+                cb.post(payload.clone());
+            }
         }
     });
 

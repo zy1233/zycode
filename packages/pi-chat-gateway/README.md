@@ -119,10 +119,17 @@ Rule 1 has a switch that only you can turn on. The other rules are fixed, not op
 2. **No project trust from the chat.** When the agent asks whether to trust the project (its
    extensions, saved workflows, prompt files or skills), the gateway answers no and tells you to
    trust the project on the machine (in `zypi` or VS Code). Trusting runs the project's code.
+   The agents of the chat never get `PI_TRUST_PROJECT_EXTENSIONS` (it trusts every project with
+   no question): the gateway drops it from their environment and logs a warning, and
+   `[gateway.agent_env]` may not set it. With the daemon backend this holds for a daemon that
+   the gateway starts; a daemon that runs already has the environment it was started with.
+   With the daemon backend the gateway does not answer at all, and a client on the machine
+   answers (see "The daemon backend").
 3. **Only the owner is heard**, and in a bound group the `users` listed there. Messages from
-   anyone else, or from another tenant, are dropped without an answer, except `/pair`, which
-   always gets one (whether the code worked). The owner pairs with a one-time code printed in the
-   machine's terminal.
+   anyone else, or from another tenant, are dropped without an answer. `/pair` is answered only
+   in a direct chat, and only while the platform has no owner (after that, only the owner gets
+   an answer). The owner pairs with a one-time code printed in the machine's terminal. Five wrong
+   tries burn the code; run `zycode-chat pair` again for a new one.
 4. **The credentials are in the system's credential manager, not in a file.** macOS Keychain,
    Windows Credential Manager, or the Secret Service on Linux (GNOME Keyring, KWallet), through
    `keyring`: service `zycode-chat`, account `<platform id>@<home>`. Not in `local.env`, which
@@ -157,7 +164,9 @@ Rule 1 has a switch that only you can turn on. The other rules are fixed, not op
    (`<!channel>`, `<@U...>`) are shown as text, in the card and in its notification line. Known
    secret values and common token formats are redacted (best effort); while a card still
    changes, an end that could be the start of a secret waits for the next piece.
-6. **Tool output is not posted.** A tool call shows as one line; its output stays on the machine.
+6. **Tool output is not posted.** A tool call shows as one line; its output stays on the machine. In a group whose
+   approvals go to your direct chat (`approvals_in_dm = true`, the default), the line names the
+   tool only (`bash`, `edit`), not its command, path or code.
 
 What is posted to the chat (answers, commands, paths, code) is stored on Feishu's servers. The
 gateway is not a sandbox: the agent runs on your machine with your permissions, and Auto mode
@@ -228,6 +237,9 @@ In the Feishu (or Lark) developer console, create an app in your tenant:
    - publish a version and have it approved in your tenant (with only you, or up to 5 more
      members, in its availability, Feishu publishes it with no review).
 
+Images: the Feishu SDK hands the gateway the whole file. The gateway copies out at most the
+limit (10 MiB) and one byte more, and refuses a larger image.
+
 ### Slack
 
 On https://api.slack.com/apps, **Create New App > From a manifest**, pick the workspace, paste
@@ -295,7 +307,9 @@ unfurls off; a turn card is updated with `chat.update` every 1.5 s at most. The 
 channel and thread. When one stands below a turn card (an approval, say), the next update posts
 the card again below it with `chat.postMessage`, and the old card becomes one line that points
 down. A warning for the person who tapped a button (a stranger, a closed request) is an
-ephemeral message. Images are downloaded with the bot token from Slack's own hosts only.
+ephemeral message. Images are downloaded with the bot token from Slack's own hosts only, and
+an image larger than the limit (10 MiB) is refused from its `Content-Length` or after the first
+part past the limit.
 
 ### WeCom (企业微信)
 
@@ -303,14 +317,16 @@ In the WeCom admin console, create a smart bot (智能机器人) in API mode wit
 connection** (长连接), copy its Bot ID and Secret, set who may use it (可见范围), and add it to a
 group that you list under `[[channels]]` (the group's `chatid`). Send the bot a message first: it
 can write only to a chat that wrote to it. One bot keeps one long connection, so run one gateway
-per bot (a second one takes the connection over, and the first logs it).
+per bot (a second one takes the connection over; the first logs an error and stops using WeCom
+until it is restarted, so that the two do not push each other off for ever).
 
 How the gateway uses WeCom, by the platform's rules (its long-connection docs, read 2026-11-29):
 
 - A reply goes to the last message of the chat (for 24 hours); without one the gateway sends
   proactively. A turn card is a stream reply (the whole text in each frame, 20,000 bytes at
-  most), updated every 2.5 s: replies and proactive messages share 30 a minute per chat. A
-  stream ends after 10 minutes, so a longer turn goes on in a new message.
+  most), updated every 4 s: replies and proactive messages share 30 a minute per chat. The doc
+  says a stream ends after 10 minutes (other sources say about 6), so the gateway ends it after
+  5 minutes, and a longer turn goes on in a new message.
 - The result is the last message. A stream changes its own message in place, so a message that
   the gateway sends after it (an approval, the line of a queued steer, the line of a closed
   approval, a command's answer) stands below it, and the answer would be above the approvals.
@@ -336,6 +352,8 @@ How the gateway uses WeCom, by the platform's rules (its long-connection docs, r
   card with six buttons (new session, stop, status, sessions, projects, model). A tap runs the
   command as if you had typed it, and the card is not changed afterwards.
 - Images in direct chats are downloaded and decrypted by the SDK; WeCom sends none from groups.
+  The SDK reads a whole file with no limit: the gateway checks the size (10 MiB) only after
+  that.
 
 The adapter keeps the connection, not the SDK. SDK 1.0.2 does not connect again after a normal
 close (code 1000 or 1001), and its receive loop ends at its first failed reconnect when nothing
@@ -374,6 +392,9 @@ env = "login-shell"              # login-shell | inherit
 language = "zh"                  # zh | en
 credential_store = "auto"        # auto | keyring | file (rule 4)
 # projects_root = "/home/me/work/chat-projects"   # a folder that exists; see "Projects from the chat"
+backend = "agents"               # agents | daemon (see "The daemon backend")
+# daemon_command = ["zycode-daemon"]  # empty: ZYCODE_DAEMON_BIN, then next to this program or on PATH
+# daemon_engine = "python"       # python | rust; empty: the daemon's default
 
 [[projects]]
 name = "zycode"
@@ -406,7 +427,9 @@ approvers = []                   # besides the owner, who may approve there
 The gateway keeps its own state in `~/.zycode/chat/`: `state.sqlite` (the owner, the pairing
 codes as hashes, which chat maps to which session, the ids of handled events, the ids of the
 cards that still change, and the projects that the chat made; no message text), `audit.log`
-(pairings, approvals, refusals, projects made and forgotten) and `logs/` (the gateway's log and
+(pairings, approvals, refusals, projects made and forgotten; one `ignored` line per stranger
+and chat an hour; at most 10 MiB, then it becomes `audit.log.1`, and one older file is kept)
+and `logs/` (the gateway's log and
 each agent's stderr, all mode 600). The conversations stay in the agent's session files. If the gateway stops while a turn runs or an approval waits (a crash, a
 killed process, a reboot), the turn and the request end with it; when it starts again, it marks
 those cards **interrupted**, so that no card asks for an answer that nothing waits for.
@@ -415,6 +438,38 @@ those cards **interrupted**, so that no card asks for an answer that nothing wai
 requests stay at INFO, and every line, tracebacks included, passes a filter that removes the
 credentials and the `access_key`, `ticket` and token parameters of a URL. The WeCom SDK logs
 through it too, without its DEBUG lines (which print every frame it receives).
+
+## The daemon backend
+
+With `backend = "daemon"` the gateway does not start agents. It connects to the local
+`zycode-daemon` (and starts it when none runs, with the environment that an agent gets: the gateway's credentials taken out), and it is one
+of the daemon's clients, as the desktop app is. A session can start on the desktop and go on in
+the chat (`/sessions`, `/resume`), and the other way round:
+
+- A turn that the desktop starts in a chat's session shows in that chat, in a turn card that
+  says where it came from. The desktop's message text is not posted.
+- An approval shows in every client. The first answer that the daemon takes wins. When the
+  desktop answers first, the chat's card changes to "answered in another client".
+- When the connection breaks, the turn goes on in the daemon. The gateway connects again and
+  takes the events that it missed, or a snapshot. If the daemon restarted, the turn is lost
+  and the chat says so.
+
+The gateway connects as a **remote client** (`client_scope: "remote"`), and the daemon keeps
+these rules on that connection, whatever the gateway does (design doc, section 13.6):
+
+1. A remote client cannot trust a project. In this backend the chat does not answer the trust
+   question at all, not even "no": it says that the project waits for trust, and the desktop
+   app or `zypi` on this machine answers it.
+2. A remote client cannot choose "always allow", and it cannot call the daemon's configuration,
+   workspace (git) and hand-off methods.
+3. A remote client cannot turn on `always-approve`, unless `agent.toml` (in the home folder,
+   not in a project) has `[daemon] remote_always_approve = true`. The chat cannot set that. The
+   gateway's own `allow_always_approve` and the group rules (rule 1) still apply, and the
+   daemon also wants the folder to be trusted.
+
+These rules stop a fault in the gateway and requests that come through the chat. They are not
+a wall against another program of the same user: any program that can read `daemon.token` can
+connect as a local client.
 
 ## Projects from the chat
 
@@ -622,6 +677,20 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   agent of 1.2.0 or older (the one in VS Code extension 1.14.0) does not take the lock: with it
   on the other side, do not continue one session in two places at once.
 
+- **The daemon backend (`backend = "daemon"`, added on 2026-12-10).** The owner ran it on
+  Windows against a live WeCom tenant (2026-12-12) and reported that it mostly works; one fault
+  was found: a session that the gateway opened did not show in the desktop app until Refresh
+  (fixed: the daemon now sends `zycode/daemon/sessions_changed`, and the desktop app refreshes
+  its lists). That run is the owner's report; the parts it covered were not named. Not run
+  against Feishu or Slack. The automated tests run on Linux only, with the fake platform and the
+  real `zycode-daemon` binary with its mock engine (no model, no real agent): a turn, an approval
+  answered in the chat, one answered first by a second (local) client, a turn that the second
+  client starts, the trust question, a broken connection, and `always-approve` with and without
+  the daemon's switch. Not tested by a test: Windows (the owner's run is the only one) and macOS;
+  the daemon with the real Python or Rust agent behind the gateway; a daemon restart in the
+  middle of a turn; a gap snapshot after the daemon's buffer dropped events (the code asks for
+  one, but no test makes the daemon drop them); images sent to the daemon.
+
 ## Tests
 
 ```bash
@@ -633,4 +702,7 @@ The tests start real agents with the mock LLM and with the scripted tool agent o
 need their SDKs (`lark-oapi`, `slack-sdk`, `wecom-aibot-python-sdk`) and are skipped without
 them. The WeCom connection tests (`test_chat_wecom_server.py`) also need `websockets` 13 or later
 (the test with the proxy needs 15 or later, and is skipped with an older one), and they start a
-fake WeCom server and a fake HTTP proxy on `127.0.0.1`.
+fake WeCom server and a fake HTTP proxy on `127.0.0.1`. The daemon backend tests
+(`test_chat_daemon.py`) start the `zycode-daemon` binary of `ZYCODE_DAEMON_BIN`, else
+`crates/target/debug/zycode-daemon` (`cargo build --bin zycode-daemon` in `crates/`), with its
+mock engine; they are skipped when neither is there.

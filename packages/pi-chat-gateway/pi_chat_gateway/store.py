@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS pairing_codes (
     code_hash TEXT PRIMARY KEY,
     platform TEXT NOT NULL,
     expires_at REAL NOT NULL,
-    used INTEGER NOT NULL DEFAULT 0
+    used INTEGER NOT NULL DEFAULT 0,
+    failures INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS pairing_failures (
     platform TEXT NOT NULL,
@@ -49,6 +50,13 @@ CREATE TABLE IF NOT EXISTS bindings (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL,
     PRIMARY KEY (platform, chat_id, thread_key)
+);
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    platform TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    at REAL NOT NULL,
+    PRIMARY KEY (platform, chat_id, session_id)
 );
 CREATE TABLE IF NOT EXISTS seen_events (
     key TEXT PRIMARY KEY,
@@ -109,6 +117,12 @@ class Store:
         self._db = sqlite3.connect(self.path, timeout=10, check_same_thread=False)
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(_SCHEMA)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(pairing_codes)")}
+        if "failures" not in columns:
+            # Added 2026-12-10: wrong tries are counted per code (review of PR 158, item 18).
+            self._db.execute(
+                "ALTER TABLE pairing_codes ADD COLUMN failures INTEGER NOT NULL DEFAULT 0"
+            )
         self._db.commit()
 
     def close(self) -> None:
@@ -153,7 +167,8 @@ class Store:
                 "DELETE FROM pairing_codes WHERE platform = ? AND used = 0", (platform,)
             )
             self._db.execute(
-                "INSERT INTO pairing_codes VALUES (?, ?, ?, 0)", (code_hash, platform, expires_at)
+                "INSERT INTO pairing_codes (code_hash, platform, expires_at) VALUES (?, ?, ?)",
+                (code_hash, platform, expires_at),
             )
 
     def take_pairing_code(self, platform: str, code_hash: str, now: float) -> bool:
@@ -165,6 +180,26 @@ class Store:
                 (code_hash, platform, now),
             )
         return cursor.rowcount == 1
+
+    def fail_open_code(self, platform: str, now: float, limit: int) -> bool | None:
+        """Count a wrong try against the open code of *platform*. ``True``: that was try
+        number *limit*, and the code is gone now. ``False``: counted. None: no open code."""
+        with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT code_hash, failures FROM pairing_codes "
+                "WHERE platform = ? AND used = 0 AND expires_at > ?",
+                (platform, now),
+            ).fetchone()
+            if row is None:
+                return None
+            code_hash, failures = row[0], int(row[1]) + 1
+            if failures >= limit:
+                self._db.execute("DELETE FROM pairing_codes WHERE code_hash = ?", (code_hash,))
+                return True
+            self._db.execute(
+                "UPDATE pairing_codes SET failures = ? WHERE code_hash = ?", (failures, code_hash)
+            )
+            return False
 
     def record_pairing_failure(self, platform: str, now: float) -> None:
         with self._lock, self._db:
@@ -207,6 +242,34 @@ class Store:
                     binding.updated_at,
                 ),
             )
+            if binding.session_id:
+                # Every session a chat had, also after ``/new`` replaced it: a group's
+                # ``/sessions`` lists these only (review of PR 158, item 11).
+                self._db.execute(
+                    "INSERT OR IGNORE INTO chat_sessions VALUES (?, ?, ?, ?)",
+                    (key.platform, key.chat_id, binding.session_id, binding.updated_at),
+                )
+
+    def keys_of_session(self, session_id: str) -> list[BindingKey]:
+        """The chats (and threads) that *session_id* is bound to."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT platform, chat_id, thread_key FROM bindings WHERE session_id = ?",
+                (session_id,),
+            ).fetchall()
+        return [BindingKey(*row) for row in rows]
+
+    def sessions_of_chat(self, platform: str, chat_id: str) -> set[str]:
+        """The sessions that a chat had, in any of its threads (the ones bound now, and the
+        ones bound before; a state file from before 2026-12-10 knows only the first)."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT session_id FROM bindings WHERE platform = ? AND chat_id = ? "
+                "AND session_id != '' UNION SELECT session_id FROM chat_sessions "
+                "WHERE platform = ? AND chat_id = ?",
+                (platform, chat_id, platform, chat_id),
+            ).fetchall()
+        return {row[0] for row in rows}
 
     def forget_project_bindings(self, project: str) -> None:
         """Drop every binding of *project*: the project is gone, and so is what it held."""

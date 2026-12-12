@@ -40,6 +40,7 @@ async def running_gateway(
     agent_env: Mapping[str, str] | None = None,
     paired: bool = True,
     base_env: Mapping[str, str] | None = None,
+    daemon_command: tuple[str, ...] | None = None,
 ) -> AsyncIterator[tuple[Gateway, FakePlatform]]:
     platform = FakePlatform("fake", TENANT)
     if agent_env:
@@ -54,6 +55,7 @@ async def running_gateway(
         store=store,
         base_env=dict(base_env) if base_env is not None else dict(os.environ),
         agent_command=command,
+        daemon_command=daemon_command,
     )
     await gateway.start()
     try:

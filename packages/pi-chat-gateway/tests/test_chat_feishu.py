@@ -839,3 +839,15 @@ async def test_in_a_real_turn_with_an_approval_the_result_is_the_last_message(
     assert T("status_done") in tenant.words(last), "the result is the last message"
     assert [e["streaming"] for e in tenant.entities.values()] == [False, False], "no card runs"
     assert tenant.refused == [], "the sequences of both entities grew"
+
+
+async def test_an_image_over_the_limit_is_refused():
+    """Review of PR 158, item 36: at most the limit and one byte are copied out."""
+    from pi_chat_gateway.platforms.base import ImageTooLarge
+
+    size = len(b"\x89PNG\r\n\x1a\nxx")  # what the fake client's resource holds
+    # The fake client hands the same stream each time: a new adapter for each read.
+    with pytest.raises(ImageTooLarge):
+        await _adapter(_Calls()).download_image(ImageRef("om_1", "img_1"), max_bytes=size - 1)
+    data, _ = await _adapter(_Calls()).download_image(ImageRef("om_1", "img_1"), max_bytes=size)
+    assert len(data) == size

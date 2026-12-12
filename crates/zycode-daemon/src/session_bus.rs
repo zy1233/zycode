@@ -463,6 +463,16 @@ impl SessionBus {
         true
     }
 
+    /// The pending approval `request_id`, while it is open.
+    pub async fn pending_approval(&self, request_id: &str) -> Option<PendingApproval> {
+        self.state
+            .lock()
+            .await
+            .pending_approvals
+            .get(request_id)
+            .cloned()
+    }
+
     /// Cancel and clear every pending approval on this session (used on `session/cancel` or child exit).
     ///
     /// Resolves every open waiter with `reason` (e.g. `"cancelled"`) and broadcasts `ApprovalResolved`

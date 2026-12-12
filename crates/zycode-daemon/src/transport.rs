@@ -17,15 +17,16 @@ use tokio_tungstenite::tungstenite::handshake::server::{
     ErrorResponse, Request as WsRequest, Response as WsResponse,
 };
 use zycode_protocol::{
-    AgentConfigUpdateRequest, ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest,
-    BtwCancelRequest, BtwRequest, CompactSessionRequest, CreateSessionRequest,
-    CreateSessionResponse, DaemonStatusResponse, DrainAndRestartRequest, DrainAndRestartResponse,
-    HandoffOpenRequest, HandshakeRequest, HandshakeResponse, HistoryPageRequest, McpServerConfig,
-    PROTOCOL_VERSION, PromptRequest, RpcError, RpcNotification, RpcRequest, RpcResponse,
-    SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest, WorkspaceListFilesRequest,
-    WorkspaceRevertRequest, collect_referenced_secret_envs, discover_skills_metadata, error_codes,
-    inspect_agent_config, inspect_agent_config_document, load_user_mcp_servers, methods,
-    protocol_versions_compatible, save_agent_config_update, save_user_mcp_servers,
+    AgentConfigUpdateRequest, ApprovalKind, ApprovalRespondRequest, ApprovalRespondResponse,
+    AttachRequest, BtwCancelRequest, BtwRequest, CLIENT_SCOPE_LOCAL, CLIENT_SCOPE_REMOTE,
+    CompactSessionRequest, CreateSessionRequest, CreateSessionResponse, DaemonStatusResponse,
+    DrainAndRestartRequest, DrainAndRestartResponse, HandoffOpenRequest, HandshakeRequest,
+    HandshakeResponse, HistoryPageRequest, McpServerConfig, PROTOCOL_VERSION, PendingApproval,
+    PromptRequest, RpcError, RpcNotification, RpcRequest, RpcResponse, SkillsConfigSummary,
+    SteerRequest, WorkspaceCreatePrRequest, WorkspaceListFilesRequest, WorkspaceRevertRequest,
+    collect_referenced_secret_envs, discover_skills_metadata, error_codes, inspect_agent_config,
+    inspect_agent_config_document, load_user_mcp_servers, methods, protocol_versions_compatible,
+    save_agent_config_update, save_user_mcp_servers,
 };
 
 use crate::DaemonState;
@@ -87,6 +88,9 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
 /// Per-connection session state (tracks authentication and active `attach` forwarder tasks).
 struct ConnectionState {
     authenticated: bool,
+    /// `client_scope: "remote"` in the handshake (chat gateway design §13.6). Once true, it
+    /// stays true for this connection.
+    remote: bool,
     subscriptions: HashMap<String, JoinHandle<()>>,
 }
 
@@ -94,9 +98,107 @@ impl ConnectionState {
     fn new(pre_authenticated: bool) -> Self {
         Self {
             authenticated: pre_authenticated,
+            remote: false,
             subscriptions: HashMap::new(),
         }
     }
+}
+
+/// The methods a remote client may call (chat gateway design §13.6, audit D9). Every other
+/// method is refused, so a method added later is closed to remote clients until it is put
+/// here. The handshake is handled before this check.
+const REMOTE_CLIENT_METHODS: &[&str] = &[
+    methods::DAEMON_STATUS,
+    methods::DAEMON_ATTACH,
+    methods::DAEMON_DETACH,
+    methods::SESSION_CREATE,
+    methods::SESSION_LIST,
+    methods::SESSION_HISTORY,
+    methods::SESSION_HISTORY_PAGE,
+    methods::SESSION_LOAD,
+    methods::SESSION_PROMPT,
+    methods::SESSION_CANCEL,
+    methods::SESSION_STEER,
+    methods::SESSION_BTW,
+    methods::SESSION_BTW_CANCEL,
+    methods::SESSION_SET_PERMISSION_MODE,
+    methods::SESSION_SET_MODEL,
+    methods::SESSION_SET_THINKING_LEVEL,
+    methods::APPROVAL_RESPOND,
+];
+
+fn is_always_approve(mode: Option<&str>) -> bool {
+    mode.is_some_and(|m| m.trim().eq_ignore_ascii_case("always-approve"))
+}
+
+/// The rules the daemon keeps for a remote client, before the method runs. A remote client
+/// may: not call a method outside [`REMOTE_CLIENT_METHODS`]; not answer a project-trust
+/// question at all; not choose an `allow_always` option; not put a session in
+/// `always-approve` unless `[daemon] remote_always_approve = true` in the daemon's own
+/// `agent.toml` (the user, 2026-12-10).
+async fn check_remote_client(req: &RpcRequest, state: &Arc<DaemonState>) -> Result<(), RpcError> {
+    if !REMOTE_CLIENT_METHODS.contains(&req.method.as_str()) {
+        return Err(RpcError::remote_client_forbidden(format!(
+            "a remote client may not call {}",
+            req.method
+        )));
+    }
+    let mode = match req.method.as_str() {
+        methods::SESSION_CREATE | methods::SESSION_LOAD => {
+            req.params.get("permission_mode").and_then(Value::as_str)
+        }
+        methods::SESSION_SET_PERMISSION_MODE => req.params.get("mode").and_then(Value::as_str),
+        _ => None,
+    };
+    if is_always_approve(mode) && !state.remote_always_approve_allowed() {
+        return Err(RpcError::remote_client_forbidden(
+            "a remote client may not turn on always-approve \
+             (the daemon's [daemon] remote_always_approve is off)",
+        ));
+    }
+    if req.method == methods::APPROVAL_RESPOND {
+        let parsed: ApprovalRespondRequest = parse_params(req.params.clone())?;
+        let Some(bus) = state.get_session_bus(&parsed.session_id).await else {
+            return Ok(()); // the method answers SESSION_NOT_FOUND
+        };
+        let Some(pending) = bus.pending_approval(&parsed.request_id).await else {
+            return Ok(()); // not open: the method answers claimed = false
+        };
+        if pending.kind == ApprovalKind::ProjectTrust {
+            return Err(RpcError::remote_client_forbidden(
+                "a remote client may not answer the project trust question",
+            ));
+        }
+        if chosen_option_kind(&pending, &parsed.decision).as_deref() == Some("allow_always") {
+            return Err(RpcError::remote_client_forbidden(
+                "a remote client may not choose an allow-always option",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The ACP option kind that `decision` selects: the kind of the option whose id it is (in
+/// the request's options, or in the forwarded ACP `options` of its payload), else the
+/// decision itself when it names a kind (`allow_always`, ...).
+fn chosen_option_kind(pending: &PendingApproval, decision: &str) -> Option<String> {
+    if let Some(option) = pending.options.iter().find(|o| o.option_id == decision) {
+        return Some(option.kind.clone());
+    }
+    let forwarded = pending
+        .payload
+        .get("options")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|o| o.get("optionId").and_then(Value::as_str) == Some(decision));
+    if let Some(option) = forwarded {
+        return option
+            .get("kind")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+    }
+    Some(decision.to_owned())
 }
 
 impl Drop for ConnectionState {
@@ -131,6 +233,7 @@ where
     });
 
     let conn = Arc::new(Mutex::new(ConnectionState::new(false)));
+    let changes = forward_sessions_changed(&state, &conn, &out_tx);
     let mut reader = BufReader::new(read_half);
     loop {
         let max_bytes = if conn.lock().await.authenticated {
@@ -153,6 +256,7 @@ where
         }
     }
 
+    changes.abort();
     drop(conn);
     drop(out_tx);
     let _ = writer_task.await;
@@ -269,6 +373,7 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
 
     // WS connection already proved `daemon.token` in HTTP Authorization header.
     let conn = Arc::new(Mutex::new(ConnectionState::new(true)));
+    let changes = forward_sessions_changed(&state, &conn, &out_tx);
     while let Some(Ok(msg)) = ws_read.next().await {
         match msg {
             WsMessage::Text(text) => {
@@ -281,10 +386,47 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
         }
     }
 
+    changes.abort();
     drop(conn);
     drop(out_tx);
     let _ = writer_task.await;
     state.attached_clients.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// Send `zycode/daemon/sessions_changed` to this connection once it has authenticated, for every
+/// session that opens in or leaves the daemon. The caller aborts the task when the connection
+/// ends (it holds a sender of the connection's writer).
+fn forward_sessions_changed(
+    state: &Arc<DaemonState>,
+    conn: &Arc<Mutex<ConnectionState>>,
+    out_tx: &mpsc::UnboundedSender<String>,
+) -> JoinHandle<()> {
+    let mut changes = state.subscribe_sessions_changed();
+    let conn = Arc::clone(conn);
+    let out_tx = out_tx.clone();
+    tokio::spawn(async move {
+        loop {
+            match changes.recv().await {
+                Ok(change) => {
+                    if !conn.lock().await.authenticated {
+                        continue;
+                    }
+                    let notif = RpcNotification::new(
+                        methods::DAEMON_SESSIONS_CHANGED,
+                        serde_json::to_value(&change).unwrap_or(Value::Null),
+                    );
+                    if let Ok(line) = serde_json::to_string(&notif)
+                        && out_tx.send(line).is_err()
+                    {
+                        break;
+                    }
+                }
+                // Missed some: the client refreshes on the next one, or on its own.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    })
 }
 
 /// Process one incoming JSON-RPC line.
@@ -331,13 +473,22 @@ async fn handle_incoming_frame(
             .unwrap_or(true);
     }
 
+    let remote = conn.lock().await.remote;
     let state = Arc::clone(state);
     let conn = Arc::clone(conn);
     let out_tx = out_tx.clone();
     tokio::spawn(async move {
-        let resp = match dispatch_authenticated(req, &state, &conn, &out_tx).await {
-            Ok(result) => RpcResponse::ok(id, result),
+        let checked = if remote {
+            check_remote_client(&req, &state).await
+        } else {
+            Ok(())
+        };
+        let resp = match checked {
             Err(error) => RpcResponse::err(id, error),
+            Ok(()) => match dispatch_authenticated(req, &state, &conn, &out_tx).await {
+                Ok(result) => RpcResponse::ok(id, result),
+                Err(error) => RpcResponse::err(id, error),
+            },
         };
         if let Ok(encoded) = serde_json::to_string(&resp) {
             let _ = out_tx.send(encoded);
@@ -364,7 +515,31 @@ async fn handle_handshake(
     if !constant_time_token_eq(req.token.trim(), &state.token) {
         return RpcResponse::err(id, RpcError::unauthorized("invalid daemon token"));
     }
-    conn.lock().await.authenticated = true;
+    let remote = match req.client_scope.as_deref() {
+        None | Some(CLIENT_SCOPE_LOCAL) => false,
+        Some(CLIENT_SCOPE_REMOTE) => true,
+        Some(other) => {
+            return RpcResponse::err(
+                id,
+                RpcError::new(
+                    error_codes::INVALID_PARAMS,
+                    format!("unknown client_scope: {other:?}"),
+                ),
+            );
+        }
+    };
+    {
+        let mut guard = conn.lock().await;
+        if guard.remote && !remote {
+            // A remote connection stays remote: a second handshake may not widen it.
+            return RpcResponse::err(
+                id,
+                RpcError::remote_client_forbidden("a remote connection stays remote"),
+            );
+        }
+        guard.authenticated = true;
+        guard.remote = remote;
+    }
     let compatible = protocol_versions_compatible(&req.protocol_version, PROTOCOL_VERSION);
     let resp = HandshakeResponse {
         daemon_epoch: state.daemon_epoch.clone(),
@@ -372,6 +547,12 @@ async fn handle_handshake(
         protocol_version: PROTOCOL_VERSION.to_owned(),
         compatible,
         engine_default: state.default_engine_name().to_owned(),
+        client_scope: if remote {
+            CLIENT_SCOPE_REMOTE
+        } else {
+            CLIENT_SCOPE_LOCAL
+        }
+        .to_owned(),
     };
     RpcResponse::ok(id, serde_json::to_value(resp).unwrap_or(Value::Null))
 }

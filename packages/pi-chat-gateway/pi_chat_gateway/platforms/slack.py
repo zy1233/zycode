@@ -58,6 +58,7 @@ from .base import (
     Capabilities,
     Chat,
     ImageRef,
+    ImageTooLarge,
     InboundAction,
     InboundMessage,
     InboundSink,
@@ -543,7 +544,9 @@ class SlackAdapter:
             except Exception:
                 logger.debug("taking the hourglass off failed", exc_info=True)
 
-    async def download_image(self, image: ImageRef) -> tuple[bytes, str]:
+    async def download_image(
+        self, image: ImageRef, *, max_bytes: int | None = None
+    ) -> tuple[bytes, str]:
         host = urlparse(image.key).hostname or ""
         if urlparse(image.key).scheme != "https" or not host.endswith(FILE_HOSTS):
             # The bot token goes to Slack only; a file shared from elsewhere is not fetched.
@@ -557,4 +560,15 @@ class SlackAdapter:
             mime = response.headers.get("Content-Type", "").split(";")[0].strip()
             if not mime.startswith("image/"):
                 raise ValueError(f"not an image: {mime or 'no type'}")
-            return await response.read(), mime
+            if max_bytes is None:
+                return await response.read(), mime
+            # The size before the body, then the body in parts: an image that is too large is
+            # never all in memory (review of PR 158, item 36).
+            if (response.content_length or 0) > max_bytes:
+                raise ImageTooLarge(f"{response.content_length} bytes")
+            data = bytearray()
+            async for part in response.content.iter_chunked(64 * 1024):
+                data += part
+                if len(data) > max_bytes:
+                    raise ImageTooLarge(f"more than {max_bytes} bytes")
+            return bytes(data), mime

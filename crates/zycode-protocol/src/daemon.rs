@@ -28,7 +28,17 @@ pub struct HandshakeRequest {
     pub client_name: String,
     pub client_version: String,
     pub protocol_version: String,
+    /// `"local"` (none: local) or `"remote"`. A remote connection (the chat gateway) gets the
+    /// narrower rights of a remote client (chat gateway design §13.6; audit D9). A connection
+    /// that is remote stays remote. Another value is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_scope: Option<String>,
 }
+
+/// The `client_scope` of a remote client in [`HandshakeRequest`].
+pub const CLIENT_SCOPE_REMOTE: &str = "remote";
+/// The `client_scope` of a local client (the default).
+pub const CLIENT_SCOPE_LOCAL: &str = "local";
 
 /// `zycode/daemon/handshake` response.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -38,7 +48,31 @@ pub struct HandshakeResponse {
     pub protocol_version: String,
     pub compatible: bool,
     pub engine_default: String,
+    /// The scope the daemon gave this connection (`local` or `remote`).
+    #[serde(default = "default_client_scope")]
+    pub client_scope: String,
 }
+
+fn default_client_scope() -> String {
+    CLIENT_SCOPE_LOCAL.to_owned()
+}
+
+/// `zycode/daemon/sessions_changed` notification: the daemon sends it to every `zycode/*`
+/// connection when a session opens in it (`session/create`, `session/load`) or leaves it
+/// (`session/close`, `session/delete`), whoever asked. A client refreshes its list of sessions;
+/// the notification carries no more than the id (added 2026-12-12: a session that the chat
+/// gateway opened did not show in the desktop app until a refresh).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionsChangedNotification {
+    pub session_id: String,
+    /// [`SESSION_CHANGE_ADDED`] or [`SESSION_CHANGE_REMOVED`].
+    pub change: String,
+}
+
+/// `change` of a session that opened in the daemon.
+pub const SESSION_CHANGE_ADDED: &str = "added";
+/// `change` of a session that was closed or deleted.
+pub const SESSION_CHANGE_REMOVED: &str = "removed";
 
 /// `zycode/daemon/drain_and_restart` request.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]

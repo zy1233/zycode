@@ -1178,3 +1178,14 @@ async def test_a_tap_on_the_help_card_runs_the_command_and_the_card_stays(caplog
     assert dict(seen[-1].value) == card.buttons[2].value
     assert [c[0] for c in client.calls if c[0] == "update"] == [], "a command is not a decision"
     assert caplog.records == [], "and nothing went wrong in the adapter"
+
+
+async def test_an_image_over_the_limit_is_refused_after_the_sdk_read_it():
+    """Review of PR 158, item 36: the SDK has no limit; the size is checked after."""
+    from pi_chat_gateway.platforms.base import ImageTooLarge
+
+    adapter, _, _, _ = await _adapter()
+    key = ImageRef("m1", json.dumps({"url": "https://x/1", "aeskey": "k"}))
+    data, _ = await adapter.download_image(key)
+    with pytest.raises(ImageTooLarge):
+        await adapter.download_image(key, max_bytes=len(data) - 1)

@@ -22,6 +22,8 @@ from enum import Enum
 from acp.schema import AllowedOutcome, DeniedOutcome, PermissionOption, RequestPermissionResponse
 
 BUTTON_KINDS = ("allow_once", "reject_once", "reject_always")
+EXTERNAL_KEPT = 256
+ELSEWHERE_ACTOR = "another-client"
 
 
 class Resolution(Enum):
@@ -29,6 +31,8 @@ class Resolution(Enum):
     REJECTED = "rejected"
     TIMEOUT = "timeout"
     CANCELLED = "cancelled"
+    # Another client of the daemon answered it (design §13.5); ``Pending.elsewhere`` says how.
+    ELSEWHERE = "elsewhere"
 
 
 class TapResult(Enum):
@@ -53,6 +57,10 @@ class Pending:
     actor: str = ""
     card_targets: list[tuple[str, str]] = field(default_factory=list)  # (platform, message id)
     detail: str = ""  # the request as Markdown, to draw the card again once it is closed
+    # The daemon's id of the request (``DaemonBackend``), and how another client answered it:
+    # "allowed", "rejected", or "" when it is not known.
+    external_id: str = ""
+    elsewhere: str = ""
 
 
 def button_options(options: list[PermissionOption]) -> list[PermissionOption]:
@@ -78,9 +86,18 @@ class ApprovalBroker:
         self._clock = clock
         self._pending: dict[str, Pending] = {}
         self._timers: dict[str, asyncio.TimerHandle] = {}
+        # The approvals of the daemon by its request id, also a while after they closed: the
+        # chat's answer can lose to another client's (``resolve_elsewhere``).
+        self._external: dict[str, Pending] = {}
 
     def open(
-        self, *, session_key: object, chat_id: str, title: str, options: list[PermissionOption]
+        self,
+        *,
+        session_key: object,
+        chat_id: str,
+        title: str,
+        options: list[PermissionOption],
+        external_id: str = "",
     ) -> Pending:
         loop = asyncio.get_running_loop()
         request_id = secrets.token_hex(8)
@@ -93,8 +110,13 @@ class ApprovalBroker:
             options=button_options(options),
             created_at=self._clock(),
             future=loop.create_future(),
+            external_id=external_id,
         )
         self._pending[request_id] = pending
+        if external_id:
+            self._external[external_id] = pending
+            while len(self._external) > EXTERNAL_KEPT:
+                self._external.pop(next(iter(self._external)))
         self._timers[request_id] = loop.call_later(self._timeout, self._expire, request_id)
         return pending
 
@@ -126,6 +148,39 @@ class ApprovalBroker:
         resolution = Resolution.ALLOWED if option.kind == "allow_once" else Resolution.REJECTED
         self._close(pending, resolution, actor, _selected(option.option_id))
         return TapResult.OK, pending
+
+    def resolve_elsewhere(self, external_id: str, decision: str | None) -> Pending | None:
+        """Another client answered the daemon's request *external_id* with *decision* (an
+        option id or kind; None: not known). An open approval closes; one that the chat answered
+        but lost (the daemon took the other answer first) is drawn again. None: not known here."""
+        pending = self._external.get(external_id)
+        if pending is None:
+            return None
+        option = (
+            next((o for o in pending.options if decision in (o.option_id, o.kind)), None)
+            if decision
+            else None
+        )
+        kind = option.kind if option is not None else (decision or "")
+        if kind.startswith("allow"):
+            pending.elsewhere = "allowed"
+        elif kind.startswith("reject"):
+            pending.elsewhere = "rejected"
+        else:
+            pending.elsewhere = ""
+        if pending.request_id in self._pending:
+            self._close(
+                pending,
+                Resolution.ELSEWHERE,
+                ELSEWHERE_ACTOR,
+                RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled")),
+            )
+        elif pending.resolution in (Resolution.ALLOWED, Resolution.REJECTED, Resolution.TIMEOUT):
+            pending.resolution = Resolution.ELSEWHERE
+            pending.actor = ELSEWHERE_ACTOR
+            if self._on_closed is not None:
+                self._on_closed(pending)
+        return pending
 
     def cancel(self, request_id: str) -> None:
         pending = self._pending.get(request_id)

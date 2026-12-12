@@ -19,6 +19,10 @@ class Chat:
     thread_id: str = ""
 
 
+class ImageTooLarge(ValueError):
+    """The image is larger than the gateway takes; its bytes were not all read."""
+
+
 @dataclass(frozen=True)
 class ImageRef:
     """An image of an incoming message, fetched only when the gateway decides to use it."""
@@ -128,5 +132,9 @@ class PlatformAdapter(Protocol):
     async def react(self, message_id: str, reaction: str) -> None:
         """``reaction`` is ``"queued"``, ``"done"`` or ``"failed"``."""
 
-    async def download_image(self, image: ImageRef) -> tuple[bytes, str]:
-        """The bytes and the MIME type of an image of an incoming message."""
+    async def download_image(
+        self, image: ImageRef, *, max_bytes: int | None = None
+    ) -> tuple[bytes, str]:
+        """The bytes and the MIME type of an image of an incoming message. With
+        *max_bytes*, an image larger than that raises ``ImageTooLarge``, before more than
+        about *max_bytes* are in memory where the platform's SDK lets the adapter see that."""

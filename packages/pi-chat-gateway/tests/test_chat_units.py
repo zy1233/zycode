@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import stat
@@ -19,6 +20,7 @@ from pi_chat_gateway.approvals import ApprovalBroker, Resolution, TapResult
 from pi_chat_gateway.commands import parse_command
 from pi_chat_gateway.config import (
     ConfigError,
+    load_config,
     load_credentials,
     parse_config,
     write_private_file,
@@ -210,18 +212,44 @@ def test_a_code_pairs_once_and_expires(home: Path):
     )
 
 
-def test_five_wrong_codes_lock_pairing(home: Path):
+def test_five_wrong_tries_burn_the_code_but_lock_nobody_out(home: Path):
+    # Review of PR 158, item 18: a stranger's wrong tries used to lock pairing for an hour.
     store = Store(home)
     pairing = Pairing(store, _Clock())
+
+    def attempt(code: str, user: str = "stranger") -> PairResult:
+        return pairing.attempt(platform="p", user_id=user, tenant="t", dm_chat_id="c", code=code)
+
     good = pairing.create_code("p")
-    for _ in range(5):
-        assert (
-            pairing.attempt(platform="p", user_id="x", tenant="t", dm_chat_id="c", code="AAAA-AAAA")
-            is PairResult.BAD
+    assert [attempt("AAAA-AAAA") for _ in range(5)] == [PairResult.BAD] * 4 + [PairResult.LOCKED]
+    assert attempt(good, "owner") is PairResult.BAD  # the code is burned
+    assert attempt("AAAA-AAAA") is PairResult.BAD  # no open code: nothing more to burn
+    fresh = pairing.create_code("p")  # the owner prints a new one at once
+    assert attempt("BBBB-BBBB") is PairResult.BAD
+    assert attempt(fresh, "owner") is PairResult.OK
+    assert store.owner("p").user_id == "owner"
+
+
+def test_an_old_state_file_gets_the_failure_count(home: Path):
+    import sqlite3
+
+    path = home / "chat" / "state.sqlite"
+    path.parent.mkdir(parents=True)
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE pairing_codes (code_hash TEXT PRIMARY KEY, platform TEXT NOT NULL, "
+            "expires_at REAL NOT NULL, used INTEGER NOT NULL DEFAULT 0)"
         )
+    store = Store(home)
+    pairing = Pairing(store, _Clock())
+    code = pairing.create_code("p")
     assert (
-        pairing.attempt(platform="p", user_id="x", tenant="t", dm_chat_id="c", code=good)
-        is PairResult.LOCKED
+        pairing.attempt(platform="p", user_id="x", tenant="t", dm_chat_id="c", code="AAAA-AAAA")
+        is PairResult.BAD
+    )
+    assert (
+        pairing.attempt(platform="p", user_id="u", tenant="t", dm_chat_id="c", code=code)
+        is PairResult.OK
     )
 
 
@@ -742,6 +770,32 @@ def test_no_credential_reaches_the_agent(tmp_path: Path):
         )
 
 
+def test_the_environment_does_not_trust_projects(tmp_path: Path):
+    """Review of PR 158, item 19: an inherited PI_TRUST_PROJECT_EXTENSIONS=1 would remove the
+    trust question for every chat session."""
+    env = agent_environment(
+        base={"PATH": "/usr/bin", "PI_TRUST_PROJECT_EXTENSIONS": "1"},
+        secrets=[],
+        extra={},
+        home=tmp_path,
+    )
+    assert "PI_TRUST_PROJECT_EXTENSIONS" not in env and env["PATH"] == "/usr/bin"
+    with pytest.raises(ValueError):
+        agent_environment(
+            base={}, secrets=[], extra={"PI_TRUST_PROJECT_EXTENSIONS": "1"}, home=tmp_path
+        )
+    project = tmp_path / "p"
+    project.mkdir()
+    (tmp_path / "chat.toml").write_text(
+        '[gateway.agent_env]\nPI_TRUST_PROJECT_EXTENSIONS = "1"\n'
+        f'[[projects]]\nname = "p"\npath = {json.dumps(str(project))}\n'
+        '[[platforms]]\nid = "f"\ntype = "feishu"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="PI_TRUST_PROJECT_EXTENSIONS"):
+        load_config(tmp_path)
+
+
 # -- fixes from the live run of 2026-11-29 -------------------------------------------------------
 
 
@@ -892,3 +946,29 @@ def test_a_private_key_in_progress_is_held_back_until_its_end_line():
     whole = partial + "-----END RSA PRIVATE KEY-----\nthere."
     assert redact.hold_back(whole) == whole
     assert "MIIE" not in redact(whole)
+
+
+def test_a_group_turn_card_names_the_tools_but_not_their_commands():
+    """Review of PR 158, item 14: the command can hold a secret or an internal address."""
+    view = TurnView(clock=lambda: 1.0)
+    for call_id, title, meta, kind in (
+        ("c1", "bash: curl https://intra.example/x?token=abc", {"pi/toolName": "bash"}, "execute"),
+        ("c2", "edit secret/config.yaml", None, "edit"),
+    ):
+        view.apply(
+            SimpleNamespace(
+                session_update="tool_call",
+                tool_call_id=call_id,
+                title=title,
+                kind=kind,
+                status="in_progress",
+                raw_input={},
+                field_meta=meta,
+            )
+        )
+    group, _ = turn_card(view, T, redact=None, show_thinking=False, tool_names_only=True)
+    body = "\n".join(group.blocks)
+    assert "`bash`" in body and "`edit`" in body
+    assert "intra.example" not in body and "config.yaml" not in body
+    direct, _ = turn_card(view, T, redact=None, show_thinking=False)
+    assert "intra.example" in "\n".join(direct.blocks)

@@ -40,6 +40,7 @@ from .approvals import ApprovalBroker, Pending, Resolution, button_options
 from .audit import AuditLog
 from .backend import AgentError, AgentPool, AgentProcess, SessionStart
 from .config import GatewayConfig, ProjectConfig
+from .daemon_backend import REQUEST_ID_KEY, DaemonBackend, DaemonProject
 from .identity import Authorizer, Sender
 from .platforms.base import Chat, PlatformAdapter
 from .render.cards import Button, Card, approval_cards, notice_card, request_text, turn_card
@@ -89,7 +90,7 @@ class Services:
     store: Store
     audit: AuditLog
     auth: Authorizer
-    pool: AgentPool
+    pool: AgentPool | DaemonBackend
     router: SessionRouter
     broker: ApprovalBroker
     adapters: Mapping[str, PlatformAdapter]
@@ -119,7 +120,7 @@ class SessionRunner:
         self.project = project
         self.adapter = services.adapters[key.platform]
         self.session_id = ""
-        self.agent: AgentProcess | None = None
+        self.agent: AgentProcess | DaemonProject | None = None
         self.mode: str | None = None
         self.desired_mode = self._start_mode()
         # The session was made by ``session/new`` and nothing has been written to it since: it
@@ -139,6 +140,10 @@ class SessionRunner:
         self.card_id = ""
         self.throttle: Throttle | None = None
         self.turn_task: asyncio.Task[None] | None = None
+        # The turn on show was started by another client of the daemon (``start_external_turn``):
+        # it holds no turn slot, and its end comes from the daemon.
+        self.external = False
+        self._trust_note_sent: set[str] = set()
         # One move of the turn card at a time (``_move_below``); and whether the platform refused
         # one in this turn, so that only the last update asks again.
         self._move_lock = asyncio.Lock()
@@ -295,6 +300,11 @@ class SessionRunner:
             try:
                 start = await agent.new_session(always_approve=always)
             except Exception as exc:
+                if always and getattr(exc, "reason", None) == "remote_client_forbidden":
+                    # The daemon keeps the rule (design §13.6): the chat goes on in ``ask``.
+                    self.desired_mode = "ask"
+                    await self.notify(self.t("mode_refused_daemon"), color="orange")
+                    return False
                 await self.notify(self.t("agent_failed", error=str(exc)), color="red")
                 return False
             opened_new = True
@@ -409,6 +419,12 @@ class SessionRunner:
         try:
             if not await self.ensure_session():
                 return
+            if self.busy:
+                # A turn of another client began meanwhile: this message joins it as a steer.
+                self.s.slots.release()
+                started = True
+                await self._steer(blocks, message_id, preview_text(blocks))
+                return
             self._blank = False  # the prompt writes the session
             self.busy = True
             self.stop_requested = False
@@ -439,6 +455,9 @@ class SessionRunner:
             redact=self.s.redact,
             show_thinking=self.s.config.show_thinking,
             max_bytes=self.adapter.capabilities.max_card_bytes,
+            # A group sees which tools run, not their commands, when its approvals (which show
+            # them) go to the owner's direct chat (review of PR 158, item 14).
+            tool_names_only=not self.chat.is_dm and self.s.config.approvals_in_dm,
         )
 
     async def _update_turn_card(self, *, final: bool = False) -> None:
@@ -581,7 +600,10 @@ class SessionRunner:
         finally:
             # Whatever failed above, the runner takes the next message (review of PR 158, 40c).
             self.busy = False
-            self.s.slots.release()
+            if self.external:
+                self.external = False
+            else:
+                self.s.slots.release()
         if self.queued and not self.s.closing:
             blocks, message_id = self.queued.popleft()
             self._spawn(self._start_queued(blocks, message_id))
@@ -731,12 +753,33 @@ class SessionRunner:
         title = getattr(tool_call, "title", None) or "tool"
         fallback = self.view.raw_input_of(tool_call.tool_call_id) if self.view else None
         detail = request_text(tool_call, fallback)
+        meta = getattr(tool_call, "field_meta", None) or {}
+        external_id = meta.get(REQUEST_ID_KEY) if isinstance(meta, dict) else None
         pending = self.s.broker.open(
-            session_key=self.key, chat_id=self.chat.chat_id, title=title, options=options
+            session_key=self.key,
+            chat_id=self.chat.chat_id,
+            title=title,
+            options=options,
+            external_id=external_id if isinstance(external_id, str) else "",
         )
         pending.detail = detail
         try:
-            await self._post_approval(pending)
+            try:
+                await self._post_approval(pending)
+            except Exception as exc:
+                # No card, so nobody can answer: the request is refused (fail closed), and the
+                # chat and the audit log say so (review of PR 158, finding 40 (b)).
+                logger.warning("posting an approval card failed", exc_info=True)
+                self.s.broker.cancel(pending.request_id)
+                self.s.audit.write(
+                    "approval_not_posted",
+                    platform=self.key.platform,
+                    session=self.session_id,
+                    tool=preview(self.s.redact(title), 120),
+                    error=type(exc).__name__,
+                )
+                await self.notify(self.t("approval_not_posted"), color="red")
+                return trust.refuse(options)
             if self.view is not None:
                 self.view.waiting()
                 if self.throttle is not None:
@@ -754,7 +797,7 @@ class SessionRunner:
             "approval",
             platform=self.key.platform,
             session=self.session_id,
-            tool=preview(title, 120),
+            tool=preview(self.s.redact(title), 120),
             outcome=pending.resolution.value if pending.resolution else "",
             actor=pending.actor,
         )
@@ -827,7 +870,14 @@ class SessionRunner:
     def closed_approval_card(self, pending: Pending) -> Card:
         when = datetime.now().strftime("%H:%M")
         who = self._who(pending.actor)
+        elsewhere_key = {
+            "allowed": "approval_elsewhere_allowed",
+            "rejected": "approval_elsewhere_rejected",
+        }
         line = {
+            Resolution.ELSEWHERE: self.t(
+                elsewhere_key.get(pending.elsewhere, "approval_elsewhere"), time=when
+            ),
             Resolution.ALLOWED: self.t("approval_allowed", who=who, time=when),
             Resolution.REJECTED: self.t("approval_rejected", who=who, time=when),
             Resolution.TIMEOUT: self.t("approval_timeout"),
@@ -837,6 +887,7 @@ class SessionRunner:
             Resolution.ALLOWED: "approval_title_allowed",
             Resolution.REJECTED: "approval_title_rejected",
             Resolution.TIMEOUT: "approval_title_timeout",
+            Resolution.ELSEWHERE: "approval_title_elsewhere",
         }.get(pending.resolution or Resolution.CANCELLED, "approval_title_cancelled")
         card, _ = approval_cards(
             t=self.t,
@@ -1049,9 +1100,12 @@ class SessionRunner:
             return False
         try:
             start = await agent.resume_session(self.session_id, always_approve=True)
-        except Exception:
+        except Exception as exc:
             # The wanted mode stays as it was (as for ``ask`` and ``auto`` above).
             logger.warning("opening %s again failed", self.session_id, exc_info=True)
+            if getattr(exc, "reason", None) == "remote_client_forbidden":
+                await self.notify(self.t("mode_refused_daemon"), color="orange")
+                return False
             await self.notify(
                 self.t(
                     "mode_change_failed",
@@ -1175,6 +1229,11 @@ class SessionRunner:
                 # The session may hold what the others wrote, and it would run in the mode.
                 await self.notify(self.t("resume_refused_always"), color="orange")
                 return
+            if any(key != self.key for key in self.s.store.keys_of_session(session_id)):
+                # One session, one chat: two chats would write it in turn, and each would show
+                # only its own turns (review of PR 158, item 11). Checked before the binding.
+                await self.notify(self.t("resume_in_other_chat"), color="orange")
+                return
             binding = self._binding()
             now = self.s.clock()
             self.s.store.put_binding(
@@ -1192,6 +1251,90 @@ class SessionRunner:
             if await self.ensure_session() and self.session_id == session_id:
                 await self.notify(self.t("resume_done", title=title or session_id))
 
+    # -- what other clients of the daemon do (``DaemonBackend``) ------------------------------
+
+    async def start_external_turn(self) -> None:
+        """Another client (desktop, ``zypi``) started a turn in this chat's session: the chat
+        shows it in a turn card of its own, with a line that says where it came from. The text
+        of that client's message is not posted (design §13.4)."""
+        # Not under ``self._lock``: the daemon's events of this session wait for this call, and a
+        # holder of the lock may wait for them (``ensure_session``). ``_start_turn`` looks at
+        # ``busy`` again after its awaits.
+        if self.busy or self.s.closing:
+            return
+        self.busy = True
+        self.external = True
+        self.stop_requested = False
+        self._move_failed = False
+        self.view = TurnView()
+        self.view.elsewhere = True
+        try:
+            card, _ = self._turn_card()
+            live = await self.adapter.send_live_card(self.chat, card, reply_to=self._reply_to())
+        except Exception:
+            logger.warning("showing a turn of another client failed", exc_info=True)
+            self.busy = False
+            self.external = False
+            self.view = None
+            return
+        self.card_id = live.ref
+        self.s.store.open_card(self.key.platform, self.card_id, "turn", self.s.clock())
+        interval = live.interval or self.s.config.update_interval
+        self.throttle = Throttle(interval, self._update_turn_card)
+        self.throttle.poke()
+
+    async def finish_external_turn(self, stop_reason: str | None, *, lost: bool = False) -> None:
+        """The turn of another client ended (``lost``: the daemon lost it)."""
+        if not (self.busy and self.external) or self.view is None:
+            return
+        if lost:
+            self.view.fail(self.t("daemon_turn_lost"), plain=True)
+        else:
+            self.view.finish(stop_reason)
+        await self._finish_turn()
+
+    def replace_turn_text(self, text: str) -> None:
+        """The answer so far, whole: events were missed, and the daemon's snapshot has it."""
+        if self.busy and self.view is not None:
+            self.view.replace_text(text)
+            if self.throttle is not None:
+                self.throttle.poke()
+
+    def approval_resolved_elsewhere(self, request_id: str, decision: str | None) -> None:
+        """Another client of the daemon answered the request first (design §13.5)."""
+        pending = self.s.broker.resolve_elsewhere(request_id, decision)
+        if pending is None:
+            return
+        self.s.audit.write(
+            "approval",
+            platform=self.key.platform,
+            session=self.session_id,
+            tool=preview(self.s.redact(pending.title), 120),
+            outcome=f"elsewhere:{pending.elsewhere or 'unknown'}",
+            actor="another-client",
+        )
+
+    async def trust_waiting(self, approval: Mapping[str, Any], waiting: bool) -> None:
+        """The project-trust question of a daemon session. The chat does not answer it, and the
+        daemon would refuse its answer: a local client answers (the user, 2026-12-10)."""
+        request_id = str(approval.get("request_id") or "")
+        if self.view is not None and self.busy:
+            if waiting:
+                self.view.waiting()
+            else:
+                self.view.resumed()
+            if self.throttle is not None:
+                self.throttle.poke()
+        if waiting and request_id not in self._trust_note_sent:
+            self._trust_note_sent.add(request_id)
+            self.s.audit.write(
+                "trust_waiting_local",
+                platform=self.key.platform,
+                session=self.session_id,
+                project=str(self.project.path),
+            )
+            await self.notify(self.t("trust_waiting_local"), color="orange")
+
     def agent_exited(self) -> None:
         """The agent process is gone: open approvals end; the turn's prompt call fails by itself."""
         self.s.broker.cancel_session(self.key)
@@ -1199,6 +1342,11 @@ class SessionRunner:
             stream.status, stream.error = "error", self.t("agent_exited")
             if stream.throttle is not None:
                 stream.throttle.poke()
+
+
+def preview_text(blocks: list[Any]) -> str:
+    """The text of a message's content blocks, for a short preview."""
+    return preview(" ".join(getattr(b, "text", "") or "" for b in blocks).strip(), 60)
 
 
 def _option_values(option: Any) -> list[str]:

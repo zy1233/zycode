@@ -37,6 +37,8 @@ FEISHU_DOMAINS = ("feishu", "lark")
 START_MODES = ("ask", "auto", "always-approve")
 TOOL_OUTPUT = ("none",)
 ENV_MODES = ("login-shell", "inherit")
+BACKENDS = ("agents", "daemon")
+DAEMON_ENGINES = ("python", "rust")
 
 # What each platform needs in credentials.toml.
 REQUIRED_CREDENTIALS: dict[str, tuple[str, ...]] = {
@@ -114,6 +116,16 @@ class GatewayConfig:
     # The one folder in which ``/project new <name>`` makes a folder. None: the chat makes no
     # project. The chat gives a name, never a path (``projects.py``).
     projects_root: Path | None = None
+    # Where the sessions run (design §13): "agents" (a ``zycode-agent`` process per project,
+    # ``AgentPool``) or "daemon" (the sessions of the local ``zycode-daemon``; the gateway is
+    # one of its remote clients). Decided: "agents" by default (the user, 2026-12-10).
+    backend: str = "agents"
+    # The daemon program for ``backend = "daemon"``. Empty: ``ZYCODE_DAEMON_BIN``, then
+    # ``zycode-daemon`` next to this program or on ``PATH``.
+    daemon_command: tuple[str, ...] = ()
+    # The engine of the sessions that the gateway makes in the daemon: "python" or "rust".
+    # Empty: the daemon's default.
+    daemon_engine: str = ""
 
     def project(self, name: str) -> ProjectConfig | None:
         return next((p for p in self.projects if p.name == name), None)
@@ -193,6 +205,10 @@ def parse_config(
     store = _choice(
         _str(gateway, "credential_store", "auto", source), STORES, "credential_store", source
     )
+    backend = _choice(_str(gateway, "backend", "agents", source), BACKENDS, "backend", source)
+    daemon_engine = _str(gateway, "daemon_engine", "", source)
+    if daemon_engine and daemon_engine not in DAEMON_ENGINES:
+        raise ConfigError(f"{source}: daemon_engine must be one of: {', '.join(DAEMON_ENGINES)}.")
     interval = _number(gateway, "update_interval_seconds", 1.0, source)
     if not 0.2 <= interval <= 10:
         raise ConfigError(f"{source}: update_interval_seconds must be from 0.2 to 10.")
@@ -218,6 +234,9 @@ def parse_config(
         update_interval=interval,
         credential_store=store,
         projects_root=_projects_root(gateway, source),
+        backend=backend,
+        daemon_command=_command(gateway.get("daemon_command"), source, "daemon_command"),
+        daemon_engine=daemon_engine,
     )
     _check_references(config, source)
     return config
@@ -439,14 +458,14 @@ def _channel(item: Mapping[str, Any], source: str) -> ChannelConfig:
     )
 
 
-def _command(value: Any, source: str) -> tuple[str, ...]:
+def _command(value: Any, source: str, key: str = "agent_command") -> tuple[str, ...]:
     if value is None:
         return ()
     if isinstance(value, str):
         return (value,) if value.strip() else ()
     if isinstance(value, list) and value and all(isinstance(v, str) and v for v in value):
         return tuple(value)
-    raise ConfigError(f"{source}: agent_command must be a program or a list of strings.")
+    raise ConfigError(f"{source}: {key} must be a program or a list of strings.")
 
 
 def _env_table(value: Any, source: str) -> dict[str, str]:
@@ -454,6 +473,11 @@ def _env_table(value: Any, source: str) -> dict[str, str]:
         isinstance(k, str) and isinstance(v, str) for k, v in value.items()
     ):
         raise ConfigError(f"{source}: [gateway.agent_env] must map names to strings.")
+    if "PI_TRUST_PROJECT_EXTENSIONS" in value:
+        raise ConfigError(
+            f"{source}: [gateway.agent_env] may not set PI_TRUST_PROJECT_EXTENSIONS: it trusts "
+            "every project with no question. Trust a project on the machine instead."
+        )
     return dict(value)
 
 

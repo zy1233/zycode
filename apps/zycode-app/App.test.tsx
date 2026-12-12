@@ -6,7 +6,7 @@
 //    - RM-3 untrusted_project fail-closed guard -> explicit Project Trust -> real Git diff & status.
 //    - RM-1 authoritative HITL Approval Center (full payload inspection + allow_once single-winner).
 import { describe, expect, open, test } from "nsh/test";
-import { ZycodeEnv } from "zycode-nshm";
+import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
 import { APP_FONT_FAMILIES } from "./src/ade/fonts";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
@@ -884,5 +884,57 @@ describe("Phase 1.0 NSH Spike Gates (preserved)", () => {
       expect(bench).toContain("iters=100");
     },
     20000,
+  );
+});
+
+describe("Sessions that another client opens (zycode/daemon/sessions_changed)", () => {
+  test(
+    "ADE E2E 11: a session that another client opens or closes shows in the list with no refresh",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      const other = new ZycodeNativeClient();
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        // The sandbox's home, as the settings show it.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.texts().some((t) => t.startsWith("home=")), {
+          timeout: 5000,
+        });
+        const homeLine = app.texts().find((t) => t.startsWith("home=")) ?? "";
+        const home = homeLine.slice("home=".length).replace(/ \(source=.*\)$/, "");
+        expect(home.length).toBeGreaterThan(0);
+        await app.press("id:nav-ade-chat");
+
+        // Another client of the same daemon (the chat gateway, in real use) opens a session.
+        await other.connect(home, null, true, "e2e-other-client", 120, false);
+        const created = JSON.parse(await other.createSession(home, null, "mock", "ask")) as {
+          session_id: string;
+        };
+        await app.waitUntil(() => app.shows(`id:session-item-${created.session_id}`), {
+          timeout: 10000,
+        });
+
+        // It closes it: the item goes, with no refresh in the app either.
+        await other.closeSession(created.session_id);
+        await app.waitUntil(() => !app.shows(`id:session-item-${created.session_id}`), {
+          timeout: 10000,
+        });
+      } finally {
+        other.disconnect();
+        // Cleanly drain & stop the test sandbox daemon.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    40000,
   );
 });

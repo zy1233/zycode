@@ -845,7 +845,7 @@ async def test_a_member_who_is_not_heard_is_turned_away_before_the_images_are_fe
         await platform.say("/mode always-approve", **where)
         fetched: list[str] = []
 
-        async def download(image) -> tuple[bytes, str]:
+        async def download(image, **_: object) -> tuple[bytes, str]:
             fetched.append(image.key)
             return b"png", "image/png"
 

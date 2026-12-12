@@ -37,6 +37,7 @@ import type {
   SecretStatusEntry,
   SessionMeta,
   SessionStateSnapshot,
+  SessionsChangedMessage,
   SkillInfo,
   SkillsConfigSummary,
   SkillsListResponse,
@@ -192,13 +193,39 @@ export function createAdeStore() {
     }
   };
 
-  native.onEvent((raw: string) => {
-    let msg: NativeEventMessage;
+  // A session that another client opened or closed (the chat gateway, say): refresh both
+  // lists. One refresh at a time; a change during one asks for one more after it.
+  let listsRefreshing = false;
+  let listsStale = false;
+  const refreshListsForChange = async () => {
+    if (listsRefreshing) {
+      listsStale = true;
+      return;
+    }
+    listsRefreshing = true;
     try {
-      msg = JSON.parse(raw) as NativeEventMessage;
+      do {
+        listsStale = false;
+        await Promise.all([refreshSessions(false), refreshSessionHistory()]);
+      } while (listsStale);
+    } finally {
+      listsRefreshing = false;
+    }
+  };
+
+  native.onEvent((raw: string) => {
+    let parsed: NativeEventMessage | SessionsChangedMessage;
+    try {
+      parsed = JSON.parse(raw) as NativeEventMessage | SessionsChangedMessage;
     } catch {
       return;
     }
+    if (parsed.kind === "sessions_changed") {
+      pushLog(`sessions changed: ${parsed.change} ${parsed.session_id}`);
+      void refreshListsForChange();
+      return;
+    }
+    const msg = parsed;
     const ev = msg.envelope.event;
     if (ev.type === "btw_delta") {
       btwTurns.update((prev) =>
@@ -357,13 +384,16 @@ export function createAdeStore() {
     }
   };
 
-  const refreshSessions = async () => {
+  /** `selectFirst`: with no active session, select the first one and attach it. A refresh for
+   * `sessions_changed` does not: it runs beside `createSession`, which attaches its own session,
+   * and two attaches of one session race (the bridge keeps one event pump per session). */
+  const refreshSessions = async (selectFirst = true) => {
     if (!connected()) return;
     try {
       const raw = await native.listSessions();
       const list = JSON.parse(raw) as SessionMeta[];
       sessions.set(list);
-      if (!activeSessionId() && list.length > 0) {
+      if (selectFirst && !activeSessionId() && list.length > 0) {
         activeSessionId.set(list[0].session_id);
         await reattachSession(list[0].session_id);
       }

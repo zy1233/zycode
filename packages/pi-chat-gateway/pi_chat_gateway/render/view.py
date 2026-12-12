@@ -19,12 +19,21 @@ class ToolLine:
     raw_input: Any
     started: float
     ended: float | None = None
+    # The tool's own name (``bash``, ``edit``) from ``_meta["pi/toolName"]`` (X12), when the
+    # agent sends it. The title has the command in it; this does not.
+    name: str = ""
 
 
 def _text_of(content: Any) -> str:
     if getattr(content, "type", None) == "text":
         return getattr(content, "text", "") or ""
     return ""
+
+
+def _tool_name(update: Any) -> str:
+    meta = getattr(update, "field_meta", None) or {}
+    name = meta.get("pi/toolName") if isinstance(meta, dict) else None
+    return name if isinstance(name, str) else ""
 
 
 class TurnView:
@@ -41,6 +50,8 @@ class TurnView:
         self.error_plain = False
         # Turns that another process took on this session since this one last wrote (X11).
         self.synced = 0
+        # The turn was started by another client of the daemon (desktop, zypi), not by the chat.
+        self.elsewhere = False
 
     @property
     def text(self) -> str:
@@ -77,6 +88,7 @@ class TurnView:
                 status=update.status or "pending",
                 raw_input=update.raw_input,
                 started=self._clock(),
+                name=_tool_name(update),
             )
             if self.status == "thinking":
                 self.status = "running"
@@ -91,6 +103,7 @@ class TurnView:
                     status=update.status or "pending",
                     raw_input=update.raw_input,
                     started=self._clock(),
+                    name=_tool_name(update),
                 )
                 self.tools[update.tool_call_id] = line
             if update.title:
@@ -107,6 +120,12 @@ class TurnView:
             self.size = getattr(update, "size", None)
             return True
         return False
+
+    def replace_text(self, text: str) -> None:
+        """The answer so far, whole (from a daemon snapshot, after deltas were missed)."""
+        self.text_parts = [text]
+        if self.status == "thinking":
+            self.status = "running"
 
     def raw_input_of(self, tool_call_id: str) -> Any:
         line = self.tools.get(tool_call_id)

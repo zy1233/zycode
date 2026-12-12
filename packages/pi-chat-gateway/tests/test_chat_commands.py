@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 from gateway_support import OWNER, TENANT, T, make_config, running_gateway
 
-from conftest import mock_agent_command
+from conftest import mock_agent_command, tool_agent_command
 from pi_chat_gateway.commands import (
     BUTTON_COMMANDS,
     COMMANDS,
@@ -888,3 +888,81 @@ async def test_a_group_member_cannot_list_or_resume_sessions(home: Path, project
         assert platform.sent == [] and gateway.pool.running("demo") is None
         refused = [e["command"] for e in audit(gateway) if e["event"] == "refused"]
         assert refused == ["sessions", "resume", "resume", "new"]
+
+
+async def test_one_session_is_bound_to_one_chat_and_a_group_sees_its_own(home: Path, project: Path):
+    """Review of PR 158, item 11."""
+    config = group_config(home, project)
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("private question")
+        await turns_done(platform, gateway, 1)
+        dm_session = gateway.store.binding(DM).session_id
+        await platform.say("group question", chat_id=GROUP, is_dm=False, thread_id="t1")
+        await turns_done(platform, gateway, 2)
+        group_key = BindingKey("fake", GROUP, "t1")
+        group_session = gateway.store.binding(group_key).session_id
+
+        # The group's list has the group's session only: not the title of the private one.
+        listed = await say(platform, "/sessions", chat_id=GROUP, is_dm=False, thread_id="t1")
+        assert "group question" in listed and "private question" not in listed
+
+        # The direct chat lists both, but it cannot take the session that the group has.
+        await say(platform, "/sessions")
+        group_runner = gateway.runners[group_key]
+        dm_runner = gateway.runners[DM]
+        number = 1 + [s for s, _ in dm_runner.listed].index(group_session)
+        said = await say(platform, f"/resume {number}")
+        assert T("resume_in_other_chat") in said
+        assert gateway.store.binding(DM).session_id == dm_session
+        assert dm_runner.session_id == dm_session
+        assert group_runner.session_id == group_session
+
+        # A tap may name only a session of the list that the chat was shown.
+        listing = platform.sent[-2]  # the DM's /sessions card
+        assert listing.card.buttons
+        forged = dict(listing.card.buttons[0].value, s="not-on-the-list")
+        reply = await platform.sink.on_action(
+            InboundAction(
+                platform="fake",
+                tenant=platform.tenant,
+                actor_id=OWNER,
+                value=forged,
+                message_id=listing.message_id,
+                event_id="tap_forged",
+            )
+        )
+        assert reply.toast == T("approval_gone")
+        assert dm_runner.session_id == dm_session
+
+
+async def test_a_group_turn_card_hides_the_command_of_a_tool(home: Path, project: Path):
+    """Review of PR 158, item 14: with approvals in the owner's DM (the default), the group's
+    turn card names the tool only."""
+    call = {"name": "write", "arguments": {"path": "secret-plan.txt", "content": "x"}}
+    env = {"PI_TEST_TOOL_CALL": json.dumps(call), "PI_TEST_PERMISSION": "ask"}
+    config = group_config(home, project)
+    async with running_gateway(config, command=tool_agent_command(), agent_env=env) as (
+        _,
+        platform,
+    ):
+        await platform.say("write it", chat_id=GROUP, is_dm=False, thread_id="t1")
+        await platform.wait_for(
+            lambda: any(s.chat is None and s.card.buttons for s in platform.sent), 120
+        )
+        approval = next(s for s in platform.sent if s.chat is None and s.card.buttons)
+        assert "secret-plan.txt" in approval.text  # the owner's DM shows it in full
+        await platform.tap(approval.message_id, T("btn_allow_once"))
+        await platform.wait_for(
+            lambda: any(s.live and s.card.title.endswith(T("status_done")) for s in platform.sent),
+            120,
+        )
+        group_posts = "\n".join(
+            "\n".join(c.title + "\n" + "\n".join(c.blocks) for c in s.cards)
+            for s in platform.sent
+            if s.chat is not None and s.chat.chat_id == GROUP
+        )
+        assert "`write`" in group_posts
+        assert "secret-plan.txt" not in group_posts

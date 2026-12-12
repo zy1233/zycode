@@ -21,10 +21,11 @@ The rules of the platform (the long-connection docs, read 2026-11-29), and what 
 - A reply goes to a message: it reuses the ``req_id`` of the callback, for 24 hours. The adapter
   keeps the last callback of each chat and replies to it; without one (or an old one) it sends
   proactively (``aibot_send_msg``), which works only in a chat that wrote to the bot first.
-- A turn card is a stream reply: each frame carries the whole text (20,480 bytes at most), and a
-  stream ends 10 minutes after it started, so the adapter closes it at 9.5 minutes and goes on in
-  a new one. Replies and proactive messages share 30 a minute and 1000 an hour per chat: a
-  live card takes an update every 2.5 s.
+- A turn card is a stream reply: each frame carries the whole text (20,480 bytes at most). The
+  doc says a stream ends 10 minutes after it started; other sources say about 6. The adapter
+  closes it after 5 minutes (``STREAM_SECONDS``) and goes on in a new one. Replies and proactive
+  messages share 30 a minute and 1000 an hour per chat: a live card takes an update every 4 s
+  (``LIVE_INTERVAL``).
 - A stream changes its own message in place. A message that the adapter sends later (an
   approval, a notice) stands below it, so the turn would go on above the approvals, and the
   person would have to scroll up for the result (seen in the first runs on the real platform).
@@ -70,6 +71,7 @@ from .base import (
     Capabilities,
     Chat,
     ImageRef,
+    ImageTooLarge,
     InboundAction,
     InboundMessage,
     InboundSink,
@@ -843,9 +845,15 @@ class WeComAdapter:
     async def react(self, message_id: str, reaction: str) -> None:
         raise NotImplementedError("WeCom has no reactions")  # the runner sends a line instead
 
-    async def download_image(self, image: ImageRef) -> tuple[bytes, str]:
+    async def download_image(
+        self, image: ImageRef, *, max_bytes: int | None = None
+    ) -> tuple[bytes, str]:
         info = json.loads(image.key)
+        # The SDK reads and decrypts the whole file, with no limit; the size is checked after
+        # (review of PR 158, item 36; named in the README).
         data, _ = await self._client.download_file(info["url"], info.get("aeskey") or None)
+        if max_bytes is not None and len(data) > max_bytes:
+            raise ImageTooLarge(f"{len(data)} bytes")
         return data, image_type(data)
 
 

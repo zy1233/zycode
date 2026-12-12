@@ -8,14 +8,15 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
     ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest, AttachResponse, BtwRequest,
     BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonStatusResponse,
     DrainAndRestartRequest, DrainAndRestartResponse, EventEnvelope, GitStatusSummary,
     HandshakeRequest, HandshakeResponse, PROTOCOL_VERSION, PromptRequest, RpcError, RpcRequest,
-    SessionMeta, SteerRequest, SteerResponse, WorkspaceRecord, WorktreeInfo, methods,
+    SessionMeta, SessionsChangedNotification, SteerRequest, SteerResponse, WorkspaceRecord,
+    WorktreeInfo, methods,
 };
 
 use crate::ClientError;
@@ -29,6 +30,8 @@ pub struct ZycodeClient {
     out_tx: mpsc::UnboundedSender<String>,
     pending: PendingRpcMap,
     event_sinks: EventSinkMap,
+    /// `zycode/daemon/sessions_changed` notifications, for every subscriber.
+    sessions_changed: broadcast::Sender<SessionsChangedNotification>,
     next_id: AtomicI64,
     handshake: HandshakeResponse,
     tasks: Vec<JoinHandle<()>>,
@@ -166,6 +169,8 @@ impl ZycodeClient {
 
         let reader_pending = Arc::clone(&pending);
         let reader_sinks = Arc::clone(&event_sinks);
+        let sessions_changed = broadcast::channel(256).0;
+        let reader_changes = sessions_changed.clone();
         let reader = tokio::spawn(async move {
             let mut lines = BufReader::new(read_half).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -187,6 +192,18 @@ impl ZycodeClient {
                             let _ =
                                 tx.send(Ok(frame.get("result").cloned().unwrap_or(Value::Null)));
                         }
+                    }
+                    continue;
+                }
+
+                if frame.get("method").and_then(Value::as_str)
+                    == Some(methods::DAEMON_SESSIONS_CHANGED)
+                {
+                    if let Some(params) = frame.get("params").cloned()
+                        && let Ok(change) =
+                            serde_json::from_value::<SessionsChangedNotification>(params)
+                    {
+                        let _ = reader_changes.send(change);
                     }
                     continue;
                 }
@@ -216,6 +233,7 @@ impl ZycodeClient {
             out_tx,
             pending,
             event_sinks,
+            sessions_changed,
             next_id: AtomicI64::new(1),
             handshake: HandshakeResponse {
                 daemon_epoch: String::new(),
@@ -223,6 +241,7 @@ impl ZycodeClient {
                 protocol_version: String::new(),
                 compatible: false,
                 engine_default: String::new(),
+                client_scope: String::new(),
             },
             tasks: vec![writer, reader],
         };
@@ -235,6 +254,7 @@ impl ZycodeClient {
                     client_name: client_name.to_owned(),
                     client_version: env!("CARGO_PKG_VERSION").to_owned(),
                     protocol_version: PROTOCOL_VERSION.to_owned(),
+                    client_scope: None,
                 })?,
             )
             .await?;
@@ -417,6 +437,12 @@ impl ZycodeClient {
 
     /// Subscribe to a session's event stream (RM-1: returns incremental events or `gap: true` snapshot
     /// plus an async receiver for subsequent live `EventEnvelope` notifications).
+    /// Each session that opens in or leaves the daemon from now on (any client's), as the
+    /// daemon's `zycode/daemon/sessions_changed` notifications tell it.
+    pub fn subscribe_sessions_changed(&self) -> broadcast::Receiver<SessionsChangedNotification> {
+        self.sessions_changed.subscribe()
+    }
+
     pub async fn attach(
         &self,
         req: AttachRequest,

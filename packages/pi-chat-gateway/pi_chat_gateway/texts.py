@@ -2,7 +2,8 @@
 
 The words of the agent (answers, Auto notices, the trust explanation) are not here: the agent
 writes them, and the gateway only passes them on. Keep the two tables with the same keys;
-``test_texts.py`` checks that every placeholder of one language is in the other.
+a test in ``tests/test_chat_units.py`` checks that every placeholder of one language is in the
+other.
 """
 
 from __future__ import annotations
@@ -38,7 +39,8 @@ _ZH: Final[dict[str, str]] = {
     "approval_title_cancelled": "审批：已取消",
     "approval_title_interrupted": "审批：已中断",
     "approval_tool": "工具：{title}",
-    "approval_full_below": "完整内容超过卡片长度，后面附了全文。",
+    "approval_not_posted": "审批卡片发不出去，所以这个工具调用已被拒绝。",
+    "approval_full_above": "完整内容超过卡片长度，全文在这张卡片上面的消息里。",
     "approval_full_part": "审批内容全文（{index}/{total}）",
     "approval_allowed": "已允许 · {who} · {time}",
     "approval_rejected": "已拒绝 · {who} · {time}",
@@ -93,12 +95,14 @@ _ZH: Final[dict[str, str]] = {
     "project_in_use": "项目 {name} 里有任务在运行，请等它结束后再取消登记。",
     "resume_title": "选择要恢复的会话",
     "resume_none": "这个项目还没有会话。",
+    "resume_none_group": "这个群里没有可恢复的会话。群里只列出在这个群里用过的会话。",
     "resume_recent": "（10 分钟内有改动，可能正在别处使用）",
     "resume_current": "（当前）",
     "resume_hint": "也可以发 /resume <序号> 恢复。",
     "resume_no_list": "先发 /sessions 看会话列表，再用 /resume <序号> 恢复。",
     "resume_bad_number": "没有第 {number} 个会话。可选：1 到 {count}。",
     "resume_button": "恢复",
+    "resume_in_other_chat": "这个会话正绑定在另一个聊天里。一个会话只能在一个聊天里继续；请在那里发 /new，或恢复别的会话。",
     "resume_done": "已恢复会话：{title}",
     "resume_failed": "没有恢复这个会话：{error}",
     "btw_title": "BTW · 不进入会话",
@@ -172,14 +176,27 @@ _ZH: Final[dict[str, str]] = {
     "help_agent_commands": "agent 的命令：{commands}",
     "pair_ok": "已配对：你是这个机器人的所有者。",
     "pair_bad": "配对码不对或已过期。请在本机运行 zycode-chat pair 取一个新的。",
-    "pair_locked": "配对失败的次数太多，请 1 小时后再试。",
+    "pair_locked": "这个配对码错了 5 次，已作废。请在本机再运行 zycode-chat pair，用新的配对码。",
     "pair_taken": "这个机器人已经有所有者。要换人，请先在本机运行 zycode-chat unpair。",
-    "pair_dm_only": "请在和机器人的私聊里配对。",
     "image_too_large": "图片太大（上限 {limit} MB），没有交给 agent。",
     "image_failed": "图片没有下载下来，没有交给 agent。",
     "file_unsupported": "目前只收文字和图片，文件没有交给 agent。",
     "agent_failed": "agent 出错：{error}",
     "session_in_use": "这个会话正在另一个 zycode 进程里写入{who}：同一时间只有一个进程能写一个会话。等那边这一轮结束后再发一次。",
+    "mode_refused_daemon": (
+        "zycode-daemon 不让聊天进入 always-approve：这要在本机的 agent.toml 里打开 "
+        "[daemon] remote_always_approve = true。聊天里不能打开它。"
+    ),
+    "turn_elsewhere": "这一轮从另一个客户端（桌面端或 zypi）开始。",
+    "approval_title_elsewhere": "审批：已在别处处理",
+    "approval_elsewhere": "已在另一个客户端处理 · {time}",
+    "approval_elsewhere_allowed": "已在另一个客户端允许 · {time}",
+    "approval_elsewhere_rejected": "已在另一个客户端拒绝 · {time}",
+    "trust_waiting_local": (
+        "这个项目在等本机信任：它自带的扩展、skills 或提示文件要先被信任。"
+        "聊天不能回答这个问题。请在本机的桌面端或 zypi 里回答；需要的话，用 /stop 停止这一轮。"
+    ),
+    "daemon_turn_lost": "zycode-daemon 重启了，这一轮已中断。需要的话请再发一次。",
     "session_synced": "这个会话在别处继续过：那里的 {count} 轮对话已经带进上下文。",
     "agent_exited": "agent 进程退出了。下一条消息会重新启动它。",
     "agent_start_failed": "agent 没能启动：{error}",
@@ -214,7 +231,8 @@ _EN: Final[dict[str, str]] = {
     "approval_title_cancelled": "Approval: cancelled",
     "approval_title_interrupted": "Approval: interrupted",
     "approval_tool": "Tool: {title}",
-    "approval_full_below": "The full text does not fit on the card; it follows below.",
+    "approval_not_posted": "The approval card could not be posted, so this tool call was rejected.",
+    "approval_full_above": "The full text does not fit on the card; it is in the messages above this card.",
     "approval_full_part": "Full text of the request ({index}/{total})",
     "approval_allowed": "Allowed · {who} · {time}",
     "approval_rejected": "Rejected · {who} · {time}",
@@ -278,12 +296,14 @@ _EN: Final[dict[str, str]] = {
     "project_in_use": "A task runs in the project {name}. Forget it after the task ends.",
     "resume_title": "Pick a session to resume",
     "resume_none": "This project has no sessions yet.",
+    "resume_none_group": "This group has no session to resume. A group lists only the sessions that it has used.",
     "resume_recent": "(changed in the last 10 minutes: it may be open elsewhere)",
     "resume_current": "(current)",
     "resume_hint": "You can also send /resume <number>.",
     "resume_no_list": "Send /sessions for the list first, then /resume <number>.",
     "resume_bad_number": "There is no session {number}. Choose 1 to {count}.",
     "resume_button": "Resume",
+    "resume_in_other_chat": "This session is bound to another chat. A session goes on in one chat only: send /new there, or resume another session.",
     "resume_done": "Resumed: {title}",
     "resume_failed": "Could not resume the session: {error}",
     "btw_title": "BTW · not saved in the session",
@@ -375,14 +395,28 @@ _EN: Final[dict[str, str]] = {
     "help_agent_commands": "Commands of the agent: {commands}",
     "pair_ok": "Paired: you are the owner of this bot.",
     "pair_bad": "Wrong or expired code. Run zycode-chat pair on the machine for a new one.",
-    "pair_locked": "Too many failed attempts. Try again in an hour.",
+    "pair_locked": "This code was wrong 5 times and is burned. Run zycode-chat pair on the machine again for a new code.",
     "pair_taken": "This bot has an owner. Run zycode-chat unpair on the machine first.",
-    "pair_dm_only": "Pair in a direct chat with the bot.",
     "image_too_large": "The image is too large (limit {limit} MB); it was not given to the agent.",
     "image_failed": "The image could not be downloaded; it was not given to the agent.",
     "file_unsupported": "Only text and images are taken for now; the file was not passed on.",
     "agent_failed": "The agent failed: {error}",
     "session_in_use": "This session is being written by another zycode process{who}: one process writes a session at a time. Send it again once the turn there has ended.",
+    "mode_refused_daemon": (
+        "zycode-daemon does not let the chat turn on always-approve: turn on "
+        "[daemon] remote_always_approve = true in agent.toml on this machine. The chat cannot."
+    ),
+    "turn_elsewhere": "This turn was started in another client (the desktop app or zypi).",
+    "approval_title_elsewhere": "Approval: answered elsewhere",
+    "approval_elsewhere": "Answered in another client · {time}",
+    "approval_elsewhere_allowed": "Allowed in another client · {time}",
+    "approval_elsewhere_rejected": "Rejected in another client · {time}",
+    "trust_waiting_local": (
+        "This project waits for trust on this machine: its own extensions, skills or prompt "
+        "files must be trusted first. The chat cannot answer this question. Answer it in the "
+        "desktop app or zypi on this machine; use /stop to stop this turn if needed."
+    ),
+    "daemon_turn_lost": "zycode-daemon restarted, and this turn was lost. Send it again if needed.",
     "session_synced": "This session was continued elsewhere: the {count} turns taken there are now in its context.",
     "agent_exited": "The agent process exited. The next message starts it again.",
     "agent_start_failed": "The agent did not start: {error}",

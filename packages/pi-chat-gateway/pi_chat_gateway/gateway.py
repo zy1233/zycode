@@ -31,8 +31,16 @@ from .audit import AuditLog
 from .backend import AgentPool, AgentProcess, resolve_agent_command
 from .commands import BUTTON_COMMANDS, Command, parse_command
 from .config import GatewayConfig, ProjectConfig, all_secret_values
+from .daemon_backend import DaemonBackend
 from .identity import Authorizer, Pairing, PairResult, Sender
-from .platforms.base import ActionReply, Chat, InboundAction, InboundMessage, PlatformAdapter
+from .platforms.base import (
+    ActionReply,
+    Chat,
+    ImageTooLarge,
+    InboundAction,
+    InboundMessage,
+    PlatformAdapter,
+)
 from .projects import FolderError, is_direct_child, make_folder, valid_name
 from .render.cards import Button, Card, help_card, notice_card
 from .render.text import Redactor, preview, sanitize
@@ -43,6 +51,7 @@ from .texts import Texts
 logger = logging.getLogger(__name__)
 
 HOUSEKEEPING_SECONDS = 60.0
+IGNORED_EVERY = 3600.0  # one ``ignored`` audit line per sender and chat in this time
 RESUME_LIST_LIMIT = 10
 
 
@@ -56,6 +65,7 @@ class Gateway:
         store: Store | None = None,
         base_env: Mapping[str, str] | None = None,
         agent_command: tuple[str, ...] | None = None,
+        daemon_command: tuple[str, ...] | None = None,
     ) -> None:
         self.config = config
         self.t = Texts(config.language)
@@ -75,13 +85,18 @@ class Gateway:
         env = agent_environment(
             base=base_env, secrets=secrets, extra=config.agent_env, home=config.home
         )
-        self.pool = AgentPool(
-            config,
-            client=self.client,
-            command=agent_command or resolve_agent_command(config),
-            env=env,
-            on_exit=self._agent_exited,
-        )
+        self.pool: AgentPool | DaemonBackend
+        if config.backend == "daemon":
+            # The sessions of the local zycode-daemon; the gateway is a remote client (§13).
+            self.pool = DaemonBackend(config, router=self.router, env=env, command=daemon_command)
+        else:
+            self.pool = AgentPool(
+                config,
+                client=self.client,
+                command=agent_command or resolve_agent_command(config),
+                env=env,
+                on_exit=self._agent_exited,
+            )
         self.broker = ApprovalBroker(
             timeout=config.approval_timeout, on_closed=self._approval_closed
         )
@@ -103,6 +118,7 @@ class Gateway:
         self._dm_projects: dict[tuple[str, str], str] = {}
         self._background: set[asyncio.Task[Any]] = set()
         self._stopped = asyncio.Event()
+        self._ignored: dict[tuple[str, str, str], float] = {}
 
     # -- life cycle ----------------------------------------------------------------------------
 
@@ -168,26 +184,25 @@ class Gateway:
             logger.exception("handling a message failed")
 
     async def _on_message(self, message: InboundMessage) -> None:
-        if not self.store.first_time(
-            f"{message.platform}:{message.event_id or message.message_id}", time.time()
-        ):
-            return
         adapter = self.adapters.get(message.platform)
         if adapter is None:
             return
         command = parse_command(message.text)
-        if command is not None and command.name == "pair":
-            await self._pair(adapter, message, command.arg)
-            return
         sender = Sender(message.platform, message.tenant, message.sender_id)
-        if not self.auth.may_talk(sender, message.chat.chat_id, is_dm=message.chat.is_dm):
-            self.audit.write(
-                "ignored",
-                platform=message.platform,
-                user=message.sender_id,
-                chat=message.chat.chat_id,
-                reason="not allowed",
-            )
+        pairing = command is not None and command.name == "pair"
+        if not pairing and not self.auth.may_talk(
+            sender, message.chat.chat_id, is_dm=message.chat.is_dm
+        ):
+            # Before the dedupe: what strangers send fills no table (review of PR 158, item 16).
+            self._audit_ignored(message)
+            return
+        if not self.store.first_time(
+            f"{message.platform}:{message.event_id or message.message_id}", time.time()
+        ):
+            return
+        if pairing:
+            assert command is not None
+            await self._pair(adapter, message, command.arg)
             return
         if not message.chat.is_dm and not message.mentions_bot:
             return
@@ -213,10 +228,38 @@ class Gateway:
         if blocks:
             await runner.submit(blocks, message.message_id, message.text, sender=sender)
 
+    def _audit_ignored(self, message: InboundMessage) -> None:
+        """One ``ignored`` line per sender and chat an hour, not one per message: a stranger in
+        a busy group would fill the log (review of PR 158, item 16)."""
+        key = (message.platform, message.sender_id, message.chat.chat_id)
+        now = time.monotonic()
+        if now - self._ignored.get(key, -IGNORED_EVERY) < IGNORED_EVERY:
+            return
+        if len(self._ignored) > 4096:
+            self._ignored = {k: v for k, v in self._ignored.items() if now - v < IGNORED_EVERY}
+        self._ignored[key] = now
+        self.audit.write(
+            "ignored",
+            platform=message.platform,
+            user=message.sender_id,
+            chat=message.chat.chat_id,
+            reason="not allowed",
+        )
+
     async def _pair(self, adapter: PlatformAdapter, message: InboundMessage, code: str) -> None:
         chat = message.chat
-        if not chat.is_dm:
-            await adapter.send_card(chat, notice_card(self.t, self.t("pair_dm_only")))
+        sender = Sender(message.platform, message.tenant, message.sender_id)
+        owner = self.store.owner(message.platform)
+        if not chat.is_dm or (owner is not None and not self.auth.is_owner(sender)):
+            # No answer outside a direct chat, and none to anyone once there is an owner: an
+            # answer would tell a stranger that the bot is a zycode gateway, and whether it has
+            # an owner (review of PR 158, item 18). The owner hears "taken".
+            self.audit.write(
+                "pair",
+                platform=message.platform,
+                user=message.sender_id,
+                result="ignored_not_dm" if not chat.is_dm else "ignored_has_owner",
+            )
             return
         result = self.pairing.attempt(
             platform=message.platform,
@@ -553,9 +596,14 @@ class Gateway:
         except Exception as exc:
             await runner.notify(self.t("agent_failed", error=str(exc)), color="red")
             return
+        if not runner.chat.is_dm:
+            # A group sees only the sessions that it had: the titles of the owner's other
+            # sessions (a direct chat, VS Code) are not for the group (review of PR 158, item 11).
+            own = self.store.sessions_of_chat(runner.key.platform, runner.key.chat_id)
+            sessions = [s for s in sessions if s.session_id in own]
         if not sessions:
             runner.listed = []
-            await runner.notify(self.t("resume_none"))
+            await runner.notify(self.t("resume_none" if runner.chat.is_dm else "resume_none_group"))
             return
         now = time.time()
         lines, buttons, listed = [], [], []
@@ -632,7 +680,12 @@ class Gateway:
         limit = self.config.max_image_bytes
         for image in message.images:
             try:
-                data, mime = await adapter.download_image(image)
+                data, mime = await adapter.download_image(image, max_bytes=limit)
+            except ImageTooLarge:
+                await runner.notify(
+                    self.t("image_too_large", limit=limit // (1024 * 1024)), color="orange"
+                )
+                continue
             except Exception:
                 logger.warning("downloading an image failed", exc_info=True)
                 await runner.notify(self.t("image_failed"), color="orange")
@@ -702,7 +755,13 @@ class Gateway:
         runner = self.runners.get(key)
         if runner is None:
             return ActionReply(toast=self.t("approval_gone"), level="warning")
-        self._spawn(runner.resume(value.get("s", ""), value.get("x", "")))
+        # Only a session of the list that this chat was shown last: the button's value comes
+        # back from the platform, and the tap must not name any other session (item 11).
+        listed = dict(runner.listed)
+        session_id = value.get("s", "")
+        if session_id not in listed:
+            return ActionReply(toast=self.t("approval_gone"), level="warning")
+        self._spawn(runner.resume(session_id, listed[session_id]))
         return ActionReply(toast=self.t("approval_ok"), level="success")
 
     def _tap_command(self, sender: Sender, action: InboundAction) -> ActionReply:

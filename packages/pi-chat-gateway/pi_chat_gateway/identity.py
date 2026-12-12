@@ -2,7 +2,10 @@
 
 Pairing proves two things at once: the person controls the machine (the code is printed in its
 terminal) and the chat account (they send the code from it). The code is kept as a hash, is good
-for one use and ten minutes, and five wrong tries in an hour lock pairing for that platform.
+for one use and ten minutes. Wrong tries count against the open code: the fifth one burns it,
+and the owner prints a new one. A stranger can burn a code, but not lock the owner out (review
+of PR 158, item 18). The gateway answers ``/pair`` only in a direct chat, and only while the
+platform has no owner (``Gateway._pair``).
 
 Version 1 is personal: one owner per platform. A bound group may list more people who can talk
 to the agent (``users``) or approve its calls (``approvers``); nobody else is heard.
@@ -22,7 +25,7 @@ from .store import Owner, Store
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I
 CODE_TTL_SECONDS = 600.0
-MAX_FAILURES_PER_HOUR = 5
+MAX_FAILURES_PER_CODE = 5
 
 
 def new_code() -> str:
@@ -38,7 +41,7 @@ def hash_code(code: str) -> str:
 class PairResult(Enum):
     OK = "ok"
     BAD = "bad"
-    LOCKED = "locked"
+    LOCKED = "locked"  # that wrong try burned the open code
     TAKEN = "taken"
 
 
@@ -58,11 +61,10 @@ class Pairing:
         now = self._clock()
         if self._store.owner(platform) is not None:
             return PairResult.TAKEN
-        if self._store.pairing_failures_since(platform, now - 3600) >= MAX_FAILURES_PER_HOUR:
-            return PairResult.LOCKED
         if not self._store.take_pairing_code(platform, hash_code(code), now):
-            self._store.record_pairing_failure(platform, now)
-            return PairResult.BAD
+            self._store.record_pairing_failure(platform, now)  # kept for the audit of a run
+            burned = self._store.fail_open_code(platform, now, MAX_FAILURES_PER_CODE)
+            return PairResult.LOCKED if burned else PairResult.BAD
         self._store.set_owner(Owner(platform, user_id, tenant, dm_chat_id, now))
         return PairResult.OK
 

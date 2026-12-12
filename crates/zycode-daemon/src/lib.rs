@@ -22,8 +22,9 @@ use tokio::sync::{Mutex, broadcast, watch};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
     BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, HandoffOpenRequest,
-    HistoryPageResponse, PROTOCOL_VERSION, PromptAttachment, RpcError, SessionMeta, SessionStatus,
-    SteerResponse, UNTRUSTED_PROJECT_REASON, error_codes, resolve_home,
+    HistoryPageResponse, PROTOCOL_VERSION, PromptAttachment, RpcError, SESSION_CHANGE_ADDED,
+    SESSION_CHANGE_REMOVED, SessionMeta, SessionStatus, SessionsChangedNotification, SteerResponse,
+    UNTRUSTED_PROJECT_REASON, error_codes, resolve_home,
 };
 
 use crate::engine::{
@@ -112,6 +113,9 @@ pub struct DaemonState {
     standby: Mutex<Option<JoinHandle<Result<PreparedPythonChild, EngineError>>>>,
     /// Ids of sessions as they are created or loaded (the AHP host follows them).
     session_added_tx: broadcast::Sender<String>,
+    /// Sessions that open in or leave the daemon, for every `zycode/*` connection
+    /// (`zycode/daemon/sessions_changed`).
+    sessions_changed_tx: broadcast::Sender<SessionsChangedNotification>,
     shutdown_tx: watch::Sender<bool>,
     _shutdown_rx: watch::Receiver<bool>,
 }
@@ -243,6 +247,26 @@ impl DaemonState {
         self.session_added_tx.subscribe()
     }
 
+    /// Receive each session that opens in or leaves the daemon from now on.
+    pub fn subscribe_sessions_changed(&self) -> broadcast::Receiver<SessionsChangedNotification> {
+        self.sessions_changed_tx.subscribe()
+    }
+
+    fn session_opened(&self, session_id: &str) {
+        let _ = self.session_added_tx.send(session_id.to_owned());
+        let _ = self.sessions_changed_tx.send(SessionsChangedNotification {
+            session_id: session_id.to_owned(),
+            change: SESSION_CHANGE_ADDED.to_owned(),
+        });
+    }
+
+    fn session_left(&self, session_id: &str) {
+        let _ = self.sessions_changed_tx.send(SessionsChangedNotification {
+            session_id: session_id.to_owned(),
+            change: SESSION_CHANGE_REMOVED.to_owned(),
+        });
+    }
+
     pub async fn get_session_bus(&self, session_id: &str) -> Option<Arc<SessionBus>> {
         self.sessions
             .lock()
@@ -283,6 +307,12 @@ impl DaemonState {
             pending_approvals += bus.pending_approval_count().await;
         }
         (active_turns, pending_approvals, buses.len())
+    }
+
+    /// `[daemon] remote_always_approve` of `<home>/agent.toml`, read on each call, so a
+    /// change needs no restart.
+    pub fn remote_always_approve_allowed(&self) -> bool {
+        zycode_protocol::read_daemon_remote_always_approve(&self.home)
     }
 
     async fn check_permission_mode_allowed(
@@ -394,7 +424,7 @@ impl DaemonState {
             }
         }
         drop(sessions);
-        let _ = self.session_added_tx.send(session_id.clone());
+        self.session_opened(&session_id);
 
         Ok(CreateSessionResponse {
             session_id,
@@ -555,7 +585,7 @@ impl DaemonState {
             Entry::Vacant(slot) => {
                 let final_cwd = bus.snapshot().await.session_meta.cwd;
                 slot.insert(ManagedSession { bus, worker });
-                let _ = self.session_added_tx.send(session_id.clone());
+                self.session_opened(&session_id);
                 Ok(zycode_protocol::LoadSessionResponse {
                     session_id,
                     daemon_epoch: self.daemon_epoch.clone(),
@@ -728,6 +758,7 @@ impl DaemonState {
         };
         managed.bus.cancel_pending_approvals("cancelled").await;
         drop(managed.worker);
+        self.session_left(session_id);
         Ok(true)
     }
 
@@ -754,6 +785,7 @@ impl DaemonState {
             let _ =
                 tokio::time::timeout(Duration::from_secs(3), managed.worker.delete_session()).await;
             drop(managed.worker);
+            self.session_left(clean_id);
         }
 
         let home = self.home.clone();
@@ -923,6 +955,7 @@ impl DaemonServer {
             sessions: Mutex::new(HashMap::new()),
             standby: Mutex::new(None),
             session_added_tx: broadcast::channel(256).0,
+            sessions_changed_tx: broadcast::channel(256).0,
             shutdown_tx,
             _shutdown_rx: shutdown_rx,
         });
