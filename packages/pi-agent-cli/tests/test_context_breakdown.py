@@ -229,8 +229,11 @@ async def test_after_a_turn_the_messages_and_the_count_come_back(tmp_path):
     result = await _breakdown(agent, session_id)
 
     parts = {row["kind"]: row for row in result["parts"]}
-    assert parts["user_messages"] == {"kind": "user_messages", "tokens": 10, "count": 1}
-    assert parts["assistant_text"] == {"kind": "assistant_text", "tokens": 100}
+    estimate = {"method": "estimate"}
+    assert parts["user_messages"] == {"kind": "user_messages", "tokens": 10, "count": 1, **estimate}
+    assert parts["assistant_text"] == {"kind": "assistant_text", "tokens": 100, **estimate}
+    # The scripted model has no tokenizer: every part is an estimate, and the result says why.
+    assert result["counter"] == {"method": "estimate", "note": "no_tokenizer"}
     assert result["used"] == 12_000
     assert len(client.updates) == sent  # the request sends nothing and writes nothing
 

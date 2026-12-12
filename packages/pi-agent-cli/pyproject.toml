@@ -33,11 +33,17 @@ dependencies = [
     # to 1.0 is not done.
     "agent-client-protocol>=0.12.0,<1.0.0",
     "pydantic>=2.0",
+    # `pi/session/context` downloads tokenizer files and asks Anthropic `count_tokens` with it.
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]
 anthropic = ["pi-agent-core-lc[anthropic]==1.5.0"]
 deepseek = ["pi-agent-core-lc[deepseek]==1.5.0"]
+# Real token counts in `pi/session/context` (`/context` of zypi): the Hugging Face tokenizer
+# library. It is an extra because it pulls in `huggingface-hub` and its packages; without it the
+# view shows the estimate and says why (note `library_missing`). pi-rust has the library built in.
+tokens = ["tokenizers>=0.21,<1"]
 
 [project.urls]
 Homepage = "https://github.com/zy1233/zycode"

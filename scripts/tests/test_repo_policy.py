@@ -458,3 +458,14 @@ def test_the_dev_extra_installs_the_ruff_that_ci_runs():
                         f"{_rel(path)} [{name}] has {dep!r}; "
                         f"pin ruff=={pinned.group(1)} as ci.yml does"
                     )
+
+
+def test_both_engines_ship_the_same_tokenizer_manifest():
+    """``pi/session/context`` picks the tokenizer of a model from one table (``tokenizers.json``).
+    pi-python and pi-rust each ship a copy; they must pick the same tokenizer and file for the
+    same model (docs/specs/2026-12-12-context-breakdown.md, section 7)."""
+    python = CLI / "data" / "tokenizers.json"
+    rust = REPO / "crates" / "zycode-acp" / "data" / "tokenizers.json"
+    assert python.read_bytes() == rust.read_bytes(), (
+        f"{_rel(python)} and {_rel(rust)} differ; change both in the same commit"
+    )

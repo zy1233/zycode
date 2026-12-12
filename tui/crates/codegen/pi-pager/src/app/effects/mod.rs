@@ -924,11 +924,14 @@ pub(crate) fn execute(
         Effect::FetchContextBreakdown {
             agent_id,
             session_id,
+            exact,
         } => {
             let tx = acp_tx.clone();
             tasks.spawn(async move {
                 let req = pi_acp_lib::extensions::context::ContextBreakdownRequest {
                     session_id: session_id.0.to_string(),
+                    count: exact
+                        .then(|| pi_acp_lib::extensions::context::COUNT_PROVIDER.to_string()),
                 };
                 let result = match serde_json::value::to_raw_value(&req) {
                     Ok(raw) => {

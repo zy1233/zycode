@@ -19,9 +19,15 @@
 //! ◆ Tool results     2.2k tokens  (23%) · 3 results
 //! ◇ Free             188k tokens
 //!
-//! Stable prefix: 7.6k tokens (78% of the estimate): system prompt, project files, skills, tools.
-//! Part sizes are estimates (4 characters ≈ 1 token). The total is the provider's count.
+//! Stable prefix: 7.6k tokens (78% of the parts): system prompt, project files, skills, tools.
+//! Part sizes: tokenizer o200k (text only; the provider adds a few tokens per message). The total
+//! is the provider's count.
 //! ```
+//!
+//! Each part says how the agent counted it (`method`). When the parts are counted with a
+//! tokenizer or by the provider, a part that is still an estimate (one with an image) shows `~`
+//! before its tokens. The last line says what counted the parts and, from `counter.note`, why a
+//! count is less exact than it could be.
 //!
 //! The grid is a heatmap of the window: one cell is 1% of it. The filled cells are the provider's
 //! count from the last `usage_update` (the estimate before the first reply); they are split among
@@ -36,7 +42,7 @@ use crate::render::wrapping::word_wrap_lines;
 use crate::scrollback::block::BlockContent;
 use crate::scrollback::types::{AccentStyle, BlockContext, BlockLine, BlockOutput};
 use crate::theme::{Theme, quantize};
-use pi_acp_lib::extensions::context::ContextBreakdownResponse;
+use pi_acp_lib::extensions::context::{ContextBreakdownResponse, METHOD_ESTIMATE};
 
 /// Cells in the grid. Each one is 1% of the window.
 const CELLS: usize = 100;
@@ -149,6 +155,8 @@ struct Row {
     glyph: &'static str,
     label: String,
     tokens: u64,
+    /// An estimate among counted parts: shows `~` before the tokens.
+    approximate: bool,
     share: Option<String>,
     detail: Option<String>,
 }
@@ -156,6 +164,66 @@ struct Row {
 impl ContextBreakdownBlock {
     pub fn new(snapshot: ContextBreakdownResponse) -> Self {
         Self { snapshot }
+    }
+
+    /// Whether the parts were counted (with a tokenizer or by the provider), not estimated.
+    fn counted(&self) -> bool {
+        self.snapshot.counter.method != METHOD_ESTIMATE
+    }
+
+    /// The last line: what counted the parts, why a count is less exact than it could be, and
+    /// whether the total is the provider's.
+    fn counter_note(&self) -> String {
+        let s = &self.snapshot;
+        let counter = &s.counter;
+        let name = counter.tokenizer.as_deref().unwrap_or("of the model");
+        let detail = counter
+            .detail
+            .as_deref()
+            .map(|d| format!(": {d}"))
+            .unwrap_or_default();
+        let mut out = match counter.method.as_str() {
+            "tokenizer" => format!(
+                "Part sizes: tokenizer {name} (text only; the provider adds a few tokens per message)."
+            ),
+            "provider" => "Part sizes: the provider's count, part by part.".to_string(),
+            _ => "Part sizes are estimates (4 characters \u{2248} 1 token).".to_string(),
+        };
+        if self.counted()
+            && s.parts
+                .iter()
+                .any(|p| p.method == METHOD_ESTIMATE && p.tokens > 0)
+        {
+            out.push_str(" Parts with ~ are estimates (images).");
+        }
+        let why = match counter.note.as_deref() {
+            Some("no_tokenizer") => " No tokenizer is known for this model; /context exact asks \
+                                     the provider where it can count."
+                .to_string(),
+            Some("downloading") => {
+                format!(" The tokenizer {name} is downloading; run /context again soon.")
+            }
+            Some("download_off") => {
+                " Tokenizer downloads are off (ZYCODE_TOKENIZER_DOWNLOAD=0).".to_string()
+            }
+            Some("download_failed") => {
+                format!(" The tokenizer {name} could not be downloaded{detail}.")
+            }
+            Some("library_missing") => {
+                " The agent lacks the tokenizers library (pi-agent-cli-lc[tokens]).".to_string()
+            }
+            Some("provider_unsupported") => {
+                " The provider of this model cannot count tokens.".to_string()
+            }
+            Some("provider_failed") => format!(" The provider's count failed{detail}."),
+            Some(other) => format!(" ({other}{detail})"),
+            None => String::new(),
+        };
+        out.push_str(&why);
+        if s.used.is_some() {
+            out.push_str(" The total is the provider's count.");
+        }
+        out
     }
 
     /// Tokens the filled cells stand for: the provider's count, or the estimate before the first
@@ -232,6 +300,7 @@ impl ContextBreakdownBlock {
                     glyph: crate::glyphs::diamond_filled(),
                     label,
                     tokens: p.tokens,
+                    approximate: self.counted() && p.method == METHOD_ESTIMATE,
                     share: Some(percent(p.tokens, s.estimated_tokens)),
                     detail,
                 }
@@ -243,6 +312,7 @@ impl ContextBreakdownBlock {
                 glyph: crate::glyphs::diamond_hollow(),
                 label: "Free".to_string(),
                 tokens: size.saturating_sub(self.shown_tokens()),
+                approximate: false,
                 share: None,
                 detail: None,
             });
@@ -292,9 +362,13 @@ impl ContextBreakdownBlock {
             .max()
             .unwrap_or(0)
             + 1;
+        let tokens_text = |r: &Row| {
+            let mark = if r.approximate { "~" } else { "" };
+            format!("{mark}{}", fmt_tok(r.tokens))
+        };
         let tokens_width = rows
             .iter()
-            .map(|r| fmt_tok(r.tokens).chars().count())
+            .map(|r| tokens_text(r).chars().count())
             .max()
             .unwrap_or(0);
         let share_width = rows
@@ -306,10 +380,7 @@ impl ContextBreakdownBlock {
             let mut spans = vec![
                 Span::styled(format!("{} ", row.glyph), Style::default().fg(row.color)),
                 Span::styled(format!("{:<label_width$}", row.label), label_style),
-                Span::styled(
-                    format!("{:>tokens_width$} tokens", fmt_tok(row.tokens)),
-                    muted,
-                ),
+                Span::styled(format!("{:>tokens_width$} tokens", tokens_text(row)), muted),
             ];
             if let Some(share) = &row.share {
                 spans.push(Span::styled(
@@ -327,22 +398,15 @@ impl ContextBreakdownBlock {
         if s.estimated_tokens > 0 {
             lines.push(Line::from(Span::styled(
                 format!(
-                    "Stable prefix: {} tokens ({} of the estimate): system prompt, project files, skills, tools.",
+                    "Stable prefix: {} tokens ({} of the {}): system prompt, project files, skills, tools.",
                     fmt_tok(s.prefix_tokens),
-                    percent(s.prefix_tokens, s.estimated_tokens)
+                    percent(s.prefix_tokens, s.estimated_tokens),
+                    if self.counted() { "parts" } else { "estimate" }
                 ),
                 muted,
             )));
         }
-        let total_note = if s.used.is_some() {
-            " The total is the provider's count."
-        } else {
-            ""
-        };
-        lines.push(Line::from(Span::styled(
-            format!("Part sizes are estimates (4 characters \u{2248} 1 token).{total_note}"),
-            muted,
-        )));
+        lines.push(Line::from(Span::styled(self.counter_note(), muted)));
         lines
     }
 }
@@ -395,13 +459,14 @@ impl BlockContent for ContextBreakdownBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pi_acp_lib::extensions::context::ContextPart;
+    use pi_acp_lib::extensions::context::{ContextCounter, ContextPart};
 
     fn part(kind: &str, tokens: u64, count: Option<u64>) -> ContextPart {
         ContextPart {
             kind: kind.to_string(),
             tokens,
             count,
+            method: METHOD_ESTIMATE.to_string(),
         }
     }
 
@@ -421,6 +486,7 @@ mod tests {
         ContextBreakdownResponse {
             session_id: "s1".into(),
             estimator: "chars/4".into(),
+            counter: ContextCounter::default(),
             estimated_tokens: parts.iter().map(|p| p.tokens).sum(),
             prefix_tokens: 5_000,
             parts,
@@ -519,5 +585,52 @@ mod tests {
         let all = text(&ContextBreakdownBlock::new(snap).build_lines(&Theme::current(), 80));
         assert!(all.contains("images"));
         assert!(all.contains("1 item"));
+    }
+
+    /// Counted parts: a part that is still an estimate shows `~`, and the last line names the
+    /// tokenizer. An estimate says why, and points at `/context exact`.
+    #[test]
+    fn the_last_line_says_how_the_parts_were_counted() {
+        let mut snap = snapshot(Some(20_000), Some(200_000));
+        for p in &mut snap.parts {
+            p.method = if p.kind == "user_messages" {
+                METHOD_ESTIMATE.into()
+            } else {
+                "tokenizer".into()
+            };
+        }
+        snap.counter = ContextCounter {
+            method: "tokenizer".into(),
+            tokenizer: Some("o200k".into()),
+            note: None,
+            detail: None,
+        };
+        let all = text(&ContextBreakdownBlock::new(snap).build_lines(&Theme::current(), 120));
+        assert!(all.contains("~100 tokens"), "{all}");
+        assert!(!all.contains("~3.5k"));
+        assert!(all.contains("tokenizer o200k"));
+        assert!(all.contains("Parts with ~ are estimates"));
+        assert!(all.contains("of the parts"));
+        assert!(all.contains("The total is the provider's count."));
+
+        let mut snap = snapshot(None, Some(200_000));
+        snap.counter.note = Some("no_tokenizer".into());
+        let all = text(&ContextBreakdownBlock::new(snap).build_lines(&Theme::current(), 120));
+        assert!(all.contains("Part sizes are estimates"));
+        assert!(all.contains("/context exact"));
+        assert!(
+            !all.contains('~') || all.contains("~10.0k"),
+            "no part is marked: {all}"
+        );
+
+        let mut snap = snapshot(None, None);
+        snap.counter = ContextCounter {
+            method: "tokenizer".into(),
+            tokenizer: Some("qwen3".into()),
+            note: Some("provider_failed".into()),
+            detail: Some("HTTP 429".into()),
+        };
+        let all = text(&ContextBreakdownBlock::new(snap).build_lines(&Theme::current(), 120));
+        assert!(all.contains("The provider's count failed: HTTP 429."));
     }
 }

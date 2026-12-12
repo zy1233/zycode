@@ -225,7 +225,10 @@ pub enum Action {
     },
     /// Ask the agent for its context part by part (`pi/session/context`, X13) and show it in
     /// scrollback. A click on the context chip sends this; `/context` takes the same path.
-    ShowContextBreakdown,
+    /// `exact` (`/context exact`) asks the agent to get the counts from the provider.
+    ShowContextBreakdown {
+        exact: bool,
+    },
     /// Cycle session mode (Shift+Tab): Normal → Plan → Auto → Always-Approve →
     /// Normal (Auto skipped when the feature gate is off).
     /// Plan mode sends a signal to the shell; always-approve is local.
@@ -1038,10 +1041,12 @@ pub enum Effect {
         session_id: acp::SessionId,
         btw_id: String,
     },
-    /// Ask for the context part by part (`pi/session/context`, X13).
+    /// Ask for the context part by part (`pi/session/context`, X13). `exact` sends
+    /// `count: "provider"`.
     FetchContextBreakdown {
         agent_id: AgentId,
         session_id: acp::SessionId,
+        exact: bool,
     },
 }
 /// Result from a completed async [`Effect`].

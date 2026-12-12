@@ -152,6 +152,90 @@ pub fn estimate_message_tokens(message: &ContextMessage) -> u64 {
     }
 }
 
+/// The texts and the images of a message, as [`estimate_message_tokens`] reads it: the sum of
+/// the estimates of the texts, plus [`IMAGE_TOKEN_ESTIMATE`] for each image, is that estimate.
+/// The context breakdown of `pi-rust` counts the same texts with a tokenizer. Empty texts are
+/// left out.
+pub fn message_texts(message: &ContextMessage) -> (Vec<String>, u64) {
+    let mut out = Texts::default();
+    match message {
+        ContextMessage::Core(Message::User(user)) => match &user.content {
+            UserContent::Text(text) => out.add(text.clone()),
+            UserContent::Blocks(blocks) => out.blocks(blocks),
+        },
+        ContextMessage::Core(Message::Assistant(assistant)) => {
+            for block in &assistant.content {
+                match block {
+                    ContentBlock::Text { text } => out.add(text.clone()),
+                    ContentBlock::Thinking { thinking, .. } => out.add(thinking.clone()),
+                    ContentBlock::ToolCall(call) => {
+                        out.add(call.name.clone());
+                        out.add(python_dumps_sorted(&call.arguments));
+                    }
+                    ContentBlock::Image { .. } => {}
+                }
+            }
+        }
+        ContextMessage::Core(Message::ToolResult(result)) => out.blocks(&result.content),
+        ContextMessage::CompactionSummary { summary, .. }
+        | ContextMessage::BranchSummary { summary, .. } => out.add(summary.clone()),
+        ContextMessage::Custom { content, .. } => out.value(content),
+        ContextMessage::Other(raw) => {
+            if raw.get("role").and_then(Value::as_str) == Some("bashExecution") {
+                out.add(python_str(raw.get("command")));
+                out.add(python_str(raw.get("output")));
+            } else {
+                out.value(raw.get("content").unwrap_or(&Value::String(String::new())));
+                out.add(python_str(raw.get("summary")));
+            }
+        }
+    }
+    (out.texts, out.images)
+}
+
+/// The texts and images that [`message_texts`] collects.
+#[derive(Default)]
+struct Texts {
+    texts: Vec<String>,
+    images: u64,
+}
+
+impl Texts {
+    fn add(&mut self, text: String) {
+        if !text.is_empty() {
+            self.texts.push(text);
+        }
+    }
+
+    /// `estimate_blocks`.
+    fn blocks(&mut self, blocks: &[ContentBlock]) {
+        for block in blocks {
+            match block {
+                ContentBlock::Text { text } => self.add(text.clone()),
+                ContentBlock::Image { .. } => self.images += 1,
+                _ => {}
+            }
+        }
+    }
+
+    /// `estimate_content_value`.
+    fn value(&mut self, content: &Value) {
+        match content {
+            Value::String(text) => self.add(text.clone()),
+            Value::Array(blocks) => {
+                for block in blocks {
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("text") => self.add(python_str(block.get("text"))),
+                        Some("image") => self.images += 1,
+                        _ => {}
+                    }
+                }
+            }
+            other => self.add(python_str(Some(other))),
+        }
+    }
+}
+
 fn is_failure(stop: StopReason) -> bool {
     matches!(stop, StopReason::Error | StopReason::Aborted)
 }

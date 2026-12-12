@@ -10,4 +10,5 @@ pub mod goal;
 pub mod projection;
 pub mod rpc;
 pub mod system_prompt;
+pub mod token_count;
 pub mod trust;

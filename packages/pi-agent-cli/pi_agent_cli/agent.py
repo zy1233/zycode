@@ -7,6 +7,7 @@ import contextlib
 import logging
 import re
 import uuid
+from collections import OrderedDict
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -88,8 +89,10 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.context_usage import (
     CONTEXT_BREAKDOWN_METHOD,
-    context_breakdown,
+    anthropic_tools,
     context_breakdown_result,
+    context_texts,
+    count_context,
     estimated_context_tokens,
     prompt_usage,
     stored_context_tokens,
@@ -137,6 +140,13 @@ from pi_agent_cli.permissions import (
     needs_permission,
     outcome_allows,
     permission_tool_call,
+)
+from pi_agent_cli.token_count import (
+    COUNT_LOCAL,
+    COUNT_PROVIDER,
+    AnthropicCounter,
+    TokenizerStore,
+    anthropic_count_call,
 )
 from pi_agent_core.coding_tools.path_utils import normalize_host_path
 from pi_agent_core.home import dual_home_notice_text, resolve_home
@@ -244,6 +254,11 @@ class PiAcpAgent(Agent):
         sessions_dir = self._home / "sessions"
         sessions_dir.mkdir(parents=True, exist_ok=True)
         self._repo = repo if repo is not None else JsonlSessionRepo(sessions_dir)
+        # ``pi/session/context``: the tokenizer files of the models (downloaded on first use), the
+        # counts that the provider gave, and how a count reaches it (a test replaces it).
+        self._tokenizers = TokenizerStore(self._home / "cache" / "tokenizers")
+        self._provider_counts: OrderedDict[str, int] = OrderedDict()
+        self._count_call = anthropic_count_call
         self._harnesses: dict[str, AgentHarness] = {}
         self._abort_tasks: set[asyncio.Task[Any]] = set()
         self._session_cwds: dict[str, str] = {}
@@ -784,26 +799,59 @@ class PiAcpAgent(Agent):
         raise RequestError.method_not_found(method)
 
     async def _handle_context_breakdown(self, params: dict[str, Any]) -> dict[str, Any]:
-        """X13 ``pi/session/context``: the estimated tokens of each part of the context.
+        """X13 ``pi/session/context``: the tokens of each part of the context.
 
         It reads what the next model call would carry and changes nothing, so it can run while
-        a turn runs. ``used`` is the last count that ``usage_update`` sent, ``size`` the window
-        of the model (``context_usage.context_breakdown_result``).
+        a turn runs. ``count`` ``local`` (the default) counts with the tokenizer of the model
+        when there is one, ``provider`` asks the provider (Anthropic ``count_tokens``); each
+        falls back to the estimate (``context_usage.count_context``). ``used`` is the last count
+        that ``usage_update`` sent, ``size`` the window of the model.
         """
         session_id_raw = params.get("sessionId", params.get("session_id"))
         if not isinstance(session_id_raw, str) or not session_id_raw.strip():
             raise RequestError.invalid_params(
                 {"reason": "sessionId is required", "method": CONTEXT_BREAKDOWN_METHOD}
             )
+        mode = params.get("count", COUNT_LOCAL)
+        if mode not in (COUNT_LOCAL, COUNT_PROVIDER):
+            raise RequestError.invalid_params(
+                {
+                    "reason": 'count must be "local" or "provider"',
+                    "method": CONTEXT_BREAKDOWN_METHOD,
+                }
+            )
         session_id = session_id_raw.strip()
         harness = self._require_harness(session_id)
         request = await harness.snapshot_request_context()
-        parts = context_breakdown(request.system_prompt, request.tools, request.messages)
+        texts = context_texts(request.system_prompt, request.tools, request.messages)
+        choice = self._current_choice(session_id)
+        provider = None
+        tools: list[dict[str, Any]] = []
+        if mode == COUNT_PROVIDER and choice.provider == "anthropic":
+            get_key = api_key_for_choice(choice)
+            api_key = get_key(choice.provider) if get_key is not None else None
+            provider = AnthropicCounter(
+                choice.id,
+                self._count_call(choice.base_url, api_key),
+                self._provider_counts,
+            )
+            tools = anthropic_tools(request.tools)
+        counted = await count_context(
+            texts,
+            mode=mode,
+            model_id=choice.id,
+            tokenizer=choice.tokenizer,
+            store=self._tokenizers,
+            provider=provider,
+            tools=tools,
+        )
         return context_breakdown_result(
             session_id,
-            parts,
+            counted.parts,
             used=self._context_used.get(session_id),
-            size=self._current_choice(session_id).context_window,
+            size=choice.context_window,
+            methods=counted.methods,
+            counter=counted.counter,
         )
 
     def _cancel_session_btw_tasks(self, session_id: str) -> None:

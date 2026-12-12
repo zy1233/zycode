@@ -88,8 +88,9 @@ pub(super) fn dispatch_copy_session_id(app: &mut AppView, index: usize) -> Vec<E
 
 /// `/context` and a click on the context chip: ask the agent for its context part by part
 /// (`pi/session/context`, ACP extension X13). The answer lands as a block in scrollback through
-/// [`crate::app::actions::TaskResult::ContextBreakdownFetched`].
-pub(super) fn dispatch_show_context_breakdown(app: &mut AppView) -> Vec<Effect> {
+/// [`crate::app::actions::TaskResult::ContextBreakdownFetched`]. `exact` (`/context exact`)
+/// asks the agent for the provider's counts.
+pub(super) fn dispatch_show_context_breakdown(app: &mut AppView, exact: bool) -> Vec<Effect> {
     let ActiveView::Agent(id) = app.active_view else {
         return vec![];
     };
@@ -112,5 +113,6 @@ pub(super) fn dispatch_show_context_breakdown(app: &mut AppView) -> Vec<Effect> 
     vec![Effect::FetchContextBreakdown {
         agent_id: id,
         session_id,
+        exact,
     }]
 }

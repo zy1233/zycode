@@ -88,12 +88,20 @@ api_key_env = "REAL_LLM_API_KEY" # key for `provider` only; other providers use 
 # the key is lost when you add or remove a model in the settings of the desktop app (the app writes
 # the list again and does not know this key). `[model]` keeps it.
 # stream_chunk_timeout_seconds = 600
+# The tokenizer that `/context` (ACP `pi/session/context`) counts the parts with. Unset: the agent
+# picks it from the model id (`gpt-4o` and newer OpenAI models: `o200k`; `gpt-4`, `gpt-3.5`:
+# `cl100k`; DeepSeek V3 and R1: `deepseek-v3`; Qwen 3: `qwen3`; Qwen 3.5: `qwen3.5`). Set it when
+# the id does not say which model it is (for example `deepseek-chat`), or "none" to show the
+# estimate. The file is downloaded once from Hugging Face (`HF_ENDPOINT` sets a mirror) to
+# `<home>/cache/tokenizers`; `ZYCODE_TOKENIZER_DOWNLOAD=0` turns that off. The Python agent needs
+# the extra `pi-agent-cli-lc[tokens]` for it. Never inherited.
+# tokenizer = "deepseek-v3"
 
 # Extra models for the TUI `/model` picker (ACP session config option "model").
 # `[model]` above is always offered first; unset fields inherit from it, but
 # base_url / api_key_env / supports_images only when `provider` is unset or the same.
-# `context_window`, `thinking_format`, `replay_reasoning` and `stream_chunk_timeout_seconds` are
-# never inherited: each belongs to one model, so set it in each entry that needs it.
+# `context_window`, `thinking_format`, `replay_reasoning`, `stream_chunk_timeout_seconds` and
+# `tokenizer` are never inherited: each belongs to one model, so set it in each entry that needs it.
 # [[models]]
 # id = "deepseek-ai/DeepSeek-V4-Pro"
 # name = "DeepSeek V4 Pro"

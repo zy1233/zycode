@@ -109,3 +109,48 @@ fn the_cut_point_and_the_prompt_match_pi_python() {
     };
     assert_eq!(prepare_compaction(&branch, &off), None);
 }
+
+/// The texts of `message_texts` give the estimate of `estimate_message_tokens` (the context
+/// breakdown counts these texts with a tokenizer, and its estimate must stay the same).
+#[test]
+fn the_texts_of_a_message_give_its_estimate() {
+    use zycode_core::{ContentBlock, Message};
+    use zycode_harness::ContextMessage;
+    use zycode_harness::compaction::{IMAGE_TOKEN_ESTIMATE, estimate_tokens, message_texts};
+    let image = ContentBlock::Image {
+        data: "AAAA".into(),
+        mime_type: "image/png".into(),
+    };
+    let messages = vec![
+        ContextMessage::Core(Message::User(zycode_core::UserMessage {
+            content: zycode_core::UserContent::Blocks(vec![ContentBlock::text("look"), image]),
+            timestamp: 1,
+        })),
+        ContextMessage::Custom {
+            custom_type: "note".into(),
+            content: json!([{"type": "text", "text": "from an extension"}, {"type": "image"}]),
+            timestamp: 1,
+        },
+        ContextMessage::Other(json!({
+            "role": "bashExecution", "command": "ls -la", "output": "a.txt"
+        })),
+        ContextMessage::Other(json!({"role": "x", "content": 5, "summary": null})),
+        ContextMessage::BranchSummary {
+            summary: "the other branch".into(),
+            from_id: "x".into(),
+            timestamp: 1,
+        },
+    ];
+    for message in &messages {
+        let (texts, images) = message_texts(message);
+        let estimate =
+            texts.iter().map(|t| estimate_tokens(t)).sum::<u64>() + images * IMAGE_TOKEN_ESTIMATE;
+        assert_eq!(estimate, estimate_message_tokens(message), "{message:?}");
+    }
+    assert_eq!(message_texts(&messages[0]).1, 1);
+    assert_eq!(message_texts(&messages[1]).1, 1);
+    assert_eq!(
+        message_texts(&messages[3]).0,
+        vec!["5".to_string(), "None".to_string()]
+    );
+}

@@ -218,6 +218,25 @@ async def test_x13_context_breakdown_shape(tmp_path: Path) -> None:
         assert by_kind["user_messages"]["count"] == 1
         assert by_kind["assistant_text"]["tokens"] > 0
         assert by_kind["tool_definitions"]["count"] > 0
+        # How each part was counted, and what counted the whole (section 7 of the record). The
+        # mock model has no tokenizer and no count endpoint, so both engines give the estimate.
+        for row in result["parts"]:
+            assert row["method"] in x13["methods"]
+        counter = result["counter"]
+        assert counter["method"] in x13["methods"]
+        assert counter.get("note") is None or counter["note"] in x13["counter_notes"]
+        assert counter == {"method": "estimate", "note": "no_tokenizer"}
+        asked = await _wire(
+            conn.ext_method(
+                x13["request_method"], {"sessionId": sid, x13["count_param"]: "provider"}
+            )
+        )
+        assert asked["counter"] == {"method": "estimate", "note": "provider_unsupported"}
+        assert asked["parts"] == result["parts"]
         assert [p.read_bytes() for p in sessions] == before
         with pytest.raises(RequestError):
             await _wire(conn.ext_method(x13["request_method"], {}))
+        with pytest.raises(RequestError):
+            await _wire(
+                conn.ext_method(x13["request_method"], {"sessionId": sid, x13["count_param"]: "x"})
+            )

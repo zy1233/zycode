@@ -27,20 +27,41 @@ with a number of the provider.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 from acp.schema import Usage, UsageUpdate
 
-from pi_agent_core.messages import AssistantMessage, ToolResultMessage
+from pi_agent_cli.token_count import (
+    COUNT_LOCAL,
+    COUNT_PROVIDER,
+    METHOD_ESTIMATE,
+    METHOD_PROVIDER,
+    METHOD_TOKENIZER,
+    NOTE_NO_TOKENIZER,
+    NOTE_PROVIDER_FAILED,
+    NOTE_PROVIDER_UNSUPPORTED,
+    AnthropicCounter,
+    TokenizerStore,
+    tokenizer_for_model,
+)
+from pi_agent_core.messages import AssistantMessage, ToolResultMessage, UserMessage
 from pi_agent_harness.compaction import (
     calculate_context_tokens,
     estimate_context_tokens,
     estimate_message_tokens,
     estimate_tokens,
 )
-from pi_agent_harness.messages import BranchSummaryMessage, CompactionSummaryMessage
+from pi_agent_harness.compaction.utils import IMAGE_TOKEN_ESTIMATE
+from pi_agent_harness.messages import (
+    BashExecutionMessage,
+    BranchSummaryMessage,
+    CompactionSummaryMessage,
+    CustomMessage,
+)
 from pi_agent_harness.session.session import build_session_context
 from pi_agent_harness.types import CompactionEntry, SessionTreeEntry
 
@@ -147,8 +168,9 @@ def stored_context_tokens(entries: Sequence[SessionTreeEntry]) -> int | None:
 # ── The context breakdown: ``pi/session/context`` (ACP extension register X13) ──────────────
 #
 # What a client shows when the user opens the context number: how many tokens each part of the
-# context takes. Every number here is an estimate (4 characters for 1 token, the estimate that
-# compaction uses), because no provider counts the parts of a request. The record is
+# context takes. The default count is an estimate (4 characters for 1 token, the estimate that
+# compaction uses). ``count_context`` counts the same texts with the tokenizer of the model or,
+# when the client asks, with the provider (``token_count``). The record is
 # ``docs/specs/2026-12-12-context-breakdown.md``. ``crates/zycode-acp/src/context_usage.rs`` has
 # the same code for pi-rust: keep the two the same.
 
@@ -226,60 +248,111 @@ def split_system_prompt(system_prompt: str) -> dict[str, tuple[str, int]]:
     }
 
 
-def tool_definition_tokens(tool: Any) -> int:
-    """The estimate of one tool definition: its name, its description and its JSON schema."""
+def _tool_schema_text(tool: Any) -> str:
+    """The JSON schema of a tool as the estimate reads it (sorted keys, ASCII)."""
     # Imported here: the module loads LangChain, and the agent defers it until a model call
     # (test_startup_imports.py).
     from pi_agent_core.adapters.langchain_convert import agent_tool_to_lc_schema
 
     schema = agent_tool_to_lc_schema(tool)
-    return (
-        estimate_tokens(str(getattr(tool, "name", "")))
-        + estimate_tokens(str(getattr(tool, "description", "")))
-        + estimate_tokens(json.dumps(schema, sort_keys=True) if schema else "")
-    )
+    return json.dumps(schema, sort_keys=True) if schema else ""
 
 
-def _assistant_parts(message: AssistantMessage) -> tuple[int, int, int, int]:
-    """``(text, reasoning, tool_calls, calls)`` tokens of an assistant message."""
-    text = reasoning = calls_tokens = calls = 0
-    for block in message.content:
-        kind = block.get("type")
-        if kind == "text":
-            text += estimate_tokens(str(block.get("text", "")))
-        elif kind == "thinking":
-            reasoning += estimate_tokens(str(block.get("thinking", "")))
-        elif kind == "toolCall":
-            calls += 1
-            calls_tokens += estimate_tokens(str(block.get("name", "")))
-            calls_tokens += estimate_tokens(json.dumps(block.get("arguments", {}), sort_keys=True))
-    return text, reasoning, calls_tokens, calls
+def _tool_texts(tool: Any) -> list[str]:
+    """The texts of one tool definition: its name, its description and its JSON schema."""
+    return [
+        str(getattr(tool, "name", "")),
+        str(getattr(tool, "description", "")),
+        _tool_schema_text(tool),
+    ]
 
 
-def context_breakdown(
+def tool_definition_tokens(tool: Any) -> int:
+    """The estimate of one tool definition: its name, its description and its JSON schema."""
+    return sum(estimate_tokens(text) for text in _tool_texts(tool))
+
+
+@dataclass
+class PartTexts:
+    """The text of one part of the context, as pieces, and what the text cannot hold.
+
+    ``images`` is the number of images (each one is estimated: ``IMAGE_TOKEN_ESTIMATE``),
+    ``count`` the files, skills, tools, messages, calls, results or summaries of the part.
+    """
+
+    texts: list[str] = field(default_factory=list)
+    images: int = 0
+    count: int = 0
+
+    def add(self, text: str) -> None:
+        if text:
+            self.texts.append(text)
+
+
+def _content_texts(content: Any, part: PartTexts) -> None:
+    """The texts and images of message content (``_estimate_content_tokens`` of compaction)."""
+    if isinstance(content, str):
+        part.add(content)
+    elif isinstance(content, list):
+        for block in content:
+            if block.get("type") == "text":
+                part.add(str(block.get("text", "")))
+            elif block.get("type") == "image":
+                part.images += 1
+    else:
+        part.add(str(content))
+
+
+def _message_texts(message: Any, part: PartTexts) -> None:
+    """The texts of a message that is not an assistant message, as
+    ``estimate_message_tokens`` reads it: the sum of the estimates of these texts and images is
+    that estimate."""
+    if isinstance(message, UserMessage | ToolResultMessage | CustomMessage):
+        _content_texts(message.content, part)
+    elif isinstance(message, BashExecutionMessage):
+        part.add(message.command)
+        part.add(message.output)
+    elif isinstance(message, BranchSummaryMessage | CompactionSummaryMessage):
+        part.add(message.summary)
+    elif isinstance(message, dict):
+        _content_texts(message.get("content", ""), part)
+        part.add(str(message.get("summary", "")))
+    else:
+        part.add(str(getattr(message, "role", None) or message))
+
+
+def context_texts(
     system_prompt: str, tools: Sequence[Any], messages: Sequence[Any]
-) -> dict[str, tuple[int, int]]:
-    """The tokens of each part of one request: ``{part: (tokens, count)}``, in ``CONTEXT_PARTS``.
+) -> dict[str, PartTexts]:
+    """The text of each part of one request, in ``CONTEXT_PARTS`` order.
 
     ``system_prompt``, ``tools`` and ``messages`` are what the next model call carries
     (``AgentHarness.snapshot_request_context``). A user message, a ``!`` command and a message of
     an extension are ``user_messages``. ``reasoning`` is the thinking that the session keeps; a
-    provider that does not take it back gets less. This is a pure function, so a benchmark can
-    run it on a saved session too (plan ``2026-12-12-inference-observability-plan.md``, 4.5).
+    provider that does not take it back gets less. A tool call is its name and its arguments as
+    JSON with sorted keys; a tool definition its name, its description and its schema.
     """
-    out = {part: [0, 0] for part in CONTEXT_PARTS}
+    out = {part: PartTexts() for part in CONTEXT_PARTS}
     for part, (text, count) in split_system_prompt(system_prompt).items():
-        out[part] = [estimate_tokens(text), count]
+        out[part].add(text)
+        out[part].count = count
     for tool in tools:
-        out["tool_definitions"][0] += tool_definition_tokens(tool)
-        out["tool_definitions"][1] += 1
+        for text in _tool_texts(tool):
+            out["tool_definitions"].add(text)
+        out["tool_definitions"].count += 1
     for message in messages:
         if isinstance(message, AssistantMessage):
-            text, reasoning, calls_tokens, calls = _assistant_parts(message)
-            out["assistant_text"][0] += text
-            out["reasoning"][0] += reasoning
-            out["tool_calls"][0] += calls_tokens
-            out["tool_calls"][1] += calls
+            for block in message.content:
+                kind = block.get("type")
+                if kind == "text":
+                    out["assistant_text"].add(str(block.get("text", "")))
+                elif kind == "thinking":
+                    out["reasoning"].add(str(block.get("thinking", "")))
+                elif kind == "toolCall":
+                    calls = out["tool_calls"]
+                    calls.count += 1
+                    calls.add(str(block.get("name", "")))
+                    calls.add(json.dumps(block.get("arguments", {}), sort_keys=True))
             continue
         if isinstance(message, ToolResultMessage):
             part = "tool_results"
@@ -287,9 +360,146 @@ def context_breakdown(
             part = "summaries"
         else:
             part = "user_messages"
-        out[part][0] += estimate_message_tokens(message)
-        out[part][1] += 1
-    return {part: (tokens, count) for part, (tokens, count) in out.items()}
+        _message_texts(message, out[part])
+        out[part].count += 1
+    return out
+
+
+def estimate_parts(texts: dict[str, PartTexts]) -> dict[str, tuple[int, int]]:
+    """The estimate of each part: 4 characters for 1 token for each text, and
+    ``IMAGE_TOKEN_ESTIMATE`` for each image."""
+    return {
+        part: (
+            sum(estimate_tokens(text) for text in item.texts) + item.images * IMAGE_TOKEN_ESTIMATE,
+            item.count,
+        )
+        for part, item in texts.items()
+    }
+
+
+def context_breakdown(
+    system_prompt: str, tools: Sequence[Any], messages: Sequence[Any]
+) -> dict[str, tuple[int, int]]:
+    """The estimated tokens of each part of one request: ``{part: (tokens, count)}``.
+
+    This is a pure function, so a benchmark can run it on a saved session too (plan
+    ``2026-12-12-inference-observability-plan.md``, 4.5). ``count_context`` counts the same
+    texts with a tokenizer or the provider.
+    """
+    return estimate_parts(context_texts(system_prompt, tools, messages))
+
+
+def anthropic_tools(tools: Sequence[Any]) -> list[dict[str, Any]]:
+    """The tool definitions as the Anthropic API takes them, for the count of the provider."""
+    from pi_agent_core.adapters.langchain_convert import agent_tool_to_lc_schema
+
+    return [
+        {
+            "name": str(getattr(tool, "name", "")),
+            "description": str(getattr(tool, "description", "")),
+            "input_schema": agent_tool_to_lc_schema(tool) or {"type": "object"},
+        }
+        for tool in tools
+    ]
+
+
+@dataclass
+class CountedContext:
+    """The parts of ``count_context``: ``{part: (tokens, count)}``, how each part was counted,
+    and the ``counter`` object of the result."""
+
+    parts: dict[str, tuple[int, int]]
+    methods: dict[str, str]
+    counter: dict[str, Any]
+
+
+def _method(item: PartTexts, method: str) -> str:
+    """A part with an image is an estimate in part, so it says ``estimate``."""
+    return METHOD_ESTIMATE if item.images else method
+
+
+async def count_context(
+    texts: dict[str, PartTexts],
+    *,
+    mode: str = COUNT_LOCAL,
+    model_id: str = "",
+    tokenizer: str | None = None,
+    store: TokenizerStore | None = None,
+    provider: AnthropicCounter | None = None,
+    tools: Sequence[dict[str, Any]] = (),
+) -> CountedContext:
+    """Count ``texts`` (``context_texts``) as well as the agent can.
+
+    ``mode`` ``provider`` asks the provider (``provider``, an Anthropic counter; ``None`` when the
+    provider of the model has no count endpoint). ``tools`` are the tool definitions in the form
+    of that provider. ``local``, and a provider count that fails, use the tokenizer of the model
+    (``tokenizer`` is the name in the config, or ``None`` for the manifest's choice). With no
+    tokenizer the parts stay estimates. ``counter.note`` says why a count is less than asked.
+    """
+    estimate = estimate_parts(texts)
+    note: str | None = None
+    detail: str | None = None
+    if mode == COUNT_PROVIDER:
+        if provider is None:
+            note = NOTE_PROVIDER_UNSUPPORTED
+        else:
+            try:
+                names = [part for part in CONTEXT_PARTS if part != "tool_definitions"]
+                counts = await provider.count_texts(["\n\n".join(texts[p].texts) for p in names])
+                by_part = dict(zip(names, counts, strict=True))
+                by_part["tool_definitions"] = await provider.count_tools(tools)
+            except Exception as exc:  # reported to the client, then local
+                note, detail = NOTE_PROVIDER_FAILED, str(exc)[:300] or type(exc).__name__
+            else:
+                return CountedContext(
+                    parts={
+                        part: (
+                            by_part[part] + texts[part].images * IMAGE_TOKEN_ESTIMATE,
+                            texts[part].count,
+                        )
+                        for part in CONTEXT_PARTS
+                    },
+                    methods={part: _method(texts[part], METHOD_PROVIDER) for part in CONTEXT_PARTS},
+                    counter={"method": METHOD_PROVIDER},
+                )
+    estimated = CountedContext(
+        parts=estimate,
+        methods=dict.fromkeys(CONTEXT_PARTS, METHOD_ESTIMATE),
+        counter={"method": METHOD_ESTIMATE},
+    )
+
+    def _with_note(
+        counted: CountedContext, own: str | None, own_detail: str | None
+    ) -> CountedContext:
+        first = note or own
+        if first is not None:
+            counted.counter["note"] = first
+        text = detail if note is not None else own_detail
+        if text:
+            counted.counter["detail"] = text
+        return counted
+
+    name = tokenizer_for_model(model_id, tokenizer, store.table if store is not None else None)
+    if name is None or store is None:
+        return _with_note(estimated, NOTE_NO_TOKENIZER, None)
+    estimated.counter["tokenizer"] = name
+    loaded = await store.get(name)
+    if loaded.counter is None:
+        return _with_note(estimated, loaded.note, loaded.detail)
+    flat = [(part, text) for part in CONTEXT_PARTS for text in texts[part].texts]
+    counts = await asyncio.to_thread(loaded.counter.count, [text for _, text in flat])
+    totals = dict.fromkeys(CONTEXT_PARTS, 0)
+    for (part, _), tokens in zip(flat, counts, strict=True):
+        totals[part] += tokens
+    counted = CountedContext(
+        parts={
+            part: (totals[part] + texts[part].images * IMAGE_TOKEN_ESTIMATE, texts[part].count)
+            for part in CONTEXT_PARTS
+        },
+        methods={part: _method(texts[part], METHOD_TOKENIZER) for part in CONTEXT_PARTS},
+        counter={"method": METHOD_TOKENIZER, "tokenizer": name},
+    )
+    return _with_note(counted, None, None)
 
 
 def context_breakdown_result(
@@ -298,23 +508,33 @@ def context_breakdown_result(
     *,
     used: int | None,
     size: int | None,
+    methods: dict[str, str] | None = None,
+    counter: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The result of ``pi/session/context``.
 
     ``used`` is the last count that the agent sent in ``usage_update`` (from the provider), and
     ``size`` the window that the user wrote. Each is left out when the agent has none.
-    ``estimatedTokens`` is the sum of the parts, ``prefixTokens`` the sum of ``PREFIX_PARTS``.
+    ``estimatedTokens`` is the sum of the parts (whatever counted them; the name is older than
+    the counts), ``prefixTokens`` the sum of ``PREFIX_PARTS``. Each part says how it was counted
+    (``method``), and ``counter`` says what counted the whole (``count_context``).
     """
+    methods = methods or {}
     rows: list[dict[str, Any]] = []
     for part in CONTEXT_PARTS:
         tokens, count = parts.get(part, (0, 0))
-        row: dict[str, Any] = {"kind": part, "tokens": tokens}
+        row: dict[str, Any] = {
+            "kind": part,
+            "tokens": tokens,
+            "method": methods.get(part, METHOD_ESTIMATE),
+        }
         if part in _COUNTED:
             row["count"] = count
         rows.append(row)
     result: dict[str, Any] = {
         "sessionId": session_id,
         "estimator": ESTIMATOR,
+        "counter": dict(counter) if counter else {"method": METHOD_ESTIMATE},
         "parts": rows,
         "estimatedTokens": sum(row["tokens"] for row in rows),
         "prefixTokens": sum(parts.get(part, (0, 0))[0] for part in PREFIX_PARTS),

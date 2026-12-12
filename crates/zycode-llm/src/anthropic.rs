@@ -256,6 +256,54 @@ fn endpoint(model: &Model) -> String {
     format!("{}/v1/messages", base.trim_end_matches('/'))
 }
 
+/// `POST {base_url}/v1/messages/count_tokens`: the input tokens of `body` (a Messages request
+/// with no `max_tokens` and no `stream`). The call is free and has its own rate limit. The
+/// error says what failed and never holds the key.
+pub async fn count_tokens(
+    client: &reqwest::Client,
+    base_url: Option<&str>,
+    api_key: Option<&str>,
+    body: &Value,
+    timeout: std::time::Duration,
+) -> Result<u64, String> {
+    let base = base_url
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or(DEFAULT_BASE_URL);
+    let url = format!("{}/v1/messages/count_tokens", base.trim_end_matches('/'));
+    let mut headers = vec![("anthropic-version", API_VERSION.to_string())];
+    if let Some(key) = api_key.filter(|k| !k.is_empty()) {
+        headers.push(("x-api-key", key.to_string()));
+    }
+    openrouter::add_attribution(&mut headers, &url);
+    let mut request = client.post(&url).timeout(timeout).json(body);
+    for (name, value) in &headers {
+        request = request.header(*name, value);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("{} from {url}", http::error_chain(&e)))?;
+    let status = response.status().as_u16();
+    let text = response
+        .text()
+        .await
+        .map_err(|e| format!("{} from {url}", http::error_chain(&e)))?;
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if status != 200 {
+        let message = value
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| text.chars().take(200).collect());
+        let message: String = message.chars().take(200).collect();
+        return Err(format!("HTTP {status} from {url}: {message}"));
+    }
+    value
+        .get("input_tokens")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("no input_tokens in the answer of {url}"))
+}
+
 fn usage_of(value: &Value, usage: &mut Usage) {
     let n = |key: &str| value.get(key).and_then(Value::as_u64);
     let cache_read = n("cache_read_input_tokens");

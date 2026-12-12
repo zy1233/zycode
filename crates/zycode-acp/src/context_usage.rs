@@ -14,10 +14,17 @@
 use serde_json::{Map, Value, json};
 use zycode_core::{AssistantMessage, ContentBlock, Message, StopReason, ToolResultMessage};
 use zycode_harness::compaction::{
-    calculate_context_tokens, estimate_context_tokens, estimate_core_message_tokens,
-    estimate_message_tokens, estimate_tokens, python_dumps_sorted,
+    IMAGE_TOKEN_ESTIMATE, calculate_context_tokens, estimate_context_tokens,
+    estimate_core_message_tokens, estimate_message_tokens, estimate_tokens, message_texts,
+    python_dumps_sorted,
 };
 use zycode_harness::{ContextMessage, Entry, build_session_context};
+
+use crate::token_count::{
+    AnthropicCounter, COUNT_PROVIDER, METHOD_ESTIMATE, METHOD_PROVIDER, METHOD_TOKENIZER,
+    NOTE_NO_TOKENIZER, NOTE_PROVIDER_FAILED, NOTE_PROVIDER_UNSUPPORTED, TokenizerStore,
+    tokenizer_for_model,
+};
 
 /// The ACP `usage_update` for `used` tokens in a window of `size` tokens. `used` can be more
 /// than `size` (a window written too small, or a context over the limit): it is sent as it is.
@@ -115,8 +122,9 @@ pub fn stored_context_tokens(branch: &[&Entry]) -> Option<u64> {
 
 // ── The context breakdown: `pi/session/context` (ACP extension register X13) ───────────────
 //
-// The tokens of each part of the context, for a client that opens the context number. Every
-// number is an estimate (4 characters for 1 token, as compaction counts). The same code is in
+// The tokens of each part of the context, for a client that opens the context number. The
+// default count is an estimate (4 characters for 1 token, as compaction counts); `count_context`
+// counts the same texts with the tokenizer of the model or the provider. The same code is in
 // `context_usage.py` of `pi-python`: keep the two the same. Record:
 // `docs/specs/2026-12-12-context-breakdown.md`.
 
@@ -201,40 +209,69 @@ pub fn split_system_prompt(system_prompt: &str) -> [(&'static str, String, u64);
     ]
 }
 
-/// The estimate of one tool definition: its name, its description and its JSON schema.
-pub fn tool_definition_tokens(name: &str, description: &str, parameters: &Value) -> u64 {
+/// The texts of one tool definition: its name, its description and its JSON schema (sorted
+/// keys, ASCII, as `json.dumps` of `pi-python`).
+fn tool_texts(name: &str, description: &str, parameters: &Value) -> [String; 3] {
     let schema = if parameters.is_null() {
         String::new()
     } else {
         python_dumps_sorted(parameters)
     };
-    estimate_tokens(name) + estimate_tokens(description) + estimate_tokens(&schema)
+    [name.to_string(), description.to_string(), schema]
 }
 
-/// The tokens and the count of each part of one request, in [`CONTEXT_PARTS`] order.
-/// `tools` are `(name, description, parameters)`. A user message, a `!` command and a message
-/// of an extension are `user_messages`. A pure function: it runs on a saved session too.
-pub fn context_breakdown(
+/// The estimate of one tool definition: its name, its description and its JSON schema.
+pub fn tool_definition_tokens(name: &str, description: &str, parameters: &Value) -> u64 {
+    tool_texts(name, description, parameters)
+        .iter()
+        .map(|t| estimate_tokens(t))
+        .sum()
+}
+
+/// The text of one part of the context, as pieces, and what the text cannot hold: `images`
+/// (each one is estimated: [`IMAGE_TOKEN_ESTIMATE`]) and `count` (the files, skills, tools,
+/// messages, calls, results or summaries of the part).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PartTexts {
+    pub texts: Vec<String>,
+    pub images: u64,
+    pub count: u64,
+}
+
+impl PartTexts {
+    fn add(&mut self, text: String) {
+        if !text.is_empty() {
+            self.texts.push(text);
+        }
+    }
+}
+
+/// The text of each part of one request, in [`CONTEXT_PARTS`] order. `tools` are `(name,
+/// description, parameters)`. A user message, a `!` command and a message of an extension are
+/// `user_messages`. A pure function: it runs on a saved session too.
+pub fn context_texts(
     system_prompt: &str,
     tools: &[(String, String, Value)],
     messages: &[ContextMessage],
-) -> Vec<(&'static str, u64, u64)> {
-    let mut out: Vec<(&'static str, u64, u64)> = CONTEXT_PARTS.iter().map(|p| (*p, 0, 0)).collect();
-    let mut add = |part: &str, tokens: u64, count: u64| {
-        if let Some(row) = out.iter_mut().find(|r| r.0 == part) {
-            row.1 += tokens;
-            row.2 += count;
-        }
-    };
-    for (part, text, count) in split_system_prompt(system_prompt) {
-        add(part, estimate_tokens(&text), count);
+) -> Vec<(&'static str, PartTexts)> {
+    let mut out: Vec<(&'static str, PartTexts)> = CONTEXT_PARTS
+        .iter()
+        .map(|p| (*p, PartTexts::default()))
+        .collect();
+    fn part<'a>(out: &'a mut [(&'static str, PartTexts)], name: &str) -> &'a mut PartTexts {
+        &mut out.iter_mut().find(|r| r.0 == name).expect("a part").1
+    }
+    for (name, text, count) in split_system_prompt(system_prompt) {
+        let item = part(&mut out, name);
+        item.add(text);
+        item.count = count;
     }
     for (name, description, parameters) in tools {
-        add(
-            "tool_definitions",
-            tool_definition_tokens(name, description, parameters),
-            1,
-        );
+        let item = part(&mut out, "tool_definitions");
+        for text in tool_texts(name, description, parameters) {
+            item.add(text);
+        }
+        item.count += 1;
     }
     for message in messages {
         match message {
@@ -242,45 +279,241 @@ pub fn context_breakdown(
                 for block in &a.content {
                     match block {
                         ContentBlock::Text { text } => {
-                            add("assistant_text", estimate_tokens(text), 0)
+                            part(&mut out, "assistant_text").add(text.clone())
                         }
                         ContentBlock::Thinking { thinking, .. } => {
-                            add("reasoning", estimate_tokens(thinking), 0)
+                            part(&mut out, "reasoning").add(thinking.clone())
                         }
-                        ContentBlock::ToolCall(call) => add(
-                            "tool_calls",
-                            estimate_tokens(&call.name)
-                                + estimate_tokens(&python_dumps_sorted(&call.arguments)),
-                            1,
-                        ),
+                        ContentBlock::ToolCall(call) => {
+                            let item = part(&mut out, "tool_calls");
+                            item.count += 1;
+                            item.add(call.name.clone());
+                            item.add(python_dumps_sorted(&call.arguments));
+                        }
                         ContentBlock::Image { .. } => {}
                     }
                 }
             }
-            ContextMessage::Core(Message::ToolResult(_)) => {
-                add("tool_results", estimate_message_tokens(message), 1)
+            other => {
+                let name = match other {
+                    ContextMessage::Core(Message::ToolResult(_)) => "tool_results",
+                    ContextMessage::CompactionSummary { .. }
+                    | ContextMessage::BranchSummary { .. } => "summaries",
+                    _ => "user_messages",
+                };
+                let (texts, images) = message_texts(other);
+                let item = part(&mut out, name);
+                item.texts.extend(texts);
+                item.images += images;
+                item.count += 1;
             }
-            ContextMessage::CompactionSummary { .. } | ContextMessage::BranchSummary { .. } => {
-                add("summaries", estimate_message_tokens(message), 1)
-            }
-            _ => add("user_messages", estimate_message_tokens(message), 1),
         }
     }
     out
 }
 
+/// The estimate of each part: 4 characters for 1 token for each text, and
+/// [`IMAGE_TOKEN_ESTIMATE`] for each image.
+pub fn estimate_parts(texts: &[(&'static str, PartTexts)]) -> Vec<(&'static str, u64, u64)> {
+    texts
+        .iter()
+        .map(|(part, item)| {
+            let tokens = item.texts.iter().map(|t| estimate_tokens(t)).sum::<u64>()
+                + item.images * IMAGE_TOKEN_ESTIMATE;
+            (*part, tokens, item.count)
+        })
+        .collect()
+}
+
+/// The estimated tokens and the count of each part of one request, in [`CONTEXT_PARTS`] order.
+/// [`count_context`] counts the same texts with a tokenizer or the provider.
+pub fn context_breakdown(
+    system_prompt: &str,
+    tools: &[(String, String, Value)],
+    messages: &[ContextMessage],
+) -> Vec<(&'static str, u64, u64)> {
+    estimate_parts(&context_texts(system_prompt, tools, messages))
+}
+
+/// The parts of [`count_context`]: `(part, tokens, count)`, how each part was counted, and the
+/// `counter` object of the result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CountedContext {
+    pub parts: Vec<(&'static str, u64, u64)>,
+    pub methods: Vec<&'static str>,
+    pub counter: Value,
+}
+
+/// What [`count_context`] may use.
+#[derive(Default)]
+pub struct CountOptions<'a> {
+    /// `local` or `provider`.
+    pub mode: &'a str,
+    pub model_id: &'a str,
+    /// The `tokenizer` of the model in the config.
+    pub tokenizer: Option<&'a str>,
+    pub store: Option<&'a TokenizerStore>,
+    /// `None` when the provider of the model has no count endpoint.
+    pub provider: Option<AnthropicCounter>,
+    /// The tool definitions in the form of that provider.
+    pub tools: Vec<Value>,
+}
+
+/// A part with an image is an estimate in part, so it says `estimate`.
+fn method_of(item: &PartTexts, method: &'static str) -> &'static str {
+    if item.images > 0 {
+        METHOD_ESTIMATE
+    } else {
+        method
+    }
+}
+
+/// Count `texts` ([`context_texts`]) as well as the agent can (`count_context` of `pi-python`).
+/// `provider` asks the provider; `local`, and a provider count that fails, use the tokenizer of
+/// the model. With no tokenizer the parts stay estimates. `counter.note` says why a count is
+/// less than asked.
+pub async fn count_context(
+    texts: &[(&'static str, PartTexts)],
+    options: CountOptions<'_>,
+) -> CountedContext {
+    let mut note: Option<&'static str> = None;
+    let mut detail: Option<String> = None;
+    if options.mode == COUNT_PROVIDER {
+        match &options.provider {
+            None => note = Some(NOTE_PROVIDER_UNSUPPORTED),
+            Some(provider) => match count_by_provider(texts, provider, &options.tools).await {
+                Ok(counted) => return counted,
+                Err(error) => {
+                    note = Some(NOTE_PROVIDER_FAILED);
+                    detail = Some(short_text(&error));
+                }
+            },
+        }
+    }
+    let with_note =
+        |mut counted: CountedContext, own: Option<&'static str>, own_detail: Option<String>| {
+            if let Some(first) = note.or(own) {
+                counted.counter["note"] = json!(first);
+            }
+            let text = if note.is_some() {
+                detail.clone()
+            } else {
+                own_detail
+            };
+            if let Some(text) = text.filter(|t| !t.is_empty()) {
+                counted.counter["detail"] = json!(text);
+            }
+            counted
+        };
+    let mut estimated = CountedContext {
+        parts: estimate_parts(texts),
+        methods: vec![METHOD_ESTIMATE; texts.len()],
+        counter: json!({"method": METHOD_ESTIMATE}),
+    };
+    let name = options
+        .store
+        .and_then(|store| tokenizer_for_model(options.model_id, options.tokenizer, store.table()));
+    let (Some(name), Some(store)) = (name, options.store) else {
+        return with_note(estimated, Some(NOTE_NO_TOKENIZER), None);
+    };
+    estimated.counter["tokenizer"] = json!(name);
+    let loaded = store.get(&name).await;
+    let Some(counter) = loaded.counter else {
+        return with_note(estimated, loaded.note, loaded.detail);
+    };
+    let flat: Vec<String> = texts
+        .iter()
+        .flat_map(|(_, item)| item.texts.iter().cloned())
+        .collect();
+    let counts = tokio::task::spawn_blocking(move || counter.count(&flat))
+        .await
+        .unwrap_or_default();
+    let mut counts = counts.into_iter();
+    let parts = texts
+        .iter()
+        .map(|(part, item)| {
+            let tokens: u64 = counts.by_ref().take(item.texts.len()).sum();
+            (
+                *part,
+                tokens + item.images * IMAGE_TOKEN_ESTIMATE,
+                item.count,
+            )
+        })
+        .collect();
+    let counted = CountedContext {
+        parts,
+        methods: texts
+            .iter()
+            .map(|(_, item)| method_of(item, METHOD_TOKENIZER))
+            .collect(),
+        counter: json!({"method": METHOD_TOKENIZER, "tokenizer": name}),
+    };
+    with_note(counted, None, None)
+}
+
+async fn count_by_provider(
+    texts: &[(&'static str, PartTexts)],
+    provider: &AnthropicCounter,
+    tools: &[Value],
+) -> Result<CountedContext, String> {
+    let joined: Vec<String> = texts
+        .iter()
+        .filter(|(part, _)| *part != "tool_definitions")
+        .map(|(_, item)| item.texts.join("\n\n"))
+        .collect();
+    let mut counts = provider.count_texts(&joined).await?.into_iter();
+    let tools_tokens = provider.count_tools(tools).await?;
+    let parts = texts
+        .iter()
+        .map(|(part, item)| {
+            let tokens = if *part == "tool_definitions" {
+                tools_tokens
+            } else {
+                counts.next().unwrap_or(0)
+            };
+            (
+                *part,
+                tokens + item.images * IMAGE_TOKEN_ESTIMATE,
+                item.count,
+            )
+        })
+        .collect();
+    Ok(CountedContext {
+        parts,
+        methods: texts
+            .iter()
+            .map(|(_, item)| method_of(item, METHOD_PROVIDER))
+            .collect(),
+        counter: json!({"method": METHOD_PROVIDER}),
+    })
+}
+
+fn short_text(text: &str) -> String {
+    text.chars().take(300).collect()
+}
+
 /// The result of `pi/session/context`. `used` is the last count of `usage_update`, `size` the
-/// declared window; each is left out when there is none.
+/// declared window; each is left out when there is none. `estimatedTokens` is the sum of the
+/// parts (whatever counted them; the name is older than the counts). Each part says how it was
+/// counted (`methods`, in the order of `parts`; the estimate when there are none), and
+/// `counter` says what counted the whole.
 pub fn context_breakdown_result(
     session_id: &str,
     parts: &[(&'static str, u64, u64)],
     used: Option<u64>,
     size: Option<u64>,
+    methods: Option<&[&'static str]>,
+    counter: Option<&Value>,
 ) -> Value {
     let rows: Vec<Value> = parts
         .iter()
-        .map(|(part, tokens, count)| {
-            let mut row = json!({"kind": part, "tokens": tokens});
+        .enumerate()
+        .map(|(n, (part, tokens, count))| {
+            let method = methods
+                .and_then(|m| m.get(n))
+                .copied()
+                .unwrap_or(METHOD_ESTIMATE);
+            let mut row = json!({"kind": part, "tokens": tokens, "method": method});
             if is_counted(part) {
                 row["count"] = json!(count);
             }
@@ -290,6 +523,7 @@ pub fn context_breakdown_result(
     let mut result = json!({
         "sessionId": session_id,
         "estimator": ESTIMATOR,
+        "counter": counter.cloned().unwrap_or_else(|| json!({"method": METHOD_ESTIMATE})),
         "parts": rows,
         "estimatedTokens": parts.iter().map(|r| r.1).sum::<u64>(),
         "prefixTokens": parts.iter().take(PREFIX_PARTS).map(|r| r.1).sum::<u64>(),
@@ -484,7 +718,7 @@ mod tests {
         assert_eq!(get("tool_calls"), (2 * (1 + 4), 2));
         assert_eq!(get("tool_results"), (200, 2));
 
-        let out = context_breakdown_result("s1", &parts, Some(1234), None);
+        let out = context_breakdown_result("s1", &parts, Some(1234), None, None, None);
         assert_eq!(out["estimator"], "chars/4");
         assert_eq!(out["estimatedTokens"], json!(277));
         assert_eq!(out["prefixTokens"], json!(30));
@@ -492,11 +726,11 @@ mod tests {
         assert!(out.get("size").is_none());
         assert_eq!(
             out["parts"][0],
-            json!({"kind": "system_prompt", "tokens": 10})
+            json!({"kind": "system_prompt", "tokens": 10, "method": "estimate"})
         );
         assert_eq!(
             out["parts"][3],
-            json!({"kind": "tool_definitions", "tokens": 20, "count": 1})
+            json!({"kind": "tool_definitions", "tokens": 20, "count": 1, "method": "estimate"})
         );
     }
 }

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "description": "The tokenizers that pi/session/context counts with (docs/specs/2026-12-12-context-breakdown.md, section 7). Two copies, kept equal by scripts/tests/test_repo_policy.py: packages/pi-agent-cli/pi_agent_cli/data/tokenizers.json (pi-python) and crates/zycode-acp/data/tokenizers.json (pi-rust).",
+  "tokenizers": {
+    "o200k": {
+      "label": "o200k (OpenAI)",
+      "repo": "openai/gpt-oss-20b",
+      "revision": "f81fef1ddd90d214968e951a76834f1ded130a18",
+      "file": "tokenizer.json",
+      "sha256": "0614fe83cadab421296e664e1f48f4261fa8fef6e03e63bb75c20f38e37d07d3"
+    },
+    "cl100k": {
+      "label": "cl100k (OpenAI)",
+      "repo": "Xenova/gpt-4",
+      "revision": "1a419181176de8fac280582b5bd6173ef8a70ba0",
+      "file": "tokenizer.json",
+      "sha256": null
+    },
+    "deepseek-v3": {
+      "label": "DeepSeek-V3",
+      "repo": "deepseek-ai/DeepSeek-V3",
+      "revision": "d990f047635ab4866b112caff006a18ce221605f",
+      "file": "tokenizer.json",
+      "sha256": null
+    },
+    "qwen3": {
+      "label": "Qwen3",
+      "repo": "Qwen/Qwen3-8B",
+      "revision": "47719a242beab8f9aecc40ce3928b034dd5dd559",
+      "file": "tokenizer.json",
+      "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"
+    },
+    "qwen3.5": {
+      "label": "Qwen3.5",
+      "repo": "Qwen/Qwen3.5-9B",
+      "revision": "21eca8a083a2121a92fba681f4a7c72cf20ff1a7",
+      "file": "tokenizer.json",
+      "sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
+    }
+  },
+  "models": [
+    {"prefix": "gpt-5", "tokenizer": "o200k"},
+    {"prefix": "gpt-4.1", "tokenizer": "o200k"},
+    {"prefix": "gpt-4.5", "tokenizer": "o200k"},
+    {"prefix": "gpt-4o", "tokenizer": "o200k"},
+    {"prefix": "chatgpt-4o", "tokenizer": "o200k"},
+    {"prefix": "gpt-oss", "tokenizer": "o200k"},
+    {"prefix": "codex-", "tokenizer": "o200k"},
+    {"prefix": "o1", "tokenizer": "o200k"},
+    {"prefix": "o3", "tokenizer": "o200k"},
+    {"prefix": "o4", "tokenizer": "o200k"},
+    {"prefix": "gpt-4", "tokenizer": "cl100k"},
+    {"prefix": "gpt-3.5", "tokenizer": "cl100k"},
+    {"prefix": "deepseek-v3", "tokenizer": "deepseek-v3"},
+    {"prefix": "deepseek-r1", "tokenizer": "deepseek-v3"},
+    {"prefix": "qwen3.5", "tokenizer": "qwen3.5"},
+    {"prefix": "qwen3", "tokenizer": "qwen3"},
+    {"prefix": "qwen2", "tokenizer": "qwen3"},
+    {"prefix": "qwq", "tokenizer": "qwen3"}
+  ]
+}

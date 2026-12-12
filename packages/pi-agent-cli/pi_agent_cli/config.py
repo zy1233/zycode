@@ -138,10 +138,11 @@ class ModelChoice:
     In ``[[models]]`` entries unset fields inherit from the default ``[model]`` table, but
     ``base_url`` / ``api_key_env`` / ``supports_images`` are only inherited when ``provider``
     is unset or equals the default provider (credentials never leak across providers).
-    ``context_window``, ``thinking_format``, ``replay_reasoning`` and
-    ``stream_chunk_timeout_seconds`` are never inherited: each belongs to one model, and another
-    model of the same provider or gateway can have another size, protocol, idea of the field
-    ``reasoning_content``, or pause between two chunks of an answer.
+    ``context_window``, ``thinking_format``, ``replay_reasoning``,
+    ``stream_chunk_timeout_seconds`` and ``tokenizer`` are never inherited: each belongs to one
+    model, and another model of the same provider or gateway can have another size, protocol,
+    idea of the field ``reasoning_content``, pause between two chunks of an answer, or
+    tokenizer.
     """
 
     id: str
@@ -162,6 +163,10 @@ class ModelChoice:
     # with an error (``Model.stream_chunk_timeout``). ``0``: no limit. ``None``: not written, and
     # the default applies (``resolve_chat_model``).
     stream_chunk_timeout_seconds: float | None = None
+    # The tokenizer that ``pi/session/context`` counts with: a name of ``data/tokenizers.json``,
+    # or ``"none"`` for the estimate. ``None``: not written, and the manifest picks one from the
+    # model id (``token_count.tokenizer_for_model``).
+    tokenizer: str | None = None
 
 
 # The largest ``context_window`` that is accepted. It is far above any model that exists. A
@@ -368,6 +373,8 @@ class CliConfig:
     # of an answer of the default model (``ModelChoice.stream_chunk_timeout_seconds``). ``None``:
     # not set.
     stream_chunk_timeout_seconds: float | None = None
+    # ``[model] tokenizer``: the tokenizer of the default model (``ModelChoice.tokenizer``).
+    tokenizer: str | None = None
     skills_dirs: tuple[str, ...] = ()
     include_builtin_skills: bool = True
     disabled_skills: tuple[str, ...] = ()
@@ -419,6 +426,7 @@ class CliConfig:
             thinking_format=self.thinking_format,
             replay_reasoning=self.replay_reasoning,
             stream_chunk_timeout_seconds=self.stream_chunk_timeout_seconds,
+            tokenizer=self.tokenizer,
         )
 
     def model_choices(self) -> tuple[ModelChoice, ...]:
@@ -449,6 +457,7 @@ class CliConfig:
                     thinking_format=item.thinking_format,
                     replay_reasoning=item.replay_reasoning,
                     stream_chunk_timeout_seconds=item.stream_chunk_timeout_seconds,
+                    tokenizer=item.tokenizer,
                 )
             )
         return tuple(out)
@@ -731,6 +740,14 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         model.get("stream_chunk_timeout_seconds"), "[model]"
     )
 
+    def _model_tokenizer(value: object, where: str) -> str | None:
+        name, note = _tokenizer(value, where)
+        if note is not None:
+            format_notes.append(note)
+        return name
+
+    tokenizer = _model_tokenizer(model.get("tokenizer"), "[model]")
+
     agent_command = agent.get("command")
     if agent_command is not None:
         agent_command = str(agent_command).strip() or None
@@ -776,6 +793,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
                     stream_chunk_timeout_seconds=_model_stream_chunk_timeout(
                         item.get("stream_chunk_timeout_seconds"),
                         f'the "{model_id}" entry of [[models]]',
+                    ),
+                    tokenizer=_model_tokenizer(
+                        item.get("tokenizer"), f'the "{model_id}" entry of [[models]]'
                     ),
                 )
             )
@@ -823,6 +843,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         thinking_format=thinking_format,
         replay_reasoning=replay_reasoning,
         stream_chunk_timeout_seconds=stream_chunk_timeout_seconds,
+        tokenizer=tokenizer,
         skills_dirs=skills_dirs,
         include_builtin_skills=include_builtin_skills,
         disabled_skills=disabled_skills,
@@ -1444,6 +1465,26 @@ def _stream_chunk_timeout(value: object, where: str) -> tuple[float | None, str 
         f"stream_chunk_timeout_seconds of {where} must be a number of seconds from 0 to "
         f"{MAX_STREAM_CHUNK_TIMEOUT_SECONDS:g} (0 means no limit). The agent ignores it and uses "
         "the default limit for that model."
+    )
+
+
+def _tokenizer(value: object, where: str) -> tuple[str | None, str | None]:
+    """The ``tokenizer`` of one model: ``(name, None)``, or ``(None, note)``.
+
+    The value is a name of ``data/tokenizers.json`` or ``"none"``. A key that is not there
+    gives ``(None, None)``: the manifest picks a tokenizer from the model id. Any other value is
+    dropped, and the note says so.
+    """
+    if value is None:
+        return None, None
+    from pi_agent_cli.token_count import TOKENIZER_NONE, tokenizer_names
+
+    names = tokenizer_names()
+    if isinstance(value, str) and (value == TOKENIZER_NONE or value in names):
+        return value, None
+    return None, (
+        f'tokenizer of {where} must be one of {", ".join(names)} or "{TOKENIZER_NONE}". '
+        "It is ignored, and the agent picks the tokenizer from the model id."
     )
 
 

@@ -56,6 +56,19 @@
         "tool_results",
         "summaries"
       ],
+      "count_param": "count",
+      "count_modes": ["local", "provider"],
+      "default_count_mode": "local",
+      "methods": ["estimate", "tokenizer", "provider"],
+      "counter_notes": [
+        "no_tokenizer",
+        "downloading",
+        "download_off",
+        "download_failed",
+        "library_missing",
+        "provider_unsupported",
+        "provider_failed"
+      ],
       "must_not_mutate_main_jsonl": true
     }
   }

@@ -32,7 +32,7 @@ use crate::btw::{
 };
 use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, compaction_settings, load_config};
 use crate::context_usage::{
-    CONTEXT_BREAKDOWN_METHOD, context_breakdown, context_breakdown_result,
+    CONTEXT_BREAKDOWN_METHOD, CountOptions, context_breakdown_result, context_texts, count_context,
     estimated_context_tokens, prompt_usage, stored_context_tokens, turn_context_tokens,
     usage_update,
 };
@@ -40,6 +40,10 @@ use crate::git_context::{budget, format_git_status, snapshot_git_context};
 use crate::projection::{Projector, project_replay, tool_kind};
 use crate::rpc::{Connection, RpcError, RpcResult};
 use crate::system_prompt::{build_system_prompt, load_prompt_files, load_session_skills};
+use crate::token_count::{
+    AnthropicCountCall, AnthropicCounter, COUNT_LOCAL, COUNT_PROVIDER, ProviderCache,
+    TokenizerStore,
+};
 use crate::trust::{
     NoticeReason, ProjectTrustDecision, TrustReason, TrustStore, decide_project_trust,
     notice_reason, project_key, realpath, skipped_project_resources, trust_explanation,
@@ -322,6 +326,10 @@ pub struct Agent {
     btw_runs: Mutex<HashMap<(String, String), CancellationToken>>,
     /// One change of a session's mode at a time (`_mode_lock`).
     mode_lock: tokio::sync::Mutex<()>,
+    /// `pi/session/context`: the tokenizer files of the models (downloaded on first use) and
+    /// the counts that the provider gave.
+    tokenizers: TokenizerStore,
+    provider_counts: Arc<Mutex<ProviderCache>>,
 }
 
 /// A `pi/session/btw` request that passed its checks and holds its slot.
@@ -512,6 +520,7 @@ impl Agent {
         mock: bool,
     ) -> Self {
         let config = load_config(&home);
+        let tokenizers = TokenizerStore::new(home.join("cache").join("tokenizers"));
         let sessions_dir = home.join("sessions");
         let _ = std::fs::create_dir_all(&sessions_dir);
         Self {
@@ -528,6 +537,8 @@ impl Agent {
             client_btw: AtomicBool::new(false),
             btw_runs: Mutex::new(HashMap::new()),
             mode_lock: tokio::sync::Mutex::new(()),
+            tokenizers,
+            provider_counts: Arc::new(Mutex::new(ProviderCache::default())),
         }
     }
 
@@ -1821,15 +1832,29 @@ impl Agent {
         Ok(json!({"sessionId": id, "btwId": btw_id, "cancelled": true}))
     }
 
-    /// X13 `pi/session/context`: the estimated tokens of each part of what the next model call
-    /// carries (`_handle_context_breakdown`). It reads and changes nothing, so it can run while
-    /// a turn runs. `used` is the last count of `usage_update`, `size` the model's window.
+    /// X13 `pi/session/context`: the tokens of each part of what the next model call carries
+    /// (`_handle_context_breakdown`). It reads and changes nothing, so it can run while a turn
+    /// runs. `count` `local` (the default) counts with the tokenizer of the model when there is
+    /// one, `provider` asks the provider (Anthropic `count_tokens`); each falls back to the
+    /// estimate (`count_context`). `used` is the last count of `usage_update`, `size` the
+    /// model's window.
     async fn context_breakdown(&self, params: &Value) -> RpcResult {
         let id = trimmed_param(params, "sessionId", "session_id").ok_or_else(|| {
             RpcError::invalid_params(
                 json!({"reason": "sessionId is required", "method": CONTEXT_BREAKDOWN_METHOD}),
             )
         })?;
+        let mode = match params.get("count") {
+            None | Some(Value::Null) => COUNT_LOCAL,
+            Some(Value::String(m)) if m == COUNT_LOCAL => COUNT_LOCAL,
+            Some(Value::String(m)) if m == COUNT_PROVIDER => COUNT_PROVIDER,
+            Some(_) => {
+                return Err(RpcError::invalid_params(json!({
+                    "reason": "count must be \"local\" or \"provider\"",
+                    "method": CONTEXT_BREAKDOWN_METHOD,
+                })));
+            }
+        };
         let state = self.session(&id)?;
         // The tools of a turn (`run_turn`): the built-in ones, `pi-goal-x`, `pi-web-access`,
         // then those of the MCP servers that are ready.
@@ -1859,13 +1884,58 @@ impl Agent {
             })
             .collect();
         let messages = state.inner.lock().await.file.build_context().messages;
-        let parts = context_breakdown(&system_prompt, &definitions, &messages);
+        let texts = context_texts(&system_prompt, &definitions, &messages);
         let used = *state.context_used.lock().unwrap();
-        let size = self
-            .config()
-            .choice(&state.model_id())
-            .and_then(|c| c.context_window);
-        Ok(context_breakdown_result(&id, &parts, used, size))
+        let model_id = state.model_id();
+        let choice = self.config().choice(&model_id).cloned();
+        let size = choice.as_ref().and_then(|c| c.context_window);
+        let provider = choice
+            .as_ref()
+            .filter(|c| mode == COUNT_PROVIDER && c.provider.eq_ignore_ascii_case("anthropic"))
+            .map(|c| AnthropicCounter {
+                model_id: c.id.clone(),
+                call: Arc::new(AnthropicCountCall {
+                    client: zycode_llm::http::client_from_env(|name| std::env::var(name).ok()),
+                    base_url: c.base_url.clone(),
+                    api_key: c.api_key(),
+                }),
+                cache: self.provider_counts.clone(),
+            });
+        let provider_tools: Vec<Value> = if provider.is_some() {
+            definitions
+                .iter()
+                .map(|(name, description, parameters)| {
+                    let schema = if parameters.is_null() {
+                        json!({"type": "object"})
+                    } else {
+                        parameters.clone()
+                    };
+                    json!({"name": name, "description": description, "input_schema": schema})
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let counted = count_context(
+            &texts,
+            CountOptions {
+                mode,
+                model_id: choice.as_ref().map_or(model_id.as_str(), |c| c.id.as_str()),
+                tokenizer: choice.as_ref().and_then(|c| c.tokenizer.as_deref()),
+                store: Some(&self.tokenizers),
+                provider,
+                tools: provider_tools,
+            },
+        )
+        .await;
+        Ok(context_breakdown_result(
+            &id,
+            &counted.parts,
+            used,
+            size,
+            Some(&counted.methods),
+            Some(&counted.counter),
+        ))
     }
 
     /// `_cancel_session_btw_tasks`: a closed or deleted session's side chats end.

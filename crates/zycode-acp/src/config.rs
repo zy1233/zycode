@@ -49,6 +49,10 @@ pub struct ModelChoice {
     pub thinking_format: Option<ThinkingFormat>,
     pub replay_reasoning: bool,
     pub reasoning: Option<bool>,
+    /// The tokenizer that `pi/session/context` counts with: a name of `data/tokenizers.json`,
+    /// or `"none"` for the estimate. `None`: not written, and the manifest picks one from the
+    /// model id (`token_count::tokenizer_for_model`). Never inherited, as in `pi-python`.
+    pub tokenizer: Option<String>,
 }
 
 impl ModelChoice {
@@ -64,6 +68,7 @@ impl ModelChoice {
             thinking_format: None,
             replay_reasoning: false,
             reasoning: None,
+            tokenizer: None,
         }
     }
 
@@ -655,6 +660,28 @@ fn read_choice(
             None
         }
     };
+    let tokenizer = match table.get("tokenizer") {
+        None => None,
+        Some(Toml::String(name))
+            if name == crate::token_count::TOKENIZER_NONE
+                || crate::token_count::manifest().get(name).is_some() =>
+        {
+            Some(name.clone())
+        }
+        Some(_) => {
+            let names: Vec<&str> = crate::token_count::manifest()
+                .tokenizers
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect();
+            notes.push(format!(
+                "tokenizer of model {id} must be one of {} or \"{}\"; the model id picks it",
+                names.join(", "),
+                crate::token_count::TOKENIZER_NONE
+            ));
+            None
+        }
+    };
     Some(ModelChoice {
         provider: provider
             .or_else(|| base.map(|b| b.provider.clone()))
@@ -676,6 +703,7 @@ fn read_choice(
             .and_then(Toml::as_bool)
             .unwrap_or(false),
         reasoning: table.get("reasoning").and_then(Toml::as_bool),
+        tokenizer,
         id,
     })
 }
@@ -968,6 +996,42 @@ id = "c"
         assert_eq!(config.models[1].base_url.as_deref(), Some("https://gw/v1"));
         assert_eq!(config.models[1].context_window, None);
         assert_eq!(config.models[2].base_url, None);
+    }
+
+    /// `tokenizer` of a model: a name of the manifest or `none`, never inherited; another value
+    /// is a note and the model id picks the tokenizer (`_tokenizer` of `pi-python`).
+    #[test]
+    fn the_tokenizer_of_a_model_is_read_and_never_inherited() {
+        let config = config_of(
+            r#"
+[model]
+provider = "openai"
+id = "deepseek-chat"
+tokenizer = "deepseek-v3"
+[[models]]
+id = "b"
+[[models]]
+id = "c"
+tokenizer = "none"
+[[models]]
+id = "d"
+tokenizer = "llama"
+"#,
+        );
+        let tokenizers: Vec<_> = config
+            .models
+            .iter()
+            .map(|m| m.tokenizer.as_deref())
+            .collect();
+        assert_eq!(tokenizers, [Some("deepseek-v3"), None, Some("none"), None]);
+        assert!(
+            config
+                .notes
+                .iter()
+                .any(|n| n.starts_with("tokenizer of model d must be one of")),
+            "{:?}",
+            config.notes
+        );
     }
 
     #[test]

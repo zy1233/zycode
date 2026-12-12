@@ -1687,14 +1687,169 @@ async fn the_context_breakdown_reaches_the_client() {
     assert_eq!(result["used"], json!(320));
     assert_eq!(
         part(result, "user_messages"),
-        json!({"kind": "user_messages", "tokens": 1, "count": 1})
+        json!({"kind": "user_messages", "tokens": 1, "count": 1, "method": "estimate"})
     );
     assert_eq!(
         part(result, "assistant_text"),
-        json!({"kind": "assistant_text", "tokens": 1})
+        json!({"kind": "assistant_text", "tokens": 1, "method": "estimate"})
+    );
+    // `fake-model` has no tokenizer, so every part is the estimate, and the answer says why.
+    assert_eq!(
+        result["counter"],
+        json!({"method": "estimate", "note": "no_tokenizer"})
     );
     let refused = client.call("_pi/session/context", json!({})).await;
     assert!(refused.get("error").is_some());
+    assert_eq!(client.close().await, 0);
+}
+
+/// X13 with real counts: the tokenizer that the config names counts each part (here the tiny
+/// tokenizer of the tests, put in the cache under the name of `qwen3`, with downloads off), a
+/// provider with no count endpoint says so and keeps the local count, and an unknown `count`
+/// is refused (`test_token_count.py` of `pi-python`).
+#[tokio::test]
+async fn the_context_breakdown_counts_with_the_tokenizer_of_the_model() {
+    let home = usage_home("http://127.0.0.1:9/v1", Some(1000));
+    let config = std::fs::read_to_string(home.path().join("agent.toml")).unwrap();
+    std::fs::write(
+        home.path().join("agent.toml"),
+        config.replace("context_window", "tokenizer = \"qwen3\"\ncontext_window"),
+    )
+    .unwrap();
+    let spec = zycode_acp::token_count::manifest().get("qwen3").unwrap();
+    let cache = home.path().join("cache").join("tokenizers");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/tiny_tokenizer.json"),
+        cache.join(spec.cache_name()),
+    )
+    .unwrap();
+    let mut client = Client::spawn_with_env(
+        home.path(),
+        json!({"outcome": "cancelled"}),
+        &[("ZYCODE_TOKENIZER_DOWNLOAD", "0")],
+    );
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call(
+            "session/new",
+            json!({"cwd": home.path().join("work"), "mcpServers": []}),
+        )
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+
+    let local = client
+        .call("_pi/session/context", json!({"sessionId": session}))
+        .await;
+    let result = &local["result"];
+    assert_eq!(
+        result["counter"],
+        json!({"method": "tokenizer", "tokenizer": "qwen3"})
+    );
+    let rows = result["parts"].as_array().unwrap();
+    assert!(rows.iter().all(|r| r["method"] == "tokenizer"), "{rows:?}");
+    let sum: u64 = rows.iter().map(|r| r["tokens"].as_u64().unwrap()).sum();
+    assert_eq!(result["estimatedTokens"], json!(sum));
+
+    let provider = client
+        .call(
+            "_pi/session/context",
+            json!({"sessionId": session, "count": "provider"}),
+        )
+        .await;
+    assert_eq!(
+        provider["result"]["counter"],
+        json!({"method": "tokenizer", "tokenizer": "qwen3", "note": "provider_unsupported"})
+    );
+    assert_eq!(provider["result"]["parts"], result["parts"]);
+
+    let refused = client
+        .call(
+            "_pi/session/context",
+            json!({"sessionId": session, "count": "exact"}),
+        )
+        .await;
+    assert_eq!(refused["error"]["code"], json!(-32602));
+    assert_eq!(
+        refused["error"]["data"]["reason"],
+        json!("count must be \"local\" or \"provider\"")
+    );
+    assert_eq!(client.close().await, 0);
+}
+
+/// X13 `count: "provider"` on an Anthropic model asks `count_tokens`, part by part, by
+/// difference from a base request; without `count` the agent asks nothing.
+#[tokio::test]
+async fn the_context_breakdown_asks_anthropic_when_the_client_asks() {
+    // Each answer is 10 tokens more than the one before it.
+    let answers: Vec<String> = (0..40)
+        .map(|n| {
+            let body = json!({"input_tokens": 10 + 10 * n}).to_string();
+            format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+        })
+        .collect();
+    let (url, requests) = fake_model(answers).await;
+    let base = url.trim_end_matches("/v1");
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("agent.toml"),
+        format!(
+            "permission = \"ask\"\n[model]\nprovider = \"anthropic\"\nid = \"claude-x\"\nbase_url = \"{base}\"\napi_key_env = \"FAKE_KEY\"\n[git]\nenabled = false\n"
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir(home.path().join("work")).unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call(
+            "session/new",
+            json!({"cwd": home.path().join("work"), "mcpServers": []}),
+        )
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+
+    let local = client
+        .call("_pi/session/context", json!({"sessionId": session}))
+        .await;
+    assert_eq!(
+        local["result"]["counter"],
+        json!({"method": "estimate", "note": "no_tokenizer"})
+    );
+    assert!(requests.lock().unwrap().is_empty());
+
+    let provider = client
+        .call(
+            "_pi/session/context",
+            json!({"sessionId": session, "count": "provider"}),
+        )
+        .await;
+    let result = &provider["result"];
+    assert_eq!(result["counter"], json!({"method": "provider"}));
+    let rows = result["parts"].as_array().unwrap();
+    assert!(rows.iter().all(|r| r["method"] == "provider"), "{rows:?}");
+    let bodies = requests.lock().unwrap().clone();
+    assert_eq!(
+        bodies[0],
+        json!({"model": "claude-x", "messages": [{"role": "user", "content": "."}]})
+    );
+    assert!(bodies.iter().all(|b| b["model"] == "claude-x"));
+    assert!(bodies.iter().any(|b| b["tools"].is_array()));
+    // The base request is asked once: each other request adds a part to it.
+    assert_eq!(
+        bodies
+            .iter()
+            .filter(|b| b.get("system").is_none() && b.get("tools").is_none())
+            .count(),
+        1
+    );
     assert_eq!(client.close().await, 0);
 }
 

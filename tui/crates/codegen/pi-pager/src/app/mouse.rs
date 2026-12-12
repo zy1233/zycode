@@ -102,7 +102,7 @@ impl AgentView {
                 if self.hit_context.contains(mouse.column, mouse.row)
                     && !self.pos_occluded(mouse.column, mouse.row)
                 {
-                    return InputOutcome::Action(Action::ShowContextBreakdown);
+                    return InputOutcome::Action(Action::ShowContextBreakdown { exact: false });
                 }
                 if self.hit_cwd.contains(mouse.column, mouse.row) {
                     let path = self.session.cwd.display().to_string();
