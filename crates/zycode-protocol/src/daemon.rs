@@ -57,6 +57,23 @@ fn default_client_scope() -> String {
     CLIENT_SCOPE_LOCAL.to_owned()
 }
 
+/// `zycode/daemon/sessions_changed` notification: the daemon sends it to every `zycode/*`
+/// connection when a session opens in it (`session/create`, `session/load`) or leaves it
+/// (`session/close`, `session/delete`), whoever asked. A client refreshes its list of sessions;
+/// the notification carries no more than the id (added 2026-12-12: a session that the chat
+/// gateway opened did not show in the desktop app until a refresh).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionsChangedNotification {
+    pub session_id: String,
+    /// [`SESSION_CHANGE_ADDED`] or [`SESSION_CHANGE_REMOVED`].
+    pub change: String,
+}
+
+/// `change` of a session that opened in the daemon.
+pub const SESSION_CHANGE_ADDED: &str = "added";
+/// `change` of a session that was closed or deleted.
+pub const SESSION_CHANGE_REMOVED: &str = "removed";
+
 /// `zycode/daemon/drain_and_restart` request.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct DrainAndRestartRequest {

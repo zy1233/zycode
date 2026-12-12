@@ -677,16 +677,19 @@ What the two reviews of PR 158 left open (none of it blocks personal mode) is ke
   agent of 1.2.0 or older (the one in VS Code extension 1.14.0) does not take the lock: with it
   on the other side, do not continue one session in two places at once.
 
-- **The daemon backend (`backend = "daemon"`, added on 2026-12-10) has not run against a live
-  tenant or workspace**: not Feishu, not Slack, not WeCom. It is tested on Linux only, with the
-  fake platform and the real `zycode-daemon` binary with its mock engine (no model, no real
-  agent): a turn, an approval answered in the chat, one answered first by a second (local)
-  client, a turn that the second client starts, the trust question, a broken connection, and
-  `always-approve` with and without the daemon's switch. Not tested: Windows (the named pipe of
-  `daemon_client.py` has not run) and macOS; the daemon with the real Python or Rust agent
-  behind the gateway; a daemon restart in the middle of a turn; a gap snapshot after the
-  daemon's buffer dropped events (the code asks for one, but no test makes the daemon drop
-  them); images sent to the daemon.
+- **The daemon backend (`backend = "daemon"`, added on 2026-12-10).** The owner ran it on
+  Windows against a live WeCom tenant (2026-12-12) and reported that it mostly works; one fault
+  was found: a session that the gateway opened did not show in the desktop app until Refresh
+  (fixed: the daemon now sends `zycode/daemon/sessions_changed`, and the desktop app refreshes
+  its lists). That run is the owner's report; the parts it covered were not named. Not run
+  against Feishu or Slack. The automated tests run on Linux only, with the fake platform and the
+  real `zycode-daemon` binary with its mock engine (no model, no real agent): a turn, an approval
+  answered in the chat, one answered first by a second (local) client, a turn that the second
+  client starts, the trust question, a broken connection, and `always-approve` with and without
+  the daemon's switch. Not tested by a test: Windows (the owner's run is the only one) and macOS;
+  the daemon with the real Python or Rust agent behind the gateway; a daemon restart in the
+  middle of a turn; a gap snapshot after the daemon's buffer dropped events (the code asks for
+  one, but no test makes the daemon drop them); images sent to the daemon.
 
 ## Tests
 

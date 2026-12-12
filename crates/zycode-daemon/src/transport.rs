@@ -233,6 +233,7 @@ where
     });
 
     let conn = Arc::new(Mutex::new(ConnectionState::new(false)));
+    let changes = forward_sessions_changed(&state, &conn, &out_tx);
     let mut reader = BufReader::new(read_half);
     loop {
         let max_bytes = if conn.lock().await.authenticated {
@@ -255,6 +256,7 @@ where
         }
     }
 
+    changes.abort();
     drop(conn);
     drop(out_tx);
     let _ = writer_task.await;
@@ -371,6 +373,7 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
 
     // WS connection already proved `daemon.token` in HTTP Authorization header.
     let conn = Arc::new(Mutex::new(ConnectionState::new(true)));
+    let changes = forward_sessions_changed(&state, &conn, &out_tx);
     while let Some(Ok(msg)) = ws_read.next().await {
         match msg {
             WsMessage::Text(text) => {
@@ -383,10 +386,47 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
         }
     }
 
+    changes.abort();
     drop(conn);
     drop(out_tx);
     let _ = writer_task.await;
     state.attached_clients.fetch_sub(1, Ordering::SeqCst);
+}
+
+/// Send `zycode/daemon/sessions_changed` to this connection once it has authenticated, for every
+/// session that opens in or leaves the daemon. The caller aborts the task when the connection
+/// ends (it holds a sender of the connection's writer).
+fn forward_sessions_changed(
+    state: &Arc<DaemonState>,
+    conn: &Arc<Mutex<ConnectionState>>,
+    out_tx: &mpsc::UnboundedSender<String>,
+) -> JoinHandle<()> {
+    let mut changes = state.subscribe_sessions_changed();
+    let conn = Arc::clone(conn);
+    let out_tx = out_tx.clone();
+    tokio::spawn(async move {
+        loop {
+            match changes.recv().await {
+                Ok(change) => {
+                    if !conn.lock().await.authenticated {
+                        continue;
+                    }
+                    let notif = RpcNotification::new(
+                        methods::DAEMON_SESSIONS_CHANGED,
+                        serde_json::to_value(&change).unwrap_or(Value::Null),
+                    );
+                    if let Ok(line) = serde_json::to_string(&notif)
+                        && out_tx.send(line).is_err()
+                    {
+                        break;
+                    }
+                }
+                // Missed some: the client refreshes on the next one, or on its own.
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    })
 }
 
 /// Process one incoming JSON-RPC line.

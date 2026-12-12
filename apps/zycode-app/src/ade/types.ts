@@ -199,6 +199,13 @@ export interface NativeEventMessage {
   snapshot: SessionStateSnapshot;
 }
 
+/** `zycode/daemon/sessions_changed`: a session opened in or left the daemon (any client's). */
+export interface SessionsChangedMessage {
+  kind: "sessions_changed";
+  session_id: string;
+  change: "added" | "removed" | "unknown";
+}
+
 export interface HistoryPageResponse {
   messages: CommittedMessage[];
   start_index: number;

@@ -42,6 +42,8 @@ pub mod methods {
     pub const DAEMON_ATTACH: &str = "zycode/daemon/attach";
     pub const DAEMON_DETACH: &str = "zycode/daemon/detach";
     pub const DAEMON_EVENT: &str = "zycode/daemon/event";
+    /// Notification (daemon to client): see [`crate::SessionsChangedNotification`].
+    pub const DAEMON_SESSIONS_CHANGED: &str = "zycode/daemon/sessions_changed";
 
     pub const SESSION_CREATE: &str = "zycode/session/create";
     pub const SESSION_LIST: &str = "zycode/session/list";

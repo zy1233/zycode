@@ -37,6 +37,7 @@ import type {
   SecretStatusEntry,
   SessionMeta,
   SessionStateSnapshot,
+  SessionsChangedMessage,
   SkillInfo,
   SkillsConfigSummary,
   SkillsListResponse,
@@ -192,13 +193,39 @@ export function createAdeStore() {
     }
   };
 
-  native.onEvent((raw: string) => {
-    let msg: NativeEventMessage;
+  // A session that another client opened or closed (the chat gateway, say): refresh both
+  // lists. One refresh at a time; a change during one asks for one more after it.
+  let listsRefreshing = false;
+  let listsStale = false;
+  const refreshListsForChange = async () => {
+    if (listsRefreshing) {
+      listsStale = true;
+      return;
+    }
+    listsRefreshing = true;
     try {
-      msg = JSON.parse(raw) as NativeEventMessage;
+      do {
+        listsStale = false;
+        await Promise.all([refreshSessions(), refreshSessionHistory()]);
+      } while (listsStale);
+    } finally {
+      listsRefreshing = false;
+    }
+  };
+
+  native.onEvent((raw: string) => {
+    let parsed: NativeEventMessage | SessionsChangedMessage;
+    try {
+      parsed = JSON.parse(raw) as NativeEventMessage | SessionsChangedMessage;
     } catch {
       return;
     }
+    if (parsed.kind === "sessions_changed") {
+      pushLog(`sessions changed: ${parsed.change} ${parsed.session_id}`);
+      void refreshListsForChange();
+      return;
+    }
+    const msg = parsed;
     const ev = msg.envelope.event;
     if (ev.type === "btw_delta") {
       btwTurns.update((prev) =>

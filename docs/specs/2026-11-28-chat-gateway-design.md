@@ -679,9 +679,10 @@ agent 的环境照旧从 `agent_env.py` 来：网关拉起 daemon 时用去掉�
 | `session_status_changed(busy)`、`turn_finished` | 回合的开始与结束（下面第 3 条） |
 | `message_committed` | 不画（回合视图已经从增量得到同样的内容） |
 
-3. **别的客户端开始的回合**：会话变成 `busy`，而网关自己没有发 `prompt` 时，运行器开一张回合卡片，开头写"这一轮从另一个客户端开始"，之后照常更新；`turn_finished` 时关掉它。用户的提问文字不发到聊天里（它可能来自桌面端的私密上下文；只写一行来源）。
-4. **网关开始的回合**：回合的结束是它的 `turn_finished` 事件。`prompt` 请求的应答可能先于这一轮最后的事件到达（daemon 从另一个任务发事件），所以应答到了以后，后端最多再等 5 秒的 `turn_finished`（实现时发现：只看应答，回合卡片会丢掉回答）。连接在回合中断开时，回合在 daemon 里继续（路线图 RM-2）；网关重连后等 `turn_finished` 事件，或快照里的 `status: idle`，再结束这张卡片。
-5. **缺口快照**（`gap: true`，重连后或 daemon 重启后）：
+3. **会话列表**（2026-12-12）：网关在 daemon 里开的会话，桌面端原来要点 Refresh 才看得到（用户在 Windows 上实测，企业微信，daemon 后端）。现在 daemon 在会话打开或离开时，向每个 `zycode/*` 客户端发 `zycode/daemon/sessions_changed`（路线图 §3.2.1），桌面端收到后刷新两个列表。网关自己忽略这个通知。`agents` 后端开的会话 daemon 不知道，桌面端照旧要点 HISTORY 的 Refresh（定时刷新没有做：没有确认 nsh 运行时有计时器）。
+4. **别的客户端开始的回合**：会话变成 `busy`，而网关自己没有发 `prompt` 时，运行器开一张回合卡片，开头写"这一轮从另一个客户端开始"，之后照常更新；`turn_finished` 时关掉它。用户的提问文字不发到聊天里（它可能来自桌面端的私密上下文；只写一行来源）。
+5. **网关开始的回合**：回合的结束是它的 `turn_finished` 事件。`prompt` 请求的应答可能先于这一轮最后的事件到达（daemon 从另一个任务发事件），所以应答到了以后，后端最多再等 5 秒的 `turn_finished`（实现时发现：只看应答，回合卡片会丢掉回答）。连接在回合中断开时，回合在 daemon 里继续（路线图 RM-2）；网关重连后等 `turn_finished` 事件，或快照里的 `status: idle`，再结束这张卡片。
+6. **缺口快照**（`gap: true`，重连后或 daemon 重启后）：
    - `daemon_epoch` 没变：用快照替换后端的投影。快照里 `in_flight_assistant` 的文字替换回合卡片里的回答；`pending_approvals` 中网关没有卡片的，补发审批卡片；网关有卡片、快照里已经没有的，按"已在别处处理"关掉。
    - `daemon_epoch` 变了（daemon 重启）：会话已不在 daemon 的内存里。正在跑的回合标为"已中断"，等待中的审批按"取消"关掉；下一条消息时再 `session/load`。
 
