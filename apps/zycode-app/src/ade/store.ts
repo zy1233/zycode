@@ -206,7 +206,7 @@ export function createAdeStore() {
     try {
       do {
         listsStale = false;
-        await Promise.all([refreshSessions(), refreshSessionHistory()]);
+        await Promise.all([refreshSessions(false), refreshSessionHistory()]);
       } while (listsStale);
     } finally {
       listsRefreshing = false;
@@ -384,13 +384,16 @@ export function createAdeStore() {
     }
   };
 
-  const refreshSessions = async () => {
+  /** `selectFirst`: with no active session, select the first one and attach it. A refresh for
+   * `sessions_changed` does not: it runs beside `createSession`, which attaches its own session,
+   * and two attaches of one session race (the bridge keeps one event pump per session). */
+  const refreshSessions = async (selectFirst = true) => {
     if (!connected()) return;
     try {
       const raw = await native.listSessions();
       const list = JSON.parse(raw) as SessionMeta[];
       sessions.set(list);
-      if (!activeSessionId() && list.length > 0) {
+      if (selectFirst && !activeSessionId() && list.length > 0) {
         activeSessionId.set(list[0].session_id);
         await reattachSession(list[0].session_id);
       }
