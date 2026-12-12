@@ -60,6 +60,9 @@ async fn a_session_that_another_client_opens_or_closes_reaches_every_client() {
         .await
         .expect("remote handshake");
 
+    // Before the create: the daemon sends the notice and the answer to `create` from two tasks,
+    // so a client can get them in either order (the first CI run on Windows did).
+    let mut gateway_changes = gateway.subscribe_sessions_changed();
     let created = gateway
         .create_session(CreateSessionRequest {
             cwd: project.to_string_lossy().into_owned(),
@@ -74,7 +77,7 @@ async fn a_session_that_another_client_opens_or_closes_reaches_every_client() {
         (created.session_id.as_str(), SESSION_CHANGE_ADDED)
     );
     // The gateway gets it too (its own session): every connection does.
-    let mut gateway_changes = gateway.subscribe_sessions_changed();
+    assert_eq!(next(&mut gateway_changes).await, added);
 
     // A load of a session that is open already adds nothing.
     let loaded = desktop
