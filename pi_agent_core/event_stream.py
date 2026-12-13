@@ -23,6 +23,9 @@ class EventStream(Generic[T]):
         self._queue: asyncio.Queue[T | None] = asyncio.Queue()
         self._result: list | None = None
         self._done = False
+        # The task that produces the events, when a producer sets it (``agent_loop``,
+        # ``langchain_stream``). It holds a reference so the task is not collected early.
+        self._task: asyncio.Task[None] | None = None
 
     def push(self, event: T) -> None:
         if self._done:

@@ -41,7 +41,7 @@ from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
 
-from pi_agent_core.messages import ImageContent, TextContent
+from pi_agent_core.messages import ImageContent, TextContent, is_text_content
 from pi_agent_core.types import (
     AgentTool,
     AgentToolResult,
@@ -122,7 +122,7 @@ def _normalize_content(content: Any) -> list[TextContent | ImageContent]:
 
 
 def _text_of(blocks: list[TextContent | ImageContent]) -> str:
-    return " ".join(b["text"] for b in blocks if b.get("type") == "text").strip()
+    return " ".join(b["text"] for b in blocks if is_text_content(b)).strip()
 
 
 @dataclass

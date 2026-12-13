@@ -241,7 +241,7 @@ def reasoning_chat_openai() -> type:
     """
     from langchain_openai import ChatOpenAI
 
-    class ReasoningChatOpenAI(ChatOpenAI):  # type: ignore[misc]
+    class ReasoningChatOpenAI(ChatOpenAI):
         # Whether this request carries the thinking of the earlier assistant messages. The
         # adapter decides (``langchain_stream.resolve_chat_model``), and it can turn it off
         # again when the gateway refuses the field.

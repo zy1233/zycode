@@ -14,6 +14,7 @@ from pi_agent_core.event_stream import EventStream
 from pi_agent_core.messages import (
     AssistantMessage,
     ToolResultMessage,
+    is_tool_call_content,
 )
 from pi_agent_core.types import (
     MAX_TURNS_MESSAGE,
@@ -81,6 +82,11 @@ def _tag_emitter(emit: Any, run_id: str) -> Any:
     return tagged
 
 
+def _agent_end_messages(event: AgentEvent) -> list[AgentMessage]:
+    # The stream calls this only for the terminal event, which is ``agent_end``.
+    return event.messages if isinstance(event, AgentEndEvent) else []
+
+
 def agent_loop(
     prompts: list[AgentMessage],
     context: AgentContext,
@@ -90,7 +96,7 @@ def agent_loop(
 ) -> EventStream[AgentEvent]:
     stream: EventStream[AgentEvent] = EventStream(
         is_terminal=lambda e: e.type == "agent_end",
-        get_result=lambda e: e.messages,
+        get_result=_agent_end_messages,
     )
 
     async def _run() -> None:
@@ -121,7 +127,7 @@ def agent_loop_continue(
 
     stream: EventStream[AgentEvent] = EventStream(
         is_terminal=lambda e: e.type == "agent_end",
-        get_result=lambda e: e.messages,
+        get_result=_agent_end_messages,
     )
 
     async def _run() -> None:
@@ -268,7 +274,7 @@ async def _run_loop(
                 # standard failure path (Agent surfaces error_message).
                 await _maybe_await(config.after_llm_call(current_context, message))
 
-            tool_calls = [c for c in message.content if c.get("type") == "toolCall"]
+            tool_calls = [c for c in message.content if is_tool_call_content(c)]
             tool_results: list[ToolResultMessage] = []
             has_more_tool_calls = False
 
@@ -344,6 +350,7 @@ async def _stream_assistant_response(
         tools=context.tools,
     )
 
+    stream_function: StreamFn
     if stream_fn is None:
         from pi_agent_core.adapters.langchain_stream import langchain_stream
 

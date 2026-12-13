@@ -7,9 +7,20 @@ import functools
 from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from pydantic import BaseModel
 
 from pi_agent_core.adapters.deepseek_replay import REASONING_CONTENT, reasoning_text
-from pi_agent_core.messages import AssistantMessage, Message, ToolResultMessage, UserMessage
+from pi_agent_core.messages import (
+    AssistantMessage,
+    ImageContent,
+    Message,
+    ToolResultMessage,
+    UserMessage,
+    is_image_content,
+    is_text_content,
+    is_thinking_content,
+    is_tool_call_content,
+)
 from pi_agent_core.types import AgentMessage, Model
 
 
@@ -22,7 +33,7 @@ def default_convert_to_llm(messages: list[AgentMessage]) -> list[Message]:
     return result
 
 
-def _image_block_to_lc(block: dict) -> dict:
+def _image_block_to_lc(block: ImageContent) -> dict:
     return {
         "type": "image_url",
         "image_url": {"url": f"data:{block['mimeType']};base64,{block['data']}"},
@@ -34,9 +45,9 @@ def _user_content_to_lc(content: str | list) -> str | list:
         return content
     parts: list = []
     for block in content:
-        if block.get("type") == "text":
+        if is_text_content(block):
             parts.append({"type": "text", "text": block["text"]})
-        elif block.get("type") == "image":
+        elif is_image_content(block):
             parts.append(_image_block_to_lc(block))
     return parts if parts else ""
 
@@ -116,16 +127,16 @@ def convert_to_langchain(
             thinking_blocks: list[dict] = []
             tool_calls: list[dict] = []
             for block in msg.content:
-                if block.get("type") == "text":
+                if is_text_content(block):
                     text_parts.append(block["text"])
-                elif block.get("type") == "thinking":
+                elif is_thinking_content(block):
                     # Replay thinking blocks (Anthropic requires them, with
                     # signature, ahead of tool_use when thinking is enabled).
                     tb: dict = {"type": "thinking", "thinking": block["thinking"]}
                     if block.get("signature"):
                         tb["signature"] = block["signature"]
                     thinking_blocks.append(tb)
-                elif block.get("type") == "toolCall":
+                elif is_tool_call_content(block):
                     tool_calls.append(
                         {
                             "id": block["id"],
@@ -154,8 +165,8 @@ def convert_to_langchain(
                 ai = AIMessage(content=content, additional_kwargs=extra)
             out.append(ai)
         elif isinstance(msg, ToolResultMessage):
-            text = " ".join(b["text"] for b in msg.content if b.get("type") == "text")
-            image_blocks = [b for b in msg.content if b.get("type") == "image"]
+            text = " ".join(b["text"] for b in msg.content if is_text_content(b))
+            image_blocks = [b for b in msg.content if is_image_content(b)]
 
             if image_blocks and not supports_images:
                 suffix = "[image content removed]"
@@ -226,7 +237,7 @@ def convert_to_langchain(
 
 
 @functools.lru_cache(maxsize=512)
-def _model_json_schema(params: type) -> dict:
+def _model_json_schema(params: type[BaseModel]) -> dict:
     return params.model_json_schema()
 
 
@@ -238,11 +249,8 @@ def agent_tool_to_lc_schema(tool: Any) -> dict | None:
     copy, so a caller that changes the dict does not change the next request's.
     """
     params = tool.parameters
-    if isinstance(params, type):
-        from pydantic import BaseModel
-
-        if issubclass(params, BaseModel):
-            return copy.deepcopy(_model_json_schema(params))
+    if isinstance(params, type) and issubclass(params, BaseModel):
+        return copy.deepcopy(_model_json_schema(params))
     if isinstance(params, dict):
         return params
     return None

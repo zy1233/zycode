@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Literal
+from collections.abc import Mapping
+from typing import Any, Literal, TypeGuard
 
 from pydantic import BaseModel, Field
 
@@ -44,6 +45,26 @@ class ToolCallContent(TypedDict):
 
 
 ContentBlock = TextContent | ImageContent | ThinkingContent | ToolCallContent
+
+
+# Type guards for a content block. Each one reads ``block.get("type")``, as the loop and the
+# adapters do, so a block without a "type" key is no kind of block (pi reads ``block.type``).
+# A type checker cannot narrow the union on ``.get``; these let it.
+def is_text_content(block: Mapping[str, object]) -> TypeGuard[TextContent]:
+    return block.get("type") == "text"
+
+
+def is_image_content(block: Mapping[str, object]) -> TypeGuard[ImageContent]:
+    return block.get("type") == "image"
+
+
+def is_thinking_content(block: Mapping[str, object]) -> TypeGuard[ThinkingContent]:
+    return block.get("type") == "thinking"
+
+
+def is_tool_call_content(block: Mapping[str, object]) -> TypeGuard[ToolCallContent]:
+    return block.get("type") == "toolCall"
+
 
 StopReason = Literal["stop", "length", "toolUse", "error", "aborted"]
 

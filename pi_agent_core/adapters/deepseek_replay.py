@@ -91,7 +91,7 @@ def replaying_chat_deepseek() -> type:
     """
     from langchain_deepseek import ChatDeepSeek
 
-    class ReplayingChatDeepSeek(ChatDeepSeek):  # type: ignore[misc]
+    class ReplayingChatDeepSeek(ChatDeepSeek):
         replay_reasoning: bool = False
 
         def _get_request_payload(

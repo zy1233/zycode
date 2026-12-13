@@ -46,7 +46,16 @@ from pi_agent_core.adapters.deepseek_replay import REASONING_CONTENT, reasoning_
 from pi_agent_core.adapters.langchain_convert import _image_block_to_lc, _user_content_to_lc
 from pi_agent_core.adapters.openai_reasoning import GOOGLE_THOUGHT_FLAG, delta_reasoning
 from pi_agent_core.adapters.sdk_passthrough import PassthroughCompletions
-from pi_agent_core.messages import AssistantMessage, Message, ToolResultMessage, UserMessage
+from pi_agent_core.messages import (
+    AssistantMessage,
+    Message,
+    ToolResultMessage,
+    UserMessage,
+    is_image_content,
+    is_text_content,
+    is_thinking_content,
+    is_tool_call_content,
+)
 from pi_agent_core.types import Model
 
 LANGCHAIN_STREAM_ENV = "PI_LANGCHAIN_STREAM"
@@ -145,12 +154,11 @@ def openai_messages(
             has_thinking = False
             calls: list[Any] = []
             for block in msg.content:
-                kind = block.get("type")
-                if kind == "text":
+                if is_text_content(block):
                     text_parts.append(block["text"])
-                elif kind == "thinking":
+                elif is_thinking_content(block):
                     has_thinking = True
-                elif kind == "toolCall":
+                elif is_tool_call_content(block):
                     calls.append(block)
             content: str | list[dict[str, Any]] | None
             if has_thinking:
@@ -177,8 +185,8 @@ def openai_messages(
                 thinking_of[id(entry)] = reasoning_text(msg.content)
             out.append(entry)
         elif isinstance(msg, ToolResultMessage):
-            text = " ".join(b["text"] for b in msg.content if b.get("type") == "text")
-            images = [b for b in msg.content if b.get("type") == "image"]
+            text = " ".join(b["text"] for b in msg.content if is_text_content(b))
+            images = [b for b in msg.content if is_image_content(b)]
             if images and not model.supports_images:
                 result = f"{text} [image content removed]".strip()
             elif images:
@@ -234,7 +242,7 @@ def finish_messages(
     out = list(messages)
     for i, entry in enumerate(messages):
         role = entry.get("role")
-        content = entry.get("content")
+        content: Any = entry.get("content")
         if role == "system":
             if developer:
                 out[i] = {**entry, "role": "developer"}

@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import re
 import subprocess
+import sys
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
@@ -246,6 +247,33 @@ def test_the_tree_passes_the_ruff_commands_of_ci(command):
     assert result.returncode == 0, f"`{command}` fails:\n{result.stdout[-3000:]}{result.stderr}"
 
 
+def _ci_type_check_commands() -> list[str]:
+    text = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    return [c.strip() for c in re.findall(r"^\s*run:\s*(mypy\b.*)$", text, re.M)]
+
+
+def test_ci_type_checks_python_on_linux_and_for_windows():
+    """Types are a check, not a comment. The second run reads the ``sys.platform == "win32"``
+    branches, which a Linux run skips; Python tests run on Linux only."""
+    assert _ci_type_check_commands() == ["mypy", "mypy --platform win32"]
+
+
+@pytest.mark.parametrize("command", ["mypy", "mypy --platform win32"])
+def test_the_tree_passes_the_type_check_of_ci(command):
+    """A plain ``pytest`` runs the type check of CI too, as it runs Ruff (above). Fix the type;
+    a ``# type: ignore[code]`` is the last way out, and mypy reports one that hides nothing."""
+    pytest.importorskip("mypy", reason="install the [dev] extra")
+    assert command in _ci_type_check_commands()
+    result = subprocess.run(
+        [sys.executable, "-m", *command.split()],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, f"`{command}` fails:\n{result.stdout[-3000:]}{result.stderr}"
+
+
 def _check_branch():
     import importlib.util
 
@@ -458,6 +486,18 @@ def test_the_dev_extra_installs_the_ruff_that_ci_runs():
                         f"{_rel(path)} [{name}] has {dep!r}; "
                         f"pin ruff=={pinned.group(1)} as ci.yml does"
                     )
+
+
+def test_the_dev_extra_installs_the_mypy_that_ci_runs():
+    """A newer mypy can find errors that CI does not; one pin for both."""
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    pinned = re.search(r'pip install "mypy==([\d.]+)"', ci)
+    assert pinned, "the CI type-check job no longer pins mypy"
+    project = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]
+    extras = project["optional-dependencies"]
+    assert f"mypy=={pinned.group(1)}" in extras["dev"], (
+        f"pin mypy=={pinned.group(1)} in the [dev] extra of pyproject.toml, as ci.yml does"
+    )
 
 
 def test_both_engines_ship_the_same_tokenizer_manifest():

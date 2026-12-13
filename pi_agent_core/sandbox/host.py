@@ -221,7 +221,7 @@ class _Child:
         if not self._audit_hook:
             argv.append("--no-audit")
         spawn: dict[str, Any] = {}
-        if os.name == "nt":
+        if sys.platform == "win32":
             import subprocess
 
             spawn["creationflags"] = (
@@ -250,7 +250,7 @@ class _Child:
             await self.close()
             raise SandboxUnavailable(f"could not start the workflow script process: {exc}") from exc
         self._stderr_task = asyncio.ensure_future(self._drain_stderr())
-        if os.name == "nt":
+        if sys.platform == "win32":
             try:
                 from pi_agent_core.sandbox.winjob import JobObject
 
@@ -317,7 +317,7 @@ class _Child:
         proc = self.proc
         if proc is None or proc.returncode is not None:
             return
-        if os.name != "nt":
+        if sys.platform != "win32":
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(proc.pid, signal.SIGKILL)  # the child leads its own session
         with contextlib.suppress(ProcessLookupError):

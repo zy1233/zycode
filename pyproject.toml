@@ -54,7 +54,7 @@ all = [
     "pi-agent-harness-lc==1.5.0",
     "pi-agent-cli-lc==1.5.0",
 ]
-dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "ruff==0.16.0"]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.24", "ruff==0.16.0", "mypy==2.4.1"]
 
 [tool.uv.workspace]
 members = ["packages/pi-agent-harness", "packages/pi-agent-cli", "packages/pi-web-access", "packages/pi-goal-x", "packages/pi-dynamic-workflows", "packages/pi-mcp", "packages/pi-codemode", "packages/pi-computer-use", "packages/pi-chat-gateway"]
@@ -79,6 +79,30 @@ markers = [
     "real_llm: tests that hit a live LLM API (left out of a plain run; select with -m real_llm)",
     "real_cua: tests that drive a live local cua-driver desktop runtime (left out of a plain run; select with -m real_cua)",
 ]
+
+[tool.mypy]
+# Type check in CI (the "Type check" job of ci.yml), on Linux and with --platform win32, so the
+# Windows branches are checked too. Start: pi_agent_core; the harness and the CLI come next.
+# The flags below make each ``# type: ignore`` a checked statement: it must name an error code,
+# and it must still hide an error.
+python_version = "3.11"
+files = ["pi_agent_core"]
+exclude = ["^pi_agent_core/tests/"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+enable_error_code = ["ignore-without-code"]
+
+[[tool.mypy.overrides]]
+# Optional providers: the adapter imports them on first use, and the CI install leaves them out.
+module = ["langchain_anthropic", "langchain_anthropic.*", "langchain", "langchain.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# Allowed for now: the sandbox child (stdlib only) builds module proxies at run time and calls
+# per-platform APIs (resource, ctypes.WinDLL) behind its own checks. A change to it must run
+# on Linux and on Windows (AGENTS.md), so its typing is a change of its own.
+module = ["pi_agent_core.sandbox.child"]
+ignore_errors = true
 
 [tool.ruff]
 target-version = "py311"

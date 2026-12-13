@@ -9,6 +9,11 @@ leaves nothing behind.
 
 from __future__ import annotations
 
+import sys
+
+if sys.platform != "win32":  # also tells a type checker to skip the rest on other platforms
+    raise ImportError("pi_agent_core.sandbox.winjob is for Windows only")
+
 import ctypes
 from ctypes import wintypes
 

@@ -10,8 +10,10 @@ from pi_agent_core.messages import (
     ImageContent,
     Message,
     TextContent,
+    ToolCallContent,
     ToolResultMessage,
     UserMessage,
+    is_tool_call_content,
 )
 from pi_agent_core.types import Model
 
@@ -65,13 +67,14 @@ def normalize_tool_call_ids(
         if isinstance(msg, AssistantMessage):
             new_content: list[ContentBlock] = []
             for block in msg.content:
-                if block.get("type") != "toolCall":
+                if is_tool_call_content(block):
+                    old_id = block["id"]
+                    if old_id not in id_map:
+                        id_map[old_id] = _rewrite_tool_id(old_id, target_prefix)
+                    renamed: ToolCallContent = {**block, "id": id_map[old_id]}
+                    new_content.append(renamed)
+                else:
                     new_content.append(block)
-                    continue
-                old_id = block["id"]
-                if old_id not in id_map:
-                    id_map[old_id] = _rewrite_tool_id(old_id, target_prefix)
-                new_content.append({**block, "id": id_map[old_id]})
             out.append(msg.model_copy(update={"content": new_content}))
         elif isinstance(msg, ToolResultMessage):
             new_id = id_map.get(msg.toolCallId, msg.toolCallId)

@@ -220,16 +220,18 @@ class ProcessTreeKiller:
 
     def __init__(self, pid: int) -> None:
         self._pid = pid
-        self._job = _try_assign_job(pid) if sys.platform == "win32" else None
+        self._job: int | None = None
+        if sys.platform == "win32":
+            self._job = _try_assign_job(pid)
 
     def kill(self) -> None:
-        if self._job is not None:
+        if sys.platform == "win32" and self._job is not None:
             _kernel32.TerminateJobObject(self._job, 1)
         else:
             kill_process_tree(self._pid)
 
     def close(self) -> None:
-        if self._job is not None:
+        if sys.platform == "win32" and self._job is not None:
             _kernel32.CloseHandle(self._job)
             self._job = None
 

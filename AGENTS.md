@@ -63,7 +63,7 @@ ACP items beyond standard ACP: `docs/specs/2026-11-05-acp-extension-registry.md`
 
 - Install: the `pip install -e ...` line of the `test` job in `.github/workflows/ci.yml`, into `.venv` (`uv pip install --python .venv ...` works).
 - Test: `.venv/bin/python -m pytest` (Windows: `.venv\Scripts\python.exe`). Live-API tests: `-m real_llm`.
-- Lint: `ruff check .` and `ruff format --check .`. `git config core.hooksPath .githooks` runs both before a push.
+- Lint: `ruff check .`, `ruff format --check .`, `mypy`. `git config core.hooksPath .githooks` runs Ruff before a push.
 - Rust TUI (`tui/`): `python scripts/tui_baseline.py test`. Do not run its test binaries or `zypi` by hand while `ZYCODE_HOME`/`PI_HOME` is set: they write to the real home.
 - `vscode/`, `web/`: `npm run check` in that folder.
 

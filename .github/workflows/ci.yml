@@ -57,6 +57,26 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: python scripts/check_branch_name.py "$HEAD_REF"
 
+  types:
+    # The settings are `[tool.mypy]` in pyproject.toml. The second run checks the Windows
+    # branches (`sys.platform == "win32"`), which a Linux run skips.
+    name: Type check (mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install packages
+        # mypy reads the types of what pi_agent_core imports: the optional adapters, and the
+        # harness that `pi_agent_core.harness` re-exports.
+        run: pip install "mypy==2.4.1" -e ".[openai,deepseek]" -e "./packages/pi-agent-harness"
+      - name: Type check (Linux)
+        run: mypy
+      - name: Type check (Windows branches)
+        run: mypy --platform win32
+
   test:
     name: pytest (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest

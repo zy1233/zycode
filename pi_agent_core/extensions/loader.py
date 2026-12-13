@@ -368,11 +368,11 @@ def _default_name(activate: ActivateFn) -> str:
 def _resolve_activate(obj: Any) -> ActivateFn | None:
     """Given a loaded entry-point object, find the ``activate`` callable."""
     if callable(obj) and getattr(obj, "__name__", "") == "activate":
-        return obj  # type: ignore[return-value]
+        return obj
     if hasattr(obj, "activate") and callable(obj.activate):
-        return obj.activate  # type: ignore[return-value]
+        return obj.activate
     if callable(obj):
-        return obj  # type: ignore[return-value]
+        return obj
     return None
 
 

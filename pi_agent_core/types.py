@@ -168,8 +168,9 @@ class AgentTool(Protocol):
     label: str
     parameters: type[BaseModel] | dict[str, Any]
     execution_mode: ToolExecutionMode | None
-
-    def prepare_arguments(self, args: Any) -> Any: ...
+    # Optional: the loop reads it with ``hasattr`` and calls it only when it is set (pi's
+    # ``prepareArguments?``). Every tool in this repository has it as a field, default None.
+    prepare_arguments: Callable[[Any], Any] | None
 
     async def execute(
         self,
