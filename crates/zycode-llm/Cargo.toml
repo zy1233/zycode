@@ -26,3 +26,6 @@ zycode-core.workspace = true
 serde.workspace = true
 tempfile.workspace = true
 tokio-rustls.workspace = true
+
+[lints]
+workspace = true

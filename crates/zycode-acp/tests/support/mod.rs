@@ -1,7 +1,7 @@
 //! What the tests of `pi-rust` over stdio share: a fake OpenAI-format model server and an ACP
 //! client that answers the permission questions of the agent.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test binary uses only part of this module")]
 
 use std::path::Path;
 use std::process::Stdio;

@@ -210,7 +210,10 @@ impl Flavor {
         c == '/' || c == '\\'
     }
 
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "no caller yet; kept with `is_sep` as part of the `os.path` model"
+    )]
     pub(crate) fn sep_char(self, c: char) -> bool {
         self.is_sep(c)
     }

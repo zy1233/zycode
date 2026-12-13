@@ -8,6 +8,10 @@ use std::os::unix::fs::symlink;
 use zycode_safety::{FsProbe, RealFs};
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a POSIX-only test: there is no verbatim form"
+)]
 fn realpath_follows_links_as_python_does() {
     let tmp = tempfile::tempdir().unwrap();
     // The temporary folder may itself be under a link (macOS: /var -> /private/var).

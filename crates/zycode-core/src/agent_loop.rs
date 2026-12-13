@@ -718,7 +718,10 @@ async fn emit_update(emitter: &Emitter<'_>, tool_call: &ToolCall, partial: ToolR
         .await;
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the steps of one tool call, kept as in the Python loop"
+)]
 async fn finalize(
     current: &AgentContext,
     assistant_message: &AssistantMessage,

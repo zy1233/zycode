@@ -342,7 +342,10 @@ fn validate_ws_upgrade_headers(
 /// constant-time `Authorization: Bearer <token>` during the HTTP upgrade handshake.
 pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
     let expected_token = state.token.clone();
-    #[allow(clippy::result_large_err)]
+    #[allow(
+        clippy::result_large_err,
+        reason = "tungstenite gives the error type of the upgrade callback"
+    )]
     let auth_cb = move |req: &WsRequest, resp: WsResponse| -> Result<WsResponse, ErrorResponse> {
         match validate_ws_upgrade_headers(req.headers(), &expected_token) {
             Ok(()) => Ok(resp),

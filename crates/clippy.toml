@@ -1,0 +1,11 @@
+# Clippy settings for the crates of this workspace (`cargo clippy --workspace`, crates-ci.yml).
+#
+# Raw canonicalize is not allowed: on Windows it gives verbatim `\\?\C:\...` paths, which other
+# programs do not take, which go into prompts, and which make two spellings of one path differ.
+# Use `dunce::canonicalize` (it keeps the verbatim form only for a path that it cannot simplify).
+# Where the verbatim form is what you want, write `#[expect(clippy::disallowed_methods, reason = "...")]`.
+disallowed-methods = [
+    { path = "std::fs::canonicalize", reason = "gives \\\\?\\ verbatim paths on Windows; use dunce::canonicalize" },
+    { path = "std::path::Path::canonicalize", reason = "gives \\\\?\\ verbatim paths on Windows; use dunce::canonicalize" },
+    { path = "tokio::fs::canonicalize", reason = "gives \\\\?\\ verbatim paths on Windows; use dunce::canonicalize in spawn_blocking" },
+]

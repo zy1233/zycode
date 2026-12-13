@@ -108,14 +108,20 @@ mod win_cred {
     const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
 
     #[repr(C)]
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "the layout of a Win32 struct: every field must be there"
+    )]
     struct FileTime {
         dw_low_date_time: u32,
         dw_high_date_time: u32,
     }
 
     #[repr(C)]
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "the layout of a Win32 struct: every field must be there"
+    )]
     struct CredentialW {
         flags: u32,
         cred_type: u32,

@@ -134,7 +134,7 @@ fn realpath(filename: &str) -> String {
     let mut head = absolute.clone();
     let mut tail: Vec<String> = Vec::new();
     loop {
-        if let Ok(real) = std::fs::canonicalize(&head) {
+        if let Ok(real) = dunce::canonicalize(&head) {
             let real = dunce::simplified(&real).to_string_lossy().into_owned();
             return tail
                 .iter()

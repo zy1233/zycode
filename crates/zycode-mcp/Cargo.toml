@@ -39,3 +39,6 @@ name = "zycode-mcp-test-server"
 path = "src/bin/test_server.rs"
 test = false
 doc = false
+
+[lints]
+workspace = true

@@ -57,7 +57,10 @@ pub fn lock_path(session_file: &Path) -> PathBuf {
 
 static HOLDER: Mutex<Option<String>> = Mutex::new(None);
 static WARNED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
-#[allow(clippy::type_complexity)]
+#[allow(
+    clippy::type_complexity,
+    reason = "one static, read in one place; a type alias would add a name for nothing"
+)]
 static REGISTRY: Mutex<Option<HashMap<PathBuf, Arc<Mutex<ProcessLock>>>>> = Mutex::new(None);
 
 /// What a lock file says about this process besides its pid: the name and version of the

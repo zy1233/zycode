@@ -583,7 +583,7 @@ fn atomic_write_file(path: &Path, bytes: &[u8], private: bool) -> std::io::Resul
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
     {
-        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
     } else {
         path.to_path_buf()
     };

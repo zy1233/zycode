@@ -30,3 +30,6 @@ zycode-tools.workspace = true
 
 [dev-dependencies]
 tokio-rustls.workspace = true
+
+[lints]
+workspace = true

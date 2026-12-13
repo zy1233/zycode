@@ -23,6 +23,10 @@ repository = "https://github.com/zy1233/zycode"
 # The highest `rust-version` of the dependencies (grep-matcher, grep-regex, grep-searcher).
 rust-version = "1.96"
 
+[workspace.lints.clippy]
+# An `allow` or `expect` says why, so that a later reader can tell whether it still holds.
+allow_attributes_without_reason = "warn"
+
 [workspace.dependencies]
 # The crates of this workspace. `version` must be the version of [workspace.package]: crates.io
 # takes no path-only dependency (scripts/tests/test_release_versions.py checks it). The crates

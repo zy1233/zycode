@@ -91,6 +91,11 @@ pub(crate) fn search(
         None => Override::empty(),
     };
     let (global, _) = GitignoreBuilder::new(&cwd).build_global();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "as `add_parents` of the ignore crate (ripgrep) does; the parent rules only \
+                  match paths that are joined to this root, so both have the same form"
+    )]
     let canonical_root = root.canonicalize().ok();
     let parents = canonical_root.as_deref().and_then(absolute_parents);
     let walk = Walk {

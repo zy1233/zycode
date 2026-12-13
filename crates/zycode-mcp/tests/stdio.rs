@@ -120,6 +120,10 @@ async fn start_returns_before_any_server_has_answered() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "compares two canonical forms of one folder, so the verbatim form is on both sides"
+)]
 async fn the_server_runs_in_the_directory_of_the_session() {
     let mut lab = Lab::new();
     let manager = lab.start(vec![mock()]).await;

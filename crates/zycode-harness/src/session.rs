@@ -44,7 +44,10 @@ pub struct SessionMetadata {
 
 /// A message of the session context: a core message, or one of the harness's own roles.
 // Nearly every item is `Core`, so boxing it would add an allocation per message for nothing.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "nearly every item is `Core`; see the comment above"
+)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContextMessage {
     Core(Message),

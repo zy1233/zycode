@@ -298,7 +298,10 @@ impl AhpHub {
 
     async fn serve(self: Arc<Self>, tcp: TcpStream, peer: SocketAddr) {
         let hub = Arc::clone(&self);
-        #[allow(clippy::result_large_err)]
+        #[allow(
+            clippy::result_large_err,
+            reason = "tungstenite gives the error type of the upgrade callback"
+        )]
         let callback = move |req: &WsRequest,
                              resp: WsResponse|
               -> Result<WsResponse, ErrorResponse> {

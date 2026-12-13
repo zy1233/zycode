@@ -98,6 +98,10 @@ async fn same(root: &Path, args: Value) {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "rg and the tool get the same root, so they see the same form of it"
+)]
 async fn grep_finds_what_rg_finds() {
     if zycode_tools::process::which("rg").is_none() {
         eprintln!("skipped: rg is not on PATH");

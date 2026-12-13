@@ -35,3 +35,6 @@ windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_Jo
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[lints]
+workspace = true

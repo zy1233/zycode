@@ -180,7 +180,10 @@ pub fn send_error_is_retryable(error: &reqwest::Error, chain: &str) -> bool {
 
 /// POST `body` with `headers`; retry a retryable failure up to `max_retries` times. On a final
 /// failure or a cancel, the builder gets its end event and `Ended` comes back.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the parts of one HTTP call, with its retries and its cancel"
+)]
 pub async fn post(
     http: &HttpSettings,
     url: &str,
@@ -201,7 +204,10 @@ pub async fn post(
 /// [`post`], and an answer that `refused` takes (status, body) is handed back as `Err` with
 /// its message: the builder is not ended, so the caller can change the request and send it
 /// again (`langchain_stream.py` asks again without `reasoning_content`).
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the parts of one HTTP call, with its retries and its cancel"
+)]
 pub async fn post_with(
     http: &HttpSettings,
     url: &str,

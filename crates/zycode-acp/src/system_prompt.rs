@@ -90,6 +90,13 @@ fn find_repo_root(start: &Path) -> PathBuf {
 /// What makes two names one file (Python's `_identity`): `AGENTS.md` and `AGENTS.MD` are both
 /// candidates, and on a case-insensitive file system (the macOS and Windows default) they name
 /// the same file, which must reach the prompt once.
+#[cfg_attr(
+    not(unix),
+    expect(
+        clippy::disallowed_methods,
+        reason = "a key that is compared and never shown, so the verbatim form is fine"
+    )
+)]
 fn identity(path: &Path) -> String {
     #[cfg(unix)]
     {

@@ -1,6 +1,6 @@
 //! What the tests of `zycode-mcp` share (the Rust twin of `packages/pi-mcp/tests/mcp_support.py`).
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test binary uses only part of this module")]
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

@@ -371,7 +371,10 @@ fn seconds_text(seconds: f64) -> String {
 /// `run_btw`: one side answer. Text and thinking go to `on_update` (`text_delta`,
 /// `thought_delta`) as they come. `signal` ends it as cancelled; the time limit ends it as an
 /// error and cancels the call.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the parameters of `/btw`, kept as in the Python twin"
+)]
 pub async fn run_btw(
     context: LlmContext,
     stream_fn: &dyn StreamFn,
