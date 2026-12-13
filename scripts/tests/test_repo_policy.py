@@ -96,6 +96,145 @@ def test_core_harness_and_cli_have_no_mcp_client():
     )
 
 
+# The layers of the Python packages: each package may import only the packages named here.
+# A new edge is a design decision: add it here, with the reason, in the same change.
+PACKAGE_DEPENDS_ON: dict[str, set[str]] = {
+    "pi_agent_core": set(),
+    "pi_agent_harness": {"pi_agent_core"},
+    "pi_agent_cli": {"pi_agent_core", "pi_agent_harness"},
+    # Extensions build on the core; the CLI loads them, never the other way round.
+    "pi_codemode": {"pi_agent_core"},
+    "pi_computer_use": {"pi_agent_core"},
+    "pi_goal_x": {"pi_agent_core"},
+    "pi_mcp": {"pi_agent_core"},
+    "pi_web_access": {"pi_agent_core"},
+    "pi_dynamic_workflows": {"pi_agent_core", "pi_agent_harness"},  # subagents are harnesses
+    "pi_chat_gateway": {"pi_agent_core", "pi_agent_cli"},  # it runs the agent of the CLI
+}
+
+# The one import against the layers: ``pi_agent_core.harness`` re-exports ``pi_agent_harness``
+# for code written before the split (it imports nothing when the harness is not installed).
+LAYER_EXCEPTIONS = {("pi_agent_core/harness/__init__.py", "pi_agent_harness")}
+
+
+def _package_roots() -> dict[str, Path]:
+    roots = {"pi_agent_core": CORE}
+    for project in sorted((REPO / "packages").iterdir()):
+        for sub in sorted(project.glob("pi_*/__init__.py")):
+            roots[sub.parent.name] = sub.parent
+    return roots
+
+
+def test_every_python_package_has_its_layer():
+    missing = sorted(set(_package_roots()) - set(PACKAGE_DEPENDS_ON))
+    assert not missing, (
+        "Add each new package to PACKAGE_DEPENDS_ON in this file, with the packages it may "
+        f"import: {missing}"
+    )
+
+
+def test_python_packages_import_only_their_lower_layers():
+    roots = _package_roots()
+    offenders = []
+    for name, root in roots.items():
+        allowed = PACKAGE_DEPENDS_ON.get(name, set())
+        for path in _sources(root):
+            for line, module in _imported_modules(path):
+                top = module.split(".")[0]
+                if top == name or top not in roots or top in allowed:
+                    continue
+                if (_rel(path), top) in LAYER_EXCEPTIONS:
+                    continue
+                offenders.append(f"{_rel(path)}:{line} imports {module}")
+    assert not offenders, (
+        "A package imports a package that is not below it (PACKAGE_DEPENDS_ON in this file). "
+        "Move the code down a layer, or pass it in from above; change the table only for a "
+        "design decision.\n" + "\n".join(offenders)
+    )
+
+
+# The layers of the Rust crates (the folder names in ``crates/``): each crate may depend only
+# on the crates named here, in ``[dependencies]``, ``[dev-dependencies]`` and per-target tables.
+# ``pi-rust`` builds up from ``zycode-core``; the daemon builds up from ``zycode-protocol``.
+CRATE_DEPENDS_ON: dict[str, set[str]] = {
+    "zycode-core": set(),
+    "zycode-llm": {"zycode-core"},
+    "zycode-safety": {"zycode-core"},
+    "zycode-harness": {"zycode-core"},
+    "zycode-tools": {"zycode-core", "zycode-safety"},
+    "zycode-mcp": {"zycode-core", "zycode-llm", "zycode-safety", "zycode-tools"},
+    "zycode-web": {"zycode-core", "zycode-llm", "zycode-safety", "zycode-tools"},
+    "zycode-acp": {
+        "zycode-core",
+        "zycode-harness",
+        "zycode-llm",
+        "zycode-mcp",
+        "zycode-protocol",
+        "zycode-safety",
+        "zycode-tools",
+        "zycode-web",
+    },
+    "zycode-protocol": set(),
+    "zycode-ahp": {"zycode-protocol"},
+    "zycode-daemon": {"zycode-ahp", "zycode-protocol"},
+    "zycode-client": {"zycode-protocol", "zycode-daemon"},  # the daemon only for its tests
+}
+
+
+def _crate_dependencies(manifest: dict) -> set[str]:
+    tables = [manifest]
+    tables += list(manifest.get("target", {}).values())
+    found = set()
+    for table in tables:
+        for section in ("dependencies", "dev-dependencies", "build-dependencies"):
+            found |= {name for name in table.get(section, {}) if name.startswith("zycode-")}
+    return found
+
+
+def _crate_manifests() -> dict[str, dict]:
+    crates = REPO / "crates"
+    workspace = tomllib.loads((crates / "Cargo.toml").read_text(encoding="utf-8"))
+    return {
+        member: tomllib.loads((crates / member / "Cargo.toml").read_text(encoding="utf-8"))
+        for member in workspace["workspace"]["members"]
+    }
+
+
+def test_rust_crates_depend_only_on_their_lower_layers():
+    manifests = _crate_manifests()
+    missing = sorted(set(manifests) - set(CRATE_DEPENDS_ON))
+    assert not missing, (
+        "Add each new crate to CRATE_DEPENDS_ON in this file, with the crates it may use: "
+        f"{missing}"
+    )
+    offenders = [
+        f"crates/{member}/Cargo.toml depends on {dep}"
+        for member, manifest in sorted(manifests.items())
+        for dep in sorted(_crate_dependencies(manifest) - CRATE_DEPENDS_ON[member])
+    ]
+    assert not offenders, (
+        "A crate depends on a crate that is not below it (CRATE_DEPENDS_ON in this file). "
+        "Move the code down a layer; change the table only for a design decision.\n"
+        + "\n".join(offenders)
+    )
+
+
+@pytest.mark.parametrize("table", [PACKAGE_DEPENDS_ON, CRATE_DEPENDS_ON], ids=["python", "rust"])
+def test_the_layer_tables_have_no_cycle(table):
+    done: set[str] = set()
+
+    def visit(node: str, path: tuple[str, ...]) -> None:
+        assert node not in path, "a cycle of layers: " + " -> ".join((*path, node))
+        if node in done:
+            return
+        for below in table.get(node, set()):
+            visit(below, (*path, node))
+        done.add(node)
+
+    for node in table:
+        visit(node, ())
+
+
 # Modules that may start a ``git`` process by themselves (not as a tool call of the model).
 # ``git status`` runs the program that ``core.fsmonitor`` of the project's own ``.git/config``
 # names, so a ``git`` that runs at session start must wait for project trust (invariant 9).
