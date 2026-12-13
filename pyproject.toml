@@ -118,9 +118,31 @@ select = [
     "B",     # flake8-bugbear
     "SIM",   # flake8-simplify
     "RUF",   # ruff-specific rules
+    "PGH",   # a `noqa` or `type: ignore` names its code
+    "DTZ",   # a datetime knows its time zone
+    "T20",   # no print in library code: a stray print corrupts the ACP stream on stdout
+    "TID251", # the banned APIs below
 ]
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"os.system".msg = "Runs a shell with the whole string. Use subprocess.run with a list of arguments."
+"os.popen".msg = "Runs a shell with the whole string. Use subprocess.run with a list of arguments."
+"subprocess.getoutput".msg = "Runs a shell and hides the exit code. Use subprocess.run with a list of arguments and check=True."
+"subprocess.getstatusoutput".msg = "Runs a shell with the whole string. Use subprocess.run with a list of arguments."
+"datetime.datetime.utcnow".msg = "Gives a naive datetime. Use datetime.now(UTC)."
+"datetime.datetime.utcfromtimestamp".msg = "Gives a naive datetime. Use datetime.fromtimestamp(ts, UTC)."
+
 [tool.ruff.lint.per-file-ignores]
+# Programs that talk to a person on a terminal: print is their output.
+"scripts/**" = ["T20"]
+"examples/**" = ["T20"]
+"packaging/**" = ["T20"]
+"vscode/test/**" = ["T20"]
+"**/tests/**" = ["T20"]
+"packages/pi-chat-gateway/pi_chat_gateway/cli.py" = ["T20"]
+"packages/pi-agent-cli/pi_agent_cli/daemon_cli.py" = ["T20"]
+"packages/pi-agent-cli/pi_agent_cli/__main__.py" = ["T20"]
+"packages/pi-agent-cli/pi_agent_cli/headless.py" = ["T20"]
 "packages/pi-dynamic-workflows/pi_dynamic_workflows/builtin_workflows.py" = ["E501"]
 # The gateway's own words in Chinese use full-width punctuation, which RUF001 reads as confusable.
 "packages/pi-chat-gateway/pi_chat_gateway/texts.py" = ["RUF001", "E501"]

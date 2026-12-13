@@ -868,7 +868,7 @@ class SessionRunner:
         self.s.store.open_card(self.key.platform, message_id, "approval", self.s.clock())
 
     def closed_approval_card(self, pending: Pending) -> Card:
-        when = datetime.now().strftime("%H:%M")
+        when = datetime.now().astimezone().strftime("%H:%M")
         who = self._who(pending.actor)
         elsewhere_key = {
             "allowed": "approval_elsewhere_allowed",
