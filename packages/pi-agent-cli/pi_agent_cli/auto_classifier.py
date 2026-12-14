@@ -544,9 +544,15 @@ class ModelClassifier:
                 target, prompt, flight, max_tokens=max_tokens, timeout=timeout_budget
             )
             usage = getattr(message, "usage", None)
-            tokens_in += _whole(getattr(usage, "input", 0))
-            tokens_out += _whole(getattr(usage, "output", 0))
-            cost += _money(getattr(getattr(usage, "cost", None), "total", 0.0))
+            t_in = _whole(getattr(usage, "input", 0))
+            t_out = _whole(getattr(usage, "output", 0))
+            c = _money(getattr(getattr(usage, "cost", None), "total", 0.0))
+            tokens_in += t_in
+            tokens_out += t_out
+            cost += c
+            self.stats.tokens_in += t_in
+            self.stats.tokens_out += t_out
+            self.stats.cost_usd += c
 
             if max_tokens == MAX_OUTPUT_TOKENS and self._hit_empty_length_cutoff(message):
                 self._thinking_headroom_models.add(key)
@@ -555,6 +561,7 @@ class ModelClassifier:
                     self._flights.discard(flight)
                     flight = _Flight()
                     self._flights.add(flight)
+                    self.stats.calls += 1
                     message = await self._run(
                         target,
                         prompt,
@@ -563,9 +570,15 @@ class ModelClassifier:
                         timeout=remaining,
                     )
                     usage2 = getattr(message, "usage", None)
-                    tokens_in += _whole(getattr(usage2, "input", 0))
-                    tokens_out += _whole(getattr(usage2, "output", 0))
-                    cost += _money(getattr(getattr(usage2, "cost", None), "total", 0.0))
+                    t_in2 = _whole(getattr(usage2, "input", 0))
+                    t_out2 = _whole(getattr(usage2, "output", 0))
+                    c2 = _money(getattr(getattr(usage2, "cost", None), "total", 0.0))
+                    tokens_in += t_in2
+                    tokens_out += t_out2
+                    cost += c2
+                    self.stats.tokens_in += t_in2
+                    self.stats.tokens_out += t_out2
+                    self.stats.cost_usd += c2
         except TimeoutError:
             self._failed("it did not answer in time")
             return _ask(
@@ -575,6 +588,9 @@ class ModelClassifier:
                 called=True,
                 model=label,
                 latency_ms=self._ms(started),
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_usd=cost,
             )
         except _Cancelled:
             self.stats.cancelled += 1
@@ -585,6 +601,9 @@ class ModelClassifier:
                 called=True,
                 model=label,
                 latency_ms=self._ms(started),
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_usd=cost,
             )
         except Exception as exc:
             logger.warning("The model step of Auto got an error: %s", type(exc).__name__)
@@ -596,13 +615,13 @@ class ModelClassifier:
                 called=True,
                 model=label,
                 latency_ms=self._ms(started),
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                cost_usd=cost,
             )
         finally:
             self._flights.discard(flight)
         latency = self._ms(started)
-        self.stats.tokens_in += tokens_in
-        self.stats.tokens_out += tokens_out
-        self.stats.cost_usd += cost
         self.stats.latencies_ms.append(latency)
         del self.stats.latencies_ms[:-200]
         counted: dict[str, Any] = {

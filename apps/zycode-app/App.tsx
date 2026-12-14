@@ -184,14 +184,26 @@ function ZycodeAdeRoot() {
     // Headless or restricted test hosts may omit global shortcut registration.
   }
 
+  let disposeEscape: (() => void) | null = null;
   effect(() => {
+    if (disposeEscape) {
+      try {
+        disposeEscape();
+      } catch {
+        // Ignore cleanup errors on test hosts.
+      }
+      disposeEscape = null;
+    }
     const needsEscape =
       store.activeMenu() !== null ||
       (store.commandPaletteOpen() && !store.commandPaletteComposing()) ||
       (store.btwOpen() && !store.btwComposing());
     if (!needsEscape) return;
     try {
-      keymap.bind("escape", handleEscape, { when: "always", overFocused: true });
+      const bound = keymap.bind("escape", handleEscape, { when: "always", overFocused: true });
+      if (typeof bound === "function") {
+        disposeEscape = bound;
+      }
     } catch {
       // Ignore if test host omits keymap.bind.
     }

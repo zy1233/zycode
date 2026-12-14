@@ -560,11 +560,11 @@ impl ZycodeEnv {
     /// Reads an image file (<= 10 MiB, allow-listed extension) and returns base64 `PromptAttachment` JSON.
     pub fn read_image_file_base64(path: String) -> Result<String, JsError> {
         let expanded = expand_tilde_simple(path.trim());
-        let attachment = load_image_attachment_from_path(&expanded)?;
+        let attachment = load_image_attachment_from_path(&expanded).map_err(JsError::Error)?;
         serde_json::to_string(&attachment).map_err(|e| JsError::Error(e.to_string()))
     }
 
-    /// Opens the native OS file picker for image attachments and returns a JSON array of `PromptAttachment`.
+    /// Opens the native OS file picker for image attachments and returns `{ attachments, errors }` JSON.
     pub async fn pick_image_files() -> Result<String, JsError> {
         use nsh_core::file_dialog::{FileFilter, OpenDialog};
         let picked = nsh_core::prelude::pick_paths(
@@ -580,14 +580,25 @@ impl ZycodeEnv {
         .map_err(|e| JsError::Error(format!("file dialog unavailable: {e}")))?;
 
         let Some(paths) = picked else {
-            return Ok("[]".to_owned());
+            return Ok(json!({ "attachments": [], "errors": [] }).to_string());
         };
 
         let mut attachments = Vec::with_capacity(paths.len());
+        let mut errors = Vec::new();
         for path in paths {
-            attachments.push(load_image_attachment_from_path(&path)?);
+            match load_image_attachment_from_path(&path) {
+                Ok(att) => attachments.push(att),
+                Err(err) => {
+                    let label = path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                    errors.push(format!("{label}: {err}"));
+                }
+            }
         }
-        serde_json::to_string(&attachments).map_err(|e| JsError::Error(e.to_string()))
+        Ok(json!({ "attachments": attachments, "errors": errors }).to_string())
     }
 
     /// Copies plain text to the OS clipboard using native platform helpers.
@@ -629,21 +640,17 @@ impl ZycodeEnv {
     }
 }
 
-fn load_image_attachment_from_path(expanded: &Path) -> Result<PromptAttachment, JsError> {
+fn load_image_attachment_from_path(expanded: &Path) -> Result<PromptAttachment, String> {
     let mime = image_mime_for_path(expanded).ok_or_else(|| {
-        JsError::Error(
-            "unsupported image extension (expected png, jpg, jpeg, gif, or webp)".to_owned(),
-        )
+        "unsupported image extension (expected png, jpg, jpeg, gif, or webp)".to_owned()
     })?;
     let meta = std::fs::metadata(expanded)
-        .map_err(|e| JsError::Error(format!("cannot stat image {}: {e}", expanded.display())))?;
+        .map_err(|e| format!("cannot stat image {}: {e}", expanded.display()))?;
     if meta.len() > 10 * 1024 * 1024 {
-        return Err(JsError::Error(
-            "image attachment exceeds 10 MiB limit".to_owned(),
-        ));
+        return Err("image attachment exceeds 10 MiB limit".to_owned());
     }
     let bytes = std::fs::read(expanded)
-        .map_err(|e| JsError::Error(format!("cannot read image {}: {e}", expanded.display())))?;
+        .map_err(|e| format!("cannot read image {}: {e}", expanded.display()))?;
     let name = expanded
         .file_name()
         .and_then(|s| s.to_str())

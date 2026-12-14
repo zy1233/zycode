@@ -9,6 +9,21 @@ import type {
   ModelEntryConfig,
 } from "./types";
 
+function parseOptionalTimeoutSeconds(
+  raw: string,
+): { ok: true; value: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0 || n > 86_400) {
+    return {
+      ok: false,
+      error: "Stream chunk timeout must be a number between 0 and 86400 seconds (or blank for default).",
+    };
+  }
+  return { ok: true, value: n };
+}
+
 const DEFAULT_COMPUTER_USE_CONFIG: ComputerUseConfig = {
   enabled: false,
   command: "",
@@ -70,6 +85,8 @@ export function SettingsPanel(props: { store: AdeStore }) {
   const extraModelKeyEnv = signal("");
   const extraModelBaseUrl = signal("");
   const extraModelTimeout = signal("");
+  const primaryTimeoutError = signal<string | null>(null);
+  const extraTimeoutError = signal<string | null>(null);
   const secretEnvName = signal("");
   const secretEnvValue = signal("");
 
@@ -182,9 +199,14 @@ export function SettingsPanel(props: { store: AdeStore }) {
   const handleSavePrimaryModel = async () => {
     const id = primaryModelId().trim();
     if (!id) return;
+    const parsedTimeout = parseOptionalTimeoutSeconds(primaryTimeout());
+    if (!parsedTimeout.ok) {
+      primaryTimeoutError.set(parsedTimeout.error);
+      return;
+    }
+    primaryTimeoutError.set(null);
     const existing = store.fullConfig()?.primary_model;
     const winNum = primaryWindow().trim() ? Number(primaryWindow().trim()) : null;
-    const timeoutNum = primaryTimeout().trim() ? Number(primaryTimeout().trim()) : null;
     await store.updateAgentConfig({
       primary_model: {
         id,
@@ -196,10 +218,7 @@ export function SettingsPanel(props: { store: AdeStore }) {
         thinking_format: existing?.thinking_format ?? null,
         replay_reasoning: existing?.replay_reasoning ?? null,
         supports_images: existing?.supports_images ?? null,
-        stream_chunk_timeout_seconds:
-          timeoutNum !== null && Number.isFinite(timeoutNum) && timeoutNum >= 0
-            ? timeoutNum
-            : null,
+        stream_chunk_timeout_seconds: parsedTimeout.value,
       },
     });
   };
@@ -207,18 +226,20 @@ export function SettingsPanel(props: { store: AdeStore }) {
   const handleAddExtraModel = async () => {
     const id = extraModelId().trim();
     if (!id) return;
+    const parsedTimeout = parseOptionalTimeoutSeconds(extraModelTimeout());
+    if (!parsedTimeout.ok) {
+      extraTimeoutError.set(parsedTimeout.error);
+      return;
+    }
+    extraTimeoutError.set(null);
     const latestResp = await store.refreshFullConfig();
     const current = latestResp?.document.models ?? store.fullConfig()?.models ?? [];
-    const timeoutNum = extraModelTimeout().trim() ? Number(extraModelTimeout().trim()) : null;
     const nextEntry: ModelEntryConfig = {
       id,
       provider: extraModelProvider().trim() || null,
       base_url: extraModelBaseUrl().trim() || null,
       api_key_env: extraModelKeyEnv().trim() || null,
-      stream_chunk_timeout_seconds:
-        timeoutNum !== null && Number.isFinite(timeoutNum) && timeoutNum >= 0
-          ? timeoutNum
-          : null,
+      stream_chunk_timeout_seconds: parsedTimeout.value,
     };
     const updated = await store.updateAgentConfig({ models: [...current, nextEntry] });
     if (updated) {
@@ -585,6 +606,8 @@ export function SettingsPanel(props: { store: AdeStore }) {
                   testID="settings-reload-config-btn"
                   disabled={!store.connected()}
                   onPress={() => {
+                    primaryTimeoutError.set(null);
+                    extraTimeoutError.set(null);
                     void store.refreshFullConfig();
                     store.refreshEnvInfo();
                   }}
@@ -644,7 +667,10 @@ export function SettingsPanel(props: { store: AdeStore }) {
                     testID="settings-primary-timeout-input"
                     value={primaryTimeout()}
                     placeholder="e.g. 600 (0=none)"
-                    onChange={({ value }) => primaryTimeout.set(value)}
+                    onChange={({ value }) => {
+                      primaryTimeout.set(value);
+                      primaryTimeoutError.set(null);
+                    }}
                     class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
                   />
                 </View>
@@ -670,6 +696,11 @@ export function SettingsPanel(props: { store: AdeStore }) {
                     </Text>
                   </Button>
                 </View>
+                {primaryTimeoutError() ? (
+                  <Text testID="settings-primary-timeout-err" class="text-xs text-destructive">
+                    {`⚠ ${primaryTimeoutError()}`}
+                  </Text>
+                ) : null}
               </View>
 
               {/* Extra [[models]] picker entries */}
@@ -748,7 +779,10 @@ export function SettingsPanel(props: { store: AdeStore }) {
                       testID="settings-extra-model-timeout-input"
                       value={extraModelTimeout()}
                       placeholder="optional (s)"
-                      onChange={({ value }) => extraModelTimeout.set(value)}
+                      onChange={({ value }) => {
+                        extraModelTimeout.set(value);
+                        extraTimeoutError.set(null);
+                      }}
                       class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                     />
                   </View>
@@ -761,6 +795,11 @@ export function SettingsPanel(props: { store: AdeStore }) {
                     <Text class="text-xs font-medium text-secondary-foreground">+ Add Model</Text>
                   </Button>
                 </View>
+                {extraTimeoutError() ? (
+                  <Text testID="settings-extra-timeout-err" class="text-xs text-destructive">
+                    {`⚠ ${extraTimeoutError()}`}
+                  </Text>
+                ) : null}
               </View>
 
               {/* Secrets (write-only; values are never displayed or returned over RPC) */}

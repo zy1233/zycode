@@ -314,6 +314,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     if (!trimmed && atts.length === 0) return;
     draft.set("");
     attachments.set([]);
+    attachError.set(null);
     fileSuggestions.set([]);
     void store.sendPromptOrSteer(trimmed, atts);
   };
@@ -913,10 +914,13 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 >
                   <Text class="text-xs font-medium text-primary-foreground">Attach</Text>
                 </Button>
-                {attachError() ? (
-                  <Text class="w-full text-xs text-destructive">{`⚠ ${attachError()}`}</Text>
-                ) : null}
               </View>
+            ) : null}
+
+            {attachError() ? (
+              <Text testID="chat-attach-error" class="w-full text-xs text-destructive">
+                {`⚠ ${attachError()}`}
+              </Text>
             ) : null}
 
             <Input
@@ -942,14 +946,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 <Button
                   testID="chat-attach-toggle-btn"
                   onPress={() => {
-                    void store.pickImageAttachments().then((picked) => {
-                      if (picked === null) {
+                    void store.pickImageAttachments().then((res) => {
+                      if (!res.available) {
                         attachOpen.update((v) => !v);
                         return;
                       }
-                      if (picked.length > 0) {
+                      if (res.attachments.length > 0) {
+                        attachments.update((prev) => [...prev, ...res.attachments]);
+                      }
+                      if (res.errors.length > 0) {
+                        attachError.set(res.errors.join("; "));
+                      } else if (res.attachments.length > 0) {
                         attachError.set(null);
-                        attachments.update((prev) => [...prev, ...picked]);
                       }
                     });
                   }}

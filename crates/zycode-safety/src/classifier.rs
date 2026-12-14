@@ -750,11 +750,29 @@ impl ModelClassifier {
             Run::Done(Some(message)) => *message,
         };
 
-        tokens_in += message.usage.input;
-        tokens_out += message.usage.output;
-        if message.usage.cost.total.is_finite() && message.usage.cost.total > 0.0 {
-            cost += message.usage.cost.total;
+        let t_in = message.usage.input;
+        let t_out = message.usage.output;
+        let c = if message.usage.cost.total.is_finite() && message.usage.cost.total > 0.0 {
+            message.usage.cost.total
+        } else {
+            0.0
+        };
+        tokens_in += t_in;
+        tokens_out += t_out;
+        cost += c;
+        {
+            let mut stats = self.stats.lock().unwrap();
+            stats.tokens_in += t_in;
+            stats.tokens_out += t_out;
+            stats.cost_usd += c;
         }
+
+        let with_usage = |mut answer: ModelAnswer| {
+            answer.tokens_in = tokens_in;
+            answer.tokens_out = tokens_out;
+            answer.cost_usd = cost;
+            answer
+        };
 
         if max_tokens == MAX_OUTPUT_TOKENS && Self::hit_empty_length_cutoff(&message) {
             self.thinking_headroom_models
@@ -764,6 +782,7 @@ impl ModelClassifier {
             let elapsed = ((self.clock)() - started).max(0.0);
             let remaining = seconds - elapsed;
             if remaining > 0.2 && !flight.is_cancelled() && !signal.is_cancelled() {
+                self.stats.lock().unwrap().calls += 1;
                 match self
                     .run(
                         target,
@@ -779,25 +798,29 @@ impl ModelClassifier {
                         self.flights.lock().unwrap().remove(&key);
                         flight.cancel();
                         self.failed("it did not answer in time");
-                        return ModelAnswer::ask(
-                            Reason::CheckerUnavailable,
-                            "model.timeout",
-                            "error",
-                            true,
-                        )
-                        .called(label, self.ms(started));
+                        return with_usage(
+                            ModelAnswer::ask(
+                                Reason::CheckerUnavailable,
+                                "model.timeout",
+                                "error",
+                                true,
+                            )
+                            .called(label, self.ms(started)),
+                        );
                     }
                     Run::Cancelled => {
                         self.flights.lock().unwrap().remove(&key);
                         flight.cancel();
                         self.stats.lock().unwrap().cancelled += 1;
-                        let mut answer = ModelAnswer::ask(
-                            Reason::CheckerUnavailable,
-                            "model.cancelled",
-                            "error",
-                            false,
-                        )
-                        .called(label, self.ms(started));
+                        let mut answer = with_usage(
+                            ModelAnswer::ask(
+                                Reason::CheckerUnavailable,
+                                "model.cancelled",
+                                "error",
+                                false,
+                            )
+                            .called(label, self.ms(started)),
+                        );
                         answer.cancelled = true;
                         return answer;
                     }
@@ -806,21 +829,34 @@ impl ModelClassifier {
                         flight.cancel();
                         tracing::warn!("the model step of Auto got an error");
                         self.failed("the request failed");
-                        return ModelAnswer::ask(
-                            Reason::CheckerUnavailable,
-                            "model.request_failed",
-                            "error",
-                            true,
-                        )
-                        .called(label, self.ms(started));
+                        return with_usage(
+                            ModelAnswer::ask(
+                                Reason::CheckerUnavailable,
+                                "model.request_failed",
+                                "error",
+                                true,
+                            )
+                            .called(label, self.ms(started)),
+                        );
                     }
                     Run::Done(Some(retry_msg)) => {
-                        tokens_in += retry_msg.usage.input;
-                        tokens_out += retry_msg.usage.output;
-                        if retry_msg.usage.cost.total.is_finite()
+                        let t_in2 = retry_msg.usage.input;
+                        let t_out2 = retry_msg.usage.output;
+                        let c2 = if retry_msg.usage.cost.total.is_finite()
                             && retry_msg.usage.cost.total > 0.0
                         {
-                            cost += retry_msg.usage.cost.total;
+                            retry_msg.usage.cost.total
+                        } else {
+                            0.0
+                        };
+                        tokens_in += t_in2;
+                        tokens_out += t_out2;
+                        cost += c2;
+                        {
+                            let mut stats = self.stats.lock().unwrap();
+                            stats.tokens_in += t_in2;
+                            stats.tokens_out += t_out2;
+                            stats.cost_usd += c2;
                         }
                         message = *retry_msg;
                     }
@@ -834,9 +870,6 @@ impl ModelClassifier {
         let latency = self.ms(started);
         {
             let mut stats = self.stats.lock().unwrap();
-            stats.tokens_in += tokens_in;
-            stats.tokens_out += tokens_out;
-            stats.cost_usd += cost;
             stats.latencies_ms.push(latency);
             let len = stats.latencies_ms.len();
             if len > 200 {

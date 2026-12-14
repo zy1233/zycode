@@ -1355,14 +1355,34 @@ export function createAdeStore() {
     return JSON.parse(ZycodeEnv.readImageFileBase64(filePath)) as PromptAttachment;
   };
 
-  const pickImageAttachments = async (): Promise<PromptAttachment[] | null> => {
+  const pickImageAttachments = async (): Promise<{
+    available: boolean;
+    attachments: PromptAttachment[];
+    errors: string[];
+  }> => {
     try {
       const pickFn = (ZycodeEnv as { pickImageFiles?: () => Promise<string> }).pickImageFiles;
-      if (typeof pickFn !== "function") return null;
+      if (typeof pickFn !== "function") {
+        return { available: false, attachments: [], errors: [] };
+      }
       const raw = await pickFn();
-      return JSON.parse(raw) as PromptAttachment[];
-    } catch {
-      return null;
+      const parsed = JSON.parse(raw) as
+        | PromptAttachment[]
+        | { attachments?: PromptAttachment[]; errors?: string[] };
+      if (Array.isArray(parsed)) {
+        return { available: true, attachments: parsed, errors: [] };
+      }
+      return {
+        available: true,
+        attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
+        errors: Array.isArray(parsed.errors) ? parsed.errors : [],
+      };
+    } catch (err) {
+      const msg = errorMessage(err);
+      if (msg.includes("file dialog unavailable")) {
+        return { available: false, attachments: [], errors: [] };
+      }
+      return { available: true, attachments: [], errors: [msg] };
     }
   };
 

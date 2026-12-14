@@ -421,9 +421,11 @@ pub fn config_fingerprint(home: &Path) -> ConfigFingerprint {
 
 #[derive(Default)]
 struct ReplayAccumulator {
+    text: String,
     thinking: String,
     tool_calls: Vec<ToolCallRecord>,
     pending_user: Option<CommittedMessage>,
+    pending_user_has_text: bool,
 }
 
 fn approx_base64_size_bytes(data: &str) -> u64 {
@@ -444,6 +446,7 @@ fn summarize_attachments(attachments: &[PromptAttachment]) -> Vec<MessageAttachm
 }
 
 async fn flush_replay_user(acc: &mut ReplayAccumulator, bus: &SessionBus) {
+    acc.pending_user_has_text = false;
     if let Some(user_msg) = acc.pending_user.take() {
         bus.emit(SessionEventKind::MessageCommitted { message: user_msg })
             .await;
@@ -451,16 +454,17 @@ async fn flush_replay_user(acc: &mut ReplayAccumulator, bus: &SessionBus) {
 }
 
 async fn flush_replay_assistant(acc: &mut ReplayAccumulator, bus: &SessionBus) {
-    if acc.thinking.is_empty() && acc.tool_calls.is_empty() {
+    if acc.text.is_empty() && acc.thinking.is_empty() && acc.tool_calls.is_empty() {
         return;
     }
+    let text = std::mem::take(&mut acc.text);
     let thinking = std::mem::take(&mut acc.thinking);
     let tool_calls = std::mem::take(&mut acc.tool_calls);
     bus.emit(SessionEventKind::MessageCommitted {
         message: CommittedMessage {
             id: format!("hist-a-{}", uuid::Uuid::now_v7()),
             role: "assistant".to_owned(),
-            text: String::new(),
+            text,
             thinking: (!thinking.is_empty()).then_some(thinking),
             timestamp_ms: now_unix_ms(),
             tool_calls,
@@ -1824,10 +1828,18 @@ async fn handle_acp_notification(
                                 name: None,
                                 size_bytes: Some(approx_base64_size_bytes(data)),
                             };
+                            let has_text = acc.pending_user_has_text;
                             if let Some(ref mut pending_user) = acc.pending_user {
                                 pending_user.attachments.push(att);
+                                if !has_text {
+                                    pending_user.text = format!(
+                                        "[{} attachment(s)]",
+                                        pending_user.attachments.len()
+                                    );
+                                }
                             } else {
                                 flush_replay_assistant(&mut acc, bus).await;
+                                acc.pending_user_has_text = false;
                                 acc.pending_user = Some(CommittedMessage {
                                     id: format!("hist-u-{}", uuid::Uuid::now_v7()),
                                     role: "user".to_owned(),
@@ -1845,6 +1857,7 @@ async fn handle_acp_notification(
                         {
                             flush_replay_user(&mut acc, bus).await;
                             flush_replay_assistant(&mut acc, bus).await;
+                            acc.pending_user_has_text = true;
                             acc.pending_user = Some(CommittedMessage {
                                 id: format!("hist-u-{}", uuid::Uuid::now_v7()),
                                 role: "user".to_owned(),
@@ -1887,20 +1900,10 @@ async fn handle_acp_notification(
                         if is_replay {
                             let mut acc = replay_acc.lock().await;
                             flush_replay_user(&mut acc, bus).await;
-                            let thought = std::mem::take(&mut acc.thinking);
-                            let tool_calls = std::mem::take(&mut acc.tool_calls);
-                            bus.emit(SessionEventKind::MessageCommitted {
-                                message: CommittedMessage {
-                                    id: format!("hist-a-{}", uuid::Uuid::now_v7()),
-                                    role: "assistant".to_owned(),
-                                    text: text.to_owned(),
-                                    thinking: (!thought.is_empty()).then_some(thought),
-                                    timestamp_ms: now_unix_ms(),
-                                    tool_calls,
-                                    ..Default::default()
-                                },
-                            })
-                            .await;
+                            if !acc.tool_calls.is_empty() {
+                                flush_replay_assistant(&mut acc, bus).await;
+                            }
+                            acc.text.push_str(text);
                         } else if active_turn {
                             bus.emit(SessionEventKind::TextDelta {
                                 delta: text.to_owned(),
@@ -1927,7 +1930,7 @@ async fn handle_acp_notification(
                         if is_replay {
                             let mut acc = replay_acc.lock().await;
                             flush_replay_user(&mut acc, bus).await;
-                            if !acc.tool_calls.is_empty() {
+                            if !acc.text.is_empty() || !acc.tool_calls.is_empty() {
                                 flush_replay_assistant(&mut acc, bus).await;
                             }
                             if !acc.thinking.is_empty() {
@@ -1962,6 +1965,9 @@ async fn handle_acp_notification(
                     if is_replay {
                         let mut acc = replay_acc.lock().await;
                         flush_replay_user(&mut acc, bus).await;
+                        if acc.tool_calls.iter().any(|tc| tc.finished_at_ms.is_some()) {
+                            flush_replay_assistant(&mut acc, bus).await;
+                        }
                         let status = update
                             .get("status")
                             .and_then(Value::as_str)
@@ -3411,6 +3417,13 @@ mod tests {
             }),
             json!({
                 "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "running echo" },
+                    "_meta": { "isReplay": true }
+                }
+            }),
+            json!({
+                "update": {
                     "sessionUpdate": "tool_call",
                     "toolCallId": "tc-1",
                     "title": "echo hi",
@@ -3429,6 +3442,20 @@ mod tests {
                         "terminal_output": { "terminal_id": "tc-1", "data": "hi\n" },
                         "terminal_exit": { "terminal_id": "tc-1", "exit_code": 0 }
                     }
+                }
+            }),
+            json!({
+                "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": { "type": "image", "mimeType": "image/png", "data": "AAAA" },
+                    "_meta": { "isReplay": true }
+                }
+            }),
+            json!({
+                "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": { "type": "image", "mimeType": "image/jpeg", "data": "BBBB" },
+                    "_meta": { "isReplay": true }
                 }
             }),
             json!({
@@ -3458,7 +3485,7 @@ mod tests {
         }
 
         let snap = bus.snapshot().await;
-        assert_eq!(snap.committed_messages.len(), 4);
+        assert_eq!(snap.committed_messages.len(), 5);
         assert_eq!(snap.committed_messages[0].role, "user");
         assert_eq!(snap.committed_messages[0].attachments.len(), 1);
         assert_eq!(
@@ -3467,6 +3494,7 @@ mod tests {
         );
 
         assert_eq!(snap.committed_messages[1].role, "assistant");
+        assert_eq!(snap.committed_messages[1].text, "running echo");
         assert_eq!(
             snap.committed_messages[1].thinking.as_deref(),
             Some("thinking 1")
@@ -3481,10 +3509,14 @@ mod tests {
         assert_eq!(snap.committed_messages[1].tool_calls[0].exit_code, Some(0));
 
         assert_eq!(snap.committed_messages[2].role, "user");
-        assert!(snap.committed_messages[2].steered);
-        assert_eq!(snap.committed_messages[2].steer_id.as_deref(), Some("st-1"));
+        assert_eq!(snap.committed_messages[2].text, "[2 attachment(s)]");
+        assert_eq!(snap.committed_messages[2].attachments.len(), 2);
 
-        assert_eq!(snap.committed_messages[3].role, "assistant");
-        assert_eq!(snap.committed_messages[3].text, "bye");
+        assert_eq!(snap.committed_messages[3].role, "user");
+        assert!(snap.committed_messages[3].steered);
+        assert_eq!(snap.committed_messages[3].steer_id.as_deref(), Some("st-1"));
+
+        assert_eq!(snap.committed_messages[4].role, "assistant");
+        assert_eq!(snap.committed_messages[4].text, "bye");
     }
 }

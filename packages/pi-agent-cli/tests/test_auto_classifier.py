@@ -1281,6 +1281,7 @@ async def test_thinking_length_cutoff_retries_once_with_headroom_and_caches() ->
     assert (first.tokens_in, first.tokens_out) == (200, 18)
     assert first.cost_usd == pytest.approx(0.003)
     assert len(script.calls) == 2
+    assert classifier.stats.calls == 2
     assert script.calls[0].options.max_tokens == 16
     assert script.calls[1].options.max_tokens == ac.THINKING_RETRY_MAX_OUTPUT_TOKENS
 
@@ -1289,6 +1290,7 @@ async def test_thinking_length_cutoff_retries_once_with_headroom_and_caches() ->
     assert not second.allows
     assert second.reason is Reason.DESTRUCTIVE
     assert len(script.calls) == 3
+    assert classifier.stats.calls == 3
     assert script.calls[2].options.max_tokens == ac.THINKING_RETRY_MAX_OUTPUT_TOKENS
 
 
@@ -1327,3 +1329,23 @@ async def test_visible_text_length_cutoff_does_not_retry() -> None:
     answer = await classifier.classify(_request("ls"))
     _ask(answer, Reason.CHECKER_UNREADABLE, "model.unparseable")
     assert len(script.calls) == 1
+
+
+async def test_failed_retry_preserves_first_attempt_tokens_and_call_count() -> None:
+    thinking_cutoff = _final(
+        content=[{"type": "thinking", "thinking": "step"}],
+        stop="length",
+        input_tokens=100,
+        output_tokens=16,
+        cost=0.001,
+    )
+    script = Script(thinking_cutoff, RuntimeError("upstream 502"))
+    classifier = _classifier(script)
+
+    answer = await classifier.classify(_request("ls"))
+    _ask(answer, Reason.CHECKER_UNAVAILABLE, "model.request_failed")
+    assert classifier.stats.calls == 2
+    assert (answer.tokens_in, answer.tokens_out) == (100, 16)
+    assert answer.cost_usd == pytest.approx(0.001)
+    assert (classifier.stats.tokens_in, classifier.stats.tokens_out) == (100, 16)
+    assert classifier.stats.cost_usd == pytest.approx(0.001)
