@@ -113,6 +113,7 @@ enum Reply {
     Text(&'static str),
     Stop(StopReason, &'static str),
     ToolCall,
+    ThinkingLengthCutoff,
     Hang,
 }
 
@@ -175,6 +176,11 @@ impl StreamFn for Scripted {
                 builder.tool_call_delta("{}");
                 builder.end_block();
                 builder.done(StopReason::ToolUse);
+            }
+            Reply::ThinkingLengthCutoff => {
+                builder.thinking_delta("reasoning step");
+                builder.end_block();
+                builder.done(StopReason::Length);
             }
             Reply::Hang => {
                 options.signal.cancelled().await;
@@ -486,4 +492,67 @@ async fn a_cancel_ends_the_request_as_a_cancelled_ask() {
     classifier.cancel();
     let answer = task.await.unwrap();
     assert_eq!(answer.rule_id, "model.cancelled");
+}
+
+#[tokio::test]
+async fn thinking_length_cutoff_retries_once_with_headroom_and_caches() {
+    let stream = Scripted::new(vec![
+        Reply::ThinkingLengthCutoff,
+        Reply::Text("ALLOW"),
+        Reply::Text("ASK DESTRUCTIVE"),
+    ]);
+    let classifier = ModelClassifier::default();
+    let first = classifier
+        .classify(
+            &bash("ls"),
+            || Some(target(stream.clone())),
+            60.0,
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(first.allows());
+    assert_eq!(stream.calls.load(Ordering::SeqCst), 2);
+    {
+        let seen = stream.seen.lock().unwrap();
+        assert_eq!(seen[0].1.max_tokens, Some(16));
+        assert_eq!(
+            seen[1].1.max_tokens,
+            Some(zycode_safety::classifier::THINKING_RETRY_MAX_OUTPUT_TOKENS)
+        );
+    }
+
+    // Second call uses cached headroom directly in one request.
+    let second = classifier
+        .classify(
+            &bash("rm -rf /"),
+            || Some(target(stream.clone())),
+            60.0,
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(!second.allows());
+    assert_eq!(second.reason, Reason::Destructive);
+    assert_eq!(stream.calls.load(Ordering::SeqCst), 3);
+    let seen = stream.seen.lock().unwrap();
+    assert_eq!(
+        seen[2].1.max_tokens,
+        Some(zycode_safety::classifier::THINKING_RETRY_MAX_OUTPUT_TOKENS)
+    );
+}
+
+#[tokio::test]
+async fn visible_text_length_cutoff_does_not_retry() {
+    let stream = Scripted::new(vec![Reply::Stop(StopReason::Length, "ALLOW")]);
+    let classifier = ModelClassifier::default();
+    let answer = classifier
+        .classify(
+            &bash("ls"),
+            || Some(target(stream.clone())),
+            60.0,
+            &CancellationToken::new(),
+        )
+        .await;
+    assert!(!answer.allows());
+    assert_eq!(answer.rule_id, "model.unparseable");
+    assert_eq!(stream.calls.load(Ordering::SeqCst), 1);
 }

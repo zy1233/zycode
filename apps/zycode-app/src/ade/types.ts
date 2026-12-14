@@ -61,6 +61,13 @@ export interface SlashCommand {
   description?: string;
 }
 
+export interface MessageAttachment {
+  kind: string;
+  mime_type: string;
+  name?: string | null;
+  size_bytes?: number | null;
+}
+
 export interface CommittedMessage {
   id: string;
   role: string;
@@ -69,6 +76,7 @@ export interface CommittedMessage {
   timestamp_ms: number;
   steered?: boolean;
   steer_id?: string | null;
+  attachments?: MessageAttachment[];
   tool_calls?: ToolCallRecord[];
 }
 
@@ -359,6 +367,7 @@ export interface ModelEntryConfig {
   thinking_format?: string | null;
   replay_reasoning?: boolean | null;
   supports_images?: boolean | null;
+  stream_chunk_timeout_seconds?: number | null;
 }
 
 export interface SkillsConfigSummary {

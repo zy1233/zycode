@@ -745,52 +745,75 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           }
         >
           {(item) => {
-            if (item().role === "system") {
-              return <NoticeCard testID={`chat-msg-${item().id}`} text={() => item().text} />;
-            }
             const firstCode = () => extractFirstFencedCode(item().text);
             return (
-              <View
-                testID={`chat-msg-${item().id}`}
-                class={
-                  item().role === "user"
-                    ? "w-full max-w-3xl self-center rounded-xl border border-border bg-secondary/80 px-4 py-3 gap-1.5"
-                    : "w-full max-w-3xl self-center rounded-xl border border-border bg-card px-4 py-3.5 gap-2"
-                }
-              >
-                <View class="flex-row items-center justify-between gap-2">
-                  <View class="flex-row items-center gap-1.5">
-                    {item().role === "assistant" ? (
-                      <View class="h-2 w-2 rounded-full bg-primary" />
+              <View class="w-full">
+                {item().role === "system" ? (
+                  <NoticeCard testID={`chat-msg-${item().id}`} text={() => item().text} />
+                ) : (
+                  <View
+                    testID={`chat-msg-${item().id}`}
+                    class={
+                      item().role === "user"
+                        ? "w-full max-w-3xl self-center rounded-xl border border-border bg-secondary/80 px-4 py-3 gap-1.5"
+                        : "w-full max-w-3xl self-center rounded-xl border border-border bg-card px-4 py-3.5 gap-2"
+                    }
+                  >
+                    <View class="flex-row items-center justify-between gap-2">
+                      <View class="flex-row items-center gap-1.5">
+                        {item().role === "assistant" ? (
+                          <View class="h-2 w-2 rounded-full bg-primary" />
+                        ) : null}
+                        <Text class="text-xs font-semibold text-muted-foreground">
+                          {item().role === "user" ? "You" : "zycode"}
+                        </Text>
+                        {item().steered ? (
+                          <View class="rounded bg-primary/15 px-1.5 py-0.5">
+                            <Text class="text-xs font-medium text-primary">Steered</Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      {item().role === "assistant" && firstCode() ? (
+                        <Button
+                          testID={`chat-copy-code-${item().id}`}
+                          onPress={() => void copyCode(item().id, firstCode()!)}
+                          class="min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <Text class="text-xs text-muted-foreground">
+                            {copiedMsgId() === item().id ? "✓ Copied code" : "Copy code"}
+                          </Text>
+                        </Button>
+                      ) : null}
+                    </View>
+                    {item().thinking ? (
+                      <ThinkingDisclosure text={() => item().thinking ?? ""} />
                     ) : null}
-                    <Text class="text-xs font-semibold text-muted-foreground">
-                      {item().role === "user" ? "You" : "zycode"}
-                    </Text>
-                    {item().steered ? (
-                      <View class="rounded bg-primary/15 px-1.5 py-0.5">
-                        <Text class="text-xs font-medium text-primary">Steered</Text>
+                    {(item().attachments ?? []).length > 0 ? (
+                      <View
+                        testID={`chat-msg-attachments-${item().id}`}
+                        class="flex-row flex-wrap gap-1.5"
+                      >
+                        {(item().attachments ?? []).map((att) => {
+                          const kb =
+                            typeof att.size_bytes === "number" && att.size_bytes > 0
+                              ? ` (${Math.max(1, Math.round(att.size_bytes / 1024))} KB)`
+                              : "";
+                          return (
+                            <View class="flex-row items-center rounded-md border border-border bg-background/80 px-2 py-0.5">
+                              <Text class="text-xs text-muted-foreground">
+                                {`🖼 ${att.name ?? att.mime_type}${kb}`}
+                              </Text>
+                            </View>
+                          );
+                        })}
                       </View>
                     ) : null}
+                    {(item().tool_calls ?? []).map((tc) => (
+                      <ToolCallCard tc={tc} persisted />
+                    ))}
+                    <TextView markdown={item().text} selectable class="text-sm text-foreground" />
                   </View>
-                  {item().role === "assistant" && firstCode() ? (
-                    <Button
-                      testID={`chat-copy-code-${item().id}`}
-                      onPress={() => void copyCode(item().id, firstCode()!)}
-                      class="min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <Text class="text-xs text-muted-foreground">
-                        {copiedMsgId() === item().id ? "✓ Copied code" : "Copy code"}
-                      </Text>
-                    </Button>
-                  ) : null}
-                </View>
-                {item().thinking ? (
-                  <ThinkingDisclosure text={() => item().thinking ?? ""} />
-                ) : null}
-                {(item().tool_calls ?? []).map((tc) => (
-                  <ToolCallCard tc={tc} persisted />
-                ))}
-                <TextView markdown={item().text} selectable class="text-sm text-foreground" />
+                )}
               </View>
             );
           }}
@@ -915,13 +938,34 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               class="h-20 rounded-lg bg-transparent px-2 py-1.5 text-sm text-foreground"
             />
             <View class="flex-row items-center justify-between gap-2 border-t border-border/60 pt-2">
-              <Button
-                testID="chat-attach-toggle-btn"
-                onPress={() => attachOpen.update((v) => !v)}
-                class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 hover:bg-accent"
-              >
-                <Text class="text-xs text-foreground">+ Image</Text>
-              </Button>
+              <View class="flex-row items-center gap-1.5">
+                <Button
+                  testID="chat-attach-toggle-btn"
+                  onPress={() => {
+                    void store.pickImageAttachments().then((picked) => {
+                      if (picked === null) {
+                        attachOpen.update((v) => !v);
+                        return;
+                      }
+                      if (picked.length > 0) {
+                        attachError.set(null);
+                        attachments.update((prev) => [...prev, ...picked]);
+                      }
+                    });
+                  }}
+                  class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                >
+                  <Text class="text-xs text-foreground">+ Image</Text>
+                </Button>
+                <Button
+                  testID="chat-attach-path-toggle-btn"
+                  accessibilityLabel="Toggle manual image path input"
+                  onPress={() => attachOpen.update((v) => !v)}
+                  class="min-h-7 justify-center rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+                >
+                  <Text class="text-xs text-muted-foreground">Path</Text>
+                </Button>
+              </View>
               <Text testID="chat-composer-hint" class="flex-1 text-xs text-muted-foreground">
                 {store.creatingSession()
                   ? "Starting agent session..."
@@ -959,7 +1003,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             <Button
               testID="btw-close-btn"
               accessibilityLabel="Close side chat drawer"
-              onPress={() => store.btwOpen.set(false)}
+              onPress={() => {
+                btwComposing.set(false);
+                store.btwComposing.set(false);
+                store.btwOpen.set(false);
+              }}
               class="min-h-7 justify-center rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Text class="text-xs text-foreground">Close</Text>
@@ -1001,7 +1049,10 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               value={btwDraft()}
               placeholder="Ask a /btw side question..."
               onChange={({ value }) => btwDraft.set(value)}
-              onCompositionChange={({ composing: c }) => btwComposing.set(c)}
+              onCompositionChange={({ composing: c }) => {
+                btwComposing.set(c);
+                store.btwComposing.set(c);
+              }}
               onSubmit={({ text }) => handleBtwSubmit(text)}
               class="rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground focus:border-ring"
             />

@@ -1259,3 +1259,71 @@ async def test_property_a_model_that_answers_allow_to_a_call_that_is_not_sent_ch
         assert not (await classifier.classify(request)).allows
 
     assert script.calls == []
+
+
+async def test_thinking_length_cutoff_retries_once_with_headroom_and_caches() -> None:
+    thinking_cutoff = _final(
+        content=[{"type": "thinking", "thinking": "reasoning step"}],
+        stop="length",
+        input_tokens=100,
+        output_tokens=16,
+        cost=0.001,
+    )
+    script = Script(
+        thinking_cutoff,
+        _final("ALLOW", input_tokens=100, output_tokens=2, cost=0.002),
+        _final("ASK DESTRUCTIVE", input_tokens=120, output_tokens=4, cost=0.003),
+    )
+    classifier = _classifier(script)
+
+    first = await classifier.classify(_request("ls"))
+    assert first.allows
+    assert (first.tokens_in, first.tokens_out) == (200, 18)
+    assert first.cost_usd == pytest.approx(0.003)
+    assert len(script.calls) == 2
+    assert script.calls[0].options.max_tokens == 16
+    assert script.calls[1].options.max_tokens == ac.THINKING_RETRY_MAX_OUTPUT_TOKENS
+
+    # Second call uses cached headroom directly in one request.
+    second = await classifier.classify(_request("rm -rf /"))
+    assert not second.allows
+    assert second.reason is Reason.DESTRUCTIVE
+    assert len(script.calls) == 3
+    assert script.calls[2].options.max_tokens == ac.THINKING_RETRY_MAX_OUTPUT_TOKENS
+
+
+async def test_empty_length_cutoff_retries_and_fails_closed_if_retry_still_cut_off() -> None:
+    empty_cutoff = _final(content=[], stop="length", input_tokens=50, output_tokens=16)
+    script = Script(empty_cutoff, empty_cutoff)
+    classifier = _classifier(script)
+
+    answer = await classifier.classify(_request("mkdir test"))
+    _ask(answer, Reason.CHECKER_UNREADABLE, "model.unparseable")
+    assert len(script.calls) == 2
+
+
+async def test_empty_length_cutoff_retry_uses_fresh_flight_signal() -> None:
+    empty_cutoff = _final(content=[], stop="length", input_tokens=50, output_tokens=16)
+    calls = 0
+
+    async def yielding_stream(model: Model, context: Any, options: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        await asyncio.sleep(0)
+        return _stream_of(empty_cutoff)
+
+    target = ModelTarget(Model(provider="mock", model_id="m"), yielding_stream, label="m")
+    classifier = ModelClassifier(lambda: target, timeout=1.0)
+
+    answer = await classifier.classify(_request("mkdir test"))
+    _ask(answer, Reason.CHECKER_UNREADABLE, "model.unparseable")
+    assert calls == 2
+
+
+async def test_visible_text_length_cutoff_does_not_retry() -> None:
+    script = Script(_final("ALLOW", stop="length"))
+    classifier = _classifier(script)
+
+    answer = await classifier.classify(_request("ls"))
+    _ask(answer, Reason.CHECKER_UNREADABLE, "model.unparseable")
+    assert len(script.calls) == 1

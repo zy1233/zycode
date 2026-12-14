@@ -125,6 +125,8 @@ fn the_texts_of_a_message_give_its_estimate() {
         ContextMessage::Core(Message::User(zycode_core::UserMessage {
             content: zycode_core::UserContent::Blocks(vec![ContentBlock::text("look"), image]),
             timestamp: 1,
+            steered: None,
+            steer_id: None,
         })),
         ContextMessage::Custom {
             custom_type: "note".into(),

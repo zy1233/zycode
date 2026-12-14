@@ -429,6 +429,8 @@ fn user_message(text: String, images: Vec<ContentBlock>) -> UserMessage {
     UserMessage {
         content: UserContent::Blocks(content),
         timestamp: zycode_core::messages::now_ms(),
+        steered: None,
+        steer_id: None,
     }
 }
 
@@ -1642,9 +1644,12 @@ impl Agent {
                 RunPhase::Idle if token.is_some() => return refused("waiting_for_barriers"),
                 _ => return refused("idle"),
             }
+            let mut steered_msg = user_message(text, images);
+            steered_msg.steered = Some(true);
+            steered_msg.steer_id = Some(steer_id.clone());
             steers.queue.push(Steer {
                 id: steer_id.clone(),
-                message: user_message(text, images),
+                message: steered_msg,
             });
             steers.queue.len()
         };

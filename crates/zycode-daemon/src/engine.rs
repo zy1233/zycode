@@ -14,8 +14,9 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, oneshot};
 use zycode_protocol::{
     ApprovalKind, ApprovalOption, BtwResponse, CommittedMessage, ContextUsage, FileDiff,
-    ModelChoice, PromptAttachment, SessionEventKind, SessionStatus, SlashCommand, SteerResponse,
-    TokenUsage, collect_referenced_secret_envs, load_user_mcp_servers, mcp_config_path,
+    MessageAttachment, ModelChoice, PromptAttachment, SessionEventKind, SessionStatus,
+    SlashCommand, SteerResponse, TokenUsage, ToolCallRecord, collect_referenced_secret_envs,
+    load_user_mcp_servers, mcp_config_path,
 };
 
 use crate::lifecycle::now_unix_ms;
@@ -418,6 +419,57 @@ pub fn config_fingerprint(home: &Path) -> ConfigFingerprint {
     }
 }
 
+#[derive(Default)]
+struct ReplayAccumulator {
+    thinking: String,
+    tool_calls: Vec<ToolCallRecord>,
+    pending_user: Option<CommittedMessage>,
+}
+
+fn approx_base64_size_bytes(data: &str) -> u64 {
+    let trimmed = data.trim().trim_end_matches('=');
+    ((trimmed.len() * 3) / 4) as u64
+}
+
+fn summarize_attachments(attachments: &[PromptAttachment]) -> Vec<MessageAttachment> {
+    attachments
+        .iter()
+        .map(|att| MessageAttachment {
+            kind: att.kind.clone(),
+            mime_type: att.mime_type.clone(),
+            name: att.name.clone(),
+            size_bytes: Some(approx_base64_size_bytes(&att.data)),
+        })
+        .collect()
+}
+
+async fn flush_replay_user(acc: &mut ReplayAccumulator, bus: &SessionBus) {
+    if let Some(user_msg) = acc.pending_user.take() {
+        bus.emit(SessionEventKind::MessageCommitted { message: user_msg })
+            .await;
+    }
+}
+
+async fn flush_replay_assistant(acc: &mut ReplayAccumulator, bus: &SessionBus) {
+    if acc.thinking.is_empty() && acc.tool_calls.is_empty() {
+        return;
+    }
+    let thinking = std::mem::take(&mut acc.thinking);
+    let tool_calls = std::mem::take(&mut acc.tool_calls);
+    bus.emit(SessionEventKind::MessageCommitted {
+        message: CommittedMessage {
+            id: format!("hist-a-{}", uuid::Uuid::now_v7()),
+            role: "assistant".to_owned(),
+            text: String::new(),
+            thinking: (!thinking.is_empty()).then_some(thinking),
+            timestamp_ms: now_unix_ms(),
+            tool_calls,
+            ..Default::default()
+        },
+    })
+    .await;
+}
+
 /// Spawned and ACP-`initialize`d child process ready to bind to a session via `session/new` or `session/load`.
 pub struct PreparedPythonChild {
     home: PathBuf,
@@ -432,7 +484,7 @@ pub struct PreparedPythonChild {
     child: Mutex<Child>,
     bus_slot: Arc<Mutex<Option<Arc<SessionBus>>>>,
     worker_ref: Arc<Mutex<Option<Weak<PythonAcpWorker>>>>,
-    replay_thinking: Arc<Mutex<String>>,
+    replay_acc: Arc<Mutex<ReplayAccumulator>>,
     stderr_tail: Arc<Mutex<VecDeque<String>>>,
     exited: Arc<AtomicBool>,
     config_fp: ConfigFingerprint,
@@ -521,7 +573,8 @@ impl PreparedPythonChild {
         let btw_buffers: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
         let steers_in_flight: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
         let in_turn = Arc::new(AtomicBool::new(false));
-        let replay_thinking: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+        let replay_acc: Arc<Mutex<ReplayAccumulator>> =
+            Arc::new(Mutex::new(ReplayAccumulator::default()));
         let bus_slot: Arc<Mutex<Option<Arc<SessionBus>>>> = Arc::new(Mutex::new(None));
         let worker_ref: Arc<Mutex<Option<Weak<PythonAcpWorker>>>> = Arc::new(Mutex::new(None));
         let exited = Arc::new(AtomicBool::new(false));
@@ -531,7 +584,7 @@ impl PreparedPythonChild {
         let reader_btw = Arc::clone(&btw_buffers);
         let reader_bus_slot = Arc::clone(&bus_slot);
         let reader_in_turn = Arc::clone(&in_turn);
-        let reader_replay_thinking = Arc::clone(&replay_thinking);
+        let reader_replay_acc = Arc::clone(&replay_acc);
         let reader_exited = Arc::clone(&exited);
         let reader_steers = Arc::clone(&steers_in_flight);
         tokio::spawn(async move {
@@ -586,7 +639,7 @@ impl PreparedPythonChild {
                             &bus,
                             &reader_btw,
                             &reader_in_turn,
-                            &reader_replay_thinking,
+                            &reader_replay_acc,
                             &reader_steers,
                         )
                         .await;
@@ -630,7 +683,7 @@ impl PreparedPythonChild {
             child: Mutex::new(child),
             bus_slot,
             worker_ref,
-            replay_thinking,
+            replay_acc,
             stderr_tail,
             exited,
             config_fp,
@@ -781,7 +834,7 @@ impl PythonAcpWorker {
         let mcp_servers = build_acp_mcp_servers(&prepared.home);
         let bus_slot = prepared.bus_slot;
         let worker_ref = prepared.worker_ref;
-        let replay_thinking = prepared.replay_thinking;
+        let replay_acc = prepared.replay_acc;
         let stderr_tail = prepared.stderr_tail;
 
         let worker = Arc::new(Self {
@@ -849,20 +902,9 @@ impl PythonAcpWorker {
         };
 
         if load_existing {
-            let leftover = std::mem::take(&mut *replay_thinking.lock().await);
-            if !leftover.is_empty() {
-                bus.emit(SessionEventKind::MessageCommitted {
-                    message: CommittedMessage {
-                        id: format!("hist-a-{}", uuid::Uuid::now_v7()),
-                        role: "assistant".to_owned(),
-                        text: String::new(),
-                        thinking: Some(leftover),
-                        timestamp_ms: now_unix_ms(),
-                        ..Default::default()
-                    },
-                })
-                .await;
-            }
+            let mut acc = replay_acc.lock().await;
+            flush_replay_user(&mut acc, &bus).await;
+            flush_replay_assistant(&mut acc, &bus).await;
         }
 
         apply_session_new_metadata(&open_resp, &bus).await;
@@ -988,6 +1030,7 @@ impl PythonAcpWorker {
         } else {
             text.clone()
         };
+        let msg_attachments = summarize_attachments(&attachments);
         self.bus
             .emit(SessionEventKind::MessageCommitted {
                 message: CommittedMessage {
@@ -995,6 +1038,7 @@ impl PythonAcpWorker {
                     role: "user".to_owned(),
                     text: display_text,
                     timestamp_ms: now_unix_ms(),
+                    attachments: msg_attachments,
                     ..Default::default()
                 },
             })
@@ -1412,7 +1456,7 @@ fn resolve_permission_outcome(decision: &str, params: &Value) -> Value {
     };
 
     match decision {
-        "allow_always" => find_option(&["allow_always", "allow_once"])
+        "allow_always" => find_option(&["allow_always"])
             .map(|option_id| json!({ "outcome": "selected", "optionId": option_id }))
             .unwrap_or_else(|| json!({ "outcome": "cancelled" })),
         // RM-11: allow / allow_once MUST NEVER fall back to allow_always.
@@ -1728,7 +1772,7 @@ async fn handle_acp_notification(
     bus: &SessionBus,
     btw_buffers: &Mutex<HashMap<String, String>>,
     in_turn: &AtomicBool,
-    replay_thinking: &Mutex<String>,
+    replay_acc: &Mutex<ReplayAccumulator>,
     steers: &SteersInFlight,
 ) {
     match method {
@@ -1748,18 +1792,75 @@ async fn handle_acp_notification(
 
             match kind {
                 "user_message_chunk" => {
-                    if update
+                    let is_steered = update
                         .pointer("/_meta/pi~1steered")
                         .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                        && let Some(steer_id) =
-                            update.pointer("/_meta/pi~1steerId").and_then(Value::as_str)
-                    {
+                        .unwrap_or(false);
+                    let steer_id = update
+                        .pointer("/_meta/pi~1steerId")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+
+                    if is_replay {
+                        let content_type = update
+                            .pointer("/content/type")
+                            .and_then(Value::as_str)
+                            .unwrap_or("text");
+                        let mut acc = replay_acc.lock().await;
+                        if content_type == "image" {
+                            let mime_type = update
+                                .pointer("/content/mimeType")
+                                .and_then(Value::as_str)
+                                .unwrap_or("image/png")
+                                .to_owned();
+                            let data = update
+                                .pointer("/content/data")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let att = MessageAttachment {
+                                kind: "image".to_owned(),
+                                mime_type,
+                                name: None,
+                                size_bytes: Some(approx_base64_size_bytes(data)),
+                            };
+                            if let Some(ref mut pending_user) = acc.pending_user {
+                                pending_user.attachments.push(att);
+                            } else {
+                                flush_replay_assistant(&mut acc, bus).await;
+                                acc.pending_user = Some(CommittedMessage {
+                                    id: format!("hist-u-{}", uuid::Uuid::now_v7()),
+                                    role: "user".to_owned(),
+                                    text: "[1 attachment(s)]".to_owned(),
+                                    timestamp_ms: now_unix_ms(),
+                                    steered: is_steered,
+                                    steer_id,
+                                    attachments: vec![att],
+                                    ..Default::default()
+                                });
+                            }
+                        } else if let Some(text) =
+                            update.pointer("/content/text").and_then(Value::as_str)
+                            && !text.is_empty()
+                        {
+                            flush_replay_user(&mut acc, bus).await;
+                            flush_replay_assistant(&mut acc, bus).await;
+                            acc.pending_user = Some(CommittedMessage {
+                                id: format!("hist-u-{}", uuid::Uuid::now_v7()),
+                                role: "user".to_owned(),
+                                text: text.to_owned(),
+                                timestamp_ms: now_unix_ms(),
+                                steered: is_steered,
+                                steer_id,
+                                ..Default::default()
+                            });
+                        }
+                    } else if is_steered && let Some(steer_id) = steer_id {
                         steer_finished(
                             steers,
                             bus,
                             SessionEventKind::SteerAnnounced {
-                                steer_id: steer_id.to_owned(),
+                                steer_id: steer_id.clone(),
                             },
                         )
                         .await;
@@ -1773,46 +1874,21 @@ async fn handle_acp_notification(
                                     text: text.to_owned(),
                                     timestamp_ms: now_unix_ms(),
                                     steered: true,
-                                    steer_id: Some(steer_id.to_owned()),
+                                    steer_id: Some(steer_id),
                                     ..Default::default()
                                 },
                             })
                             .await;
                         }
-                    } else if is_replay
-                        && let Some(text) = update.pointer("/content/text").and_then(Value::as_str)
-                        && !text.is_empty()
-                    {
-                        let leftover = std::mem::take(&mut *replay_thinking.lock().await);
-                        if !leftover.is_empty() {
-                            bus.emit(SessionEventKind::MessageCommitted {
-                                message: CommittedMessage {
-                                    id: format!("hist-a-{}", uuid::Uuid::now_v7()),
-                                    role: "assistant".to_owned(),
-                                    text: String::new(),
-                                    thinking: Some(leftover),
-                                    timestamp_ms: now_unix_ms(),
-                                    ..Default::default()
-                                },
-                            })
-                            .await;
-                        }
-                        bus.emit(SessionEventKind::MessageCommitted {
-                            message: CommittedMessage {
-                                id: format!("hist-u-{}", uuid::Uuid::now_v7()),
-                                role: "user".to_owned(),
-                                text: text.to_owned(),
-                                timestamp_ms: now_unix_ms(),
-                                ..Default::default()
-                            },
-                        })
-                        .await;
                     }
                 }
                 "agent_message_chunk" => {
                     if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
                         if is_replay {
-                            let thought = std::mem::take(&mut *replay_thinking.lock().await);
+                            let mut acc = replay_acc.lock().await;
+                            flush_replay_user(&mut acc, bus).await;
+                            let thought = std::mem::take(&mut acc.thinking);
+                            let tool_calls = std::mem::take(&mut acc.tool_calls);
                             bus.emit(SessionEventKind::MessageCommitted {
                                 message: CommittedMessage {
                                     id: format!("hist-a-{}", uuid::Uuid::now_v7()),
@@ -1820,6 +1896,7 @@ async fn handle_acp_notification(
                                     text: text.to_owned(),
                                     thinking: (!thought.is_empty()).then_some(thought),
                                     timestamp_ms: now_unix_ms(),
+                                    tool_calls,
                                     ..Default::default()
                                 },
                             })
@@ -1848,11 +1925,15 @@ async fn handle_acp_notification(
                 "agent_thought_chunk" => {
                     if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
                         if is_replay {
-                            let mut buf = replay_thinking.lock().await;
-                            if !buf.is_empty() {
-                                buf.push('\n');
+                            let mut acc = replay_acc.lock().await;
+                            flush_replay_user(&mut acc, bus).await;
+                            if !acc.tool_calls.is_empty() {
+                                flush_replay_assistant(&mut acc, bus).await;
                             }
-                            buf.push_str(text);
+                            if !acc.thinking.is_empty() {
+                                acc.thinking.push('\n');
+                            }
+                            acc.thinking.push_str(text);
                         } else if active_turn {
                             bus.emit(SessionEventKind::ThinkingDelta {
                                 delta: text.to_owned(),
@@ -1862,9 +1943,6 @@ async fn handle_acp_notification(
                     }
                 }
                 "tool_call" => {
-                    if is_replay || !active_turn {
-                        return;
-                    }
                     let id = update
                         .get("toolCallId")
                         .and_then(Value::as_str)
@@ -1881,6 +1959,28 @@ async fn handle_acp_notification(
                         .and_then(|m| m.get(zycode_protocol::ACP_TOOL_NAME_META))
                         .and_then(Value::as_str)
                         .map(str::to_owned);
+                    if is_replay {
+                        let mut acc = replay_acc.lock().await;
+                        flush_replay_user(&mut acc, bus).await;
+                        let status = update
+                            .get("status")
+                            .and_then(Value::as_str)
+                            .unwrap_or("completed")
+                            .to_owned();
+                        acc.tool_calls.push(ToolCallRecord {
+                            tool_call_id: id,
+                            title: name,
+                            tool_name,
+                            raw_input: update.get("rawInput").cloned(),
+                            status,
+                            started_at_ms: now_unix_ms(),
+                            ..Default::default()
+                        });
+                        return;
+                    }
+                    if !active_turn {
+                        return;
+                    }
                     bus.emit(SessionEventKind::ToolStart {
                         tool_call_id: id,
                         name,
@@ -1890,9 +1990,6 @@ async fn handle_acp_notification(
                     .await;
                 }
                 "tool_call_update" => {
-                    if is_replay || !active_turn {
-                        return;
-                    }
                     let id = update
                         .get("toolCallId")
                         .and_then(Value::as_str)
@@ -1902,14 +1999,73 @@ async fn handle_acp_notification(
                         .get("status")
                         .and_then(Value::as_str)
                         .unwrap_or("in_progress");
-                    // Output as the agents send it: a shell command's new output in
-                    // `_meta.terminal_output.data` (each update, the final one too); other
-                    // tools' text in the final `content`. A string `rawOutput` is the form of
-                    // older clients' tests.
                     let meta = update.get("_meta");
                     let terminal_data = meta
                         .and_then(|m| m.pointer("/terminal_output/data"))
                         .and_then(Value::as_str);
+                    if is_replay {
+                        let mut acc = replay_acc.lock().await;
+                        flush_replay_user(&mut acc, bus).await;
+                        let diffs = if status == "completed" {
+                            update
+                                .get("content")
+                                .map(|c| FileDiff::from_acp_content(c, MAX_DIFF_BYTES))
+                                .unwrap_or_default()
+                        } else {
+                            Vec::new()
+                        };
+                        let exit_code = meta
+                            .and_then(|m| m.pointer("/terminal_exit/exit_code"))
+                            .and_then(Value::as_i64);
+                        let output = terminal_data
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                update
+                                    .get("content")
+                                    .map(acp_content_text)
+                                    .filter(|t| !t.is_empty())
+                            })
+                            .or_else(|| {
+                                update
+                                    .get("rawOutput")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                            .unwrap_or_default();
+                        if let Some(rec) = acc
+                            .tool_calls
+                            .iter_mut()
+                            .find(|tc| tc.tool_call_id == id)
+                        {
+                            rec.status = status.to_owned();
+                            if exit_code.is_some() {
+                                rec.exit_code = exit_code;
+                            }
+                            if !diffs.is_empty() {
+                                rec.diffs = diffs;
+                            }
+                            if !output.is_empty() {
+                                rec.output = output;
+                            }
+                            rec.finished_at_ms = Some(now_unix_ms());
+                        } else {
+                            acc.tool_calls.push(ToolCallRecord {
+                                tool_call_id: id,
+                                title: "tool".to_owned(),
+                                status: status.to_owned(),
+                                exit_code,
+                                output,
+                                diffs,
+                                started_at_ms: now_unix_ms(),
+                                finished_at_ms: Some(now_unix_ms()),
+                                ..Default::default()
+                            });
+                        }
+                        return;
+                    }
+                    if !active_turn {
+                        return;
+                    }
                     let finished = status == "completed" || status == "failed";
                     let chunk = match terminal_data {
                         Some(data) => Some(data.to_owned()),
@@ -2128,6 +2284,7 @@ impl MockWorker {
                 status: SessionStatus::Busy,
             })
             .await;
+        let mock_attachments = summarize_attachments(&attachments);
         self.bus
             .emit(SessionEventKind::MessageCommitted {
                 message: CommittedMessage {
@@ -2139,6 +2296,7 @@ impl MockWorker {
                         format!("[{} attachment(s)]", attachments.len())
                     },
                     timestamp_ms: now_unix_ms(),
+                    attachments: mock_attachments,
                     ..Default::default()
                 },
             })
@@ -2724,7 +2882,7 @@ mod tests {
             bus,
             &Mutex::new(HashMap::new()),
             &AtomicBool::new(true),
-            &Mutex::new(String::new()),
+            &Mutex::new(ReplayAccumulator::default()),
             steers,
         )
         .await;
@@ -3157,6 +3315,18 @@ mod tests {
             resolve_permission_outcome("reject", &params),
             json!({ "outcome": "selected", "optionId": "dont-trust-project" })
         );
+
+        // Tool call with only allow_once MUST NOT silently downgrade allow_always to allow_once.
+        let tool_params = json!({
+            "options": [
+                { "optionId": "allow-once", "name": "Allow once", "kind": "allow_once" },
+                { "optionId": "reject-once", "name": "Reject", "kind": "reject_once" }
+            ]
+        });
+        assert_eq!(
+            resolve_permission_outcome("allow_always", &tool_params),
+            json!({ "outcome": "cancelled" })
+        );
     }
 
     #[test]
@@ -3202,5 +3372,110 @@ mod tests {
             envs.iter()
                 .any(|e| e["name"] == "API_TOKEN" && e["value"] == "tok-abc")
         );
+    }
+
+    #[tokio::test]
+    async fn replay_reconstructs_tool_cards_steered_badge_and_image_attachments() {
+        let bus = SessionBus::new(
+            "ep-replay".to_owned(),
+            zycode_protocol::SessionMeta {
+                session_id: "s-replay".to_owned(),
+                ..Default::default()
+            },
+            crate::session_bus::RingConfig::default(),
+        );
+        let btw = Mutex::new(HashMap::new());
+        let in_turn = AtomicBool::new(false);
+        let acc = Mutex::new(ReplayAccumulator::default());
+        let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+
+        let updates = vec![
+            json!({
+                "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": { "type": "text", "text": "check image" },
+                    "_meta": { "isReplay": true }
+                }
+            }),
+            json!({
+                "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": { "type": "image", "mimeType": "image/png", "data": "AAAA" },
+                    "_meta": { "isReplay": true }
+                }
+            }),
+            json!({
+                "update": {
+                    "sessionUpdate": "agent_thought_chunk",
+                    "content": { "type": "text", "text": "thinking 1" },
+                    "_meta": { "isReplay": true }
+                }
+            }),
+            json!({
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tc-1",
+                    "title": "echo hi",
+                    "status": "completed",
+                    "rawInput": { "command": "echo hi" },
+                    "_meta": { "isReplay": true, "pi/toolName": "bash" }
+                }
+            }),
+            json!({
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "tc-1",
+                    "status": "completed",
+                    "_meta": {
+                        "isReplay": true,
+                        "terminal_output": { "terminal_id": "tc-1", "data": "hi\n" },
+                        "terminal_exit": { "terminal_id": "tc-1", "exit_code": 0 }
+                    }
+                }
+            }),
+            json!({
+                "update": {
+                    "sessionUpdate": "user_message_chunk",
+                    "content": { "type": "text", "text": "also say bye" },
+                    "_meta": { "isReplay": true, "pi/steered": true, "pi/steerId": "st-1" }
+                }
+            }),
+            json!({
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "bye" },
+                    "_meta": { "isReplay": true }
+                }
+            }),
+        ];
+
+        for p in updates {
+            handle_acp_notification("session/update", &p, &bus, &btw, &in_turn, &acc, &steers)
+                .await;
+        }
+        {
+            let mut guard = acc.lock().await;
+            flush_replay_user(&mut guard, &bus).await;
+            flush_replay_assistant(&mut guard, &bus).await;
+        }
+
+        let snap = bus.snapshot().await;
+        assert_eq!(snap.committed_messages.len(), 4);
+        assert_eq!(snap.committed_messages[0].role, "user");
+        assert_eq!(snap.committed_messages[0].attachments.len(), 1);
+        assert_eq!(snap.committed_messages[0].attachments[0].mime_type, "image/png");
+
+        assert_eq!(snap.committed_messages[1].role, "assistant");
+        assert_eq!(snap.committed_messages[1].thinking.as_deref(), Some("thinking 1"));
+        assert_eq!(snap.committed_messages[1].tool_calls.len(), 1);
+        assert_eq!(snap.committed_messages[1].tool_calls[0].tool_name.as_deref(), Some("bash"));
+        assert_eq!(snap.committed_messages[1].tool_calls[0].exit_code, Some(0));
+
+        assert_eq!(snap.committed_messages[2].role, "user");
+        assert!(snap.committed_messages[2].steered);
+        assert_eq!(snap.committed_messages[2].steer_id.as_deref(), Some("st-1"));
+
+        assert_eq!(snap.committed_messages[3].role, "assistant");
+        assert_eq!(snap.committed_messages[3].text, "bye");
     }
 }

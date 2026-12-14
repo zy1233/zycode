@@ -1,6 +1,23 @@
-import { Scroll, signal, Text, View } from "nsh";
+import { effect, Scroll, signal, Text, View } from "nsh";
 import { Button, type DiffAnnotation, DiffView, type DiffViewRef, Input } from "nsh/base";
 import type { AdeStore } from "./store";
+
+function summarizeUnifiedDiffStats(patch: string): string {
+  if (!patch.trim()) return "no changes";
+  let added = 0;
+  let deleted = 0;
+  let hunks = 0;
+  for (const line of patch.split(/\r?\n/)) {
+    if (line.startsWith("@@")) {
+      hunks += 1;
+    } else if (line.startsWith("+") && !line.startsWith("+++")) {
+      added += 1;
+    } else if (line.startsWith("-") && !line.startsWith("---")) {
+      deleted += 1;
+    }
+  }
+  return `+${added} -${deleted} (${hunks} hunks)`;
+}
 
 interface ReviewNote {
   id: string;
@@ -29,6 +46,25 @@ export function DiffWorkbench(props: { store: AdeStore }) {
   const activePath = () => store.activeWorkspacePath();
   const status = () => store.gitStatus();
   const isTrusted = () => Boolean(activePath()) && !store.diffTrustBlocked();
+
+  effect(() => {
+    const patch = store.gitDiff();
+    if (!patch.trim()) {
+      statsText.set("no changes");
+      currentHunk.set(null);
+      return;
+    }
+    statsText.set(summarizeUnifiedDiffStats(patch));
+  });
+
+  effect(() => {
+    const isConn = store.connected();
+    const tab = store.activeTab();
+    const ws = store.activeWorkspacePath();
+    if (isConn && tab === "diff" && ws) {
+      void store.refreshGitState(ws);
+    }
+  });
 
   const jumpNextHunk = async () => {
     if (!diffRef) return;

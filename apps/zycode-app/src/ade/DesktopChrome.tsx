@@ -1,4 +1,4 @@
-import { appInfo, type JSX, keymap, platform, Scroll, signal, Text, View } from "nsh";
+import { appInfo, effect, type JSX, keymap, platform, Scroll, signal, Text, View } from "nsh";
 import {
   Button,
   Dialog,
@@ -486,8 +486,9 @@ const MENU_SECTION_LABELS = ["File", "Session", "Workspace", "Daemon", "View"] a
 export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopActions }) {
   const { store, actions } = props;
   const win = desktopAvailable ? currentWindow() : null;
-  const activeMenu = signal<string | null>(null);
   const isMac = platform.os === "macos";
+  let hoverSwitchedLabel: string | null = null;
+  let hoverSwitchedAt = 0;
 
   const sectionItems = (label: (typeof MENU_SECTION_LABELS)[number]): MenuItemEntry[] =>
     buildMenuSections(store, actions).find((s) => s.label === label)?.items ?? [];
@@ -528,10 +529,11 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
               class="flex-row items-center gap-0.5"
             >
               {MENU_SECTION_LABELS.map((label) => {
-                const isOpen = () => activeMenu() === label;
+                const isOpen = () => store.activeMenu() === label;
                 return (
                   <BaseMenu
                     open={isOpen()}
+                    closeOnPressOutside={false}
                     placement="bottom"
                     align="start"
                     offset={4}
@@ -541,14 +543,18 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
                     popupEndingClass={MENU_POPUP_ENDING}
                     onOpenChange={({ open }) => {
                       if (open) {
-                        activeMenu.set(label);
-                      } else if (activeMenu() === label) {
-                        activeMenu.set(null);
+                        store.activeMenu.set(label);
+                      } else if (store.activeMenu() === label) {
+                        if (hoverSwitchedLabel === label && Date.now() - hoverSwitchedAt < 300) {
+                          hoverSwitchedLabel = null;
+                          return;
+                        }
+                        store.activeMenu.set(null);
                       }
                     }}
                     onClose={() => {
-                      if (activeMenu() === label) {
-                        activeMenu.set(null);
+                      if (store.activeMenu() === label) {
+                        store.activeMenu.set(null);
                       }
                     }}
                     trigger={
@@ -557,8 +563,10 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
                         role="menuitem"
                         accessibilityLabel={`${label} menu`}
                         onMouseEnter={() => {
-                          if (activeMenu() !== null && activeMenu() !== label) {
-                            activeMenu.set(label);
+                          if (store.activeMenu() !== null && store.activeMenu() !== label) {
+                            hoverSwitchedLabel = label;
+                            hoverSwitchedAt = Date.now();
+                            store.activeMenu.set(label);
                           }
                         }}
                         class={
@@ -828,8 +836,16 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
 
   const close = () => {
     query.set("");
+    store.commandPaletteComposing.set(false);
     store.commandPaletteOpen.set(false);
   };
+
+  effect(() => {
+    if (!store.commandPaletteOpen()) {
+      query.set("");
+      store.commandPaletteComposing.set(false);
+    }
+  });
 
   const items = (): PaletteItem[] => {
     const base: PaletteItem[] = [
@@ -1012,6 +1028,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
           value={query()}
           placeholder="Search commands, views, sessions, or actions..."
           onChange={({ value }) => query.set(value)}
+          onCompositionChange={({ composing }) => store.commandPaletteComposing.set(composing)}
           onSubmit={() => {
             const first = items()[0];
             if (first) execute(first);

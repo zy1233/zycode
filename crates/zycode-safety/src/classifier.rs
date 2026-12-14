@@ -19,7 +19,7 @@
 //! of this call, and everything in them is JSON, so the text of a command cannot close a tag or
 //! pass for an order. Characters that cannot be seen are written as escapes.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -39,6 +39,7 @@ use crate::reasons::Reason;
 use crate::rules::Outcome;
 
 pub const MAX_OUTPUT_TOKENS: u64 = 16;
+pub const THINKING_RETRY_MAX_OUTPUT_TOKENS: u64 = 1024;
 /// The arguments of a call, as the JSON text that the model gets. A longer call is not cut: it
 /// asks. The model never judges a part of a command.
 pub const MAX_ARGS_CHARS: usize = 8192;
@@ -494,6 +495,7 @@ pub struct ModelClassifier {
     breaker: Mutex<Breaker>,
     flights: Mutex<HashMap<u64, CancellationToken>>,
     next_flight: AtomicU64,
+    thinking_headroom_models: Mutex<HashSet<(String, String, String)>>,
     stats: Mutex<ClassifierStats>,
 }
 
@@ -514,6 +516,7 @@ impl ModelClassifier {
             breaker: Mutex::new(Breaker::default()),
             flights: Mutex::new(HashMap::new()),
             next_flight: AtomicU64::new(0),
+            thinking_headroom_models: Mutex::new(HashSet::new()),
             stats: Mutex::new(ClassifierStats::default()),
         }
     }
@@ -653,6 +656,25 @@ impl ModelClassifier {
         (((self.clock)() - started).max(0.0) * 1000.0) as u64
     }
 
+    fn headroom_key(model: &Model) -> (String, String, String) {
+        (
+            model.provider.to_lowercase(),
+            model
+                .base_url
+                .as_deref()
+                .unwrap_or("")
+                .trim()
+                .trim_end_matches('/')
+                .to_lowercase(),
+            model.model_id.clone(),
+        )
+    }
+
+    fn hit_empty_length_cutoff(message: &AssistantMessage) -> bool {
+        message.stop_reason == StopReason::Length
+            && text_of(message).is_some_and(|text| text.is_empty())
+    }
+
     async fn ask_model(
         &self,
         target: &ModelTarget,
@@ -666,12 +688,29 @@ impl ModelClassifier {
         self.stats.lock().unwrap().calls += 1;
         let started = (self.clock)();
         let label = target.label.as_str();
-        let run = self.run(target, prompt, seconds, &flight, signal).await;
-        self.flights.lock().unwrap().remove(&key);
-        // The request ends here whatever happened: the stream sees its signal.
-        flight.cancel();
-        let message = match run {
+        let model_key = Self::headroom_key(&target.model);
+        let max_tokens = if self
+            .thinking_headroom_models
+            .lock()
+            .unwrap()
+            .contains(&model_key)
+        {
+            THINKING_RETRY_MAX_OUTPUT_TOKENS
+        } else {
+            MAX_OUTPUT_TOKENS
+        };
+        let run = self
+            .run(target, prompt.clone(), seconds, max_tokens, &flight, signal)
+            .await;
+
+        let mut tokens_in = 0u64;
+        let mut tokens_out = 0u64;
+        let mut cost = 0.0f64;
+
+        let mut message = match run {
             Run::Timeout => {
+                self.flights.lock().unwrap().remove(&key);
+                flight.cancel();
                 self.failed("it did not answer in time");
                 return ModelAnswer::ask(
                     Reason::CheckerUnavailable,
@@ -682,6 +721,8 @@ impl ModelClassifier {
                 .called(label, self.ms(started));
             }
             Run::Cancelled => {
+                self.flights.lock().unwrap().remove(&key);
+                flight.cancel();
                 self.stats.lock().unwrap().cancelled += 1;
                 let mut answer = ModelAnswer::ask(
                     Reason::CheckerUnavailable,
@@ -694,6 +735,8 @@ impl ModelClassifier {
                 return answer;
             }
             Run::Failed | Run::Done(None) => {
+                self.flights.lock().unwrap().remove(&key);
+                flight.cancel();
                 tracing::warn!("the model step of Auto got an error");
                 self.failed("the request failed");
                 return ModelAnswer::ask(
@@ -706,14 +749,88 @@ impl ModelClassifier {
             }
             Run::Done(Some(message)) => *message,
         };
-        let tokens_in = message.usage.input;
-        let tokens_out = message.usage.output;
-        let cost = message.usage.cost.total;
-        let cost = if cost.is_finite() && cost > 0.0 {
-            cost
-        } else {
-            0.0
-        };
+
+        tokens_in += message.usage.input;
+        tokens_out += message.usage.output;
+        if message.usage.cost.total.is_finite() && message.usage.cost.total > 0.0 {
+            cost += message.usage.cost.total;
+        }
+
+        if max_tokens == MAX_OUTPUT_TOKENS && Self::hit_empty_length_cutoff(&message) {
+            self.thinking_headroom_models
+                .lock()
+                .unwrap()
+                .insert(model_key);
+            let elapsed = ((self.clock)() - started).max(0.0);
+            let remaining = seconds - elapsed;
+            if remaining > 0.2 && !flight.is_cancelled() && !signal.is_cancelled() {
+                match self
+                    .run(
+                        target,
+                        prompt,
+                        remaining,
+                        THINKING_RETRY_MAX_OUTPUT_TOKENS,
+                        &flight,
+                        signal,
+                    )
+                    .await
+                {
+                    Run::Timeout => {
+                        self.flights.lock().unwrap().remove(&key);
+                        flight.cancel();
+                        self.failed("it did not answer in time");
+                        return ModelAnswer::ask(
+                            Reason::CheckerUnavailable,
+                            "model.timeout",
+                            "error",
+                            true,
+                        )
+                        .called(label, self.ms(started));
+                    }
+                    Run::Cancelled => {
+                        self.flights.lock().unwrap().remove(&key);
+                        flight.cancel();
+                        self.stats.lock().unwrap().cancelled += 1;
+                        let mut answer = ModelAnswer::ask(
+                            Reason::CheckerUnavailable,
+                            "model.cancelled",
+                            "error",
+                            false,
+                        )
+                        .called(label, self.ms(started));
+                        answer.cancelled = true;
+                        return answer;
+                    }
+                    Run::Failed | Run::Done(None) => {
+                        self.flights.lock().unwrap().remove(&key);
+                        flight.cancel();
+                        tracing::warn!("the model step of Auto got an error");
+                        self.failed("the request failed");
+                        return ModelAnswer::ask(
+                            Reason::CheckerUnavailable,
+                            "model.request_failed",
+                            "error",
+                            true,
+                        )
+                        .called(label, self.ms(started));
+                    }
+                    Run::Done(Some(retry_msg)) => {
+                        tokens_in += retry_msg.usage.input;
+                        tokens_out += retry_msg.usage.output;
+                        if retry_msg.usage.cost.total.is_finite()
+                            && retry_msg.usage.cost.total > 0.0
+                        {
+                            cost += retry_msg.usage.cost.total;
+                        }
+                        message = *retry_msg;
+                    }
+                }
+            }
+        }
+
+        self.flights.lock().unwrap().remove(&key);
+        // The request ends here whatever happened: the stream sees its signal.
+        flight.cancel();
         let latency = self.ms(started);
         {
             let mut stats = self.stats.lock().unwrap();
@@ -745,12 +862,24 @@ impl ModelClassifier {
                 true,
             ));
         }
+        let text = text_of(&message);
         let parsed = if message.stop_reason == StopReason::Stop {
-            parse_answer(text_of(&message).as_deref())
+            parse_answer(text.as_deref())
         } else {
             None
         };
         let Some(parsed) = parsed else {
+            let has_thinking = message
+                .content
+                .iter()
+                .any(|b| matches!(b, ContentBlock::Thinking { .. }));
+            tracing::warn!(
+                stop = ?message.stop_reason,
+                tokens_out,
+                has_thinking,
+                text_len = text.as_ref().map(String::len),
+                "the model step of Auto returned an unreadable answer"
+            );
             self.failed("its answer was not valid");
             return counted(ModelAnswer::ask(
                 Reason::CheckerUnreadable,
@@ -788,11 +917,17 @@ impl ModelClassifier {
         target: &ModelTarget,
         prompt: String,
         seconds: f64,
+        max_tokens: u64,
         flight: &CancellationToken,
         signal: &CancellationToken,
     ) -> Run {
-        let work = std::panic::AssertUnwindSafe(stream_answer(target, prompt, flight.clone()))
-            .catch_unwind();
+        let work = std::panic::AssertUnwindSafe(stream_answer(
+            target,
+            prompt,
+            max_tokens,
+            flight.clone(),
+        ))
+        .catch_unwind();
         let outcome = tokio::select! {
             biased;
             _ = flight.cancelled() => Run::Cancelled,
@@ -813,6 +948,7 @@ impl ModelClassifier {
 async fn stream_answer(
     target: &ModelTarget,
     prompt: String,
+    max_tokens: u64,
     signal: CancellationToken,
 ) -> Option<AssistantMessage> {
     let mut model = target.model.clone();
@@ -824,7 +960,7 @@ async fn stream_answer(
         reasoning: None,
         max_retries: 0,
         temperature: Some(0.0),
-        max_tokens: Some(MAX_OUTPUT_TOKENS),
+        max_tokens: Some(max_tokens),
         response_schema: None,
     };
     let context = LlmContext {
@@ -832,6 +968,8 @@ async fn stream_answer(
         messages: vec![Message::User(UserMessage {
             content: UserContent::Blocks(vec![ContentBlock::text(prompt)]),
             timestamp: now_ms(),
+            steered: None,
+            steer_id: None,
         })],
         tools: Vec::new(),
     };

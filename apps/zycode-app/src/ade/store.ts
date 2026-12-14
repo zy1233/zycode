@@ -84,6 +84,9 @@ export function createAdeStore() {
 
   const activeTab = signal<AdeTab>("chat");
   const commandPaletteOpen = signal(false);
+  const commandPaletteComposing = signal(false);
+  const activeMenu = signal<string | null>(null);
+  const btwComposing = signal(false);
   const connected = signal(false);
   const connecting = signal(false);
   const connectionError = signal<string | null>(null);
@@ -160,6 +163,27 @@ export function createAdeStore() {
   // Frame-coalesced snapshot updates so high-rate streaming deltas never thrash layout.
   const pendingSnapshots = new Map<string, SessionStateSnapshot>();
   let flushScheduled = false;
+  let gitRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearGitRefreshTimer = () => {
+    if (gitRefreshTimer !== null) {
+      clearTimeout(gitRefreshTimer);
+      gitRefreshTimer = null;
+    }
+  };
+
+  const scheduleTrustedGitRefresh = () => {
+    const target = activeWorkspacePath();
+    if (!connected() || !target || !workspaceTrustedAt(target)) return;
+    clearGitRefreshTimer();
+    gitRefreshTimer = setTimeout(() => {
+      gitRefreshTimer = null;
+      const currentTarget = activeWorkspacePath();
+      if (connected() && currentTarget && workspaceTrustedAt(currentTarget)) {
+        void refreshGitState(currentTarget);
+      }
+    }, 250);
+  };
 
   const flushSnapshots = () => {
     flushScheduled = false;
@@ -263,6 +287,24 @@ export function createAdeStore() {
       ev.type === "steer_announced" ||
       ev.type === "steer_cleared";
 
+    if (msg.session_id === activeSessionId()) {
+      if (
+        ev.type === "steer_announced" ||
+        ev.type === "steer_cleared" ||
+        ev.type === "turn_finished" ||
+        (ev.type === "session_status_changed" && ev.status === "idle")
+      ) {
+        lastSteerStatus.set(null);
+      }
+    }
+
+    if (
+      ev.type === "turn_finished" ||
+      (ev.type === "tool_end" && ((ev.diffs?.length ?? 0) > 0 || activeTab() === "diff"))
+    ) {
+      scheduleTrustedGitRefresh();
+    }
+
     scheduleSnapshot(msg.session_id, msg.snapshot, immediate);
 
     if (msg.kind === "gap") {
@@ -354,7 +396,9 @@ export function createAdeStore() {
         current ? current.snapshot_seq : null,
       );
       const parsed = JSON.parse(raw) as AttachPayload;
-      scheduleSnapshot(sessionId, parsed.snapshot, true);
+      if (parsed.snapshot) {
+        scheduleSnapshot(sessionId, parsed.snapshot, true);
+      }
     } catch (err) {
       pushLog(`attach ${sessionId} failed: ${errorMessage(err)}`);
     }
@@ -461,6 +505,7 @@ export function createAdeStore() {
     if (params?.home !== undefined) homeOverride.set(params.home);
     if (params?.mockEngine !== undefined) mockMode.set(params.mockEngine);
 
+    const prevEpoch = daemonEpoch();
     try {
       const fn = forceDrain ? native.connectForceDrain.bind(native) : native.connect.bind(native);
       const raw = await fn(
@@ -490,6 +535,42 @@ export function createAdeStore() {
         refreshMcpServers(),
         refreshSkills(),
       ]);
+      const liveIds = new Set(sessions().map((s) => s.session_id));
+      if (prevEpoch && prevEpoch !== hs.daemon_epoch) {
+        batch(() => {
+          snapshots.update((prev) => {
+            const next: Record<string, SessionStateSnapshot> = {};
+            for (const [sid, snap] of Object.entries(prev)) {
+              if (liveIds.has(sid)) next[sid] = snap;
+            }
+            return next;
+          });
+          olderMessages.update((prev) => {
+            const next: Record<string, CommittedMessage[]> = {};
+            for (const [sid, msgs] of Object.entries(prev)) {
+              if (liveIds.has(sid)) next[sid] = msgs;
+            }
+            return next;
+          });
+          historyPageMeta.update((prev) => {
+            const next: typeof prev = {};
+            for (const [sid, meta] of Object.entries(prev)) {
+              if (liveIds.has(sid)) next[sid] = meta;
+            }
+            return next;
+          });
+        });
+      }
+      const curSid = activeSessionId();
+      if (curSid && liveIds.has(curSid)) {
+        await reattachSession(curSid);
+      } else if (curSid && !liveIds.has(curSid)) {
+        const nextSid = sessions()[0]?.session_id ?? "";
+        activeSessionId.set(nextSid);
+        if (nextSid) {
+          await reattachSession(nextSid);
+        }
+      }
       if (activeWorkspacePath()) {
         await refreshGitState(activeWorkspacePath());
       }
@@ -516,13 +597,14 @@ export function createAdeStore() {
   };
 
   const disconnectDaemon = () => {
+    clearGitRefreshTimer();
     native.disconnect();
     batch(() => {
       connected.set(false);
       daemonEpoch.set("");
       daemonEngine.set("");
       daemonStatus.set(null);
-      historySessions.set([]);
+      lastSteerStatus.set(null);
     });
     pushLog("disconnected from daemon (daemon stays alive per RM-2)");
   };
@@ -565,7 +647,7 @@ export function createAdeStore() {
     try {
       await native.workspaceRemove(path);
       await refreshWorkspaces();
-      if (activeWorkspacePath() === path) {
+      if (normalizePathForCompare(activeWorkspacePath()) === normalizePathForCompare(path)) {
         const remaining = workspaces();
         const nextPath = remaining[0]?.path ?? "";
         activeWorkspacePath.set(nextPath);
@@ -594,7 +676,7 @@ export function createAdeStore() {
       await refreshWorkspaces();
       refreshEnvInfo();
       pushLog(`project trust updated: ${path} -> trusted=${trusted}`);
-      if (activeWorkspacePath() === path) {
+      if (normalizePathForCompare(activeWorkspacePath()) === normalizePathForCompare(path)) {
         await Promise.all([refreshGitState(path), refreshSkills(path)]);
       }
     } catch (err) {
@@ -756,6 +838,23 @@ export function createAdeStore() {
   const removeWorktree = async (worktreePath: string, force = false) => {
     const root = activeWorkspacePath();
     if (!connected() || !root) return;
+    const wt = worktrees().find(
+      (w) => normalizePathForCompare(w.path) === normalizePathForCompare(worktreePath),
+    );
+    const branchNote = wt?.branch
+      ? ` Branch "${wt.branch}" will be kept.`
+      : " The Git branch will be kept.";
+    const confirm = await AlertDialog.show({
+      title: "Remove Git Worktree?",
+      description: `Remove worktree directory "${worktreePath}"${force ? " (uncommitted changes inside it will be discarded)" : ""}?${branchNote}`,
+      actions: [
+        { id: "cancel", label: "Cancel", role: "cancel" },
+        { id: "remove", label: "Remove Worktree", role: "destructive" },
+      ],
+      closeOnEscape: true,
+      closeOnBackdropPress: false,
+    });
+    if (confirm.action !== "remove") return;
     try {
       await native.workspaceWorktreeRemove(root, worktreePath, force);
       pushLog(`removed worktree ${worktreePath}`);
@@ -788,6 +887,7 @@ export function createAdeStore() {
     if (pendingCreateSession) {
       return pendingCreateSession;
     }
+    lastSteerStatus.set(null);
     sessionError.set(null);
     creatingSession.set(true);
     const cwd = cwdOverride ?? (activeWorkspacePath() || ZycodeEnv.currentDir());
@@ -853,6 +953,7 @@ export function createAdeStore() {
     try {
       const ok = await native.closeSession(sessionId);
       await Promise.all([refreshSessions(), refreshDaemonStatus(), refreshSessionHistory()]);
+      lastSteerStatus.set(null);
       batch(() => {
         snapshots.update((prev) => {
           const next = { ...prev };
@@ -893,6 +994,7 @@ export function createAdeStore() {
     if (confirm.action !== "delete") return false;
     try {
       const ok = await native.deleteSession(sessionId);
+      lastSteerStatus.set(null);
       await Promise.all([refreshSessions(), refreshSessionHistory(), refreshDaemonStatus()]);
       batch(() => {
         snapshots.update((prev) => {
@@ -924,6 +1026,7 @@ export function createAdeStore() {
     if (loadingSessionId() === item.session_id) {
       return item.session_id;
     }
+    lastSteerStatus.set(null);
     sessionError.set(null);
     loadingSessionId.set(item.session_id);
     try {
@@ -950,6 +1053,7 @@ export function createAdeStore() {
   };
 
   const selectSession = async (sessionId: string) => {
+    lastSteerStatus.set(null);
     activeSessionId.set(sessionId);
     await reattachSession(sessionId);
   };
@@ -1171,6 +1275,15 @@ export function createAdeStore() {
       ]);
       pushLog(`approval ${requestId}: decision=${resp.decision} claimed=${resp.claimed}`);
       await refreshDaemonStatus();
+      if (
+        toolName === "project_trust" &&
+        (decision === "allow_always" || decision === ("trust-project" as string))
+      ) {
+        await refreshWorkspaces();
+        if (activeWorkspacePath() && workspaceTrustedAt(activeWorkspacePath())) {
+          await Promise.all([refreshGitState(), refreshSkills()]);
+        }
+      }
       return resp;
     } catch (err) {
       pushLog(`approval respond error: ${errorMessage(err)}`);
@@ -1240,6 +1353,17 @@ export function createAdeStore() {
 
   const readImageAttachment = (filePath: string): PromptAttachment => {
     return JSON.parse(ZycodeEnv.readImageFileBase64(filePath)) as PromptAttachment;
+  };
+
+  const pickImageAttachments = async (): Promise<PromptAttachment[] | null> => {
+    try {
+      const pickFn = (ZycodeEnv as { pickImageFiles?: () => Promise<string> }).pickImageFiles;
+      if (typeof pickFn !== "function") return null;
+      const raw = await pickFn();
+      return JSON.parse(raw) as PromptAttachment[];
+    } catch {
+      return null;
+    }
   };
 
   const bootstrapSandboxDemo = async () => {
@@ -1322,8 +1446,8 @@ export function createAdeStore() {
     workspaceTrustedAt(activeSnapshot()?.session_meta.cwd || activeWorkspacePath());
 
   const activeWorkspace = (): WorkspaceRecord | null => {
-    const target = activeWorkspacePath();
-    return workspaces().find((w) => w.path === target) ?? null;
+    const target = normalizePathForCompare(activeWorkspacePath());
+    return workspaces().find((w) => normalizePathForCompare(w.path) === target) ?? null;
   };
 
   const allPendingApprovals = (): PendingApproval[] => {
@@ -1582,6 +1706,7 @@ export function createAdeStore() {
   };
 
   const shutdownDaemonForAppExit = async (force = false) => {
+    clearGitRefreshTimer();
     try {
       const drained = await native.shutdownForAppExit(force);
       batch(() => {
@@ -1589,7 +1714,7 @@ export function createAdeStore() {
         daemonEpoch.set("");
         daemonEngine.set("");
         daemonStatus.set(null);
-        historySessions.set([]);
+        lastSteerStatus.set(null);
       });
       return drained;
     } catch {
@@ -1625,6 +1750,9 @@ export function createAdeStore() {
   return {
     activeTab,
     commandPaletteOpen,
+    commandPaletteComposing,
+    activeMenu,
+    btwComposing,
     connected,
     connecting,
     connectionError,
@@ -1646,6 +1774,7 @@ export function createAdeStore() {
     configActionError,
     workspaces,
     activeWorkspacePath,
+    normalizePathForCompare,
     activeWorkspace,
     activeSessionWorkspaceTrusted,
     worktrees,
@@ -1742,6 +1871,7 @@ export function createAdeStore() {
     openActiveWorkspaceTerminal,
     copyTextToClipboard,
     readImageAttachment,
+    pickImageAttachments,
     bootstrapSandboxDemo,
     bootstrapPythonSandbox,
   };

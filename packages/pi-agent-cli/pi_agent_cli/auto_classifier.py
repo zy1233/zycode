@@ -54,6 +54,7 @@ from pi_agent_core.types import LlmContext, Model, StreamFn, StreamOptions
 logger = logging.getLogger(__name__)
 
 MAX_OUTPUT_TOKENS = 16
+THINKING_RETRY_MAX_OUTPUT_TOKENS = 1024
 # The arguments of a call, as the JSON text that the model gets. A longer call is not cut: it
 # asks. The model never judges a part of a command.
 MAX_ARGS_CHARS = 8192
@@ -428,6 +429,7 @@ class ModelClassifier:
         self._failures = 0
         self._open_until: float | None = None
         self._flights: set[_Flight] = set()
+        self._thinking_headroom_models: set[tuple[str, str, str]] = set()
         self.stats = ClassifierStats()
 
     # ---- the circuit breaker
@@ -509,14 +511,61 @@ class ModelClassifier:
             return _ask(Reason.CHECKER_UNAVAILABLE, "model.no_model", failure=True)
         return await self._ask_model(target, prompt)
 
+    @staticmethod
+    def _headroom_key(model: Model) -> tuple[str, str, str]:
+        return (
+            (model.provider or "").lower(),
+            (model.base_url or "").strip().rstrip("/").lower(),
+            model.model_id,
+        )
+
+    @staticmethod
+    def _hit_empty_length_cutoff(message: Any) -> bool:
+        return getattr(message, "stopReason", None) == "length" and _text_of(message) == ""
+
     async def _ask_model(self, target: ModelTarget, prompt: str) -> ModelAnswer:
         flight = _Flight()
         self._flights.add(flight)
         self.stats.calls += 1
         started = self._clock()
         label = target.label
+        key = self._headroom_key(target.model)
+        timeout_budget = self._seconds()
+        max_tokens = (
+            THINKING_RETRY_MAX_OUTPUT_TOKENS
+            if key in self._thinking_headroom_models
+            else MAX_OUTPUT_TOKENS
+        )
+        tokens_in = 0
+        tokens_out = 0
+        cost = 0.0
         try:
-            message = await self._run(target, prompt, flight)
+            message = await self._run(
+                target, prompt, flight, max_tokens=max_tokens, timeout=timeout_budget
+            )
+            usage = getattr(message, "usage", None)
+            tokens_in += _whole(getattr(usage, "input", 0))
+            tokens_out += _whole(getattr(usage, "output", 0))
+            cost += _money(getattr(getattr(usage, "cost", None), "total", 0.0))
+
+            if max_tokens == MAX_OUTPUT_TOKENS and self._hit_empty_length_cutoff(message):
+                self._thinking_headroom_models.add(key)
+                remaining = timeout_budget - max(self._clock() - started, 0.0)
+                if remaining > 0.2 and not flight.cancelled:
+                    self._flights.discard(flight)
+                    flight = _Flight()
+                    self._flights.add(flight)
+                    message = await self._run(
+                        target,
+                        prompt,
+                        flight,
+                        max_tokens=THINKING_RETRY_MAX_OUTPUT_TOKENS,
+                        timeout=remaining,
+                    )
+                    usage2 = getattr(message, "usage", None)
+                    tokens_in += _whole(getattr(usage2, "input", 0))
+                    tokens_out += _whole(getattr(usage2, "output", 0))
+                    cost += _money(getattr(getattr(usage2, "cost", None), "total", 0.0))
         except TimeoutError:
             self._failed("it did not answer in time")
             return _ask(
@@ -550,10 +599,6 @@ class ModelClassifier:
             )
         finally:
             self._flights.discard(flight)
-        usage = getattr(message, "usage", None)
-        tokens_in = _whole(getattr(usage, "input", 0))
-        tokens_out = _whole(getattr(usage, "output", 0))
-        cost = _money(getattr(getattr(usage, "cost", None), "total", 0.0))
         latency = self._ms(started)
         self.stats.tokens_in += tokens_in
         self.stats.tokens_out += tokens_out
@@ -573,8 +618,22 @@ class ModelClassifier:
             logger.warning("The model step of Auto got no answer (stop reason %s)", stop)
             self._failed("the request failed")
             return _ask(Reason.CHECKER_UNAVAILABLE, "model.request_failed", failure=True, **counted)
-        parsed = parse_answer(_text_of(message)) if stop == "stop" else None
+        text = _text_of(message)
+        parsed = parse_answer(text) if stop == "stop" else None
         if parsed is None:
+            content = getattr(message, "content", None)
+            has_thinking = isinstance(content, list) and any(
+                (b.get("type") if isinstance(b, dict) else getattr(b, "type", None)) == "thinking"
+                for b in content
+            )
+            logger.warning(
+                "The model step of Auto returned an unreadable answer "
+                "(stop=%s tokens_out=%s has_thinking=%s text_len=%s)",
+                stop,
+                tokens_out,
+                has_thinking,
+                len(text) if text is not None else None,
+            )
             self._failed("its answer was not valid")
             return _ask(Reason.CHECKER_UNREADABLE, "model.unparseable", failure=True, **counted)
         self._succeeded()
@@ -595,15 +654,24 @@ class ModelClassifier:
     def _ms(self, started: float) -> int:
         return int(max(self._clock() - started, 0.0) * 1000)
 
-    async def _run(self, target: ModelTarget, prompt: str, flight: _Flight) -> Any:
+    async def _run(
+        self,
+        target: ModelTarget,
+        prompt: str,
+        flight: _Flight,
+        *,
+        max_tokens: int = MAX_OUTPUT_TOKENS,
+        timeout: float | None = None,
+    ) -> Any:
         """The final message of the request. ``TimeoutError`` when it takes too long, and
         ``_Cancelled`` when ``cancel`` ended it. The request is also ended when the caller is
         cancelled: it never runs on after this returns."""
-        work = asyncio.ensure_future(self._stream(target, prompt, flight))
+        work = asyncio.ensure_future(self._stream(target, prompt, flight, max_tokens=max_tokens))
         stop = asyncio.ensure_future(flight.signal.wait_aborted())
+        wait_timeout = self._seconds() if timeout is None else timeout
         try:
             done, _ = await asyncio.wait(
-                {work, stop}, timeout=self._seconds(), return_when=asyncio.FIRST_COMPLETED
+                {work, stop}, timeout=wait_timeout, return_when=asyncio.FIRST_COMPLETED
             )
             if flight.cancelled:
                 raise _Cancelled
@@ -620,7 +688,14 @@ class ModelClassifier:
             for task in left:
                 task.add_done_callback(_forget)
 
-    async def _stream(self, target: ModelTarget, prompt: str, flight: _Flight) -> Any:
+    async def _stream(
+        self,
+        target: ModelTarget,
+        prompt: str,
+        flight: _Flight,
+        *,
+        max_tokens: int = MAX_OUTPUT_TOKENS,
+    ) -> Any:
         model = dataclasses.replace(target.model, reasoning=False)
         api_key = None
         if target.get_api_key is not None:
@@ -633,7 +708,7 @@ class ModelClassifier:
             reasoning="off",
             max_retries=0,
             temperature=0.0,
-            max_tokens=MAX_OUTPUT_TOKENS,
+            max_tokens=max_tokens,
         )
         context = LlmContext(
             system_prompt=POLICY,

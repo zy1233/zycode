@@ -183,6 +183,10 @@ pub struct UserMessage {
     pub content: UserContent,
     #[serde(default = "now_ms")]
     pub timestamp: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steered: Option<bool>,
+    #[serde(default, rename = "steerId", skip_serializing_if = "Option::is_none")]
+    pub steer_id: Option<String>,
 }
 
 impl UserMessage {
@@ -190,6 +194,8 @@ impl UserMessage {
         Self {
             content: UserContent::Blocks(vec![ContentBlock::text(text)]),
             timestamp: now_ms(),
+            steered: None,
+            steer_id: None,
         }
     }
 }

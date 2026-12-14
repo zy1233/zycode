@@ -91,6 +91,8 @@ class UserMessage(BaseModel):
     role: Literal["user"] = "user"
     content: str | list[TextContent | ImageContent]
     timestamp: int = Field(default_factory=_now_ms)
+    steered: bool | None = None
+    steerId: str | None = None
 
 
 class AssistantMessage(BaseModel):

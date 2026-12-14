@@ -240,6 +240,8 @@ fn text_user(text: String, timestamp: i64) -> Message {
     Message::User(zycode_core::UserMessage {
         content: zycode_core::UserContent::Blocks(vec![zycode_core::ContentBlock::text(text)]),
         timestamp,
+        steered: None,
+        steer_id: None,
     })
 }
 
@@ -273,6 +275,8 @@ pub fn convert_to_llm(messages: &[ContextMessage]) -> Vec<Message> {
                 out.push(Message::User(zycode_core::UserMessage {
                     content: zycode_core::UserContent::Blocks(content),
                     timestamp: *timestamp,
+                    steered: None,
+                    steer_id: None,
                 }));
             }
             ContextMessage::Other(_) => {}

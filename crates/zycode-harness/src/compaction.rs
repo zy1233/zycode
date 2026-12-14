@@ -695,6 +695,8 @@ pub async fn compact_preparation(
         messages: vec![Message::User(UserMessage {
             content: UserContent::Blocks(vec![ContentBlock::text(prompt)]),
             timestamp: chrono::Utc::now().timestamp_millis(),
+            steered: None,
+            steer_id: None,
         })],
         tools: Vec::new(),
     };

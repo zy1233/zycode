@@ -1426,3 +1426,31 @@ async def test_stdio_wire_capabilities_steer_and_btw(tmp_path: Path):
         assert deltas == "Hello from mock"
         assert any(p.get("kind") == "done" for p in btw_notifs)
         assert list((tmp_path / "sessions").glob("*.jsonl")) == []
+
+
+def test_project_message_replay_preserves_steered_meta_and_user_images() -> None:
+    from pi_agent_cli.events import project_message_replay
+
+    steered_msg = UserMessage(
+        content=[
+            {"type": "text", "text": "steer me"},
+            {"type": "image", "mimeType": "image/png", "data": "AAAA"},
+        ],
+        steered=True,
+        steerId="st-replay-1",
+    )
+    updates = list(project_message_replay(steered_msg))
+    assert len(updates) == 2
+    assert updates[0].session_update == "user_message_chunk"
+    assert updates[0].field_meta == {
+        "isReplay": True,
+        "pi/steered": True,
+        "pi/steerId": "st-replay-1",
+    }
+    assert updates[1].session_update == "user_message_chunk"
+    assert getattr(updates[1].content, "type", None) == "image"
+    assert updates[1].field_meta == {
+        "isReplay": True,
+        "pi/steered": True,
+        "pi/steerId": "st-replay-1",
+    }

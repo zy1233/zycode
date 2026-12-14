@@ -382,7 +382,7 @@ pub struct ComputerUseConfigResult {
 }
 
 /// Model configuration entry (`[model]` or `[[models]]`) in `<home>/agent.toml`.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ModelEntryConfig {
     pub id: String,
@@ -402,6 +402,8 @@ pub struct ModelEntryConfig {
     pub replay_reasoning: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supports_images: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_chunk_timeout_seconds: Option<f64>,
 }
 
 /// `[skills]` section summary in `<home>/agent.toml`.
@@ -1915,19 +1917,56 @@ pub fn read_persisted_session_messages(
             .unwrap_or(0);
         if role == "user" {
             let text = extract_user_message_text(msg);
-            if !text.is_empty() {
+            let mut attachments = Vec::new();
+            if let Some(blocks) = msg.get("content").and_then(serde_json::Value::as_array) {
+                for b in blocks {
+                    if b.get("type").and_then(serde_json::Value::as_str) == Some("image") {
+                        let mime_type = b
+                            .get("mimeType")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("image/png")
+                            .to_owned();
+                        let data = b.get("data").and_then(serde_json::Value::as_str).unwrap_or("");
+                        let size_bytes = ((data.trim().trim_end_matches('=').len() * 3) / 4) as u64;
+                        attachments.push(crate::MessageAttachment {
+                            kind: "image".to_owned(),
+                            mime_type,
+                            name: None,
+                            size_bytes: Some(size_bytes),
+                        });
+                    }
+                }
+            }
+            let steered = msg
+                .get("steered")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let steer_id = msg
+                .get("steerId")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            if !text.is_empty() || !attachments.is_empty() {
+                let display_text = if text.is_empty() {
+                    format!("[{} attachment(s)]", attachments.len())
+                } else {
+                    text
+                };
                 messages.push(crate::CommittedMessage {
                     id,
                     role: "user".to_owned(),
-                    text,
+                    text: display_text,
                     thinking: None,
                     timestamp_ms,
+                    steered,
+                    steer_id,
+                    attachments,
                     ..Default::default()
                 });
             }
         } else if role == "assistant" {
             let mut text_parts = Vec::new();
             let mut thinking_parts = Vec::new();
+            let mut tool_calls = Vec::new();
             if let Some(blocks) = msg.get("content").and_then(serde_json::Value::as_array) {
                 for b in blocks {
                     match b.get("type").and_then(serde_json::Value::as_str) {
@@ -1945,6 +1984,27 @@ pub fn read_persisted_session_messages(
                                 thinking_parts.push(t);
                             }
                         }
+                        Some("toolCall") => {
+                            let tc_id = b
+                                .get("id")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("tool")
+                                .to_owned();
+                            let tc_name = b
+                                .get("name")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("tool")
+                                .to_owned();
+                            tool_calls.push(crate::ToolCallRecord {
+                                tool_call_id: tc_id,
+                                title: tc_name.clone(),
+                                tool_name: Some(tc_name),
+                                raw_input: b.get("arguments").cloned(),
+                                status: "completed".to_owned(),
+                                started_at_ms: timestamp_ms,
+                                ..Default::default()
+                            });
+                        }
                         _ => {}
                     }
                 }
@@ -1955,15 +2015,67 @@ pub fn read_persisted_session_messages(
             } else {
                 Some(thinking_parts.join("\n"))
             };
-            if !text.is_empty() || thinking.is_some() {
+            if !text.is_empty() || thinking.is_some() || !tool_calls.is_empty() {
                 messages.push(crate::CommittedMessage {
                     id,
                     role: "assistant".to_owned(),
                     text,
                     thinking,
                     timestamp_ms,
+                    tool_calls,
                     ..Default::default()
                 });
+            }
+        } else if role == "toolResult" {
+            let tc_id = msg
+                .get("toolCallId")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            if !tc_id.is_empty() {
+                let is_err = msg
+                    .get("isError")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let out_text = msg
+                    .get("content")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|b| {
+                                (b.get("type").and_then(serde_json::Value::as_str) == Some("text"))
+                                    .then(|| b.get("text").and_then(serde_json::Value::as_str))
+                                    .flatten()
+                            })
+                            .collect::<Vec<_>>()
+                            .join("")
+                    })
+                    .unwrap_or_default();
+                let exit_code = msg
+                    .get("details")
+                    .and_then(|d| d.get("exit_code"))
+                    .and_then(serde_json::Value::as_i64);
+                for prev in messages.iter_mut().rev() {
+                    if prev.role == "assistant"
+                        && let Some(tc) = prev
+                            .tool_calls
+                            .iter_mut()
+                            .find(|tc| tc.tool_call_id == tc_id)
+                    {
+                        tc.status = if is_err {
+                            "failed".to_owned()
+                        } else {
+                            "completed".to_owned()
+                        };
+                        if exit_code.is_some() {
+                            tc.exit_code = exit_code;
+                        }
+                        if !out_text.is_empty() {
+                            tc.output = out_text;
+                        }
+                        tc.finished_at_ms = Some(timestamp_ms);
+                        break;
+                    }
+                }
             }
         }
     }
@@ -1985,6 +2097,13 @@ fn parse_model_entry(table: &toml::Table) -> Option<ModelEntryConfig> {
         .and_then(toml::Value::as_integer)
         .and_then(|v| u64::try_from(v).ok())
         .filter(|&v| v > 0);
+    let stream_chunk_timeout_seconds = table
+        .get("stream_chunk_timeout_seconds")
+        .and_then(|v| {
+            v.as_float()
+                .or_else(|| v.as_integer().map(|i| i as f64))
+        })
+        .filter(|&v| v.is_finite() && (0.0..=86_400.0).contains(&v));
     Some(ModelEntryConfig {
         id,
         name: opt_str("name"),
@@ -1995,6 +2114,7 @@ fn parse_model_entry(table: &toml::Table) -> Option<ModelEntryConfig> {
         thinking_format: opt_str("thinking_format"),
         replay_reasoning: table.get("replay_reasoning").and_then(toml::Value::as_bool),
         supports_images: table.get("supports_images").and_then(toml::Value::as_bool),
+        stream_chunk_timeout_seconds,
     })
 }
 
@@ -2178,6 +2298,13 @@ fn validate_model_entry(entry: &ModelEntryConfig, require_provider: bool) -> Res
     {
         return Err("context_window must be greater than 0".to_owned());
     }
+    if let Some(timeout) = entry.stream_chunk_timeout_seconds
+        && (!timeout.is_finite() || !(0.0..=86_400.0).contains(&timeout))
+    {
+        return Err(
+            "stream_chunk_timeout_seconds must be between 0 and 86400 seconds".to_owned(),
+        );
+    }
     Ok(())
 }
 
@@ -2232,6 +2359,20 @@ fn write_model_entry_into_table(table: &mut dyn toml_edit::TableLike, entry: &Mo
         }
     } else {
         table.remove("supports_images");
+    }
+    if let Some(timeout) = entry.stream_chunk_timeout_seconds {
+        let val = if timeout.fract() == 0.0 && timeout >= 0.0 && timeout <= i64::MAX as f64 {
+            toml_edit::value(timeout as i64)
+        } else {
+            toml_edit::value(timeout)
+        };
+        if let Some(existing) = table.get_mut("stream_chunk_timeout_seconds") {
+            *existing = val;
+        } else {
+            table.insert("stream_chunk_timeout_seconds", val);
+        }
+    } else {
+        table.remove("stream_chunk_timeout_seconds");
     }
 }
 
@@ -2336,9 +2477,33 @@ pub fn save_agent_config_update(
         if models.is_empty() {
             doc.as_table_mut().remove("models");
         } else {
+            let mut existing_by_id: std::collections::HashMap<
+                String,
+                std::collections::VecDeque<toml_edit::Table>,
+            > = std::collections::HashMap::new();
+            if let Some(existing_aot) = doc.get("models").and_then(|i| i.as_array_of_tables()) {
+                for tbl in existing_aot.iter() {
+                    let key = tbl
+                        .get("id")
+                        .or_else(|| tbl.get("model_id"))
+                        .and_then(|v| v.as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned);
+                    if let Some(id_key) = key {
+                        existing_by_id
+                            .entry(id_key)
+                            .or_default()
+                            .push_back(tbl.clone());
+                    }
+                }
+            }
             let mut aot = toml_edit::ArrayOfTables::new();
             for entry in models {
-                let mut tbl = toml_edit::Table::new();
+                let mut tbl = existing_by_id
+                    .get_mut(entry.id.trim())
+                    .and_then(|q| q.pop_front())
+                    .unwrap_or_default();
                 write_model_entry_into_table(&mut tbl, entry);
                 aot.push(tbl);
             }
@@ -3230,6 +3395,7 @@ mod migration_and_setup_tests {
                     thinking_format: Some("gemini".to_owned()),
                     replay_reasoning: Some(true),
                     supports_images: Some(true),
+                    ..Default::default()
                 }),
                 models: Some(vec![ModelEntryConfig {
                     id: "deepseek-chat".to_owned(),
@@ -3351,5 +3517,165 @@ mod migration_and_setup_tests {
             }],
         );
         assert!(bad.is_err());
+    }
+
+    #[test]
+    fn save_agent_config_preserves_extra_model_keys_and_timeout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("agent.toml"),
+            r#"
+[model]
+id = "gpt-4.1"
+provider = "openai"
+stream_chunk_timeout_seconds = 700
+
+[[models]]
+id = "custom-extra"
+provider = "openai"
+base_url = "https://gateway.example/v1"
+api_key_env = "CUSTOM_KEY"
+stream_chunk_timeout_seconds = 600
+custom_preserved_flag = true
+"#,
+        )
+        .unwrap();
+
+        let doc = inspect_agent_config_document(&home);
+        assert_eq!(
+            doc.primary_model
+                .as_ref()
+                .and_then(|m| m.stream_chunk_timeout_seconds),
+            Some(700.0)
+        );
+        assert_eq!(doc.models.len(), 1);
+        assert_eq!(doc.models[0].base_url.as_deref(), Some("https://gateway.example/v1"));
+        assert_eq!(doc.models[0].stream_chunk_timeout_seconds, Some(600.0));
+
+        let mut next_models = doc.models.clone();
+        next_models.push(ModelEntryConfig {
+            id: "second-extra".to_owned(),
+            provider: Some("openai".to_owned()),
+            base_url: Some("https://second.example/v1".to_owned()),
+            stream_chunk_timeout_seconds: Some(120.5),
+            ..Default::default()
+        });
+        let updated = save_agent_config_update(
+            &home,
+            &AgentConfigUpdateRequest {
+                models: Some(next_models),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(updated.models.len(), 2);
+        assert_eq!(
+            updated.models[0].base_url.as_deref(),
+            Some("https://gateway.example/v1")
+        );
+        assert_eq!(updated.models[0].stream_chunk_timeout_seconds, Some(600.0));
+        assert_eq!(updated.models[1].stream_chunk_timeout_seconds, Some(120.5));
+
+        let raw = std::fs::read_to_string(home.join("agent.toml")).unwrap();
+        assert!(
+            raw.contains("custom_preserved_flag = true"),
+            "unknown key on existing [[models]] table must be preserved:\n{raw}"
+        );
+
+        let bad_timeout = save_agent_config_update(
+            &home,
+            &AgentConfigUpdateRequest {
+                models: Some(vec![ModelEntryConfig {
+                    id: "bad".to_owned(),
+                    stream_chunk_timeout_seconds: Some(90_000.0),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            },
+        );
+        assert!(bad_timeout.is_err());
+    }
+
+    #[test]
+    fn read_persisted_session_messages_reconstructs_tools_steered_and_images() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let sessions = home.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let sid = "019a0000-0000-7000-8000-000000000001";
+        let path = sessions.join(format!("20261211T000000000Z-{sid}.jsonl"));
+        let lines = [
+            serde_json::json!({"type": "session", "version": 3, "id": sid, "timestamp": "2026-12-11T00:00:00Z", "cwd": "/tmp/p"}).to_string(),
+            serde_json::json!({
+                "type": "message",
+                "id": "m1",
+                "parentId": null,
+                "timestamp": "2026-12-11T00:00:01Z",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "look at this"},
+                        {"type": "image", "mimeType": "image/png", "data": "AAAA"}
+                    ],
+                    "timestamp": 1001
+                }
+            }).to_string(),
+            serde_json::json!({
+                "type": "message",
+                "id": "m2",
+                "parentId": "m1",
+                "timestamp": "2026-12-11T00:00:02Z",
+                "message": {
+                    "role": "assistant",
+                    "content": [
+                        {"type": "thinking", "thinking": "plan"},
+                        {"type": "toolCall", "id": "tc1", "name": "bash", "arguments": {"command": "ls"}}
+                    ],
+                    "timestamp": 1002
+                }
+            }).to_string(),
+            serde_json::json!({
+                "type": "message",
+                "id": "m3",
+                "parentId": "m2",
+                "timestamp": "2026-12-11T00:00:03Z",
+                "message": {
+                    "role": "toolResult",
+                    "toolCallId": "tc1",
+                    "toolName": "bash",
+                    "content": [{"type": "text", "text": "hello.txt\n"}],
+                    "details": {"exit_code": 0},
+                    "isError": false,
+                    "timestamp": 1003
+                }
+            }).to_string(),
+            serde_json::json!({
+                "type": "message",
+                "id": "m4",
+                "parentId": "m3",
+                "timestamp": "2026-12-11T00:00:04Z",
+                "message": {
+                    "role": "user",
+                    "content": [{"type": "text", "text": "steer now"}],
+                    "steered": true,
+                    "steerId": "st-9",
+                    "timestamp": 1004
+                }
+            }).to_string(),
+        ];
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+
+        let msgs = read_persisted_session_messages(&home, sid);
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[0].attachments.len(), 1);
+        assert_eq!(msgs[0].attachments[0].mime_type, "image/png");
+        assert_eq!(msgs[1].tool_calls.len(), 1);
+        assert_eq!(msgs[1].tool_calls[0].tool_name.as_deref(), Some("bash"));
+        assert_eq!(msgs[1].tool_calls[0].output, "hello.txt\n");
+        assert_eq!(msgs[1].tool_calls[0].exit_code, Some(0));
+        assert!(msgs[2].steered);
+        assert_eq!(msgs[2].steer_id.as_deref(), Some("st-9"));
     }
 }

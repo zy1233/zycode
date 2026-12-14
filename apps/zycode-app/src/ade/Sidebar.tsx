@@ -336,7 +336,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
         <View testID="history-sessions-section" class="gap-1.5">
           <View class="flex-row items-center justify-between px-2">
             <Text class="text-xs font-semibold text-muted-foreground">
-              {`HISTORY (${store.historySessions().length})`}
+              {`HISTORY (${store.historySessions().length})${store.connected() ? "" : " · offline"}`}
             </Text>
             <Button
               testID="history-refresh-btn"
@@ -450,7 +450,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             <Text class="px-2 text-xs text-muted-foreground">No workspaces registered yet.</Text>
           ) : (
             store.workspaces().map((ws) => {
-              const selected = () => store.activeWorkspacePath() === ws.path;
+              const selected = () =>
+                store.normalizePathForCompare(store.activeWorkspacePath()) ===
+                store.normalizePathForCompare(ws.path);
               const tail = pathTail(ws.path);
               return (
                 <View class="gap-1">

@@ -560,33 +560,34 @@ impl ZycodeEnv {
     /// Reads an image file (<= 10 MiB, allow-listed extension) and returns base64 `PromptAttachment` JSON.
     pub fn read_image_file_base64(path: String) -> Result<String, JsError> {
         let expanded = expand_tilde_simple(path.trim());
-        let mime = image_mime_for_path(&expanded).ok_or_else(|| {
-            JsError::Error(
-                "unsupported image extension (expected png, jpg, jpeg, gif, or webp)".to_owned(),
-            )
-        })?;
-        let meta = std::fs::metadata(&expanded).map_err(|e| {
-            JsError::Error(format!("cannot stat image {}: {e}", expanded.display()))
-        })?;
-        if meta.len() > 10 * 1024 * 1024 {
-            return Err(JsError::Error(
-                "image attachment exceeds 10 MiB limit".to_owned(),
-            ));
-        }
-        let bytes = std::fs::read(&expanded).map_err(|e| {
-            JsError::Error(format!("cannot read image {}: {e}", expanded.display()))
-        })?;
-        let name = expanded
-            .file_name()
-            .and_then(|s| s.to_str())
-            .map(str::to_owned);
-        let attachment = PromptAttachment {
-            kind: "image".to_owned(),
-            mime_type: mime.to_owned(),
-            data: encode_base64(&bytes),
-            name,
-        };
+        let attachment = load_image_attachment_from_path(&expanded)?;
         serde_json::to_string(&attachment).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Opens the native OS file picker for image attachments and returns a JSON array of `PromptAttachment`.
+    pub async fn pick_image_files() -> Result<String, JsError> {
+        use nsh_core::file_dialog::{FileFilter, OpenDialog};
+        let picked = nsh_core::prelude::pick_paths(
+            OpenDialog::files()
+                .multiple(true)
+                .filter(FileFilter::new(
+                    "Images",
+                    ["png", "jpg", "jpeg", "gif", "webp"],
+                ))
+                .button_label("Attach"),
+        )
+        .await
+        .map_err(|e| JsError::Error(format!("file dialog unavailable: {e}")))?;
+
+        let Some(paths) = picked else {
+            return Ok("[]".to_owned());
+        };
+
+        let mut attachments = Vec::with_capacity(paths.len());
+        for path in paths {
+            attachments.push(load_image_attachment_from_path(&path)?);
+        }
+        serde_json::to_string(&attachments).map_err(|e| JsError::Error(e.to_string()))
     }
 
     /// Copies plain text to the OS clipboard using native platform helpers.
@@ -626,6 +627,33 @@ impl ZycodeEnv {
         std::fs::write(&target, content.as_bytes()).map_err(|e| JsError::Error(e.to_string()))?;
         Ok(true)
     }
+}
+
+fn load_image_attachment_from_path(expanded: &Path) -> Result<PromptAttachment, JsError> {
+    let mime = image_mime_for_path(expanded).ok_or_else(|| {
+        JsError::Error(
+            "unsupported image extension (expected png, jpg, jpeg, gif, or webp)".to_owned(),
+        )
+    })?;
+    let meta = std::fs::metadata(expanded)
+        .map_err(|e| JsError::Error(format!("cannot stat image {}: {e}", expanded.display())))?;
+    if meta.len() > 10 * 1024 * 1024 {
+        return Err(JsError::Error(
+            "image attachment exceeds 10 MiB limit".to_owned(),
+        ));
+    }
+    let bytes = std::fs::read(expanded)
+        .map_err(|e| JsError::Error(format!("cannot read image {}: {e}", expanded.display())))?;
+    let name = expanded
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::to_owned);
+    Ok(PromptAttachment {
+        kind: "image".to_owned(),
+        mime_type: mime.to_owned(),
+        data: encode_base64(&bytes),
+        name,
+    })
 }
 
 fn image_mime_for_path(path: &Path) -> Option<&'static str> {
@@ -1019,24 +1047,76 @@ impl ZycodeNativeClient {
         after_seq: Option<u64>,
     ) -> Result<String, JsError> {
         let client = require_client(&this)?;
+        // Only request an incremental delta if our Rust-side projection is already hydrated
+        // with matching (epoch, last_seq). Otherwise force (None, None) so the daemon returns
+        // `gap: true` with a full authoritative `SessionStateSnapshot`.
+        let (effective_epoch, effective_after_seq) = this.with(|state| {
+            let hydrated = state
+                .projections
+                .get(&session_id)
+                .is_some_and(|proj| {
+                    proj.session_meta.is_some()
+                        && !proj.daemon_epoch.is_empty()
+                        && last_epoch.as_deref() == Some(proj.daemon_epoch.as_str())
+                        && after_seq == Some(proj.last_seq)
+                });
+            if hydrated {
+                (last_epoch, after_seq)
+            } else {
+                (None, None)
+            }
+        });
+
         let sid_req = session_id.clone();
-        let (attach_resp, mut rx) = run_on_rt(async move {
-            client
+        let client_for_attach = Arc::clone(&client);
+        let (mut attach_resp, mut rx) = run_on_rt(async move {
+            client_for_attach
                 .attach(AttachRequest {
                     session_id: sid_req,
-                    last_epoch,
-                    after_seq,
+                    last_epoch: effective_epoch,
+                    after_seq: effective_after_seq,
                 })
                 .await
         })
         .await?;
+
+        let needs_full_fallback = this.with_mut(|state| {
+            let proj = state
+                .projections
+                .entry(session_id.clone())
+                .or_insert_with(ClientSessionProjection::empty);
+            proj.apply_attach(&attach_resp).is_err() || proj.to_snapshot().is_none()
+        });
+
+        if needs_full_fallback {
+            let sid_fallback = session_id.clone();
+            let client_fallback = Arc::clone(&client);
+            let (full_resp, full_rx) = run_on_rt(async move {
+                client_fallback
+                    .attach(AttachRequest {
+                        session_id: sid_fallback,
+                        last_epoch: None,
+                        after_seq: None,
+                    })
+                    .await
+            })
+            .await?;
+            attach_resp = full_resp;
+            rx = full_rx;
+            this.with_mut(|state| {
+                let proj = state
+                    .projections
+                    .entry(session_id.clone())
+                    .or_insert_with(ClientSessionProjection::empty);
+                let _ = proj.apply_attach(&attach_resp);
+            });
+        }
 
         let (snapshot, generation) = this.with_mut(|state| {
             let proj = state
                 .projections
                 .entry(session_id.clone())
                 .or_insert_with(ClientSessionProjection::empty);
-            let _ = proj.apply_attach(&attach_resp);
             let snap = proj.to_snapshot();
             let gen_entry = state
                 .pump_generations

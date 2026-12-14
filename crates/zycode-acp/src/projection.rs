@@ -380,15 +380,41 @@ pub fn project_replay(message: &Message) -> Vec<Value> {
     let replay = || json!({"isReplay": true});
     match message {
         Message::User(user) => {
+            let mut meta = replay();
+            if user.steered == Some(true) {
+                meta["pi/steered"] = Value::Bool(true);
+                if let Some(ref sid) = user.steer_id
+                    && !sid.is_empty()
+                {
+                    meta["pi/steerId"] = Value::String(sid.clone());
+                }
+            }
+            let mut out = Vec::new();
             let text = user.content.joined_text();
-            if text.is_empty() {
-                Vec::new()
-            } else {
+            if !text.is_empty() {
                 // A prompt that ran a skill is stored with the text of the skill. The replay
                 // shows the line that the user typed, as the client showed it the first time.
                 let shown = skill_invocation_command(&text).unwrap_or(text);
-                vec![chunk("user_message_chunk", &shown, Some(replay()))]
+                out.push(chunk("user_message_chunk", &shown, Some(meta.clone())));
             }
+            if let zycode_core::UserContent::Blocks(blocks) = &user.content {
+                for block in blocks {
+                    if let ContentBlock::Image { data, mime_type } = block
+                        && !data.is_empty()
+                    {
+                        out.push(json!({
+                            "sessionUpdate": "user_message_chunk",
+                            "content": {
+                                "type": "image",
+                                "data": data,
+                                "mimeType": mime_type,
+                            },
+                            "_meta": meta,
+                        }));
+                    }
+                }
+            }
+            out
         }
         Message::Assistant(assistant) => {
             let mut out = Vec::new();
@@ -520,5 +546,29 @@ mod tests {
                 "{tool}"
             );
         }
+    }
+
+    #[test]
+    fn project_replay_preserves_steered_meta_and_user_images() {
+        let user = zycode_core::UserMessage {
+            content: zycode_core::UserContent::Blocks(vec![
+                ContentBlock::text("steer me"),
+                ContentBlock::Image {
+                    data: "AAAA".to_owned(),
+                    mime_type: "image/png".to_owned(),
+                },
+            ]),
+            timestamp: 1000,
+            steered: Some(true),
+            steer_id: Some("st-rust-1".to_owned()),
+        };
+        let updates = project_replay(&Message::User(user));
+        assert_eq!(updates.len(), 2);
+        assert_eq!(updates[0]["_meta"]["isReplay"], true);
+        assert_eq!(updates[0]["_meta"]["pi/steered"], true);
+        assert_eq!(updates[0]["_meta"]["pi/steerId"], "st-rust-1");
+        assert_eq!(updates[1]["content"]["type"], "image");
+        assert_eq!(updates[1]["_meta"]["isReplay"], true);
+        assert_eq!(updates[1]["_meta"]["pi/steered"], true);
     }
 }

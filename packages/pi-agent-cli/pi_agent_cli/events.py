@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from acp.helpers import (
+    image_block,
     start_tool_call,
     text_block,
     tool_content,
@@ -519,6 +520,18 @@ def project_message_replay(message: Any) -> Iterator[SessionUpdate]:
     replay_meta: dict[str, Any] = {"isReplay": True}
 
     if role == "user":
+        user_meta: dict[str, Any] = dict(replay_meta)
+        steered = getattr(message, "steered", None)
+        if steered is None and isinstance(message, dict):
+            steered = message.get("steered")
+        if steered is True:
+            user_meta["pi/steered"] = True
+            steer_id = getattr(message, "steerId", None)
+            if steer_id is None and isinstance(message, dict):
+                steer_id = message.get("steerId")
+            if isinstance(steer_id, str) and steer_id:
+                user_meta["pi/steerId"] = steer_id
+
         text = _user_message_text(message)
         if text:
             # A prompt that ran a skill is stored with the text of the skill. The replay
@@ -526,9 +539,32 @@ def project_message_replay(message: Any) -> Iterator[SessionUpdate]:
             chunk = UserMessageChunk(
                 content=text_block(skill_invocation_command(text) or text),
                 session_update="user_message_chunk",
-                field_meta=replay_meta,
+                field_meta=user_meta,
             )
             yield chunk
+
+        content = getattr(message, "content", None)
+        if content is None and isinstance(message, dict):
+            content = message.get("content")
+        if isinstance(content, list):
+            for block in content:
+                btype = (
+                    block.get("type") if isinstance(block, dict) else getattr(block, "type", None)
+                )
+                if btype != "image":
+                    continue
+                data = block.get("data") if isinstance(block, dict) else getattr(block, "data", "")
+                mime = (
+                    block.get("mimeType")
+                    if isinstance(block, dict)
+                    else getattr(block, "mimeType", None)
+                ) or "image/png"
+                if isinstance(data, str) and data:
+                    yield UserMessageChunk(
+                        content=image_block(data, str(mime)),
+                        session_update="user_message_chunk",
+                        field_meta=user_meta,
+                    )
         return
 
     if role == "assistant":

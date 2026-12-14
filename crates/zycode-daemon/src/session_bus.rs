@@ -268,6 +268,7 @@ impl SessionState {
                         timestamp_ms,
                         steered: false,
                         steer_id: None,
+                        attachments: Vec::new(),
                         tool_calls: drained,
                     });
                 }

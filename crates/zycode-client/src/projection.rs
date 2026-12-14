@@ -345,6 +345,7 @@ impl ClientSessionProjection {
                         timestamp_ms: env.timestamp_ms,
                         steered: false,
                         steer_id: None,
+                        attachments: Vec::new(),
                         tool_calls: drained,
                     });
                 }
@@ -409,4 +410,74 @@ fn truncate_tail(buf: &mut String, max_bytes: usize) {
         start += 1;
     }
     buf.drain(..start);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unhydrated_projection_needs_full_snapshot_recovery_to_preserve_messages() {
+        let mut proj = ClientSessionProjection::empty();
+        assert!(proj.session_meta.is_none());
+
+        let meta_event = EventEnvelope {
+            session_id: "s1".to_owned(),
+            daemon_epoch: "ep-1".to_owned(),
+            seq: 10,
+            timestamp_ms: 1000,
+            event: SessionEventKind::SessionMetaUpdated {
+                meta: SessionMeta {
+                    session_id: "s1".to_owned(),
+                    permission_mode: "ask".to_owned(),
+                    ..Default::default()
+                },
+            },
+        };
+        let delta_attach = AttachResponse {
+            gap: false,
+            current_epoch: "ep-1".to_owned(),
+            snapshot_seq: None,
+            events: Some(vec![meta_event]),
+            snapshot: None,
+        };
+        proj.apply_attach(&delta_attach).expect("apply delta");
+        let broken_snap = proj.to_snapshot().expect("meta present");
+        assert!(broken_snap.committed_messages.is_empty());
+
+        let full_attach = AttachResponse {
+            gap: true,
+            current_epoch: "ep-1".to_owned(),
+            snapshot_seq: Some(10),
+            events: None,
+            snapshot: Some(SessionStateSnapshot {
+                snapshot_seq: 10,
+                daemon_epoch: "ep-1".to_owned(),
+                committed_messages: vec![CommittedMessage {
+                    id: "m1".to_owned(),
+                    role: "user".to_owned(),
+                    text: "hello".to_owned(),
+                    timestamp_ms: 900,
+                    ..Default::default()
+                }],
+                has_more_history: false,
+                total_messages: 1,
+                history_start_index: 0,
+                in_flight_assistant: None,
+                running_tools: Vec::new(),
+                active_tool_calls: Vec::new(),
+                pending_approvals: Vec::new(),
+                pending_steers: Vec::new(),
+                session_meta: SessionMeta {
+                    session_id: "s1".to_owned(),
+                    permission_mode: "ask".to_owned(),
+                    ..Default::default()
+                },
+            }),
+        };
+        assert!(proj.apply_attach(&full_attach).expect("apply full"));
+        let recovered = proj.to_snapshot().expect("recovered");
+        assert_eq!(recovered.committed_messages.len(), 1);
+        assert_eq!(recovered.committed_messages[0].text, "hello");
+    }
 }

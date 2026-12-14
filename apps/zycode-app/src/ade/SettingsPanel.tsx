@@ -59,9 +59,17 @@ export function SettingsPanel(props: { store: AdeStore }) {
   const primaryWindow = signal(
     initDoc?.primary_model?.context_window ? String(initDoc.primary_model.context_window) : "",
   );
+  const primaryTimeout = signal(
+    initDoc?.primary_model?.stream_chunk_timeout_seconds !== undefined &&
+      initDoc?.primary_model?.stream_chunk_timeout_seconds !== null
+      ? String(initDoc.primary_model.stream_chunk_timeout_seconds)
+      : "",
+  );
   const extraModelId = signal("");
   const extraModelProvider = signal("");
   const extraModelKeyEnv = signal("");
+  const extraModelBaseUrl = signal("");
+  const extraModelTimeout = signal("");
   const secretEnvName = signal("");
   const secretEnvValue = signal("");
 
@@ -96,10 +104,23 @@ export function SettingsPanel(props: { store: AdeStore }) {
       primaryWindow.set(
         doc.primary_model.context_window ? String(doc.primary_model.context_window) : "",
       );
+      primaryTimeout.set(
+        doc.primary_model.stream_chunk_timeout_seconds !== undefined &&
+          doc.primary_model.stream_chunk_timeout_seconds !== null
+          ? String(doc.primary_model.stream_chunk_timeout_seconds)
+          : "",
+      );
     }
     skillsPathsDraft.set((doc.skills.paths ?? []).join(", "));
     if (doc.daemon_idle_timeout_secs !== undefined && doc.daemon_idle_timeout_secs !== null) {
       daemonIdleDraft.set(String(doc.daemon_idle_timeout_secs));
+    }
+  });
+
+  effect(() => {
+    if (store.connected() && store.activeTab() === "settings") {
+      void store.refreshFullConfig();
+      store.refreshEnvInfo();
     }
   });
 
@@ -161,14 +182,24 @@ export function SettingsPanel(props: { store: AdeStore }) {
   const handleSavePrimaryModel = async () => {
     const id = primaryModelId().trim();
     if (!id) return;
+    const existing = store.fullConfig()?.primary_model;
     const winNum = primaryWindow().trim() ? Number(primaryWindow().trim()) : null;
+    const timeoutNum = primaryTimeout().trim() ? Number(primaryTimeout().trim()) : null;
     await store.updateAgentConfig({
       primary_model: {
         id,
+        name: existing?.name ?? null,
         provider: primaryProvider().trim() || "openai",
         base_url: primaryBaseUrl().trim() || null,
         api_key_env: primaryKeyEnv().trim() || null,
         context_window: winNum && Number.isFinite(winNum) && winNum > 0 ? winNum : null,
+        thinking_format: existing?.thinking_format ?? null,
+        replay_reasoning: existing?.replay_reasoning ?? null,
+        supports_images: existing?.supports_images ?? null,
+        stream_chunk_timeout_seconds:
+          timeoutNum !== null && Number.isFinite(timeoutNum) && timeoutNum >= 0
+            ? timeoutNum
+            : null,
       },
     });
   };
@@ -176,22 +207,32 @@ export function SettingsPanel(props: { store: AdeStore }) {
   const handleAddExtraModel = async () => {
     const id = extraModelId().trim();
     if (!id) return;
-    const current = store.fullConfig()?.models ?? [];
+    const latestResp = await store.refreshFullConfig();
+    const current = latestResp?.document.models ?? store.fullConfig()?.models ?? [];
+    const timeoutNum = extraModelTimeout().trim() ? Number(extraModelTimeout().trim()) : null;
     const nextEntry: ModelEntryConfig = {
       id,
       provider: extraModelProvider().trim() || null,
+      base_url: extraModelBaseUrl().trim() || null,
       api_key_env: extraModelKeyEnv().trim() || null,
+      stream_chunk_timeout_seconds:
+        timeoutNum !== null && Number.isFinite(timeoutNum) && timeoutNum >= 0
+          ? timeoutNum
+          : null,
     };
     const updated = await store.updateAgentConfig({ models: [...current, nextEntry] });
     if (updated) {
       extraModelId.set("");
       extraModelProvider.set("");
       extraModelKeyEnv.set("");
+      extraModelBaseUrl.set("");
+      extraModelTimeout.set("");
     }
   };
 
   const handleRemoveExtraModel = async (idx: number) => {
-    const current = store.fullConfig()?.models ?? [];
+    const latestResp = await store.refreshFullConfig();
+    const current = latestResp?.document.models ?? store.fullConfig()?.models ?? [];
     await store.updateAgentConfig({ models: current.filter((_, i) => i !== idx) });
   };
 
@@ -536,66 +577,115 @@ export function SettingsPanel(props: { store: AdeStore }) {
               testID="settings-models-card"
               class="rounded-xl border border-border bg-card p-4 gap-3"
             >
-              <Text class="text-sm font-semibold text-foreground">
-                Models & Credentials (OS Keychain / 0600 local.env)
-              </Text>
-              <View class="flex-row flex-wrap gap-2">
-                <Input
-                  testID="settings-primary-provider-input"
-                  value={primaryProvider()}
-                  placeholder="provider (openai/deepseek/anthropic/gemini)"
-                  onChange={({ value }) => primaryProvider.set(value)}
-                  class="w-36 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
-                />
-                <Input
-                  testID="settings-primary-model-input"
-                  value={primaryModelId()}
-                  placeholder="model id (e.g. gpt-4.1)"
-                  onChange={({ value }) => primaryModelId.set(value)}
-                  class="flex-1 min-w-40 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
-                />
-                <Input
-                  testID="settings-primary-env-input"
-                  value={primaryKeyEnv()}
-                  placeholder="API_KEY_ENV"
-                  onChange={({ value }) => primaryKeyEnv.set(value)}
-                  class="w-40 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
-                />
-                <Input
-                  testID="settings-primary-window-input"
-                  value={primaryWindow()}
-                  placeholder="context_window"
-                  onChange={({ value }) => primaryWindow.set(value)}
-                  class="w-28 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
-                />
-              </View>
-              <View class="flex-row flex-wrap gap-2">
-                <Input
-                  testID="settings-primary-baseurl-input"
-                  value={primaryBaseUrl()}
-                  placeholder="base_url (optional)"
-                  onChange={({ value }) => primaryBaseUrl.set(value)}
-                  class="flex-1 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
-                />
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="text-sm font-semibold text-foreground">
+                  Models & Credentials (OS Keychain / 0600 local.env)
+                </Text>
                 <Button
-                  testID="settings-primary-model-save-btn"
+                  testID="settings-reload-config-btn"
                   disabled={!store.connected()}
-                  onPress={() => void handleSavePrimaryModel()}
-                  class="min-h-8 justify-center rounded-lg bg-primary px-3 py-1 disabled:opacity-50"
+                  onPress={() => {
+                    void store.refreshFullConfig();
+                    store.refreshEnvInfo();
+                  }}
+                  class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent disabled:opacity-50"
                 >
-                  <Text class="text-xs font-medium text-primary-foreground">Save Primary Model</Text>
+                  <Text class="text-xs text-foreground">Reload from agent.toml</Text>
                 </Button>
+              </View>
+              <View class="flex-row flex-wrap gap-3">
+                <View class="flex-1 min-w-52 gap-1">
+                  <Text class="text-xs font-medium text-muted-foreground">Provider</Text>
+                  <Input
+                    testID="settings-primary-provider-input"
+                    value={primaryProvider()}
+                    placeholder="openai / deepseek / anthropic / gemini"
+                    onChange={({ value }) => primaryProvider.set(value)}
+                    class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                </View>
+                <View class="flex-1 min-w-52 gap-1">
+                  <Text class="text-xs font-medium text-muted-foreground">Primary Model ID</Text>
+                  <Input
+                    testID="settings-primary-model-input"
+                    value={primaryModelId()}
+                    placeholder="model id (e.g. gpt-4.1)"
+                    onChange={({ value }) => primaryModelId.set(value)}
+                    class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                </View>
+              </View>
+              <View class="flex-row flex-wrap gap-3">
+                <View class="flex-1 min-w-52 gap-1">
+                  <Text class="text-xs font-medium text-muted-foreground">API Key Env Var</Text>
+                  <Input
+                    testID="settings-primary-env-input"
+                    value={primaryKeyEnv()}
+                    placeholder="API_KEY_ENV"
+                    onChange={({ value }) => primaryKeyEnv.set(value)}
+                    class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                </View>
+                <View class="flex-1 min-w-36 gap-1">
+                  <Text class="text-xs font-medium text-muted-foreground">Context Window</Text>
+                  <Input
+                    testID="settings-primary-window-input"
+                    value={primaryWindow()}
+                    placeholder="context_window"
+                    onChange={({ value }) => primaryWindow.set(value)}
+                    class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                </View>
+                <View class="flex-1 min-w-36 gap-1">
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    Stream Chunk Timeout (s)
+                  </Text>
+                  <Input
+                    testID="settings-primary-timeout-input"
+                    value={primaryTimeout()}
+                    placeholder="e.g. 600 (0=none)"
+                    onChange={({ value }) => primaryTimeout.set(value)}
+                    class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                </View>
+              </View>
+              <View class="gap-1">
+                <Text class="text-xs font-medium text-muted-foreground">Base URL (optional)</Text>
+                <View class="flex-row flex-wrap items-center gap-2">
+                  <Input
+                    testID="settings-primary-baseurl-input"
+                    value={primaryBaseUrl()}
+                    placeholder="https://.../v1 (optional)"
+                    onChange={({ value }) => primaryBaseUrl.set(value)}
+                    class="flex-1 min-w-56 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  />
+                  <Button
+                    testID="settings-primary-model-save-btn"
+                    disabled={!store.connected()}
+                    onPress={() => void handleSavePrimaryModel()}
+                    class="min-h-8 justify-center rounded-lg bg-primary px-3 py-1 disabled:opacity-50"
+                  >
+                    <Text class="text-xs font-medium text-primary-foreground">
+                      Save Primary Model
+                    </Text>
+                  </Button>
+                </View>
               </View>
 
               {/* Extra [[models]] picker entries */}
-              <View class="gap-1.5 border-t border-border pt-2.5">
-                <Text class="text-xs font-semibold text-foreground">
-                  {`Extra Model Picker Entries (${(store.fullConfig()?.models ?? []).length})`}
-                </Text>
+              <View class="gap-2 border-t border-border pt-2.5">
+                <View class="gap-0.5">
+                  <Text class="text-xs font-semibold text-foreground">
+                    {`Extra Model Picker Entries (${(store.fullConfig()?.models ?? []).length})`}
+                  </Text>
+                  <Text class="text-xs text-muted-foreground">
+                    Model picker changes take effect in new sessions; existing sessions keep the model list loaded at start.
+                  </Text>
+                </View>
                 {(store.fullConfig()?.models ?? []).map((m, idx) => (
                   <View class="flex-row items-center justify-between gap-2 rounded bg-background px-2.5 py-1.5">
                     <Text class="flex-1 text-xs text-foreground">
-                      {`${m.provider ?? "inherit"}/${m.id}${m.api_key_env ? ` (${m.api_key_env})` : ""}`}
+                      {`${m.provider ?? "inherit"}/${m.id}${m.api_key_env ? ` (${m.api_key_env})` : ""}${m.base_url ? ` · ${m.base_url}` : ""}${m.stream_chunk_timeout_seconds !== undefined && m.stream_chunk_timeout_seconds !== null ? ` · timeout=${m.stream_chunk_timeout_seconds}s` : ""}`}
                     </Text>
                     <Button
                       onPress={() => void handleRemoveExtraModel(idx)}
@@ -605,33 +695,68 @@ export function SettingsPanel(props: { store: AdeStore }) {
                     </Button>
                   </View>
                 ))}
-                <View class="flex-row flex-wrap gap-2">
-                  <Input
-                    testID="settings-extra-model-id-input"
-                    value={extraModelId()}
-                    placeholder="Extra model id..."
-                    onChange={({ value }) => extraModelId.set(value)}
-                    class="flex-1 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
-                  />
-                  <Input
-                    testID="settings-extra-model-provider-input"
-                    value={extraModelProvider()}
-                    placeholder="provider"
-                    onChange={({ value }) => extraModelProvider.set(value)}
-                    class="w-28 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
-                  />
-                  <Input
-                    testID="settings-extra-model-env-input"
-                    value={extraModelKeyEnv()}
-                    placeholder="api_key_env"
-                    onChange={({ value }) => extraModelKeyEnv.set(value)}
-                    class="w-36 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
-                  />
+                <View class="flex-row flex-wrap gap-3">
+                  <View class="flex-1 min-w-52 gap-1">
+                    <Text class="text-xs font-medium text-muted-foreground">Extra Model ID</Text>
+                    <Input
+                      testID="settings-extra-model-id-input"
+                      value={extraModelId()}
+                      placeholder="Extra model id..."
+                      onChange={({ value }) => extraModelId.set(value)}
+                      class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                  </View>
+                  <View class="flex-1 min-w-40 gap-1">
+                    <Text class="text-xs font-medium text-muted-foreground">Provider</Text>
+                    <Input
+                      testID="settings-extra-model-provider-input"
+                      value={extraModelProvider()}
+                      placeholder="provider (optional)"
+                      onChange={({ value }) => extraModelProvider.set(value)}
+                      class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                  </View>
+                  <View class="flex-1 min-w-44 gap-1">
+                    <Text class="text-xs font-medium text-muted-foreground">API Key Env Var</Text>
+                    <Input
+                      testID="settings-extra-model-env-input"
+                      value={extraModelKeyEnv()}
+                      placeholder="api_key_env (optional)"
+                      onChange={({ value }) => extraModelKeyEnv.set(value)}
+                      class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                  </View>
+                </View>
+                <View class="flex-row flex-wrap items-end gap-3">
+                  <View class="flex-1 min-w-52 gap-1">
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      Base URL (optional)
+                    </Text>
+                    <Input
+                      testID="settings-extra-model-baseurl-input"
+                      value={extraModelBaseUrl()}
+                      placeholder="https://.../v1 (optional)"
+                      onChange={({ value }) => extraModelBaseUrl.set(value)}
+                      class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                  </View>
+                  <View class="w-40 gap-1">
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      Chunk Timeout (s)
+                    </Text>
+                    <Input
+                      testID="settings-extra-model-timeout-input"
+                      value={extraModelTimeout()}
+                      placeholder="optional (s)"
+                      onChange={({ value }) => extraModelTimeout.set(value)}
+                      class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                  </View>
                   <Button
                     testID="settings-extra-model-add-btn"
                     disabled={!store.connected()}
                     onPress={() => void handleAddExtraModel()}
-                    class="min-h-7 justify-center rounded bg-secondary px-2.5 py-1 disabled:opacity-50"
+                    class="min-h-7 justify-center rounded bg-secondary px-3 py-1 disabled:opacity-50"
                   >
                     <Text class="text-xs font-medium text-secondary-foreground">+ Add Model</Text>
                   </Button>
@@ -639,7 +764,7 @@ export function SettingsPanel(props: { store: AdeStore }) {
               </View>
 
               {/* Secrets (write-only; values are never displayed or returned over RPC) */}
-              <View class="gap-1.5 border-t border-border pt-2.5">
+              <View class="gap-2 border-t border-border pt-2.5">
                 <Text class="text-xs font-semibold text-foreground">API Keys & Secrets</Text>
                 {store.secretStatuses().map((s) => (
                   <View class="flex-row items-center justify-between gap-2 rounded bg-background px-2.5 py-1.5">
@@ -657,22 +782,28 @@ export function SettingsPanel(props: { store: AdeStore }) {
                     ) : null}
                   </View>
                 ))}
-                <View class="flex-row flex-wrap gap-2">
-                  <Input
-                    testID="settings-secret-env-input"
-                    value={secretEnvName()}
-                    placeholder="ENV_VAR_NAME (e.g. OPENAI_API_KEY)"
-                    onChange={({ value }) => secretEnvName.set(value)}
-                    class="w-52 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
-                  />
-                  <Input
-                    testID="settings-secret-val-input"
-                    value={secretEnvValue()}
-                    masked
-                    placeholder="Secret value (never shown)"
-                    onChange={({ value }) => secretEnvValue.set(value)}
-                    class="flex-1 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
-                  />
+                <View class="flex-row flex-wrap items-end gap-3">
+                  <View class="flex-1 min-w-52 gap-1">
+                    <Text class="text-xs font-medium text-muted-foreground">Env Variable Name</Text>
+                    <Input
+                      testID="settings-secret-env-input"
+                      value={secretEnvName()}
+                      placeholder="ENV_VAR_NAME (e.g. OPENAI_API_KEY)"
+                      onChange={({ value }) => secretEnvName.set(value)}
+                      class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                  </View>
+                  <View class="flex-1 min-w-52 gap-1">
+                    <Text class="text-xs font-medium text-muted-foreground">Secret Value</Text>
+                    <Input
+                      testID="settings-secret-val-input"
+                      value={secretEnvValue()}
+                      masked
+                      placeholder="Secret value (never shown)"
+                      onChange={({ value }) => secretEnvValue.set(value)}
+                      class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                  </View>
                   <Button
                     testID="settings-secret-save-btn"
                     disabled={!store.connected()}
@@ -736,54 +867,70 @@ export function SettingsPanel(props: { store: AdeStore }) {
               </View>
             ))}
 
-            <View class="gap-2 border-t border-border pt-2.5">
-              <View class="flex-row flex-wrap gap-2">
-                <Input
-                  testID="settings-mcp-name-input"
-                  value={mcpName()}
-                  placeholder="Server name (e.g. filesystem)"
-                  onChange={({ value }) => mcpName.set(value)}
-                  class="w-44 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
-                />
-                {(["stdio", "http"] as const).map((tr) => (
-                  <Button
-                    testID={`settings-mcp-transport-${tr}`}
-                    selected={mcpTransport() === tr}
-                    onPress={() => mcpTransport.set(tr)}
-                    class={
-                      mcpTransport() === tr
-                        ? "min-h-7 justify-center rounded bg-primary px-2.5 py-1"
-                        : "min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1"
-                    }
-                  >
-                    <Text
-                      class={
-                        mcpTransport() === tr
-                          ? "text-xs font-medium text-primary-foreground"
-                          : "text-xs text-foreground"
-                      }
-                    >
-                      {tr}
-                    </Text>
-                  </Button>
-                ))}
-                <Input
-                  testID="settings-mcp-target-input"
-                  value={mcpTarget()}
-                  placeholder={mcpTransport() === "stdio" ? "command (e.g. npx)" : "https://..."}
-                  onChange={({ value }) => mcpTarget.set(value)}
-                  class="flex-1 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
-                />
-              </View>
-              <View class="flex-row flex-wrap gap-2">
-                {mcpTransport() === "stdio" ? (
+            <View class="gap-2.5 border-t border-border pt-2.5">
+              <View class="flex-row flex-wrap items-end gap-3">
+                <View class="flex-1 min-w-52 gap-1">
+                  <Text class="text-xs font-medium text-muted-foreground">Server Name</Text>
                   <Input
-                    testID="settings-mcp-args-input"
-                    value={mcpArgs()}
-                    placeholder="args (space separated, e.g. -y @modelcontextprotocol/server-filesystem .)"
-                    onChange={({ value }) => mcpArgs.set(value)}
-                    class="flex-1 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    testID="settings-mcp-name-input"
+                    value={mcpName()}
+                    placeholder="Server name (e.g. filesystem)"
+                    onChange={({ value }) => mcpName.set(value)}
+                    class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                   />
+                </View>
+                <View class="gap-1">
+                  <Text class="text-xs font-medium text-muted-foreground">Transport</Text>
+                  <View class="flex-row gap-1.5">
+                    {(["stdio", "http"] as const).map((tr) => (
+                      <Button
+                        testID={`settings-mcp-transport-${tr}`}
+                        selected={mcpTransport() === tr}
+                        onPress={() => mcpTransport.set(tr)}
+                        class={
+                          mcpTransport() === tr
+                            ? "min-h-7 justify-center rounded bg-primary px-2.5 py-1"
+                            : "min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1"
+                        }
+                      >
+                        <Text
+                          class={
+                            mcpTransport() === tr
+                              ? "text-xs font-medium text-primary-foreground"
+                              : "text-xs text-foreground"
+                          }
+                        >
+                          {tr}
+                        </Text>
+                      </Button>
+                    ))}
+                  </View>
+                </View>
+                <View class="flex-1 min-w-56 gap-1">
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {mcpTransport() === "stdio" ? "Command" : "Endpoint URL"}
+                  </Text>
+                  <Input
+                    testID="settings-mcp-target-input"
+                    value={mcpTarget()}
+                    placeholder={mcpTransport() === "stdio" ? "command (e.g. npx)" : "https://..."}
+                    onChange={({ value }) => mcpTarget.set(value)}
+                    class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                  />
+                </View>
+              </View>
+              <View class="flex-row flex-wrap items-end gap-3">
+                {mcpTransport() === "stdio" ? (
+                  <View class="flex-1 min-w-56 gap-1">
+                    <Text class="text-xs font-medium text-muted-foreground">Arguments</Text>
+                    <Input
+                      testID="settings-mcp-args-input"
+                      value={mcpArgs()}
+                      placeholder="args (space separated, e.g. -y @modelcontextprotocol/server-filesystem .)"
+                      onChange={({ value }) => mcpArgs.set(value)}
+                      class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                    />
+                  </View>
                 ) : null}
                 <Button
                   testID="settings-mcp-add-btn"

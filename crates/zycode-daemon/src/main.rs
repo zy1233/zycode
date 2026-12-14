@@ -11,21 +11,42 @@ use zycode_daemon::{DaemonConfig, DaemonError, DaemonServer};
 /// Exit code returned when another `zycode-daemon` already holds `daemon.lock` (RM-2).
 const EXIT_ALREADY_RUNNING: u8 = 0;
 
+const HELP_TEXT: &str = "\
+zycode-daemon — Standalone zycode daemon process
+
+USAGE:
+    zycode-daemon [OPTIONS]
+
+OPTIONS:
+    --home <PATH>               Override the zycode home directory
+    --ws-port <PORT>            Port for the localhost WebSocket listener
+    --idle-timeout-secs <SECS>  Shut down after SECS seconds idle (0 disables)
+    --ahp                       Enable the AHP HTTP/WebSocket endpoint
+    --ahp-port <PORT>           Port for the AHP endpoint
+    --ahp-origin <ORIGIN>       Allow an extra Origin header on AHP WebSocket
+    --mock-engine               Use the built-in mock engine instead of a worker
+    --pi-use-mock               Pass PI_USE_MOCK=1 to spawned agent workers
+    --python-bin <PATH>         Path to Python executable for the Python worker
+    --engine <python|rust>      Default worker engine
+    --rust-bin <PATH>           Path to pi-rust executable for the Rust worker
+    -V, --version               Print version information and exit
+    -h, --help                  Print this help message and exit";
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
-        .with_writer(std::io::stderr)
-        .init();
-
     let mut cfg = DaemonConfig::default();
     let mut idle_timeout_overridden = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--help" | "-h" => {
+                println!("{HELP_TEXT}");
+                return ExitCode::SUCCESS;
+            }
+            "--version" | "-V" => {
+                println!("zycode-daemon {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
             "--home" => {
                 if let Some(val) = args.next() {
                     cfg.home = Some(PathBuf::from(val));
@@ -101,13 +122,20 @@ async fn main() -> ExitCode {
                     cfg.rust_worker.args = Vec::new();
                 }
             }
-            "--version" | "-V" => {
-                println!("zycode-daemon {}", env!("CARGO_PKG_VERSION"));
-                return ExitCode::SUCCESS;
+            other => {
+                eprintln!("zycode-daemon: unknown argument {other:?} (run with --help)");
+                return ExitCode::FAILURE;
             }
-            _ => {}
         }
     }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .init();
 
     if !idle_timeout_overridden
         && let Some(resolved) = zycode_protocol::resolve_home(cfg.home.as_deref())

@@ -79,6 +79,17 @@ pub struct ToolCallRecord {
     pub finished_at_ms: Option<u64>,
 }
 
+/// Summary of an attachment included on a committed user message (no raw base64 bytes).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct MessageAttachment {
+    pub kind: String,
+    pub mime_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+}
+
 /// A message already committed to JSONL v3 history.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct CommittedMessage {
@@ -92,6 +103,8 @@ pub struct CommittedMessage {
     pub steered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steer_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<MessageAttachment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCallRecord>,
 }

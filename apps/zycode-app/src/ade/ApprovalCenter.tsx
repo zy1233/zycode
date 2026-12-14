@@ -118,6 +118,9 @@ export function ApprovalCenter(props: { store: AdeStore }) {
               );
             }
 
+            const hasAllowOnce =
+              !ap.options?.length || Boolean(ap.options.some((o) => o.kind === "allow_once"));
+            const hasAllowAlways = Boolean(ap.options?.some((o) => o.kind === "allow_always"));
             const onceLabel =
               ap.options?.find((o) => o.kind === "allow_once")?.name ?? "Allow Once";
             const alwaysLabel =
@@ -167,39 +170,49 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                   />
                 </Scroll>
 
+                {!hasAllowAlways ? (
+                  <Text class="text-xs text-muted-foreground">
+                    Approves this call once. To reduce prompts for safe commands, switch Session → Permission Mode → Auto.
+                  </Text>
+                ) : null}
+
                 <View class="flex-row flex-wrap gap-2 pt-0.5">
-                  <Button
-                    testID={idx === 0 ? "approve-first-once-btn" : `approve-once-${ap.request_id}`}
-                    onPress={() =>
-                      void store.respondApproval(
-                        ap.session_id,
-                        ap.request_id,
-                        ap.tool_name,
-                        "allow_once",
-                      )
-                    }
-                    class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <Text class="text-xs font-semibold text-primary-foreground">{onceLabel}</Text>
-                  </Button>
-                  <Button
-                    testID={
-                      idx === 0 ? "approve-first-always-btn" : `approve-always-${ap.request_id}`
-                    }
-                    onPress={() =>
-                      void store.respondApproval(
-                        ap.session_id,
-                        ap.request_id,
-                        ap.tool_name,
-                        "allow_always",
-                      )
-                    }
-                    class="min-h-8 justify-center rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <Text class="text-xs font-medium text-secondary-foreground">
-                      {alwaysLabel}
-                    </Text>
-                  </Button>
+                  {hasAllowOnce ? (
+                    <Button
+                      testID={idx === 0 ? "approve-first-once-btn" : `approve-once-${ap.request_id}`}
+                      onPress={() =>
+                        void store.respondApproval(
+                          ap.session_id,
+                          ap.request_id,
+                          ap.tool_name,
+                          "allow_once",
+                        )
+                      }
+                      class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Text class="text-xs font-semibold text-primary-foreground">{onceLabel}</Text>
+                    </Button>
+                  ) : null}
+                  {hasAllowAlways ? (
+                    <Button
+                      testID={
+                        idx === 0 ? "approve-first-always-btn" : `approve-always-${ap.request_id}`
+                      }
+                      onPress={() =>
+                        void store.respondApproval(
+                          ap.session_id,
+                          ap.request_id,
+                          ap.tool_name,
+                          "allow_always",
+                        )
+                      }
+                      class="min-h-8 justify-center rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Text class="text-xs font-medium text-secondary-foreground">
+                        {alwaysLabel}
+                      </Text>
+                    </Button>
+                  ) : null}
                   <Button
                     testID={
                       idx === 0 ? "approve-first-reject-btn" : `approve-reject-${ap.request_id}`

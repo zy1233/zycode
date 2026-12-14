@@ -190,6 +190,8 @@ fn user_message(blocks: Vec<ContentBlock>) -> Message {
     Message::User(UserMessage {
         content: UserContent::Blocks(blocks),
         timestamp: zycode_core::messages::now_ms(),
+        steered: None,
+        steer_id: None,
     })
 }
 

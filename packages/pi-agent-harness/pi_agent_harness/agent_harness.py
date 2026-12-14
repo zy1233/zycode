@@ -114,11 +114,17 @@ def _is_blocking_result(result: Any) -> bool:
     return bool(getattr(result, "block", None))
 
 
-def _create_user_message(text: str, images: list[ImageContent] | None = None) -> UserMessage:
+def _create_user_message(
+    text: str,
+    images: list[ImageContent] | None = None,
+    *,
+    steered: bool | None = None,
+    steer_id: str | None = None,
+) -> UserMessage:
     content: list[TextContent | ImageContent] = [{"type": "text", "text": text}]
     if images:
         content.extend(images)
-    return UserMessage(content=content)
+    return UserMessage(content=content, steered=steered, steerId=steer_id)
 
 
 def _failure_message(model: Model, error: Exception, aborted: bool) -> AssistantMessage:
@@ -1960,8 +1966,8 @@ class AgentHarness:
     ) -> str:
         if self._closed or self.phase == "idle" or self.is_aborting:
             raise AgentHarnessError("invalid_state", "Cannot steer while idle or aborting")
-        message = _create_user_message(text, images)
         sid = steer_id or str(uuid.uuid4())
+        message = _create_user_message(text, images, steered=True, steer_id=sid)
         self._steer_ids[id(message)] = _SteerEntry(message, sid)
         self.steer_queue.append(message)
         await self._emit_queue_update()

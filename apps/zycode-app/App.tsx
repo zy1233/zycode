@@ -147,6 +147,20 @@ function ZycodeAdeRoot() {
     store.activeTab.set(tab);
   };
 
+  const handleEscape = () => {
+    if (store.activeMenu() !== null) {
+      store.activeMenu.set(null);
+      return;
+    }
+    if (store.commandPaletteOpen() && !store.commandPaletteComposing()) {
+      store.commandPaletteOpen.set(false);
+      return;
+    }
+    if (store.btwOpen() && !store.btwComposing()) {
+      store.btwOpen.set(false);
+    }
+  };
+
   try {
     keymap.bind({
       "mod+k": () => store.commandPaletteOpen.update((v) => !v),
@@ -169,6 +183,46 @@ function ZycodeAdeRoot() {
   } catch {
     // Headless or restricted test hosts may omit global shortcut registration.
   }
+
+  let escapeDispose: (() => void) | null = null;
+  effect(() => {
+    if (escapeDispose) {
+      try {
+        escapeDispose();
+      } catch {
+        // Ignore cleanup errors on test hosts.
+      }
+      escapeDispose = null;
+    }
+    const needsEscape =
+      store.activeMenu() !== null ||
+      (store.commandPaletteOpen() && !store.commandPaletteComposing()) ||
+      (store.btwOpen() && !store.btwComposing());
+    if (!needsEscape) return;
+
+    const bindOptions = (opts?: Record<string, unknown>) => {
+      const bound = opts
+        ? keymap.bind({ escape: handleEscape }, opts as Parameters<typeof keymap.bind>[1])
+        : keymap.bind({ escape: handleEscape });
+      if (typeof bound === "function") {
+        escapeDispose = bound;
+      }
+    };
+
+    try {
+      bindOptions({ when: "always", overFocused: true });
+    } catch {
+      try {
+        bindOptions({ when: "always" });
+      } catch {
+        try {
+          bindOptions();
+        } catch {
+          // Ignore if test host omits keymap.bind.
+        }
+      }
+    }
+  });
 
   // Wire desktop menus, system tray, single-instance reopen, and clean daemon exit on quit.
   if (desktopAvailable) {
@@ -274,7 +328,7 @@ function ZycodeAdeRoot() {
       <View class="flex-1 flex-col bg-background">
         <DesktopTitleBar store={store} actions={actions} />
 
-        <View class="flex-1">
+        <View class="relative flex-1">
           <SplitView
             class="flex-1 bg-background"
             columnVisibility={visibility()}
@@ -321,6 +375,13 @@ function ZycodeAdeRoot() {
               </NavStack>
             }
           />
+          {store.activeMenu() !== null ? (
+            <View
+              testID="menubar-dismiss-backdrop"
+              onPress={() => store.activeMenu.set(null)}
+              class="absolute inset-0 bg-transparent"
+            />
+          ) : null}
         </View>
 
         <DesktopStatusBar store={store} />
