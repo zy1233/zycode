@@ -1926,7 +1926,10 @@ pub fn read_persisted_session_messages(
                             .and_then(serde_json::Value::as_str)
                             .unwrap_or("image/png")
                             .to_owned();
-                        let data = b.get("data").and_then(serde_json::Value::as_str).unwrap_or("");
+                        let data = b
+                            .get("data")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
                         let size_bytes = ((data.trim().trim_end_matches('=').len() * 3) / 4) as u64;
                         attachments.push(crate::MessageAttachment {
                             kind: "image".to_owned(),
@@ -2099,10 +2102,7 @@ fn parse_model_entry(table: &toml::Table) -> Option<ModelEntryConfig> {
         .filter(|&v| v > 0);
     let stream_chunk_timeout_seconds = table
         .get("stream_chunk_timeout_seconds")
-        .and_then(|v| {
-            v.as_float()
-                .or_else(|| v.as_integer().map(|i| i as f64))
-        })
+        .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64)))
         .filter(|&v| v.is_finite() && (0.0..=86_400.0).contains(&v));
     Some(ModelEntryConfig {
         id,
@@ -2301,9 +2301,7 @@ fn validate_model_entry(entry: &ModelEntryConfig, require_provider: bool) -> Res
     if let Some(timeout) = entry.stream_chunk_timeout_seconds
         && (!timeout.is_finite() || !(0.0..=86_400.0).contains(&timeout))
     {
-        return Err(
-            "stream_chunk_timeout_seconds must be between 0 and 86400 seconds".to_owned(),
-        );
+        return Err("stream_chunk_timeout_seconds must be between 0 and 86400 seconds".to_owned());
     }
     Ok(())
 }
@@ -3551,7 +3549,10 @@ custom_preserved_flag = true
             Some(700.0)
         );
         assert_eq!(doc.models.len(), 1);
-        assert_eq!(doc.models[0].base_url.as_deref(), Some("https://gateway.example/v1"));
+        assert_eq!(
+            doc.models[0].base_url.as_deref(),
+            Some("https://gateway.example/v1")
+        );
         assert_eq!(doc.models[0].stream_chunk_timeout_seconds, Some(600.0));
 
         let mut next_models = doc.models.clone();

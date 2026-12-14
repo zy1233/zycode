@@ -16,9 +16,18 @@ fn cli_help_and_version_exit_cleanly_without_touching_home() {
             String::from_utf8_lossy(&output.stderr)
         );
         let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(stdout.contains("USAGE:"), "expected USAGE in stdout: {stdout}");
-        assert!(stdout.contains("--home"), "expected --home in stdout: {stdout}");
-        assert!(stdout.contains("--help"), "expected --help in stdout: {stdout}");
+        assert!(
+            stdout.contains("USAGE:"),
+            "expected USAGE in stdout: {stdout}"
+        );
+        assert!(
+            stdout.contains("--home"),
+            "expected --home in stdout: {stdout}"
+        );
+        assert!(
+            stdout.contains("--help"),
+            "expected --help in stdout: {stdout}"
+        );
         assert!(
             !home.join("daemon").join("daemon.lock").exists(),
             "{flag} must not create daemon.lock"

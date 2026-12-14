@@ -1051,15 +1051,12 @@ impl ZycodeNativeClient {
         // with matching (epoch, last_seq). Otherwise force (None, None) so the daemon returns
         // `gap: true` with a full authoritative `SessionStateSnapshot`.
         let (effective_epoch, effective_after_seq) = this.with(|state| {
-            let hydrated = state
-                .projections
-                .get(&session_id)
-                .is_some_and(|proj| {
-                    proj.session_meta.is_some()
-                        && !proj.daemon_epoch.is_empty()
-                        && last_epoch.as_deref() == Some(proj.daemon_epoch.as_str())
-                        && after_seq == Some(proj.last_seq)
-                });
+            let hydrated = state.projections.get(&session_id).is_some_and(|proj| {
+                proj.session_meta.is_some()
+                    && !proj.daemon_epoch.is_empty()
+                    && last_epoch.as_deref() == Some(proj.daemon_epoch.as_str())
+                    && after_seq == Some(proj.last_seq)
+            });
             if hydrated {
                 (last_epoch, after_seq)
             } else {

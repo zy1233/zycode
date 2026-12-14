@@ -921,13 +921,9 @@ impl ModelClassifier {
         flight: &CancellationToken,
         signal: &CancellationToken,
     ) -> Run {
-        let work = std::panic::AssertUnwindSafe(stream_answer(
-            target,
-            prompt,
-            max_tokens,
-            flight.clone(),
-        ))
-        .catch_unwind();
+        let work =
+            std::panic::AssertUnwindSafe(stream_answer(target, prompt, max_tokens, flight.clone()))
+                .catch_unwind();
         let outcome = tokio::select! {
             biased;
             _ = flight.cancelled() => Run::Cancelled,

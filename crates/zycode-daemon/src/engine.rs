@@ -2032,10 +2032,8 @@ async fn handle_acp_notification(
                                     .map(str::to_owned)
                             })
                             .unwrap_or_default();
-                        if let Some(rec) = acc
-                            .tool_calls
-                            .iter_mut()
-                            .find(|tc| tc.tool_call_id == id)
+                        if let Some(rec) =
+                            acc.tool_calls.iter_mut().find(|tc| tc.tool_call_id == id)
                         {
                             rec.status = status.to_owned();
                             if exit_code.is_some() {
@@ -3463,12 +3461,23 @@ mod tests {
         assert_eq!(snap.committed_messages.len(), 4);
         assert_eq!(snap.committed_messages[0].role, "user");
         assert_eq!(snap.committed_messages[0].attachments.len(), 1);
-        assert_eq!(snap.committed_messages[0].attachments[0].mime_type, "image/png");
+        assert_eq!(
+            snap.committed_messages[0].attachments[0].mime_type,
+            "image/png"
+        );
 
         assert_eq!(snap.committed_messages[1].role, "assistant");
-        assert_eq!(snap.committed_messages[1].thinking.as_deref(), Some("thinking 1"));
+        assert_eq!(
+            snap.committed_messages[1].thinking.as_deref(),
+            Some("thinking 1")
+        );
         assert_eq!(snap.committed_messages[1].tool_calls.len(), 1);
-        assert_eq!(snap.committed_messages[1].tool_calls[0].tool_name.as_deref(), Some("bash"));
+        assert_eq!(
+            snap.committed_messages[1].tool_calls[0]
+                .tool_name
+                .as_deref(),
+            Some("bash")
+        );
         assert_eq!(snap.committed_messages[1].tool_calls[0].exit_code, Some(0));
 
         assert_eq!(snap.committed_messages[2].role, "user");
