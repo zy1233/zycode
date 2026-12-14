@@ -318,8 +318,10 @@ mod tests {
         };
         assert_eq!((r.tool_name.as_str(), r.is_error), ("bash", true));
         assert_eq!(r.content[0].as_text(), Some(NO_RESULT));
-        // A history with every result is left as it is.
-        assert_eq!(repair_dangling_tool_calls(history()), history());
+        // A history with every result is left as it is. Build it once: each `history()` call
+        // stamps its assistant message with the clock, so two calls a millisecond apart differ.
+        let complete = history();
+        assert_eq!(repair_dangling_tool_calls(complete.clone()), complete);
     }
 
     #[test]
