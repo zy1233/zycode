@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.22.0 (unreleased)
+## 1.22.0 (2026-12-14)
 
 Stable release. It follows 1.20.0 and bundles agent 1.6.0 and `zycode-daemon` 1.6.0 (1.20.0 had 1.5.0 of both). The extension code is the same as in 1.20.0. A user of 1.20.0 gets it as an update.
 
