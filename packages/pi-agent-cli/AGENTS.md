@@ -135,7 +135,7 @@ The Rust TUI (`zypi`) spawns the ACP agent of an interactive session via (priori
 
 1. `PI_AGENT_COMMAND` env var
 2. `[agent].command` in `agent.toml`, then in `config.toml`
-3. Otherwise the **engine**. `ZYCODE_ENGINE` (`rust` or `python`, any case), else `[agent].engine` in `agent.toml`, then in `config.toml`, else `python` when `PI_PYTHON` is set and not empty, else **`rust`** (the default from the release after 1.5.0; decided by the owner on 2026-12-11 for the TUI only: the desktop app and the VS Code extension keep the Python agent). Any other value is an error at start, so a typo does not start the other engine.
+3. Otherwise the **engine**. `ZYCODE_ENGINE` (`rust` or `python`, any case), else `[agent].engine` in `agent.toml`, then in `config.toml`, else `python` when `PI_PYTHON` is set and not empty, else **`rust`** (the default from 1.6.0; decided by the owner on 2026-12-11 for the TUI only: the desktop app and the VS Code extension keep the Python agent). Any other value is an error at start, so a typo does not start the other engine.
    - `rust`: `ZYCODE_RUST_AGENT_BIN` when set and not empty, else `pi-rust` (`pi-rust.exe` on Windows) next to `zypi` (also next to the target of a symlink), else `pi-rust` on `PATH`. No fall-back to the Python agent.
    - `python`: `PI_PYTHON -m pi_agent_cli` when `PI_PYTHON` is set and not empty, else `zycode-agent` (`zycode-agent.exe`) next to `zypi` (a symlink is followed), else `zycode-agent` on `PATH`. No fall-back to bare `python` or `python3`.
 

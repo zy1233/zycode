@@ -1,6 +1,6 @@
 # TUI & Code-Agent Guide
 
-> **Status: Stable (1.5.0)** — The TUI (`zypi`) and coding agent (`pi_agent_cli` / `zycode-agent`) are production ready.
+> **Status: Stable (1.6.0)** — The TUI (`zypi`) and coding agent (`pi_agent_cli` / `zycode-agent`) are production ready.
 
 This document covers how to install, configure, and use the pi-python coding agent — both the headless Python CLI and the full-screen Rust TUI.
 
@@ -54,7 +54,7 @@ Download the complete bundle `zycode-<target>-<version>.tar.gz` from [GitHub Rel
 
 ```bash
 # Linux x86_64
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.5.0/zycode-linux-x86_64-1.5.0.tar.gz
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.6.0/zycode-linux-x86_64-1.6.0.tar.gz
 sudo mkdir -p /usr/local/lib/zycode
 sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
 sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
@@ -63,7 +63,7 @@ sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
 zypi --setup
 ```
 
-The targets are `linux-x86_64`, `linux-aarch64` and `darwin-aarch64` (macOS with Apple silicon). From 1.4.0, the bundle holds `zypi`, `zycode-agent`, and `_internal/` (a one-folder build: keep `_internal/` next to `zycode-agent`; `zypi` follows the symlink to find it; remove any older `/usr/local/bin/zycode-agent`). After 1.5.0, the bundle also holds `pi-rust`, the default engine of an interactive `zypi`. The `Release` workflow builds `zypi` and `pi-rust`, and then the `Agent binaries` workflow packs the bundles. The bundles appear on the release page when the `Agent binaries` workflow has finished, which is after the release itself.
+The targets are `linux-x86_64`, `linux-aarch64` and `darwin-aarch64` (macOS with Apple silicon). From 1.4.0, the bundle holds `zypi`, `zycode-agent`, and `_internal/` (a one-folder build: keep `_internal/` next to `zycode-agent`; `zypi` follows the symlink to find it; remove any older `/usr/local/bin/zycode-agent`). From 1.6.0, the bundle also holds `pi-rust`, the default engine of an interactive `zypi`. The `Release` workflow builds `zypi` and `pi-rust`, and then the `Agent binaries` workflow packs the bundles. The bundles appear on the release page when the `Agent binaries` workflow has finished, which is after the release itself.
 
 ### 2. Python packages (optional / dev)
 
@@ -77,7 +77,7 @@ pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent
 
 ### 3. TUI binary (`zypi`) alone
 
-`zypi` alone has no agent. After 1.5.0, an interactive session looks for `pi-rust` next to its own file (a symlink is followed), and then on `PATH` (`cargo binstall zycode-pi` installs it); `ZYCODE_ENGINE=python` or `[agent].engine = "python"` makes it look for `zycode-agent` the same way. `zypi -p` and `zypi --setup` always use the Python agent. Up to 1.5.0, `zypi` looks for `zycode-agent` only. The Python package (`pip install pi-agent-cli-lc`) has no `zycode-agent` command. If you use the Python package, tell `zypi` which Python has it:
+`zypi` alone has no agent. From 1.6.0, an interactive session looks for `pi-rust` next to its own file (a symlink is followed), and then on `PATH` (`cargo binstall zycode-pi` installs it); `ZYCODE_ENGINE=python` or `[agent].engine = "python"` makes it look for `zycode-agent` the same way. `zypi -p` and `zypi --setup` always use the Python agent. Up to 1.5.0, `zypi` looks for `zycode-agent` only. The Python package (`pip install pi-agent-cli-lc`) has no `zycode-agent` command. If you use the Python package, tell `zypi` which Python has it:
 
 ```bash
 export PI_PYTHON=python3   # a Python that has pi-agent-cli-lc installed
@@ -166,7 +166,7 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 
 [agent]
 # How the TUI spawns the ACP agent of an interactive session (optional).
-# By default (after 1.5.0), zypi runs `pi-rust` next to itself (or following symlinks) or on PATH.
+# By default (from 1.6.0), zypi runs `pi-rust` next to itself (or following symlinks) or on PATH.
 # engine = "python"   # "rust" (default) or "python" (`zycode-agent`); ZYCODE_ENGINE wins.
 # A command wins over `engine` (PI_AGENT_COMMAND wins over both):
 # command = "zycode-agent"
