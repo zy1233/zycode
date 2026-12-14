@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.22.0 (unreleased)
+
+Stable release. It follows 1.20.0 and bundles agent 1.6.0 and `zycode-daemon` 1.6.0 (1.20.0 had 1.5.0 of both). The extension code is the same as in 1.20.0. A user of 1.20.0 gets it as an update.
+
+### Changed
+
+- **Bundles `zycode-agent` 1.6.0 and `zycode-daemon` 1.6.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.5.0 of both). The chat view and the Agents window keep the Python agent: the switch of `zypi` to `pi-rust` in 1.6.0 does not apply to the extension. What the extension gets from them:
+  - A request to OpenRouter (a host `openrouter.ai` or `*.openrouter.ai`) names zycode with app headers, so the OpenRouter activity log shows zycode and not an unknown app. A request to another endpoint gets no new headers. **Not verified:** a live request to OpenRouter.
+  - Auto mode: when the model that checks a tool call thinks by default and uses all of its output tokens without an answer, the check tries once more with more output tokens. Before, the call got the error `model.unparseable`. **Not verified:** a real thinking model.
+  - `zycode-daemon --help`, `-h`, `--version` and `-V` print and exit (before, `--help` started the daemon), and an unknown flag is an error. The extension starts the daemon with `--home` only, which 1.6.0 still takes, so the Agents window is not changed by this.
+  - The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
+
 ## 1.20.0 (2026-12-10)
 
 Stable release. It follows 1.18.0 and bundles agent 1.5.0 and `zycode-daemon` 1.5.0 (1.18.0 had 1.4.0 of both). A user of 1.18.0 gets it as an update.
