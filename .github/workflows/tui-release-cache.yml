@@ -1,0 +1,98 @@
+name: TUI release cache
+
+# Keeps a cache of the zypi dependencies compiled for the profile release-dist, one for each
+# platform of the Release workflow. A tag can read the caches of main, but not the caches of other
+# tags or branches, so without this workflow each release compiled every dependency again
+# (v1.6.0: 20 to 33 minutes for each zypi build). The Release workflow restores these caches and
+# saves none (its four build-tui jobs).
+#
+# It runs when the dependencies change on main, once a week (GitHub removes a cache that nobody
+# read for 7 days), and by hand. When the cache of the current dependencies is there already, a
+# run only reads it, and builds nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tui/Cargo.lock"
+      - "tui/**/Cargo.toml"
+      - "tui/rust-toolchain.toml"
+      - "tui/.cargo/**"
+      - ".github/workflows/tui-release-cache.yml"
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    name: release-dist dependencies (${{ matrix.platform }})
+    # Only main saves a cache that a tag can read.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The images of the four build-tui jobs of release.yml.
+          - { platform: linux-x86_64, os: ubuntu-24.04 }
+          - { platform: linux-aarch64, os: ubuntu-24.04-arm }
+          - { platform: macos-arm64, os: macos-15 }
+          - { platform: windows-x86_64, os: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Allow long paths in git
+        if: runner.os == 'Windows'
+        run: git config --system core.longpaths true
+
+      - uses: actions/checkout@v7
+
+      # The same three steps as in the build-tui jobs of release.yml (a test in
+      # scripts/tests/test_release_flow.py keeps them equal), so that the cache key is the same:
+      # rust-cache puts the Rust toolchains of the runner and the environment into the key.
+      - name: Install Rust toolchain (pinned by tui/rust-toolchain.toml)
+        working-directory: tui
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version --verbose
+
+      - name: Keep only the pinned Rust toolchain
+        working-directory: tui
+        run: |
+          pinned="$(basename "$(rustc --print sysroot)")"
+          rustup default "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$pinned" ] || rustup toolchain uninstall "$t" || echo "::warning::could not uninstall the Rust toolchain $t"
+          done
+          rustup toolchain list
+
+      - name: Restore the release-dist dependencies
+        id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tui
+          shared-key: tui-release-${{ matrix.platform }}
+          save-if: true
+
+      - name: Install protoc
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "28.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # The command of release.yml. rust-cache saves the dependencies after the job, without the
+      # zypi crates of the workspace.
+      - name: Build zypi (release-dist)
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: tui
+        run: cargo build --profile release-dist -p pi-pager-bin

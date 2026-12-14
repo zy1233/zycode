@@ -4,11 +4,15 @@ name: Desktop App (NSH)
 # Runs nsh check, nsh test (Rust + headless TSX), and nsh package across Linux, macOS, and Windows,
 # uploading packaged artifacts for physical desktop verification (including Gate 3 CJK IME sign-off).
 #
-# Release: the Agent binaries workflow calls this one (`workflow_call`) with the tag of a release,
-# after it has attached the agent archives to that release. Then each app holds the agent program
-# of the same release (not the pin in vscode/agent-assets.json), and the `attach` job adds the
-# packaged apps to the GitHub Release. A run by hand with the same `tag`, `ref` and `version`
-# repairs a release whose apps failed: it takes the agent archive that the release has.
+# Release: the Release workflow calls this one (`workflow_call`) for a tag, at the same time as
+# its other builds, with `agent_from_artifact` (the agent archives that the same run built),
+# `skip_tests` (true when a successful run of this workflow tested the same git tree, see
+# scripts/release_tested_tree.py) and `skip_attach` (the Release workflow attaches the apps itself
+# after it has made the release, with packaging/desktop/attach_release.sh). Each app holds the
+# agent program of the same release (not the pin in vscode/agent-assets.json).
+# A run by hand with `tag`, `ref` and `version` repairs a release whose apps failed: it takes the
+# agent archive that the release has, and the `attach` job adds the apps to the release. A repair
+# run of Agent binaries calls this workflow in the same way.
 
 on:
   pull_request:
@@ -17,7 +21,6 @@ on:
       - "crates/zycode-protocol/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
-      - "vscode/agent-assets.json"
       - ".github/workflows/desktop-app.yml"
   push:
     branches: [main]
@@ -26,7 +29,6 @@ on:
       - "crates/zycode-protocol/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
-      - "vscode/agent-assets.json"
       - ".github/workflows/desktop-app.yml"
   workflow_dispatch:
     inputs:
@@ -66,6 +68,22 @@ on:
         description: "Version of the release (the tag without the v)"
         required: true
         type: string
+      # The three switches below are false when they are absent: a repair call runs as before.
+      agent_from_artifact:
+        description: "Take the agent archive from the artifact agent-<platform> of this run, not from the release"
+        required: false
+        default: false
+        type: boolean
+      skip_tests:
+        description: "Skip the tests: a successful run of this workflow tested the same git tree"
+        required: false
+        default: false
+        type: boolean
+      skip_attach:
+        description: "Keep the apps as artifacts only; the caller attaches them to the release"
+        required: false
+        default: false
+        type: boolean
     secrets:
       R2_ACCOUNT_ID:
         required: false
@@ -122,6 +140,18 @@ jobs:
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+
+      # The registry and the dependencies of the two Rust workspaces that the app builds: the
+      # daemon (crates/) and the native module (ext/zycode-nshm). Only runs on main save the cache,
+      # so a pull request and a tag (the Release workflow) restore the cache of main.
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates
+            apps/zycode-app/ext/zycode-nshm
+          shared-key: desktop-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux GTK 4.14+ dependencies
         if: matrix.target == 'linux'
@@ -230,20 +260,21 @@ jobs:
           "RUST_MIN_STACK=268435456" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Setup Python for real pi-python Desktop ADE E2E (Linux)
-        if: matrix.target == 'linux'
+        if: matrix.target == 'linux' && !inputs.skip_tests
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
 
       - name: Install pi-python editable packages for real Desktop ADE E2E (Linux)
-        if: matrix.target == 'linux'
+        if: matrix.target == 'linux' && !inputs.skip_tests
         shell: bash
         run: |
           pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli"
           echo "PI_E2E_PYTHON=$(which python)" >> "$GITHUB_ENV"
 
       - name: Build standalone zycode-daemon for ADE E2E tests
+        if: ${{ !inputs.skip_tests }}
         working-directory: crates
         run: cargo build --bin zycode-daemon
 
@@ -251,6 +282,7 @@ jobs:
         run: nsh check apps/zycode-app
 
       - name: Run Rust unit tests & headless TSX ADE E2E + Spike Gates
+        if: ${{ !inputs.skip_tests }}
         run: nsh test apps/zycode-app -v
 
       - name: Package standalone native app (${{ matrix.target }})
@@ -261,7 +293,7 @@ jobs:
         run: cargo build --release --bin zycode-daemon
 
       - name: Fetch SHA-256 verified standalone zycode-agent (${{ matrix.target }})
-        if: inputs.tag == ''
+        if: inputs.tag == '' && !inputs.agent_from_artifact
         shell: bash
         run: |
           set -euo pipefail
@@ -276,15 +308,24 @@ jobs:
           node -e "import('./vscode/scripts/fetch-agent.mjs').then(m => m.installAgent('${TARGET}')).then(p => console.log('Installed verified agent:', p))"
           ls -lh vscode/bin/
 
-      # A release build takes the agent archive of its own release, which the Agent binaries
-      # workflow attached just before it called this workflow.
+      # The Release workflow builds the agent archives in the same run (artifacts agent-<platform>).
+      - name: Take the zycode-agent archive that this run built (${{ matrix.target }})
+        if: inputs.agent_from_artifact
+        uses: actions/download-artifact@v7
+        with:
+          name: agent-${{ matrix.target == 'linux' && 'linux-x86_64' || matrix.target == 'macos' && 'darwin-aarch64' || 'windows-x86_64' }}
+          path: agent-download
+
+      # A release build takes the agent archive of its own release: the archive that this run
+      # built (above), or for a repair the archive that the release already has.
       - name: Fetch the zycode-agent of the release ${{ inputs.tag }} (${{ matrix.target }})
-        if: inputs.tag != ''
+        if: inputs.tag != '' || inputs.agent_from_artifact
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           VERSION: ${{ inputs.version }}
+          FROM_ARTIFACT: ${{ inputs.agent_from_artifact }}
         run: |
           set -euo pipefail
           case "${{ matrix.target }}" in
@@ -297,8 +338,14 @@ jobs:
             exit 1
           fi
           asset="zycode-agent-$target-$VERSION.$ext"
-          rm -rf agent-download && mkdir -p agent-download vscode/bin
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$asset" -D agent-download
+          mkdir -p vscode/bin
+          if [ "$FROM_ARTIFACT" = "true" ]; then
+            [ -f "agent-download/$asset" ] \
+              || { echo "::error::This run built no $asset." >&2; ls -l agent-download >&2 || true; exit 1; }
+          else
+            rm -rf agent-download && mkdir -p agent-download
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p "$asset" -D agent-download
+          fi
           if [ "$ext" = zip ]; then
             # 7-Zip is on the Windows images; Git Bash has no unzip.
             7z x -y -oagent-download "agent-download/$asset"
@@ -545,65 +592,38 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  # Only in a call for a release: attach the packaged apps to the GitHub Release of the tag.
+  # A release whose caller does not attach the apps itself (a repair by hand, or the repair run of
+  # Agent binaries): attach the packaged apps to the GitHub Release of the tag.
   attach:
     name: Attach the desktop apps to ${{ inputs.tag }}
     needs: desktop-spike
-    if: inputs.tag != ''
+    if: inputs.tag != '' && !inputs.skip_attach
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      # The script of the commit of this run (main for a repair), so that an old tag works too.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: packaging/desktop/attach_release.sh
+          sparse-checkout-cone-mode: false
+
       - uses: actions/download-artifact@v7
         with:
           pattern: desktop-release-*
           path: release-upload/
           merge-multiple: true
 
-      - name: Upload to the release
+      - name: Upload to the release, and to Cloudflare R2 (optional)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-        run: |
-          set -euo pipefail
-          ls -l release-upload
-          test "$(ls release-upload | wc -l)" -eq 3 \
-            || { echo "::error::Expected 3 packaged apps (Linux, macOS, Windows)." >&2; exit 1; }
-          gh release upload "$TAG" release-upload/* --clobber --repo "$GITHUB_REPOSITORY"
-
-      # Latest-only R2 mirror: overwrites the 3 fixed desktop object keys in place (no historical versions).
-      - name: Upload latest desktop apps to Cloudflare R2 (optional)
-        env:
           VERSION: ${{ inputs.version }}
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
-          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-        run: |
-          set -euo pipefail
-          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_BUCKET" ] || [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
-            echo "R2 secrets are not configured; skipping Cloudflare R2 upload."
-            exit 0
-          fi
-
-          endpoint="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          upload_one() {
-            local src="release-upload/$1"
-            local key="$2"
-            test -f "$src" || { echo "::error::Missing $src" >&2; exit 1; }
-            aws s3 cp "$src" "s3://${R2_BUCKET}/${key}" \
-              --endpoint-url "$endpoint" \
-              --cache-control "public, max-age=300" \
-              --content-disposition "attachment; filename=\"$1\"" \
-              --no-progress
-          }
-
-          upload_one "zycode-desktop-macos-arm64-${VERSION}.tar.gz" "zycode-desktop-macos-arm64.tar.gz"
-          upload_one "zycode-desktop-windows-x86_64-${VERSION}-setup.exe" "zycode-desktop-windows-x86_64-setup.exe"
-          upload_one "zycode-desktop-linux-x86_64-${VERSION}.tar.gz" "zycode-desktop-linux-x86_64.tar.gz"
+        run: bash packaging/desktop/attach_release.sh
 
   # Manual run with sync_r2_tag: copy the desktop apps of an existing release to Cloudflare R2.
   # No build. Use it once for a release that was published before the R2 upload step existed.

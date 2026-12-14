@@ -1,5 +1,14 @@
 name: Release
 
+# A tag push builds everything at the same time, then publishes: PyPI, the GitHub Release (Python
+# packages, zypi, zycode-daemon and pi-rust), crates.io, and on the same release the agent
+# archives and bundles (agent-binaries.yml, called here) and the desktop apps (desktop-app.yml,
+# called here with the agent archives of this run). docs/RELEASING.md has the whole flow.
+#
+# The Python tests and the desktop tests run here only when no successful run of ci.yml or
+# desktop-app.yml tested the same git tree (scripts/release_tested_tree.py). The release pull
+# request is squash-merged, and its last commit and the merge commit have the same tree.
+
 on:
   push:
     tags:
@@ -13,12 +22,53 @@ permissions:
   contents: write
 
 jobs:
-  test:
-    name: Pre-release tests
+  # The version, the tag, and which tests ran already on the same git tree.
+  plan:
+    name: Plan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      ci: ${{ steps.tested.outputs.ci }}
+      desktop_app: ${{ steps.tested.outputs.desktop_app }}
     steps:
       - uses: actions/checkout@v7
+      - name: Read the version and the tag
+        id: plan
+        run: |
+          version="$(python3 -c "import tomllib; print(tomllib.load(open('packages/pi-agent-cli/pyproject.toml','rb'))['project']['version'])")"
+          tag=""
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Find successful CI runs of the same git tree
+        id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 scripts/release_tested_tree.py --tree "$(git rev-parse 'HEAD^{tree}')"
+          --workflow ci.yml --workflow desktop-app.yml
+
+  test:
+    name: Pre-release tests
+    needs: plan
+    runs-on: ubuntu-latest
+    env:
+      # true: a successful run of ci.yml tested this git tree, so this job tests nothing again.
+      TESTED: ${{ needs.plan.outputs.ci }}
+    steps:
+      - name: The tests of ci.yml passed on this git tree
+        if: env.TESTED == 'true'
+        run: echo "A successful run of ci.yml tested this git tree; the tests are not run again."
+      - uses: actions/checkout@v7
+        if: env.TESTED != 'true'
       - uses: actions/setup-python@v6
+        if: env.TESTED != 'true'
         with:
           python-version: "3.12"
           cache: pip
@@ -26,10 +76,13 @@ jobs:
         # The same line as the `test` job of ci.yml; a test in scripts/tests/test_repo_policy.py
         # keeps the two equal. The first v1.5.0 tag failed here because this line had fewer
         # extras than CI: tests that passed in CI failed here.
+        if: env.TESTED != 'true'
         run: pip install -e ".[dev,deepseek]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli[tokens]" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows" -e "./packages/pi-mcp" -e "./packages/pi-codemode" -e "./packages/pi-computer-use" -e "./packages/pi-chat-gateway[feishu,slack,wecom]"
       - name: Run tests
+        if: env.TESTED != 'true'
         run: pytest -v
       - name: Lint
+        if: env.TESTED != 'true'
         run: |
           pip install "ruff==0.16.0"
           ruff check .
@@ -92,18 +145,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # The toolchain of tui/rust-toolchain.toml, and the dependencies compiled for release-dist
+      # from the cache that tui-release-cache.yml saves on main (a tag can read the caches of main,
+      # not of other branches). The three steps are the same in tui-release-cache.yml; a test in
+      # scripts/tests/test_release_flow.py keeps them equal.
+      - name: Install Rust toolchain (pinned by tui/rust-toolchain.toml)
+        working-directory: tui
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version --verbose
 
-      - name: Cache Cargo registry and build
-        uses: actions/cache@v5
+      - name: Keep only the pinned Rust toolchain
+        working-directory: tui
+        run: |
+          pinned="$(basename "$(rustc --print sysroot)")"
+          rustup default "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$pinned" ] || rustup toolchain uninstall "$t" || echo "::warning::could not uninstall the Rust toolchain $t"
+          done
+          rustup toolchain list
+
+      - name: Restore the release-dist dependencies
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            tui/target
-          key: tui-release-${{ runner.os }}-${{ hashFiles('tui/Cargo.lock') }}
-          restore-keys: tui-release-${{ runner.os }}-
+          workspaces: tui
+          shared-key: tui-release-linux-x86_64
+          save-if: false
 
       - name: Install protoc
         uses: arduino/setup-protoc@v3
@@ -145,18 +212,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # The toolchain of tui/rust-toolchain.toml, and the dependencies compiled for release-dist
+      # from the cache that tui-release-cache.yml saves on main (a tag can read the caches of main,
+      # not of other branches). The three steps are the same in tui-release-cache.yml; a test in
+      # scripts/tests/test_release_flow.py keeps them equal.
+      - name: Install Rust toolchain (pinned by tui/rust-toolchain.toml)
+        working-directory: tui
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version --verbose
 
-      - name: Cache Cargo registry and build
-        uses: actions/cache@v5
+      - name: Keep only the pinned Rust toolchain
+        working-directory: tui
+        run: |
+          pinned="$(basename "$(rustc --print sysroot)")"
+          rustup default "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$pinned" ] || rustup toolchain uninstall "$t" || echo "::warning::could not uninstall the Rust toolchain $t"
+          done
+          rustup toolchain list
+
+      - name: Restore the release-dist dependencies
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            tui/target
-          key: tui-release-${{ runner.os }}-arm64-${{ hashFiles('tui/Cargo.lock') }}
-          restore-keys: tui-release-${{ runner.os }}-arm64-
+          workspaces: tui
+          shared-key: tui-release-linux-aarch64
+          save-if: false
 
       - name: Install protoc
         uses: arduino/setup-protoc@v3
@@ -198,18 +279,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # The toolchain of tui/rust-toolchain.toml, and the dependencies compiled for release-dist
+      # from the cache that tui-release-cache.yml saves on main (a tag can read the caches of main,
+      # not of other branches). The three steps are the same in tui-release-cache.yml; a test in
+      # scripts/tests/test_release_flow.py keeps them equal.
+      - name: Install Rust toolchain (pinned by tui/rust-toolchain.toml)
+        working-directory: tui
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version --verbose
 
-      - name: Cache Cargo registry and build
-        uses: actions/cache@v5
+      - name: Keep only the pinned Rust toolchain
+        working-directory: tui
+        run: |
+          pinned="$(basename "$(rustc --print sysroot)")"
+          rustup default "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$pinned" ] || rustup toolchain uninstall "$t" || echo "::warning::could not uninstall the Rust toolchain $t"
+          done
+          rustup toolchain list
+
+      - name: Restore the release-dist dependencies
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            tui/target
-          key: tui-release-${{ runner.os }}-arm64-${{ hashFiles('tui/Cargo.lock') }}
-          restore-keys: tui-release-${{ runner.os }}-arm64-
+          workspaces: tui
+          shared-key: tui-release-macos-arm64
+          save-if: false
 
       - name: Install protoc
         uses: arduino/setup-protoc@v3
@@ -245,18 +340,32 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # The toolchain of tui/rust-toolchain.toml, and the dependencies compiled for release-dist
+      # from the cache that tui-release-cache.yml saves on main (a tag can read the caches of main,
+      # not of other branches). The three steps are the same in tui-release-cache.yml; a test in
+      # scripts/tests/test_release_flow.py keeps them equal.
+      - name: Install Rust toolchain (pinned by tui/rust-toolchain.toml)
+        working-directory: tui
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version --verbose
 
-      - name: Cache Cargo registry and build
-        uses: actions/cache@v5
+      - name: Keep only the pinned Rust toolchain
+        working-directory: tui
+        run: |
+          pinned="$(basename "$(rustc --print sysroot)")"
+          rustup default "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$pinned" ] || rustup toolchain uninstall "$t" || echo "::warning::could not uninstall the Rust toolchain $t"
+          done
+          rustup toolchain list
+
+      - name: Restore the release-dist dependencies
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            tui/target
-          key: tui-release-${{ runner.os }}-x86_64-${{ hashFiles('tui/Cargo.lock') }}
-          restore-keys: tui-release-${{ runner.os }}-x86_64-
+          workspaces: tui
+          shared-key: tui-release-windows-x86_64
+          save-if: false
 
       - name: Install protoc
         uses: arduino/setup-protoc@v3
@@ -282,8 +391,7 @@ jobs:
           path: zypi-windows-x86_64.exe
 
   # The Rust programs of crates/: the daemon (`zycode-daemon`) and the Rust agent (`pi-rust`).
-  # The desktop app is packaged by desktop-app.yml, which the Agent binaries workflow calls after
-  # this release exists, because the app holds the agent program of the same release.
+  # The desktop app is packaged by desktop-app.yml (job `desktop`).
   build-rust:
     name: Build zycode-daemon and pi-rust (${{ matrix.target }})
     needs: test
@@ -357,6 +465,30 @@ jobs:
         with:
           name: rust-bin-${{ matrix.target }}
           path: rust-bin/
+
+  # The agent program of each platform (PyInstaller), built and tested at the same time as the
+  # other builds. Before 1.7.0 this ran after the release (workflow_run), and the desktop apps
+  # after it: that added about 80 minutes to a release.
+  agent:
+    name: Agent binaries
+    needs: plan
+    uses: ./.github/workflows/agent-binaries.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      build_only: true
+
+  # The desktop apps hold the agent program of the same release: the archives of the job `agent`.
+  desktop:
+    name: Desktop apps
+    needs: [plan, agent]
+    uses: ./.github/workflows/desktop-app.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      ref: ${{ github.sha }}
+      version: ${{ needs.plan.outputs.version }}
+      agent_from_artifact: true
+      skip_tests: ${{ needs.plan.outputs.desktop_app == 'true' }}
+      skip_attach: true
 
   # The crates that `pi-rust` needs (`zycode-pi` and the `zycode-pi-*` crates): package each
   # one and build it from its package, as `cargo install zycode-pi` does. Nothing is uploaded, so a
@@ -498,3 +630,57 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: python3 scripts/publish_crates.py --tag "$GITHUB_REF_NAME"
+
+  # The agent archives and the bundles (zypi + agent + pi-rust) go on the release after it exists.
+  # Like publish-crates, a failure here does not undo the other uploads; a re-run of this job, or
+  # a run of agent-binaries.yml by hand with the tag, repairs it.
+  attach-agent:
+    name: Attach the agent archives and bundles
+    needs: [plan, agent, github-release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: agent-*
+          path: archives
+          merge-multiple: true
+      - name: Attach the agent archives, build and attach the bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: bash packaging/agent/attach_release.sh
+
+  # A re-run of this job, or a run of desktop-app.yml by hand with the tag, repairs it.
+  attach-desktop:
+    name: Attach the desktop apps
+    needs: [plan, desktop, github-release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: packaging/desktop/attach_release.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: desktop-release-*
+          path: release-upload/
+          merge-multiple: true
+      - name: Attach the desktop apps, and copy them to Cloudflare R2 (optional)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: bash packaging/desktop/attach_release.sh

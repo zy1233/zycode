@@ -10,6 +10,10 @@
 # - Both registries name THIS FILE by its file name (`vscode-extension.yml`) in their trusted
 #   publisher entries. Do not rename it without changing both entries.
 # - The first upload to each registry is a hand upload (vscode/RELEASING.md).
+#
+# `agent_tag` (by hand): the run pins the agent of that GitHub Release (`npm run pin-agent`) before
+# it packages, so a release needs no second pull request for the pin. The pin in the repository
+# (agent-assets.json, zycodeAgentVersion) is not changed by the run.
 
 name: VS Code extension
 
@@ -34,6 +38,10 @@ on:
         description: "Targets to build and publish, separated by spaces"
         type: string
         default: "linux-x64 linux-arm64 darwin-arm64 darwin-x64 win32-x64"
+      agent_tag:
+        description: "Optional: bundle the agent of this release (for example v1.7.0), not the pin of the repository. The release must have its agent archives."
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -59,16 +67,21 @@ jobs:
 
       # The extension bundles an agent program (agent-assets.json). A publish must bundle the agent
       # of the repository's release: the extension and the agent read one home directory with one
-      # rule, and the extension's changelog describes that agent. Pin it after the Release and the
-      # Agent binaries workflows of the tag: `npm run pin-agent -- v<version>` in vscode/.
+      # rule, and the extension's changelog describes that agent. Give `agent_tag` = v<version>
+      # (the job `package` pins it), or pin it in the repository: `npm run pin-agent -- v<version>`.
       - name: Refuse a publish that bundles another agent than the release of the repository
         if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          AGENT_TAG: ${{ inputs.agent_tag }}
         run: |
           pinned="$(python3 -c "import json; print(json.load(open('vscode/package.json'))['zycodeAgentVersion'])")"
+          if [ -n "$AGENT_TAG" ]; then
+            pinned="${AGENT_TAG#v}"
+          fi
           release="$(python3 -c "import tomllib; print(tomllib.load(open('packages/pi-agent-cli/pyproject.toml','rb'))['project']['version'])")"
           if [ "$pinned" != "$release" ]; then
             echo "The extension bundles agent $pinned, but the release of the repository is $release." >&2
-            echo "After the Release and Agent binaries workflows of v$release: cd vscode && npm run pin-agent -- v$release" >&2
+            echo "Run the workflow with agent_tag = v$release (after the Release workflow of v$release)." >&2
             exit 1
           fi
 
@@ -128,6 +141,15 @@ jobs:
           python-version: "3.12" # for THIRD-PARTY-NOTICES
       - run: npm ci
         working-directory: vscode
+      # The size and sha256 of each archive come from the GitHub Release; the next step checks
+      # each sha256 again when it downloads the archive.
+      - name: Pin the agent of ${{ inputs.agent_tag }}
+        if: github.event_name == 'workflow_dispatch' && inputs.agent_tag != ''
+        run: npm run pin-agent -- "$AGENT_TAG"
+        working-directory: vscode
+        env:
+          AGENT_TAG: ${{ inputs.agent_tag }}
+          GH_TOKEN: ${{ github.token }}
       - name: Download the agent, check its sha256, build, write the notices, package, check the VSIX
         run: node scripts/package.mjs "$TARGET"
         working-directory: vscode

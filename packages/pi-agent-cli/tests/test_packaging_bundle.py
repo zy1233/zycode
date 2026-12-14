@@ -169,7 +169,7 @@ def test_bundle_skips_a_directory_with_the_name_of_the_program(tmp_path: Path) -
 def test_cli_makes_a_bundle_from_an_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # The command that ``.github/workflows/agent-binaries.yml`` runs for each target.
+    # The command that ``.github/workflows/agent-binaries.yml`` runs for each target (job build).
     program = tmp_path / "zycode-agent"
     program.write_bytes(b"agent-payload")
     archives = tmp_path / "archives"
@@ -366,7 +366,7 @@ def test_a_missing_pi_rust_program_stops_the_bundle(tmp_path: Path) -> None:
 
 
 def test_cli_puts_pi_rust_in_the_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The command that `.github/workflows/agent-binaries.yml` runs for a release after 1.5.0.
+    # The command that `packaging/agent/attach_release.sh` runs for a release after 1.5.0.
     program = tmp_path / "zycode-agent"
     program.write_bytes(b"agent-payload")
     archives = tmp_path / "archives"

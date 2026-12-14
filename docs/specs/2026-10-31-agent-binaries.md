@@ -103,21 +103,22 @@ that changes one fails there, with the name of the method, and not in a request.
 
 ## 3. The workflow
 
-`.github/workflows/agent-binaries.yml`. It does not touch `release.yml`.
+`.github/workflows/agent-binaries.yml`. Since 1.7.0 the Release workflow calls it
+(`workflow_call`).
 
 | Event | What it does |
 |-------|--------------|
-| `pull_request` (paths: the workflow, `packaging/agent`, the sandbox, the CLI, the core) | Builds and tests on all platforms. Uploads nothing. |
-| `workflow_run` of `Release`, when that run succeeded for a tag push (`v*`) | Builds the tag and attaches the archives to its release. |
-| `workflow_dispatch` | With `tag`: the same as `workflow_run`, for that tag (use it to repair a release). Without `tag`: a dry run. |
+| `pull_request` (paths: the workflow, `packaging/agent`, the sandbox, the CLI, the core; not README, AGENTS or CHANGELOG files) | Builds and tests on all platforms. Uploads nothing. |
+| `workflow_call` from `release.yml`, with `build_only` | Builds and tests the archives of the commit of the tag and keeps them as artifacts. The job `attach-agent` of `release.yml` attaches them after the job `github-release` (`packaging/agent/attach_release.sh`), and the job `desktop` packages the desktop apps with them. |
+| `workflow_dispatch` | With `tag`: builds that tag and attaches the archives to its release, then packages and attaches the desktop apps (use it to repair a release). Without `tag`: a dry run. |
 
-**Why `workflow_run`.** The Release workflow creates the GitHub release (`gh release create`).
-If this workflow started on the same tag push, it could create the release first and make that
-step fail. An event made with `GITHUB_TOKEN` starts no workflow, so the Release workflow cannot
-start this one itself. `workflow_run` starts after the Release run ends, so the release is
-there. The `publish` job still checks for the release and creates it only if it is missing
-(for a manual run), and it uploads with `--clobber`, so a second run is safe.
-If the Release run fails (for example in a TUI job), nothing is attached: run
+**Why `workflow_call` (2026-12-14).** Until 1.6.0 this workflow started on `workflow_run` of the
+Release workflow, so it began only after every zypi build had ended, and the desktop apps began
+only after it (tag to desktop apps of 1.6.0: 1 hour 26 minutes). As a called workflow, it builds at
+the same time as the zypi builds. The release is still made by one job (`github-release`), and the
+archives are attached after it, so the two cannot both try to create it. `attach_release.sh` checks
+for the release and creates it only if it is missing (for a manual run), and it uploads with
+`--clobber`, so a second run is safe. If the job `github-release` fails, nothing is attached: run
 `workflow_dispatch` with the tag after the release exists.
 
 Each build job runs, on its own platform:

@@ -335,7 +335,10 @@ def test_the_publish_workflow_and_its_environment_keep_their_names():
 
 def _install_lines(workflow: str) -> list[str]:
     text = (REPO / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
-    step = re.compile(r"^\s*- name: Install packages \(dev\)\n(?:\s*#.*\n)*\s*run: (.+)$", re.M)
+    # The release job skips the step (`if:`) when ci.yml tested the same git tree.
+    step = re.compile(
+        r"^\s*- name: Install packages \(dev\)\n(?:\s*#.*\n)*(?:\s*if: .*\n)?\s*run: (.+)$", re.M
+    )
     return step.findall(text)
 
 
