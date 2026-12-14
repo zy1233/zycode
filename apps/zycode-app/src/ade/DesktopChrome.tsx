@@ -533,7 +533,6 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
                 return (
                   <BaseMenu
                     open={isOpen()}
-                    closeOnPressOutside={false}
                     placement="bottom"
                     align="start"
                     offset={4}
@@ -541,11 +540,15 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
                     popupClass={MENU_POPUP_CLASS}
                     popupStartingClass={MENU_POPUP_STARTING}
                     popupEndingClass={MENU_POPUP_ENDING}
-                    onOpenChange={({ open }) => {
+                    onOpenChange={({ open, reason }) => {
                       if (open) {
                         store.activeMenu.set(label);
                       } else if (store.activeMenu() === label) {
-                        if (hoverSwitchedLabel === label && Date.now() - hoverSwitchedAt < 300) {
+                        if (
+                          reason === "triggerPress" &&
+                          hoverSwitchedLabel === label &&
+                          Date.now() - hoverSwitchedAt < 300
+                        ) {
                           hoverSwitchedLabel = null;
                           return;
                         }

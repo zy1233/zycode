@@ -123,6 +123,8 @@ fn parity_case() -> (String, Vec<(String, String, Value)>, Vec<ContextMessage>) 
             },
         ]),
         timestamp: 1,
+        steered: None,
+        steer_id: None,
     };
     let messages = vec![
         ContextMessage::CompactionSummary {
