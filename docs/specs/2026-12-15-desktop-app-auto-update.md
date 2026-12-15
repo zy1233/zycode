@@ -1,6 +1,6 @@
 # 桌面应用的自动升级（Windows、Linux 与 macOS）
 
-> **状态**（2026-12-15）：代码已写，没有发布。应用、daemon、CI 的代码和测试在本分支；`nsh.json` 还没有 `"updater"`，因为签名密钥还没有生成（§4.2，用户做）。在加上 `"updater"` 之前，应用不检查更新，CI 不生成更新包。  
+> **状态**（2026-12-15）：代码已写，没有发布。应用、daemon、CI 的代码和测试在本分支。用户已生成密钥，公钥已写进 `nsh.json` 的 `"updater"`，所以从包含这一改动的版本起，应用检查更新，CI 生成更新包。发布时还要有 GitHub secret `NSH_UPDATER_KEY`（§4.2）；没有它，那一版没有更新。  
 > **范围**：`apps/zycode-app`（桌面应用）和它带的 `zycode-daemon`、`zycode-agent`。不含 `zypi`、VS Code 插件和 `pi-rust`。  
 > **上级文档**：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) Phase 1 正式交付第 4 项「分发与签名基建」，§7 D7。
 
@@ -75,7 +75,7 @@
 ### 4.2 签名密钥（用户做）
 
 1. 在自己的机器上运行 `nsh keygen <名字>`，得到 `<名字>.pub` 与 `<名字>.secret`。
-2. 把公钥写进 `apps/zycode-app/nsh.json` 的 `"updater"`（§4.1 的样子）。公钥可以提交。这一步也打开了 CI 的更新包与应用里的检查。
+2. 把公钥写进 `apps/zycode-app/nsh.json` 的 `"updater"`（§4.1 的样子）。公钥可以提交。这一步也打开了 CI 的更新包与应用里的检查。已做：公钥 `2xp9OYLdV1QHri3V1iEDmnNHcC2p1PdhCmsDk+9vhRk=`（2026-12-15）。
 3. 把 `.secret` 的内容放进 GitHub Actions secret `NSH_UPDATER_KEY`。私钥不能提交，也不能写进日志。只有 `desktop-app.yml` 的 job `update-manifest` 读它（`scripts/tests/test_release_flow.py` 检查这一点）。
 4. 把私钥另外离线备份。私钥丢了，已经安装的应用就再也收不到升级，用户只能手动重新安装。私钥泄露时，拿到私钥又能改 `dl.zycode.dev` 的人可以推送任意程序。
 5. 换密钥要发一个用旧密钥签名、带新公钥的版本。
@@ -138,7 +138,7 @@
 
 | # | 内容 | 谁做 | 状态 |
 |---|---|---|---|
-| U0 | 生成密钥；公钥写进 `nsh.json`；私钥放进 secret `NSH_UPDATER_KEY` 并离线备份（§4.2） | 用户 | 没有做 |
+| U0 | 生成密钥；公钥写进 `nsh.json`；私钥放进 secret `NSH_UPDATER_KEY` 并离线备份（§4.2） | 用户 | 密钥已生成，公钥已写进 `nsh.json`；secret 与备份由用户确认 |
 | U1 | 发布流水线（§4.3） | Claude | 代码已写；CI 上没有运行过 |
 | U2 | `zycode-client`：比较 `daemon_version`；停 daemon 并等它退出（§4.5） | Claude | 已写，有测试 |
 | U3 | 应用界面（§4.4） | Claude | 已写，有无头测试 |
@@ -194,3 +194,4 @@
 - Linux：除这台容器以外的发行版和桌面。
 - NSH 的 HTTP 栈是否使用系统代理或 `HTTPS_PROXY`。
 - 从 `dl.zycode.dev` 的真实下载（R2 上还没有这些文件）。
+- 用户的真实密钥：只检查了公钥是 32 字节的 base64，`nsh check`、`nsh test` 与 `nsh package` 接受这个配置（`nsh package` 写出的 `.nsh-updater.json` 带这个公钥）。用它签名要等第一次发布。

@@ -709,7 +709,7 @@ flowchart LR
   3. **zycode App Desktop v0.1（`apps/zycode-app/`，`longbridge/nsh` TSX + `ext/zycode-nshm`）**：
      - 覆盖 macOS / Windows / Linux 的多项目 × 多 Worktree 并发工作台、流式对话 + `steer` + `/btw` 侧边抽屉、HITL 审批中心与 Diff 评审、一键 Handoff 外部 IDE、图形化配置/Keychain/MCP/Skills/Project Trust 管理。
   4. **分发与签名基建**：`.github/workflows/desktop-app.yml` 基于 `nsh package` 与 `nsh-updater` 构建三端安装包并规划 Apple Developer ID 公证与 Windows 代码签名。
-     - 自动升级（2026-12-15）：已定，三个平台都做（Windows、Linux、macOS）；自动升级只用 Ed25519 清单签名，与 Apple Developer ID 无关；更新源用 `dl.zycode.dev`；自动检查默认开启；不算进 Phase 1 的退出门禁；不购买 Windows Authenticode 证书（用户，2026-12-15）。代码已写（应用、daemon 替换、CI 签名与上传），没有发布：要等用户生成密钥，把公钥写进 `nsh.json` 的 `"updater"`，把私钥放进 secret `NSH_UPDATER_KEY`。见 [`2026-12-15-desktop-app-auto-update.md`](2026-12-15-desktop-app-auto-update.md)。
+     - 自动升级（2026-12-15）：已定，三个平台都做（Windows、Linux、macOS）；自动升级只用 Ed25519 清单签名，与 Apple Developer ID 无关；更新源用 `dl.zycode.dev`；自动检查默认开启；不算进 Phase 1 的退出门禁；不购买 Windows Authenticode 证书（用户，2026-12-15）。代码已写（应用、daemon 替换、CI 签名与上传），没有发布。用户已生成密钥，公钥已写进 `nsh.json` 的 `"updater"`；发布还要有 secret `NSH_UPDATER_KEY`。见 [`2026-12-15-desktop-app-auto-update.md`](2026-12-15-desktop-app-auto-update.md)。
 - **退出门禁**：
   - Phase 1.0 Spike 5 项实测全部签核通过；
   - macOS、Windows、Linux 三端桌面 App 完成真实模型端到端实测；

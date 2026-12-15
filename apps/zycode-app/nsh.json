@@ -5,6 +5,10 @@
   "build": 1,
   "icon": "assets/icon.png",
   "singleInstance": true,
+  "updater": {
+    "url": "https://dl.zycode.dev/desktop/update/latest.json",
+    "publicKey": "2xp9OYLdV1QHri3V1iEDmnNHcC2p1PdhCmsDk+9vhRk="
+  },
   "window": {
     "title": "zycode — Agent Development Environment",
     "defaultSize": {
