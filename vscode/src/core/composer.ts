@@ -1,4 +1,5 @@
 import { fuzzyScore } from "./mentions.js";
+import { CONTEXT_UNSUPPORTED, parseContextArgument } from "./context-breakdown.js";
 import type { NoticeLevel, StateMessage, Status, WebviewMessage } from "./protocol.js";
 
 export interface SlashCommandInfo {
@@ -79,7 +80,8 @@ export function sameSlashCommands(a: readonly SlashCommandInfo[], b: readonly Sl
   return true;
 }
 
-type CatalogState = Pick<StateMessage, "commands" | "mode" | "thinking" | "models">;
+type CatalogState = Pick<StateMessage, "commands" | "mode" | "thinking" | "models"> &
+  Partial<Pick<StateMessage, "supportsContext">>;
 
 export function buildCommandCatalog(state: CatalogState): ComposerCommand[] {
   const out: ComposerCommand[] = [];
@@ -122,6 +124,15 @@ export function buildCommandCatalog(state: CatalogState): ComposerCommand[] {
       source: "client",
       takesArgs: true,
       argHint: "<model>",
+    });
+  }
+  if (state.supportsContext) {
+    clientCommands.push({
+      name: "context",
+      description: "Show the context, part by part (exact: the provider's count)",
+      source: "client",
+      takesArgs: false,
+      argHint: "[exact]",
     });
   }
   clientCommands.push(
@@ -360,6 +371,13 @@ export function resolveClientSlashCommand(
     return { kind: "message", message: simpleMessage };
   }
 
+  if (name === "context") {
+    if (!state.supportsContext) return { kind: "notice", level: "warning", text: CONTEXT_UNSUPPORTED };
+    const count = parseContextArgument(arg);
+    if (typeof count !== "string") return { kind: "notice", level: "info", text: count.error };
+    return { kind: "message", message: { type: "showContext", count } };
+  }
+
   if (name === "mode") {
     const options = state.mode?.options ?? [];
     if (!state.mode || options.length === 0) {
@@ -425,6 +443,9 @@ export function canRunClientCommandInStatus(message: WebviewMessage, status: Sta
     case "openAgentConfig":
     case "openGuide":
       return true;
+    case "showContext":
+      // `pi/session/context` changes nothing, so it may go while a turn runs.
+      return status === "ready" || status === "busy";
     case "restartAgent":
       return status !== "starting";
     case "runSetup":

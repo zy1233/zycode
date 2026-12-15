@@ -1110,3 +1110,44 @@ mark.match {
   outline-offset: 1px;
 }
 
+
+/* The detailed usage card (`/context`, a click on the Context row): core/context-breakdown.ts. */
+.usage.clickable { cursor: pointer; border-radius: 3px; }
+.usage.clickable:hover .usage-label,
+.usage.clickable:focus-visible .usage-label { text-decoration: underline; }
+.usage.clickable:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.context-card {
+  font-size: 0.9em;
+  padding: 8px 10px;
+  border: 1px solid var(--vscode-widget-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.35)));
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.context-title { font-weight: 600; }
+.context-header, .context-note { color: var(--vscode-descriptionForeground); }
+.context-grid { display: grid; grid-template-columns: repeat(20, 10px); gap: 3px; }
+.context-cell, .context-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.context-cell.free, .context-swatch.free {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--vscode-descriptionForeground);
+  opacity: 0.5;
+}
+.context-legend { display: grid; grid-template-columns: 10px max-content max-content max-content 1fr; gap: 2px 8px; align-items: center; }
+.context-row { display: contents; }
+.context-tokens, .context-share { text-align: right; font-variant-numeric: tabular-nums; color: var(--vscode-descriptionForeground); }
+.context-detail { color: var(--vscode-descriptionForeground); }
+.part-system_prompt { background: var(--vscode-charts-foreground, #888); }
+.part-context_files { background: var(--vscode-charts-blue, #3794ff); }
+.part-skills { background: var(--vscode-charts-purple, #b180d7); }
+.part-tool_definitions { background: var(--vscode-charts-orange, #d18616); }
+.part-user_messages { background: var(--vscode-charts-green, #89d185); }
+.part-assistant_text { background: var(--vscode-textLink-foreground, #3794ff); opacity: 0.7; }
+.part-reasoning { background: var(--vscode-charts-yellow, #cca700); }
+.part-tool_calls { background: var(--vscode-charts-red, #f14c4c); }
+.part-tool_results { background: color-mix(in srgb, var(--vscode-charts-orange, #d18616) 55%, var(--vscode-charts-red, #f14c4c)); }
+.part-summaries { background: color-mix(in srgb, var(--vscode-charts-green, #89d185) 50%, var(--vscode-charts-blue, #3794ff)); }
+@media (max-width: 300px) {
+  .context-grid { grid-template-columns: repeat(10, 10px); }
+}

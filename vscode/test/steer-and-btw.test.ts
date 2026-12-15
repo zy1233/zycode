@@ -44,14 +44,20 @@ describe("steer and btw protocol helpers", () => {
   it("parses pi/capabilities from initialize _meta", () => {
     const asInit = (meta?: Record<string, unknown>) =>
       ({ protocolVersion: 1, ...(meta ? { _meta: meta } : {}) }) as Parameters<typeof parsePiCapabilities>[0];
-    expect(parsePiCapabilities(undefined)).toEqual({ steer: false, btw: false });
-    expect(parsePiCapabilities(asInit({}))).toEqual({ steer: false, btw: false });
-    expect(parsePiCapabilities(asInit({ "pi/capabilities": { steer: true } }))).toEqual({ steer: true, btw: false });
+    expect(parsePiCapabilities(undefined)).toEqual({ steer: false, btw: false, contextBreakdown: false });
+    expect(parsePiCapabilities(asInit({}))).toEqual({ steer: false, btw: false, contextBreakdown: false });
+    expect(parsePiCapabilities(asInit({ "pi/capabilities": { steer: true } }))).toEqual({ steer: true, btw: false, contextBreakdown: false });
     expect(parsePiCapabilities(asInit({ "pi/capabilities": { steer: true, btw: true } }))).toEqual({
       steer: true,
       btw: true,
+      contextBreakdown: false,
     });
-    expect(parsePiCapabilities(asInit({ "pi/capabilities": "bad" }))).toEqual({ steer: false, btw: false });
+    expect(parsePiCapabilities(asInit({ "pi/capabilities": { contextBreakdown: true } }))).toEqual({
+      steer: false,
+      btw: false,
+      contextBreakdown: true,
+    });
+    expect(parsePiCapabilities(asInit({ "pi/capabilities": "bad" }))).toEqual({ steer: false, btw: false, contextBreakdown: false });
   });
 
   it("validates btw webview messages", () => {
@@ -387,5 +393,48 @@ describe("ChatController steer and /btw", () => {
 
     await controller.cancel();
     await turn;
+  });
+});
+
+describe("ChatController detailed usage card (pi/session/context)", () => {
+  it("asks the agent and puts the card in the transcript; exact asks for the provider's count", async () => {
+    const { controller, messages } = startRig({ FAKE_CONTEXT: "1" });
+    await controller.start();
+    expect(controller.stateMessage().supportsContext).toBe(true);
+
+    expect(await controller.showContext()).toBe(true);
+    const cards = ofType(messages, "contextCard");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.card.header).toBe("12.0k / 200k tokens (6.00%)");
+    expect(cards[0]!.card.cells.filter((c) => c !== null)).toHaveLength(6);
+    expect(cards[0]!.card.count).toBe("local");
+    expect(cards[0]!.card.counter).toContain("/context exact");
+    expect(controller.transcript().filter((i) => i.type === "context")).toHaveLength(1);
+
+    expect(await controller.showContext("provider")).toBe(true);
+    const exact = ofType(messages, "contextCard")[1]!.card;
+    expect(exact.count).toBe("provider");
+    expect(exact.counter).toContain("the provider's count, part by part");
+  });
+
+  it("says so when the agent does not report its context", async () => {
+    const { controller, messages } = startRig({});
+    await controller.start();
+    expect(controller.stateMessage().supportsContext).toBe(false);
+    expect(await controller.showContext()).toBe(false);
+    expect(ofType(messages, "notice").map((n) => n.text)).toContain("This agent does not report its context part by part.");
+  });
+
+  it("shows a notice when the request fails", async () => {
+    const { controller, messages } = startRig({ FAKE_CONTEXT: "fail" });
+    await controller.start();
+    expect(await controller.showContext()).toBe(false);
+    expect(ofType(messages, "notice").some((n) => n.text.startsWith("Could not read the context"))).toBe(true);
+  });
+
+  it("validates the webview message", () => {
+    expect(parseWebviewMessage({ type: "showContext" })).toEqual({ type: "showContext", count: "local" });
+    expect(parseWebviewMessage({ type: "showContext", count: "provider" })).toEqual({ type: "showContext", count: "provider" });
+    expect(parseWebviewMessage({ type: "showContext", count: "all" })).toBeUndefined();
   });
 });

@@ -272,3 +272,25 @@ describe("full-width triggers (input method)", () => {
     expect(detectComposerTrigger("一／二", 3)).toBeUndefined();
   });
 });
+
+describe("/context (the detailed usage card)", () => {
+  it("is in the catalog only when the agent reports its context", () => {
+    expect(buildCommandCatalog({}).some((c) => c.name === "context")).toBe(false);
+    expect(buildCommandCatalog({ supportsContext: true }).find((c) => c.name === "context")).toMatchObject({ source: "client", takesArgs: false });
+    // An agent command of the same name wins.
+    const agentOwn = buildCommandCatalog({ supportsContext: true, commands: [{ name: "context", description: "agent" }] });
+    expect(agentOwn.filter((c) => c.name === "context")).toEqual([{ name: "context", description: "agent", source: "agent", takesArgs: false }]);
+  });
+
+  it("resolves to showContext, exact to the provider's count, and refuses another argument", () => {
+    expect(resolveClientSlashCommand("/context", { supportsContext: true })).toEqual({ kind: "message", message: { type: "showContext", count: "local" } });
+    expect(resolveClientSlashCommand("/context exact", { supportsContext: true })).toEqual({ kind: "message", message: { type: "showContext", count: "provider" } });
+    expect(resolveClientSlashCommand("/context all", { supportsContext: true })).toMatchObject({ kind: "notice", level: "info" });
+    expect(resolveClientSlashCommand("/context", {})).toEqual({ kind: "notice", level: "warning", text: "This agent does not report its context part by part." });
+  });
+
+  it("may run while a turn runs", () => {
+    expect(canRunClientCommandInStatus({ type: "showContext", count: "local" }, "busy")).toBe(true);
+    expect(canRunClientCommandInStatus({ type: "showContext", count: "local" }, "starting")).toBe(false);
+  });
+});

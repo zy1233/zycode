@@ -21,6 +21,7 @@
 //   FAKE_NO_IMAGES=1        advertise promptCapabilities.image = false
 //   FAKE_NO_MCP_HTTP=1      advertise mcpCapabilities.http = false
 //   FAKE_NO_MCP_SSE=1       advertise mcpCapabilities.sse = false
+//   FAKE_CONTEXT=1          advertise and answer `_pi/session/context` (register item X13); `=fail` answers an error
 import { existsSync, appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -391,7 +392,16 @@ const app = acp
       authMethods: terminal && env.FAKE_AUTH_MARKER
         ? [{ id: "pi-setup", name: "Set up", description: "setup", type: "terminal", args: ["--setup"], env: { FAKE_SETUP: "1" } }]
         : [],
-      ...(env.FAKE_STEER_BTW === "1" ? { _meta: { "pi/capabilities": { steer: true, btw: true } } } : {}),
+      ...(env.FAKE_STEER_BTW === "1" || env.FAKE_CONTEXT
+        ? {
+            _meta: {
+              "pi/capabilities": {
+                ...(env.FAKE_STEER_BTW === "1" ? { steer: true, btw: true } : {}),
+                ...(env.FAKE_CONTEXT ? { contextBreakdown: true } : {}),
+              },
+            },
+          }
+        : {}),
     };
   })
   .onRequest(acp.methods.agent.session.new, (ctx) => {
@@ -535,6 +545,36 @@ const app = acp
     if (env.FAKE_STEER_BTW !== "1") throw new acp.RequestError(-32601, "Method not found");
     cancelledBtw.add(String(ctx.params.btwId));
     return { sessionId: ctx.params.sessionId, btwId: ctx.params.btwId, cancelled: true };
+  })
+  .onRequest("_pi/session/context", raw, (ctx) => {
+    const count = ctx.params.count ?? "local";
+    record(`pi/session/context ${ctx.params.sessionId} ${count}`);
+    if (!env.FAKE_CONTEXT) throw new acp.RequestError(-32601, "Method not found");
+    if (env.FAKE_CONTEXT === "fail") throw new acp.RequestError(-32603, "context failed");
+    const exact = count === "provider";
+    const method = exact ? "provider" : "estimate";
+    const parts = [
+      ["system_prompt", 1200],
+      ["context_files", 800, 2],
+      ["skills", 0, 0],
+      ["tool_definitions", 5600, 12],
+      ["user_messages", 300, 1],
+      ["assistant_text", 0],
+      ["reasoning", 0],
+      ["tool_calls", 0, 0],
+      ["tool_results", 2100, 3],
+      ["summaries", 0, 0],
+    ].map(([kind, tokens, n]) => ({ kind, tokens, method, ...(n === undefined ? {} : { count: n }) }));
+    return {
+      sessionId: ctx.params.sessionId,
+      estimator: "chars/4",
+      counter: exact ? { method: "provider" } : { method: "estimate", note: "no_tokenizer" },
+      parts,
+      estimatedTokens: 10000,
+      prefixTokens: 7600,
+      used: 12000,
+      size: 200000,
+    };
   })
   .onRequest(acp.methods.agent.session.close, (ctx) => {
     record("session/close " + ctx.params.sessionId);

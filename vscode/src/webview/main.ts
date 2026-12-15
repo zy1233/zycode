@@ -11,6 +11,7 @@ import {
   type SlashArgCommand,
   type SlashArgOption,
 } from "../core/composer.js";
+import type { ContextCardView } from "../core/context-breakdown.js";
 import { toolCopyText } from "../core/copy.js";
 import { parseMarkdown } from "../core/markdown.js";
 import {
@@ -599,6 +600,25 @@ function renderUsage(): HTMLElement | null {
   }
   row.append(el("span", { class: "usage-text", text: [view.short, view.count].filter((part) => part !== "").join(" · ") }));
   if (usage.cost) row.append(el("span", { class: "usage-cost", title: "What this chat has cost, as the agent says", text: formatCost(usage.cost) }));
+  if (state.supportsContext) {
+    // A click shows the detailed usage card (`pi/session/context`), as `/context` does.
+    row.classList.add("clickable");
+    row.setAttribute("role", "button");
+    row.tabIndex = 0;
+    row.title = `${view.title} Click to see the context, part by part.`;
+    const open = () => {
+      if (canRunClientCommandInStatus({ type: "showContext", count: "local" }, state.status)) {
+        send({ type: "showContext", count: "local" });
+      }
+    };
+    row.addEventListener("click", open);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        open();
+      }
+    });
+  }
   return row;
 }
 
@@ -1472,6 +1492,50 @@ function addNotice(level: string, text: string, actions?: NoticeAction[]): HTMLE
   return node;
 }
 
+/**
+ * The detailed usage card (`/context`): a grid of 100 cells, one cell is 1% of the window, coloured by
+ * part; a legend row for each part; the stable prefix; how the parts were counted. The host builds the
+ * card (`core/context-breakdown.ts`); the page only draws it.
+ */
+function addContextCard(id: string, card: ContextCardView): HTMLElement {
+  const title = card.count === "provider" ? "Context (the provider's count)" : "Context";
+  const filled = card.cells.filter((cell) => cell !== null).length;
+  const grid = el("div", {
+    class: "context-grid",
+    role: "img",
+    ariaLabel: `${filled} of ${card.cells.length} cells used`,
+  });
+  for (const cell of card.cells) {
+    grid.append(el("span", { class: cell === null ? "context-cell free" : `context-cell part-${cell}` }));
+  }
+  const legend = el("div", { class: "context-legend", role: "table" });
+  for (const row of card.rows) {
+    legend.append(
+      el(
+        "div",
+        { class: "context-row", role: "row" },
+        el("span", { class: row.kind === "free" ? "context-swatch free" : `context-swatch part-${row.kind}`, ariaHidden: true }),
+        el("span", { class: "context-label", role: "cell", text: row.label }),
+        el("span", { class: "context-tokens", role: "cell", text: `${row.tokens} tokens` }),
+        el("span", { class: "context-share", role: "cell", text: row.share !== undefined ? `(${row.share})` : "" }),
+        el("span", { class: "context-detail", role: "cell", text: row.detail ?? "" }),
+      ),
+    );
+  }
+  const node = el(
+    "div",
+    { class: "context-card", dataset: { testid: "context-card", id } },
+    el("div", { class: "context-title", text: title }),
+    el("div", { class: "context-header", text: card.header }),
+    grid,
+    legend,
+  );
+  if (card.prefix) node.append(el("div", { class: "context-note", text: card.prefix }));
+  node.append(el("div", { class: "context-note", text: card.counter }));
+  transcript.append(node);
+  return node;
+}
+
 function renderItem(item: TranscriptItem): void {
   switch (item.type) {
     case "user":
@@ -1498,6 +1562,9 @@ function renderItem(item: TranscriptItem): void {
       return;
     case "notice":
       addNotice(item.level, item.text, item.actions);
+      return;
+    case "context":
+      addContextCard(item.id, item.card);
       return;
   }
 }
@@ -1611,6 +1678,9 @@ function onHostMessage(message: HostMessage): void {
     }
     case "notice":
       addNotice(message.level, message.text, message.actions);
+      break;
+    case "contextCard":
+      addContextCard(message.id, message.card);
       break;
     case "turnEnd":
       finishAllStreamingThoughts();

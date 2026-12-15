@@ -31,6 +31,8 @@ export class AuthRequiredError extends Error {
 export interface PiCapabilities {
   steer: boolean;
   btw: boolean;
+  /** `pi/session/context` (register item X13). */
+  contextBreakdown: boolean;
 }
 
 export type SteerResponse =
@@ -68,16 +70,17 @@ export interface BtwResponse {
 export function parsePiCapabilities(init: acp.InitializeResponse | undefined): PiCapabilities {
   const meta = (init as { _meta?: unknown } | undefined)?._meta;
   if (typeof meta !== "object" || meta === null || Array.isArray(meta)) {
-    return { steer: false, btw: false };
+    return { steer: false, btw: false, contextBreakdown: false };
   }
   const caps = (meta as Record<string, unknown>)["pi/capabilities"];
   if (typeof caps !== "object" || caps === null || Array.isArray(caps)) {
-    return { steer: false, btw: false };
+    return { steer: false, btw: false, contextBreakdown: false };
   }
   const record = caps as Record<string, unknown>;
   return {
     steer: record.steer === true,
     btw: record.btw === true,
+    contextBreakdown: record.contextBreakdown === true,
   };
 }
 
@@ -278,6 +281,16 @@ export class AcpConnection {
       stopReason,
       error: typeof raw.error === "string" ? raw.error : null,
     };
+  }
+
+  /**
+   * `pi/session/context` (register item X13, wire name `_pi/session/context`): what the next model
+   * call carries, part by part. It changes nothing in the session, so it may go while a turn runs.
+   * `count: "provider"` asks the provider's count endpoint (Anthropic only today). The raw result is
+   * read by `parseContextBreakdown`.
+   */
+  async contextBreakdown(sessionId: string, count: "local" | "provider" = "local"): Promise<unknown> {
+    return this.connection.agent.request("_pi/session/context", count === "local" ? { sessionId } : { sessionId, count });
   }
 
   /** `pi/session/btw_cancel` (register item X10, wire name `_pi/session/btw_cancel`). */

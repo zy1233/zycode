@@ -778,6 +778,76 @@ describe.skipIf(!chrome || !built)("webview: modes, first run and notices", () =
       });
     });
 
+    it("draws the detailed usage card, and a click on the context row asks for it when the agent reports its context", () => {
+      const card = {
+        header: "12.0k / 200k tokens (6.00%)",
+        cells: [...Array(6).fill("tool_definitions"), ...Array(94).fill(null)],
+        rows: [
+          { kind: "tool_definitions", label: "Tool definitions", tokens: "5.6k", share: "56%", detail: "12 tools" },
+          { kind: "free", label: "Free", tokens: "188k" },
+        ],
+        prefix: "Stable prefix: 7.6k tokens (76% of the estimate): system prompt, project files, skills, tools.",
+        counter: "Part sizes are estimates (4 characters \u2248 1 token). <b>x</b>",
+        count: "local",
+      };
+      const out = run(`${state}
+        state({ usage: { used: 12000, size: 200000 } });
+        const plainRow = document.querySelector("[data-testid=usage]");
+        const plain = { role: plainRow.getAttribute("role"), clickable: plainRow.classList.contains("clickable") };
+        plainRow.click();
+        const sentWithout = window.__posted.filter((m) => m.type === "showContext").length;
+        state({ usage: { used: 12000, size: 200000 }, supportsContext: true });
+        const row = document.querySelector("[data-testid=usage]");
+        row.click();
+        row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        const sent = window.__posted.filter((m) => m.type === "showContext");
+        host({ type: "contextCard", id: "context-1", card: JSON.parse(${lit(JSON.stringify(card))}) });
+        const node = document.querySelector("[data-testid=context-card]");
+        window.__result = {
+          plain, sentWithout, sent, role: row.getAttribute("role"),
+          title: node.querySelector(".context-title").textContent,
+          header: node.querySelector(".context-header").textContent,
+          cells: node.querySelectorAll(".context-cell").length,
+          filled: node.querySelectorAll(".context-cell.part-tool_definitions").length,
+          rows: [...node.querySelectorAll(".context-row")].map((r) => r.textContent),
+          notes: [...node.querySelectorAll(".context-note")].map((n) => n.textContent),
+          bold: node.querySelectorAll("b").length,
+        };`);
+      expect(out).toMatchObject({
+        ok: true,
+        plain: { role: null, clickable: false },
+        sentWithout: 0,
+        sent: [{ type: "showContext", count: "local" }, { type: "showContext", count: "local" }],
+        role: "button",
+        title: "Context",
+        header: "12.0k / 200k tokens (6.00%)",
+        cells: 100,
+        filled: 6,
+        rows: ["Tool definitions5.6k tokens(56%)12 tools", "Free188k tokens"],
+        bold: 0,
+      });
+      expect((out.notes as string[])[1]).toContain("<b>x</b>");
+    });
+
+    it("sends /context and /context exact as client commands, and refuses another argument", () => {
+      const out = run(`${state}
+        state({ supportsContext: true });
+        const input = document.querySelector("textarea");
+        const submit = (text) => { input.value = text; input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); };
+        submit("/context");
+        submit("/context exact");
+        submit("/context all");
+        window.__result = {
+          sent: window.__posted.filter((m) => m.type === "showContext" || m.type === "send"),
+          notices: [...document.querySelectorAll(".notice")].map((n) => n.textContent),
+        };`);
+      expect(out).toMatchObject({
+        ok: true,
+        sent: [{ type: "showContext", count: "local" }, { type: "showContext", count: "provider" }],
+      });
+      expect(out.notices).toContain("Usage: /context, or /context exact for the provider's count.");
+    });
+
     it("writes what the agent sends as text, never as HTML", () => {
       const out = run(`${state}
         state({ usage: { used: 1, size: 2, cost: { amount: 1, currency: "<img src=x onerror=alert(1)>" } }, cwd: ${lit("/home/u/<b>x</b>")} });

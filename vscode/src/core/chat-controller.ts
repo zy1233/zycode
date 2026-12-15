@@ -20,6 +20,7 @@ import {
   sameSlashCommands,
   type SlashCommandInfo,
 } from "./composer.js";
+import { CONTEXT_UNSUPPORTED, buildContextCard, parseContextBreakdown, type CountMode } from "./context-breakdown.js";
 import { DiffTracker, type DiffInfo } from "./diff-tracker.js";
 import { classifyAuthRequired, classifyTurnFailure, failureNotice, setupText, turnFailed } from "./first-run.js";
 import type { Host, McpServerConfig, Settings } from "./host.js";
@@ -190,7 +191,7 @@ export class ChatController {
   private conn: AcpConnection | undefined;
   private command: AgentCommand | undefined;
   private initResult: InitializeResponse | undefined;
-  private piCapabilities: PiCapabilities = { steer: false, btw: false };
+  private piCapabilities: PiCapabilities = { steer: false, btw: false, contextBreakdown: false };
   private sessionId: string | undefined;
   private cwd: string | undefined;
   private mode: ModeState | undefined;
@@ -294,6 +295,7 @@ export class ChatController {
       message.supportsImages = this.supportsImages();
       message.supportsSteer = this.piCapabilities.steer;
       message.supportsBtw = this.piCapabilities.btw;
+      message.supportsContext = this.piCapabilities.contextBreakdown;
     }
     if (this.pendingSteers.length > 0) {
       message.pendingSteers = this.pendingSteers.map((s) => ({ ...s }));
@@ -989,7 +991,7 @@ export class ChatController {
     this.clearBtwLocal();
     this.pendingSteers = [];
     this.pendingIdleFallbacks = [];
-    this.piCapabilities = { steer: false, btw: false };
+    this.piCapabilities = { steer: false, btw: false, contextBreakdown: false };
     await this.stopProcess();
     this.sessionId = undefined;
     this.models = undefined;
@@ -1031,7 +1033,7 @@ export class ChatController {
     this.clearBtwLocal();
     this.pendingSteers = [];
     this.pendingIdleFallbacks = [];
-    this.piCapabilities = { steer: false, btw: false };
+    this.piCapabilities = { steer: false, btw: false, contextBreakdown: false };
     const text = this.exitText(info, proc);
     this.host.log.error(text);
     this.proc = undefined;
@@ -1265,6 +1267,47 @@ export class ChatController {
         this.emit({ type: "btwState", btw: this.btwState() });
       }
     }
+    return true;
+  }
+
+  /**
+   * Shows the detailed usage card (`/context`, `/context exact`, or a click on the Context row): asks
+   * the agent for the context of its next model call, part by part (`pi/session/context`, register
+   * item X13). The request changes nothing, so it may go while a turn runs. The card goes in the
+   * transcript; it is not sent to the model.
+   */
+  async showContext(count: CountMode = "local"): Promise<boolean> {
+    const conn = this.conn;
+    const sessionId = this.sessionId;
+    if (!conn || !sessionId || (this.status !== "ready" && this.status !== "busy")) return false;
+    if (!this.piCapabilities.contextBreakdown) {
+      this.pushNotice("info", CONTEXT_UNSUPPORTED);
+      return false;
+    }
+    const generation = this.generation;
+    let raw: unknown;
+    try {
+      raw = await conn.contextBreakdown(sessionId, count);
+    } catch (error) {
+      if (generation !== this.generation) return false;
+      this.pushNotice(
+        isMethodNotFound(error) ? "info" : "warning",
+        isMethodNotFound(error) ? CONTEXT_UNSUPPORTED : `Could not read the context: ${messageOf(error)}`,
+      );
+      return false;
+    }
+    if (generation !== this.generation || sessionId !== this.sessionId) return false;
+    const breakdown = parseContextBreakdown(raw);
+    if (!breakdown) {
+      this.pushNotice("warning", "The agent sent a context report that zycode cannot read.");
+      return false;
+    }
+    const card = buildContextCard(breakdown, count);
+    this.finishActiveThought();
+    this.segmentId = undefined;
+    const id = this.nextId("context");
+    this.items.push({ type: "context", id, card });
+    this.emit({ type: "contextCard", id, card });
     return true;
   }
 

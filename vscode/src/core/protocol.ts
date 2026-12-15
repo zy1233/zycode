@@ -7,6 +7,7 @@
  */
 
 import type { SlashCommandInfo } from "./composer.js";
+import type { ContextCardView } from "./context-breakdown.js";
 import {
   MAX_MENTIONS,
   MAX_MENTION_QUERY_CHARS,
@@ -159,6 +160,8 @@ export interface StateMessage {
   supportsSteer?: boolean;
   /** Whether the agent advertised `pi/capabilities.btw`. */
   supportsBtw?: boolean;
+  /** Whether the agent advertised `pi/capabilities.contextBreakdown` (the detailed usage card). */
+  supportsContext?: boolean;
   /** Queued mid-turn steering messages waiting for the next turn boundary. */
   pendingSteers?: PendingSteerView[];
   /** Number of pending permission/trust questions waiting for user input. Omitted when 0. */
@@ -224,7 +227,8 @@ export type TranscriptItem =
   | { type: "agent"; id: string; text: string; thought: string; thoughtMs?: number; thoughtActive?: boolean }
   | { type: "tool"; toolCall: ToolCallView }
   | { type: "permission"; request: PermissionRequestView; done?: { outcome: PermissionOutcome; optionId?: string } }
-  | { type: "notice"; level: NoticeLevel; text: string; actions?: NoticeAction[] };
+  | { type: "notice"; level: NoticeLevel; text: string; actions?: NoticeAction[] }
+  | { type: "context"; id: string; card: ContextCardView };
 
 export type NoticeLevel = "info" | "warning" | "error";
 
@@ -246,7 +250,8 @@ export type HostMessage =
   | { type: "mentionResults"; requestId: number; query: string; items: RankedMention[] }
   | { type: "insertMention"; item: MentionAttachment }
   | { type: "restoreDraft"; text: string }
-  | { type: "btwState"; btw: BtwState | null };
+  | { type: "btwState"; btw: BtwState | null }
+  | { type: "contextCard"; id: string; card: ContextCardView };
 
 export type WebviewMessage =
   | { type: "ready" }
@@ -271,7 +276,8 @@ export type WebviewMessage =
   | { type: "pickAvatar"; role: AvatarRole }
   | { type: "btwAsk"; text: string }
   | { type: "btwCancel"; btwId: string }
-  | { type: "btwClose" };
+  | { type: "btwClose" }
+  | { type: "showContext"; count: "local" | "provider" };
 
 const MAX_PROMPT_CHARS = 200_000;
 const MAX_ID_CHARS = 512;
@@ -461,6 +467,9 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         return undefined;
       }
       return { type: "btwAsk", text: value.text };
+    case "showContext":
+      if (value.count !== undefined && value.count !== "local" && value.count !== "provider") return undefined;
+      return { type: "showContext", count: value.count === "provider" ? "provider" : "local" };
     default:
       return undefined;
   }

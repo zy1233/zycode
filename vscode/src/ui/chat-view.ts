@@ -210,6 +210,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case "btwClose":
         await controller.closeBtw();
         return;
+      case "showContext":
+        await controller.showContext(message.count);
+        return;
       case "showDiff": {
         const info = controller.diffFor(message.toolCallId);
         if (info) await this.actions.showDiff(info);
