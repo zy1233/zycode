@@ -78,7 +78,7 @@ function ContextCardBody(props: { card: ContextCardView }) {
   for (let r = 0; r < 10; r++) rows.push(card.cells.slice(r * 10, r * 10 + 10));
   return (
     <View class="gap-2">
-      <Text testID="context-card-header" selectable class="text-xs font-medium text-foreground">
+      <Text testID="context-card-header" class="text-xs font-medium text-foreground">
         {card.header}
       </Text>
       <View testID="context-card-grid" class="gap-0.5 self-start">
@@ -107,11 +107,11 @@ function ContextCardBody(props: { card: ContextCardView }) {
         ))}
       </View>
       {card.prefix ? (
-        <Text selectable class="text-xs text-muted-foreground">
+        <Text class="text-xs text-muted-foreground">
           {card.prefix}
         </Text>
       ) : null}
-      <Text testID="context-card-counter" selectable class="text-xs text-muted-foreground">
+      <Text testID="context-card-counter" class="text-xs text-muted-foreground">
         {card.counter}
       </Text>
     </View>
@@ -143,7 +143,7 @@ function ContextCardPanel(props: { state: ContextCardState; onClose: () => void 
       ) : st.card ? (
         <ContextCardBody card={st.card} />
       ) : (
-        <Text testID="context-card-notice" selectable class="text-xs text-muted-foreground">
+        <Text testID="context-card-notice" class="text-xs text-muted-foreground">
           {st.notice ?? ""}
         </Text>
       )}
