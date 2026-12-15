@@ -9,7 +9,7 @@
 
 [toolchain]
 # Must equal `channel` in tui/rust-toolchain.toml (scripts/tests/test_tui_baseline.py checks it).
-channel = "1.94.0"
+channel = "1.96.0"
 
 [gates]
 # `cargo tree -p pi-pager-bin -i <crate>` must fail with "did not match any packages", and the

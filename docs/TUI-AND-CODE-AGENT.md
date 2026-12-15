@@ -112,7 +112,7 @@ The release workflow builds the macOS binary on a GitHub runner (`macos-15`). It
 
 #### Option B: Build from source
 
-Requires a Rust toolchain (`tui/rust-toolchain.toml` pins 1.94.0; rustup installs it on the first build), protoc, and a Linux environment (WSL2 recommended on Windows):
+Requires a Rust toolchain (`tui/rust-toolchain.toml` pins 1.96.0; rustup installs it on the first build), protoc, and a Linux environment (WSL2 recommended on Windows):
 
 ```bash
 cd tui
