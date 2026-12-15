@@ -82,7 +82,7 @@ pub fn signal_name(sig: u8) -> &'static str {
     match sig as i32 {
         4 => "SIGILL (Illegal instruction)",
         // SIGABRT is 6 on both macOS and Linux.
-        // With panic = "abort", every Rust panic terminates via SIGABRT.
+        // A Rust panic outside an agent scope terminates via SIGABRT (`panic_policy`).
         6 => "SIGABRT (Abort)",
         // SIGBUS is 10 on macOS, 7 on Linux
         7 | 10 => "SIGBUS (Bus error)",

@@ -116,6 +116,43 @@ fn subprocess_entry() {
             std::process::abort();
         }
 
+        // Scenario 7: the panic policy of `zypi`: a panic on the main thread
+        // aborts the process (SIGABRT), as it did with `panic = "abort"`.
+        "panic_main" => {
+            pi_crash_handler::panic_policy::install_abort_on_panic();
+            panic!("panic_main: test panic");
+        }
+
+        // Scenario 8: a panic in a tokio task aborts the process too; tokio
+        // must not catch it and keep running.
+        "panic_tokio_task" => {
+            pi_crash_handler::panic_policy::install_abort_on_panic();
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("tokio runtime");
+            rt.block_on(async {
+                let task = tokio::spawn(async { panic!("panic_tokio_task: test panic") });
+                let _ = task.await;
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                eprintln!("panic_tokio_task: still running");
+            });
+        }
+
+        // Scenario 9: in an agent scope a panic unwinds, `catch_unwind` stops
+        // it, and the process goes on.
+        "panic_agent_scope" => {
+            pi_crash_handler::panic_policy::install_abort_on_panic();
+            let caught = std::panic::catch_unwind(|| {
+                let _scope = pi_crash_handler::panic_policy::enter_agent_scope();
+                panic!("panic_agent_scope: test panic");
+            });
+            assert!(caught.is_err());
+            assert!(!pi_crash_handler::panic_policy::in_agent_scope());
+            eprintln!("panic_agent_scope: caught, still running");
+        }
+
         // Scenario 5: tokio runtime + signal coexistence, then clean shutdown.
         "tokio_signals" => {
             let rt = tokio::runtime::Builder::new_multi_thread()
@@ -333,4 +370,41 @@ fn clean_exit_does_not_produce_crash_report() {
     // check_previous_crash should return None.
     let report = pi_crash_handler::check_previous_crash(tmp.path());
     assert!(report.is_none(), "no crash report after clean exits");
+}
+
+/// A panic outside an agent scope ends the process with SIGABRT and leaves a
+/// crash report, on the main thread and in a tokio task.
+#[test]
+fn a_panic_outside_an_agent_scope_aborts_and_leaves_a_crash_report() {
+    use std::os::unix::process::ExitStatusExt;
+    for scenario in ["panic_main", "panic_tokio_task"] {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (status, _stdout, stderr) = run_scenario(scenario, tmp.path());
+        assert_eq!(
+            status.signal(),
+            Some(libc::SIGABRT),
+            "{scenario}: should abort, got {status:?}\nstderr: {stderr}"
+        );
+        assert!(
+            stderr.contains(&format!("{scenario}: test panic")),
+            "{scenario}: the default hook should print the message\nstderr: {stderr}"
+        );
+        assert!(
+            !stderr.contains("still running"),
+            "{scenario}: the process went on after the panic\nstderr: {stderr}"
+        );
+        let report = pi_crash_handler::check_previous_crash(tmp.path())
+            .unwrap_or_else(|| panic!("{scenario}: no crash report\nstderr: {stderr}"));
+        assert!(report.signal_name.contains("SIGABRT"), "{scenario}");
+    }
+}
+
+/// In an agent scope a panic unwinds to `catch_unwind` and the process goes on.
+#[test]
+fn a_panic_in_an_agent_scope_unwinds() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (status, _stdout, stderr) = run_scenario("panic_agent_scope", tmp.path());
+    assert!(status.success(), "got {status:?}\nstderr: {stderr}");
+    assert!(stderr.contains("caught, still running"), "stderr: {stderr}");
+    assert!(pi_crash_handler::check_previous_crash(tmp.path()).is_none());
 }

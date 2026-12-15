@@ -1,8 +1,9 @@
 //! Cross-platform crash handler with startup crash detection.
 //!
 //! - **Unix**: SIGBUS/SIGSEGV/SIGABRT via `sigaction(2)`. SIGABRT capture
-//!   means `panic = "abort"` builds (every shipped release) leave a crash
-//!   report when a Rust panic aborts the process.
+//!   means a Rust panic that aborts the process leaves a crash report. The
+//!   profiles unwind, and [`panic_policy::install_abort_on_panic`] aborts on
+//!   every panic outside an agent scope, so that is every panic of `zypi` today.
 //! - **Windows**: access violations via `SetUnhandledExceptionFilter`.
 //!   SIGABRT capture is Unix-only — `abort()` on Windows does not route
 //!   through the unhandled-exception filter.
@@ -33,6 +34,7 @@
 
 pub mod format;
 mod handler;
+pub mod panic_policy;
 pub mod symbolicate;
 pub mod terminal;
 

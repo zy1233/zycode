@@ -1,9 +1,9 @@
 //! Cross-platform crash handler for fatal memory faults and aborts.
 //!
 //! - **Unix**: SIGBUS/SIGSEGV/SIGABRT via `sigaction(2)`. SIGABRT matters
-//!   because release builds ship with `panic = "abort"`, so every Rust panic
-//!   terminates via `abort(3)` — without a SIGABRT handler those deaths leave
-//!   no crash report.
+//!   because every Rust panic outside an agent scope terminates via `abort(3)`
+//!   (`panic_policy::install_abort_on_panic`) — without a SIGABRT handler those
+//!   deaths leave no crash report.
 //! - **Windows**: `EXCEPTION_ACCESS_VIOLATION` et al. via `SetUnhandledExceptionFilter`.
 //!   `abort()` does not go through the unhandled-exception filter, so SIGABRT
 //!   capture is Unix-only.
@@ -282,8 +282,9 @@ mod imp {
 
     /// Register a signal handler for SIGBUS, SIGSEGV, and SIGABRT.
     ///
-    /// SIGABRT is hooked so `panic = "abort"` deaths (every Rust panic in
-    /// release builds) produce a crash report instead of a bare `Aborted`.
+    /// SIGABRT is hooked so panics that abort (every Rust panic outside an
+    /// agent scope, `panic_policy`) produce a crash report instead of a bare
+    /// `Aborted`.
     ///
     /// Flags: `SA_SIGINFO | SA_ONSTACK | SA_RESETHAND`. `SA_RESETHAND`
     /// resets disposition to `SIG_DFL` after delivery, preventing recursive
