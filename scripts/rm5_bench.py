@@ -5,6 +5,8 @@ Both agents are driven the same way: over stdio ACP, from this process, with the
 No real model is called: the turns use the mock model (``PI_USE_MOCK=1``) or a local fake
 OpenAI-format server. The gates of the roadmap (section 4.1) that need a real model
 (FrontierHarness 30) or other machines are not measured here.
+JSONL write and the compaction slice have no ACP request of their own:
+``scripts/rm5_io_bench.py`` measures them inside each engine.
 
 Measured, each as the median of 5 runs unless the item says otherwise:
 
