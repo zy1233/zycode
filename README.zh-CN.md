@@ -279,7 +279,7 @@ cd vscode && npm run check
 | 第 1 阶段 | 共享守护进程与桌面应用，底层运行 Python 版 agent | 1.3.0 发布 **alpha** 版 |
 | 第 2 阶段 | Rust 引擎（`pi-rust`），并发布与 Python 版 agent 的对比；结论决定 Rust 引擎是否成为默认引擎 | 1.3.0 发布 `pi-rust` v1 **alpha** 版；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io。**已定**（2026-12-09）：路线 B，默认引擎仍是 Python 版 agent，`zycode-daemon` 可运行两种引擎。**已定**（2026-12-11）：`zypi` 的默认引擎换成 `pi-rust`（仍是独立的 ACP 进程），已在 1.6.0 发布；桌面应用与 VS Code 插件待定。第一轮部分对比见 [`docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md`](docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md)；完整对比尚未完成 |
 | 第 0 阶段 | Windows x86_64 的 `zypi` 预编译版（审计 RM-15）：原生 Windows 能构建，CI 在 Windows 上跑单元测试，Release 流程会构建它 | 仓库内**已完成**（2026-12-01）；从 1.3.0 起发布 |
-| 第 3 阶段 | `zypi` 改用 Rust 引擎 | 提案；仅当第 2 阶段的结论为“是”时开始 |
+| 第 3 阶段 | `zypi` 在自己的进程里调用 Rust 引擎（不再启动 ACP 子进程） | **已定**（2026-12-15）：开始。写代码之前要先定 4 个设计决策，见 [`docs/specs/2026-12-15-phase3-in-process-pi-rust.md`](docs/specs/2026-12-15-phase3-in-process-pi-rust.md) |
 | 第 4 阶段 | 远程中继与移动端应用 | 提案 |
 
 **计划中**表示范围已明确。**提案**表示计划已写成，但设计决策尚未做出，且[计划审计](docs/AUDIT/AUDIT-ROADMAP-2026-11-27.md)列出了尚未解决的设计问题。暂无且不计划提供 macOS `x86_64` 版 `zypi`，亦不提供自动更新。

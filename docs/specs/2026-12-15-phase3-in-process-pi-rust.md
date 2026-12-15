@@ -1,0 +1,121 @@
+# Phase 3：`zypi` 在进程内直连 `pi-rust`（决策草稿）
+
+> **状态**（2026-12-15）：草稿。已定，开始 Phase 3（用户，2026-12-15）。本文给 4 个未定项各写 2 到 3 个方案、代价和建议。4 项都没有定。定了之后，本文写进决定，再加 Phase 3 的实施计划（§6）。代码没有变。
+>
+> 来源：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) §4.3、§5.2 Phase 3、§7（D6 与"D6 的后果与未定的部分"）；[剥离计划](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md) P1、P4、P5、ADR1、ADR8、D.4。代码的事实读自 `main` `d79c25b`。
+
+## 0. 4 个未定项与建议
+
+| # | 未定项 | 建议 | 本文 |
+|---|---|---|---|
+| Q1 | 进程内怎样接、一致性测试怎样测到进程内的路径（路线图 §7 (d)） | C3：先在进程内仍讲 ACP（内存通道），同一套 ACP 测试直接适用；以后要类型化 API 时再加双适配器场景测试 | §3 |
+| Q2 | 安全边界（§7 (b)，剥离计划 P5） | A1：权限仍由 `pi-rust` 的代码决定，只换传输；凭据不进 TUI 的环境变量；加门禁 | §4 |
+| Q3 | 崩溃隔离（§7 (c)） | B3：`zypi` 改为 `panic = "unwind"`，加一个 panic hook，agent 以外的 panic 仍和现在一样结束进程 | §5 |
+| Q4 | 桌面端是否也直连（§7 第 3 点） | D1：Phase 3 不做，`zycode-daemon` 仍用 `pi-rust` 的 ACP 子进程 | §5.4 |
+
+建议先定 Q1：它决定 TUI 调用 agent 的形状，Q2 和 Q3 的写法跟着它变。
+
+## 1. 现在的代码（与决策有关的事实）
+
+1. `zypi` 经 ACP 子进程运行 `pi-rust`（1.6.0 起的默认引擎）。`tui/crates/codegen/pi-pager/src/acp/spawn.rs` 启动子进程；`pi-pager` 用 `agent-client-protocol` 0.10.4 讲 ACP。
+2. `pi-rust` 的会话逻辑在 `crates/zycode-acp/src/agent.rs`（3,213 行）。它是一个 ACP 处理器：输入与输出都是 JSON-RPC 文本，经 `rpc::Connection`（`mpsc::UnboundedSender<String>`）。路线图 §4.3 写进程内调用 `zycode-harness`；但 `zycode-harness` 只有会话文件、压缩、技能等（约 3,000 行），一轮对话、`steer`、`/btw`、权限询问、项目信任都在 `zycode-acp`。所以"进程内调用"实际要调用 `zycode-acp` 的 `Agent`。
+3. 权限：`pi-rust` 自己决定（`zycode-safety` 的规则与 Auto 分类器、`zycode-acp/src/trust.rs` 的项目信任）。要问用户时，它发 `session/request_permission`，`zypi` 显示对话框并回答。`pi-workspace` 里另有一个权限管理器，没有代码启动它；`scripts/tui_baseline.toml` 的 `no_callers` 门禁守着它。
+4. OS 沙箱：`zypi` 在 `async_main` 里对自己的进程施加沙箱（`pi_shell::config::apply_sandbox`），子进程继承。进程内的 agent 因此在同一个沙箱里。这一条边界不变。
+5. 凭据：`pi-rust` 启动时 `load_local_env` 把 `<home>/local.env` 的键值用 `set_var` 放进环境变量（只在 runtime 起线程之前做）；`--trust-project-extensions` 也用 `set_var`。进程内时，若照搬，`zypi` 的环境变量里就有这些值，`zypi` 启动的每个子进程（编辑器、剪贴板工具、shell 命令等）都继承它们。而且 `zypi` 的 tokio runtime 在那之前已经起了线程，此时 `set_var` 不安全。
+6. 会进入同一进程的 `tui/` crate：
+   - `pi-crash-handler`：在信号处理器里只记回溯帧（`last-crash.bin`），不转储内存。用户在配置里打开才安装。
+   - `pi-diag-server`：只有 `pi-workspace` 的 `workspace_server` 程序启动它。`zypi` 不启动它。
+   - `pi-telemetry`（Sentry）：只在运行时的环境变量 `SENTRY_DSN` 或编译时的 `SENTRY_DSN` 有值时才发送；发布流程不设它。`send_default_pii = false`，有 `before_send` 过滤器。
+   - `pi-mixpanel`：令牌只来自编译时的 `GROK_TELEMETRY_BUILD_MIXPANEL_TOKEN`；发布流程不设它，所以不发送。
+   - `pi-telemetry` 的调试日志（firehose、unified log）写本地文件；它现在记 ACP 更新（`ACP_UPDATE_PAYLOAD_TARGET`）。进程内时，`zycode-llm` 等 crate 的 `tracing` 事件也会进这些文件。还没有查 `zycode-llm` 是否记请求头。
+7. panic：`tui/Cargo.toml` 的 `[profile.release]` 与 `[profile.dev]` 是 `panic = "abort"`；发布用的 `release-dist` 继承它。`crates/` 用默认的 `unwind`。`pi-rust` 在 6 处用 `catch_unwind` 把 panic 变成错误：`zycode-core/src/agent_loop.rs` 的工具调用（`guarded`，"工具的一次 panic 不能结束这次运行"）、`zycode-acp/src/agent.rs` 的 `run_turn`（一轮的 panic 回答 -32603）、`zycode-acp/src/auto.rs`、`zycode-safety` 的 `rules.rs` 与 `classifier.rs`、`zycode-tools/src/walk.rs`。在 `abort` 下这 6 处都不起作用，panic 直接结束进程。
+8. 测试：`tests/conformance/acp/`（`wire_contract.json`）与 `PI_ACP_CONTRACT_COMMAND` 的契约测试经 stdio 驱动一个 ACP 程序；`crates/zycode-acp/tests/` 也经 stdio。`scripts/tui_pty/` 驱动整个 `zypi`。
+9. 桌面端：路线图 §3.2.2（RM-2）定了 `zycode-daemon` 永远是独立进程。daemon 为每个会话启动 ACP worker（`pi-python` 或 `pi-rust`，`crates/zycode-daemon/src/lib.rs` 的 `worker_config`）。桌面应用经 `zycode-client` 连 daemon，不直接运行 agent。
+
+## 2. 不是决策，但接入前要做的事
+
+| 事项 | 事实 | 要做的 |
+|---|---|---|
+| 工具链 | `tui/rust-toolchain.toml` 是 1.94.0；`crates/Cargo.toml` 的 `rust-version` 是 1.96 | `tui/` 先升到 ≥ 1.96（同时改 `scripts/tui_baseline.toml` 的 `channel`），单独一个 PR |
+| 两个工作区 | `tui/` 与 `crates/` 各有 `Cargo.lock` | `tui/` 用 path 依赖 `crates/`；共同依赖（`tokio`、`reqwest`、`rustls` 等）的版本在 `tui/Cargo.lock` 里合并，可能要先对齐 |
+| 依赖图上限 | `graph.max_nodes` 是 954 | 加入 `zycode-*`（含 `tokenizers`、QuickJS 将来也会来）会超过；接线 PR 有意抬高并写明原因 |
+| 环境变量 | 第 1 节第 5 点 | `local.env` 与信任开关改为显式传给 `Agent` 的配置，不用 `set_var`（Q2 的一部分） |
+| 门禁 | `deny_crates`、`deny_words`、`session_disk_reads`、`no_callers` | 接线 PR 重看（路线图 §7 第 4 点），Q1 的选择决定 `session_disk_reads` 是否要改 |
+| 剥离计划 D.4 | "`pi-agent` 留给将来的 pi-rust" | 写 Phase 3 计划时重看（§6 批次 1） |
+
+## 3. Q1：进程内怎样接，以及一致性测试
+
+### 方案
+
+**C1：进程内仍讲 ACP（内存通道）。** `zypi` 在自己的 tokio runtime 里创建 `zycode-acp` 的 `Agent`，用一对内存通道代替子进程的 stdin 与 stdout。`pi-pager` 的 ACP 客户端代码不变，只是传输变了（`spawn.rs` 旁边加一个"进程内"分支）。
+- 得到：没有子进程，冷启动少一次进程启动与 `initialize` 往返；现有全部 ACP 测试只要换传输就测到进程内的路径；权限仍经 `session/request_permission`，决定者不变；ADR1（会话只经 `session/list`）不用推翻，`session_disk_reads` 门禁不变。
+- 代价：仍有 JSON 编码与解码（每条消息微秒级）；得不到路线图 §4.3 设想的类型化 `SessionBackend`（`Arc<BackendEvent>`、原生 `/tree`、`snapshot_session`）。§4.3 的 RM-6 `Lagged` 恢复不适用（ACP 通道不丢事件）。
+
+**C2：类型化 API + 双适配器场景测试。** 从 `zycode-acp/src/agent.rs` 抽出一个类型化的会话服务（方法与事件是 Rust 类型），ACP 变成它外面的一层适配器。`zypi` 的 `InProcessPiRustBackend` 直接调用服务。写一套场景测试（提示、工具调用、`steer`、`/btw`、取消、权限、加载、列表、压缩），同一套场景分别经 ACP 适配器与进程内后端运行，比较归一化后的事件序列。
+- 得到：§4.3 的全部设想；进程内与 ACP 两条路径的行为由同一套场景守住。
+- 代价：重构 3,213 行的 `agent.rs`；新写一套测试框架；`pi-pager` 里要加一条与 ACP 并行的事件路径（今天它的状态机按 ACP 通知写）。工作量大约是 C1 的数倍，而且在拿到第一个直连版本之前完成。
+
+**C3（建议）：先 C1，再按需 C2。** Phase 3 第一步按 C1 接线并发布。以后某个功能确实需要 ACP 带不了的东西（例如原生 `/tree` 或大 Diff 共享），再按 C2 抽类型化 API，并在那一步加双适配器场景测试。
+- 得到：最快拿到直连；测试从第一天就覆盖进程内路径；C2 的工作只在需要时做。
+- 代价：路线图 §4.3 与 §5.2 的"`SessionBackend` Trait"一句要改写为"后做"；Phase 3 退出门禁里的 RM-6 `Lagged` 单测推迟到 C2。
+
+### 一致性测试怎样测到进程内（3 个方案通用的部分）
+
+- 在 `crates/zycode-acp` 加一个进程内传输（例如 `serve_in_process(...) -> (Sender, Receiver)`），并让 `crates/zycode-acp/tests/` 的契约测试对 stdio 与进程内各跑一遍。
+- `tests/conformance/acp/wire_contract.json` 加一个 Rust 驱动，用进程内传输回放。
+- `scripts/tui_pty/` 的探针在 Linux 上以进程内模式再跑一遍（Phase 3 退出门禁已经要求）。
+
+## 4. Q2：安全边界
+
+前提：OS 沙箱这一条边界不变（第 1 节第 4 点）。变的是：凭据在哪个进程的内存与环境变量里，谁决定工具权限，以及哪些 `tui/` 代码能看到 agent 的数据。
+
+**A1（建议）：决定者不变，凭据不进环境变量，加门禁。**
+- 权限仍由 `pi-rust` 的代码决定（`zycode-safety`、`zycode-acp` 的信任），TUI 只显示问题并回答。按 C1，这一条自动成立（仍经 `session/request_permission`）。
+- `local.env` 与 `--trust-project-extensions` 改为显式配置传给 `Agent`；进程内模式不对 `zypi` 进程调用 `set_var`。`zypi` 启动的子进程不再拿到 `local.env` 里的值。
+- 新门禁（`scripts/tui_baseline.toml`）：`tui/crates` 里只有接线的那一个模块可以引用 `zycode_acp`、`zycode_llm`、`zycode_safety`；`no_callers` 保持 `pi-workspace` 的权限管理器不被启动。
+- 复审结论写进本文（第 1 节第 6 点已列）。一项要改：进程内模式下，`zycode-*` 的 `tracing` 事件不写进 `pi-telemetry` 的 firehose 与 unified log，或者先证明它们不含密钥与请求头。Sentry 与 Mixpanel 维持现状（发布构建里关闭）。
+- 代价：一个配置结构的改动（`zycode-acp` 与 `pi-rust` 的 `main` 都要改）；两条门禁；一次日志检查。
+
+**A2：A1，再把 Sentry 与 Mixpanel 从 `zypi` 的依赖图里删掉。**
+- 得到：`zypi` 里不再有向外发送遥测的代码，不用再靠"发布构建不设令牌"。
+- 代价：`pi-telemetry` 有 20,064 行，很多 crate 用它；要拆出一个只有本地日志的部分。与 Phase 3 的目标无关，工作量大。可以以后单独做。
+
+**A3：凭据不进 TUI 进程。** agent 在进程内，但模型请求经一个小的辅助进程（或 daemon）发出，凭据只在那个进程里。
+- 得到：凭据与 TUI 分开，和今天一样。
+- 代价：又加回一个进程和一条 IPC，直连的大部分好处没有了；同一用户的进程本来就能读 `~/.zycode`，这条边界的实际价值小。不建议。
+
+## 5. Q3：崩溃隔离
+
+事实见第 1 节第 7 点：在 `abort` 下，`pi-rust` 已经写好的 6 处 panic 保护全部失效。今天经 ACP 时，工具的一次 panic 变成给模型的错误结果；进程内时，它会结束整个 `zypi`。
+
+**B1：只改 profile。** `tui/` 的 `release` 与 `dev` 改为 `panic = "unwind"`。
+- 得到：`pi-rust` 的 6 处保护生效，行为与经 ACP 时一样。
+- 代价：TUI 自己的代码也变了：tokio 任务里的 panic 不再结束进程，而是被 tokio 收下（`JoinError`），某个 UI 任务可能静静地停掉，界面卡住，也不留崩溃报告。二进制变大（unwind 表），要量。
+
+**B2：保持 `abort`，让 `pi-rust` 不 panic。** clippy 禁止 `zycode-*` 里的 `unwrap`、`expect`、下标越界等，逐个改掉。
+- 得到：`zypi` 的 profile 不变。
+- 代价：第三方 crate 里的 panic 仍会结束 `zypi`；审计面很大，永远做不完；6 处现有保护等于作废。不建议。
+
+**B3（建议）：B1，再加一个 panic hook。** 改为 `unwind`，同时装一个 panic hook：panic 发生在 agent 的保护范围以内（`guarded`、`run_turn` 等，用 task-local 标记），就交给 `catch_unwind`；在保护范围以外（TUI 自己的代码），hook 和今天一样恢复终端、写崩溃报告、结束进程。
+- 得到：agent 的 panic 只结束一轮或变成一个工具错误；TUI 的 panic 行为不变。
+- 代价：hook 与标记的代码和测试（`pi-crash-handler` 现在靠 SIGABRT 写报告，要加 hook 一条路径）；agent 自己 `tokio::spawn` 的任务不继承 task-local 标记，要逐个包起来；二进制大小要量；`print_mode`（`-p`）一样适用。
+
+### 5.4 Q4：桌面端是否也直连
+
+桌面应用不运行 agent：它经 `zycode-client` 连 `zycode-daemon`，daemon 为每个会话启动 ACP worker（第 1 节第 9 点）。所以"桌面端直连"实际是"daemon 在进程内运行 `pi-rust`"。
+
+**D1（建议）：Phase 3 不做，daemon 仍用 `pi-rust` 的 ACP 子进程。**
+- 得到：不改 daemon；一个会话的 panic 或卡死只影响这个会话的 worker；VS Code、桌面、`zypi attach`、聊天网关都照旧。
+- 代价：每个会话一个进程；会话启动慢一次进程启动。以后若要改，单独定。
+
+**D2：daemon 也进程内运行 `pi-rust`（复用 Q1 的进程内传输）。**
+- 得到：进程少，会话启动快。
+- 代价：daemon 同时服务桌面、`zypi attach`、VS Code 与聊天网关；一个 agent 的崩溃或内存问题影响所有客户端的所有会话（B3 能收下 panic，收不下死循环与内存耗尽）；`pi-python` 仍要子进程，daemon 里会有两种 worker 形态。
+
+**D3：先不定，TUI 直连发布并稳定一个版本后再定。**
+- 得到：用 TUI 的经验再决定。
+- 代价：路线图上这一项继续开着。实际效果与 D1 相同。
+
+## 6. Phase 3 实施计划
+
+（4 项定了之后写：接线的 PR 切分、`tui_baseline.toml` 门禁的改动、按 4 个批次替换旧支持层（`pi-agent` → `pi-tools`/`pi-tools-api` → `pi-workspace` → `pi-shell`）、剥离计划 D.4 的重看、退出门禁。）

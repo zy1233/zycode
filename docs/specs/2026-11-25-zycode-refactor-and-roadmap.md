@@ -1,6 +1,6 @@
 # zycode 全平台重构方案与 Roadmap
 
-> **状态**（2026-12-14，1.6.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11），已在 1.6.0 发布（见 §4.1）；完整对比报告还没有完成。Phase 3 与 Phase 4 还没有开始。各阶段的进展见 §5.2。  
+> **状态**（2026-12-15，1.6.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11），已在 1.6.0 发布（见 §4.1）；完整对比报告还没有完成。Phase 3：已定，开始（用户，2026-12-15）；接入进程内直连之前要定的 4 项见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)，代码还没有写。Phase 4 还没有开始。各阶段的进展见 §5.2。  
 > **日期**：2026-11-25（2026-11-27 修订：按 [AUDIT-ROADMAP-2026-11-27.md](../AUDIT/AUDIT-ROADMAP-2026-11-27.md) 闭环 **RM-1 ~ RM-8**，并将跨平台桌面/移动 App 框架切换为 **`longbridge/nsh`（TSX UI + Rust `nshm`）**；2026-12-10 修订：状态与基线事实更新到 1.5.0；2026-12-14 修订：更新到 1.6.0）  
 > **基线事实**（2026-12-14）：发布提交 `aaa921d`（tag `v1.6.0`）：Python 包、`zycode-agent`、`zypi`、`zycode-daemon` 与 `pi-rust` 为 `1.6.0`；VS Code 插件 `zycode.zycode` 为 `1.22.0`（内置 agent 与 daemon `1.6.0`，2026-12-14 发布）。本文最初的基线（2026-11-25）：`main` @ `9ae0db8`（Python 包与 `zycode-agent` `1.1.0`，VS Code 插件 `1.12.0`，`zypi` `1.1.0`）。  
 > **目标范围**：
@@ -520,8 +520,8 @@ vscode/                     # 独立 TypeScript VS Code 插件（保持原路径
      - **`workflow` 工具留驻 `pi-python`**：`pi-rust` v1 **不实现** `pi-dynamic-workflows`（`workflow` 工具及项目内已保存的 Python workflow）；依赖 `workflow` 的项目或会话需显式指定 `engine = "python"`（或在 `zycode-daemon` 中路由至 `pi-python` 引擎），桌面端进度树同步标注引擎能力归属；
      - **`codemode` 脚本语言差异**：若 `pi-rust` 默认内置 QuickJS/Starlark，依赖异步 Python 的既有 `codemode` skill/prompt 无法在默认引擎上免依赖运行，必须开启本地 Python Sidecar（将重新引入本地 Python 解释器依赖）或切回 `pi-python`。
    - **路线 B（按场景长期双引擎并存）**：若任一硬阈值未达标，或 `workflow` / Python `codemode` / LangChain 网关仍占高频核心比重，则在 `zycode-daemon` 中长期保留可按工作区/会话切换的双引擎配置（`engine = "python" | "rust"`）。
-   - **路线决议**（2026-12-09）：已定，采取路线 B（用户，2026-12-09）。默认引擎不切到 `pi-rust`（那是路线 A 的内容）。当时的门禁状态：硬阈值没有全部达标（平台 5/6，没有 Windows arm64）；JSONL 写入、Compaction 切片与参考机没有测；FrontierHarness 30 不是上面锁定的口径。见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md)。没有定：Phase 3 是否开始（README 写它只在 Phase 2 说“是”时开始）。D4 已定，`codemode` 用 QuickJS（见 §7）。
-   - **TUI 默认引擎**（2026-12-11）：已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11）。已在 1.6.0 发布。这只改 `zypi`；`zycode-daemon` 的默认引擎（桌面应用与 VS Code 插件经 daemon 用它）仍是 `python`。实现（不是用户的决定）：`zypi` 仍经 ACP 子进程启动 `pi-rust`，不是 Phase 3 的进程内直连；`zypi -p` 与 `zypi --setup` 仍用 Python agent；`ZYCODE_ENGINE=python` 或 `agent.toml` 的 `[agent] engine = "python"` 切回 Python agent。`pi-rust` 还没有 `workflow`、`codemode`、computer use 与 Python 扩展（保存的 workflow 命令），会话里不提示。没有定：Phase 3 是否开始。
+   - **路线决议**（2026-12-09）：已定，采取路线 B（用户，2026-12-09）。默认引擎不切到 `pi-rust`（那是路线 A 的内容）。当时的门禁状态：硬阈值没有全部达标（平台 5/6，没有 Windows arm64）；JSONL 写入、Compaction 切片与参考机没有测；FrontierHarness 30 不是上面锁定的口径。见 [`PI-RUST-V1-RM5-2026-12-08.md`](../benchmarks/PI-RUST-V1-RM5-2026-12-08.md)。Phase 3 是否开始：已定，开始（用户，2026-12-15）。Phase 2 门禁没有说“是”；开始 Phase 3 是用户的决定，不是门禁的结果。见 §5.2 Phase 3 与 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)。D4 已定，`codemode` 用 QuickJS（见 §7）。
+   - **TUI 默认引擎**（2026-12-11）：已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11）。已在 1.6.0 发布。这只改 `zypi`；`zycode-daemon` 的默认引擎（桌面应用与 VS Code 插件经 daemon 用它）仍是 `python`。实现（不是用户的决定）：`zypi` 仍经 ACP 子进程启动 `pi-rust`，不是 Phase 3 的进程内直连；`zypi -p` 与 `zypi --setup` 仍用 Python agent；`ZYCODE_ENGINE=python` 或 `agent.toml` 的 `[agent] engine = "python"` 切回 Python agent。`pi-rust` 还没有 `workflow`、`codemode`、computer use 与 Python 扩展（保存的 workflow 命令），会话里不提示。Phase 3：已定，开始（用户，2026-12-15）。
 
 ### 4.2 `pi-rust` 核心 Crate 分层设计（含共享 `zycode-client` 与范围边界）
 
@@ -745,8 +745,9 @@ flowchart LR
 
 ---
 
-#### Phase 3：现有 `tui/` 与 `pi-rust` 紧耦合直连重构（视 Phase 2 门禁决策推进）
+#### Phase 3：现有 `tui/` 与 `pi-rust` 紧耦合直连重构
 
+- **状态**（2026-12-15）：已定，开始 Phase 3（用户，2026-12-15）。Phase 2 门禁没有说“是”（§4.1 路线 B）；开始的依据是用户的决定。§7“D6 的后果与未定的部分”第 2、3 项（安全边界、崩溃隔离、进程内一致性测试、桌面端是否直连）还没有定，方案与建议见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)。这 4 项定了之后才写接入代码。
 - **核心交付**：
   1. 在 `pi-pager` 抽离 `SessionBackend` Trait（§4.3，采用 `Arc<BackendEvent>` + `snapshot_session()`，RM-6），保留 `ExternalAcpBackend`（随时可切回 `pi-python` 或第三方 ACP Agent）。
   2. 接入 `InProcessPiRustBackend`（默认不经 ACP）：进程内直连 `zycode-harness`，实现 `RecvError::Lagged` 强制快照重同步，解锁低冷启动、原生 `/tree` 分支导航、低延迟会话检索、实时 `steer` 队列、`/btw` 并发浮层与结构化 Diff 审批。
@@ -805,7 +806,7 @@ flowchart LR
 | **D6** | **Phase 3 的 TUI 是否保留 ACP 作为唯一接缝（RM-9）** | **已定，否（用户，2026-12-08）** | ACP 不再是 TUI 与 agent 之间唯一的接缝：允许 `tui/` 与 `pi-rust` 直接对接（§4.3 的 `InProcessPiRustBackend`，进程内调用 `zycode-harness`）。`pi-python` 与第三方 agent 仍经 ACP（`ExternalAcpBackend`）；`pi-rust` 仍保留独立的 stdio ACP agent（`pi-rust` 二进制，供 daemon、VS Code 等客户端使用） | 审计 RM-9 推荐的方案，未采用：保留 ACP 作为唯一接缝，`pi-rust` 只作为独立 ACP agent，TUI 不变 |
 | **D7** | **桌面应用的自动升级** | **已定（用户，2026-12-15）** | 已定，三个平台都做，用 `nsh-updater`（Ed25519 签名的清单），与 Apple Developer ID 无关；更新源 `dl.zycode.dev`；自动检查默认开启；不算进 Phase 1 退出门禁；不购买 Windows Authenticode 证书（用户，2026-12-15）。是否购买 Apple 开发者账号没有定，自动升级不需要它（[`2026-12-15-desktop-app-auto-update.md`](2026-12-15-desktop-app-auto-update.md) §0） | 不做自动升级，用户继续手动下载 |
 
-**D6 的后果与未定的部分**（2026-12-08）：
+**D6 的后果与未定的部分**（2026-12-08）：已定，开始 Phase 3（用户，2026-12-15）。下面第 2、3 项的方案与建议见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)。
 
 1. 修订了剥离计划（[`PLAN-RUST-AGENT-RUNTIME-REMOVAL.md`](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md)）的 P1、P4、P5、ADR1、ADR2，并加了 ADR8；D.4 的理由要重看。推翻 ADR1 的依据是用户的决定，没有 ADR1 写的冷启动实测。
 2. 还没有定（审计 RM-9 建议 2 的 (b)–(d)），Phase 3 接入 `InProcessPiRustBackend` 之前要定：
