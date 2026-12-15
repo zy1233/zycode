@@ -14,7 +14,9 @@ channel = "1.96.0"
 [gates]
 # `cargo tree -p pi-pager-bin -i <crate>` must fail with "did not match any packages", and the
 # crate must not appear in tui/Cargo.lock.
-deny_crates = ["pi-sampler", "async-openai"]
+# `sentry` and `pi-mixpanel` left with Phase 3 P2 (user, 2026-12-15): zypi sends no error reports
+# and no Mixpanel events, and Phase 3 runs the agent inside it.
+deny_crates = ["pi-sampler", "async-openai", "sentry", "pi-mixpanel"]
 # Whole-word matches anywhere under tui/crates are runtime remnants and fail the gate.
 deny_words = ["MvpAgent", "acp_session_impl", "SamplerActor"]
 # Present on purpose; the report lists their direct dependents (reasons: docs/baselines/tui.md).
@@ -102,8 +104,10 @@ package = "pi-pager-bin"
 # with it `indicatif`, `console` and `unit-prefix`; one local run on Linux). Then 954 (phase D.1:
 # `async-openai` and ten packages that only it used left; one local run on Linux, 965 on the same
 # base without the change). Phase D.3 (r38) left it at 954: it removed code and eight dependency
-# edges of three crates, and every package still has another user.
-x86_64-unknown-linux-gnu = 954
+# edges of three crates, and every package still has another user. Then 942 (Phase 3 P2: `sentry`,
+# its nine crates and `pi-mixpanel` left, with `os_info`, `uname`, `hostname` and `ureq`; one local
+# run on Linux, 954 on the same base without the change).
+x86_64-unknown-linux-gnu = 942
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

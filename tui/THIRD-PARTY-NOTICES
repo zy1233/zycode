@@ -5137,18 +5137,6 @@ Additional requirements / notices:
   Upstream license expression: MIT OR Apache-2.0. For this distribution, obligations are satisfied under: MIT.
 
 --------------------------------------------------------------------------------
-hostname 0.4.1
---------------------------------------------------------------------------------
-Source:  https://github.com/svartalf/hostname
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2016 fengcen
-  Copyright (c) 2019 svartalf
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
 htmd 0.5.4
 --------------------------------------------------------------------------------
 Source:  https://github.com/letmutex/htmd
@@ -7221,17 +7209,6 @@ Additional requirements / notices:
   Apache-2.0 change notice: this package was modified as described above. Modified files remain under the Apache License 2.0.
 
 --------------------------------------------------------------------------------
-os_info 3.14.0
---------------------------------------------------------------------------------
-Source:  https://github.com/stanislav-tkach/os_info
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2017 Stanislav Tkach
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
 os_pipe 1.2.3
 --------------------------------------------------------------------------------
 Source:  https://github.com/oconnor663/os_pipe.rs
@@ -9242,105 +9219,6 @@ License text: see Part II — MIT
 
 Additional requirements / notices:
   Upstream license expression: MIT OR Apache-2.0. For this distribution, obligations are satisfied under: MIT.
-
---------------------------------------------------------------------------------
-sentry 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
-sentry-anyhow 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
-sentry-backtrace 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
-sentry-contexts 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
-sentry-core 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
-sentry-debug-images 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
-sentry-panic 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
-sentry-tracing 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
-
---------------------------------------------------------------------------------
-sentry-types 0.42.0
---------------------------------------------------------------------------------
-Source:  https://github.com/getsentry/sentry-rust
-License: MIT
-
-Copyright notice:
-  Copyright (c) 2021 Functional Software, Inc. dba Sentry
-
-License text: see Part II — MIT
 
 --------------------------------------------------------------------------------
 serde 1.0.228
@@ -12016,20 +11894,6 @@ Additional requirements / notices:
   Apache-2.0 additional terms: this package is used unmodified from its upstream source/crates.io (or git) release for this product build. Any NOTICE file shipped with the package (if present) is reproduced below.
 
 --------------------------------------------------------------------------------
-uname 0.1.1
---------------------------------------------------------------------------------
-Source:  https://github.com/icorderi/rust-uname
-License: MIT  (upstream declares: MIT/Apache-2.0)
-
-Copyright notice:
-  Copyright (c) 2016 rust-uname Developers
-
-License text: see Part II — MIT
-
-Additional requirements / notices:
-  Upstream license expression: MIT/Apache-2.0. For this distribution, obligations are satisfied under: MIT.
-
---------------------------------------------------------------------------------
 unarray 0.1.4
 --------------------------------------------------------------------------------
 Source:  https://github.com/cameron1024/unarray
@@ -12319,34 +12183,6 @@ Copyright notice:
   Copyright 2015-2016 Brian Smith.
 
 License text: see Part II — ISC
-
---------------------------------------------------------------------------------
-ureq 3.1.4
---------------------------------------------------------------------------------
-Source:  https://github.com/algesten/ureq
-License: MIT  (upstream declares: MIT OR Apache-2.0)
-
-Copyright notice:
-  Copyright (c) 2019 Martin Algesten
-
-License text: see Part II — MIT
-
-Additional requirements / notices:
-  Upstream license expression: MIT OR Apache-2.0. For this distribution, obligations are satisfied under: MIT.
-
---------------------------------------------------------------------------------
-ureq-proto 0.5.2
---------------------------------------------------------------------------------
-Source:  https://github.com/algesten/ureq-proto
-License: MIT  (upstream declares: MIT OR Apache-2.0)
-
-Copyright notice:
-  Copyright 2022 Martin Algesten
-
-License text: see Part II — MIT
-
-Additional requirements / notices:
-  Upstream license expression: MIT OR Apache-2.0. For this distribution, obligations are satisfied under: MIT.
 
 --------------------------------------------------------------------------------
 url 2.5.8

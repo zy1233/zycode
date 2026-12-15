@@ -1108,17 +1108,6 @@ fn apply_requirements_inner(
         config.telemetry.events_api_key,
         redacted
     );
-    enforce_val!(
-        "telemetry",
-        "mixpanel_enabled",
-        config.telemetry.mixpanel_enabled
-    );
-    enforce_str!(
-        "telemetry",
-        "mixpanel_token",
-        config.telemetry.mixpanel_token,
-        redacted
-    );
     enforce_str!(
         "endpoints",
         "trace_upload_bucket",

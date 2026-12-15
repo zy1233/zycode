@@ -261,10 +261,9 @@ fn flush_telemetry_and_exit(exit_code: i32) -> ! {
     // runs on the force/second-signal and agent-mode paths that skip the
     // graceful quit; the graceful path reaps them in `app::run`'s teardown.
     pi_tty_utils::global_process_scope().kill_all();
-    // Restore fd 2 so Sentry/OTEL flushes reach the terminal.
+    // Restore fd 2 so OTEL flushes reach the terminal.
     pi_tty_utils::restore_native_stderr();
     crate::app::status_line::metrics::global().report_health();
-    pi_telemetry::sentry::flush_on_shutdown();
     pi_telemetry::external::shutdown();
     // Flush the --debug firehose on TUI signal exit (this path bypasses main's flush).
     pi_telemetry::debug_log::flush();

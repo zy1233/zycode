@@ -23,7 +23,6 @@ mod print_mode;
 mod version_policy;
 use anyhow::Result;
 use pi_pager::app::{Command, PagerArgs};
-use pi_pager::client_identity::PAGER_CLIENT_VERSION;
 use pi_telemetry::process_info::{
     Entrypoint, Interactivity, ProcessIdentity, ReleaseChannel, set_identity, set_release_channel,
 };
@@ -84,7 +83,6 @@ fn init_tracing_simple(app_entrypoint: &'static str) {
 /// The TUI has its own signal handler (`app::signal_handler`) that does the
 /// full crossterm teardown.
 fn shutdown_and_flush_telemetry(exit_code: i32) -> ! {
-    pi_telemetry::sentry::flush_on_shutdown();
     pi_telemetry::external::shutdown();
     pi_telemetry::debug_log::flush();
     std::process::exit(exit_code);
@@ -536,12 +534,6 @@ fn main() {
         );
         std::process::exit(2);
     }
-    let _sentry_guard = pi_telemetry::sentry::init(pi_telemetry::sentry::Config {
-        client: "zypi",
-        client_version: PAGER_CLIENT_VERSION,
-        release: env!("VERSION_WITH_COMMIT"),
-        disabled: pi_shell::agent::config::is_error_reporting_disabled_sync(),
-    });
     pi_crash_handler::install_terminal_restore_only();
     if pi_shell::util::config::load_crash_handler_enabled_sync() {
         let crash_dir = pi_shell::util::grok_home::grok_home().join("crash");
@@ -591,7 +583,6 @@ fn main() {
             Some(startup) => eprintln!("{}", startup.user_report()),
             None => eprintln!("Error: {e:#}"),
         }
-        drop(_sentry_guard);
         std::process::exit(1);
     }
 }

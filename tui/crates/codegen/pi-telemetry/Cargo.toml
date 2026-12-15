@@ -3,7 +3,7 @@ license = "Apache-2.0"
 name = "pi-telemetry"
 version = "0.1.0"
 edition.workspace = true
-description = "Telemetry engine: product events + Mixpanel emission + Sentry error reporting for Grok Build sessions"
+description = "Telemetry engine: product events, OpenTelemetry and the unified log for zypi sessions"
 authors = ["pi"]
 
 [features]
@@ -32,21 +32,10 @@ git2 = { version = "0.20", default-features = false, features = [
 reqwest = { workspace = true }
 url = { workspace = true }
 pi-secrets = { workspace = true }
-pi-mixpanel = { workspace = true }
 pi-config = { workspace = true }
 pi-extra-ca = { workspace = true }
 pi-token-estimation = { workspace = true }
 dirs = { workspace = true }
-sentry = { version = "0.42.0", default-features = false, features = [
-    "panic",
-    "anyhow",
-    "tracing",
-    "backtrace",
-    "contexts",
-    "reqwest",
-    "rustls",
-    "debug-images",
-] }
 # Single cross-edge: `events::ToolCallCompleted.outcome` reuses
 # `pi_session_events::types::ToolOutcome` so the local event log and
 # the product telemetry event share the same enum surface.

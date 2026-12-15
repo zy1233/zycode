@@ -1,5 +1,6 @@
-//! Telemetry engine for Grok Build sessions: product events + Mixpanel emission +
-//! Sentry error reporting + OpenTelemetry tracing + structured unified log.
+//! Telemetry engine for Grok Build sessions: product events + OpenTelemetry
+//! tracing + structured unified log. zycode removed the Sentry error reporting
+//! and the Mixpanel emission (Phase 3 prerequisite P2).
 //!
 //! Extracted from `pi-file-utils` per review feedback so telemetry has
 //! its own ownership boundary (see CODEOWNERS) and so downstream consumers
@@ -27,7 +28,6 @@ pub mod process_metrics;
 pub mod prompt_timing;
 pub(crate) mod redact_common;
 pub mod sampling_log;
-pub mod sentry;
 pub mod session_ctx;
 pub mod session_metrics;
 pub mod startup;

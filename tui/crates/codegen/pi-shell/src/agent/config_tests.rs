@@ -589,8 +589,6 @@ fn telemetry_config_parses_custom_values_from_toml() {
             [telemetry]
             events_url     = "https://custom.example.com/events"
             events_api_key = "custom-key"
-            mixpanel_token = "custom-token"
-            mixpanel_enabled = false
             "#,
     )
     .unwrap();
@@ -600,11 +598,6 @@ fn telemetry_config_parses_custom_values_from_toml() {
         Some("https://custom.example.com/events")
     );
     assert_eq!(cfg.telemetry.events_api_key.as_deref(), Some("custom-key"));
-    assert_eq!(
-        cfg.telemetry.mixpanel_token.as_deref(),
-        Some("custom-token")
-    );
-    assert!(!cfg.telemetry.mixpanel_enabled);
 }
 /// Empty/whitespace values must become `None`, not reach the HTTP client as empty strings.
 #[test]
@@ -614,14 +607,12 @@ fn telemetry_empty_string_disables_sink() {
             [telemetry]
             events_url     = ""
             events_api_key = "  "
-            mixpanel_token = "\t"
             "#,
     )
     .unwrap();
     let cfg = Config::new_from_toml_cfg(&raw).expect("should parse");
     assert!(cfg.telemetry.events_url.is_none());
     assert!(cfg.telemetry.events_api_key.is_none());
-    assert!(cfg.telemetry.mixpanel_token.is_none());
 }
 #[test]
 fn telemetry_partial_override_retains_defaults() {
@@ -639,8 +630,6 @@ fn telemetry_partial_override_retains_defaults() {
     );
     let defaults = TelemetryConfig::default();
     assert_eq!(cfg.telemetry.events_api_key, defaults.events_api_key);
-    assert_eq!(cfg.telemetry.mixpanel_token, defaults.mixpanel_token);
-    assert_eq!(cfg.telemetry.mixpanel_enabled, defaults.mixpanel_enabled);
 }
 #[test]
 fn auth_alias_maps_to_grok_com_config() {
@@ -2294,25 +2283,6 @@ fn telemetry_mode_toml_roundtrip() {
         toml::from_str(r#"telemetry = "metrics_v3""#).expect("unknown string must not error");
     assert_eq!(cfg.telemetry, Some(TelemetryMode::Disabled));
     assert!(toml::from_str::<Features>("telemetry = 42").is_err());
-}
-#[test]
-fn telemetry_enabled_from_toml_recognizes_modes() {
-    let on: toml::Value = toml::from_str("[features]\ntelemetry = true\n").unwrap();
-    assert_eq!(telemetry_enabled_from_toml(&on), Some(true));
-    let session: toml::Value = toml::from_str(
-        r#"[features]
-telemetry = "session_metrics"
-"#,
-    )
-    .unwrap();
-    assert_eq!(telemetry_enabled_from_toml(&session), Some(true));
-    let unknown: toml::Value = toml::from_str(
-        r#"[features]
-telemetry = "garbage"
-"#,
-    )
-    .unwrap();
-    assert_eq!(telemetry_enabled_from_toml(&unknown), None);
 }
 #[test]
 fn version_overrides_apply_into_typed_config() {
