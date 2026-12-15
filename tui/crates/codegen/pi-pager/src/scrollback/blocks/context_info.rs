@@ -27,19 +27,19 @@ use pi_shell::session::{ContextInfo, count_detail};
 /// 36.7k / 1.0m tokens (3.67%)
 /// grok-4
 ///
-/// ◆ ◆ ◆ ◆ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇
-/// ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇
-/// ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇
-/// ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇
-/// ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇
+/// ■ ■ ■ ■ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □
+/// □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □
+/// □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □
+/// □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □
+/// □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □
 ///
-/// ◆ System prompt     1.2k tokens  (0.1%)   (gray)
-/// ◆ Messages         29.9k tokens    (3%)
-/// ◇ Free              963k tokens   (96%)
+/// ■ System prompt     1.2k tokens  (0.1%)   (gray)
+/// ■ Messages         29.9k tokens    (3%)
+/// □ Free              963k tokens   (96%)
 ///
-/// ◈ Tool definitions  5.6k tokens  (0.6%) · 12 tools
-/// ◈ Skills            2.4k tokens  (0.2%) · 21 skills
-/// ◈ MCP servers        320 tokens  (0.1%) ·  4 servers
+/// ▣ Tool definitions  5.6k tokens  (0.6%) · 12 tools
+/// ▣ Skills            2.4k tokens  (0.2%) · 21 skills
+/// ▣ MCP servers        320 tokens  (0.1%) ·  4 servers
 ///
 /// Auto-compact at 85% · ~812k tokens remaining
 ///
@@ -47,9 +47,9 @@ use pi_shell::session::{ContextInfo, count_detail};
 /// ```
 ///
 /// The bar is a categorical breakdown: each cell uses its category's glyph
-/// and color. System (gray ◆), messages (primary ◆), and reasoning/overhead
-/// (violet ◆) fill left-to-right in legend order, and the remainder renders
-/// as muted ◇ outlines for free capacity. The ◈ informational rows never
+/// and color. System (gray ■), messages (primary ■), and reasoning/overhead
+/// (violet ■) fill left-to-right in legend order, and the remainder renders
+/// as muted □ outlines for free capacity. The ▣ informational rows never
 /// enter the bar.
 #[derive(Debug, Clone)]
 pub struct ContextInfoBlock {
@@ -100,7 +100,7 @@ impl BarLayout {
     /// [`Self::WIDE`] to [`Self::NARROW`]. The wide layout needs 39
     /// columns just for the bar; 50 leaves ~11 columns of margin and
     /// is also roughly where the legend rows
-    /// (e.g. `◈ Tool definitions  5.6k tokens   (0.6%) · 12 tools`)
+    /// (e.g. `▣ Tool definitions  5.6k tokens   (0.6%) · 12 tools`)
     /// start to word-wrap, so the breakpoint is consistent with the
     /// rest of the block's responsive behavior.
     const NARROW_BREAKPOINT: u16 = 50;
@@ -300,7 +300,7 @@ impl ContextInfoBlock {
         // two visualizations are scannable side-by-side. Messages get the
         // brightest treatment (primary) — they dominate the breakdown and
         // are the conversation the user is actually steering. System
-        // prompt uses the same diamond glyph as messages but in muted
+        // prompt uses the same square glyph as messages but in muted
         // gray so it reads as a quiet base layer.
         let system_color = quantize(theme.gray_bright); // gray
         let tools_color = quantize(theme.accent_skill); // teal / skill accent
@@ -312,14 +312,14 @@ impl ContextInfoBlock {
         // `bar.row_len` cells with one space between cells. Each category
         // gets its own glyph + color so the bar reads as a stacked
         // breakdown at a glance.
-        // Routed through `glyphs` so the diamonds degrade to CP437-safe
-        // stand-ins (`◆`→`♦`, `◇`→`○`) on legacy Windows consoles that
-        // can't render the U+25Cx diamonds.
-        let system_glyph = crate::glyphs::diamond_filled(); // ◆ (gray)
-        let tools_glyph = crate::glyphs::diamond_dotted(); // ◈
-        let messages_glyph = crate::glyphs::diamond_filled(); // ◆ (primary)
-        let free_glyph = crate::glyphs::diamond_hollow(); // ◇
-        let overhead_glyph = crate::glyphs::diamond_filled(); // ◆ (violet)
+        // Routed through `glyphs` so the squares degrade to CP437-safe
+        // stand-ins (`□`→`○`, `▣`→`■`) on legacy Windows consoles that
+        // can't render them.
+        let system_glyph = crate::glyphs::square_filled(); // ■ (gray)
+        let tools_glyph = crate::glyphs::square_dotted(); // ▣
+        let messages_glyph = crate::glyphs::square_filled(); // ■ (primary)
+        let free_glyph = crate::glyphs::square_hollow(); // □
+        let overhead_glyph = crate::glyphs::square_filled(); // ■ (violet)
 
         let total_cells = bar.total();
         let cells_for = |tokens: u64| -> usize {
@@ -883,10 +883,10 @@ mod tests {
     // content matches each category's glyph.
     // -------------------------------------------------------------------
 
-    const SYSTEM_GLYPH_TEST: &str = "\u{25C6}";
-    const TOOLS_GLYPH_TEST: &str = "\u{25C8}";
-    const MESSAGES_GLYPH_TEST: &str = "\u{25C6}"; // same as system; distinguished by color in real render
-    const FREE_GLYPH_TEST: &str = "\u{25C7}";
+    const SYSTEM_GLYPH_TEST: &str = "\u{25A0}";
+    const TOOLS_GLYPH_TEST: &str = "\u{25A3}";
+    const MESSAGES_GLYPH_TEST: &str = "\u{25A0}"; // same as system; distinguished by color in real render
+    const FREE_GLYPH_TEST: &str = "\u{25A1}";
 
     /// `layout` tells the function how many bar rows to slice (5 for
     /// WIDE, 10 for NARROW); without it the slice would be wrong for
@@ -895,7 +895,7 @@ mod tests {
         lines: &[Line<'static>],
         layout: BarLayout,
     ) -> (usize, usize, usize, usize) {
-        let mut diamonds = 0usize;
+        let mut filled = 0usize;
         let mut tools = 0usize;
         let mut free = 0usize;
         let bar_start = 5; // header / blank / tokens / model / blank
@@ -905,7 +905,7 @@ mod tests {
                 let c = span.content.as_ref();
                 if c == SYSTEM_GLYPH_TEST || c == MESSAGES_GLYPH_TEST {
                     // SYSTEM_GLYPH_TEST == MESSAGES_GLYPH_TEST; counted together.
-                    diamonds += 1;
+                    filled += 1;
                 } else if c == TOOLS_GLYPH_TEST {
                     tools += 1;
                 } else if c == FREE_GLYPH_TEST {
@@ -913,7 +913,7 @@ mod tests {
                 }
             }
         }
-        (diamonds, tools, free, diamonds + tools + free)
+        (filled, tools, free, filled + tools + free)
     }
 
     #[test]
@@ -929,11 +929,11 @@ mod tests {
         let block = ContextInfoBlock::new(snap, "grok-4");
         let theme = test_theme();
         let lines = block.build_lines(&theme, BarLayout::WIDE);
-        let (diamonds, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
+        let (filled, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
         assert_eq!(total, 100);
         assert_eq!(tools, 0);
         assert_eq!(
-            diamonds, 10,
+            filled, 10,
             "used band must equal cells_for(used)=10 even when estimates (13k) exceed used (10k)"
         );
         assert_eq!(free, 90);
@@ -960,9 +960,9 @@ mod tests {
         let block = ContextInfoBlock::new(snap, "grok-4");
         let theme = test_theme();
         let lines = block.build_lines(&theme, BarLayout::WIDE);
-        let (diamonds, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
+        let (filled, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
         assert_eq!(total, 100);
-        assert_eq!(diamonds, 0, "no diamonds when total=0");
+        assert_eq!(filled, 0, "no filled cells when total=0");
         assert_eq!(tools, 0, "no tools when total=0");
         assert_eq!(free, 100, "all cells free when total=0");
     }
@@ -970,7 +970,7 @@ mod tests {
     #[test]
     fn bar_all_used_when_completely_full() {
         // Fill the bar entirely with messages so we can count by glyph
-        // (system+messages share the diamond; tools and free are distinct).
+        // (system+messages share the filled square; tools and free are distinct).
         let mut snap = snapshot();
         snap.total = 1_000;
         snap.used = 1_000;
@@ -982,9 +982,9 @@ mod tests {
         let block = ContextInfoBlock::new(snap, "grok-4");
         let theme = test_theme();
         let lines = block.build_lines(&theme, BarLayout::WIDE);
-        let (diamonds, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
+        let (filled, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
         assert_eq!(total, 100);
-        assert_eq!(diamonds, 100, "messages should fill the entire bar");
+        assert_eq!(filled, 100, "messages should fill the entire bar");
         assert_eq!(tools, 0);
         assert_eq!(free, 0);
     }
@@ -1002,10 +1002,10 @@ mod tests {
         let block = ContextInfoBlock::new(snap, "grok-4");
         let theme = test_theme();
         let lines = block.build_lines(&theme, BarLayout::WIDE);
-        let (diamonds, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
+        let (filled, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
         assert_eq!(total, 100, "bar must always render exactly 100 cells");
         assert_eq!(tools, 0, "tool definitions must never enter the bar");
-        assert_eq!(diamonds, 100, "used band fills the bar at 100% usage");
+        assert_eq!(filled, 100, "used band fills the bar at 100% usage");
         assert_eq!(free, 0, "no free cells at 100% usage");
     }
 
@@ -1041,10 +1041,10 @@ mod tests {
             "tools row must be shown with its count:\n{all}"
         );
 
-        let (diamonds, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
+        let (filled, tools, free, total) = count_bar_glyphs(&lines, BarLayout::WIDE);
         assert_eq!(total, 100);
         assert_eq!(tools, 0, "tool definitions excluded from the bar");
-        assert_eq!(diamonds, 20, "used band must equal used/total");
+        assert_eq!(filled, 20, "used band must equal used/total");
         assert_eq!(free, 80);
     }
 

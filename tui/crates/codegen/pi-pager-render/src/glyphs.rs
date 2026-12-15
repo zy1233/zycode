@@ -10,7 +10,7 @@
 //! fall back to one) that cover the Dingbats / symbol glyphs we use as
 //! chrome — `❯` (U+276F), `❙` (U+2759), `✗` (U+2717), `✓` (U+2713),
 //! `↗` (U+2197), `⧉` (U+29C9), `⇣` (U+21E3), the diamonds `◆`/`◇`/`◈`
-//! (U+25C6 / U+25C7 / U+25C8), and the braille / dot progress spinners —
+//! (U+25C6 / U+25C7 / U+25C8), the squares `□`/`▣` (U+25A1 / U+25A3), and the braille / dot progress spinners —
 //! so the substitution only fires for legacy `cmd.exe` / `powershell.exe`.
 
 use std::borrow::Cow;
@@ -159,8 +159,7 @@ pub fn monitor_icon_frames() -> &'static [&'static str] {
 /// SUIT) on legacy ConHost. Always 1 column wide.
 ///
 /// The filled diamond used for the scrollback block bullet, the
-/// "waiting on you" status cues (turn-status + plan-approval), the
-/// `/context` usage bar (system / messages categories), picker leaf /
+/// "waiting on you" status cues (turn-status + plan-approval), picker leaf /
 /// fold indicators, and the dashboard's non-idle row markers. U+25C6 is
 /// absent from the legacy console raster font, but U+2666 is a CP437
 /// glyph (code `0x04`) so it renders and still reads as a filled diamond.
@@ -175,9 +174,8 @@ pub fn diamond_filled() -> &'static str {
 /// `"◇"` (U+25C7 WHITE DIAMOND) normally, `"○"` (U+25CB WHITE CIRCLE) on
 /// legacy ConHost. Always 1 column wide.
 ///
-/// The hollow sibling of [`diamond_filled`] — the `/context` bar's free
-/// (unused) cells and the dashboard's idle row marker. U+25C7 is absent
-/// from the raster font; U+25CB is a CP437 glyph (code `0x09`) that
+/// The hollow sibling of [`diamond_filled`] — the dashboard's idle row
+/// marker. U+25C7 is absent from the raster font; U+25CB is a CP437 glyph (code `0x09`) that
 /// renders and reads as an empty / outline marker.
 pub fn diamond_hollow() -> &'static str {
     if is_legacy_windows_console() {
@@ -190,16 +188,51 @@ pub fn diamond_hollow() -> &'static str {
 /// `"◈"` (U+25C8 WHITE DIAMOND CONTAINING BLACK SMALL DIAMOND) normally,
 /// `"♦"` (U+2666) on legacy ConHost. Always 1 column wide.
 ///
-/// Used for the `/context` bar's tool-definitions category and the
-/// collapsed-group scrollback header. Falls back to the same CP437
-/// filled diamond as [`diamond_filled`]; both call sites already
-/// distinguish this category by color, so collapsing the glyph on
-/// legacy consoles is lossless in practice.
+/// Used for the collapsed-group scrollback header. Falls back to the same
+/// CP437 filled diamond as [`diamond_filled`].
 pub fn diamond_dotted() -> &'static str {
     if is_legacy_windows_console() {
         "\u{2666}"
     } else {
         "\u{25C8}"
+    }
+}
+
+/// `"■"` (U+25A0 BLACK SQUARE) normally and on legacy ConHost (it is the
+/// CP437 glyph at code `0xFE`). Always 1 column wide.
+///
+/// The filled cell of the `/context` usage grid and its legend. A square
+/// fills more of its cell than a diamond, so the grid reads as one compact
+/// block.
+pub fn square_filled() -> &'static str {
+    "\u{25A0}"
+}
+
+/// `"□"` (U+25A1 WHITE SQUARE) normally, `"○"` (U+25CB WHITE CIRCLE) on
+/// legacy ConHost. Always 1 column wide.
+///
+/// The hollow sibling of [`square_filled`]: the free (unused) cells of the
+/// `/context` grid. U+25A1 is absent from the raster font; U+25CB is a
+/// CP437 glyph (code `0x09`) that reads as an empty marker.
+pub fn square_hollow() -> &'static str {
+    if is_legacy_windows_console() {
+        "\u{25CB}"
+    } else {
+        "\u{25A1}"
+    }
+}
+
+/// `"▣"` (U+25A3 WHITE SQUARE CONTAINING BLACK SMALL SQUARE) normally,
+/// `"■"` (U+25A0) on legacy ConHost. Always 1 column wide.
+///
+/// The `/context` legend rows that are information only (tool definitions,
+/// skills, MCP servers) and have no cells in the grid. The legacy fallback
+/// is the same filled square as [`square_filled`]; color tells them apart.
+pub fn square_dotted() -> &'static str {
+    if is_legacy_windows_console() {
+        "\u{25A0}"
+    } else {
+        "\u{25A3}"
     }
 }
 
@@ -624,9 +657,8 @@ mod tests {
     }
 
     // Every diamond glyph and its legacy fallback must be exactly one
-    // column so the `/context` usage bar, scrollback bullets, picker fold
-    // indicators, and dashboard row markers keep their layout on every
-    // platform.
+    // column so the scrollback bullets, picker fold indicators, and
+    // dashboard row markers keep their layout on every platform.
     #[test]
     fn diamond_variants_are_one_column() {
         for (fancy, fallback) in [
@@ -635,6 +667,24 @@ mod tests {
             ("\u{25C8}", "\u{2666}"), // diamond_dotted
         ] {
             assert_eq!(fancy.width(), 1, "diamond {fancy:?} must be 1 column");
+            assert_eq!(
+                fallback.width(),
+                1,
+                "fallback {fallback:?} must be 1 column"
+            );
+        }
+    }
+
+    // Every square glyph and its legacy fallback must be exactly one column
+    // so the `/context` usage grid keeps its layout on every platform.
+    #[test]
+    fn square_variants_are_one_column() {
+        for (fancy, fallback) in [
+            ("\u{25A0}", "\u{25A0}"), // square_filled
+            ("\u{25A1}", "\u{25CB}"), // square_hollow
+            ("\u{25A3}", "\u{25A0}"), // square_dotted
+        ] {
+            assert_eq!(fancy.width(), 1, "square {fancy:?} must be 1 column");
             assert_eq!(
                 fallback.width(),
                 1,
@@ -693,6 +743,9 @@ mod tests {
         assert_eq!(diamond_filled(), "\u{25C6}");
         assert_eq!(diamond_hollow(), "\u{25C7}");
         assert_eq!(diamond_dotted(), "\u{25C8}");
+        assert_eq!(square_filled(), "\u{25A0}");
+        assert_eq!(square_hollow(), "\u{25A1}");
+        assert_eq!(square_dotted(), "\u{25A3}");
         assert_eq!(diamond_filled_char(), '\u{25C6}');
         assert_eq!(diamond_hollow_char(), '\u{25C7}');
         assert_eq!(braille_spinner_frames()[0], "\u{280b}");

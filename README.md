@@ -5,9 +5,10 @@ English | [简体中文](README.zh-CN.md)
 [![CI](https://github.com/zy1233/zycode/actions/workflows/ci.yml/badge.svg)](https://github.com/zy1233/zycode/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/pi-agent-cli-lc)](https://pypi.org/project/pi-agent-cli-lc/)
 [![Python](https://img.shields.io/pypi/pyversions/pi-agent-cli-lc)](https://pypi.org/project/pi-agent-cli-lc/)
+[![crates.io](https://img.shields.io/crates/v/zycode-pi)](https://crates.io/crates/zycode-pi)
 [![License](https://img.shields.io/pypi/l/pi-agent-cli-lc)](https://github.com/zy1233/zycode/blob/main/LICENSE)
 
-**zycode** is an open-source coding agent for your terminal and your editor. It speaks the standard [Agent Client Protocol (ACP)](https://agentclientprotocol.com) over stdio, runs in the terminal (`zypi`), in VS Code (`zycode.zycode`), in Zed, or headlessly (`-p`), and is built on a modular Python agent runtime.
+**zycode** is an open-source coding agent for your terminal and your editor. It speaks the standard [Agent Client Protocol (ACP)](https://agentclientprotocol.com) over stdio, runs in the terminal (`zypi`), in VS Code (`zycode.zycode`), in Zed, or headlessly (`-p`), and comes with two agent engines: a modular Python agent runtime and the Rust agent `pi-rust` (on crates.io as [`zycode-pi`](https://crates.io/crates/zycode-pi)), which `zypi` runs by default from 1.6.0.
 
 Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 

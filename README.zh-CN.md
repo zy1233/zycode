@@ -5,9 +5,10 @@
 [![CI](https://github.com/zy1233/zycode/actions/workflows/ci.yml/badge.svg)](https://github.com/zy1233/zycode/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/pi-agent-cli-lc)](https://pypi.org/project/pi-agent-cli-lc/)
 [![Python](https://img.shields.io/pypi/pyversions/pi-agent-cli-lc)](https://pypi.org/project/pi-agent-cli-lc/)
+[![crates.io](https://img.shields.io/crates/v/zycode-pi)](https://crates.io/crates/zycode-pi)
 [![License](https://img.shields.io/pypi/l/pi-agent-cli-lc)](https://github.com/zy1233/zycode/blob/main/LICENSE)
 
-**zycode** 是一个面向终端与编辑器的开源编程智能体（Coding Agent）。它通过 stdio 使用标准的 [Agent Client Protocol (ACP)](https://agentclientprotocol.com) 协议，可在终端界面（`zypi`）、VS Code（`zycode.zycode`）、Zed 或无界面命令行（`-p`）中运行，底层基于模块化的 Python 智能体运行时构建。
+**zycode** 是一个面向终端与编辑器的开源编程智能体（Coding Agent）。它通过 stdio 使用标准的 [Agent Client Protocol (ACP)](https://agentclientprotocol.com) 协议，可在终端界面（`zypi`）、VS Code（`zycode.zycode`）、Zed 或无界面命令行（`-p`）中运行。它有两个智能体引擎：模块化的 Python 智能体运行时，以及 Rust 智能体 `pi-rust`（在 crates.io 上名为 [`zycode-pi`](https://crates.io/crates/zycode-pi)）。从 1.6.0 起，`zypi` 默认使用 `pi-rust`。
 
 官网：[zycode.dev/zh/](https://zycode.dev/zh/)（[English](https://zycode.dev)）
 
