@@ -9,15 +9,15 @@
 //!
 //! 12.0k / 200k tokens (6.00%)
 //!
-//! ◆ ◆ ◆ ◆ ◆ ◆ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇
-//! ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇ ◇
+//! ■ ■ ■ ■ ■ ■ □ □ □ □ □ □ □ □ □ □ □ □ □ □
+//! □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □ □
 //! ...
 //!
-//! ◆ System prompt    1.2k tokens  (12%)
-//! ◆ Project files     800 tokens   (8%) · 2 files
-//! ◆ Tool definitions 5.6k tokens  (57%) · 12 tools
-//! ◆ Tool results     2.2k tokens  (23%) · 3 results
-//! ◇ Free             188k tokens
+//! ■ System prompt    1.2k tokens  (12%)
+//! ■ Project files     800 tokens   (8%) · 2 files
+//! ■ Tool definitions 5.6k tokens  (57%) · 12 tools
+//! ■ Tool results     2.2k tokens  (23%) · 3 results
+//! □ Free             188k tokens
 //!
 //! Stable prefix: 7.6k tokens (78% of the parts): system prompt, project files, skills, tools.
 //! Part sizes: tokenizer o200k (text only; the provider adds a few tokens per message). The total
@@ -297,7 +297,7 @@ impl ContextBreakdownBlock {
                 });
                 Row {
                     color: part_color(&p.kind, theme),
-                    glyph: crate::glyphs::diamond_filled(),
+                    glyph: crate::glyphs::square_filled(),
                     label,
                     tokens: p.tokens,
                     approximate: self.counted() && p.method == METHOD_ESTIMATE,
@@ -309,7 +309,7 @@ impl ContextBreakdownBlock {
         if let Some(size) = s.size.filter(|&size| size > 0) {
             rows.push(Row {
                 color: quantize(theme.gray_dim),
-                glyph: crate::glyphs::diamond_hollow(),
+                glyph: crate::glyphs::square_hollow(),
                 label: "Free".to_string(),
                 tokens: size.saturating_sub(self.shown_tokens()),
                 approximate: false,
@@ -346,8 +346,8 @@ impl ContextBreakdownBlock {
                     spans.push(Span::raw(" "));
                 }
                 let (glyph, color) = match cell {
-                    Some(idx) => (crate::glyphs::diamond_filled(), colors[*idx]),
-                    None => (crate::glyphs::diamond_hollow(), free_color),
+                    Some(idx) => (crate::glyphs::square_filled(), colors[*idx]),
+                    None => (crate::glyphs::square_hollow(), free_color),
                 };
                 spans.push(Span::styled(glyph.to_string(), Style::default().fg(color)));
             }
