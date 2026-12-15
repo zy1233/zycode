@@ -13,7 +13,6 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 #[cfg(windows)]
 fn path_extensions() -> Vec<String> {
     let raw = zycode_core::env::var("PATHEXT")
-        .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC".into());
     raw.split(';')
