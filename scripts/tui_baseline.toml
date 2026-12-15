@@ -173,7 +173,9 @@ targets = ["--lib", "--test", "sandbox_requirements_pin", "--test", "test_config
 # `ModelEntry` and of the internal OTLP endpoint resolvers: 742 - 132 = 610 on Linux (one local
 # run; the floor keeps the distance of 18). Then +2 for the launch resolver of Auto (Auto design,
 # PR 3): the two pure tests of `auto_launch_from_selection`: 610 + 2 = 612 (one local run on Linux).
-reference_passed = 612
+# Then 611 (Phase 3, P2): the config test of the Sentry and Mixpanel switches
+# (`telemetry_enabled_from_toml_recognizes_modes`) went with the switches (Linux CI, PR #199).
+reference_passed = 611
 min_passed = 594
 
 [[test.suite]]
@@ -317,9 +319,12 @@ targets = ["--lib"]
 # `redact.rs`, 8 in `mod.rs`): 239 - 19 = 220 on Linux (one local run; the floor keeps the distance
 # of 9). Then 218 (r45, audit F-1): the pager does not send its log over ACP any more, and the two
 # tests of the wire type of that notification (`LogNotificationParams`) went with the type:
-# 220 - 2 = 218 (the floor stays).
-reference_passed = 218
-min_passed = 211
+# 220 - 2 = 218 (the floor stays). Then 209 (Phase 3, P2): Sentry and Mixpanel left `zypi`, and
+# 9 tests went with them (the scrubber and `before_send` tests of `sentry.rs`, the Mixpanel tests
+# of the client and of the config): 218 - 9 = 209 (Linux CI, PR #199; the floor keeps the
+# distance of 9, so it goes down on purpose).
+reference_passed = 209
+min_passed = 200
 
 [[test.suite]]
 package = "pi-file-utils"
