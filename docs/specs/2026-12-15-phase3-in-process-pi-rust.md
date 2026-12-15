@@ -1,6 +1,6 @@
 # Phase 3：`zypi` 在进程内直连 `pi-rust`（决策草稿）
 
-> **状态**（2026-12-15）：已定，开始 Phase 3（用户，2026-12-15）。4 个未定项都已定（用户，2026-12-15）：Q1 C2，Q2 A2，Q3 B3，Q4 D1（§0）。§6 是实施计划，还没有开始；代码没有变。各节"方案（定之前写的）"保留定之前的方案与代价，供以后查。
+> **状态**（2026-12-15）：已定，开始 Phase 3（用户，2026-12-15）。4 个未定项都已定（用户，2026-12-15）：Q1 C2，Q2 A2，Q3 B3，Q4 D1（§0）。§6 是实施计划；§6.1 的 4 个前置步骤 P1–P4 已写好（§6.1.1），和本文在同一个 PR 里；其余步骤还没有开始。各节"方案（定之前写的）"保留定之前的方案与代价，供以后查。
 >
 > 来源：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) §4.3、§5.2 Phase 3、§7（D6 与"D6 的后果与未定的部分"）；[剥离计划](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md) P1、P4、P5、ADR1、ADR8、D.4。代码的事实读自 `main` `d79c25b`。
 
@@ -83,6 +83,8 @@ Q1 决定 TUI 调用 agent 的形状；Q2 至 Q4 的方案按 C2 写。
 - 新门禁：`deny_crates` 加 `sentry`、`pi-mixpanel`（以及拆出来的发送 crate），`zypi` 的依赖图里不得出现。
 - 运行时的 `SENTRY_DSN` 不再有作用；CHANGELOG 写明。
 - 这一拆分与接线无关，可以单独一个 PR，放在接线之前。
+- 做了（P2，§6.1.1）。没有拆成两个 crate：`zycode` 本来就不用 Sentry 与 Mixpanel，所以直接删掉，`pi-telemetry` 留下产品事件、OpenTelemetry 与 unified log。
+- OTLP 导出（查过，2026-12-15，`pi-pager/src/tracing.rs`、`pi-shell` 的 `resolve_external_otel_config`、`pi-telemetry/src/external/`）：`zypi` 启动时调用 `pi_telemetry::external::init`，但默认关。只有下面之一打开它时才向外发送：`requirements.toml` 的固定值、环境变量 `GROK_EXTERNAL_OTEL`、配置的 `[telemetry] otel_enabled`。它只发事件与指标，用户的提示与工具细节另有开关（`otel_log_user_prompts`、`otel_log_tool_details`）。旧的内部 trace 管线已经没有导出器，只剩配置项。**待用户定**：OTLP 导出留下（默认关，用户自己打开）还是也删掉。
 
 ### 方案（定之前写的）
 
@@ -157,6 +159,17 @@ Q1 决定 TUI 调用 agent 的形状；Q2 至 Q4 的方案按 C2 写。
 | P2 | 拆 `pi-telemetry`（Q2）：本地日志留下，Sentry 与 `pi-mixpanel` 移出 `pi-pager-bin`；`deny_crates` 加 `sentry`、`pi-mixpanel`；查 OTLP 导出在 `zypi` 里是否启动，结果报给用户再定 | `cargo tree -p pi-pager-bin` 里没有这两个；`graph.max_nodes` 下降 |
 | P3 | `tui/` 改 `panic = "unwind"`，加 panic hook（Q3）。这一步还没有 agent：hook 对所有 panic 都和今天一样（恢复终端、写报告、结束进程）；"agent 保护范围"的标记接口先放空 | TUI 的 panic 测试（主线程与 tokio 任务各一个）都写报告并结束进程；`release-dist` 大小与启动时间的前后对比写进 PR |
 | P4 | `zycode-acp` 的配置不再用 `set_var`：`local.env` 与 `--trust-project-extensions` 作为显式配置传给 `Agent`（Q2）；`pi-rust` 的 `main` 改用它 | 现有 `zycode-acp` 测试全绿；`pi-rust` 的子进程（bash 工具）仍能拿到 `local.env` 的值（按今天的行为，由工具的环境变量显式传） |
+
+#### 6.1.1 前置的结果（2026-12-15）
+
+4 步都写好了，和本文在同一个 PR 里，每步一个提交。数字是这一轮在一台 Linux 云 VM（4 核，15 GB）上的实测。
+
+- **P1**：`tui/rust-toolchain.toml` 与 `scripts/tui_baseline.toml` 的 `channel` 从 1.94.0 直接升到 1.96.0（跳过 1.95；`crates/` 要 1.96）。`tui_baseline.py check` 全部门禁通过：消费者构建 0 条警告，`--workspace --tests` 0 个错误。
+- **P2**：删 Sentry 与 Mixpanel（不是拆）。删了 `pi-telemetry/src/sentry.rs`、`pi-mixpanel` crate、客户端的 Mixpanel 路径、`mixpanel_token` 与 `mixpanel_enabled` 配置项，以及 `pi-shell` 里只给 Sentry 用的错误上报开关（`is_error_reporting_disabled_sync` 与它的 `SyncBoolFlag`）。不再有作用的变量：`SENTRY_DSN`、`GROK_TELEMETRY_MIXPANEL_TOKEN`、`GROK_TELEMETRY_MIXPANEL_ENABLED`、`DISABLE_ERROR_REPORTING`、`GROK_ERROR_REPORTING`；配置里的 `[telemetry] mixpanel_*` 与 `[diagnostics] error_reporting` 不再被读。依赖图 954 → 942（离开的有 `sentry` 的 10 个包、`pi-mixpanel`、`os_info`、`uname`、`hostname`、`ureq`、`ureq-proto` 等）；`deny_crates` 加 `sentry`、`pi-mixpanel`，`graph.max_nodes` 降到 942；`THIRD-PARTY-NOTICES` 删了 14 条。OTLP 见 §4。
+- **P3**：`tui/Cargo.toml` 的 `release` 与 `dev` profile 改 `panic = "unwind"`（`release-dist` 继承）。新模块 `pi_crash_handler::panic_policy`：`install_abort_on_panic()` 在 `main` 第一行包住 panic hook，不在 agent 保护范围里的 panic 先跑原来的 hook（终端恢复、打印），再 `abort`，崩溃处理器照旧在 `SIGABRT` 上写报告；`enter_agent_scope()` 是保护范围的标记（按线程计数），现在没有调用者，S5 再用。测试：主线程 panic 与 tokio 任务里的 panic 都以 `SIGABRT` 结束并留下崩溃报告；保护范围里的 panic 被 `catch_unwind` 接住，进程继续。大小与启动时间见下面的表。
+- **P4**：没有按原计划把 `local.env` 作为显式配置传给 `Agent`，而是新加 `zycode_core::env`：一个只读的覆盖层。`local.env` 的值是默认值（进程里有同名变量时不用），`--trust-project-extensions` 是强制值；`pi-rust` 读变量都经过它（API key、代理与 CA、`DEEPSEEK_API_BASE`、MCP 设置、`PATH`），bash 工具与 MCP stdio 子进程拿到它的值。这样改动小，进程内的 `zypi` 也不会把这些值放进自己的环境变量。`crates/` 里 agent 的代码不再调用 `set_var`（`zycode-daemon` 改 `PATH` 的一处在 daemon 进程里，不在 agent 里，没有动）。
+
+P3 的大小与启动时间：见 PR 描述（`cargo build --release -p pi-pager-bin`，同一台机器，同一份代码，只差 `panic`）。
 
 ### 6.2 类型化会话服务（Q1）
 
