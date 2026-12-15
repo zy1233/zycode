@@ -41,7 +41,7 @@ Q1 决定 TUI 调用 agent 的形状；Q2 至 Q4 的方案按 C2 写。
 | 依赖图上限 | `graph.max_nodes` 是 954 | 加入 `zycode-*`（含 `tokenizers`、QuickJS 将来也会来）会超过；接线 PR 有意抬高并写明原因 |
 | 环境变量 | 第 1 节第 5 点 | `local.env` 与信任开关改为显式传给 `Agent` 的配置，不用 `set_var`（Q2 的一部分） |
 | 门禁 | `deny_crates`、`deny_words`、`session_disk_reads`、`no_callers` | 接线 PR 重看（路线图 §7 第 4 点）。按 C2，会话列表与恢复经类型化 API 由进程内的 `zycode-harness` 给出（剥离计划 P4、ADR1 的 2026-12-08 修订）；`pi-pager` 自己的代码仍不读会话文件，`session_disk_reads` 照旧守着 `pi-pager` 等 crate |
-| 剥离计划 D.4 | "`pi-agent` 留给将来的 pi-rust" | 写 Phase 3 计划时重看（§6 批次 1） |
+| 剥离计划 D.4 | "`pi-agent` 留给将来的 pi-rust；不做 `pi-workspace` 的重构" | 已定，D.4 不适用了（用户，2026-12-15）；§6.4 的批次 1 与批次 3 照做 |
 
 ## 3. Q1：进程内怎样接，以及一致性测试
 
@@ -184,9 +184,9 @@ Q1 决定 TUI 调用 agent 的形状；Q2 至 Q4 的方案按 C2 写。
 
 | 批次 | 替换 | 现在的用处 | 要先定的 |
 |---|---|---|---|
-| 1 | `pi-agent`、`pi-sampling-types` → `zycode-core`、`zycode-protocol` | `tui/crates` 里 `pi-agent` 以外有 12 个文件引用 `pi_agent::` | 剥离计划 D.4 写"`pi-agent` 留给将来的 pi-rust"（用户，2026-11-03）。pi-rust 后来写在 `crates/zycode-*`，没有用 `pi-agent`，所以 D.4 的这条理由不再成立；批次 1 删 `pi-agent` 之前问用户 |
+| 1 | `pi-agent`、`pi-sampling-types` → `zycode-core`、`zycode-protocol` | `tui/crates` 里 `pi-agent` 以外有 12 个文件引用 `pi_agent::` | 无。剥离计划 D.4（2026-11-03）已不适用（用户，2026-12-15） |
 | 2 | `pi-tools`、`pi-tools-api` → `zycode-tools`、`zycode-safety` | 待数 | 无 |
-| 3 | `pi-workspace`、`pi-workspace-*`、`pi-codebase-graph` → daemon 工作区服务与 `ignore`、`nucleo`、`gix` | `pi-workspace` 以外有 42 个文件引用 `pi_workspace::` | D.4 同时定了"不做 `pi-workspace` 的重构"（用户，2026-11-03）。批次 3 与它冲突，开始之前问用户 |
+| 3 | `pi-workspace`、`pi-workspace-*`、`pi-codebase-graph` → daemon 工作区服务与 `ignore`、`nucleo`、`gix` | `pi-workspace` 以外有 42 个文件引用 `pi_workspace::` | 无。D.4 已不适用（用户，2026-12-15） |
 | 4 | `pi-shell` → `zycode-harness` 的配置体系（含 §2.4.1 目录规则） | 待数 | 无 |
 
 每个批次都要降低 `graph.max_nodes`，并保持 `tui_pty` 全绿。

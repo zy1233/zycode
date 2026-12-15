@@ -808,7 +808,7 @@ flowchart LR
 
 **D6 的后果与未定的部分**（2026-12-08）：已定，开始 Phase 3（用户，2026-12-15）。下面第 2、3 项的方案与建议见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)。
 
-1. 修订了剥离计划（[`PLAN-RUST-AGENT-RUNTIME-REMOVAL.md`](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md)）的 P1、P4、P5、ADR1、ADR2，并加了 ADR8；D.4 的理由要重看。推翻 ADR1 的依据是用户的决定，没有 ADR1 写的冷启动实测。
+1. 修订了剥离计划（[`PLAN-RUST-AGENT-RUNTIME-REMOVAL.md`](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md)）的 P1、P4、P5、ADR1、ADR2，并加了 ADR8；D.4 的理由要重看。已定，D.4 不适用了（用户，2026-12-15）。推翻 ADR1 的依据是用户的决定，没有 ADR1 写的冷启动实测。
 2. 还没有定（审计 RM-9 建议 2 的 (b)–(d)），Phase 3 接入 `InProcessPiRustBackend` 之前要定：
    - (b) 安全边界：直连时 LLM 凭据进入 TUI 进程，工具权限由 TUI 进程内的代码决定，不再经过 `session/request_permission`。`tui/` 里会进入同一进程的 crate（`pi-crash-handler`、`pi-diag-server`、`pi-telemetry`、`pi-mixpanel` 等）要重新审。已定：权限仍由 `pi-rust` 的代码决定，TUI 只显示问题并回答；`local.env` 不放进 `zypi` 的环境变量；加门禁；再把 Sentry 与 Mixpanel 从 `zypi` 的依赖图里删掉（用户，2026-12-15）。
    - (c) 崩溃隔离：`tui/Cargo.toml` 的 release profile 是 `panic = "abort"`，进程内 agent 的一次 panic 会结束整个 TUI。已定，`tui/` 改为 `panic = "unwind"`，加一个 panic hook：agent 的 panic 由它自己的 `catch_unwind` 收下，TUI 自己的 panic 仍恢复终端、写崩溃报告、结束进程（用户，2026-12-15）。
