@@ -15,6 +15,8 @@
  *   last, or the folder the user chose in the extension's folder dialog. The daemon sends it as
  *   `defaultDirectory` when the Agents window connects, and its folder picker may show it. It is
  *   not a trust decision.
+ * - `vscode-daemon.log`: the standard error of the daemon that this extension started last. A
+ *   failed start shows the end of it.
  */
 
 import { spawn } from "node:child_process";
@@ -34,6 +36,8 @@ export interface DaemonFiles {
   ahpToken: string;
   ahpSettings: string;
   ahpFolder: string;
+  /** The standard error of the daemon that this extension started last. */
+  stderrLog: string;
 }
 
 export function daemonFiles(home: string): DaemonFiles {
@@ -44,6 +48,7 @@ export function daemonFiles(home: string): DaemonFiles {
     ahpToken: path.join(dir, "ahp.token"),
     ahpSettings: path.join(dir, "ahp.json"),
     ahpFolder: path.join(dir, "ahp-folder.json"),
+    stderrLog: path.join(dir, "vscode-daemon.log"),
   };
 }
 
@@ -253,25 +258,88 @@ export function daemonAgentEnv(agentPath: string, agentArgs: string[]): { env: R
   };
 }
 
-export type Spawner = (command: string, args: string[], env: NodeJS.ProcessEnv) => void;
+/** How a daemon that this extension started ended: an exit code, or an error of the start. */
+export interface DaemonExit {
+  code: number | null;
+  signal: string | null;
+  /** The start failed (the program is missing, or the system refused to run it). */
+  error?: string;
+}
+
+export interface SpawnOptions {
+  /** The file for the daemon's standard error. `undefined`: the output is discarded. */
+  stderrFile?: string;
+  /** Called once when the daemon exits, or when it cannot start. */
+  onExit?: (exit: DaemonExit) => void;
+}
+
+export type Spawner = (command: string, args: string[], env: NodeJS.ProcessEnv, options?: SpawnOptions) => void;
 
 /**
  * Start the daemon detached from VS Code: it keeps running when the window closes, and stops
  * by itself when no client uses it (its idle timeout). If another daemon runs already, the new
- * one exits at once (single-instance lock).
+ * one exits at once (single-instance lock). Its standard error goes to `stderrFile`, so that a
+ * failed start leaves its reason there.
  */
-export const spawnDetached: Spawner = (command, args, env) => {
-  const child = spawn(command, args, {
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-    env,
-  });
-  child.on("error", () => {
-    // The wait for daemon.json reports the failure.
-  });
-  child.unref();
+export const spawnDetached: Spawner = (command, args, env, options = {}) => {
+  let stderr: number | "ignore" = "ignore";
+  if (options.stderrFile !== undefined) {
+    try {
+      stderr = fs.openSync(options.stderrFile, "w", 0o600);
+    } catch {
+      // Without the file the daemon still starts; only its output is lost.
+    }
+  }
+  let reported = false;
+  const report = (exit: DaemonExit) => {
+    if (reported) return;
+    reported = true;
+    options.onExit?.(exit);
+  };
+  try {
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: ["ignore", "ignore", stderr],
+      windowsHide: true,
+      env,
+    });
+    child.on("error", (error) => report({ code: null, signal: null, error: error.message }));
+    child.on("exit", (code, signal) => report({ code, signal }));
+    child.unref();
+  } finally {
+    if (typeof stderr === "number") fs.closeSync(stderr);
+  }
 };
+
+/** The last lines of `file` (at most `max` characters), or `undefined` when it has none. */
+export function tailOf(file: string, max = 2000): string | undefined {
+  const text = readText(file)?.trim();
+  if (!text) return undefined;
+  return text.length <= max ? text : `...${text.slice(text.length - max)}`;
+}
+
+/** Windows exit codes (NTSTATUS) of a program that the system could not load. */
+const WINDOWS_LOAD_FAILURES: Record<number, string> = {
+  0xc0000135:
+    "Windows could not find a DLL that the program needs (STATUS_DLL_NOT_FOUND). Install the Microsoft Visual C++ Redistributable (x64), then try again.",
+  0xc0000139: "Windows could not find a function in a DLL that the program needs (STATUS_ENTRYPOINT_NOT_FOUND).",
+  0xc000007b: "Windows could not load the program or one of its DLLs (STATUS_INVALID_IMAGE_FORMAT).",
+};
+
+/** A sentence about how the daemon ended, for the message of a failed start. */
+export function describeExit(exit: DaemonExit): string {
+  if (exit.error !== undefined) return `It could not start: ${exit.error}.`;
+  if (exit.code === 0) {
+    return "It stopped at once with exit code 0: another zycode-daemon holds daemon.lock but has not written daemon.json. Stop the other zycode-daemon process, then try again.";
+  }
+  if (exit.code !== null) {
+    const unsigned = exit.code >>> 0;
+    const hint = WINDOWS_LOAD_FAILURES[unsigned];
+    const shown = unsigned > 0xffff ? `0x${unsigned.toString(16).toUpperCase()}` : String(exit.code);
+    return `It stopped with exit code ${shown}.${hint ? ` ${hint}` : ""}`;
+  }
+  return `It was stopped by the signal ${exit.signal ?? "(unknown)"}.`;
+}
 
 export interface EnsureOptions {
   home: string;
@@ -303,22 +371,43 @@ export async function ensureEndpoint(options: EnsureOptions): Promise<EnsureResu
   if (first.kind === "no-ahp") return { kind: "no-ahp", pid: first.pid };
 
   const spawner = options.spawner ?? spawnDetached;
+  const files = daemonFiles(options.home);
+  let exit: DaemonExit | undefined;
   try {
-    spawner(options.daemonCommand, ["--home", options.home], { ...process.env, ...options.extraEnv });
+    fs.mkdirSync(files.dir, { recursive: true, mode: 0o700 });
+  } catch {
+    // The daemon makes the folder itself; only its standard error is lost.
+  }
+  try {
+    spawner(options.daemonCommand, ["--home", options.home], { ...process.env, ...options.extraEnv }, {
+      stderrFile: files.stderrLog,
+      onExit: (value) => {
+        exit = value;
+      },
+    });
   } catch (error) {
     return { kind: "failed", reason: `Could not start ${options.daemonCommand}: ${(error as Error).message}` };
   }
+  const failed = (lead: string): EnsureResult => {
+    const parts = [lead];
+    if (exit) parts.push(describeExit(exit));
+    const output = tailOf(files.stderrLog);
+    if (output) parts.push(`Its output (${files.stderrLog}):\n${output}`);
+    return { kind: "failed", reason: parts.join(" ") };
+  };
   const deadline = Date.now() + (options.timeoutMs ?? 10_000);
   let delay = 20;
   for (;;) {
     const probe = probeDaemon(options.home, alive);
     if (probe.kind === "ready") return { kind: "ready", endpoint: probe.endpoint, started: true };
     if (probe.kind === "no-ahp") return { kind: "no-ahp", pid: probe.pid };
+    // Exit code 0 is the single-instance lock: another daemon may still write daemon.json, so
+    // wait for it. Any other end is final.
+    if (exit && (exit.error !== undefined || exit.code !== 0)) {
+      return failed(`${options.daemonCommand} did not start.`);
+    }
     if (Date.now() >= deadline) {
-      return {
-        kind: "failed",
-        reason: `${options.daemonCommand} did not start in time (no daemon.json in ${daemonFiles(options.home).dir}).`,
-      };
+      return failed(`${options.daemonCommand} did not start in time (no daemon.json in ${files.dir}).`);
     }
     await sleep(delay);
     delay = Math.min(delay * 2, 200);

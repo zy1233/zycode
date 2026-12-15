@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   daemonAgentEnv,
   daemonFiles,
+  describeExit,
   endpointUrl,
   ensureEndpoint,
   hasHostEntry,
@@ -14,6 +15,7 @@ import {
   probeDaemon,
   readOptIn,
   resolveDaemonCommand,
+  spawnDetached,
   withHostEntry,
   withIgnoredSetting,
   withoutHostEntry,
@@ -244,6 +246,125 @@ describe("ensureEndpoint", () => {
       spawner: () => undefined,
     });
     expect(result.kind).toBe("failed");
+  });
+
+  it("reports a daemon that stops at once, with its exit code and its output, without waiting", async () => {
+    const home = tempDir(dirs, "ensure");
+    let slept = 0;
+    let stderrFile: string | undefined;
+    const result = await ensureEndpoint({
+      home,
+      daemonCommand: "/opt/zycode-daemon",
+      extraEnv: {},
+      alive,
+      timeoutMs: 60_000,
+      sleep: async () => {
+        slept += 1;
+      },
+      spawner: (_command, _args, _env, options) => {
+        stderrFile = options?.stderrFile;
+        writeFileSync(options!.stderrFile!, "zycode-daemon failed to start: Access is denied. (os error 5)\n");
+        options?.onExit?.({ code: 1, signal: null });
+      },
+    });
+    expect(stderrFile).toBe(daemonFiles(home).stderrLog);
+    expect(slept).toBe(0);
+    expect(result.kind).toBe("failed");
+    if (result.kind !== "failed") return;
+    expect(result.reason).toContain("did not start.");
+    expect(result.reason).toContain("exit code 1");
+    expect(result.reason).toContain("Access is denied");
+  });
+
+  it("names a missing DLL on Windows", async () => {
+    const home = tempDir(dirs, "ensure");
+    const result = await ensureEndpoint({
+      home,
+      daemonCommand: "zycode-daemon.exe",
+      extraEnv: {},
+      alive,
+      sleep: async () => undefined,
+      spawner: (_command, _args, _env, options) => options?.onExit?.({ code: 3221225781, signal: null }),
+    });
+    expect(result.kind === "failed" && result.reason).toContain("0xC0000135");
+    expect(result.kind === "failed" && result.reason).toContain("Visual C++ Redistributable");
+  });
+
+  it("reports an error of the start", async () => {
+    const home = tempDir(dirs, "ensure");
+    const result = await ensureEndpoint({
+      home,
+      daemonCommand: "/opt/zycode-daemon",
+      extraEnv: {},
+      alive,
+      sleep: async () => undefined,
+      spawner: (_command, _args, _env, options) =>
+        options?.onExit?.({ code: null, signal: null, error: "spawn /opt/zycode-daemon ENOENT" }),
+    });
+    expect(result.kind === "failed" && result.reason).toContain("could not start: spawn /opt/zycode-daemon ENOENT");
+  });
+
+  it("waits after exit code 0 (the lock of another daemon), and uses that daemon when it is ready", async () => {
+    const home = tempDir(dirs, "ensure");
+    let polls = 0;
+    const result = await ensureEndpoint({
+      home,
+      daemonCommand: "/opt/zycode-daemon",
+      extraEnv: {},
+      alive,
+      timeoutMs: 60_000,
+      sleep: async () => {
+        polls += 1;
+        if (polls === 3) writeDaemon(home, { pid: 9, daemon_epoch: "e3", ahp_port: 8200, ahp_path: "/ahp" });
+      },
+      spawner: (_command, _args, _env, options) => options?.onExit?.({ code: 0, signal: null }),
+    });
+    expect(result).toMatchObject({ kind: "ready", endpoint: { pid: 9 } });
+  });
+
+  it("names the lock when exit code 0 is followed by no daemon.json", async () => {
+    const home = tempDir(dirs, "ensure");
+    const result = await ensureEndpoint({
+      home,
+      daemonCommand: "/opt/zycode-daemon",
+      extraEnv: {},
+      alive,
+      timeoutMs: 0,
+      sleep: async () => undefined,
+      spawner: (_command, _args, _env, options) => options?.onExit?.({ code: 0, signal: null }),
+    });
+    expect(result.kind === "failed" && result.reason).toContain("did not start in time");
+    expect(result.kind === "failed" && result.reason).toContain("daemon.lock");
+  });
+
+  it("describes a signal", () => {
+    expect(describeExit({ code: null, signal: "SIGKILL" })).toContain("SIGKILL");
+  });
+});
+
+describe("spawnDetached", () => {
+  it("writes the program's standard error to the file and reports its exit code", async () => {
+    const dir = tempDir(dirs, "spawn");
+    const stderrFile = path.join(dir, "err.log");
+    const exit = await new Promise<unknown>((resolve) => {
+      spawnDetached(process.execPath, ["-e", "process.stderr.write('boom\\n'); process.exit(3)"], process.env, {
+        stderrFile,
+        onExit: resolve,
+      });
+    });
+    expect(exit).toEqual({ code: 3, signal: null });
+    expect(readFileSync(stderrFile, "utf8")).toBe("boom\n");
+  });
+
+  it("reports a program that does not exist", async () => {
+    const dir = tempDir(dirs, "spawn");
+    const exit = await new Promise<{ error?: string }>((resolve) => {
+      spawnDetached(path.join(dir, "no-such-program"), [], process.env, {
+        stderrFile: path.join(dir, "err.log"),
+        onExit: resolve,
+      });
+    });
+    expect(exit.error).toContain("ENOENT");
   });
 });
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A failed start of the Agents window's daemon shows its reason.** Before, the message was only "did not start in time (no daemon.json ...)" after 10 seconds. Now the extension writes the daemon's standard error to `<home>/daemon/vscode-daemon.log` and shows the end of it in the message. A daemon that stops at once is reported at once, with its exit code. On Windows, a missing DLL (exit code `0xC0000135`) is named. Exit code 0 (another `zycode-daemon` holds `daemon.lock`) still waits for that daemon, and the message names the lock if no `daemon.json` comes. **Not verified:** on Windows (the tests ran on Linux).
+
 ## 1.26.0 (unreleased)
 
 Stable release. It follows 1.24.0 and bundles agent 1.8.0 and `zycode-daemon` 1.8.0 (1.24.0 had 1.7.0 of both). The workflow pins the agent of the release `v1.8.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.24.0 gets it as an update.
