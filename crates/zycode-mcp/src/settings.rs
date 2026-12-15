@@ -52,7 +52,7 @@ impl Default for Settings {
 impl Settings {
     /// The settings from the environment of this process (a bad value is ignored).
     pub fn from_env() -> Self {
-        Self::from_vars(|name| std::env::var(name).ok())
+        Self::from_vars(zycode_core::env::var)
     }
 
     /// The settings with `get` as the environment.

@@ -27,7 +27,7 @@ pub struct HttpSettings {
 impl Default for HttpSettings {
     fn default() -> Self {
         Self {
-            client: client_from_env(|name| std::env::var(name).ok()),
+            client: client_from_env(zycode_core::env::var),
             retry_base_delay: Duration::from_secs(1),
             retry_max_delay: Duration::from_secs(30),
         }

@@ -4,6 +4,7 @@
 //! `zycode-tools`, sessions in `zycode-harness`.
 
 pub mod agent_loop;
+pub mod env;
 pub mod events;
 pub mod messages;
 pub mod model;

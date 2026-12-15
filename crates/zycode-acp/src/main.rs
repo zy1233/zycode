@@ -19,9 +19,9 @@ fn main() {
     }
     for arg in &args {
         if arg == "--trust-project-extensions" {
-            // As in `pi-python`: `PI_TRUST_PROJECT_EXTENSIONS=1` for this process. Set before
-            // any thread starts.
-            unsafe { std::env::set_var(zycode_acp::trust::TRUST_ENV, "1") };
+            // As in `pi-python`: `PI_TRUST_PROJECT_EXTENSIONS=1` for the agent and the programs
+            // that it starts (the overlay of `zycode_core::env`, not `set_var`).
+            zycode_core::env::force(zycode_acp::trust::TRUST_ENV, "1");
         } else {
             eprintln!("{AGENT_NAME}: unknown argument {arg} (pi-rust speaks ACP on stdio)");
             std::process::exit(2);
@@ -35,7 +35,6 @@ fn main() {
         )
         .init();
     let home = resolve_home();
-    // Before the runtime starts its threads: this sets environment variables.
     load_local_env(&home);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

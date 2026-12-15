@@ -107,7 +107,7 @@ impl ModelChoice {
             .as_deref()
             .into_iter()
             .chain(standard.iter().copied())
-            .find_map(|name| std::env::var(name).ok().filter(|v| !v.is_empty()))
+            .find_map(|name| zycode_core::env::var(name).filter(|v| !v.is_empty()))
     }
 }
 
@@ -945,21 +945,17 @@ pub fn parse_local_env_line(raw: &str) -> Option<(String, String)> {
     Some((key.to_string(), value.to_string()))
 }
 
-/// Put the pairs of `<home>/local.env` into the environment, never over a set variable.
+/// Give the agent the pairs of `<home>/local.env`, never over a set variable. They go into the
+/// overlay of [`zycode_core::env`], not into the environment of the process: the agent reads
+/// them there and passes them to the programs that it starts, and a host that runs the agent in
+/// its own process (`zypi`) keeps them out of its own children.
 pub fn load_local_env(home: &Path) {
     let Ok(text) = std::fs::read_to_string(home.join("local.env")) else {
         return;
     };
-    let mut seen = std::collections::HashSet::new();
-    for line in text.lines() {
-        if let Some((key, value)) = parse_local_env_line(line)
-            && seen.insert(key.clone())
-            && std::env::var_os(&key).is_none()
-        {
-            // SAFETY: called once at start-up, before the runtime starts other threads.
-            unsafe { std::env::set_var(key, value) };
-        }
-    }
+    // The first line with a name wins (`add_defaults` keeps the first value); a variable of
+    // the process wins over both.
+    zycode_core::env::add_defaults(text.lines().filter_map(parse_local_env_line));
 }
 
 #[cfg(test)]
@@ -1142,6 +1138,25 @@ tokenizer = "llama"
         );
         assert_eq!(parse_local_env_line("# c"), None);
         assert_eq!(parse_local_env_line("novalue"), None);
+    }
+
+    /// `local.env` goes into the overlay of `zycode_core::env`, not into the environment of
+    /// the process, and a variable of the process wins over it.
+    #[test]
+    fn local_env_goes_into_the_overlay_not_the_process() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("local.env"),
+            "ZYCODE_TEST_LOCAL_ENV_ONLY=from-file\nPATH=/not/the/path\n",
+        )
+        .unwrap();
+        load_local_env(dir.path());
+        assert!(std::env::var_os("ZYCODE_TEST_LOCAL_ENV_ONLY").is_none());
+        assert_eq!(
+            zycode_core::env::var("ZYCODE_TEST_LOCAL_ENV_ONLY").as_deref(),
+            Some("from-file")
+        );
+        assert_eq!(zycode_core::env::var_os("PATH"), std::env::var_os("PATH"));
     }
     /// `auto_compact_enabled` and `compaction_settings` give what `pi-python` gives.
     #[test]

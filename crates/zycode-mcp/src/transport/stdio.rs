@@ -106,11 +106,11 @@ fn full_env(server: &ClientMcpServer) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = DEFAULT_INHERITED
         .iter()
         .filter_map(|name| {
-            let value = std::env::var(name).ok()?;
+            let value = zycode_core::env::var(name)?;
             (!value.starts_with("()")).then(|| (name.to_string(), value))
         })
         .collect();
-    for (name, value) in child_env(server, |n| std::env::var(n).ok(), cfg!(windows)) {
+    for (name, value) in child_env(server, zycode_core::env::var, cfg!(windows)) {
         env.retain(|(k, _)| k != &name);
         env.push((name, value));
     }

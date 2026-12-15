@@ -112,8 +112,7 @@ pub fn thinking_format(model: &Model) -> ThinkingFormat {
 
 /// `DEEPSEEK_API_BASE`, when it is set and not blank.
 fn deepseek_env_base() -> Option<String> {
-    std::env::var("DEEPSEEK_API_BASE")
-        .ok()
+    zycode_core::env::var("DEEPSEEK_API_BASE")
         .filter(|v| !v.trim().is_empty())
 }
 
@@ -814,7 +813,7 @@ mod tests {
         ] {
             assert_eq!(is_deepseek_api(Some(url)), official, "{url}");
         }
-        if std::env::var_os("DEEPSEEK_API_BASE").is_none() {
+        if zycode_core::env::var_os("DEEPSEEK_API_BASE").is_none() {
             assert!(is_deepseek_api(None));
             assert!(is_deepseek_api(Some("  ")));
             assert_eq!(

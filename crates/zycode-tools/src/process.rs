@@ -12,7 +12,7 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// not set.
 #[cfg(windows)]
 fn path_extensions() -> Vec<String> {
-    let raw = std::env::var("PATHEXT")
+    let raw = zycode_core::env::var("PATHEXT")
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC".into());
@@ -70,7 +70,7 @@ fn is_runnable(path: &Path) -> bool {
 /// because that folder is usually the project, and a `bash.exe` or `rg.exe` that the project
 /// supplies must not run before the project is trusted (Invariant 9).
 pub fn which(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")
+    let path = zycode_core::env::var_os("PATH")
         .unwrap_or_else(|| OsString::from(if cfg!(windows) { "" } else { "/bin:/usr/bin" }));
     which_in(program, &path)
 }

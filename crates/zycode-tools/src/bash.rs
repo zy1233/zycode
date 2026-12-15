@@ -602,6 +602,9 @@ impl BashTool {
         if !shell.command_on_stdin {
             cmd.arg(&command);
         }
+        // What `local.env` and the command line gave the agent (`zycode_core::env`): the
+        // process itself does not have it.
+        cmd.envs(zycode_core::env::child_pairs());
         for var in SESSION_VARS {
             cmd.env_remove(var);
         }
@@ -881,6 +884,25 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r.content[0].as_text(), Some("(no output)"));
+    }
+
+    /// A command gets the defaults of the overlay (`local.env`) that the process lacks.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_command_gets_the_defaults_of_the_overlay() {
+        zycode_core::env::add_defaults([("ZYCODE_TEST_BASH_OVERLAY", "from-overlay")]);
+        let dir = tempfile::tempdir().unwrap();
+        let t = tool(dir.path());
+        let r = t
+            .execute(
+                "1",
+                json!({"command": "printf %s \"$ZYCODE_TEST_BASH_OVERLAY\""}),
+                CancellationToken::new(),
+                noop(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.content[0].as_text(), Some("from-overlay"));
     }
 
     #[cfg(unix)]

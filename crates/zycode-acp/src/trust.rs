@@ -782,7 +782,7 @@ pub fn effective_default_trust(config: &AgentConfig) -> DefaultProjectTrust {
 }
 
 fn configured_trust(config: &AgentConfig, cwd: &Path) -> Option<TrustReason> {
-    let env = std::env::var(TRUST_ENV).unwrap_or_default();
+    let env = zycode_core::env::var(TRUST_ENV).unwrap_or_default();
     if matches!(
         env.trim().to_lowercase().as_str(),
         "1" | "true" | "yes" | "on"
@@ -1221,7 +1221,7 @@ mod tests {
         write(project.path(), ".pi/SYSTEM.md", b"one");
         let home = home_with("");
         let config = load_config(home.path());
-        if std::env::var_os(TRUST_ENV).is_some() {
+        if zycode_core::env::var_os(TRUST_ENV).is_some() {
             return; // the environment trusts every project
         }
         let first = decide_project_trust(&config, project.path());
@@ -1270,7 +1270,7 @@ mod tests {
 
     #[test]
     fn configuration_trusts_without_reading_the_project() {
-        if std::env::var_os(TRUST_ENV).is_some() {
+        if zycode_core::env::var_os(TRUST_ENV).is_some() {
             return;
         }
         let project = tempfile::tempdir().unwrap();
@@ -1330,7 +1330,7 @@ mod tests {
 
     #[test]
     fn a_prompt_the_user_sets_and_extensions_alone_are_not_asked_about() {
-        if std::env::var_os(TRUST_ENV).is_some() {
+        if zycode_core::env::var_os(TRUST_ENV).is_some() {
             return;
         }
         let project = tempfile::tempdir().unwrap();

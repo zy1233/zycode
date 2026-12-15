@@ -65,12 +65,10 @@ pub trait Net: Send + Sync {
 /// The environment variables, read when they are needed.
 pub type Vars = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
 
+/// The variables as the agent sees them: the process's, with `local.env` and the command line
+/// (`zycode_core::env`).
 pub fn process_vars() -> Vars {
-    Arc::new(|| {
-        std::env::vars_os()
-            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-            .collect()
-    })
+    Arc::new(zycode_core::env::vars)
 }
 
 /// `urllib.request.getproxies_environment`: `<scheme>_proxy` in any case, the lowercase name

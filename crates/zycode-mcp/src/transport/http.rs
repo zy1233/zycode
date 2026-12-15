@@ -67,7 +67,7 @@ pub(crate) fn client(
     if super::is_loopback(&server.url) {
         builder = builder.no_proxy();
     }
-    if let Some(certs) = zycode_llm::http::ca_from_env(|name| std::env::var(name).ok()) {
+    if let Some(certs) = zycode_llm::http::ca_from_env(zycode_core::env::var) {
         builder = builder.tls_built_in_root_certs(false);
         for cert in certs {
             builder = builder.add_root_certificate(cert);

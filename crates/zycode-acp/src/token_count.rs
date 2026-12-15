@@ -249,7 +249,7 @@ impl TokenizerStore {
             table: None,
             env: None,
             wait: DOWNLOAD_WAIT,
-            client: zycode_llm::http::client_from_env(|name| std::env::var(name).ok()),
+            client: zycode_llm::http::client_from_env(zycode_core::env::var),
             loaded: Mutex::new(HashMap::new()),
             downloads: Mutex::new(HashMap::new()),
         }
@@ -277,7 +277,7 @@ impl TokenizerStore {
     fn getenv(&self, name: &str) -> Option<String> {
         match &self.env {
             Some(env) => env.get(name).cloned(),
-            None => std::env::var(name).ok(),
+            None => zycode_core::env::var(name),
         }
     }
 
