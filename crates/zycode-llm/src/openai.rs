@@ -112,8 +112,7 @@ pub fn thinking_format(model: &Model) -> ThinkingFormat {
 
 /// `DEEPSEEK_API_BASE`, when it is set and not blank.
 fn deepseek_env_base() -> Option<String> {
-    zycode_core::env::var("DEEPSEEK_API_BASE")
-        .filter(|v| !v.trim().is_empty())
+    zycode_core::env::var("DEEPSEEK_API_BASE").filter(|v| !v.trim().is_empty())
 }
 
 /// DeepSeek's own API (`_is_deepseek_api`): no endpoint (`base_url`, else

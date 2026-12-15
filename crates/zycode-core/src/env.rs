@@ -38,7 +38,10 @@ where
 {
     let mut overlay = OVERLAY.write().unwrap_or_else(PoisonError::into_inner);
     for (key, value) in pairs {
-        overlay.defaults.entry(key.into()).or_insert_with(|| value.into());
+        overlay
+            .defaults
+            .entry(key.into())
+            .or_insert_with(|| value.into());
     }
 }
 
@@ -110,8 +113,14 @@ mod tests {
     fn a_default_is_used_only_when_the_process_has_no_variable() {
         add_defaults([("ZYCODE_ENV_TEST_A", "from-overlay")]);
         assert_eq!(var("ZYCODE_ENV_TEST_A").as_deref(), Some("from-overlay"));
-        assert_eq!(var_os("ZYCODE_ENV_TEST_A"), Some(OsString::from("from-overlay")));
-        assert!(std::env::var_os("ZYCODE_ENV_TEST_A").is_none(), "the process is not changed");
+        assert_eq!(
+            var_os("ZYCODE_ENV_TEST_A"),
+            Some(OsString::from("from-overlay"))
+        );
+        assert!(
+            std::env::var_os("ZYCODE_ENV_TEST_A").is_none(),
+            "the process is not changed"
+        );
         assert!(child_pairs().contains(&("ZYCODE_ENV_TEST_A".into(), "from-overlay".into())));
 
         // `PATH` is set in every test environment: a default never wins over it.
@@ -134,13 +143,23 @@ mod tests {
         assert!(std::env::var_os("HOME").is_some());
         force("HOME", "/forced-home");
         assert_eq!(var("HOME").as_deref(), Some("/forced-home"));
-        assert_ne!(std::env::var("HOME").as_deref(), Ok("/forced-home"), "the process is not changed");
+        assert_ne!(
+            std::env::var("HOME").as_deref(),
+            Ok("/forced-home"),
+            "the process is not changed"
+        );
 
         force("ZYCODE_ENV_TEST_C", "1");
         add_defaults([("ZYCODE_ENV_TEST_C", "0")]);
         assert_eq!(var("ZYCODE_ENV_TEST_C").as_deref(), Some("1"));
         let pairs = child_pairs();
-        assert_eq!(pairs.iter().filter(|(k, _)| k == "ZYCODE_ENV_TEST_C").count(), 1);
+        assert_eq!(
+            pairs
+                .iter()
+                .filter(|(k, _)| k == "ZYCODE_ENV_TEST_C")
+                .count(),
+            1
+        );
         assert!(pairs.contains(&("HOME".into(), "/forced-home".into())));
         assert!(vars().contains(&("ZYCODE_ENV_TEST_C".into(), "1".into())));
     }
