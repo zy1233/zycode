@@ -812,7 +812,7 @@ flowchart LR
 2. 还没有定（审计 RM-9 建议 2 的 (b)–(d)），Phase 3 接入 `InProcessPiRustBackend` 之前要定：
    - (b) 安全边界：直连时 LLM 凭据进入 TUI 进程，工具权限由 TUI 进程内的代码决定，不再经过 `session/request_permission`。`tui/` 里会进入同一进程的 crate（`pi-crash-handler`、`pi-diag-server`、`pi-telemetry`、`pi-mixpanel` 等）要重新审。
    - (c) 崩溃隔离：`tui/Cargo.toml` 的 release profile 是 `panic = "abort"`，进程内 agent 的一次 panic 会结束整个 TUI。
-   - (d) 一致性测试：`tests/conformance/` 与 `PI_ACP_CONTRACT_COMMAND` 的契约测试只测 ACP 线协议，测不到进程内的路径。
+   - (d) 一致性测试：`tests/conformance/` 与 `PI_ACP_CONTRACT_COMMAND` 的契约测试只测 ACP 线协议，测不到进程内的路径。已定，直接做类型化 API（从 `zycode-acp` 抽出类型化会话服务，ACP 改为它的适配器），同一套场景经 ACP 适配器与进程内后端各跑一遍（用户，2026-12-15）。
 3. 桌面端（§3.3.1 的"进程内嵌 `pi-rust`"）是否同样直连：D6 只定了 TUI，桌面端没有定。
 4. 代码现在没有变：`zypi` 进程内仍不创建 agent；`scripts/tui_baseline.toml` 的门禁（`deny_crates`、`deny_words`、`session_disk_reads`、`no_callers`）不变，接入直连的 PR 要同时重看它们。
 

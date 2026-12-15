@@ -1,6 +1,6 @@
 # Phase 3：`zypi` 在进程内直连 `pi-rust`（决策草稿）
 
-> **状态**（2026-12-15）：草稿。已定，开始 Phase 3（用户，2026-12-15）。本文给 4 个未定项各写 2 到 3 个方案、代价和建议。4 项都没有定。定了之后，本文写进决定，再加 Phase 3 的实施计划（§6）。代码没有变。
+> **状态**（2026-12-15）：草稿。已定，开始 Phase 3（用户，2026-12-15）。本文给 4 个未定项各写 2 到 3 个方案、代价和建议。Q1 已定，C2（用户，2026-12-15）；Q2 至 Q4 没有定。定了之后，本文写进决定，再加 Phase 3 的实施计划（§6）。代码没有变。
 >
 > 来源：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) §4.3、§5.2 Phase 3、§7（D6 与"D6 的后果与未定的部分"）；[剥离计划](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md) P1、P4、P5、ADR1、ADR8、D.4。代码的事实读自 `main` `d79c25b`。
 
@@ -8,12 +8,12 @@
 
 | # | 未定项 | 建议 | 本文 |
 |---|---|---|---|
-| Q1 | 进程内怎样接、一致性测试怎样测到进程内的路径（路线图 §7 (d)） | C3：先在进程内仍讲 ACP（内存通道），同一套 ACP 测试直接适用；以后要类型化 API 时再加双适配器场景测试 | §3 |
+| Q1 | 进程内怎样接、一致性测试怎样测到进程内的路径（路线图 §7 (d)） | **已定，C2：直接做类型化 API，加双适配器场景测试（用户，2026-12-15）**。建议是 C3，没有采用 | §3 |
 | Q2 | 安全边界（§7 (b)，剥离计划 P5） | A1：权限仍由 `pi-rust` 的代码决定，只换传输；凭据不进 TUI 的环境变量；加门禁 | §4 |
 | Q3 | 崩溃隔离（§7 (c)） | B3：`zypi` 改为 `panic = "unwind"`，加一个 panic hook，agent 以外的 panic 仍和现在一样结束进程 | §5 |
 | Q4 | 桌面端是否也直连（§7 第 3 点） | D1：Phase 3 不做，`zycode-daemon` 仍用 `pi-rust` 的 ACP 子进程 | §5.4 |
 
-建议先定 Q1：它决定 TUI 调用 agent 的形状，Q2 和 Q3 的写法跟着它变。
+Q1 决定 TUI 调用 agent 的形状，Q2 和 Q3 的写法跟着它变；下面 Q2 至 Q4 的方案已按 C2 改写。
 
 ## 1. 现在的代码（与决策有关的事实）
 
@@ -40,12 +40,20 @@
 | 两个工作区 | `tui/` 与 `crates/` 各有 `Cargo.lock` | `tui/` 用 path 依赖 `crates/`；共同依赖（`tokio`、`reqwest`、`rustls` 等）的版本在 `tui/Cargo.lock` 里合并，可能要先对齐 |
 | 依赖图上限 | `graph.max_nodes` 是 954 | 加入 `zycode-*`（含 `tokenizers`、QuickJS 将来也会来）会超过；接线 PR 有意抬高并写明原因 |
 | 环境变量 | 第 1 节第 5 点 | `local.env` 与信任开关改为显式传给 `Agent` 的配置，不用 `set_var`（Q2 的一部分） |
-| 门禁 | `deny_crates`、`deny_words`、`session_disk_reads`、`no_callers` | 接线 PR 重看（路线图 §7 第 4 点），Q1 的选择决定 `session_disk_reads` 是否要改 |
+| 门禁 | `deny_crates`、`deny_words`、`session_disk_reads`、`no_callers` | 接线 PR 重看（路线图 §7 第 4 点）。按 C2，会话列表与恢复经类型化 API 由进程内的 `zycode-harness` 给出（剥离计划 P4、ADR1 的 2026-12-08 修订）；`pi-pager` 自己的代码仍不读会话文件，`session_disk_reads` 照旧守着 `pi-pager` 等 crate |
 | 剥离计划 D.4 | "`pi-agent` 留给将来的 pi-rust" | 写 Phase 3 计划时重看（§6 批次 1） |
 
 ## 3. Q1：进程内怎样接，以及一致性测试
 
-### 方案
+### 决定
+
+已定，C2：直接做类型化 API，并加双适配器场景测试（用户，2026-12-15）。建议的 C3（先 C1 再按需 C2）没有采用。后果：
+
+- 先从 `zycode-acp/src/agent.rs` 抽出类型化的会话服务，ACP（`pi-rust` 程序、daemon 的 worker）改为它外面的适配器；接线在这之后。
+- `zypi` 的 `InProcessPiRustBackend` 实现路线图 §4.3 的 `SessionBackend`，含 `Arc<BackendEvent>`、`event_seq` 与 `snapshot_session()`；Phase 3 退出门禁里的 RM-6 `Lagged` 单测照旧要做。
+- 一致性：同一套场景经 ACP 适配器与进程内后端各跑一遍，比较归一化后的事件序列；现有 ACP 契约测试继续守 ACP 适配器。
+
+### 方案（定之前写的）
 
 **C1：进程内仍讲 ACP（内存通道）。** `zypi` 在自己的 tokio runtime 里创建 `zycode-acp` 的 `Agent`，用一对内存通道代替子进程的 stdin 与 stdout。`pi-pager` 的 ACP 客户端代码不变，只是传输变了（`spawn.rs` 旁边加一个"进程内"分支）。
 - 得到：没有子进程，冷启动少一次进程启动与 `initialize` 往返；现有全部 ACP 测试只要换传输就测到进程内的路径；权限仍经 `session/request_permission`，决定者不变；ADR1（会话只经 `session/list`）不用推翻，`session_disk_reads` 门禁不变。
@@ -70,7 +78,7 @@
 前提：OS 沙箱这一条边界不变（第 1 节第 4 点）。变的是：凭据在哪个进程的内存与环境变量里，谁决定工具权限，以及哪些 `tui/` 代码能看到 agent 的数据。
 
 **A1（建议）：决定者不变，凭据不进环境变量，加门禁。**
-- 权限仍由 `pi-rust` 的代码决定（`zycode-safety`、`zycode-acp` 的信任），TUI 只显示问题并回答。按 C1，这一条自动成立（仍经 `session/request_permission`）。
+- 权限仍由 `pi-rust` 的代码决定（`zycode-safety`、`zycode-acp` 的信任），TUI 只显示问题并回答。按 C2，类型化服务经一个回调（例如 `PermissionPrompter`）向调用方要答复：ACP 适配器把它变成 `session/request_permission`，`zypi` 显示对话框。服务只收"允许一次、总是允许、拒绝"这类答复，规则与 Auto 分类器不搬进 TUI。双适配器场景测试里含权限的场景（含 Auto 模式与不信任的项目）。
 - `local.env` 与 `--trust-project-extensions` 改为显式配置传给 `Agent`；进程内模式不对 `zypi` 进程调用 `set_var`。`zypi` 启动的子进程不再拿到 `local.env` 里的值。
 - 新门禁（`scripts/tui_baseline.toml`）：`tui/crates` 里只有接线的那一个模块可以引用 `zycode_acp`、`zycode_llm`、`zycode_safety`；`no_callers` 保持 `pi-workspace` 的权限管理器不被启动。
 - 复审结论写进本文（第 1 节第 6 点已列）。一项要改：进程内模式下，`zycode-*` 的 `tracing` 事件不写进 `pi-telemetry` 的 firehose 与 unified log，或者先证明它们不含密钥与请求头。Sentry 与 Mixpanel 维持现状（发布构建里关闭）。
@@ -108,7 +116,7 @@
 - 得到：不改 daemon；一个会话的 panic 或卡死只影响这个会话的 worker；VS Code、桌面、`zypi attach`、聊天网关都照旧。
 - 代价：每个会话一个进程；会话启动慢一次进程启动。以后若要改，单独定。
 
-**D2：daemon 也进程内运行 `pi-rust`（复用 Q1 的进程内传输）。**
+**D2：daemon 也进程内运行 `pi-rust`（复用 Q1 的类型化服务）。**
 - 得到：进程少，会话启动快。
 - 代价：daemon 同时服务桌面、`zypi attach`、VS Code 与聊天网关；一个 agent 的崩溃或内存问题影响所有客户端的所有会话（B3 能收下 panic，收不下死循环与内存耗尽）；`pi-python` 仍要子进程，daemon 里会有两种 worker 形态。
 
