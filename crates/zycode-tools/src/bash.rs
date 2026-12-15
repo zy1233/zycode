@@ -983,7 +983,9 @@ mod tests {
             .execute(
                 "1",
                 json!({
-                    "command": "(i=0; while true; do i=$((i+1)); echo $i > tick.txt; sleep 0.1; done) & sleep 30",
+                    // The loop writes a new file and renames it over tick.txt: a rename is atomic, so a
+                    // kill between the truncate and the write of `echo` cannot leave tick.txt empty.
+                    "command": "(i=0; while true; do i=$((i+1)); echo $i > tick.tmp; mv tick.tmp tick.txt; sleep 0.1; done) & sleep 30",
                     "timeout": 1.5,
                 }),
                 CancellationToken::new(),
