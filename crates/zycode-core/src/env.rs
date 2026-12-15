@@ -139,12 +139,13 @@ mod tests {
 
     #[test]
     fn a_forced_value_wins_over_the_process() {
-        // `HOME` is set in every test environment, and no other test here reads it.
-        assert!(std::env::var_os("HOME").is_some());
-        force("HOME", "/forced-home");
-        assert_eq!(var("HOME").as_deref(), Some("/forced-home"));
+        // The home variable is set in every test environment, and no other test here reads it.
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        assert!(std::env::var_os(home).is_some());
+        force(home, "/forced-home");
+        assert_eq!(var(home).as_deref(), Some("/forced-home"));
         assert_ne!(
-            std::env::var("HOME").as_deref(),
+            std::env::var(home).as_deref(),
             Ok("/forced-home"),
             "the process is not changed"
         );
@@ -160,7 +161,7 @@ mod tests {
                 .count(),
             1
         );
-        assert!(pairs.contains(&("HOME".into(), "/forced-home".into())));
+        assert!(pairs.contains(&(home.into(), "/forced-home".into())));
         assert!(vars().contains(&("ZYCODE_ENV_TEST_C".into(), "1".into())));
     }
 
