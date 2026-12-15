@@ -1,6 +1,6 @@
 # Phase 3：`zypi` 在进程内直连 `pi-rust`（决策草稿）
 
-> **状态**（2026-12-15）：草稿。已定，开始 Phase 3（用户，2026-12-15）。本文给 4 个未定项各写 2 到 3 个方案、代价和建议。Q1 已定，C2；Q2 已定，A2；Q3 已定，B3（用户，2026-12-15）；Q4 没有定。定了之后，本文写进决定，再加 Phase 3 的实施计划（§6）。代码没有变。
+> **状态**（2026-12-15）：已定，开始 Phase 3（用户，2026-12-15）。4 个未定项都已定（用户，2026-12-15）：Q1 C2，Q2 A2，Q3 B3，Q4 D1（§0）。§6 是实施计划，还没有开始；代码没有变。各节"方案（定之前写的）"保留定之前的方案与代价，供以后查。
 >
 > 来源：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) §4.3、§5.2 Phase 3、§7（D6 与"D6 的后果与未定的部分"）；[剥离计划](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md) P1、P4、P5、ADR1、ADR8、D.4。代码的事实读自 `main` `d79c25b`。
 
@@ -11,9 +11,9 @@
 | Q1 | 进程内怎样接、一致性测试怎样测到进程内的路径（路线图 §7 (d)） | **已定，C2：直接做类型化 API，加双适配器场景测试（用户，2026-12-15）**。建议是 C3，没有采用 | §3 |
 | Q2 | 安全边界（§7 (b)，剥离计划 P5） | **已定，A2：A1 的全部，再把 Sentry 与 Mixpanel 从 `zypi` 的依赖图里删掉（用户，2026-12-15）**。建议是 A1 | §4 |
 | Q3 | 崩溃隔离（§7 (c)） | **已定，B3：`zypi` 改为 `panic = "unwind"`，加一个 panic hook，agent 以外的 panic 仍和现在一样结束进程（用户，2026-12-15）** | §5 |
-| Q4 | 桌面端是否也直连（§7 第 3 点） | D1：Phase 3 不做，`zycode-daemon` 仍用 `pi-rust` 的 ACP 子进程 | §5.4 |
+| Q4 | 桌面端是否也直连（§7 第 3 点） | **已定，D1：不直连。Phase 3 不改 daemon，`zycode-daemon` 仍用 `pi-rust` 的 ACP 子进程（用户，2026-12-15）** | §5.4 |
 
-Q1 决定 TUI 调用 agent 的形状，Q2 和 Q3 的写法跟着它变；下面 Q2 至 Q4 的方案已按 C2 改写。
+Q1 决定 TUI 调用 agent 的形状；Q2 至 Q4 的方案按 C2 写。
 
 ## 1. 现在的代码（与决策有关的事实）
 
@@ -129,6 +129,10 @@ Q1 决定 TUI 调用 agent 的形状，Q2 和 Q3 的写法跟着它变；下面 
 
 桌面应用不运行 agent：它经 `zycode-client` 连 `zycode-daemon`，daemon 为每个会话启动 ACP worker（第 1 节第 9 点）。所以"桌面端直连"实际是"daemon 在进程内运行 `pi-rust`"。
 
+**决定**：已定，D1，不直连（用户，2026-12-15）。daemon 不改；类型化服务（Q1）抽出后，daemon 的 `pi-rust` worker 仍是经 ACP 适配器的独立进程。
+
+方案（定之前写的）：
+
 **D1（建议）：Phase 3 不做，daemon 仍用 `pi-rust` 的 ACP 子进程。**
 - 得到：不改 daemon；一个会话的 panic 或卡死只影响这个会话的 worker；VS Code、桌面、`zypi attach`、聊天网关都照旧。
 - 代价：每个会话一个进程；会话启动慢一次进程启动。以后若要改，单独定。
@@ -143,4 +147,55 @@ Q1 决定 TUI 调用 agent 的形状，Q2 和 Q3 的写法跟着它变；下面 
 
 ## 6. Phase 3 实施计划
 
-（4 项定了之后写：接线的 PR 切分、`tui_baseline.toml` 门禁的改动、按 4 个批次替换旧支持层（`pi-agent` → `pi-tools`/`pi-tools-api` → `pi-workspace` → `pi-shell`）、剥离计划 D.4 的重看、退出门禁。）
+每一步是一个或几个 PR，每个 PR 单独可回滚，CI 全绿才合并。合并要用户说，用 squash。发版另定。
+
+### 6.1 前置（互不依赖，可以并行）
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| P1 | `tui/` 工具链升到 ≥ 1.96（`rust-toolchain.toml` 与 `scripts/tui_baseline.toml` 的 `channel`），修新的 clippy 警告 | `tui-ci` 全绿，`max_warnings = 0` |
+| P2 | 拆 `pi-telemetry`（Q2）：本地日志留下，Sentry 与 `pi-mixpanel` 移出 `pi-pager-bin`；`deny_crates` 加 `sentry`、`pi-mixpanel`；查 OTLP 导出在 `zypi` 里是否启动，结果报给用户再定 | `cargo tree -p pi-pager-bin` 里没有这两个；`graph.max_nodes` 下降 |
+| P3 | `tui/` 改 `panic = "unwind"`，加 panic hook（Q3）。这一步还没有 agent：hook 对所有 panic 都和今天一样（恢复终端、写报告、结束进程）；"agent 保护范围"的标记接口先放空 | TUI 的 panic 测试（主线程与 tokio 任务各一个）都写报告并结束进程；`release-dist` 大小与启动时间的前后对比写进 PR |
+| P4 | `zycode-acp` 的配置不再用 `set_var`：`local.env` 与 `--trust-project-extensions` 作为显式配置传给 `Agent`（Q2）；`pi-rust` 的 `main` 改用它 | 现有 `zycode-acp` 测试全绿；`pi-rust` 的子进程（bash 工具）仍能拿到 `local.env` 的值（按今天的行为，由工具的环境变量显式传） |
+
+### 6.2 类型化会话服务（Q1）
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| S1 | 新 crate（暂名 `zycode-session`，crates.io 名 `zycode-pi-session`）：会话服务的类型（请求、事件 `Arc<BackendEvent>` 加 `event_seq`、`SessionStateSnapshot`、权限回调 `PermissionPrompter`）与创建、提示、取消、`steer` | `zycode-acp` 的这几条路径改为调用服务；ACP 契约测试与 `tests/conformance/acp/` 全绿 |
+| S2 | 服务加 `/btw`、权限、项目信任、Auto 模式 | 同上，含 Auto 语料测试 |
+| S3 | 服务加加载、列表、删除、压缩、`/tree` 分支导航、`snapshot_session()` | 同上；JSONL v3 一致性测试全绿 |
+| S4 | 双适配器场景测试：同一套场景（提示、工具调用、`steer`、`/btw`、取消、权限含 Auto 与不信任的项目、加载、列表、压缩）经 ACP 适配器与直接调用服务各跑一遍，比较归一化后的事件序列；进 `crates-ci` | 两条路径的事件序列一致 |
+| S5 | agent 的保护范围标记：`guarded`、`run_turn` 等设 task-local 标记；agent 自己 `tokio::spawn` 的任务包起来 | 一个会 panic 的测试工具在服务里变成工具错误，进程不结束 |
+
+### 6.3 接线（`zypi`）
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| W1 | `pi-pager` 抽出 `SessionBackend` trait（路线图 §4.3），现有 ACP 代码包成 `ExternalAcpBackend`；行为不变 | `tui-ci` 与 `scripts/tui_pty/` 全绿 |
+| W2 | `InProcessPiRustBackend`：`tui/` 以 path 依赖 `crates/`；`Lagged` 时调 `snapshot_session()` 重建；P3 的 hook 接上 S5 的标记。先用开关启用（例如 `agent.toml` 的 `[agent] engine = "rust"` 加 `in_process = true`），默认仍是 ACP 子进程 | RM-6 `Lagged` 单测；agent panic 只结束一轮，TUI panic 照旧结束进程；`graph.max_nodes` 有意抬高并写明原因 |
+| W3 | 门禁（Q2）：`tui/crates` 里只有接线模块能引用 `zycode_*`；`no_callers` 保持；`session_disk_reads` 照旧；`zycode-*` 的 `tracing` 事件不进本地日志文件，或证明不含密钥与请求头 | 新门禁在 `tui-ci` 里跑 |
+| W4 | 平台验收（路线图 §5.2）：Linux 进程内模式全量 `scripts/tui_pty/`；macOS PTY 冒烟；Windows ConPTY 冒烟与手工清单 | 三端通过 |
+| W5 | 进程内成为 `pi-rust` 引擎的默认方式。何时切换，由用户定 | 用户说切 |
+
+`DaemonClientBackend`（`zypi attach`，路线图 Phase 3 交付第 3 项）现在代码里没有；排在 W5 之后，单独设计。
+
+### 6.4 按 4 个批次替换旧支持层（W2 之后）
+
+| 批次 | 替换 | 现在的用处 | 要先定的 |
+|---|---|---|---|
+| 1 | `pi-agent`、`pi-sampling-types` → `zycode-core`、`zycode-protocol` | `tui/crates` 里 `pi-agent` 以外有 12 个文件引用 `pi_agent::` | 剥离计划 D.4 写"`pi-agent` 留给将来的 pi-rust"（用户，2026-11-03）。pi-rust 后来写在 `crates/zycode-*`，没有用 `pi-agent`，所以 D.4 的这条理由不再成立；批次 1 删 `pi-agent` 之前问用户 |
+| 2 | `pi-tools`、`pi-tools-api` → `zycode-tools`、`zycode-safety` | 待数 | 无 |
+| 3 | `pi-workspace`、`pi-workspace-*`、`pi-codebase-graph` → daemon 工作区服务与 `ignore`、`nucleo`、`gix` | `pi-workspace` 以外有 42 个文件引用 `pi_workspace::` | D.4 同时定了"不做 `pi-workspace` 的重构"（用户，2026-11-03）。批次 3 与它冲突，开始之前问用户 |
+| 4 | `pi-shell` → `zycode-harness` 的配置体系（含 §2.4.1 目录规则） | 待数 | 无 |
+
+每个批次都要降低 `graph.max_nodes`，并保持 `tui_pty` 全绿。
+
+### 6.5 Phase 3 退出门禁
+
+路线图 §5.2 的门禁照旧（`pi-pager` 单测、RM-6 `Lagged` 单测、Linux `tui_pty`、macOS PTY 冒烟、Windows ConPTY 冒烟与手工清单、`ExternalAcpBackend` 对 `pi-python` 的回归）。另加：
+
+- S4 的双适配器场景测试全绿；
+- `zypi` 的依赖图里没有 `sentry` 与 `pi-mixpanel`；
+- agent panic 与 TUI panic 的测试（S5、W2）；
+- `release-dist` 的大小与冷启动对比（ACP 子进程与进程内）写进 Phase 3 的报告。

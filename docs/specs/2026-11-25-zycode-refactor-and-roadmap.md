@@ -1,6 +1,6 @@
 # zycode 全平台重构方案与 Roadmap
 
-> **状态**（2026-12-15，1.6.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11），已在 1.6.0 发布（见 §4.1）；完整对比报告还没有完成。Phase 3：已定，开始（用户，2026-12-15）；接入进程内直连之前要定的 4 项见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)，代码还没有写。Phase 4 还没有开始。各阶段的进展见 §5.2。  
+> **状态**（2026-12-15，1.6.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11），已在 1.6.0 发布（见 §4.1）；完整对比报告还没有完成。Phase 3：已定，开始（用户，2026-12-15）；4 个未定项已定（用户，2026-12-15），决定与实施计划见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)，代码还没有写。Phase 4 还没有开始。各阶段的进展见 §5.2。  
 > **日期**：2026-11-25（2026-11-27 修订：按 [AUDIT-ROADMAP-2026-11-27.md](../AUDIT/AUDIT-ROADMAP-2026-11-27.md) 闭环 **RM-1 ~ RM-8**，并将跨平台桌面/移动 App 框架切换为 **`longbridge/nsh`（TSX UI + Rust `nshm`）**；2026-12-10 修订：状态与基线事实更新到 1.5.0；2026-12-14 修订：更新到 1.6.0）  
 > **基线事实**（2026-12-14）：发布提交 `aaa921d`（tag `v1.6.0`）：Python 包、`zycode-agent`、`zypi`、`zycode-daemon` 与 `pi-rust` 为 `1.6.0`；VS Code 插件 `zycode.zycode` 为 `1.22.0`（内置 agent 与 daemon `1.6.0`，2026-12-14 发布）。本文最初的基线（2026-11-25）：`main` @ `9ae0db8`（Python 包与 `zycode-agent` `1.1.0`，VS Code 插件 `1.12.0`，`zypi` `1.1.0`）。  
 > **目标范围**：
@@ -747,7 +747,7 @@ flowchart LR
 
 #### Phase 3：现有 `tui/` 与 `pi-rust` 紧耦合直连重构
 
-- **状态**（2026-12-15）：已定，开始 Phase 3（用户，2026-12-15）。Phase 2 门禁没有说“是”（§4.1 路线 B）；开始的依据是用户的决定。§7“D6 的后果与未定的部分”第 2、3 项（安全边界、崩溃隔离、进程内一致性测试、桌面端是否直连）还没有定，方案与建议见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)。这 4 项定了之后才写接入代码。
+- **状态**（2026-12-15）：已定，开始 Phase 3（用户，2026-12-15）。Phase 2 门禁没有说“是”（§4.1 路线 B）；开始的依据是用户的决定。§7“D6 的后果与未定的部分”第 2、3 项（安全边界、崩溃隔离、进程内一致性测试、桌面端是否直连）都已定（用户，2026-12-15），决定与实施计划（§6）见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md)。代码还没有写。
 - **核心交付**：
   1. 在 `pi-pager` 抽离 `SessionBackend` Trait（§4.3，采用 `Arc<BackendEvent>` + `snapshot_session()`，RM-6），保留 `ExternalAcpBackend`（随时可切回 `pi-python` 或第三方 ACP Agent）。
   2. 接入 `InProcessPiRustBackend`（默认不经 ACP）：进程内直连 `zycode-harness`，实现 `RecvError::Lagged` 强制快照重同步，解锁低冷启动、原生 `/tree` 分支导航、低延迟会话检索、实时 `steer` 队列、`/btw` 并发浮层与结构化 Diff 审批。
@@ -813,7 +813,7 @@ flowchart LR
    - (b) 安全边界：直连时 LLM 凭据进入 TUI 进程，工具权限由 TUI 进程内的代码决定，不再经过 `session/request_permission`。`tui/` 里会进入同一进程的 crate（`pi-crash-handler`、`pi-diag-server`、`pi-telemetry`、`pi-mixpanel` 等）要重新审。已定：权限仍由 `pi-rust` 的代码决定，TUI 只显示问题并回答；`local.env` 不放进 `zypi` 的环境变量；加门禁；再把 Sentry 与 Mixpanel 从 `zypi` 的依赖图里删掉（用户，2026-12-15）。
    - (c) 崩溃隔离：`tui/Cargo.toml` 的 release profile 是 `panic = "abort"`，进程内 agent 的一次 panic 会结束整个 TUI。已定，`tui/` 改为 `panic = "unwind"`，加一个 panic hook：agent 的 panic 由它自己的 `catch_unwind` 收下，TUI 自己的 panic 仍恢复终端、写崩溃报告、结束进程（用户，2026-12-15）。
    - (d) 一致性测试：`tests/conformance/` 与 `PI_ACP_CONTRACT_COMMAND` 的契约测试只测 ACP 线协议，测不到进程内的路径。已定，直接做类型化 API（从 `zycode-acp` 抽出类型化会话服务，ACP 改为它的适配器），同一套场景经 ACP 适配器与进程内后端各跑一遍（用户，2026-12-15）。
-3. 桌面端（§3.3.1 的"进程内嵌 `pi-rust`"）是否同样直连：D6 只定了 TUI，桌面端没有定。
+3. 桌面端（§3.3.1 的"进程内嵌 `pi-rust`"）是否同样直连：D6 只定了 TUI。已定，不直连：Phase 3 不改 `zycode-daemon`，它仍用 `pi-rust` 的 ACP 子进程（用户，2026-12-15）。
 4. 代码现在没有变：`zypi` 进程内仍不创建 agent；`scripts/tui_baseline.toml` 的门禁（`deny_crates`、`deny_words`、`session_disk_reads`、`no_callers`）不变，接入直连的 PR 要同时重看它们。
 
 ---
