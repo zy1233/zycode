@@ -79,7 +79,7 @@ Q1 决定 TUI 调用 agent 的形状，Q2 和 Q3 的写法跟着它变；下面 
 
 已定，A2（用户，2026-12-15）：A1 的全部（权限决定者不变、`local.env` 不进环境变量、两条门禁、日志检查），再把 Sentry 与 Mixpanel 从 `zypi` 的依赖图里删掉。后果：
 
-- `pi-telemetry` 拆成两部分：本地日志（firehose、unified log、`tracing` 层）留下；向外发送的部分（Sentry、`pi-mixpanel`、OpenTelemetry 的远端导出）不再进 `pi-pager-bin`。
+- `pi-telemetry` 拆成两部分：本地日志（firehose、unified log、`tracing` 层）留下；向外发送的 Sentry 与 `pi-mixpanel` 不再进 `pi-pager-bin`。`pi-telemetry` 还带 OpenTelemetry 的 OTLP 导出（`opentelemetry-otlp`），它也能向外发送；用户的决定没有提到它，拆分时先查它在 `zypi` 里是否会启动，再问用户。
 - 新门禁：`deny_crates` 加 `sentry`、`pi-mixpanel`（以及拆出来的发送 crate），`zypi` 的依赖图里不得出现。
 - 运行时的 `SENTRY_DSN` 不再有作用；CHANGELOG 写明。
 - 这一拆分与接线无关，可以单独一个 PR，放在接线之前。
