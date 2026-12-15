@@ -169,7 +169,16 @@ Q1 决定 TUI 调用 agent 的形状；Q2 至 Q4 的方案按 C2 写。
 - **P3**：`tui/Cargo.toml` 的 `release` 与 `dev` profile 改 `panic = "unwind"`（`release-dist` 继承）。新模块 `pi_crash_handler::panic_policy`：`install_abort_on_panic()` 在 `main` 第一行包住 panic hook，不在 agent 保护范围里的 panic 先跑原来的 hook（终端恢复、打印），再 `abort`，崩溃处理器照旧在 `SIGABRT` 上写报告；`enter_agent_scope()` 是保护范围的标记（按线程计数），现在没有调用者，S5 再用。测试：主线程 panic 与 tokio 任务里的 panic 都以 `SIGABRT` 结束并留下崩溃报告；保护范围里的 panic 被 `catch_unwind` 接住，进程继续。大小与启动时间见下面的表。
 - **P4**：没有按原计划把 `local.env` 作为显式配置传给 `Agent`，而是新加 `zycode_core::env`：一个只读的覆盖层。`local.env` 的值是默认值（进程里有同名变量时不用），`--trust-project-extensions` 是强制值；`pi-rust` 读变量都经过它（API key、代理与 CA、`DEEPSEEK_API_BASE`、MCP 设置、`PATH`），bash 工具与 MCP stdio 子进程拿到它的值。这样改动小，进程内的 `zypi` 也不会把这些值放进自己的环境变量。`crates/` 里 agent 的代码不再调用 `set_var`（`zycode-daemon` 改 `PATH` 的一处在 daemon 进程里，不在 agent 里，没有动）。
 
-P3 的大小与启动时间：见 PR 描述（`cargo build --release -p pi-pager-bin`，同一台机器，同一份代码，只差 `panic`）。
+P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x86_64 云 VM，4 核，同一份代码 dd32936，只差 `panic`；启动时间是 `zypi --version` 20 次的平均）：
+
+| | `panic = "abort"` | `panic = "unwind"` | 差 |
+|---|---|---|---|
+| 二进制（不 strip） | 62.1 MB | 80.6 MB | +30% |
+| 二进制（strip） | 51.7 MB | 63.4 MB | +23% |
+| `zypi --version` | 23 ms | 23 ms | 0 |
+
+没有测 `release-dist`（thin LTO、`codegen-units = 1`），它的差可能不同；退出门禁要的 `release-dist` 对比留到 W2 前补。
+
 
 ### 6.2 类型化会话服务（Q1）
 
