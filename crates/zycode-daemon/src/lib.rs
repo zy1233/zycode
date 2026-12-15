@@ -696,6 +696,37 @@ impl DaemonState {
             .map_err(|e| RpcError::new(error_codes::ENGINE_ERROR, e.to_string()))
     }
 
+    /// The session's context, part by part (`X13`). `count` must be `None`, `"local"` or
+    /// `"provider"`. An agent that does not report it gives `METHOD_NOT_FOUND`.
+    pub async fn session_context(
+        &self,
+        session_id: &str,
+        count: Option<String>,
+    ) -> Result<Value, RpcError> {
+        if let Some(c) = count.as_deref()
+            && c != "local"
+            && c != "provider"
+        {
+            return Err(RpcError::new(
+                error_codes::INVALID_PARAMS,
+                format!("count must be \"local\" or \"provider\", not {c:?}"),
+            ));
+        }
+        let worker = self.clone_worker(session_id).await?;
+        worker.context_breakdown(count).await.map_err(|e| match e {
+            EngineError::Rpc { code, message } if code == error_codes::METHOD_NOT_FOUND => {
+                RpcError::new(
+                    error_codes::METHOD_NOT_FOUND,
+                    format!("this agent does not report its context part by part: {message}"),
+                )
+            }
+            EngineError::Rpc { code, message } if code == error_codes::INVALID_PARAMS => {
+                RpcError::new(error_codes::INVALID_PARAMS, message)
+            }
+            e => RpcError::new(error_codes::ENGINE_ERROR, e.to_string()),
+        })
+    }
+
     pub async fn history_page(
         &self,
         session_id: &str,

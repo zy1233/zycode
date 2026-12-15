@@ -10,8 +10,8 @@
  * - a legend row for each part that has tokens, then the free tokens;
  * - the stable prefix and a line that says how the parts were counted.
  *
- * The desktop app has a copy of this logic in `apps/zycode-app/src/ade/contextBreakdown.ts`. Keep the
- * two in step.
+ * The desktop app has a copy of this logic in `apps/zycode-app/src/ade/contextBreakdown.ts`, and the
+ * Agents window a markdown form in `crates/zycode-ahp/src/context_card.rs`. Keep the three in step.
  */
 
 /** Cells in the grid. Each one is 1% of the window. */

@@ -704,6 +704,24 @@ impl ZycodeClient {
             .to_owned())
     }
 
+    /// The session's context, part by part (ACP `X13`). `count` is `None` or `"local"` for the
+    /// local count, `"provider"` for the provider's count. Returns the agent's result as is.
+    /// An agent that does not report it gives a `METHOD_NOT_FOUND` RPC error.
+    pub async fn session_context(
+        &self,
+        session_id: &str,
+        count: Option<String>,
+    ) -> Result<Value, ClientError> {
+        self.raw_call(
+            methods::SESSION_CONTEXT,
+            serde_json::to_value(zycode_protocol::SessionContextRequest {
+                session_id: session_id.to_owned(),
+                count,
+            })?,
+        )
+        .await
+    }
+
     pub async fn cancel_btw(
         &self,
         session_id: &str,

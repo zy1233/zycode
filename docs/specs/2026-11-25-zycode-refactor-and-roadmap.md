@@ -351,6 +351,7 @@ flowchart TB
    - `zycode/daemon/sessions_changed`（通知，daemon → 客户端，2026-12-12 加）：一个会话在 daemon 里打开（`session/create`、`session/load` 打开了新的）或离开（`session/close`、`session/delete`）时，daemon 发给每一条已经握手的 `zycode/*` 连接（IPC 与 WebSocket，本机与远程都发），不管是哪个客户端做的：`{ session_id, change: "added" | "removed" }`。客户端据此刷新会话列表。没有握手的连接收不到。原因：用户在 Windows 上实测，聊天网关（daemon 后端）开的会话，桌面端要点 Refresh 才看得到。测试：`crates/zycode-client/tests/sessions_changed.rs`；桌面端 `apps/zycode-app/App.test.tsx` 的 ADE E2E 11。
    - `zycode/daemon/attach` & `detach`：订阅指定 `session_id` 的实时事件流，携带 `last_epoch` 与 `after_seq` 参数实现增量续传或 `gap: true` 快照重同步（详见 §3.2.3）。
    - `zycode/session/steer` & `zycode/session/btw`：原样透传 `X9`/`X10` 的 `steer` 引导与 `/btw` 侧边问答语义。
+   - `zycode/session/context`（2026-12-15 加）：把 `X13` 的 `pi/session/context`（上下文分项统计）原样转给会话的 agent（两个引擎都可以），参数 `{ session_id, count? }`，`count` 只能是 `local` 或 `provider`，别的值得到 `-32602`；agent 不支持时得到 `-32601`。结果是 agent 的结果，不改。远程客户端不能调用。桌面端和 Agents 窗口用它显示详细用量卡（[上下文分项设计](2026-12-12-context-breakdown.md) §4.1）。测试：`crates/zycode-client/tests/client_daemon_e2e.rs`、`pi_rust_engine_e2e.rs`。
    - `zycode/workspace/*`：注册/移除项目目录、创建/列出/合并/清理 Git Worktree、获取工作区状态/Diff、执行 Stage/Commit/Push（**全部 git 相关操作受 §3.2.4 Project Trust 门控**）。
    - `zycode/approval/respond`：跨端审批仲裁——Desktop 与 Mobile 同时在线时，任一端响应即原子消费并广播 `approval_resolved`。
    - `zycode/config/*`：结构化读写模型列表、Thinking 默认等级、权限模式、MCP Servers、Skills、Project Trust、引擎选择（`python` / `rust`）与脱敏密钥状态。

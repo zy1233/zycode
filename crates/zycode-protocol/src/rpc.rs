@@ -55,6 +55,8 @@ pub mod methods {
     pub const SESSION_PROMPT: &str = "zycode/session/prompt";
     pub const SESSION_CANCEL: &str = "zycode/session/cancel";
     pub const SESSION_COMPACT: &str = "zycode/session/compact";
+    /// The session's context, part by part (ACP `X13`, `pi/session/context`).
+    pub const SESSION_CONTEXT: &str = "zycode/session/context";
     pub const SESSION_STEER: &str = "zycode/session/steer";
     pub const SESSION_BTW: &str = "zycode/session/btw";
     pub const SESSION_BTW_CANCEL: &str = "zycode/session/btw_cancel";

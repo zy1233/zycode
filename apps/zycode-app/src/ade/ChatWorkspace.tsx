@@ -1,7 +1,8 @@
 import { List, Scroll, signal, Text, View } from "nsh";
 import { Button, Collapsible, Input, TextView } from "nsh/base";
+import type { ContextCardView } from "./contextBreakdown";
 import { OnboardingBanner } from "./SetupWizard";
-import type { AdeStore } from "./store";
+import type { AdeStore, ContextCardState } from "./store";
 import type {
   CommittedMessage,
   FileDiff,
@@ -38,6 +39,116 @@ function formatFileDiffPatch(d: FileDiff): string {
 
 function isProjectTrustApproval(ap: PendingApproval): boolean {
   return ap.kind === "project_trust" || ap.tool_name === "project_trust";
+}
+
+/** Grid colour of a part kind (Tailwind palette; the legend uses the same). */
+function contextCellClass(kind: string | null): string {
+  switch (kind) {
+    case null:
+      return "bg-muted";
+    case "system_prompt":
+      return "bg-zinc-500";
+    case "context_files":
+      return "bg-sky-500";
+    case "skills":
+      return "bg-fuchsia-500";
+    case "tool_definitions":
+      return "bg-indigo-500";
+    case "user_messages":
+      return "bg-emerald-500";
+    case "assistant_text":
+      return "bg-amber-500";
+    case "reasoning":
+      return "bg-violet-400";
+    case "tool_calls":
+      return "bg-orange-500";
+    case "tool_results":
+      return "bg-rose-500";
+    case "summaries":
+      return "bg-teal-500";
+    default:
+      return "bg-stone-400";
+  }
+}
+
+/** The detailed usage card (`/context`): a grid of 100 cells, a legend, and how it was counted. */
+function ContextCardBody(props: { card: ContextCardView }) {
+  const card = props.card;
+  const rows: (string | null)[][] = [];
+  for (let r = 0; r < 10; r++) rows.push(card.cells.slice(r * 10, r * 10 + 10));
+  return (
+    <View class="gap-2">
+      <Text testID="context-card-header" selectable class="text-xs font-medium text-foreground">
+        {card.header}
+      </Text>
+      <View testID="context-card-grid" class="gap-0.5 self-start">
+        {rows.map((row) => (
+          <View class="flex-row gap-0.5">
+            {row.map((kind) => (
+              <View class={`h-2.5 w-2.5 rounded-sm ${contextCellClass(kind)}`} />
+            ))}
+          </View>
+        ))}
+      </View>
+      <View testID="context-card-legend" class="gap-1">
+        {card.rows.map((row) => (
+          <View class="flex-row items-center gap-2">
+            <View
+              class={`h-2.5 w-2.5 rounded-sm ${contextCellClass(row.kind === "free" ? null : row.kind)}`}
+            />
+            <Text class="flex-1 text-xs text-foreground">
+              {row.detail ? `${row.label} (${row.detail})` : row.label}
+            </Text>
+            <Text class="text-xs text-foreground">{`${row.tokens} tokens`}</Text>
+            <Text class="w-12 text-right text-xs text-muted-foreground">
+              {row.share ? `(${row.share})` : ""}
+            </Text>
+          </View>
+        ))}
+      </View>
+      {card.prefix ? (
+        <Text selectable class="text-xs text-muted-foreground">
+          {card.prefix}
+        </Text>
+      ) : null}
+      <Text testID="context-card-counter" selectable class="text-xs text-muted-foreground">
+        {card.counter}
+      </Text>
+    </View>
+  );
+}
+
+function ContextCardPanel(props: { state: ContextCardState; onClose: () => void }) {
+  const st = props.state;
+  return (
+    <View
+      testID="context-card"
+      class="mx-5 mt-3 w-full max-w-3xl self-center gap-2 rounded-lg border border-border bg-card px-4 py-3"
+    >
+      <View class="flex-row items-center justify-between gap-2">
+        <Text role="header" accessibilityLevel={2} class="text-sm font-semibold text-foreground">
+          {st.count === "provider" ? "Context (the provider's count)" : "Context"}
+        </Text>
+        <Button
+          testID="context-card-close-btn"
+          accessibilityLabel="Close the context card"
+          onPress={props.onClose}
+          class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Text class="text-xs font-medium text-foreground">Close</Text>
+        </Button>
+      </View>
+      {st.loading ? (
+        <Text class="text-xs text-muted-foreground">Reading the context…</Text>
+      ) : st.card ? (
+        <ContextCardBody card={st.card} />
+      ) : (
+        <Text testID="context-card-notice" selectable class="text-xs text-muted-foreground">
+          {st.notice ?? ""}
+        </Text>
+      )}
+    </View>
+  );
 }
 
 function NoticeCard(props: { text: () => string; testID: string }) {
@@ -251,6 +362,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     const base = [
       ...(snap()?.session_meta.commands ?? []),
       { name: "compact", description: "Summarize older turns to free context space" },
+      { name: "context", description: "Show the context, part by part (/context exact: the provider's count)" },
       { name: "btw", description: "Ask a read-only side question" },
     ];
     const seen = new Set<string>();
@@ -277,11 +389,19 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     }
   };
 
+  const agentCommand = (name: string) =>
+    (snap()?.session_meta.commands ?? []).some((c) => c.name.replace(/^\//, "") === name);
+
   const applySlashCommand = (name: string) => {
     const clean = name.replace(/^\//, "");
     if (clean === "compact") {
       draft.set("");
       void store.compactActiveSession();
+      return;
+    }
+    if (clean === "context" && !agentCommand("context")) {
+      draft.set("");
+      void store.showContext("local");
       return;
     }
     draft.set(`/${clean} `);
@@ -393,9 +513,17 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
             <View class="flex-row flex-wrap items-center gap-2">
               {snap() ? (
-                <Text testID="chat-context-usage" class="text-xs text-muted-foreground">
-                  {contextMeterText()}
-                </Text>
+                <View
+                  testID="chat-context-btn"
+                  role="button"
+                  accessibilityLabel="Show the context, part by part"
+                  onPress={() => void store.showContext("local")}
+                  class="rounded px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Text testID="chat-context-usage" class="text-xs text-muted-foreground">
+                    {contextMeterText()}
+                  </Text>
+                </View>
               ) : null}
               {snap() && !isBusy() ? (
                 <Button
@@ -495,6 +623,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             </View>
           ) : null}
         </View>
+
+        {/* Detailed usage card (`/context`, ACP X13) of the active session */}
+        {store.contextCard() && store.contextCard()!.sessionId === store.activeSessionId() ? (
+          <ContextCardPanel state={store.contextCard()!} onClose={() => store.closeContextCard()} />
+        ) : null}
 
         {/* Protocol Version Mismatch Force-Drain Banner */}
         {store.protocolMismatch() ? (

@@ -220,6 +220,16 @@ pub struct CompactSessionRequest {
     pub instructions: Option<String>,
 }
 
+/// `zycode/session/context` request: the session's context, part by part (ACP `X13`).
+/// `count` is `None` or `"local"` for the local count, `"provider"` for the provider's count.
+/// The result is the agent's `pi/session/context` result, unchanged.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionContextRequest {
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<String>,
+}
+
 /// `zycode/session/steer` (`X9`) request.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SteerRequest {

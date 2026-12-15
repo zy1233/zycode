@@ -942,13 +942,15 @@ async fn ahp_h1_settings_models_commands_files_and_dispose() {
 
     // Slash commands: `/` and the start of a name, before the cursor (UTF-16 offsets).
     let complete = |text: &str, offset: usize| json!({ "channel": chat, "kind": "userMessage", "text": text, "offset": offset });
+    // The agent's commands, then the daemon's own `/context` (the usage card).
     let items = c.call("completions", complete("/co", 3)).await.unwrap()["items"].clone();
-    assert_eq!(items.as_array().unwrap().len(), 1);
+    assert_eq!(items.as_array().unwrap().len(), 2);
     assert_eq!(items[0]["insertText"], "/compact ");
     assert_eq!(items[0]["rangeEnd"], 3);
     assert_eq!(items[0]["attachment"]["type"], "simple");
+    assert_eq!(items[1]["insertText"], "/context ");
     let all = c.call("completions", complete("/", 1)).await.unwrap();
-    assert_eq!(all["items"].as_array().unwrap().len(), 2);
+    assert_eq!(all["items"].as_array().unwrap().len(), 3);
     let none = c
         .call("completions", complete("hello /co", 9))
         .await
@@ -1909,6 +1911,93 @@ async fn ahp_h3_trust_prompt_for_an_untrusted_folder() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(!gate.is_trusted(&project));
+    server.shutdown().await;
+}
+
+/// `/context` and `/context exact` answer with the usage card; the prompt does not go to
+/// the agent (ACP `X13` through `zycode/session/context`).
+#[tokio::test]
+async fn ahp_context_command_answers_with_the_usage_card() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = "ahp-session:/ctx-card";
+    let chat = "ahp-chat:/ctx-card";
+    let (server, _home, mut a) = trusted_server_with_session(&tmp, session).await;
+    a.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    let card_of = |seen: &[Value]| -> String {
+        let parts: Vec<&Value> = seen
+            .iter()
+            .filter(|e| e["action"]["type"] == "chat/responsePart")
+            .collect();
+        assert_eq!(parts.len(), 1, "one markdown part: {seen:?}");
+        assert_eq!(parts[0]["action"]["part"]["kind"], "markdown");
+        parts[0]["action"]["part"]["content"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    a.dispatch(chat, turn_started("c1", "/context")).await;
+    let seen = a.actions_until("chat/turnComplete").await;
+    let card = card_of(&seen);
+    assert!(
+        card.starts_with("**Context**: 12.0k / 200k tokens (6.00%)"),
+        "{card}"
+    );
+    assert!(card.contains("| Part | Tokens | Share |"), "{card}");
+    assert!(
+        card.contains("Tool definitions (12 tools) | 3.4k | 34% |"),
+        "{card}"
+    );
+    assert!(
+        card.contains("No tokenizer is known for this model"),
+        "{card}"
+    );
+    assert!(
+        !seen.iter().any(|e| e["action"]["type"] == "chat/delta"),
+        "the agent did not answer: {seen:?}"
+    );
+
+    a.dispatch(chat, turn_started("c2", "/context exact")).await;
+    let card = card_of(&a.actions_until("chat/turnComplete").await);
+    assert!(
+        card.starts_with("**Context (the provider's count)**"),
+        "{card}"
+    );
+    assert!(
+        card.contains("the provider's count, part by part"),
+        "{card}"
+    );
+
+    a.dispatch(chat, turn_started("c3", "/context now")).await;
+    let card = card_of(&a.actions_until("chat/turnComplete").await);
+    assert_eq!(
+        card,
+        "Usage: /context, or /context exact for the provider's count."
+    );
+
+    // The chat goes on: the next message goes to the agent.
+    a.dispatch(chat, turn_started("c4", "hello")).await;
+    let seen = a.actions_until("chat/turnComplete").await;
+    assert!(
+        seen.iter()
+            .any(|e| e["action"]["type"] == "chat/responsePart")
+    );
+    let history = server
+        .state()
+        .get_session_bus("ctx-card")
+        .await
+        .unwrap()
+        .snapshot()
+        .await
+        .committed_messages;
+    assert!(
+        history
+            .iter()
+            .all(|m| !serde_json::to_string(m).unwrap().contains("/context")),
+        "no /context prompt reached the agent: {history:?}"
+    );
     server.shutdown().await;
 }
 

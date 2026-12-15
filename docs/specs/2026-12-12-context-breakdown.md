@@ -1,7 +1,7 @@
 # The context, part by part (`pi/session/context`)
 
 > Date: 2026-12-12.
-> Status: **built** in the Python agent, `pi-rust` and `zypi`. VS Code and the desktop app do not use it yet. Real token counts (section 7) added on 2026-12-12.
+> Status: **built** in the Python agent, `pi-rust` and `zypi`. Real token counts (section 7) added on 2026-12-12. VS Code, `zycode-daemon`, the desktop app and the VS Code Agents window added on 2026-12-15 (section 4.1).
 > Reason: the owner asked for more than one number for the context: a click on it shows, in the style of a heatmap, how much of the context each part takes.
 > Related: `docs/specs/2026-11-13-agent-context-usage.md` (the total, `usage_update`); `docs/specs/2026-11-05-acp-extension-registry.md` X13 (the wire item); the inference observability plan (branch `docs/inference-observability-plan`, `docs/specs/2026-12-12-inference-observability-plan.md`), tasks 4.4 and 4.5.
 
@@ -57,6 +57,15 @@ Without a tokenizer the parts are estimates. 4 characters for 1 token is too low
 
 An agent that does not announce `contextBreakdown` gets one line: this agent does not report its context part by part.
 
+### 4.1 VS Code, the daemon, the desktop app and the Agents window (2026-12-15)
+
+The other clients show the same card as `zypi`: the same grid of 100 cells, legend, stable prefix and counting line, with the same texts. The logic is in `vscode/src/core/context-breakdown.ts`, with a copy in `apps/zycode-app/src/ade/contextBreakdown.ts`, and a markdown form in `crates/zycode-ahp/src/context_card.rs`. Keep the three in step with `scrollback/blocks/context_breakdown.rs`.
+
+- **VS Code chat.** `/context`, `/context exact` and a click on the Context row of the status line send the request (`AcpConnection.contextBreakdown`, `ChatController.showContext`). The card is a transcript item; the webview draws the grid in the colors of the VS Code theme. The command and the click are there only when the agent announces `contextBreakdown`; an agent command named `context` wins.
+- **`zycode-daemon`.** The daemon method `zycode/session/context` (`{"session_id", "count"?}`) forwards the request to the session's agent, with either engine, and returns the agent's result unchanged. A `count` other than `local` or `provider` is refused with `-32602`. An agent without the request gives `-32601` (`METHOD_NOT_FOUND`). The mock engine answers with fixed numbers. Remote clients (the chat gateway) may not call it. `zycode-client`: `ZycodeClient::session_context`.
+- **Desktop app.** `/context`, `/context exact` and a press on the context meter in the chat header show the card in a panel under the header (`store.showContext`, `ContextCardPanel`). The request goes through the daemon.
+- **VS Code Agents window (AHP).** The window draws only chat parts, so the daemon answers a user message `/context` or `/context exact` itself, in the turn that the client started: one markdown part with a grid of colored squares and a table, then the turn ends. The message does not go to the agent. Slash completions offer `/context`. An agent command named `context` wins.
+
 ## 5. Use by the inference observability plan
 
 The plan has two tasks that read the same data:
@@ -68,7 +77,8 @@ Neither task is built here.
 
 ## 6. Not done
 
-- VS Code and the desktop app (through `zycode-daemon`) do not send the request yet.
+- The card in the Agents window is not kept: the window shows it again after a reconnect only while the host still has the turn, because the agent's history does not hold it. The desktop panel shows the latest card only.
+- **Not verified (section 4.1):** the desktop app and the VS Code webview were not run where the change was written (no `nsh`, no Chrome); their tests run in CI. A real VS Code Agents window was not tried; the AHP endpoint tests drive the host as the window does. The daemon on Windows and macOS (named pipe) was not tried.
 - MCP tools in the Python agent are counted with the other active tools; the request does not show them as a separate part.
 - **Not verified:** `zypi` in a real terminal.
 - **Not verified (section 7):** a download from Hugging Face (the place where the change was written cannot reach it), so the real tokenizer files were not loaded; a live Anthropic `count_tokens` call. The tests use a small tokenizer of the repository and fake servers.

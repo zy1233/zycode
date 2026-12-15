@@ -7,6 +7,11 @@
 //    - RM-1 authoritative HITL Approval Center (full payload inspection + allow_once single-winner).
 import { describe, expect, open, test } from "nsh/test";
 import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
+import {
+  buildContextCard,
+  parseContextArgument,
+  parseContextBreakdown,
+} from "./src/ade/contextBreakdown";
 import { APP_FONT_FAMILIES } from "./src/ade/fonts";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
@@ -926,6 +931,116 @@ describe("Sessions that another client opens (zycode/daemon/sessions_changed)", 
       } finally {
         other.disconnect();
         // Cleanly drain & stop the test sandbox daemon.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    40000,
+  );
+});
+
+describe("Detailed usage card (/context, ACP X13 through zycode/session/context)", () => {
+  test("the card logic: grid, legend, notes and the /context argument", () => {
+    const raw = {
+      sessionId: "s1",
+      counter: { method: "tokenizer", tokenizer: "o200k" },
+      parts: [
+        { kind: "system_prompt", tokens: 3000, method: "tokenizer" },
+        { kind: "context_files", tokens: 1000, count: 2, method: "tokenizer" },
+        { kind: "tool_definitions", tokens: 4000, count: 1, method: "tokenizer" },
+        { kind: "user_messages", tokens: 2000, count: 3, method: "estimate" },
+        { kind: "reasoning", tokens: 0, method: "tokenizer" },
+      ],
+      estimatedTokens: 10000,
+      prefixTokens: 8000,
+      used: 50000,
+      size: 200000,
+    };
+    const parsed = parseContextBreakdown(raw);
+    expect(parsed).toBeDefined();
+    const card = buildContextCard(parsed!, "local");
+    expect(card.header).toBe("50.0k / 200k tokens (25.00%)");
+    expect(card.cells.length).toBe(100);
+    expect(card.cells.filter((c) => c === null).length).toBe(75);
+    expect(card.cells.filter((c) => c === "system_prompt").length).toBe(8);
+    expect(card.rows.map((r) => r.label)).toEqual([
+      "System prompt",
+      "Project files",
+      "Tool definitions",
+      "Your messages",
+      "Free",
+    ]);
+    expect(card.rows[3]!.tokens).toBe("~2.0k");
+    expect(card.rows[4]!.tokens).toBe("150k");
+    expect(card.counter).toContain("Parts with ~ are estimates (images).");
+    expect(card.counter).toContain("The total is the provider's count.");
+    expect(parseContextBreakdown({ sessionId: "s1" })).toBeUndefined();
+    expect(parseContextArgument("")).toBe("local");
+    expect(parseContextArgument("exact")).toBe("provider");
+    expect(typeof parseContextArgument("now")).toBe("object");
+  });
+
+  test(
+    "ADE E2E 12: /context, a press on the context meter and /context exact show the usage card",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+
+        // `/context`: the mock engine's breakdown (12.0k of a 200k window).
+        await app.type("id:chat-composer", "/context");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(() => app.shows("id:context-card"), { timeout: 10000 });
+        await app.waitUntil(
+          () => app.texts().some((t) => t === "12.0k / 200k tokens (6.00%)"),
+          { timeout: 10000 },
+        );
+        expect(app.texts()).toContain("Tool definitions (12 tools)");
+        expect(app.texts()).toContain("3.4k tokens");
+        expect(app.texts().some((t) => t.startsWith("Part sizes are estimates"))).toBe(true);
+        // The command did not go to the agent.
+        expect(app.texts().some((t) => t.includes("mock-echo: /context"))).toBe(false);
+
+        // Close it; a press on the context meter shows it again.
+        await app.press("id:context-card-close-btn");
+        await app.waitUntil(() => !app.shows("id:context-card"), { timeout: 5000 });
+        await app.press("id:chat-context-btn");
+        await app.waitUntil(() => app.shows("id:context-card"), { timeout: 10000 });
+
+        // `/context exact`: the provider's count.
+        await app.type("id:chat-composer", "/context exact");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t === "Context (the provider's count)"),
+          { timeout: 10000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("Part sizes: the provider's count")),
+          { timeout: 10000 },
+        );
+
+        // An unknown argument shows how to ask.
+        await app.type("id:chat-composer", "/context please");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(
+          () =>
+            app.texts().some((t) => t.startsWith("Usage: /context, or /context exact")),
+          { timeout: 5000 },
+        );
+      } finally {
         await app.press("id:nav-ade-settings");
         await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
         await app.press("id:settings-force-drain-btn");

@@ -359,6 +359,16 @@ impl SessionWorker {
         }
     }
 
+    /// The session's context, part by part (`X13`, `pi/session/context`). `count` is `None`
+    /// or `"local"` for the local count, `"provider"` for the provider's count. The result is
+    /// the agent's result, unchanged.
+    pub async fn context_breakdown(&self, count: Option<String>) -> Result<Value, EngineError> {
+        match self {
+            Self::Python(w) => w.context_breakdown(count).await,
+            Self::Mock(w) => w.context_breakdown(count).await,
+        }
+    }
+
     pub async fn set_permission_mode(&self, mode: String) -> Result<String, EngineError> {
         match self {
             Self::Python(w) => w.set_permission_mode(mode).await,
@@ -1359,6 +1369,15 @@ impl PythonAcpWorker {
             None => "/compact".to_owned(),
         };
         self.submit_prompt(cmd, None).await
+    }
+
+    /// `_pi/session/context` (register `X13`). An agent without it answers -32601.
+    pub async fn context_breakdown(&self, count: Option<String>) -> Result<Value, EngineError> {
+        let mut params = json!({ "sessionId": self.session_id });
+        if let Some(count) = count {
+            params["count"] = Value::String(count);
+        }
+        self.request("_pi/session/context", params).await
     }
 }
 
@@ -2800,6 +2819,56 @@ impl MockWorker {
         };
         self.submit_prompt(cmd, None).await
     }
+
+    /// A fixed breakdown in the `X13` shape, so clients and tests can draw the usage card.
+    /// `provider` answers with the provider's count; anything else with the local estimate.
+    pub async fn context_breakdown(&self, count: Option<String>) -> Result<Value, EngineError> {
+        let session_id = self.bus.snapshot().await.session_meta.session_id;
+        Ok(mock_context_breakdown(&session_id, count.as_deref()))
+    }
+}
+
+/// The mock engine's answer to `pi/session/context` (`X13`).
+pub(crate) fn mock_context_breakdown(session_id: &str, count: Option<&str>) -> Value {
+    let provider = count == Some("provider");
+    let method = if provider { "provider" } else { "estimate" };
+    let counter = if provider {
+        json!({ "method": "provider" })
+    } else {
+        json!({ "method": "estimate", "note": "no_tokenizer" })
+    };
+    let parts = [
+        ("system_prompt", 1200, None),
+        ("context_files", 900, Some(1)),
+        ("skills", 500, Some(3)),
+        ("tool_definitions", 3400, Some(12)),
+        ("user_messages", 1000, Some(3)),
+        ("assistant_text", 1500, None),
+        ("reasoning", 0, None),
+        ("tool_calls", 500, Some(2)),
+        ("tool_results", 1000, Some(2)),
+        ("summaries", 0, Some(0)),
+    ];
+    let parts: Vec<Value> = parts
+        .iter()
+        .map(|(kind, tokens, count)| {
+            let mut part = json!({ "kind": kind, "tokens": tokens, "method": method });
+            if let Some(count) = count {
+                part["count"] = json!(count);
+            }
+            part
+        })
+        .collect();
+    json!({
+        "sessionId": session_id,
+        "estimator": "chars/4",
+        "counter": counter,
+        "parts": parts,
+        "estimatedTokens": 10000,
+        "prefixTokens": 6000,
+        "used": 12000,
+        "size": 200000,
+    })
 }
 
 #[cfg(test)]

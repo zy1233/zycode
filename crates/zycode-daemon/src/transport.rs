@@ -22,11 +22,11 @@ use zycode_protocol::{
     CompactSessionRequest, CreateSessionRequest, CreateSessionResponse, DaemonStatusResponse,
     DrainAndRestartRequest, DrainAndRestartResponse, HandoffOpenRequest, HandshakeRequest,
     HandshakeResponse, HistoryPageRequest, McpServerConfig, PROTOCOL_VERSION, PendingApproval,
-    PromptRequest, RpcError, RpcNotification, RpcRequest, RpcResponse, SkillsConfigSummary,
-    SteerRequest, WorkspaceCreatePrRequest, WorkspaceListFilesRequest, WorkspaceRevertRequest,
-    collect_referenced_secret_envs, discover_skills_metadata, error_codes, inspect_agent_config,
-    inspect_agent_config_document, load_user_mcp_servers, methods, protocol_versions_compatible,
-    save_agent_config_update, save_user_mcp_servers,
+    PromptRequest, RpcError, RpcNotification, RpcRequest, RpcResponse, SessionContextRequest,
+    SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest, WorkspaceListFilesRequest,
+    WorkspaceRevertRequest, collect_referenced_secret_envs, discover_skills_metadata, error_codes,
+    inspect_agent_config, inspect_agent_config_document, load_user_mcp_servers, methods,
+    protocol_versions_compatible, save_agent_config_update, save_user_mcp_servers,
 };
 
 use crate::DaemonState;
@@ -735,6 +735,13 @@ async fn dispatch_authenticated(
                 .compact_session(&parsed.session_id, parsed.instructions)
                 .await?;
             Ok(json!({ "session_id": parsed.session_id, "stop_reason": stop_reason }))
+        }
+
+        methods::SESSION_CONTEXT => {
+            let parsed: SessionContextRequest = parse_params(req.params)?;
+            state
+                .session_context(&parsed.session_id, parsed.count)
+                .await
         }
 
         methods::SESSION_STEER => {

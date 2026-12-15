@@ -11,6 +11,7 @@
 //! Design: `docs/specs/2026-12-05-ahp-host-design.md`.
 
 pub mod config;
+pub mod context_card;
 pub mod projection;
 pub mod root;
 

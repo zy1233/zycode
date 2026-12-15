@@ -790,6 +790,32 @@ impl SessionProjection {
         out
     }
 
+    /// End a turn that a client started with an answer that the daemon wrote itself (the
+    /// `/context` card): one markdown part, then the turn is complete. The prompt never went
+    /// to the agent, so no daemon event ends this turn.
+    pub fn answer_client_turn(&mut self, markdown: &str, now_ms: u64) -> Vec<Emitted> {
+        let Some(turn) = self.turn.as_ref() else {
+            return Vec::new();
+        };
+        let id = turn.id.clone();
+        let duration = now_ms.saturating_sub(turn.started_ms);
+        let part_id = self.next_part_id("md");
+        let mut out = self.emit_chat(json!({
+            "type": "chat/responsePart", "turnId": id,
+            "part": { "kind": "markdown", "id": part_id, "content": markdown },
+        }));
+        out.extend(self.emit_chat(json!({
+            "type": "chat/turnComplete",
+            "turnId": id,
+            "duration": duration,
+        })));
+        self.turn = None;
+        if !out.is_empty() {
+            out.extend(self.sync_chat_summary());
+        }
+        out
+    }
+
     /// Start the next turn from a pending message, when the chat is idle: a steering
     /// message that a turn did not use comes first, then the queued messages in order.
     /// The caller broadcasts the actions and performs the effect (a prompt).

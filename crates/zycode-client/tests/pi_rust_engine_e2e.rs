@@ -188,6 +188,18 @@ async fn the_daemon_drives_pi_rust_and_pi_python_continues_the_chat() {
     assert!(btw.error.is_none());
     assert!(!btw.text.is_empty());
 
+    // X13 through the daemon: the context, part by part.
+    let context = client
+        .session_context(&created.session_id, None)
+        .await
+        .expect("context on pi-rust");
+    assert_eq!(context["sessionId"], created.session_id.as_str());
+    assert!(
+        context["parts"].as_array().is_some_and(|p| !p.is_empty()),
+        "{context}"
+    );
+    assert!(context["counter"]["method"].is_string(), "{context}");
+
     drop(client);
     server.shutdown().await;
 
@@ -240,6 +252,14 @@ async fn the_daemon_drives_pi_rust_and_pi_python_continues_the_chat() {
         .await
         .expect("a prompt on pi-python");
     assert_eq!(stop, "end_turn");
+    let context = client
+        .session_context(&created.session_id, None)
+        .await
+        .expect("context on pi-python");
+    assert!(
+        context["parts"].as_array().is_some_and(|p| !p.is_empty()),
+        "{context}"
+    );
 
     drop(client);
     server.shutdown().await;

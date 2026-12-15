@@ -4,6 +4,14 @@
 import { batch, Clipboard, platform, setColorScheme, signal, Storage } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
+import {
+  buildContextCard,
+  CONTEXT_UNSUPPORTED,
+  type ContextCardView,
+  type CountMode,
+  parseContextArgument,
+  parseContextBreakdown,
+} from "./contextBreakdown";
 import type {
   AdeTab,
   AgentConfigDocument,
@@ -79,6 +87,15 @@ export interface ConnectParams {
   idleTimeoutSecs?: number;
 }
 
+/** The usage card of one session: loading, the card, or a line that says why there is none. */
+export interface ContextCardState {
+  sessionId: string;
+  count: CountMode;
+  loading: boolean;
+  card?: ContextCardView;
+  notice?: string;
+}
+
 export function createAdeStore() {
   const native = new ZycodeNativeClient();
 
@@ -141,6 +158,8 @@ export function createAdeStore() {
   const btwOpen = signal(false);
   const btwTurns = signal<BtwTurn[]>([]);
   const btwBusy = signal(false);
+  /** The detailed usage card (`/context`) of a session, or a line when there is none. */
+  const contextCard = signal<ContextCardState | null>(null);
   const lastSteerStatus = signal<string | null>(null);
   const sessionError = signal<string | null>(null);
   const handoffMessage = signal<string | null>(null);
@@ -1119,6 +1138,46 @@ export function createAdeStore() {
     }
   };
 
+  /**
+   * Shows the detailed usage card of the active session (`/context`, `/context exact`, or a
+   * press on the context meter). The daemon forwards it to the agent (ACP X13).
+   */
+  const showContext = async (count: CountMode = "local") => {
+    const sid = activeSessionId();
+    if (!connected() || !sid) return;
+    contextCard.set({ sessionId: sid, count, loading: true });
+    let state: ContextCardState;
+    try {
+      const raw = await native.sessionContext(sid, count === "provider" ? "provider" : null);
+      const parsed = parseContextBreakdown(JSON.parse(raw) as unknown);
+      state = parsed
+        ? { sessionId: sid, count, loading: false, card: buildContextCard(parsed, count) }
+        : {
+            sessionId: sid,
+            count,
+            loading: false,
+            notice: "The agent sent a context report that zycode cannot read.",
+          };
+    } catch (err) {
+      const msg = errorMessage(err);
+      state = {
+        sessionId: sid,
+        count,
+        loading: false,
+        notice: msg.includes("[code=-32601 ")
+          ? CONTEXT_UNSUPPORTED
+          : `Could not read the context: ${msg}`,
+      };
+    }
+    // A later request, or a close, wins.
+    const current = contextCard();
+    if (current && current.sessionId === sid && current.count === count && current.loading) {
+      contextCard.set(state);
+    }
+  };
+
+  const closeContextCard = () => contextCard.set(null);
+
   let activeBtwId: string | null = null;
 
   const askBtw = async (question: string) => {
@@ -1185,6 +1244,22 @@ export function createAdeStore() {
 
     if (trimmed.startsWith("/btw ") && attachments.length === 0) {
       await askBtw(trimmed.slice(5));
+      return;
+    }
+
+    const contextCommand = /^\/context(?:\s+([\s\S]*))?$/.exec(trimmed);
+    // An agent command of the same name wins.
+    const agentHasContext = (snapshots()[activeSessionId() ?? ""]?.session_meta.commands ?? []).some(
+      (c) => c.name.replace(/^\//, "") === "context",
+    );
+    if (contextCommand && attachments.length === 0 && !agentHasContext) {
+      const mode = parseContextArgument(contextCommand[1] ?? "");
+      if (typeof mode === "string") {
+        await showContext(mode);
+      } else {
+        const sid = activeSessionId();
+        if (sid) contextCard.set({ sessionId: sid, count: "local", loading: false, notice: mode.error });
+      }
       return;
     }
 
@@ -1821,6 +1896,9 @@ export function createAdeStore() {
     btwOpen,
     btwTurns,
     btwBusy,
+    contextCard,
+    showContext,
+    closeContextCard,
     lastSteerStatus,
     sessionError,
     handoffMessage,

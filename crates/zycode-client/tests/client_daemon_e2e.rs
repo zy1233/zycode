@@ -1030,6 +1030,29 @@ async fn e2e_new_rpcs_history_compact_config_secrets_mcp_skills_and_workspace() 
         .expect("compact");
     assert_eq!(compact_stop, "end_turn");
 
+    // The context, part by part (ACP X13), forwarded to the engine.
+    let local = client
+        .session_context(&created.session_id, None)
+        .await
+        .expect("context");
+    assert_eq!(local["sessionId"], created.session_id.as_str());
+    assert_eq!(local["counter"]["method"], "estimate");
+    assert_eq!(local["parts"].as_array().map(Vec::len), Some(10));
+    assert_eq!(local["size"], 200000);
+    let provider = client
+        .session_context(&created.session_id, Some("provider".into()))
+        .await
+        .expect("context, provider count");
+    assert_eq!(provider["counter"]["method"], "provider");
+    match client
+        .session_context(&created.session_id, Some("exact".into()))
+        .await
+        .expect_err("an unknown count is refused")
+    {
+        ClientError::Rpc(rpc) => assert_eq!(rpc.code, error_codes::INVALID_PARAMS),
+        other => panic!("unexpected error: {other:?}"),
+    }
+
     // 4. Pure-FS workspace_list_files even when untrusted
     let files = client
         .workspace_list_files(&repo, Some("README".into()), Some(20))

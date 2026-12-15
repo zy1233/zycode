@@ -204,6 +204,7 @@ example `bash`) to `tool_call`; the daemon reads it and falls back to
 | `subscribe(ahp-session:/…, ahp-chat:/…)` | `SessionBus::attach` from the snapshot |
 | `chat/turnStarted` (client) | `zycode/session/prompt` |
 | `chat/turnStarted` while a turn runs | rejected |
+| `chat/turnStarted` (client) with the text `/context` or `/context exact` | `zycode/session/context`; the host answers with a markdown part (the usage card) and ends the turn. The message does not go to the agent. An agent command named `context` wins (2026-12-15, [context breakdown](2026-12-12-context-breakdown.md) section 4.1) |
 | `chat/pendingMessageSet` (steering) while a turn runs | `zycode/session/steer` (decision D4, section 16) |
 | `chat/pendingMessageSet` (queued), or any pending message while the chat is idle | the next turn: the host sends `chat/turnStarted` with `queuedMessageId`, then the prompt (section 16) |
 | `chat/turnCancelled` (client) | `zycode/session/cancel` |

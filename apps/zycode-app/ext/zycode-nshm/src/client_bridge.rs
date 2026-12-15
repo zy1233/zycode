@@ -1489,6 +1489,20 @@ impl ZycodeNativeClient {
         run_on_rt(async move { client.compact_session(&session_id, instructions).await }).await
     }
 
+    /// The session's context, part by part (`zycode/session/context`, ACP `X13`), as the
+    /// agent's JSON result. `count` is `null` or `"local"` for the local count, `"provider"`
+    /// for the provider's count (`/context exact`).
+    pub async fn session_context(
+        this: Instance<Self>,
+        session_id: String,
+        count: Option<String>,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let value =
+            run_on_rt(async move { client.session_context(&session_id, count).await }).await?;
+        serde_json::to_string(&value).map_err(|e| JsError::Error(e.to_string()))
+    }
+
     /// Cancels an active `/btw` side question (`zycode/session/btw_cancel`).
     pub async fn cancel_btw(
         this: Instance<Self>,

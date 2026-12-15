@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **The detailed usage card (`/context`)**: the status line showed one number for the context. Now `/context`, or a click on the Context row, shows what the next model call carries, part by part: a grid of 100 cells (one cell is 1% of the window) colored by part, a row for each part with its tokens, share and count, the free tokens, the stable prefix, and a line that says how the parts were counted. `/context exact` asks for the provider's count. The command and the click are there only when the agent announces it (ACP X13, `pi/session/context`); an agent command named `context` wins. The same card is in `zypi`, in the desktop app and in the Agents window, where the daemon answers `/context` itself. **Not verified:** the webview tests did not run where the change was written (no Chrome); they run in CI.
+
 ## 1.22.0 (2026-12-14)
 
 Stable release. It follows 1.20.0 and bundles agent 1.6.0 and `zycode-daemon` 1.6.0 (1.20.0 had 1.5.0 of both). The extension code is the same as in 1.20.0. A user of 1.20.0 gets it as an update.

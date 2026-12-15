@@ -44,6 +44,7 @@ use zycode_ahp::ahp_types::actions::{ActionEnvelope, ActionOrigin};
 use zycode_ahp::ahp_types::state::{RootState, Snapshot, SnapshotState};
 use zycode_ahp::ahp_types::{SUPPORTED_PROTOCOL_VERSIONS, StateAction, negotiate_protocol_version};
 use zycode_ahp::config::{self, ConfigChoice};
+use zycode_ahp::context_card::{self, ContextCommand};
 use zycode_ahp::{
     AGENT_PROVIDER, CONTENT_SCHEME, ClientEffect, Emitted, SessionProjection, agents_json,
     changeset_session_id, file_uri, root_state, session_id_from_uri, terminal_session_id,
@@ -1027,7 +1028,19 @@ impl AhpHub {
                         format!("Unknown channel {channel}"),
                     )
                 })?;
-            p.meta().commands.clone()
+            let mut commands = p.meta().commands.clone();
+            // `/context` is the daemon's own command (the usage card); an agent command of
+            // the same name wins.
+            if !commands
+                .iter()
+                .any(|c| c.name == context_card::CONTEXT_COMMAND)
+            {
+                commands.push(zycode_protocol::SlashCommand {
+                    name: context_card::CONTEXT_COMMAND.to_owned(),
+                    description: context_card::CONTEXT_COMMAND_DESCRIPTION.to_owned(),
+                });
+            }
+            commands
         };
         if params.get("kind").and_then(Value::as_str) != Some("userMessage") {
             return Ok(json!({ "items": [] }));
@@ -1213,6 +1226,13 @@ impl AhpHub {
         let failed = match effect {
             ClientEffect::None => None,
             ClientEffect::Prompt { text, model } => {
+                if let Some(command) = context_card::parse_context_command(&text)
+                    && !self.agent_has_command(session_id, context_card::CONTEXT_COMMAND)
+                {
+                    // `/context`: the daemon answers it; it does not go to the agent.
+                    self.answer_context(session_id, command).await;
+                    return;
+                }
                 let switched = match model {
                     Some(model) => daemon.set_model(session_id, model).await.err(),
                     None => None,
@@ -1313,6 +1333,55 @@ impl AhpHub {
             Ok(Err(err)) => Some(err),
             _ => None,
         }
+    }
+
+    /// The agent of the session announces a slash command of this name.
+    fn agent_has_command(&self, session_id: &str, name: &str) -> bool {
+        let inner = self.lock();
+        inner
+            .sessions
+            .get(session_id)
+            .is_some_and(|p| p.meta().commands.iter().any(|c| c.name == name))
+    }
+
+    /// Answer `/context` or `/context exact` with the detailed usage card (ACP `X13`), in
+    /// the turn that the client started. An agent without it gets a line that says so.
+    async fn answer_context(self: &Arc<Self>, session_id: &str, command: ContextCommand) {
+        let answer = match command {
+            ContextCommand::Usage => Ok(context_card::CONTEXT_USAGE.to_owned()),
+            _ => match self
+                .daemon
+                .session_context(session_id, command.count().map(str::to_owned))
+                .await
+            {
+                Ok(raw) => {
+                    context_card::render_context_card(&raw, command == ContextCommand::Provider)
+                        .ok_or_else(|| {
+                            "The agent sent a context report that zycode cannot read.".to_owned()
+                        })
+                }
+                Err(err) if err.code == zycode_protocol::error_codes::METHOD_NOT_FOUND => {
+                    Ok(context_card::CONTEXT_UNSUPPORTED.to_owned())
+                }
+                Err(err) => {
+                    tracing::warn!(session = %session_id, code = err.code, message = %err.message, "ahp: context refused");
+                    Err(format!("Could not read the context: {}", err.message))
+                }
+            },
+        };
+        {
+            let mut inner = self.lock();
+            let now = now_unix_ms();
+            let out = match inner.sessions.get_mut(session_id) {
+                Some(p) => match &answer {
+                    Ok(markdown) => p.answer_client_turn(markdown, now),
+                    Err(message) => p.fail_client_turn(message, now),
+                },
+                None => Vec::new(),
+            };
+            self.broadcast_emitted(&mut inner, session_id, out);
+        }
+        self.start_next_queued(session_id);
     }
 
     /// A daemon call for a client failed: end the client's turn if it is still open.
