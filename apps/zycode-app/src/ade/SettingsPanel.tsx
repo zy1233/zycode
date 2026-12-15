@@ -1,6 +1,8 @@
 import { colorScheme, effect, Scroll, signal, Text, View } from "nsh";
 import { Button, Collapsible, Input } from "nsh/base";
 import type { AdeStore, ColorSchemePref } from "./store";
+import type { Updater } from "./updater";
+import { UpdateSettingsCard } from "./UpdatePanel";
 import type {
   ComputerUseConfig,
   ComputerUseExposure,
@@ -58,8 +60,8 @@ const CATEGORIES: { id: SettingsCategory; label: string }[] = [
   { id: "daemon", label: "Daemon & Trust" },
 ];
 
-export function SettingsPanel(props: { store: AdeStore }) {
-  const { store } = props;
+export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
+  const { store, updater } = props;
   const activeCat = signal<SettingsCategory>("all");
   const selectedIde = signal<"code" | "cursor" | "zed">("code");
   const rawConfigOpen = signal(false);
@@ -491,6 +493,9 @@ export function SettingsPanel(props: { store: AdeStore }) {
             {`⚠ ${store.configActionError()}`}
           </Text>
         ) : null}
+
+        {/* App updates (docs/specs/2026-12-15-desktop-app-auto-update.md) */}
+        {updater && show("daemon") ? <UpdateSettingsCard updater={updater} /> : null}
 
         {/* Appearance (Light / Dark / Follow System) */}
         {show("models") ? (

@@ -110,3 +110,39 @@ def test_a_pin_of_the_extension_does_not_rebuild_the_desktop_apps():
     text = _read("desktop-app.yml")
     triggers = text.split("\non:\n", 1)[1].split("\njobs:", 1)[0]
     assert "vscode/agent-assets.json" not in triggers
+
+
+def test_only_the_signing_job_reads_the_update_key():
+    """The secret key of the app updates (docs/specs/2026-12-15-desktop-app-auto-update.md, 4.2)
+    goes to one job: the builds and the attach steps never see it."""
+    desktop = _read("desktop-app.yml")
+    assert "      NSH_UPDATER_KEY:\n        required: false" in desktop
+    jobs = re.findall(r"^  ([a-z][\w-]*):\n", desktop.split("\njobs:\n", 1)[1], re.M)
+    for job in jobs:
+        uses_key = "secrets.NSH_UPDATER_KEY" in _job(desktop, job)
+        assert uses_key == (job == "update-manifest"), f"desktop-app.yml {job}"
+    release = _read("release.yml")
+    assert "NSH_UPDATER_KEY: ${{ secrets.NSH_UPDATER_KEY }}" in _job(release, "desktop")
+    for job in re.findall(r"^  ([a-z][\w-]*):\n", release.split("\njobs:\n", 1)[1], re.M):
+        if job != "desktop":
+            assert "NSH_UPDATER_KEY" not in _job(release, job), f"release.yml {job}"
+
+
+def test_the_signed_update_is_checked_and_attached():
+    desktop = _read("desktop-app.yml")
+    sign = _job(desktop, "update-manifest")
+    assert "continue-on-error: true" in sign
+    assert "nsh update-manifest update-archives/*" in sign
+    assert "packaging/desktop/check_update_manifest.py" in sign
+    assert "--platforms linux-x86_64,macos-aarch64,windows-x86_64" in sign
+    assert "name: desktop-signed-update" in sign
+    spike = _job(desktop, "desktop-spike")
+    assert "packaging/desktop/make_update_archive.py" in spike
+    assert "name: desktop-update-${{ matrix.target }}" in spike
+    assert "needs: [desktop-spike, update-manifest]" in _job(desktop, "attach")
+    for text, job in ((desktop, "attach"), (_read("release.yml"), "attach-desktop")):
+        steps = _steps(_job(text, job))
+        take = steps.get("Take the signed update", "")
+        assert "name: desktop-signed-update" in take, job
+        assert "path: update-upload/" in take, job
+        assert "apps/zycode-app/nsh.json" in _job(text, job), job

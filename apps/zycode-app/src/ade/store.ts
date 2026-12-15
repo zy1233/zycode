@@ -54,6 +54,7 @@ import type {
   WorkspaceRecord,
   WorktreeInfo,
 } from "./types";
+import type { DaemonStopOutcome } from "./updater";
 
 function errorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -1817,6 +1818,26 @@ export function createAdeStore() {
     }
   };
 
+  /** Stops zycode-daemon before the app installs an update (see `updater.ts`). */
+  const stopDaemonForUpdate = async (force: boolean): Promise<DaemonStopOutcome> => {
+    clearGitRefreshTimer();
+    const raw = await native.stopDaemonForUpdate(homeOverride() || null, force);
+    const outcome = JSON.parse(raw) as DaemonStopOutcome;
+    pushLog(
+      `stop daemon for update: drained=${outcome.drained} exited=${outcome.exited} active_turns=${outcome.active_turns} pending_approvals=${outcome.pending_approvals}`,
+    );
+    if (outcome.drained) {
+      batch(() => {
+        connected.set(false);
+        daemonEpoch.set("");
+        daemonEngine.set("");
+        daemonStatus.set(null);
+        lastSteerStatus.set(null);
+      });
+    }
+    return outcome;
+  };
+
   const shutdownDaemonSync = () => {
     try {
       return native.shutdownForAppExitSync();
@@ -1928,6 +1949,7 @@ export function createAdeStore() {
     refreshDaemonStatus,
     drainAndRestartDaemon,
     shutdownDaemonForAppExit,
+    stopDaemonForUpdate,
     shutdownDaemonSync,
     migrateLegacyHome,
     saveInitialConfig,

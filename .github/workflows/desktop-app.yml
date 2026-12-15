@@ -13,6 +13,11 @@ name: Desktop App (NSH)
 # A run by hand with `tag`, `ref` and `version` repairs a release whose apps failed: it takes the
 # agent archive that the release has, and the `attach` job adds the apps to the release. A repair
 # run of Agent binaries calls this workflow in the same way.
+#
+# Updates (docs/specs/2026-12-15-desktop-app-auto-update.md): when apps/zycode-app/nsh.json has an
+# "updater", each build also packs its app as the archive that the installed apps update from
+# (packaging/desktop/make_update_archive.py). For a release, the job update-manifest signs
+# latest.json with the secret NSH_UPDATER_KEY and checks it; the attach step publishes it.
 
 on:
   pull_request:
@@ -21,6 +26,7 @@ on:
       - "crates/zycode-protocol/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
+      - "packaging/desktop/**"
       - ".github/workflows/desktop-app.yml"
   push:
     branches: [main]
@@ -29,6 +35,7 @@ on:
       - "crates/zycode-protocol/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
+      - "packaging/desktop/**"
       - ".github/workflows/desktop-app.yml"
   workflow_dispatch:
     inputs:
@@ -93,6 +100,10 @@ on:
         required: false
       R2_SECRET_ACCESS_KEY:
         required: false
+      # The secret key (`nsh keygen`'s .secret) of the publicKey in nsh.json; only the job
+      # update-manifest reads it.
+      NSH_UPDATER_KEY:
+        required: false
 
 permissions:
   contents: read
@@ -137,6 +148,27 @@ jobs:
         with:
           # Empty except in a call for a release: then the commit of the tag.
           ref: ${{ inputs.ref }}
+
+      # Whether the app looks for updates (an "updater" in nsh.json), and its id and version.
+      - name: Read the update settings of the app
+        id: updater
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          PY="$(command -v python || command -v python3)"
+          "$PY" - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json, os, sys
+          app = json.load(open("apps/zycode-app/nsh.json", encoding="utf-8"))
+          release = os.environ.get("VERSION", "")
+          if release and app["version"] != release:
+              sys.exit(f"::error::nsh.json has version {app['version']}, the release is {release}.")
+          print(f"enabled={'true' if app.get('updater') else 'false'}")
+          print(f"id={app['id']}")
+          print(f"version={app['version']}")
+          EOF
+          cat "$GITHUB_OUTPUT"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -546,6 +578,43 @@ jobs:
           Copy-Item $rebuiltSetup (Join-Path $out "zycode-setup.exe") -Force
           Get-ChildItem -Path $out
 
+      # The app as the installed apps update from it: the same folder as the installer or the
+      # archive above holds (Windows: before Inno Setup; macOS: the signed .app).
+      - name: Make the update archive (${{ matrix.target }})
+        if: steps.updater.outputs.enabled == 'true'
+        shell: bash
+        env:
+          APP_ID: ${{ steps.updater.outputs.id }}
+          VERSION: ${{ steps.updater.outputs.version }}
+        run: |
+          set -euo pipefail
+          DIST="apps/zycode-app/dist/${{ matrix.target }}"
+          case "${{ matrix.target }}" in
+            linux) app="$DIST/zycode"; platform=linux-x86_64 ;;
+            windows) app="$DIST/zycode"; platform=windows-x86_64 ;;
+            macos)
+              [ "$(uname -m)" = arm64 ] \
+                || { echo "::error::The update of the macOS app is for arm64 only." >&2; exit 1; }
+              apps=("$DIST"/*.app)
+              [ "${#apps[@]}" -eq 1 ] \
+                || { echo "::error::Expected one .app under $DIST, found ${#apps[@]}." >&2; exit 1; }
+              app="${apps[0]}"; platform=macos-aarch64 ;;
+          esac
+          PY="$(command -v python || command -v python3)"
+          rm -rf update-upload
+          "$PY" packaging/desktop/make_update_archive.py --app "$app" --platform "$platform" \
+            --version "$VERSION" --id "$APP_ID" --out update-upload
+          ls -l update-upload
+
+      - name: Keep the update archive for the job update-manifest
+        if: inputs.tag != '' && steps.updater.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: desktop-update-${{ matrix.target }}
+          path: update-upload/
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Linux headless GTK 4 smoke launch
         if: matrix.target == 'linux'
         shell: bash
@@ -592,11 +661,109 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # A release: sign latest.json for the update archives of the three builds, and check it as the
+  # installed apps will (packaging/desktop/check_update_manifest.py). Nothing to do when nsh.json
+  # has no "updater". Without the secret NSH_UPDATER_KEY the release has no update (a warning).
+  # A failure here does not keep the installers off the release: the apps then see no update.
+  update-manifest:
+    name: Sign the update of ${{ inputs.tag }}
+    needs: desktop-spike
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: |
+            apps/zycode-app/nsh.json
+            apps/zycode-app/App.tsx
+            packaging/desktop/check_update_manifest.py
+          sparse-checkout-cone-mode: false
+
+      - name: Decide whether to sign
+        id: plan
+        env:
+          HAS_KEY: ${{ secrets.NSH_UPDATER_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if ! grep -q '"updater"' apps/zycode-app/nsh.json; then
+            echo "nsh.json has no \"updater\": the app does not look for updates."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::The secret NSH_UPDATER_KEY is not set: this release has no update."
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install SHA-256 verified NSH ${{ env.NSH_VERSION }}
+        if: steps.plan.outputs.sign == 'true'
+        run: |
+          set -euo pipefail
+          ASSET="nsh-linux-x86_64.tar.gz"
+          TMP_DIR="$(mktemp -d)"
+          curl -fsSL --retry 3 -o "$TMP_DIR/$ASSET" \
+            "https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/${ASSET}"
+          echo "${NSH_SHA256_LINUX_X86_64}  $TMP_DIR/$ASSET" | sha256sum -c -
+          mkdir -p "$TMP_DIR/extract"
+          tar -xzf "$TMP_DIR/$ASSET" -C "$TMP_DIR/extract"
+          if [ -d "$TMP_DIR/extract/nsh/bin" ]; then SRC_DIR="$TMP_DIR/extract/nsh"; else SRC_DIR="$TMP_DIR/extract"; fi
+          test -x "$SRC_DIR/bin/nsh"
+          mkdir -p "$HOME/.nsh" "$HOME/.local/bin"
+          rm -rf "$HOME/.nsh/dist"
+          mv "$SRC_DIR" "$HOME/.nsh/dist"
+          ln -sf "$HOME/.nsh/dist/bin/nsh" "$HOME/.local/bin/nsh"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/nsh" --version
+
+      - uses: actions/download-artifact@v7
+        if: steps.plan.outputs.sign == 'true'
+        with:
+          pattern: desktop-update-*
+          path: update-archives/
+          merge-multiple: true
+
+      - name: Sign latest.json and check it
+        if: steps.plan.outputs.sign == 'true'
+        env:
+          NSH_UPDATER_KEY: ${{ secrets.NSH_UPDATER_KEY }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l update-archives
+          key="$RUNNER_TEMP/nsh-updater.secret"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$NSH_UPDATER_KEY" > "$key")
+          notes="$RUNNER_TEMP/update-notes.md"
+          printf 'zycode %s. What changed: https://github.com/%s/releases/tag/%s\n' \
+            "$VERSION" "$GITHUB_REPOSITORY" "$TAG" > "$notes"
+          rm -rf update-upload
+          nsh update-manifest update-archives/* --entry apps/zycode-app --key "$key" \
+            --notes "$notes" -o update-upload
+          cp update-archives/* update-upload/
+          python3 packaging/desktop/check_update_manifest.py --dir update-upload \
+            --nsh-json apps/zycode-app/nsh.json --version "$VERSION" \
+            --platforms linux-x86_64,macos-aarch64,windows-x86_64
+          ls -l update-upload
+
+      - name: Keep the signed update for the attach step
+        if: steps.plan.outputs.sign == 'true'
+        uses: actions/upload-artifact@v6
+        with:
+          name: desktop-signed-update
+          path: update-upload/
+          if-no-files-found: error
+          retention-days: 3
+
   # A release whose caller does not attach the apps itself (a repair by hand, or the repair run of
   # Agent binaries): attach the packaged apps to the GitHub Release of the tag.
   attach:
     name: Attach the desktop apps to ${{ inputs.tag }}
-    needs: desktop-spike
+    needs: [desktop-spike, update-manifest]
     if: inputs.tag != '' && !inputs.skip_attach
     runs-on: ubuntu-24.04
     permissions:
@@ -605,7 +772,9 @@ jobs:
       # The script of the commit of this run (main for a repair), so that an old tag works too.
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: packaging/desktop/attach_release.sh
+          sparse-checkout: |
+            packaging/desktop/attach_release.sh
+            apps/zycode-app/nsh.json
           sparse-checkout-cone-mode: false
 
       - uses: actions/download-artifact@v7
@@ -613,6 +782,14 @@ jobs:
           pattern: desktop-release-*
           path: release-upload/
           merge-multiple: true
+
+      # The signed update, when the job update-manifest made one (none: no "updater", no key).
+      - name: Take the signed update
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: desktop-signed-update
+          path: update-upload/
 
       - name: Upload to the release, and to Cloudflare R2 (optional)
         env:

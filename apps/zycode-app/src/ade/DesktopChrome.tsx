@@ -20,6 +20,8 @@ export interface DesktopActions {
   hideMainWindow: () => void;
   toggleSidebar: () => void;
   quitApp: () => void;
+  /** Checks for an app update and shows Settings' "Updates" card (absent: no menu item). */
+  checkForUpdates?: () => void;
 }
 
 type MenuItemEntry = MenuItem | null | undefined | false;
@@ -91,6 +93,12 @@ export function buildMenuSections(
             store.activeTab.set("settings");
           },
         },
+        // macOS has it in the app menu.
+        platform.os !== "macos" &&
+          actions.checkForUpdates && {
+            label: "Check for Updates...",
+            onSelect: () => actions.checkForUpdates?.(),
+          },
         { type: "separator" },
         {
           label: "Hide to System Tray",
@@ -302,6 +310,10 @@ export function buildApplicationMenu(
         label: "zycode",
         submenu: [
           { role: "about" },
+          actions.checkForUpdates && {
+            label: "Check for Updates...",
+            onSelect: () => actions.checkForUpdates?.(),
+          },
           { type: "separator" },
           {
             label: "Settings...",

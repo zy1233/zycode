@@ -20,6 +20,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use zycode_client::{
     ClientError, ClientSessionProjection, ConnectOptions, ZycodeClient, discover_or_spawn,
+    stop_daemon,
 };
 use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, BtwRequest,
@@ -934,6 +935,58 @@ impl ZycodeNativeClient {
         })
     }
 
+    /// Stops `zycode-daemon` before the app replaces its own files with an update, and waits for
+    /// the process to exit (JSON `StopOutcome`: `was_running`, `drained`, `exited`,
+    /// `active_turns`, `pending_approvals`). The daemon and its agent processes run from the
+    /// app's folder: on Windows they hold files there, and on Linux an old daemon could not start
+    /// agents once its folder is gone. Without `force` an active turn or a pending approval keeps
+    /// the daemon running (`drained: false`), and this client stays connected. Any daemon of the
+    /// home is stopped, also one that another client started; the next `connect` starts the new
+    /// version.
+    pub async fn stop_daemon_for_update(
+        this: Instance<Self>,
+        home: Option<String>,
+        force: Option<bool>,
+    ) -> Result<String, JsError> {
+        let home_override = home
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let resolved = resolve_home(home_override.as_deref())
+            .ok_or_else(|| JsError::Error("could not resolve zycode home directory".to_owned()))?;
+        let home_path = resolved.read_path;
+        let f = force.unwrap_or(false);
+        let outcome = run_on_rt(async move {
+            let outcome = stop_daemon(
+                &home_path,
+                "zycode-desktop-update",
+                f,
+                Duration::from_secs(10),
+            )
+            .await?;
+            if outcome.drained && outcome.exited {
+                // The daemon kills its agent processes as it exits; give the OS a moment to
+                // close their files before they are renamed.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            Ok(outcome)
+        })
+        .await?;
+        if outcome.drained {
+            this.with_mut(|state| {
+                state.client = None;
+                state.daemon_epoch.clear();
+                state.engine_default.clear();
+                state.projections.clear();
+                for generation in state.pump_generations.values_mut() {
+                    *generation = generation.wrapping_add(1);
+                }
+            });
+        }
+        serde_json::to_string(&outcome).map_err(|e| JsError::Error(e.to_string()))
+    }
+
     /// Updates a live session's permission mode (`ask` | `auto` | `always-approve`) via the daemon ACP worker.
     pub async fn set_permission_mode(
         this: Instance<Self>,
@@ -1810,6 +1863,8 @@ async fn connect_inner(
         extra_args,
         spawn_timeout: Duration::from_secs(10),
         force_drain_incompatible,
+        // An updated app brings a newer daemon: replace an older one when it is idle.
+        replace_older_daemon: true,
     };
 
     let connected = run_on_rt(async move { discover_or_spawn(opts).await }).await?;

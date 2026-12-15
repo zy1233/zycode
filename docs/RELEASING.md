@@ -49,9 +49,15 @@ The Release workflow (`release.yml`) then does this:
    compiled dependencies that `tui-release-cache.yml` keeps on `main`.
 3. The desktop apps (`desktop-app.yml`, called with the agent archives of this run; the tests are
    skipped when `desktop-app.yml` passed on the tree).
+   When `apps/zycode-app/nsh.json` has an `"updater"`, each build also packs its app as an update
+   archive, and the job `update-manifest` signs `latest.json` with the secret `NSH_UPDATER_KEY`
+   and checks it (`packaging/desktop/check_update_manifest.py`). Without the secret the release
+   has no update (a warning); a failure of that job does not stop the installers. See
+   `docs/specs/2026-12-15-desktop-app-auto-update.md`.
 4. PyPI, the GitHub Release, crates.io, then `attach-agent` (the agent archives and the bundles,
    `packaging/agent/attach_release.sh`) and `attach-desktop` (the desktop apps and the R2 copy,
-   `packaging/desktop/attach_release.sh`).
+   `packaging/desktop/attach_release.sh`; with a signed update, also the update archives and
+   `latest.json` on the release and under `desktop/update/` on R2, `latest.json` last).
 
 ## 3. If a part fails
 

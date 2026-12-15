@@ -45,6 +45,8 @@ import { Sidebar } from "./src/ade/Sidebar";
 import { SpikeLab } from "./src/ade/SpikeLab";
 import { createAdeStore } from "./src/ade/store";
 import type { AdeTab } from "./src/ade/types";
+import { createUpdater } from "./src/ade/updater";
+import { UpdateBanner } from "./src/ade/UpdatePanel";
 
 const TAB_TITLES: Record<AdeTab, { title: string; subtitle: string }> = {
   chat: {
@@ -89,6 +91,8 @@ function HeaderBar(props: { title: string; subtitle?: string }) {
 
 function ZycodeAdeRoot() {
   const store = createAdeStore();
+  // App updates: the daemon is stopped before the files are replaced (updater.ts).
+  const updater = createUpdater({ stopDaemon: (force) => store.stopDaemonForUpdate(force) });
   const visibility = signal<ColumnVisibility>("automatic");
   let mainWindowRef: WindowRef | null = null;
   let quitting = false;
@@ -140,6 +144,14 @@ function ZycodeAdeRoot() {
     hideMainWindow,
     toggleSidebar,
     quitApp,
+    checkForUpdates: updater.canUpdate()
+      ? () => {
+          showMainWindow();
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("settings");
+          void updater.checkNow();
+        }
+      : undefined,
   };
 
   const switchTab = (tab: AdeTab) => {
@@ -258,6 +270,8 @@ function ZycodeAdeRoot() {
       store.setupWizardOpen.set(true);
     }
     void store.connectDaemon();
+    // A check at start and every 6 hours while the setting is on (default on).
+    void updater.start();
   }
 
   // Configure adaptive, uncluttered scrollbars across every scroll view and list.
@@ -312,6 +326,7 @@ function ZycodeAdeRoot() {
     >
       <View class="flex-1 flex-col bg-background">
         <DesktopTitleBar store={store} actions={actions} />
+        <UpdateBanner updater={updater} />
 
         <View class="flex-1">
           <SplitView
@@ -349,7 +364,7 @@ function ZycodeAdeRoot() {
                             <ApprovalCenter store={store} />
                           ) : null}
                           {store.activeTab() === "settings" ? (
-                            <SettingsPanel store={store} />
+                            <SettingsPanel store={store} updater={updater} />
                           ) : null}
                           {store.activeTab() === "spike" ? <SpikeLab /> : null}
                         </>

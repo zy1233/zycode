@@ -11,7 +11,10 @@ use thiserror::Error;
 use zycode_protocol::RpcError;
 
 pub use client::ZycodeClient;
-pub use discovery::{ConnectOptions, discover_or_spawn, read_discovery, spawn_detached_daemon};
+pub use discovery::{
+    ConnectOptions, StopOutcome, daemon_is_older, daemon_running, discover_or_spawn,
+    read_discovery, spawn_detached_daemon, stop_daemon, wait_for_daemon_exit,
+};
 pub use projection::{ClientSessionProjection, ProjectionGap};
 
 #[derive(Debug, Error)]

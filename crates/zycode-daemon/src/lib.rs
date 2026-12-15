@@ -74,6 +74,9 @@ pub struct DaemonConfig {
     pub rust_worker: PythonWorkerConfig,
     /// Agent Host Protocol endpoint (`None`: off). See [`ahp`].
     pub ahp: Option<ahp::AhpConfig>,
+    /// The version the daemon reports in `daemon.json` and the handshake (`None`: this build's).
+    /// For tests of a client that replaces an older daemon; the program has no flag for it.
+    pub reported_version: Option<String>,
 }
 
 impl Default for DaemonConfig {
@@ -88,6 +91,7 @@ impl Default for DaemonConfig {
             python_worker: PythonWorkerConfig::discover(),
             rust_worker: PythonWorkerConfig::discover_rust(),
             ahp: None,
+            reported_version: None,
         }
     }
 }
@@ -104,6 +108,8 @@ pub struct DaemonState {
     pub token: String,
     pub workspace_gate: Arc<TrustedRepoGate>,
     pub attached_clients: AtomicUsize,
+    /// What `daemon.json` and `zycode/daemon/handshake` say `daemon_version` is.
+    pub daemon_version: String,
     ring_config: RingConfig,
     use_mock_engine: bool,
     default_engine: Engine,
@@ -978,6 +984,10 @@ impl DaemonServer {
             token,
             workspace_gate: Arc::new(TrustedRepoGate::new(home.clone())),
             attached_clients: AtomicUsize::new(0),
+            daemon_version: config
+                .reported_version
+                .clone()
+                .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
             ring_config: config.ring_config,
             use_mock_engine: config.use_mock_engine,
             default_engine: config.default_engine,
@@ -1118,7 +1128,7 @@ impl DaemonServer {
         let discovery = DaemonDiscovery {
             pid: std::process::id(),
             daemon_epoch,
-            daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
+            daemon_version: state.daemon_version.clone(),
             protocol_version: PROTOCOL_VERSION.to_owned(),
             ipc_endpoint,
             ws_port,

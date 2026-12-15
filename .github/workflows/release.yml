@@ -489,6 +489,9 @@ jobs:
       agent_from_artifact: true
       skip_tests: ${{ needs.plan.outputs.desktop_app == 'true' }}
       skip_attach: true
+    # The job update-manifest signs latest.json, the update of the installed apps.
+    secrets:
+      NSH_UPDATER_KEY: ${{ secrets.NSH_UPDATER_KEY }}
 
   # The crates that `pi-rust` needs (`zycode-pi` and the `zycode-pi-*` crates): package each
   # one and build it from its package, as `cargo install zycode-pi` does. Nothing is uploaded, so a
@@ -667,13 +670,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          sparse-checkout: packaging/desktop/attach_release.sh
+          sparse-checkout: |
+            packaging/desktop/attach_release.sh
+            apps/zycode-app/nsh.json
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
         with:
           pattern: desktop-release-*
           path: release-upload/
           merge-multiple: true
+      # The signed update, when desktop-app.yml made one (none: no "updater", no key).
+      - name: Take the signed update
+        continue-on-error: true
+        uses: actions/download-artifact@v7
+        with:
+          name: desktop-signed-update
+          path: update-upload/
       - name: Attach the desktop apps, and copy them to Cloudflare R2 (optional)
         env:
           GH_TOKEN: ${{ github.token }}

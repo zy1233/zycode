@@ -546,7 +546,7 @@ async fn handle_handshake(
     let compatible = protocol_versions_compatible(&req.protocol_version, PROTOCOL_VERSION);
     let resp = HandshakeResponse {
         daemon_epoch: state.daemon_epoch.clone(),
-        daemon_version: env!("CARGO_PKG_VERSION").to_owned(),
+        daemon_version: state.daemon_version.clone(),
         protocol_version: PROTOCOL_VERSION.to_owned(),
         compatible,
         engine_default: state.default_engine_name().to_owned(),

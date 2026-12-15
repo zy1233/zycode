@@ -709,7 +709,7 @@ flowchart LR
   3. **zycode App Desktop v0.1（`apps/zycode-app/`，`longbridge/nsh` TSX + `ext/zycode-nshm`）**：
      - 覆盖 macOS / Windows / Linux 的多项目 × 多 Worktree 并发工作台、流式对话 + `steer` + `/btw` 侧边抽屉、HITL 审批中心与 Diff 评审、一键 Handoff 外部 IDE、图形化配置/Keychain/MCP/Skills/Project Trust 管理。
   4. **分发与签名基建**：`.github/workflows/desktop-app.yml` 基于 `nsh package` 与 `nsh-updater` 构建三端安装包并规划 Apple Developer ID 公证与 Windows 代码签名。
-     - 自动升级（2026-12-15）：已定，先做 Windows 与 Linux；macOS 后做，因为 Apple 开发者账号要付费购买（用户，2026-12-15）。设计、里程碑与待决定的事见 [`2026-12-15-desktop-app-auto-update.md`](2026-12-15-desktop-app-auto-update.md)。还没有开始：`nsh.json` 没有 `"updater"`，应用里没有检查更新的代码。
+     - 自动升级（2026-12-15）：已定，三个平台都做（Windows、Linux、macOS）；自动升级只用 Ed25519 清单签名，与 Apple Developer ID 无关；更新源用 `dl.zycode.dev`；自动检查默认开启；不算进 Phase 1 的退出门禁；不购买 Windows Authenticode 证书（用户，2026-12-15）。代码已写（应用、daemon 替换、CI 签名与上传），没有发布：要等用户生成密钥，把公钥写进 `nsh.json` 的 `"updater"`，把私钥放进 secret `NSH_UPDATER_KEY`。见 [`2026-12-15-desktop-app-auto-update.md`](2026-12-15-desktop-app-auto-update.md)。
 - **退出门禁**：
   - Phase 1.0 Spike 5 项实测全部签核通过；
   - macOS、Windows、Linux 三端桌面 App 完成真实模型端到端实测；
@@ -803,7 +803,7 @@ flowchart LR
 | **D4** | **`pi-rust` 的 `codemode` 与 `workflow` 边界（RM-4）** | **`codemode` 已定（用户，2026-12-09）** | 已定，`pi-rust` 的 `codemode` 用 **QuickJS**（`rquickjs`，在 `pi-rust` 进程内运行，脚本写 JavaScript）；不做 Starlark 与 Python Sidecar；要运行既有 Python `codemode` 脚本或 skill 的项目用 `engine = "python"`（路线 B）（用户，2026-12-09）。`workflow` 留驻 `pi-python`（`pi-rust` v1 计划 §4） | Starlark：没有异常，没有 async，不能并行调用工具。Python Sidecar：带回本机 Python 解释器依赖。Bun：独立程序，不能嵌入；脚本能直接用文件、网络与进程的 API，绕过工具的权限检查；Windows 上 75–85 MB（Bun 1.4 发布文章） |
 | **D5** | **代码仓库形态** | **推荐** | 统一 **Monorepo（`zy1233/zycode`）**，通过 CI `paths` 过滤实现各子系统独立构建与测试 | 拆分为 `zycode`（Rust + NSH App）、`pi-python`（Python SDK）多仓库 |
 | **D6** | **Phase 3 的 TUI 是否保留 ACP 作为唯一接缝（RM-9）** | **已定，否（用户，2026-12-08）** | ACP 不再是 TUI 与 agent 之间唯一的接缝：允许 `tui/` 与 `pi-rust` 直接对接（§4.3 的 `InProcessPiRustBackend`，进程内调用 `zycode-harness`）。`pi-python` 与第三方 agent 仍经 ACP（`ExternalAcpBackend`）；`pi-rust` 仍保留独立的 stdio ACP agent（`pi-rust` 二进制，供 daemon、VS Code 等客户端使用） | 审计 RM-9 推荐的方案，未采用：保留 ACP 作为唯一接缝，`pi-rust` 只作为独立 ACP agent，TUI 不变 |
-| **D7** | **桌面应用的自动升级** | **部分已定（用户，2026-12-15）** | 已定，先做 Windows 与 Linux；macOS 后做，因为 Apple 开发者账号要付费购买（用户，2026-12-15）。推荐沿用本文原定的 `nsh-updater`（Ed25519 签名的清单）。更新源、默认开关、是否算进 Phase 1 退出门禁、是否购买 Windows 与 Apple 的证书，都还没有定（[`2026-12-15-desktop-app-auto-update.md`](2026-12-15-desktop-app-auto-update.md) §9） | 不做自动升级，用户继续手动下载 |
+| **D7** | **桌面应用的自动升级** | **已定（用户，2026-12-15）** | 已定，三个平台都做，用 `nsh-updater`（Ed25519 签名的清单），与 Apple Developer ID 无关；更新源 `dl.zycode.dev`；自动检查默认开启；不算进 Phase 1 退出门禁；不购买 Windows Authenticode 证书（用户，2026-12-15）。是否购买 Apple 开发者账号没有定，自动升级不需要它（[`2026-12-15-desktop-app-auto-update.md`](2026-12-15-desktop-app-auto-update.md) §0） | 不做自动升级，用户继续手动下载 |
 
 **D6 的后果与未定的部分**（2026-12-08）：
 
