@@ -135,6 +135,16 @@ impl ProcessTreeKiller {
         }
     }
 
+    /// After this, closing the job (Windows) no longer ends the processes still in it, as with
+    /// a killer from [`ProcessTreeKiller::new`]. Call it when the tree's first process has
+    /// exited and what it started in the background may stay. Elsewhere it does nothing.
+    pub fn keep_on_close(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.keep_on_close();
+        }
+    }
+
     /// Whether the tree is in a Job Object (always false off Windows).
     pub fn has_job(&self) -> bool {
         #[cfg(windows)]
@@ -241,6 +251,19 @@ mod windows_job {
                 TerminateJobObject(self.0, 1);
             }
         }
+
+        /// Clear the job's limits, so closing its last handle no longer ends its processes.
+        pub fn keep_on_close(&self) {
+            unsafe {
+                let info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                SetInformationJobObject(
+                    self.0,
+                    JobObjectExtendedLimitInformation,
+                    &info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as *const _,
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+            }
+        }
     }
 
     impl Drop for Job {
@@ -326,6 +349,40 @@ mod tests {
             .unwrap();
         // `TerminateJobObject(job, 1)`.
         assert_eq!(status.code(), Some(1));
+    }
+
+    #[cfg(windows)]
+    fn long_child() -> tokio::process::Child {
+        let mut cmd = tokio::process::Command::new("cmd");
+        cmd.args(["/c", "ping -n 30 127.0.0.1 > nul"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn().unwrap()
+    }
+
+    /// A kill-on-close job ends its processes when its last handle closes, as when this
+    /// process ends; after `keep_on_close` it does not (W4: the `bash` tool).
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn closing_a_kill_on_close_job_ends_the_tree_unless_it_is_kept() {
+        let mut child = long_child();
+        let killer = ProcessTreeKiller::new_kill_on_close(&child);
+        assert!(killer.has_job(), "Windows refused the Job Object");
+        drop(killer);
+        let status = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait())
+            .await
+            .expect("closing the job ended the child")
+            .unwrap();
+        assert!(!status.success());
+
+        let mut child = long_child();
+        let killer = ProcessTreeKiller::new_kill_on_close(&child);
+        killer.keep_on_close();
+        drop(killer);
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await;
+        assert!(waited.is_err(), "the kept child ended: {waited:?}");
+        child.kill().await.unwrap();
     }
 
     #[cfg(windows)]

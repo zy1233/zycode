@@ -626,7 +626,9 @@ impl BashTool {
         #[cfg(windows)]
         cmd.creation_flags(crate::process::CREATE_NO_WINDOW);
         let mut child = cmd.spawn().map_err(|e| e.to_string())?;
-        let killer = ProcessTreeKiller::new(&child);
+        // On Windows the tree is in a job that ends its processes when the job's last handle
+        // closes, so the tree ends when this process ends, also by `TerminateProcess` (W4).
+        let killer = ProcessTreeKiller::new_kill_on_close(&child);
         // When this future is dropped before the command ends (its turn's task is dropped, as
         // when `zypi` with pi-rust in its own process goes away), the tree is killed: no task
         // will run the kill below, and a dropped `Child` keeps running.
@@ -699,7 +701,11 @@ impl BashTool {
             }
         };
         let exit_code = match ending {
-            Ending::Exited(code) => code,
+            Ending::Exited(code) => {
+                // What the command started in the background stays when the call ends.
+                killer.keep_on_close();
+                code
+            }
             _ => {
                 killer.kill();
                 let _ = child.kill().await;
