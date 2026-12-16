@@ -356,13 +356,15 @@ Python agent 的回归：`smoke.py` 23/23，`exit_matrix.py` 12/12，`mode_probe
 
 macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_term.py`）。Linux 与 macOS 用 POSIX pty，Windows 用 ConPTY（`pywinpty`），进程用 `psutil` 查，不读 `/proc`。检查：启动（没有 agent 子进程）、一轮与状态栏的模型名、`/exit`（状态 0，不留进程）、`--continue`、未知的 `--resume`（状态 1）、权限问题与 Allow once、一轮运行 `bash` 时的 Ctrl-C（命令结束，`zypi` 继续）、Ctrl-Q 两次与 SIGTERM（Windows 是 TerminateProcess；`zypi` 与命令都结束）、硬结束（`hard-kill`）；`--print` 加上 `zypi -p`。Linux 上进程内全部通过，`--agent python` 的对照也全部通过。`tui-ci.yml` 在三端跑它：新任务 `macos`（macos-15，编译 `zypi`，装 Python agent 以跑 `-p`）；`windows` 任务在单测之后跑；`test` 任务跑它与 `smoke.py --agent in-process`。`scripts/tui_pty/**` 的改动现在也触发 TUI CI。Windows 只有人能看的部分（中文输入法、真彩色、改变窗口大小、剪贴板）在 `docs/specs/2026-12-16-phase3-windows-manual-checklist.md`，发布前由人做一次。
 
-缺口：硬结束（`kill -9`）。ACP 子进程方式下，`zypi` 死后 agent 子进程看到 stdin 关闭，自己结束工具的进程。进程内时没有进程留下来做这件事：Linux 与 macOS 上工具的进程组继续运行（`exit_matrix.py` 的两个 `kill-9`，`portable_smoke.py` 的 `hard-kill` 报 `GAP`，不算失败）。Windows 上没有这个缺口（修法 4 之后）：Job Object 设了 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，`zypi` 的句柄关闭时 Job 结束全部进程。可选的做法（由用户定）：
+缺口：硬结束（`kill -9`）。ACP 子进程方式下，`zypi` 死后 agent 子进程看到 stdin 关闭，自己结束工具的进程。进程内时没有进程留下来做这件事：Linux 与 macOS 上工具的进程组继续运行（`exit_matrix.py` 的两个 `kill-9`，`portable_smoke.py` 的 `hard-kill` 报 `GAP`，不算失败）。Windows 上没有这个缺口（修法 4 之后）：Job Object 设了 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，`zypi` 的句柄关闭时 Job 结束全部进程。可选的做法：
+
+**决定（用户，2026-12-16）：A。** 不改代码；`zypi` 的用户指南（`tui/crates/codegen/pi-pager/docs/user-guide/01-getting-started.md`）写明这个限制和处理办法。B 与 C 留作以后的选项。
 
 - A：接受，并写进文档。`kill -9` 是少见的操作，留下的进程是用户的命令。
 - B：Linux 上工具的子进程设 `PR_SET_PDEATHSIG`（只管直接子进程，而且是相对启动它的线程，要一个专用的启动线程）；macOS 没有对应的机制。
 - C：一个小的看守进程：`zypi` 启动它，把工具的进程组告诉它；它与 `zypi` 之间的管道关闭时，它杀掉这些进程组（Linux 与 macOS 都能用）。
 
-还没有做的：macOS 与 Windows 的 CI 结果（PR 的 CI 跑）；Windows 手工清单（要人做）；上面缺口的决定。
+还没有做的：Windows 手工清单（要人做）。
 
 ### 6.4 按 4 个批次替换旧支持层（W2 之后）
 
