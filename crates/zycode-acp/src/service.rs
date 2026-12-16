@@ -1,7 +1,8 @@
 //! The typed session service of pi-rust ([`zycode_session::SessionService`]) and the ACP adapter
-//! around it (Phase 3, step S1).
+//! around it (Phase 3, steps S1 and S2).
 //!
-//! [`PiSessionService`] is the service: create a session, prompt, cancel, steer. The ACP program
+//! [`PiSessionService`] is the service: create a session, prompt, cancel, steer (S1); the mode,
+//! the config options and side questions (S2). The ACP program
 //! reads a JSON-RPC request leniently, as it always did (an image with no `mimeType` is a PNG, a
 //! steer may say `session_id`, an MCP server may give `env` as an object), makes the typed
 //! request of it, calls the service, and sends the typed answer and events as JSON
@@ -11,16 +12,39 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 use zycode_session::{
-    BackendEvent, EventKind, ServiceError, ServiceResult, SessionClient, SessionService,
-    SteerRequest, SteerResponse, acp,
+    BackendEvent, BtwCancelRequest, BtwCancelResponse, BtwRequest, BtwResponse, EventKind,
+    ServiceError, ServiceResult, SessionClient, SessionService, SteerRequest, SteerResponse, acp,
 };
 
-use crate::agent::Agent;
+use crate::agent::{Agent, require_session_id};
+use crate::btw::parse_btw_history;
 use crate::rpc::Connection;
 
 /// The service of one [`Agent`].
 #[derive(Clone)]
-pub struct PiSessionService(pub Arc<Agent>);
+pub struct PiSessionService {
+    agent: Arc<Agent>,
+    /// The ACP program writes the response of `session/new` and then sends the session's setup
+    /// ([`Agent::send_notices`]); a client in this process has the response when the call returns.
+    acp: bool,
+}
+
+impl PiSessionService {
+    /// For a client in this process: the setup of a new session (the command list, the notices
+    /// and the question about the project) starts when [`SessionService::new_session`] returns.
+    pub fn in_process(agent: Arc<Agent>) -> Self {
+        Self { agent, acp: false }
+    }
+
+    /// For the ACP program, which calls [`Agent::send_notices`] after it writes a response.
+    pub fn acp(agent: Arc<Agent>) -> Self {
+        Self { agent, acp: true }
+    }
+
+    pub fn agent(&self) -> &Arc<Agent> {
+        &self.agent
+    }
+}
 
 #[async_trait::async_trait]
 impl SessionService for PiSessionService {
@@ -33,23 +57,149 @@ impl SessionService for PiSessionService {
         let servers = serde_json::to_value(&request.mcp_servers).unwrap_or(Value::Null);
         let servers = zycode_mcp::client_mcp_servers(Some(&servers));
         let cwd = request.cwd.to_string_lossy().into_owned();
-        self.0
+        let response = self
+            .agent
             .create_session(cwd, request.meta.as_ref(), servers)
-            .await
+            .await?;
+        if !self.acp {
+            self.agent.send_notices();
+        }
+        Ok(response)
     }
 
     async fn prompt(&self, request: acp::PromptRequest) -> ServiceResult<acp::PromptResponse> {
-        let turn = self.0.start_prompt(&request)?;
-        self.0.run_turn(turn).await
+        let turn = self.agent.start_prompt(&request)?;
+        self.agent.run_turn(turn).await
     }
 
     async fn cancel(&self, notification: acp::CancelNotification) {
-        self.0.cancel_session(&notification.session_id.0);
+        self.agent.cancel_session(&notification.session_id.0);
     }
 
     async fn steer(&self, request: SteerRequest) -> ServiceResult<SteerResponse> {
-        self.0.steer(request)
+        self.agent.steer(request)
     }
+
+    async fn set_mode(
+        &self,
+        request: acp::SetSessionModeRequest,
+    ) -> ServiceResult<acp::SetSessionModeResponse> {
+        self.agent.set_mode(&request).await?;
+        Ok(acp::SetSessionModeResponse::default())
+    }
+
+    async fn set_config_option(
+        &self,
+        request: acp::SetSessionConfigOptionRequest,
+    ) -> ServiceResult<acp::SetSessionConfigOptionResponse> {
+        let options = self.agent.set_config_option(&request).await?;
+        Ok(acp::SetSessionConfigOptionResponse::new(options))
+    }
+
+    async fn set_default_mode(&self, mode: acp::SessionModeId) {
+        self.agent.set_default_mode(&mode.0).await;
+    }
+
+    async fn btw(&self, request: BtwRequest) -> ServiceResult<BtwResponse> {
+        let run = self.agent.start_btw(&request)?;
+        self.agent.run_btw(run).await
+    }
+
+    async fn btw_cancel(&self, request: BtwCancelRequest) -> ServiceResult<BtwCancelResponse> {
+        self.agent.btw_cancel(&request)
+    }
+}
+
+/// The id of a request, trimmed; `None` when it is missing or empty. Both spellings are read.
+fn trimmed(params: &Value, name: &str, snake: &str) -> Option<String> {
+    params
+        .get(name)
+        .or_else(|| params.get(snake))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// `_pi/session/btw`, read in the order of the old checks: the session id, the session (with
+/// `session`, so that an unknown session is reported before the other errors), the btw id, the
+/// prompt, its content, the history.
+pub fn btw_request<T>(
+    params: &Value,
+    session: impl Fn(&str) -> ServiceResult<T>,
+) -> ServiceResult<BtwRequest> {
+    let invalid = |reason: &str| {
+        ServiceError::invalid_params(json!({"reason": reason, "method": "pi/session/btw"}))
+    };
+    let id = trimmed(params, "sessionId", "session_id")
+        .ok_or_else(|| invalid("sessionId is required"))?;
+    session(&id)?;
+    let btw_id = trimmed(params, "btwId", "btw_id").ok_or_else(|| invalid("btwId is required"))?;
+    let blocks = params
+        .get("prompt")
+        .and_then(Value::as_array)
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| invalid("prompt must be a non-empty list"))?;
+    let prompt = prompt_blocks(blocks);
+    let has_content = prompt.iter().any(|block| match block {
+        acp::ContentBlock::Text(text) => !text.text.trim().is_empty(),
+        acp::ContentBlock::Image(_) => true,
+        _ => false,
+    });
+    if !has_content {
+        return Err(invalid("prompt must contain text or image content"));
+    }
+    let history = parse_btw_history(params.get("history")).map_err(|e| invalid(&e))?;
+    Ok(BtwRequest {
+        session_id: id.into(),
+        btw_id,
+        prompt,
+        history,
+    })
+}
+
+/// `_pi/session/btw_cancel`.
+pub fn btw_cancel_request(params: &Value) -> ServiceResult<BtwCancelRequest> {
+    let invalid = |reason: &str| {
+        ServiceError::invalid_params(json!({"reason": reason, "method": "pi/session/btw_cancel"}))
+    };
+    let id = trimmed(params, "sessionId", "session_id")
+        .ok_or_else(|| invalid("sessionId is required"))?;
+    let btw_id = trimmed(params, "btwId", "btw_id").ok_or_else(|| invalid("btwId is required"))?;
+    Ok(BtwCancelRequest {
+        session_id: id.into(),
+        btw_id,
+    })
+}
+
+/// `session/set_mode`: a missing `modeId` is the empty mode, which is refused as unknown.
+pub fn set_mode_request<T>(
+    params: &Value,
+    session: impl Fn(&str) -> ServiceResult<T>,
+) -> ServiceResult<acp::SetSessionModeRequest> {
+    let id = require_session_id(params)?;
+    session(&id)?;
+    let mode = params.get("modeId").and_then(Value::as_str).unwrap_or("");
+    Ok(acp::SetSessionModeRequest::new(id, mode.to_string()))
+}
+
+/// `session/set_config_option`: a string value is a value id, a boolean a boolean; any other
+/// value is the empty value id, which every option refuses.
+pub fn set_config_option_request(
+    params: &Value,
+) -> ServiceResult<acp::SetSessionConfigOptionRequest> {
+    let id = require_session_id(params)?;
+    let config_id = params.get("configId").and_then(Value::as_str).unwrap_or("");
+    let value = match params.get("value") {
+        Some(Value::String(text)) => acp::SessionConfigOptionValue::value_id(text.clone()),
+        Some(Value::Bool(flag)) => acp::SessionConfigOptionValue::boolean(*flag),
+        _ => acp::SessionConfigOptionValue::value_id(String::new()),
+    };
+    Ok(acp::SetSessionConfigOptionRequest::new(
+        id,
+        config_id.to_string(),
+        value,
+    ))
 }
 
 /// The text and image blocks of a prompt, as pi-rust reads them; other kinds are dropped

@@ -271,7 +271,71 @@ impl SteerResponse {
     }
 }
 
-/// The session service. Step S1: create a session, prompt, cancel, steer.
+/// One turn of a side chat that the client already holds (`history` of `_pi/session/btw`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BtwTurn {
+    /// `true` for the assistant's turn, `false` for the user's.
+    pub assistant: bool,
+    pub text: String,
+}
+
+/// A side question (`/btw`, register item X10): answered from the session's context, written
+/// nowhere. The answer streams as `_pi/btw_update` extension events with this `btw_id`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BtwRequest {
+    pub session_id: acp::SessionId,
+    /// The client's id for the side chat; one session can run a few at the same time.
+    pub btw_id: String,
+    /// Text and image blocks; the other kinds are ignored. Must not be empty.
+    pub prompt: Vec<acp::ContentBlock>,
+    /// The earlier turns of this side chat.
+    pub history: Vec<BtwTurn>,
+}
+
+/// How a side question ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BtwResponse {
+    pub session_id: acp::SessionId,
+    pub btw_id: String,
+    /// `end_turn`, `cancelled` or `error` (the wire values of the Python agent).
+    pub stop_reason: String,
+    pub error: Option<String>,
+}
+
+impl BtwResponse {
+    /// The wire form of the answer to `_pi/session/btw`.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "sessionId": self.session_id, "btwId": self.btw_id,
+            "stopReason": self.stop_reason, "error": self.error,
+        })
+    }
+}
+
+/// Stop a side question. One that does not run (any more) is not an error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BtwCancelRequest {
+    pub session_id: acp::SessionId,
+    pub btw_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BtwCancelResponse {
+    pub session_id: acp::SessionId,
+    pub btw_id: String,
+    pub cancelled: bool,
+}
+
+impl BtwCancelResponse {
+    /// The wire form of the answer to `_pi/session/btw_cancel`.
+    pub fn to_json(&self) -> Value {
+        json!({"sessionId": self.session_id, "btwId": self.btw_id, "cancelled": self.cancelled})
+    }
+}
+
+/// The session service. Step S1: create a session, prompt, cancel, steer. Step S2: the
+/// permission mode (Auto included), the other config options and side questions. Permission
+/// questions, the question about the project included, go to [`SessionClient::request_permission`].
 #[async_trait::async_trait]
 pub trait SessionService: Send + Sync {
     /// Make a session. pi-rust reads three keys of `_meta`: `sessionId` (a UUID the client
@@ -290,6 +354,31 @@ pub trait SessionService: Send + Sync {
 
     /// Put a user message into the running prompt.
     async fn steer(&self, request: SteerRequest) -> ServiceResult<SteerResponse>;
+
+    /// Put a session in a mode that a client may choose: `ask` or `auto`. The mode the session
+    /// is in already is accepted too. Entering Auto sends its entry message.
+    async fn set_mode(
+        &self,
+        request: acp::SetSessionModeRequest,
+    ) -> ServiceResult<acp::SetSessionModeResponse>;
+
+    /// Set `model`, `thinking_level` or `mode`. The answer has all the options with their new
+    /// values.
+    async fn set_config_option(
+        &self,
+        request: acp::SetSessionConfigOptionRequest,
+    ) -> ServiceResult<acp::SetSessionConfigOptionResponse>;
+
+    /// The mode of every open session and the start mode of the sessions that open later (the
+    /// pager's own mode setting; `always-approve` can be set here). A session that changes gets
+    /// a `config_option_update`. An unknown mode is ignored.
+    async fn set_default_mode(&self, mode: acp::SessionModeId);
+
+    /// Answer a side question. A session runs at most a few side chats at the same time, and a
+    /// `btw_id` that is running already is refused.
+    async fn btw(&self, request: BtwRequest) -> ServiceResult<BtwResponse>;
+
+    async fn btw_cancel(&self, request: BtwCancelRequest) -> ServiceResult<BtwCancelResponse>;
 }
 
 #[cfg(test)]

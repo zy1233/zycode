@@ -28,7 +28,7 @@ use crate::auto::{
 };
 use crate::btw::{
     BTW_MAX_CONCURRENT_PER_SESSION, BtwHistoryTurn, BtwResult, LITERAL_BTW_NOTICE,
-    build_btw_context, is_literal_btw, parse_btw_history,
+    build_btw_context, check_btw_history, is_literal_btw,
 };
 use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, compaction_settings, load_config};
 use crate::context_usage::{
@@ -52,8 +52,9 @@ use crate::trust::{
     untrusted_project_notice,
 };
 use zycode_session::{
-    Emitter, EventKind, QueueUpdate, QueuedSteer, SessionClient, SessionService, SteerOutcome,
-    SteerRefusal, SteerRequest, SteerResponse, acp,
+    BtwCancelRequest, BtwCancelResponse, BtwRequest, BtwResponse, Emitter, EventKind, QueueUpdate,
+    QueuedSteer, SessionClient, SessionService, SteerOutcome, SteerRefusal, SteerRequest,
+    SteerResponse, acp,
 };
 
 pub const AGENT_NAME: &str = "pi-rust";
@@ -415,7 +416,7 @@ fn str_param<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str)
 }
 
-fn require_session_id(params: &Value) -> Result<String, RpcError> {
+pub(crate) fn require_session_id(params: &Value) -> Result<String, RpcError> {
     str_param(params, "sessionId")
         .map(str::to_string)
         .ok_or_else(|| RpcError::invalid_params(json!({"reason": "sessionId is required"})))
@@ -434,31 +435,6 @@ fn user_message(text: String, images: Vec<ContentBlock>) -> UserMessage {
 }
 
 /// `_prompt_to_text_images`: the text blocks joined with nothing between, and the images.
-fn prompt_text_images(blocks: &[Value]) -> (String, Vec<ContentBlock>) {
-    let mut text = String::new();
-    let mut images = Vec::new();
-    for block in blocks {
-        match block.get("type").and_then(Value::as_str) {
-            Some("text") => text.push_str(block.get("text").and_then(Value::as_str).unwrap_or("")),
-            Some("image") => images.push(ContentBlock::Image {
-                data: block
-                    .get("data")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .into(),
-                mime_type: block
-                    .get("mimeType")
-                    .and_then(Value::as_str)
-                    .unwrap_or("image/png")
-                    .into(),
-            }),
-            _ => {}
-        }
-    }
-    (text, images)
-}
-
-/// [`prompt_text_images`] of typed blocks.
 fn typed_text_images(blocks: &[acp::ContentBlock]) -> (String, Vec<ContentBlock>) {
     let mut text = String::new();
     let mut images = Vec::new();
@@ -601,6 +577,11 @@ impl Agent {
         self.config.lock().unwrap().clone()
     }
 
+    /// `Ok` when the session is open; its error is the one of an unknown session.
+    pub fn session_exists(&self, id: &str) -> Result<(), RpcError> {
+        self.session(id).map(|_| ())
+    }
+
     fn session(&self, id: &str) -> Result<Arc<SessionState>, RpcError> {
         self.sessions
             .lock()
@@ -674,8 +655,16 @@ impl Agent {
                 let response = self.service().prompt(request).await?;
                 Ok(to_wire(&response))
             }
-            "session/set_config_option" => self.set_config_option(params).await,
-            "session/set_mode" => self.set_mode(params).await,
+            "session/set_config_option" => {
+                let request = crate::service::set_config_option_request(&params)?;
+                let response = self.service().set_config_option(request).await?;
+                Ok(to_wire(&response))
+            }
+            "session/set_mode" => {
+                let request = crate::service::set_mode_request(&params, |id| self.session(id))?;
+                let response = self.service().set_mode(request).await?;
+                Ok(to_wire(&response))
+            }
             // Register item X1 (an extension method: `_` on the wire).
             "_pi/session/delete" => self.delete_session(params).await,
             // Register items X9 and X10.
@@ -684,19 +673,22 @@ impl Agent {
                 Ok(self.service().steer(request).await?.to_json())
             }
             "_pi/session/btw" => {
-                let run = self.start_btw(&params)?;
-                self.run_btw(run).await
+                let request = crate::service::btw_request(&params, |id| self.session(id))?;
+                Ok(self.service().btw(request).await?.to_json())
             }
-            "_pi/session/btw_cancel" => self.btw_cancel(&params),
+            "_pi/session/btw_cancel" => {
+                let request = crate::service::btw_cancel_request(&params)?;
+                Ok(self.service().btw_cancel(request).await?.to_json())
+            }
             // Register item X13.
             "_pi/session/context" => self.context_breakdown(&params).await,
             other => Err(RpcError::method_not_found(other)),
         }
     }
 
-    /// The typed session service of this agent.
+    /// The typed session service of this agent, for the ACP program.
     pub fn service(self: &Arc<Self>) -> PiSessionService {
-        PiSessionService(self.clone())
+        PiSessionService::acp(self.clone())
     }
 
     /// Cancel the running prompt of a session and empty its steer queue (`session/cancel`).
@@ -725,24 +717,10 @@ impl Agent {
                     .filter(|v| !v.is_null())
                     .or_else(|| params.get("permissionMode"))
                     .and_then(Value::as_str);
-                let Some(mode) = raw.and_then(PermissionMode::parse) else {
-                    return;
-                };
-                self.config.lock().unwrap().permission = mode;
-                let open: Vec<Arc<SessionState>> =
-                    self.sessions.lock().unwrap().values().cloned().collect();
-                for state in open {
-                    if state.mode() != mode {
-                        self.switch_mode(&state, mode).await;
-                        // The client did not ask: tell it (`_push_mode_option`).
-                        self.update(
-                            &state.id,
-                            json!({
-                                "sessionUpdate": "config_option_update",
-                                "configOptions": self.config_options(&state),
-                            }),
-                        );
-                    }
+                if let Some(raw) = raw {
+                    self.service()
+                        .set_default_mode(acp::SessionModeId::new(raw))
+                        .await;
                 }
             }
             _ => {}
@@ -1250,12 +1228,22 @@ impl Agent {
         Ok(result)
     }
 
-    async fn set_config_option(&self, params: Value) -> RpcResult {
-        let id = require_session_id(&params)?;
+    /// `session/set_config_option`: `model`, `thinking_level` or `mode`.
+    pub async fn set_config_option(
+        &self,
+        request: &acp::SetSessionConfigOptionRequest,
+    ) -> Result<Vec<acp::SessionConfigOption>, RpcError> {
+        let id = request.session_id.0.to_string();
         let state = self.session(&id)?;
-        let config_id = str_param(&params, "configId").unwrap_or("");
-        let value = params.get("value").cloned().unwrap_or(Value::Null);
-        let text = value.as_str().unwrap_or("");
+        let config_id: &str = &request.config_id.0;
+        // The value as the client sent it, for the answer to a refused value.
+        let (value, text): (Value, &str) = match &request.value {
+            acp::SessionConfigOptionValue::ValueId { value } => {
+                (Value::String(value.0.to_string()), &value.0)
+            }
+            acp::SessionConfigOptionValue::Boolean { value } => (Value::Bool(*value), ""),
+            _ => (Value::Null, ""),
+        };
         match config_id {
             "model" => {
                 let config = self.config();
@@ -1303,7 +1291,7 @@ impl Agent {
                 ));
             }
         }
-        Ok(json!({"configOptions": self.config_options(&state)}))
+        from_wire(self.config_options(&state))
     }
 
     /// A client chose a mode with a standard item (`_select_mode`). Only `ask` and `auto` can
@@ -1328,13 +1316,36 @@ impl Agent {
         Ok(())
     }
 
-    async fn set_mode(&self, params: Value) -> RpcResult {
-        let id = require_session_id(&params)?;
-        let state = self.session(&id)?;
-        let mode = str_param(&params, "modeId").unwrap_or("");
+    /// `session/set_mode`.
+    pub async fn set_mode(&self, request: &acp::SetSessionModeRequest) -> Result<(), RpcError> {
+        let state = self.session(&request.session_id.0)?;
+        let mode: &str = &request.mode_id.0;
         self.select_mode(&state, mode, json!({"modeId": mode}))
-            .await?;
-        Ok(json!({}))
+            .await
+    }
+
+    /// The pager's mode setting (`pi/yolo_mode_changed`): the mode of every open session, and
+    /// the start mode of the sessions that open later. An unknown mode is ignored.
+    pub async fn set_default_mode(&self, raw: &str) {
+        let Some(mode) = PermissionMode::parse(raw) else {
+            return;
+        };
+        self.config.lock().unwrap().permission = mode;
+        let open: Vec<Arc<SessionState>> =
+            self.sessions.lock().unwrap().values().cloned().collect();
+        for state in open {
+            if state.mode() != mode {
+                self.switch_mode(&state, mode).await;
+                // The client did not ask: tell it (`_push_mode_option`).
+                self.update(
+                    &state.id,
+                    json!({
+                        "sessionUpdate": "config_option_update",
+                        "configOptions": self.config_options(&state),
+                    }),
+                );
+            }
+        }
     }
 
     /// Put the session in `mode` (`_switch_mode`); `true` when that changed it.
@@ -1736,26 +1747,35 @@ impl Agent {
     }
 
     /// The checks of `pi/session/btw` (X10, `_handle_btw`), and its slot: taken before the
-    /// next request is read, so that two requests cannot pass the limit together.
-    pub fn start_btw(&self, params: &Value) -> Result<BtwRun, RpcError> {
+    /// next request is read, so that two requests cannot pass the limit together. The ACP
+    /// program reads the request first (`service::btw_request`), in the order of the old checks.
+    pub fn start_btw(&self, request: &BtwRequest) -> Result<BtwRun, RpcError> {
         let invalid = |reason: &str| {
             RpcError::invalid_params(json!({"reason": reason, "method": "pi/session/btw"}))
         };
-        let id = trimmed_param(params, "sessionId", "session_id")
-            .ok_or_else(|| invalid("sessionId is required"))?;
+        let id = request.session_id.0.trim().to_string();
+        if id.is_empty() {
+            return Err(invalid("sessionId is required"));
+        }
         let state = self.session(&id)?;
-        let btw_id =
-            trimmed_param(params, "btwId", "btw_id").ok_or_else(|| invalid("btwId is required"))?;
-        let blocks = params
-            .get("prompt")
-            .and_then(Value::as_array)
-            .filter(|b| !b.is_empty())
-            .ok_or_else(|| invalid("prompt must be a non-empty list"))?;
-        let (text, images) = prompt_text_images(blocks);
+        let btw_id = request.btw_id.trim().to_string();
+        if btw_id.is_empty() {
+            return Err(invalid("btwId is required"));
+        }
+        if request.prompt.is_empty() {
+            return Err(invalid("prompt must be a non-empty list"));
+        }
+        let (text, images) = typed_text_images(&request.prompt);
         if text.trim().is_empty() && images.is_empty() {
             return Err(invalid("prompt must contain text or image content"));
         }
-        let history = parse_btw_history(params.get("history")).map_err(|e| invalid(&e))?;
+        check_btw_history(&request.history).map_err(|e| invalid(&e))?;
+        let history = request
+            .history
+            .iter()
+            .filter(|t| !t.text.trim().is_empty())
+            .cloned()
+            .collect();
         let token = CancellationToken::new();
         {
             let mut runs = self.btw_runs.lock().unwrap();
@@ -1780,7 +1800,7 @@ impl Agent {
 
     /// Run a side chat that [`Agent::start_btw`] let through: `pi/btw_update` as it streams,
     /// then a last one (`done` or `error`) and the answer. Nothing is written to the session.
-    pub async fn run_btw(&self, run: BtwRun) -> RpcResult {
+    pub async fn run_btw(&self, run: BtwRun) -> Result<BtwResponse, RpcError> {
         let result = self.side_answer(&run).await;
         self.btw_runs
             .lock()
@@ -1799,10 +1819,12 @@ impl Agent {
                 "error": result.error, "stopReason": result.stop_reason,
             }),
         });
-        Ok(json!({
-            "sessionId": run.state.id, "btwId": run.btw_id,
-            "stopReason": result.stop_reason, "error": result.error,
-        }))
+        Ok(BtwResponse {
+            session_id: run.state.id.clone().into(),
+            btw_id: run.btw_id,
+            stop_reason: result.stop_reason.to_string(),
+            error: result.error,
+        })
     }
 
     /// The snapshot (`snapshot_context_for_btw`: the kept system prompt or a new one that is
@@ -1894,14 +1916,18 @@ impl Agent {
     }
 
     /// `pi/session/btw_cancel`: ends a side chat; one that is not running is fine too.
-    fn btw_cancel(&self, params: &Value) -> RpcResult {
+    pub fn btw_cancel(&self, request: &BtwCancelRequest) -> Result<BtwCancelResponse, RpcError> {
         let invalid = |reason: &str| {
             RpcError::invalid_params(json!({"reason": reason, "method": "pi/session/btw_cancel"}))
         };
-        let id = trimmed_param(params, "sessionId", "session_id")
-            .ok_or_else(|| invalid("sessionId is required"))?;
-        let btw_id =
-            trimmed_param(params, "btwId", "btw_id").ok_or_else(|| invalid("btwId is required"))?;
+        let id = request.session_id.0.trim().to_string();
+        if id.is_empty() {
+            return Err(invalid("sessionId is required"));
+        }
+        let btw_id = request.btw_id.trim().to_string();
+        if btw_id.is_empty() {
+            return Err(invalid("btwId is required"));
+        }
         if let Some(token) = self
             .btw_runs
             .lock()
@@ -1910,7 +1936,11 @@ impl Agent {
         {
             token.cancel();
         }
-        Ok(json!({"sessionId": id, "btwId": btw_id, "cancelled": true}))
+        Ok(BtwCancelResponse {
+            session_id: id.into(),
+            btw_id,
+            cancelled: true,
+        })
     }
 
     /// X13 `pi/session/context`: the tokens of each part of what the next model call carries

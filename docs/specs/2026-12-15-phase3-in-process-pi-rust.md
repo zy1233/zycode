@@ -215,6 +215,15 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
   - 一个 `session/update` 读不成 schema 类型时，debug 构建 `debug_assert!` 失败（测试会发现），release 构建退回 `Extension`，照旧发原 JSON。
 - 验证：用 mock 模型录了旧程序（main 8a5e21c）6 个场景的线上 JSON（普通提示、工具调用、拒绝权限、bash、`steer`、斜杠命令），新程序在 6 个场景里输出一样（按键排序后比较；对象里键的顺序变了，ACP 不依赖它）。ACP Python 契约测试 54 个对 debug 构建（带 `debug_assert!`）全过。
 
+#### 6.2.2 S2 的结果（2026-12-16）
+
+- `SessionService` 加了 5 个方法：`set_mode`、`set_config_option`（`model`、`thinking_level`、`mode`）、`set_default_mode`（`zypi` 自己的模式设置，即 `pi/yolo_mode_changed`：所有打开的会话和以后的会话，可以设 `always-approve`）、`btw` 与 `btw_cancel`。`/btw` 的请求与响应有类型（`BtwRequest`、`BtwTurn`、`BtwResponse`、`BtwCancelRequest`、`BtwCancelResponse`）。
+- 权限问题与项目信任问题不加方法：S1 起就经 `SessionClient::request_permission` 到客户端。S2 用一个进程内的客户端测了它们（`crates/zycode-acp/tests/in_process.rs`）。
+- 这个测试找到一个问题：新会话的设置（命令列表、提示、项目信任问题）要等 ACP 程序写完 `session/new` 的响应后调用 `Agent::send_notices` 才开始。进程内的客户端没有人调用它，所以一个需要信任问题的项目的第一个提示一直等。现在 `PiSessionService` 有两种：`PiSessionService::acp`（ACP 程序用，照旧在写完响应后发设置）与 `PiSessionService::in_process`（`new_session` 返回前自己开始设置）。S3 的加载与恢复也照这样做。
+- ACP 类型的特性改为 `unstable`，与 `zypi` 用的一样。W2 时 `tui/` 以 path 依赖 `crates/`，cargo 会把两边的特性合在一起；如果 `crates/` 只开一部分，合起来后有的类型会变（例如 `SetSessionConfigOptionRequest.value` 在 `unstable_boolean_config` 下是枚举），代码会编译不过。现在两边一样，`crates/` 在 CI 里就按 `zypi` 的特性编译。
+- 线上 JSON：线上对比加了 4 个场景（模式与配置项、`/btw`、项目信任答“不信任”、答“信任”），共 10 个。新程序与 main 一样，只有一处不同：`session/set_config_option` 的 `value` 不是字符串也不是布尔值（例如数字或缺少）时，错误里的 `value` 现在是 `""`，以前是原值。ACP 规定这个值是字符串，没有测试用到这种值。
+- Auto 语料测试（`zycode-safety` 的 `parity.rs`：`tests/conformance/auto_mode/` 的规则与底线向量）S2 没有改动，照旧通过。
+
 ### 6.3 接线（`zypi`）
 
 | 步 | 内容 | 退出条件 |

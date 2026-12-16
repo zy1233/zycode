@@ -46,9 +46,10 @@ zycode-web = { path = "zycode-web", version = "1.6.0", package = "zycode-pi-web"
 zycode-session = { path = "zycode-session", version = "1.6.0", package = "zycode-pi-session" }
 async-trait = "0.1"
 # The ACP schema types of the typed session service (`zycode-session`): the version that zypi uses
-# (tui/Cargo.lock, through `agent-client-protocol` 0.10.4). `unstable_session_usage` gives
-# `PromptResponse.usage`, which pi-rust sends.
-agent-client-protocol-schema = { version = "=0.11.4", features = ["unstable_session_usage"] }
+# (tui/Cargo.lock, through `agent-client-protocol` 0.10.4), with the features that zypi turns on
+# (`unstable`). When tui/ depends on crates/ (Phase 3, W2), cargo joins the features of both, and
+# some types change with them (`SetSessionConfigOptionRequest.value`), so they must be the same.
+agent-client-protocol-schema = { version = "=0.11.4", features = ["unstable"] }
 # Agent Host Protocol: wire types and the official reducers (AHP 1.1.0).
 ahp-types = "=1.1.0"
 ahp = { version = "=1.1.0", default-features = false }

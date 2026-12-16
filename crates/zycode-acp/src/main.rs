@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use zycode_acp::agent::{AGENT_NAME, Agent, resolve_home};
 use zycode_acp::config::load_local_env;
 use zycode_acp::rpc::{Connection, RpcError};
-use zycode_acp::service::prompt_request;
+use zycode_acp::service::{btw_request, prompt_request};
 use zycode_core::StreamFn;
 
 fn main() {
@@ -169,7 +169,9 @@ async fn serve(home: std::path::PathBuf) -> i32 {
             (Some(method), Some(id)) if method == "_pi/session/btw" => {
                 // X10: the checks and the slot before the next line is read; the side chat
                 // runs while other requests (a prompt, `btw_cancel`) are read.
-                let run = match agent.start_btw(&params) {
+                let run = match btw_request(&params, |id| agent.session_exists(id))
+                    .and_then(|r| agent.start_btw(&r))
+                {
                     Ok(run) => run,
                     Err(e) => {
                         conn.respond(id, Err(e));
@@ -180,7 +182,7 @@ async fn serve(home: std::path::PathBuf) -> i32 {
                 let conn = conn.clone();
                 prompts.spawn(async move {
                     let result = agent.run_btw(run).await;
-                    conn.respond(id, result);
+                    conn.respond(id, result.map(|r| r.to_json()));
                 });
             }
             (Some(method), Some(id)) if method == "session/set_config_option" => {

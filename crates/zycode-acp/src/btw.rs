@@ -47,10 +47,20 @@ pub fn is_literal_btw(text: &str) -> bool {
 }
 
 /// One turn of the side chat that the client already holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BtwHistoryTurn {
-    pub assistant: bool,
-    pub text: String,
+pub use zycode_session::BtwTurn as BtwHistoryTurn;
+
+/// The limits of `parse_btw_history` for a history that comes typed (a client in this
+/// process): at most so many turns and bytes.
+pub fn check_btw_history(turns: &[BtwHistoryTurn]) -> Result<(), String> {
+    if turns.len() > BTW_MAX_HISTORY_TURNS * 2 {
+        return Err(format!(
+            "history exceeds maximum of {BTW_MAX_HISTORY_TURNS} turns"
+        ));
+    }
+    if turns.iter().map(|t| t.text.len()).sum::<usize>() > BTW_MAX_HISTORY_BYTES {
+        return Err(format!("history exceeds {BTW_MAX_HISTORY_BYTES} bytes"));
+    }
+    Ok(())
 }
 
 /// `parse_btw_history`: the optional history of the client, bounded in turns and bytes.
