@@ -1,6 +1,7 @@
 """What the flags that look for an earlier session do with a session the Python agent wrote.
 
-    resume_matrix.py [--zypi PATH] [--python PATH] [--strict] [--wait SECONDS] [--show]
+    resume_matrix.py [--zypi PATH] [--python PATH] [--agent python|in-process] [--strict]
+                     [--wait SECONDS] [--show]
 
 Plan 0.7 / ADR1. The pager used to read the session files of the old Rust agent to resolve
 ``--continue``, ``--resume <title>``, ``--session-id`` and ``zypi export``; the Python agent writes
@@ -23,6 +24,9 @@ Every case has to hold. A case that is known not to hold carries a ``Case.gap`` 
 what is wrong; it is reported as GAP and does not fail the run, and ``--strict`` makes it fail. A
 gap that has closed shows as FIXED until its text is dropped. No case has a gap at present. Exit
 status 0 when nothing FAILed.
+
+``--agent in-process`` runs the same cases with pi-rust inside zypi (Phase 3), which writes and
+lists the sessions itself.
 
 Linux only (it needs a pty); everything but ``run`` is plain Python and is tested on any platform.
 """
@@ -327,7 +331,7 @@ def run(args: argparse.Namespace) -> int:
     home, work, other = root / "home", root / "work", root / "other"
     other.mkdir()
     marker = env.marker(root)
-    run_env = env.base_env(root, PI_PYTHON=python, PI_USE_MOCK="1")
+    run_env = env.base_env(root, PI_USE_MOCK="1", **env.agent_env(args.agent, python))
     cwds = {"work": work, "other": other}
 
     def start(argv: list[str], cwd: Path) -> pt.Term:
@@ -423,6 +427,7 @@ def main() -> int:
     ap.add_argument(
         "--python", help="interpreter with pi_agent_cli (default: $PI_PYTHON, then this)"
     )
+    env.add_agent_arg(ap)
     ap.add_argument("--strict", action="store_true", help="known gaps fail the run too")
     ap.add_argument("--wait", type=float, default=20.0, help="seconds to give each start")
     ap.add_argument("--show", action="store_true", help="print the screen after every case")

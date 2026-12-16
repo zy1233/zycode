@@ -1,6 +1,6 @@
 """Which of the permission modes the TUI offers does the Python agent honour?
 
-    mode_probe.py [--zypi PATH] [--python PATH] [--only N] [--show]
+    mode_probe.py [--zypi PATH] [--python PATH] [--agent python|in-process] [--only N] [--show]
 
 Plan 0.8 / 1.P3; Auto design 2026-11-02, PR 3. The TUI cycles through modes with Shift+Tab
 (Normal, Auto, Always-Approve) and takes ``--always-approve`` and
@@ -20,6 +20,11 @@ answering. The ``write`` is inside the working directory, except in the scenario
 ``--permission-mode`` does not take are run too, each on its own: they must be refused at once,
 with the reason, instead of starting a TUI. Last, the settings page (``/settings``): whether a
 search for "plan" finds a "Plan mode" row, and which choices the Permission mode picker lists.
+
+With ``--agent in-process`` the same scenarios run against pi-rust inside zypi (Phase 3, W4): the
+mock model (``PI_USE_MOCK=1``) makes the same call through ``PI_TEST_TOOL_CALL``, pi-rust starts in
+``ask`` (its default), and ``[auto] classifier`` goes in ``agent.toml`` in place of
+``PI_TEST_AUTO_CLASSIFIER``.
 
 It judges nothing: the table is what the plan (section 10.11, appendix A) cites, and what a change
 to the mode mapping has to be compared with. Linux only (it needs a pty); the table of scenarios
@@ -280,7 +285,9 @@ def refuse(mode: str, zypi: str) -> Rejection:
         env.remove(root)
 
 
-def observe(scenario: Scenario, zypi: str, python: str, show: bool) -> Observation:
+def observe(
+    scenario: Scenario, zypi: str, python: str, show: bool, agent: str = "python"
+) -> Observation:
     import pty_term as pt  # needs pyte and a Linux pty
 
     root = env.scratch("pi-mode-probe-")
@@ -293,14 +300,28 @@ def observe(scenario: Scenario, zypi: str, python: str, show: bool) -> Observati
     else:
         target = root / ("outside" if scenario.outside else "work") / "probe.txt"
         call = {"name": "write", "arguments": {"path": str(target), "content": "probe"}}
-    extra = {"PI_TEST_AUTO_CLASSIFIER": scenario.classifier} if scenario.classifier else {}
-    run_env = env.base_env(
-        root,
-        PI_AGENT_COMMAND=f"{python} {AGENT}",
-        PI_TEST_PERMISSION="ask",
-        PI_TEST_TOOL_CALL=json.dumps(call),
-        **extra,
-    )
+    if agent == "in-process":
+        # pi-rust inside zypi: its mock model makes the call, it asks by default, and it reads
+        # ``[auto] classifier`` from agent.toml.
+        if scenario.classifier:
+            (root / "home" / "agent.toml").write_text(
+                f'[auto]\nclassifier = "{scenario.classifier}"\n', encoding="utf-8"
+            )
+        run_env = env.base_env(
+            root,
+            PI_USE_MOCK="1",
+            PI_TEST_TOOL_CALL=json.dumps(call),
+            **env.agent_env(agent, python),
+        )
+    else:
+        extra = {"PI_TEST_AUTO_CLASSIFIER": scenario.classifier} if scenario.classifier else {}
+        run_env = env.base_env(
+            root,
+            PI_AGENT_COMMAND=f"{python} {AGENT}",
+            PI_TEST_PERMISSION="ask",
+            PI_TEST_TOOL_CALL=json.dumps(call),
+            **extra,
+        )
     obs = Observation(scenario)
     if scenario.config:
         (root / "home" / "config.toml").write_text(scenario.config, encoding="utf-8")
@@ -342,7 +363,7 @@ def observe(scenario: Scenario, zypi: str, python: str, show: bool) -> Observati
     return obs
 
 
-def observe_settings(zypi: str, python: str, show: bool) -> SettingsOffer:
+def observe_settings(zypi: str, python: str, show: bool, agent: str = "python") -> SettingsOffer:
     """Open /settings on the welcome page, search "plan", open the Permission mode picker."""
     import pty_term as pt  # needs pyte and a Linux pty
 
@@ -351,7 +372,7 @@ def observe_settings(zypi: str, python: str, show: bool) -> SettingsOffer:
         '[model]\nprovider = "mock"\nid = "mock-a"\n', encoding="utf-8"
     )
     marker = env.marker(root)
-    run_env = env.base_env(root, PI_PYTHON=python, PI_USE_MOCK="1")
+    run_env = env.base_env(root, PI_USE_MOCK="1", **env.agent_env(agent, python))
     offer = SettingsOffer()
     term = pt.Term([zypi], run_env, cwd=str(root / "work"))
     try:
@@ -395,6 +416,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--zypi", help="the zypi binary (default: $ZYPI, then tui/target/*/zypi)")
     ap.add_argument("--python", help="interpreter with pi_agent_cli (default: $PI_PYTHON)")
+    env.add_agent_arg(ap)
     ap.add_argument("--only", type=int, help="run only scenario N (0-based)")
     ap.add_argument("--show", action="store_true", help="print the screen with the question")
     args = ap.parse_args()
@@ -402,12 +424,12 @@ def main() -> int:
     python = env.agent_python(args.python)
     chosen = SCENARIOS if args.only is None else [SCENARIOS[args.only]]
     for scenario in chosen:
-        obs = observe(scenario, zypi, python, args.show)
+        obs = observe(scenario, zypi, python, args.show, args.agent)
         print(format_row(obs) if obs.ready else f"{scenario.name}: zypi never became ready")
     if args.only is None:
         for mode in REJECTED_PERMISSION_MODES:
             print(format_rejection(refuse(mode, zypi)))
-        print(format_settings(observe_settings(zypi, python, args.show)))
+        print(format_settings(observe_settings(zypi, python, args.show, args.agent)))
     return 0
 
 

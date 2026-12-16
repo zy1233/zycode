@@ -835,6 +835,44 @@ def test_the_agent_must_stay_quiet_when_the_llm_is_the_mock():
     assert names == {"the agent has no connection to a non-loopback address (mock LLM)"}
 
 
+def in_process_log(*, zypi_connects: bool = False):
+    """A log of an in-process run: only zypi was seen (pi-rust is inside it)."""
+    log = na.Log(started=0.0)
+    log.roles = {"zypi": {"zypi"}}
+    log.ticks, log.last = 100, 1.0
+    if zypi_connects:
+        log.record("zypi", conn("tcp", "ESTABLISHED", remote="192.168.2.15", rport=443), 0.5)
+    return log
+
+
+def test_in_process_zypi_is_the_agent():
+    # Mock: zypi must stay quiet, as before. Real: zypi holds the connection, and that is the
+    # positive control, not a failure.
+    assert failed(na.judge(in_process_log(), real=False, in_process=True)) == set()
+    assert failed(na.judge(in_process_log(zypi_connects=True), real=True, in_process=True)) == set()
+    assert failed(na.judge(in_process_log(zypi_connects=True), real=False, in_process=True)) == {
+        "zypi has no connection to a non-loopback address"
+    }
+    names = failed(na.judge(in_process_log(), real=True, in_process=True))
+    assert len(names) == 1 and next(iter(names)).startswith("positive control: zypi")
+
+
+def test_in_process_an_agent_process_fails_the_run():
+    log = in_process_log()
+    log.roles["agent"] = {"python"}
+    assert failed(na.judge(log, real=False, in_process=True)) == {
+        "no agent process starts (pi-rust runs inside zypi)"
+    }
+
+
+def test_the_agent_switch_picks_the_environment():
+    assert zenv.agent_env("python", "/venv/bin/python") == {"PI_PYTHON": "/venv/bin/python"}
+    assert zenv.agent_env("in-process", "/venv/bin/python") == {
+        "ZYCODE_ENGINE": "rust",
+        "ZYCODE_AGENT_TRANSPORT": "in-process",
+    }
+
+
 def test_a_tool_or_a_wrapper_that_connects_fails_a_run():
     for role in ("other", "wrapper"):
         log = healthy_log()

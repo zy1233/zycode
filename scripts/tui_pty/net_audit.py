@@ -1,7 +1,8 @@
 """Does the zypi process talk to the network? A connection audit for plan C.1.
 
-    net_audit.py [--zypi PATH] [--python PATH] (--mock | --model-from FILE) [--no-network]
-                 [--interval-ms N] [--turn-timeout S] [--show]
+    net_audit.py [--zypi PATH] [--python PATH] [--agent python|in-process]
+                 (--mock | --model-from FILE) [--no-network] [--interval-ms N] [--turn-timeout S]
+                 [--show]
 
 zypi is the screen. The Python agent holds the model settings and is the only program that may
 talk to the model provider. This script runs zypi under a PTY, plays one turn, and all the time
@@ -13,6 +14,11 @@ lists the sockets of zypi and of every process below it (``/proc/<pid>/fd`` join
 * in a real-model run, the agent does hold an established connection to a non-loopback address.
   This is the positive control: without it a clean zypi proves nothing, because the sampler (or
   the turn) may have missed the traffic.
+
+With ``--agent in-process`` (Phase 3, W4) the agent is pi-rust inside zypi, so the split above no
+longer holds: zypi is the agent. A mock run then checks that zypi talks to nobody and that no agent
+process starts; in a real-model run zypi itself must hold the established connection (the
+positive control), and the check "zypi has no connection" is not made.
 
 ``--mock`` uses the agent's mock LLM (no key, no network: the agent must stay quiet too).
 ``--model-from FILE`` copies only the ``[model]`` table of that ``agent.toml`` into the
@@ -318,8 +324,12 @@ def describe(items: list[Seen]) -> str:
     )
 
 
-def judge(log: Log, *, real: bool) -> list[Check]:
-    """The checks of a run. Pure: ``Log`` in, verdicts out."""
+def judge(log: Log, *, real: bool, in_process: bool = False) -> list[Check]:
+    """The checks of a run. Pure: ``Log`` in, verdicts out.
+
+    ``in_process``: the agent runs inside zypi (pi-rust), so zypi is the agent. No ``agent``
+    process may show, and in a real-model run the positive control is on zypi.
+    """
     checks = [
         Check(
             "the sampler saw zypi itself",
@@ -329,13 +339,22 @@ def judge(log: Log, *, real: bool) -> list[Check]:
         )
     ]
     zypi_out = log.of("zypi")
-    checks.append(
-        Check(
-            "zypi has no connection to a non-loopback address",
-            not zypi_out,
-            describe(zypi_out),
+    if in_process:
+        checks.append(
+            Check(
+                "no agent process starts (pi-rust runs inside zypi)",
+                "agent" not in log.roles,
+                describe_roles(log.roles),
+            )
         )
-    )
+    if not (in_process and real):
+        checks.append(
+            Check(
+                "zypi has no connection to a non-loopback address",
+                not zypi_out,
+                describe(zypi_out),
+            )
+        )
     for role in ("wrapper", "other"):
         out = log.of(role)
         checks.append(
@@ -345,18 +364,18 @@ def judge(log: Log, *, real: bool) -> list[Check]:
                 describe(out),
             )
         )
-    agent_out = log.of("agent")
+    agent_out = log.of("zypi" if in_process else "agent")
     if real:
         established = [s for s in agent_out if "ESTABLISHED" in s.states]
         checks.append(
             Check(
-                "positive control: the agent holds an established connection to a "
-                "non-loopback address",
+                f"positive control: {'zypi (the agent inside it)' if in_process else 'the agent'}"
+                " holds an established connection to a non-loopback address",
                 bool(established),
                 describe(agent_out),
             )
         )
-    else:
+    elif not in_process:
         checks.append(
             Check(
                 "the agent has no connection to a non-loopback address (mock LLM)",
@@ -454,6 +473,7 @@ def main() -> int:
     ap.add_argument("--interval-ms", type=float, default=5.0, help="time between samples")
     ap.add_argument("--turn-timeout", type=float, default=90.0, help="seconds to wait for a reply")
     ap.add_argument("--show", action="store_true", help="print the screen at the end of each step")
+    env.add_agent_arg(ap)
     args = ap.parse_args()
     if args.no_network and not args.mock:
         ap.error("--no-network goes with --mock: a real turn needs the network")
@@ -468,7 +488,8 @@ def main() -> int:
     python = env.agent_python(args.python)
     real = not args.mock
     root = env.scratch("pi-netaudit-")
-    extra = {"PI_PYTHON": python}
+    in_process = args.agent == "in-process"
+    extra = env.agent_env(args.agent, python)
     if real:
         model = model_table(args.model_from)
         key_name = str(model.get("api_key_env") or "")
@@ -539,12 +560,12 @@ def main() -> int:
         pt.kill_marked(marker)
         env.remove(root)
 
-    results += judge(log, real=real)
+    results += judge(log, real=real, in_process=in_process)
     for check in results:
         detail = f"  -- {check.detail}" if check.detail else ""
         print(f"[{'PASS' if check.ok else 'FAIL'}] {check.name}{detail}")
     if real:
-        remotes = {s.remote for s in log.of("agent")}
+        remotes = {s.remote for s in log.of("zypi" if in_process else "agent")}
         print(f"(the agent talked to {len(remotes)} distinct non-loopback address(es))")
     failed = [c for c in results if not c.ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")

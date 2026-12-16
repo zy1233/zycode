@@ -25,6 +25,13 @@
 //! A permission question waits in the pump until the events before it are with the pager, so the
 //! pager sees a tool call before the question about it, as on the ACP stdio stream.
 //!
+//! The answer of a call that makes events (a prompt, a new or loaded session, a change of mode,
+//! model or config option) waits until the pager's event loop has handled the events made before
+//! it ([`InProcessPiRustBackend::settled`]). On the ACP stdio stream the notifications come
+//! before the answer, so the pager draws the last reply of a turn before it marks the turn done;
+//! without the wait the answer can overtake the events in the pump, and the turn's
+//! "Worked for" line shows before its reply (W4, `scripts/tui_pty/smoke.py --agent in-process`).
+//!
 //! # Panics
 //!
 //! Every call into the agent runs in an agent scope (`zycode_core::panic_scope`): the service's
@@ -93,6 +100,8 @@ pub struct InProcessPiRustBackend {
     agent: Arc<Agent>,
     service: Arc<PiSessionService>,
     open: Arc<Mutex<BTreeSet<String>>>,
+    client: Arc<PagerClient>,
+    barriers: mpsc::UnboundedSender<Barrier>,
 }
 
 impl InProcessPiRustBackend {
@@ -105,12 +114,13 @@ impl InProcessPiRustBackend {
     ) -> Self {
         let (events, events_rx) = broadcast::channel(capacity);
         let (questions, questions_rx) = mpsc::unbounded_channel();
-        let client: Arc<dyn SessionClient> = Arc::new(PagerClient {
+        let (barriers, barriers_rx) = mpsc::unbounded_channel();
+        let client = Arc::new(PagerClient {
             events,
             last_seq: AtomicU64::new(0),
             questions,
         });
-        let agent = Arc::new(make_agent(client));
+        let agent = Arc::new(make_agent(client.clone()));
         let service = Arc::new(PiSessionService::in_process(agent.clone()));
         let open = Arc::new(Mutex::new(BTreeSet::new()));
         let snapshots = service.clone();
@@ -118,12 +128,33 @@ impl InProcessPiRustBackend {
             let service = snapshots.clone();
             Box::pin(async move { service.snapshot_session(request).await })
         });
-        tokio::spawn(Pump::new(events_rx, questions_rx, out, snapshot, open.clone()).run());
+        tokio::spawn(
+            Pump::new(events_rx, questions_rx, out, snapshot, open.clone())
+                .with_barriers(barriers_rx)
+                .run(),
+        );
         Self {
             agent,
             service,
             open,
+            client,
+            barriers,
         }
+    }
+
+    /// Wait until the pager's event loop has handled every event that the agent made so far,
+    /// then give back `result` (see the module's documentation). When the pump has stopped there
+    /// is no pager to wait for.
+    pub async fn settled<T>(&self, result: T) -> T {
+        let (done, done_rx) = oneshot::channel();
+        let barrier = Barrier {
+            after: self.client.last_seq.load(Ordering::SeqCst),
+            done,
+        };
+        if self.barriers.send(barrier).is_ok() {
+            let _ = done_rx.await;
+        }
+        result
     }
 
     pub fn agent(&self) -> &Arc<Agent> {
@@ -240,7 +271,8 @@ impl SessionBackend for InProcessPiRustBackend {
         &self,
         request: acp::NewSessionRequest,
     ) -> AcpResult<acp::NewSessionResponse> {
-        let response = self.service.new_session(request).await.map_err(acp_error)?;
+        let response = self.service.new_session(request).await.map_err(acp_error);
+        let response = self.settled(response).await?;
         self.opened(&response.session_id);
         Ok(response)
     }
@@ -250,11 +282,8 @@ impl SessionBackend for InProcessPiRustBackend {
         request: acp::LoadSessionRequest,
     ) -> AcpResult<acp::LoadSessionResponse> {
         let id = request.session_id.clone();
-        let response = self
-            .service
-            .load_session(request)
-            .await
-            .map_err(acp_error)?;
+        let response = self.service.load_session(request).await.map_err(acp_error);
+        let response = self.settled(response).await?;
         self.opened(&id);
         Ok(response)
     }
@@ -277,7 +306,8 @@ impl SessionBackend for InProcessPiRustBackend {
     }
 
     async fn prompt(&self, request: acp::PromptRequest) -> AcpResult<acp::PromptResponse> {
-        self.service.prompt(request).await.map_err(acp_error)
+        let response = self.service.prompt(request).await.map_err(acp_error);
+        self.settled(response).await
     }
 
     async fn cancel(&self, notification: acp::CancelNotification) -> AcpResult<()> {
@@ -289,7 +319,8 @@ impl SessionBackend for InProcessPiRustBackend {
         &self,
         request: acp::SetSessionModeRequest,
     ) -> AcpResult<acp::SetSessionModeResponse> {
-        self.service.set_mode(request).await.map_err(acp_error)
+        let response = self.service.set_mode(request).await.map_err(acp_error);
+        self.settled(response).await
     }
 
     async fn set_session_model(
@@ -298,17 +329,20 @@ impl SessionBackend for InProcessPiRustBackend {
     ) -> AcpResult<acp::SetSessionModelResponse> {
         // pi-rust has no `session/set_model` (the model is a config option); the answer is the
         // one that the ACP program gives.
-        self.raw("session/set_model", &request).await
+        let response = self.raw("session/set_model", &request).await;
+        self.settled(response).await
     }
 
     async fn set_session_config_option(
         &self,
         request: acp::SetSessionConfigOptionRequest,
     ) -> AcpResult<acp::SetSessionConfigOptionResponse> {
-        self.service
+        let response = self
+            .service
             .set_config_option(request)
             .await
-            .map_err(acp_error)
+            .map_err(acp_error);
+        self.settled(response).await
     }
 
     async fn steer(
@@ -359,6 +393,12 @@ struct Question {
     after: u64,
     request: acp::RequestPermissionRequest,
     answer: oneshot::Sender<AcpResult<acp::RequestPermissionResponse>>,
+}
+
+/// A caller that waits until the events up to `after` are handled by the pager.
+struct Barrier {
+    after: u64,
+    done: oneshot::Sender<()>,
 }
 
 /// The agent's client: events into the bounded channel, questions to the pump.
@@ -414,6 +454,9 @@ struct Pump {
     /// The number of the last event that is with the pager (forwarded, or in a snapshot).
     forwarded: u64,
     waiting: Vec<Question>,
+    barriers: Option<mpsc::UnboundedReceiver<Barrier>>,
+    /// Barriers whose events are not all with the pager yet.
+    held: Vec<Barrier>,
     /// For each rebuilt session, the number of its snapshot: the events up to it are dropped.
     resynced: HashMap<String, u64>,
 }
@@ -435,8 +478,26 @@ impl Pump {
             in_flight: Arc::new(Semaphore::new(IN_FLIGHT)),
             forwarded: 0,
             waiting: Vec::new(),
+            barriers: None,
+            held: Vec::new(),
             resynced: HashMap::new(),
         }
+    }
+
+    fn with_barriers(mut self, barriers: mpsc::UnboundedReceiver<Barrier>) -> Self {
+        self.barriers = Some(barriers);
+        self
+    }
+
+    /// The next barrier, or never when there is no barrier channel or it is closed.
+    async fn next_barrier(barriers: &mut Option<mpsc::UnboundedReceiver<Barrier>>) -> Barrier {
+        if let Some(rx) = barriers.as_mut()
+            && let Some(barrier) = rx.recv().await
+        {
+            return barrier;
+        }
+        *barriers = None;
+        std::future::pending().await
     }
 
     async fn run(mut self) {
@@ -448,9 +509,31 @@ impl Pump {
                     Err(RecvError::Closed) => break,
                 },
                 Some(question) = self.questions.recv() => self.waiting.push(question),
+                barrier = Self::next_barrier(&mut self.barriers) => self.held.push(barrier),
                 () = self.out.closed() => break,
             }
             self.ask_ready();
+            self.release_ready();
+        }
+    }
+
+    /// For each barrier whose events are with the pager: wait (in a task of its own, so the
+    /// pump goes on) until the event loop has handled every message sent so far, then release
+    /// it. The semaphore is fair, so the wait for all its permits ends after the messages that
+    /// hold them now, and messages sent later queue behind it.
+    fn release_ready(&mut self) {
+        let forwarded = self.forwarded;
+        let (ready, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
+            .into_iter()
+            .partition(|b| b.after <= forwarded);
+        self.held = held;
+        for barrier in ready {
+            let in_flight = self.in_flight.clone();
+            tokio::spawn(async move {
+                let all = u32::try_from(IN_FLIGHT).unwrap_or(u32::MAX);
+                let _permits = in_flight.acquire_many(all).await;
+                let _ = barrier.done.send(());
+            });
         }
     }
 

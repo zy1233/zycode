@@ -1,13 +1,15 @@
-"""Functional smoke of zypi + pi_agent_cli on Linux, under a PTY (mock LLM, throw-away PI_HOME).
+"""Functional smoke of zypi and its agent on Linux, under a PTY (mock LLM, throw-away PI_HOME).
 
-    smoke.py [--zypi PATH] [--python PATH] [--sandbox PROFILE] [--show]
+    smoke.py [--zypi PATH] [--python PATH] [--agent python|in-process] [--sandbox PROFILE] [--show]
 
 ``--show`` prints the screen after every step. ``--sandbox`` starts zypi with that profile and
 checks what the status bar says about it.
 
 Covers what the plan's PTY checks covered on macOS: welcome page, one turn, /model switching
 (ACP session config option), a clean /exit, then a restart in the same home with /resume and the
-replayed history; plus the agent's stderr log. Exit status 0 only when every step passed.
+replayed history; plus the agent's stderr log. ``--agent in-process`` runs pi-rust inside zypi
+(Phase 3): there is no agent process and no agent stderr log, so those checks turn into checks that
+zypi starts no agent process and writes no such log. Exit status 0 only when every step passed.
 """
 
 from __future__ import annotations
@@ -94,6 +96,7 @@ def main() -> int:
     ap.add_argument(
         "--python", help="interpreter with pi_agent_cli (default: $PI_PYTHON, then this)"
     )
+    env.add_agent_arg(ap)
     ap.add_argument("--sandbox", default="", help="start zypi with --sandbox PROFILE")
     ap.add_argument("--show", action="store_true", help="print the screen after every step")
     args = ap.parse_args()
@@ -110,7 +113,8 @@ def main() -> int:
         encoding="utf-8",
     )
     marker = env.marker(root)
-    run_env = env.base_env(root, PI_PYTHON=python, PI_USE_MOCK="1")
+    in_process = args.agent == "in-process"
+    run_env = env.base_env(root, PI_USE_MOCK="1", **env.agent_env(args.agent, python))
 
     def start() -> pt.Term:
         return pt.Term(argv, run_env, cwd=str(root / "work"))
@@ -125,16 +129,27 @@ def main() -> int:
             "no panic / traceback on screen",
             not any(w in term.text() for w in ("panicked", "Traceback")),
         )
-        agent = [p for p in pt.descendants(term.proc.pid) if "pi_agent_cli" in pt.cmdline(p)]
-        check("zypi spawned exactly one Python agent", len(agent) == 1, f"pids={agent}")
-
-        # 1b. the agent's stderr is kept: the TUI owns the screen and its own stderr is /dev/null
         log = home / "logs" / "agent.stderr.log"
-        starts = log.read_text(encoding="utf-8").count("--- agent started") if log.exists() else 0
-        check("the agent's stderr log is started under PI_HOME/logs", starts == 1, str(log))
-        if log.exists():
-            mode = stat.S_IMODE(log.stat().st_mode)
-            check("the stderr log is owner-only", mode == 0o600, oct(mode))
+        if in_process:
+            children = [f"{p}:{pt.cmdline(p)}" for p in pt.descendants(term.proc.pid)]
+            check(
+                "zypi started no agent process (pi-rust runs inside it)",
+                not children,
+                str(children),
+            )
+            check("no agent stderr log is written", not log.exists(), str(log))
+        else:
+            agent = [p for p in pt.descendants(term.proc.pid) if "pi_agent_cli" in pt.cmdline(p)]
+            check("zypi spawned exactly one Python agent", len(agent) == 1, f"pids={agent}")
+
+            # 1b. the agent's stderr is kept: the TUI owns the screen, its own stderr is /dev/null
+            starts = (
+                log.read_text(encoding="utf-8").count("--- agent started") if log.exists() else 0
+            )
+            check("the agent's stderr log is started under PI_HOME/logs", starts == 1, str(log))
+            if log.exists():
+                mode = stat.S_IMODE(log.stat().st_mode)
+                check("the stderr log is owner-only", mode == 0o600, oct(mode))
 
         # 1c. a sandbox that cannot be enforced must say so (Linux without Landlock)
         if args.sandbox and not landlock_listed():
@@ -188,6 +203,8 @@ def main() -> int:
         # The view scrolls to the newest prompt, so the earlier turn is no longer on screen.
         answered = term.wait_for(r"(?s)again.*Hello from mock.*Worked for", 20)
         show(term, "after second turn")
+        if not answered:
+            print(term.text())
         check("a turn after the switch still answers", answered)
 
         # 4. clean /exit
@@ -216,8 +233,13 @@ def main() -> int:
         term.kill_group()
         term = start()
         check("second start renders", term.wait_for(r"Thanks for trying zypi", 20))
-        starts = log.read_text(encoding="utf-8").count("--- agent started") if log.exists() else 0
-        check("the second run appends to the same stderr log", starts == 2, f"{starts} start(s)")
+        if not in_process:
+            starts = (
+                log.read_text(encoding="utf-8").count("--- agent started") if log.exists() else 0
+            )
+            check(
+                "the second run appends to the same stderr log", starts == 2, f"{starts} start(s)"
+            )
         term.type("/resume")
         term.pump(0.6)
         term.send("\r")
@@ -245,7 +267,10 @@ def main() -> int:
         check("no agent process left", not left, str(left))
 
         # 7. what the agent writes to stderr lands in the log (a stand-in agent: no ACP needed)
-        check_stderr_reaches_the_log(zypi)
+        if in_process:
+            check("still no agent stderr log after two runs", not log.exists(), str(log))
+        else:
+            check_stderr_reaches_the_log(zypi)
     finally:
         term.kill_group()
         pt.kill_marked(marker)

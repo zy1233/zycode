@@ -40,6 +40,31 @@ def agent_python(explicit: str | None = None) -> str:
     return explicit or os.environ.get("PI_PYTHON") or sys.executable
 
 
+#: How a run starts its agent (``--agent``). ``python``: the Python agent as a child process over
+#: ACP (``PI_PYTHON``), what these scripts always ran. ``in-process``: ``pi-rust`` inside the zypi
+#: process (Phase 3 W2, the default of a plain ``zypi``); the two variables are set although they
+#: name the defaults, so a later change of default does not change what a run tests.
+AGENTS = ("python", "in-process")
+
+
+def add_agent_arg(ap) -> None:
+    """``--agent python|in-process`` on an ``argparse`` parser (default ``python``)."""
+    ap.add_argument(
+        "--agent",
+        choices=AGENTS,
+        default="python",
+        help="python: the Python agent as a child process (PI_PYTHON); "
+        "in-process: pi-rust inside zypi (default: python)",
+    )
+
+
+def agent_env(agent: str, python: str) -> dict[str, str]:
+    """The variables that choose the agent of a run (see ``AGENTS``)."""
+    if agent == "in-process":
+        return {"ZYCODE_ENGINE": "rust", "ZYCODE_AGENT_TRANSPORT": "in-process"}
+    return {"PI_PYTHON": python}
+
+
 def scratch(prefix: str) -> Path:
     """A temp dir with ``home`` (``PI_HOME``), ``user`` (``HOME``) and ``work`` (the cwd)."""
     root = Path(tempfile.mkdtemp(prefix=prefix))

@@ -3,9 +3,11 @@
 Plan 1.R3 / the phase-1 exit condition ("no leftover Python or bash children after a normal exit,
 a crash or Ctrl-C; Linux and macOS measured"). The agent is ``tests/_tool_agent.py``: its first
 turn runs ``echo $$ > pidfile; exec sleep 300`` as a ``bash`` tool call, so the pid in the file is
-the tool.
+the tool. With ``--agent in-process`` the agent is pi-rust inside zypi (Phase 3): its mock model
+makes the same call (``PI_TEST_TOOL_CALL``), zypi starts with ``--always-approve`` so that no
+question stops it, and there is no agent process: the tool is a child of zypi.
 
-    exit_matrix.py [--zypi PATH] [--python PATH] [--sandbox PROFILE]
+    exit_matrix.py [--zypi PATH] [--python PATH] [--agent python|in-process] [--sandbox PROFILE]
                    [--launch leader|shell|both] [--only ACTION[,ACTION]] [--repeat N]
 
 ``leader``: zypi is the session leader of the PTY (what the macOS runs did).
@@ -16,6 +18,7 @@ the tool.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import signal
 import time
@@ -37,6 +40,7 @@ SANDBOX_ONLY_ACTIONS = ["kill-9-inner"]
 # Set from the command line in main().
 ZYPI = ""
 PY = ""
+AGENT_MODE = "python"
 
 
 @dataclass
@@ -88,15 +92,24 @@ def find_outer_and_zypi(shell_pid: int, sandbox: bool, deadline: float) -> tuple
 
 def run_case(launch: str, action: str, sandbox: str = "") -> Outcome:
     out = Outcome(launch, action, sandbox)
-    zypi_cmd = [ZYPI] + (["--sandbox", sandbox] if sandbox else [])
+    in_process = AGENT_MODE == "in-process"
+    zypi_cmd = (
+        [ZYPI]
+        + (["--sandbox", sandbox] if sandbox else [])
+        + (["--always-approve"] if in_process else [])
+    )
     root = env.scratch("pi-exit-")
     pidfile = root / "tool.pid"
-    run_env = env.base_env(
-        root,
-        PS1="$ ",
-        PI_AGENT_COMMAND=f"{PY} {AGENT}",
-        PI_TEST_TOOL_PIDFILE=str(pidfile),
-    )
+    if in_process:
+        call = {"name": "bash", "arguments": {"command": f"echo $$ > {pidfile}; exec sleep 300"}}
+        agent_vars = {
+            **env.agent_env(AGENT_MODE, PY),
+            "PI_USE_MOCK": "1",
+            "PI_TEST_TOOL_CALL": json.dumps(call),
+        }
+    else:
+        agent_vars = {"PI_AGENT_COMMAND": f"{PY} {AGENT}", "PI_TEST_TOOL_PIDFILE": str(pidfile)}
+    run_env = env.base_env(root, PS1="$ ", **agent_vars)
     marker = env.marker(root)
     if launch == "leader":
         term = pt.Term(zypi_cmd, run_env, cwd=str(root / "work"))
@@ -137,13 +150,17 @@ def run_case(launch: str, action: str, sandbox: str = "") -> Outcome:
         if tool_pid is None:
             out.note = "the bash tool never started"
             return out
-        agent_pid = next(
-            (p for p in pt.descendants(zypi_pid) if "_tool_agent.py" in pt.cmdline(p)), None
-        )
-        if agent_pid is None:
-            out.note = "agent process not found"
-            return out
-        pids = {"zypi": zypi_pid, "agent": agent_pid, "tool": tool_pid}
+        if in_process:
+            # pi-rust runs inside zypi: the tool is the only process below it.
+            pids = {"zypi": zypi_pid, "tool": tool_pid}
+        else:
+            agent_pid = next(
+                (p for p in pt.descendants(zypi_pid) if "_tool_agent.py" in pt.cmdline(p)), None
+            )
+            if agent_pid is None:
+                out.note = "agent process not found"
+                return out
+            pids = {"zypi": zypi_pid, "agent": agent_pid, "tool": tool_pid}
         if outer_pid != zypi_pid:
             pids = {"bwrap": outer_pid, **pids}
         out.topology = " ".join(f"{name}={pt.pgrp_sid(pid)}" for name, pid in pids.items())
@@ -250,12 +267,13 @@ def describe(out: Outcome) -> str:
 
 
 def main() -> int:
-    global ZYPI, PY
+    global ZYPI, PY, AGENT_MODE
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--zypi", help="the zypi binary (default: $ZYPI, then tui/target/*/zypi)")
     ap.add_argument(
         "--python", help="interpreter with pi_agent_cli (default: $PI_PYTHON, then this)"
     )
+    env.add_agent_arg(ap)
     ap.add_argument("--launch", choices=["leader", "shell", "both"], default="both")
     ap.add_argument("--only", default="", help="comma-separated actions to run")
     ap.add_argument("--repeat", type=int, default=1)
@@ -265,7 +283,8 @@ def main() -> int:
     args = ap.parse_args()
     ZYPI = env.find_zypi(args.zypi)
     PY = env.agent_python(args.python)
-    if not Path(AGENT).is_file():
+    AGENT_MODE = args.agent
+    if AGENT_MODE == "python" and not Path(AGENT).is_file():
         raise SystemExit(f"stand-in agent missing: {AGENT}")
     actions = [a for a in args.only.split(",") if a] or ACTIONS + (
         SANDBOX_ONLY_ACTIONS if args.sandbox else []

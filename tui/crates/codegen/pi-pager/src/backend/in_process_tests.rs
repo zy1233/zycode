@@ -159,6 +159,64 @@ async fn a_permission_question_comes_after_the_events_before_it() {
     }
 }
 
+/// The answer of a prompt comes after the pager has handled the turn's events, as on the ACP
+/// stdio stream (W4: without it the turn's "Worked for" line showed above its reply).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_answers_after_the_pager_has_handled_its_events() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let home_path = home.path().to_path_buf();
+    let backend = InProcessPiRustBackend::start(out, EVENT_CAPACITY, move |client| {
+        Agent::with_client(client, home_path, Arc::new(MockStream::new()), true)
+    });
+    let handled = Arc::new(Mutex::new(Vec::<String>::new()));
+    let pager = handled.clone();
+    // A slow event loop: it takes a while for each message, and notes it before it answers.
+    tokio::spawn(async move {
+        while let Some(message) = rx.recv().await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            match message {
+                AcpClientMessage::SessionNotification(args) => {
+                    if let acp::SessionUpdate::AgentMessageChunk(chunk) = &args.request.update
+                        && let acp::ContentBlock::Text(text) = &chunk.content
+                    {
+                        pager.lock().unwrap().push(text.text.clone());
+                    }
+                    let _ = args.response_tx.send(Ok(()));
+                }
+                other => {
+                    describe(other);
+                }
+            }
+        }
+    });
+
+    let session = backend
+        .new_session(acp::NewSessionRequest::new(cwd.path()))
+        .await
+        .unwrap()
+        .session_id;
+    for turn in 1..=3 {
+        let before = handled.lock().unwrap().len();
+        let prompt = acp::PromptRequest::new(
+            session.clone(),
+            vec![acp::ContentBlock::Text(acp::TextContent::new("go"))],
+        );
+        let answer = tokio::time::timeout(WAIT, backend.prompt(prompt))
+            .await
+            .expect("the turn did not end")
+            .unwrap();
+        assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
+        let text: String = handled.lock().unwrap()[before..].concat();
+        assert!(
+            text.contains(zycode_llm::mock::MOCK_REPLY),
+            "turn {turn}: the answer came before the reply was handled: {text:?}"
+        );
+    }
+    InProcessPiRustBackend::shut_down(backend.agent()).await;
+}
+
 /// A tool that panics.
 struct Boom;
 

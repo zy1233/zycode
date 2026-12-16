@@ -1,6 +1,6 @@
 """Does the status line show the session with the Python agent? A probe for plan C.1 / C.2.
 
-    status_line_probe.py [--zypi PATH] [--python PATH] [--show]
+    status_line_probe.py [--zypi PATH] [--python PATH] [--agent python|in-process] [--show]
 
 zypi can show a row of session facts (directory, model, ...) under the prompt. The Python agent
 sends no status of its own, so zypi builds the row from what it knows itself: the directory, the
@@ -17,6 +17,10 @@ This script tests both. For each way of setting the row up (``type = "command"``
 * with ``status_proxy_agent.py``, the same agent plus a status message of its own: the row must
   show the model that message names, not the one the client knows. This is the control for the
   precedence, and it shows that the pager still reads the message.
+
+With ``--agent in-process`` (Phase 3, W4) only the two plain runs are made, with pi-rust inside zypi
+in place of the Python agent: ``status_proxy_agent.py`` is a Python agent over ACP, so the runs
+with a status from the agent have no in-process form.
 
 It waits past the pager's 300 ms debounce, then records whether the script was run (and which
 fields its payload held) and whether the row's text is on the screen. Linux only (it needs a
@@ -155,6 +159,7 @@ def main() -> int:
         "--python", help="interpreter with pi_agent_cli (default: $PI_PYTHON, then this)"
     )
     ap.add_argument("--show", action="store_true", help="print the screen after the turn")
+    env.add_agent_arg(ap)
     args = ap.parse_args()
     if not sys.platform.startswith("linux"):
         raise SystemExit("status_line_probe.py needs Linux (a pty)")
@@ -164,7 +169,9 @@ def main() -> int:
     zypi = env.find_zypi(args.zypi)
     python = env.agent_python(args.python)
     failed = 0
-    for scenario in SCENARIOS:
+    in_process = args.agent == "in-process"
+    scenarios = [s for s in SCENARIOS if not (in_process and s.injected)]
+    for scenario in scenarios:
         root = env.scratch("pi-statusline-")
         home, user = root / "home", root / "user"
         script, payload = user / "statusline.sh", user / "payload.json"
@@ -174,7 +181,11 @@ def main() -> int:
             f'[model]\nprovider = "mock"\nid = "{AGENT_MODEL}"\n', encoding="utf-8"
         )
         (home / "config.toml").write_text(config_text(scenario, script), encoding="utf-8")
-        extra = {"PI_PYTHON": python, "PI_USE_MOCK": "1", "PAYLOAD_FILE": str(payload)}
+        extra = {
+            **env.agent_env(args.agent, python),
+            "PI_USE_MOCK": "1",
+            "PAYLOAD_FILE": str(payload),
+        }
         if scenario.injected:
             extra["PI_AGENT_COMMAND"] = f"{shlex.quote(python)} {shlex.quote(str(PROXY))}"
         term = pt.Term([zypi], env.base_env(root, **extra), cwd=str(root / WORKDIR))
@@ -210,7 +221,7 @@ def main() -> int:
         ok, says = verdict(scenario, replied=replied, ran=ran, shown=shown, problems=problems)
         failed += not ok
         print(f"[{'PASS' if ok else 'FAIL'}] {scenario.name}: {says}")
-    print(f"\n{len(SCENARIOS) - failed}/{len(SCENARIOS)} runs are what the page says")
+    print(f"\n{len(scenarios) - failed}/{len(scenarios)} runs are what the page says")
     return 1 if failed else 0
 
 
