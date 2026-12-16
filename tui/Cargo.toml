@@ -89,6 +89,13 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+# pi-rust in the `zypi` process (Phase 3, W2): the crates of `crates/`, by path. Only the wiring
+# module `pi-pager/src/backend/in_process.rs` uses them (plus the panic-scope probe of
+# `pi-pager-bin`).
+zycode-acp = { path = "../crates/zycode-acp", package = "zycode-pi" }
+zycode-core = { path = "../crates/zycode-core", package = "zycode-pi-core" }
+zycode-llm = { path = "../crates/zycode-llm", package = "zycode-pi-llm" }
+zycode-session = { path = "../crates/zycode-session", package = "zycode-pi-session" }
 agent-client-protocol = { version = "0.10.4", features = ["unstable"] }
 ansi-to-tui = "7.0.0"
 ansi-width = "0.1"

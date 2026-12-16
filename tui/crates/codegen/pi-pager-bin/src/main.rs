@@ -492,6 +492,10 @@ fn main() {
     // First: a panic outside an agent scope aborts the process, as with `panic = "abort"`.
     // Hooks that are set later (the pager's terminal restore) wrap this one and run first.
     pi_crash_handler::panic_policy::install_abort_on_panic();
+    // pi-rust runs in this process (Phase 3, W2): its panics unwind to its own `catch_unwind`.
+    pi_crash_handler::panic_policy::set_agent_scope_probe(
+        pi_pager::backend::in_process::in_agent_scope,
+    );
     pi_version::set_full_version(env!("VERSION_WITH_COMMIT"));
     pi_telemetry::startup::mark_process_start();
     if let Some(code) = pi_pager::app::mermaid_worker::maybe_run_render_subprocess() {

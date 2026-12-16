@@ -82,7 +82,7 @@ The command palette lists every key and every command. Press `Ctrl+P` when you d
 1. The `PI_AGENT_COMMAND` environment variable.
 2. `[agent].command` in `agent.toml`.
 3. The engine: the `ZYCODE_ENGINE` environment variable (`rust` or `python`), else `engine` in `[agent]` of `agent.toml`, else `python` when the `PI_PYTHON` environment variable is set and not empty, else `rust`.
-   - `rust` (the default): `pi-rust` (`pi-rust.exe` on Windows) next to the `zypi` file (a symlink is followed), and then on `PATH`. `ZYCODE_RUST_AGENT_BIN` names another file.
+   - `rust` (the default): `pi-rust` runs inside the `zypi` process (after 1.6.0; no separate program is started). To run the `pi-rust` program as a child process over ACP instead, as up to 1.6.0, set `ZYCODE_AGENT_TRANSPORT=acp`, or write `transport = "acp"` in `[agent]` of `agent.toml` (the variable comes first; `in-process` is the default; another value is an error). The child process is `pi-rust` (`pi-rust.exe` on Windows) next to the `zypi` file (a symlink is followed), and then on `PATH`; `ZYCODE_RUST_AGENT_BIN` names another file.
    - `python`: with `PI_PYTHON`, `zypi` adds `-m pi_agent_cli` to it. Else `zycode-agent` (`zycode-agent.exe` on Windows) next to the `zypi` file, and then on `PATH`.
 
 The bundle has `zypi`, `pi-rust` and `zycode-agent`. `zypi -p` and `zypi --setup` always use the Python agent (`zycode-agent`, or `PI_PYTHON`), because `pi-rust` has no such modes.

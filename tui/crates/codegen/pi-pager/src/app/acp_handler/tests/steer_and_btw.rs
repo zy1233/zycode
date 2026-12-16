@@ -207,3 +207,43 @@ fn rejected_steer_fills_an_empty_draft() {
     );
     assert_eq!(app.agents[&id].prompt.text(), "focus on tests");
 }
+
+fn resync(method: &str, params: serde_json::Value) -> acp::ExtNotification {
+    let raw = serde_json::value::to_raw_value(&params).unwrap();
+    acp::ExtNotification::new(method, std::sync::Arc::from(raw))
+}
+
+/// pi-rust in this process rebuilds a session's view from a snapshot when the pager fell behind
+/// its events (`backend::in_process`): the old view goes, the snapshot's history comes as a
+/// replay, and the replay window closes at the end.
+#[test]
+fn a_resync_clears_the_view_and_replays_the_snapshot() {
+    use crate::backend::in_process::{RESYNC_BEGIN, RESYNC_END};
+    let mut app = make_app_with_agent("s-resync");
+    let id = AgentId(0);
+    app.agents
+        .get_mut(&id)
+        .unwrap()
+        .scrollback
+        .push_block(RenderBlock::system("before the resync".to_string()));
+    assert!(!app.agents[&id].scrollback.is_empty());
+
+    let begin = resync(RESYNC_BEGIN, serde_json::json!({"sessionId": "s-resync"}));
+    assert!(handle_ext_notification(&begin, &mut app));
+    let agent = &app.agents[&id];
+    assert!(agent.scrollback.is_empty());
+    assert!(agent.session.loading_replay);
+
+    let end = resync(
+        RESYNC_END,
+        serde_json::json!({"sessionId": "s-resync", "running": false}),
+    );
+    assert!(handle_ext_notification(&end, &mut app));
+    let agent = &app.agents[&id];
+    assert!(!agent.session.loading_replay);
+    assert!(agent.accepts_replayed_update(), "a late replay tail still lands");
+
+    // Another session's resync is not this view's.
+    let other = resync(RESYNC_BEGIN, serde_json::json!({"sessionId": "s-other"}));
+    assert!(!handle_ext_notification(&other, &mut app));
+}

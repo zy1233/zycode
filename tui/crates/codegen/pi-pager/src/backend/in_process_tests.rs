@@ -1,0 +1,278 @@
+//! The in-process backend: the event pump (RM-6: a pager that falls behind gets a snapshot, then
+//! only the newer events), the order of a permission question and its events, and a panic of
+//! the agent that ends one tool call, not `zypi`.
+
+use std::sync::Once;
+use std::time::Duration;
+
+use pi_acp_lib::AcpClientRx;
+use tokio_util::sync::CancellationToken;
+use zycode_core::tool::UpdateSink;
+use zycode_core::{AgentTool, ToolResult};
+use zycode_llm::MockStream;
+use zycode_llm::mock::ScriptedCall;
+
+use super::*;
+
+const WAIT: Duration = Duration::from_secs(20);
+
+fn chunk(text: &str) -> acp::SessionUpdate {
+    acp::SessionUpdate::AgentMessageChunk(acp::ContentChunk::new(acp::ContentBlock::Text(
+        acp::TextContent::new(text),
+    )))
+}
+
+fn text_event(seq: u64) -> Arc<BackendEvent> {
+    Arc::new(BackendEvent {
+        seq,
+        kind: EventKind::Session(Box::new(acp::SessionNotification::new(
+            "s1",
+            chunk(&format!("event {seq}")),
+        ))),
+    })
+}
+
+/// What the pager got, in a few words; every message is answered, as the event loop does.
+fn describe(message: AcpClientMessage) -> String {
+    match message {
+        AcpClientMessage::SessionNotification(args) => {
+            let text = match &args.request.update {
+                acp::SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
+                    acp::ContentBlock::Text(text) => format!("text {}", text.text),
+                    other => format!("chunk {other:?}"),
+                },
+                other => serde_json::to_string(other).unwrap_or_default(),
+            };
+            let _ = args.response_tx.send(Ok(()));
+            text
+        }
+        AcpClientMessage::ExtNotification(args) => {
+            let text = format!("ext {} {}", args.request.method, args.request.params.get());
+            let _ = args.response_tx.send(Ok(()));
+            text
+        }
+        AcpClientMessage::RequestPermission(args) => {
+            let text = format!("ask {}", args.request.tool_call.tool_call_id.0);
+            let _ = args
+                .response_tx
+                .send(Ok(acp::RequestPermissionResponse::new(
+                    acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(
+                        "allow-once",
+                    )),
+                )));
+            text
+        }
+        _ => "other".to_owned(),
+    }
+}
+
+async fn take(rx: &mut AcpClientRx, count: usize) -> Vec<String> {
+    let mut got = Vec::new();
+    while got.len() < count {
+        let message = tokio::time::timeout(WAIT, rx.recv())
+            .await
+            .unwrap_or_else(|_| panic!("only {got:#?}"))
+            .expect("the pump stopped");
+        got.push(describe(message));
+    }
+    got
+}
+
+#[tokio::test]
+async fn a_pager_that_falls_behind_gets_a_snapshot_then_only_the_newer_events() {
+    let (events, events_rx) = broadcast::channel(4);
+    let (_questions, questions_rx) = mpsc::unbounded_channel();
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let open = Arc::new(Mutex::new(BTreeSet::from(["s1".to_owned()])));
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let asked_by_pump = asked.clone();
+    let snapshot: SnapshotFn = Arc::new(move |request: SnapshotRequest| {
+        asked_by_pump
+            .lock()
+            .unwrap()
+            .push(request.session_id.0.to_string());
+        Box::pin(async move {
+            Ok(SessionSnapshot {
+                session_id: request.session_id,
+                seq: 18,
+                history: vec![chunk("from the snapshot")],
+                running: true,
+                modes: None,
+                config_options: Vec::new(),
+                commands: Vec::new(),
+                steer_queue: Vec::new(),
+            })
+        })
+    });
+    // The agent sends 20 events before the pump takes one: the channel keeps the last 4.
+    for seq in 1..=20 {
+        events.send(text_event(seq)).unwrap();
+    }
+    tokio::spawn(Pump::new(events_rx, questions_rx, out, snapshot, open).run());
+
+    let got = take(&mut rx, 6).await;
+    assert_eq!(
+        got,
+        [
+            r#"ext zypi/session/resync_begin {"sessionId":"s1"}"#,
+            "text from the snapshot",
+            r#"ext pi/queue_update {"sessionId":"s1","steer":[],"clearedByAbort":false}"#,
+            r#"ext zypi/session/resync_end {"sessionId":"s1","running":true}"#,
+            // 17 and 18 are in the snapshot.
+            "text event 19",
+            "text event 20",
+        ]
+    );
+    assert_eq!(*asked.lock().unwrap(), ["s1"]);
+    drop(events);
+}
+
+#[tokio::test]
+async fn a_permission_question_comes_after_the_events_before_it() {
+    // The pump takes the event and the question in either order; run it a few times.
+    for _ in 0..20 {
+        let (events, events_rx) = broadcast::channel(16);
+        let (questions, questions_rx) = mpsc::unbounded_channel();
+        let (out, mut rx) = mpsc::unbounded_channel();
+        let client = Arc::new(PagerClient {
+            events,
+            last_seq: AtomicU64::new(0),
+            questions,
+        });
+        client.event(text_event(1));
+        let asking = client.clone();
+        let answer = tokio::spawn(async move {
+            let call = acp::ToolCallUpdate::new("call-1", acp::ToolCallUpdateFields::new());
+            asking
+                .request_permission(acp::RequestPermissionRequest::new("s1", call, Vec::new()))
+                .await
+        });
+        tokio::task::yield_now().await;
+        let snapshot: SnapshotFn =
+            Arc::new(|_| Box::pin(async { Err(ServiceError::internal("no snapshot (test)")) }));
+        let open = Arc::new(Mutex::new(BTreeSet::new()));
+        tokio::spawn(Pump::new(events_rx, questions_rx, out, snapshot, open).run());
+
+        assert_eq!(take(&mut rx, 2).await, ["text event 1", "ask call-1"]);
+        let answer = tokio::time::timeout(WAIT, answer).await.unwrap().unwrap();
+        assert!(answer.is_ok(), "{answer:?}");
+    }
+}
+
+/// A tool that panics.
+struct Boom;
+
+#[async_trait::async_trait]
+impl AgentTool for Boom {
+    fn name(&self) -> &str {
+        "boom"
+    }
+    fn description(&self) -> &str {
+        "Panics (test)"
+    }
+    fn parameters(&self) -> Value {
+        json!({"type": "object", "properties": {}})
+    }
+    async fn execute(
+        &self,
+        _tool_call_id: &str,
+        _args: Value,
+        _signal: CancellationToken,
+        _on_update: UpdateSink,
+    ) -> Result<ToolResult, String> {
+        panic!("boom in zypi (test)")
+    }
+}
+
+/// The panics that happened outside an agent scope: in `zypi` they would end the process.
+static OUTSIDE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static HOOK: Once = Once::new();
+
+fn install_hook() {
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if !in_agent_scope() {
+                OUTSIDE
+                    .lock()
+                    .unwrap()
+                    .push(panic_scope::panic_text(info.payload()));
+            }
+            previous(info);
+        }));
+    });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tool_that_panics_in_zypi_is_a_failed_tool_call_and_the_turn_ends() {
+    install_hook();
+    let home = tempfile::tempdir().unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let call = json!({"name": "boom", "arguments": {}});
+    let stream = MockStream::with_tool_call(ScriptedCall::parse(&call.to_string()).unwrap());
+    let home_path = home.path().to_path_buf();
+    let backend = InProcessPiRustBackend::start(out, EVENT_CAPACITY, move |client| {
+        Agent::with_client(client, home_path, Arc::new(stream), true)
+            .with_tools(vec![Arc::new(Boom)])
+    });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let pager = seen.clone();
+    tokio::spawn(async move {
+        while let Some(message) = rx.recv().await {
+            pager.lock().unwrap().push(describe(message));
+        }
+    });
+
+    let session = backend
+        .new_session(acp::NewSessionRequest::new(cwd.path()))
+        .await
+        .unwrap()
+        .session_id;
+    let prompt = acp::PromptRequest::new(
+        session,
+        vec![acp::ContentBlock::Text(acp::TextContent::new("go"))],
+    );
+    let answer = tokio::time::timeout(WAIT, backend.prompt(prompt))
+        .await
+        .expect("the turn did not end")
+        .unwrap();
+    assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
+
+    // The events of the turn reach the pager; the failed tool call names the panic.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let found = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.contains("\"failed\"") && s.contains("boom in zypi (test)"));
+        if found {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "no failed tool call: {:#?}",
+            seen.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let outside: Vec<String> = OUTSIDE
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|t| t.contains("boom in zypi"))
+        .cloned()
+        .collect();
+    assert_eq!(outside, Vec::<String>::new());
+    InProcessPiRustBackend::shut_down(backend.agent()).await;
+}
+
+#[test]
+fn the_service_error_keeps_its_code_and_data() {
+    let error = acp_error(ServiceError::invalid_params(json!({"reason": "x"})));
+    assert_eq!(i32::from(error.code), -32602);
+    assert_eq!(error.data, Some(json!({"reason": "x"})));
+    let back = service_error(error);
+    assert_eq!(back.code, -32602);
+}

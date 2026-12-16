@@ -1468,10 +1468,17 @@ fn terminal_title_string(title: &str) -> String {
     }
 }
 /// Reads [`current_screen_mode`] at panic time — never capture a mode here,
-/// or an in-process mode switch tears down the wrong screen.
+/// or an in-process mode switch tears down the wrong screen. A panic in an agent
+/// scope of pi-rust leaves the terminal as it is.
 fn set_panic_hook() {
     let hook = panic::take_hook();
     panic::set_hook(Box::new(move |info| {
+        // A panic of pi-rust in this process ends one call or one turn, and the pager goes on:
+        // keep the terminal and the child processes.
+        if crate::backend::in_process::in_agent_scope() {
+            hook(info);
+            return;
+        }
         emit_terminal_teardown_sequences(current_screen_mode(), None);
         let _ = terminal::disable_raw_mode();
         signal_handler::mark_restored();

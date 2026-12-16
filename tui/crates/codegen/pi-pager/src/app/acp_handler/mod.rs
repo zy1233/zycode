@@ -489,7 +489,73 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
     if crate::acp::is_session_update_ext_method(method) {
         return handle_session_notification(notif, app);
     }
+    if method == crate::backend::in_process::RESYNC_BEGIN {
+        return handle_resync_begin(notif, app);
+    }
+    if method == crate::backend::in_process::RESYNC_END {
+        return handle_resync_end(notif, app);
+    }
     false
+}
+
+/// The parameters of the resync notifications of pi-rust in this process.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ResyncParams {
+    session_id: String,
+    #[serde(default)]
+    running: bool,
+}
+
+fn resync_agent<'a>(
+    notif: &acp::ExtNotification,
+    app: &'a mut AppView,
+) -> Option<(&'a mut AgentView, ResyncParams)> {
+    let params = serde_json::from_str::<ResyncParams>(notif.params.get()).ok()?;
+    let agent = app.agents.values_mut().find(|a| {
+        a.session
+            .session_id
+            .as_ref()
+            .is_some_and(|sid| sid.0.as_ref() == params.session_id)
+    })?;
+    Some((agent, params))
+}
+
+/// pi-rust in this process sent more events than the pager took, and it rebuilds the session
+/// from a snapshot (`backend::in_process`): clear the view and take the snapshot's history as a
+/// `session/load` replay.
+fn handle_resync_begin(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
+    let appearance = app.appearance.clone();
+    let Some((agent, params)) = resync_agent(notif, app) else {
+        return false;
+    };
+    tracing::warn!(
+        session_id = %params.session_id,
+        "the session view is rebuilt from a snapshot of pi-rust"
+    );
+    let mut scrollback = crate::scrollback::ScrollbackState::new();
+    scrollback.set_appearance(appearance);
+    agent.scrollback = scrollback;
+    agent.session.tracker = crate::acp::tracker::AcpUpdateTracker::new();
+    agent.begin_replay_window();
+    agent.scrollback.begin_batch();
+    true
+}
+
+/// The snapshot's history is in: end the replay window. When no prompt runs, the turn of the
+/// view ends as after a `session/load`.
+fn handle_resync_end(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
+    let Some((agent, params)) = resync_agent(notif, app) else {
+        return false;
+    };
+    agent.scrollback.end_batch();
+    agent.session.loading_replay = false;
+    agent.arm_late_replay_grace();
+    if !params.running {
+        agent.session.finish_turn(&mut agent.scrollback);
+        agent.scrollback.finish_all_running();
+    }
+    true
 }
 
 /// Puts steer text that the agent did not take back into the prompt box, in front of what the

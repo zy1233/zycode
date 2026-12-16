@@ -66,9 +66,11 @@ pub enum AuthStartMode {
 
 /// Result of connecting to an agent.
 pub struct AcpConnection {
-    /// The ACP channel of the agent process (the stdio bridge).
-    pub tx: AcpAgentTx,
-    /// Send requests to the agent: an [`crate::backend::ExternalAcpBackend`] on `tx`.
+    /// The ACP channel of the agent process (the stdio bridge); `None` for pi-rust in this
+    /// process. The pager sends its requests through `backend`.
+    pub tx: Option<AcpAgentTx>,
+    /// Send requests to the agent: pi-rust in this process, or an
+    /// [`crate::backend::ExternalAcpBackend`] on `tx`.
     pub backend: Backend,
     /// Receive notifications from the agent.
     pub rx: AcpClientRx,
@@ -210,8 +212,7 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
 
     let spawned = spawn::spawn_agent_process(agent_config, cancel).await?;
     let auth_manager = spawned.auth_manager.clone();
-    let (tx, rx) = (spawned.channel.tx, spawned.channel.rx);
-    let backend = Backend::from(tx.clone());
+    let (backend, tx, rx) = (spawned.backend, spawned.tx, spawned.rx);
 
     startup::enter(StartupPhase::AcpInitialize);
     let (

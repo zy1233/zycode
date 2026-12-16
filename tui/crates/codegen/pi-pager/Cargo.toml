@@ -88,6 +88,11 @@ pi-ratatui-inline = { workspace = true }
 agent-client-protocol = { workspace = true }
 pi-acp-lib = { workspace = true }
 async-trait = { workspace = true }
+# pi-rust in this process (Phase 3, W2; `backend/in_process.rs`).
+zycode-acp = { workspace = true }
+zycode-core = { workspace = true }
+zycode-llm = { workspace = true }
+zycode-session = { workspace = true }
 # Crash-recovery registry of open TUI sessions.
 pi-active-sessions = { workspace = true }
 pi-config = { workspace = true }

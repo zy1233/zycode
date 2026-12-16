@@ -263,12 +263,12 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 | 步 | 内容 | 退出条件 |
 |---|---|---|
 | W1 | `pi-pager` 抽出 `SessionBackend` trait（路线图 §4.3），现有 ACP 代码包成 `ExternalAcpBackend`；行为不变 | `tui-ci` 与 `scripts/tui_pty/` 全绿 |
-| W2 | `InProcessPiRustBackend`：`tui/` 以 path 依赖 `crates/`；`Lagged` 时调 `snapshot_session()` 重建；P3 的 hook 接上 S5 的标记。先用开关启用（例如 `agent.toml` 的 `[agent] engine = "rust"` 加 `in_process = true`），默认仍是 ACP 子进程 | RM-6 `Lagged` 单测；agent panic 只结束一轮，TUI panic 照旧结束进程；`graph.max_nodes` 有意抬高并写明原因 |
+| W2 | `InProcessPiRustBackend`：`tui/` 以 path 依赖 `crates/`；`Lagged` 时调 `snapshot_session()` 重建；P3 的 hook 接上 S5 的标记。**用户 2026-12-16 改了计划**：进程内直接成为 `pi-rust` 引擎的默认方式，替换 ACP 子进程；开关 `ZYCODE_AGENT_TRANSPORT=acp`（或 `agent.toml` 的 `[agent] transport = "acp"`）改回 ACP 子进程 | RM-6 `Lagged` 单测；agent panic 只结束一轮，TUI panic 照旧结束进程；`graph.max_nodes` 有意抬高并写明原因 |
 | W3 | 门禁（Q2）：`tui/crates` 里只有接线模块能引用 `zycode_*`；`no_callers` 保持；`session_disk_reads` 照旧；`zycode-*` 的 `tracing` 事件不进本地日志文件，或证明不含密钥与请求头 | 新门禁在 `tui-ci` 里跑 |
 | W4 | 平台验收（路线图 §5.2）：Linux 进程内模式全量 `scripts/tui_pty/`；macOS PTY 冒烟；Windows ConPTY 冒烟与手工清单 | 三端通过 |
-| W5 | 进程内成为 `pi-rust` 引擎的默认方式。何时切换，由用户定 | 用户说切 |
+| W5 | ~~进程内成为 `pi-rust` 引擎的默认方式。何时切换，由用户定~~ 已在 W2 做（用户 2026-12-16：“直接改成默认行为替换acp子进程，允许开关启用acp”）。剩下的：W4 三端验收后，决定 ACP 开关留多久 | 用户定 |
 
-`DaemonClientBackend`（`zypi attach`，路线图 Phase 3 交付第 3 项）现在代码里没有；排在 W5 之后，单独设计。
+`DaemonClientBackend`（`zypi attach`，路线图 Phase 3 交付第 3 项）现在代码里没有；排在 W4 之后，单独设计。
 
 #### 6.3.1 W1 的结果（2026-12-16）
 
@@ -277,6 +277,36 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 - 这一步不动的：agent 发给 `pi-pager` 的消息（会话更新、权限问题、文件与终端请求）仍经 `AcpClientRx`；W2 为进程内后端加事件路径与 `Lagged` 时的快照重建。`zypi export` 的回放（`export_cmd/replay.rs`）有自己的 agent 与通道，没有改。
 - 线上不变：`pi/session/delete`、`pi/yolo_mode_changed`、`/btw` 取消的参数与以前一样，3 个单元测试比较线上形式。只有不会发生的路径变了：扩展参数或回答的 JSON 编码失败时，错误文本现在是 ACP 内部错误的文本。
 - 检查：`tui_baseline.py check` 全部门禁通过（依赖图 941 个包，与以前一样；`async-trait` 已在图里；警告 0）；`pi-pager` 单测 5282 个通过（含 4 个新测试）；Python agent 端到端 19 个通过；`scripts/tui_pty/`：`smoke` 23/23、`resume_matrix` 16/16、`exit_matrix` 12/12、`print_exit` 4/4，`mode_probe` 的表与 README 描述的一样。
+
+#### 6.3.2 W2 的结果（2026-12-16）
+
+计划的改变：用户 2026-12-16 说“合并，然后做w2，直接改成默认行为替换acp子进程，允许开关启用acp”。所以 W2 不再是“先用开关启用、默认仍是 ACP 子进程”，而是：
+
+- **默认**：`pi-rust` 引擎（`ZYCODE_ENGINE` 没有设或为 `rust`，没有 `PI_AGENT_COMMAND` 与 `[agent].command`，`PI_PYTHON` 没有设）在 `zypi` 进程里运行，不再启动 `pi-rust` 程序。
+- **开关**：`ZYCODE_AGENT_TRANSPORT=acp`，或 `agent.toml`（然后 `config.toml`）的 `[agent] transport = "acp"`，改回以前的方式：`pi-rust` 程序作为子进程，经 stdio 走 ACP。环境变量先于配置。值是 `in-process`（默认，也接受 `in_process`）或 `acp`，大小写不论；别的值是错误，`zypi` 不启动，不会悄悄换成另一种方式。`ZYCODE_RUST_AGENT_BIN` 只在 `acp` 时有用。
+- 不变的：Python 引擎、`PI_AGENT_COMMAND` 与 `[agent].command` 照旧是子进程；`zypi -p` 与 `--setup` 照旧用 Python agent。
+
+做了什么：
+
+- `tui/Cargo.toml` 以 path 依赖 `zycode-acp`、`zycode-core`、`zycode-llm`、`zycode-session`；只有 `pi-pager` 的 `backend/in_process.rs` 与 `pi-pager-bin` 的一行用它们（W3 的门禁要守住这一点）。依赖图从 941 个包增加到 975 个（新增 34 个：10 个 `zycode-pi*` crate、`tokenizers` 与它的依赖、`grep-*`、`toml`、`yaml-rust2` 等），`graph.max_nodes` 有意抬高到 975。
+- `InProcessPiRustBackend` 实现 `SessionBackend`：类型化的方法（创建、加载、列表、删除、提示、取消、模式、配置项、`steer`、`/btw`）直接调 `PiSessionService::in_process`；扩展请求先用 ACP 适配器的同一组解析函数读参数（`steer_request`、`btw_request` 等），所以两种方式接受与拒绝的请求一样。`initialize`、`authenticate`、上下文与 `session/set_model` 经 `Agent::handle_request`，权限模式经 `handle_notification`；这些调用都在 agent 标记里，panic 回答 -32603。
+- 事件路径：`SessionClient::event` 把 `Arc<BackendEvent>` 放进有界 `broadcast`（4096），不等待。一个泵任务把事件变成 `pi-pager` 已有的 `AcpClientMessage`（会话通知、`pi/queue_update`、去掉前导 `_` 的扩展通知），放进 `pi-pager` 原有的 `AcpClientRx`，所以事件循环对两种方式一样处理。泵最多让 256 条消息等事件循环回答（背压）。
+- `Lagged`（RM-6）：泵对每个打开的会话调 `snapshot_session()`，依次发 `zypi/session/resync_begin`、快照的历史（与 `session/load` 一样标 `isReplay`）、模式、配置项、命令、`steer` 队列、`zypi/session/resync_end`（带 `running`），然后丢掉这个会话中序号不大于快照序号的事件。`pi-pager` 收到 `resync_begin` 时清空这个会话的视图、开回放窗口；收到 `resync_end` 时关窗口，没有运行的提示时结束这一轮。
+- 权限问题在泵里等它之前的事件都交给 `pi-pager` 后才发，所以 `pi-pager` 先看到工具调用，再看到关于它的问题，与 ACP stdio 一样。
+- panic：`pi-crash-handler` 新增 `set_agent_scope_probe`，`zypi` 的 `main` 把 `zycode_core::panic_scope::in_agent_scope` 交给它；`pi-pager` 自己的 panic hook 在 agent 标记里不恢复终端、不杀子进程。标记外的 panic 照旧在 hook 之后 `abort`。
+- 退出：`AgentProcessGuard` 照旧取消并 join 一个线程；进程内时这个线程停止所有运行的轮次、关闭 MCP 服务器（stdio 服务器是子进程），最多 8 秒。
+- `AcpConnection.tx` 改为 `Option`（进程内时为 `None`）；`zypi export` 的回放改为经 `backend.load_session`，两种方式都能用。`pi-rust` 的 `stream_from_env()`（`PI_USE_MOCK=1` 是 mock 模型）从 `main.rs` 移到库里，`zypi` 与 `pi-rust` 用同一个。
+
+测试：
+
+- `backend::in_process` 的 4 个单测：积压时先收到快照再只收到更新的事件（RM-6，容量 4、发 20 条）；权限问题在它之前的事件之后（20 次）；`zypi` 里一个 panic 的工具是失败的工具调用、这一轮正常结束、标记外没有 panic；错误码与数据不变。
+- `pi-pager` 的 resync 处理 1 个单测；`spawn.rs` 的开关 1 个单测；`pi-crash-handler` 1 个单测（子进程里：探针标记内的 panic 展开，接着标记外的 panic 以 `SIGABRT` 结束）。
+
+还没有做的（W3、W4）：
+
+- `zycode_*` 的 `tracing` 事件现在进 `zypi` 的日志（默认 WARN 级以上）；它们是否含密钥或请求头，W3 查。以前子进程的 stderr 在 `~/.zycode/logs/agent.stderr.log`，进程内没有这个文件。
+- `scripts/tui_pty/` 的探针用 `PI_PYTHON`，所以跑的是 Python agent 子进程，没有覆盖进程内方式；W4 的全量 PTY 验收要加进程内的一组。
+- 积压重建时 `pi-pager` 只换了视图的状态；已经写到终端回滚区里的行不能收回（内联模式）。这条路径只在落后 4096 个事件时走。
 
 ### 6.4 按 4 个批次替换旧支持层（W2 之后）
 

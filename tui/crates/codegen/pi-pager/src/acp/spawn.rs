@@ -1,8 +1,10 @@
-//! Agent spawning — creates a stdio ACP bridge process and channels.
+//! Agent start — pi-rust in this process, or a stdio ACP bridge process and channels.
 //!
 //! An interactive session spawns `PI_AGENT_COMMAND` or `[agent].command` when one is set, else
 //! the engine that [`agent_engine`] chooses (`pi-rust` by default, or the Python agent
-//! `zycode-agent`), and bridges JSON-RPC over stdio into an [`AcpClientChannel`].
+//! `zycode-agent`). `pi-rust` runs in this process unless [`agent_transport`] is `acp`
+//! (`ZYCODE_AGENT_TRANSPORT=acp` or `transport = "acp"` in `[agent]`); a child process gets a
+//! bridge of JSON-RPC over stdio into the pager's ACP channels.
 
 use std::io::IsTerminal;
 use std::thread;
@@ -13,8 +15,11 @@ use pi_telemetry::startup::{self, StartupPhase};
 use tokio_util::sync::CancellationToken;
 
 use pi_acp_lib::{
-    AcpAgentChannel, AcpClientChannel, AcpGatewayReceiver, AcpGatewaySender, acp_channels,
+    AcpAgentChannel, AcpAgentTx, AcpClientRx, AcpGatewayReceiver, AcpGatewaySender, acp_channels,
 };
+
+use crate::backend::Backend;
+use crate::backend::in_process::{self, InProcessPiRustBackend};
 use pi_shell::{
     agent::config::Config as AgentConfig, auth::AuthManager, util::grok_home::grok_home,
 };
@@ -59,9 +64,15 @@ const EXIT_OUTPUT_SETTLE: Duration = Duration::from_millis(100);
 pub struct AgentProcess {
     /// OS thread running the stdio bridge, which owns the child process: on
     /// cancel it kills and reaps the child, then returns. Hand it to
-    /// [`AgentProcessGuard`] so every exit path stops the agent.
+    /// [`AgentProcessGuard`] so every exit path stops the agent. For pi-rust in this process it
+    /// is the thread that stops the agent's turns and its MCP servers on cancel.
     pub bridge_thread: thread::JoinHandle<Result<()>>,
-    pub channel: AcpClientChannel,
+    /// Send requests to the agent.
+    pub backend: Backend,
+    /// The ACP channel of the stdio bridge; `None` for pi-rust in this process.
+    pub tx: Option<AcpAgentTx>,
+    /// Receive what the agent sends to the pager.
+    pub rx: AcpClientRx,
     pub cancel: CancellationToken,
     /// An `AuthManager` for pager-side consumers (e.g. the voice channel) that
     /// resolve a refreshing bearer.
@@ -259,14 +270,61 @@ pub async fn spawn_agent_process(
     let (acp_client, acp_agent) = acp_channels();
 
     startup::enter(StartupPhase::WorkerSpawn);
-    let bridge_thread = spawn_python_stdio_bridge(acp_agent, agent_cancel.clone()).await?;
+    let launch = interactive_agent_launch().map_err(|e| anyhow::anyhow!(e))?;
+    let (bridge_thread, backend, tx) = match launch {
+        AgentLaunch::InProcess => {
+            let backend = InProcessPiRustBackend::start(
+                acp_agent.tx,
+                in_process::EVENT_CAPACITY,
+                in_process::default_agent,
+            );
+            let thread = in_process_stop_thread(backend.agent().clone(), agent_cancel.clone())?;
+            (thread, Backend::new(backend), None)
+        }
+        AgentLaunch::Command(command) => {
+            let thread =
+                spawn_python_stdio_bridge(acp_agent, command, agent_cancel.clone()).await?;
+            (
+                thread,
+                Backend::from(acp_client.tx.clone()),
+                Some(acp_client.tx),
+            )
+        }
+    };
 
     Ok(AgentProcess {
         bridge_thread,
-        channel: acp_client,
+        backend,
+        tx,
+        rx: acp_client.rx,
         cancel: agent_cancel,
         auth_manager,
     })
+}
+
+/// The thread that [`AgentProcessGuard`] joins for pi-rust in this process: on cancel it stops
+/// the running turns and ends the MCP servers of the open sessions (a stdio server is a child
+/// process), in an agent scope.
+fn in_process_stop_thread(
+    agent: std::sync::Arc<zycode_acp::agent::Agent>,
+    cancel: CancellationToken,
+) -> Result<thread::JoinHandle<Result<()>>> {
+    let runtime = tokio::runtime::Handle::current();
+    Ok(thread::Builder::new()
+        .name("pi-rust-in-process".into())
+        .spawn(move || -> Result<()> {
+            runtime.block_on(async move {
+                cancel.cancelled().await;
+                zycode_core::panic_scope::catch_future(InProcessPiRustBackend::shut_down(&agent))
+                    .await
+                    .map_err(|payload| {
+                        anyhow::anyhow!(
+                            "pi-rust panicked while it stopped: {}",
+                            zycode_core::panic_scope::panic_text(payload.as_ref())
+                        )
+                    })
+            })
+        })?)
 }
 
 /// Resolve a spawn program path for the current host (WSL translates `D:/…` → `/mnt/d/…`).
@@ -543,6 +601,100 @@ fn agent_engine_from_config(home: &std::path::Path) -> Option<String> {
     })
 }
 
+/// The environment variable that chooses how `zypi` runs `pi-rust`: `in-process` (the default)
+/// or `acp` (the `pi-rust` program as a child process, over ACP on its stdio, as before Phase 3).
+pub const TRANSPORT_ENV: &str = "ZYCODE_AGENT_TRANSPORT";
+
+/// How an interactive `zypi` runs `pi-rust` when no command is configured.
+///
+/// The default is [`AgentTransport::InProcess`] (the owner's decision of 2026-12-16, Phase 3
+/// step W2). The Python agent and a configured command always run as a child process over ACP.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AgentTransport {
+    /// `pi-rust` in the `zypi` process, through its typed session service.
+    #[default]
+    InProcess,
+    /// The `pi-rust` program as a child process, over ACP on its stdio.
+    Acp,
+}
+
+impl AgentTransport {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InProcess => "in-process",
+            Self::Acp => "acp",
+        }
+    }
+
+    /// `in-process` or `acp`, with any letter case, `_` for `-` and spaces at the ends. Anything
+    /// else is `None`.
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().replace('_', "-").as_str() {
+            "in-process" => Some(Self::InProcess),
+            "acp" => Some(Self::Acp),
+            _ => None,
+        }
+    }
+}
+
+/// The transport of `pi-rust`, from `ZYCODE_AGENT_TRANSPORT`, then `[agent].transport` in
+/// `agent.toml` then `config.toml`. Else in-process. A value that is not `in-process` or `acp` is
+/// an error, so a typo does not start the other transport.
+pub fn agent_transport(
+    env_transport: Option<&str>,
+    config_transport: Option<&str>,
+) -> Result<AgentTransport, String> {
+    if let Some(raw) = env_transport.filter(|v| !v.trim().is_empty()) {
+        return AgentTransport::parse(raw).ok_or_else(|| {
+            format!("{TRANSPORT_ENV}={raw:?} is not a transport: use \"in-process\" or \"acp\"")
+        });
+    }
+    if let Some(raw) = config_transport.filter(|v| !v.trim().is_empty()) {
+        return AgentTransport::parse(raw).ok_or_else(|| {
+            format!(
+                "transport = {raw:?} in [agent] of agent.toml is not a transport: use \"in-process\" or \"acp\""
+            )
+        });
+    }
+    Ok(AgentTransport::default())
+}
+
+/// How an interactive `zypi` runs its agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentLaunch {
+    /// `pi-rust` in this process ([`crate::backend::in_process`]).
+    InProcess,
+    /// A child process over ACP.
+    Command(AgentCommand),
+}
+
+/// How an interactive session runs its agent: a configured command and the Python engine run as
+/// a child process; `pi-rust` runs in this process unless the transport is `acp`
+/// ([`agent_transport`]).
+pub fn interactive_agent_launch() -> Result<AgentLaunch, String> {
+    let command = interactive_agent_command()?;
+    if command.engine != Some(AgentEngine::Rust) {
+        return Ok(AgentLaunch::Command(command));
+    }
+    let env_transport = std::env::var(TRANSPORT_ENV).ok();
+    let config_transport = agent_string_from_config(&grok_home(), "transport");
+    match agent_transport(env_transport.as_deref(), config_transport.as_deref())? {
+        AgentTransport::InProcess => Ok(AgentLaunch::InProcess),
+        AgentTransport::Acp => Ok(AgentLaunch::Command(command)),
+    }
+}
+
+/// A string value of `[agent]` in `agent.toml`, then in `config.toml`. A value that is not a
+/// string is ignored.
+fn agent_string_from_config(home: &std::path::Path, key: &str) -> Option<String> {
+    ["agent.toml", "config.toml"].iter().find_map(|name| {
+        let content = std::fs::read_to_string(home.join(name)).ok()?;
+        let table: toml::Table = toml::from_str(&content).ok()?;
+        let value = table.get("agent")?.as_table()?.get(key)?.as_str()?;
+        Some(value.to_owned())
+    })
+}
+
 fn agent_command_from_config(
     home: &std::path::Path,
 ) -> Option<(std::ffi::OsString, Vec<std::ffi::OsString>)> {
@@ -707,6 +859,23 @@ mod pi_agent_command_tests {
         let resolved = default_agent_program(Some(&symlink_zypi));
         let expected = std::fs::canonicalize(&real_agent).unwrap().into_os_string();
         assert_eq!(resolved, expected);
+    }
+
+    #[test]
+    fn the_default_transport_is_in_process_and_acp_turns_the_child_process_back_on() {
+        assert_eq!(agent_transport(None, None), Ok(AgentTransport::InProcess));
+        assert_eq!(agent_transport(Some(" "), Some("")), Ok(AgentTransport::InProcess));
+        assert_eq!(agent_transport(Some("ACP"), None), Ok(AgentTransport::Acp));
+        assert_eq!(agent_transport(None, Some("acp")), Ok(AgentTransport::Acp));
+        assert_eq!(
+            agent_transport(Some("in_process"), Some("acp")),
+            Ok(AgentTransport::InProcess),
+            "the variable comes before the config"
+        );
+        let error = agent_transport(Some("stdio"), None).unwrap_err();
+        assert!(error.contains(TRANSPORT_ENV), "{error}");
+        let error = agent_transport(None, Some("pipe")).unwrap_err();
+        assert!(error.contains("[agent]"), "{error}");
     }
 
     #[test]
@@ -990,6 +1159,7 @@ fn agent_stderr(home: &std::path::Path) -> std::process::Stdio {
 /// tracebacks and warnings were thrown away.
 async fn spawn_python_stdio_bridge(
     channel: AcpAgentChannel,
+    command: AgentCommand,
     cancel: CancellationToken,
 ) -> Result<thread::JoinHandle<Result<()>>> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, simplex};
@@ -997,7 +1167,6 @@ async fn spawn_python_stdio_bridge(
 
     const MAX_BUF: usize = 8 * 1024 * 1024;
 
-    let command = interactive_agent_command().map_err(|e| anyhow::anyhow!(e))?;
     let spawn_hint = command.spawn_hint();
     let AgentCommand { program, args, .. } = command;
     let home = grok_home();

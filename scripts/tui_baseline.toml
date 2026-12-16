@@ -108,8 +108,12 @@ package = "pi-pager-bin"
 # its nine crates and `pi-mixpanel` left, with `os_info`, `uname`, `hostname` and `ureq`; one local
 # run on Linux, 954 on the same base without the change). Then 941 (Phase 3: the external OTLP
 # export left `pi-telemetry`; `opentelemetry-otlp` and its stack stay, because `pi-tracing` and
-# others still use them, so one package left; one local run on Linux).
-x86_64-unknown-linux-gnu = 941
+# others still use them, so one package left; one local run on Linux). Then 975, raised on purpose
+# (Phase 3 W2: `zypi` runs `pi-rust` in its own process, so `pi-pager` depends on the `crates/`
+# workspace by path: the ten `zycode-pi*` crates, `tokenizers` and its stack, `grep-*`, `toml`,
+# `yaml-rust2` and others, 34 new packages; one local run on Linux, 941 on the same base without
+# the change).
+x86_64-unknown-linux-gnu = 975
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

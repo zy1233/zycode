@@ -283,7 +283,10 @@ impl Live {
             traffic.clone(),
         ));
         Live {
-            tx: connection.tx.clone(),
+            tx: connection
+                .tx
+                .clone()
+                .expect("the Python agent runs as a child process"),
             backend: connection.backend.clone(),
             cancel: connection.cancel.clone(),
             bridge: connection.bridge_thread.take(),

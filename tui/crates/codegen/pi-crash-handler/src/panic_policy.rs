@@ -13,19 +13,28 @@
 //!
 //! An agent scope ([`enter_agent_scope`]) is the one exception: there the hook only
 //! runs the wrapped hook and lets the panic unwind, so that a `catch_unwind` of the
-//! agent can end one turn and keep the pager alive. Nothing enters an agent scope
-//! yet; Phase 3 step S5 marks the agent code. The scope is per thread: code that
-//! moves between threads (a task on a multi-thread tokio runtime) has to enter it on
-//! each poll.
+//! agent can end one turn and keep the pager alive. The agent code marks its own
+//! scopes (`zycode_core::panic_scope`, Phase 3 step S5); `zypi` gives that check to
+//! this module with [`set_agent_scope_probe`] (step W2). The scope is per thread:
+//! code that moves between threads (a task on a multi-thread tokio runtime) has to
+//! enter it on each poll.
 
 use std::cell::Cell;
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 thread_local! {
     static AGENT_SCOPE_DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
 static INSTALL: Once = Once::new();
+
+static AGENT_SCOPE_PROBE: OnceLock<fn() -> bool> = OnceLock::new();
+
+/// Also count as an agent scope what `probe` says (the scopes of the agent's own
+/// crate, `zycode_core::panic_scope::in_agent_scope`). Only the first call counts.
+pub fn set_agent_scope_probe(probe: fn() -> bool) {
+    let _ = AGENT_SCOPE_PROBE.set(probe);
+}
 
 /// Wrap the current panic hook so that a panic outside an agent scope aborts the
 /// process after the wrapped hook. Call it at the start of `main`, before other
@@ -43,9 +52,11 @@ pub fn install_abort_on_panic() {
     });
 }
 
-/// `true` when the current thread is inside an agent scope.
+/// `true` when the current thread is inside an agent scope: one of
+/// [`enter_agent_scope`], or one that the probe of [`set_agent_scope_probe`] sees.
 pub fn in_agent_scope() -> bool {
     AGENT_SCOPE_DEPTH.with(|depth| depth.get() > 0)
+        || AGENT_SCOPE_PROBE.get().is_some_and(|probe| probe())
 }
 
 /// Enter an agent scope on this thread until the guard is dropped. A panic in the
@@ -83,6 +94,45 @@ mod tests {
         assert!(in_agent_scope());
         drop(outer);
         assert!(!in_agent_scope());
+    }
+
+    /// The test runs itself again as a child process, which installs the policy:
+    /// a panic in a scope of the probe unwinds, and the next panic, outside any
+    /// scope, ends the child with `SIGABRT`.
+    #[test]
+    fn a_panic_in_a_probed_scope_unwinds_and_one_outside_aborts() {
+        const CHILD: &str = "PI_PANIC_POLICY_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            thread_local! {
+                static IN_AGENT: Cell<bool> = const { Cell::new(false) };
+            }
+            install_abort_on_panic();
+            set_agent_scope_probe(|| IN_AGENT.with(Cell::get));
+            IN_AGENT.with(|flag| flag.set(true));
+            let caught = std::panic::catch_unwind(|| panic!("agent panic (test)"));
+            IN_AGENT.with(|flag| flag.set(false));
+            assert!(caught.is_err());
+            println!("UNWOUND");
+            panic!("pager panic (test)");
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "panic_policy::tests::a_panic_in_a_probed_scope_unwinds_and_one_outside_aborts",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("UNWOUND"), "{stdout}");
+        assert!(!output.status.success(), "{:?}", output.status);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            assert_eq!(output.status.signal(), Some(6), "{:?}", output.status);
+        }
     }
 
     #[test]

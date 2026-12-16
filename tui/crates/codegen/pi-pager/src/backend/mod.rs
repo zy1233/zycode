@@ -14,6 +14,8 @@
 //! requests) still comes through the `AcpClientRx` of [`crate::acp::AcpConnection`]. W2 adds the
 //! event path of the in-process backend.
 
+pub mod in_process;
+
 use std::fmt;
 use std::sync::Arc;
 
@@ -28,6 +30,8 @@ use serde::de::DeserializeOwned;
 pub enum BackendKind {
     /// An agent in a child process, over ACP on its stdio.
     ExternalAcp,
+    /// pi-rust in this process, through its typed session service ([`in_process`]).
+    InProcessPiRust,
 }
 
 /// Delete a saved session (`pi/session/delete`).

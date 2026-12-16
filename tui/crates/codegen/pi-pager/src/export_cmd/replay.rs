@@ -11,7 +11,7 @@ use std::time::Duration;
 use agent_client_protocol as acp;
 use anyhow::{Context, Result, anyhow, bail};
 use pi_acp_lib::{
-    AcpArgs, AcpClientMessage, AcpClientRx, AcpRequest, AcpResult, acp_channel_failure, acp_send,
+    AcpArgs, AcpClientMessage, AcpClientRx, AcpRequest, AcpResult, acp_channel_failure,
 };
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
@@ -63,10 +63,9 @@ pub(super) async fn session_updates(session_id: &str) -> Result<Vec<acp::Session
     // The agent looks the session up by its id and uses the directory that the session has on
     // record; the one sent here is only a fallback.
     let cwd = std::env::current_dir().context("Failed to read the current directory")?;
-    let load = acp_send(
-        acp::LoadSessionRequest::new(session.clone(), cwd),
-        &connection.tx,
-    );
+    let backend = connection.backend.clone();
+    let request = acp::LoadSessionRequest::new(session.clone(), cwd);
+    let load = async move { backend.load_session(request).await };
     collect_replay(&mut connection.rx, &session, load, WAITS).await
 }
 
