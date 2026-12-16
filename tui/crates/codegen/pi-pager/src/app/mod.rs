@@ -779,6 +779,7 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
         writer_event_rx,
     )
     .await;
+    tracing::info!("exit: event loop ended");
     signal_handler::clear_quit_notify();
     let forced_exit_code = match &result {
         Ok(run_result) if run_result.relaunch.is_some() => None,
@@ -791,8 +792,10 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
     }
     let restore_result = restore_terminal(terminal, writer_thread, current_screen_mode());
     drop(agent_guard);
+    tracing::info!("exit: draining telemetry");
     pi_telemetry::session_ctx::drain_at_process_exit().await;
     pi_tty_utils::global_process_scope().kill_all();
+    tracing::info!("exit: teardown done");
     crate::app::status_line::metrics::global().report_health();
     if let Err(cleanup_error) = restore_result {
         match &result {
@@ -1422,10 +1425,16 @@ fn restore_terminal_with(
         }
     }
     let inline_cursor_row = (!mode.is_fullscreen()).then(|| terminal.viewport_area().bottom());
+    // Each step is logged: on Windows an exit sometimes waits until the exit timeout (W4).
+    tracing::info!("exit: draining the writer thread");
     let drain_result = drain(terminal, writer_thread);
+    tracing::info!("exit: writer drained; writing the teardown sequences");
     teardown(mode, inline_cursor_row);
+    tracing::info!("exit: draining pending input events");
     let _ = event_loop::drain_pending_events(std::time::Duration::from_millis(10), |_| false);
+    tracing::info!("exit: leaving raw mode");
     let _ = terminal::disable_raw_mode();
+    tracing::info!("exit: terminal restored");
     signal_handler::mark_restored();
     pi_crash_handler::disable_terminal_escape_restore();
     pi_tty_utils::restore_native_stderr();
