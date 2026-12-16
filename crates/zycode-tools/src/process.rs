@@ -370,11 +370,12 @@ mod tests {
         let killer = ProcessTreeKiller::new_kill_on_close(&child);
         assert!(killer.has_job(), "Windows refused the Job Object");
         drop(killer);
-        let status = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait())
+        // The child (a 30-second `ping`) ends well before the timeout. Windows ends the
+        // processes of a closed job with status 0, so the status says nothing.
+        tokio::time::timeout(std::time::Duration::from_secs(10), child.wait())
             .await
             .expect("closing the job ended the child")
             .unwrap();
-        assert!(!status.success());
 
         let mut child = long_child();
         let killer = ProcessTreeKiller::new_kill_on_close(&child);
