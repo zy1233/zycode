@@ -130,6 +130,31 @@ impl InProcessPiRustBackend {
         &self.agent
     }
 
+    /// The thread that `AgentProcessGuard` joins for `pi-rust` in this process: on `cancel` it
+    /// runs [`Self::shut_down`] in an agent scope. It needs the current tokio runtime.
+    pub fn stop_thread(
+        &self,
+        cancel: tokio_util::sync::CancellationToken,
+    ) -> std::io::Result<std::thread::JoinHandle<anyhow::Result<()>>> {
+        let agent = self.agent.clone();
+        let runtime = tokio::runtime::Handle::current();
+        std::thread::Builder::new()
+            .name("pi-rust-in-process".into())
+            .spawn(move || {
+                runtime.block_on(async move {
+                    cancel.cancelled().await;
+                    panic_scope::catch_future(Self::shut_down(&agent))
+                        .await
+                        .map_err(|payload| {
+                            anyhow::anyhow!(
+                                "pi-rust panicked while it stopped: {}",
+                                panic_scope::panic_text(payload.as_ref())
+                            )
+                        })
+                })
+            })
+    }
+
     /// Stop the running turns and end the MCP servers of the open sessions (a stdio server is a
     /// child process), as `pi-rust` does when its client goes away.
     pub async fn shut_down(agent: &Agent) {

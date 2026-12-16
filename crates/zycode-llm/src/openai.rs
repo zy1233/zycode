@@ -712,9 +712,9 @@ async fn run(
                 // The refusal came before the first chunk, so nothing was shown: ask again at
                 // once, without the thinking. It is not a retry of a transient failure.
                 tracing::warn!(
-                    endpoint = %endpoint(&model),
+                    endpoint = %http::url_for_log(&endpoint(&model)),
                     model = %model.model_id,
-                    %message,
+                    message = %http::text_for_log(&message),
                     "the endpoint refused reasoning_content on the earlier messages; asking again without it"
                 );
                 replay_dropped = true;
@@ -738,7 +738,7 @@ async fn run(
             set.insert(replay_key(&model));
         }
         tracing::warn!(
-            endpoint = %endpoint(&model),
+            endpoint = %http::url_for_log(&endpoint(&model)),
             model = %model.model_id,
             "the endpoint takes the request without reasoning_content; no thinking goes back to it \
              until the agent restarts (set replay_reasoning = false for this model in agent.toml \

@@ -15,6 +15,8 @@ on:
     branches: [main]
     paths:
       - "tui/**"
+      # `zypi` builds the pi-rust crates by path (Phase 3 W2).
+      - "crates/**"
       - "tests/conformance/home-dir-vectors.json"
       - "scripts/tui_baseline.py"
       - "scripts/tui_baseline.toml"
@@ -22,6 +24,8 @@ on:
   pull_request:
     paths:
       - "tui/**"
+      # `zypi` builds the pi-rust crates by path (Phase 3 W2).
+      - "crates/**"
       - "tests/conformance/home-dir-vectors.json"
       - "scripts/tui_baseline.py"
       - "scripts/tui_baseline.toml"

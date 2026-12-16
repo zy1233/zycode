@@ -151,6 +151,48 @@ async fn error_body(response: reqwest::Response, signal: &CancellationToken) -> 
     Some(String::from_utf8_lossy(&body).into_owned())
 }
 
+/// `text` for a log line: every `http://` or `https://` URL in it loses its user name, its
+/// password, its query and its fragment, which can hold a key (`?key=...`, `user:key@host`).
+/// The scheme, the host and the path stay, so the line still says which endpoint failed.
+pub fn text_for_log(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = find_url(rest) {
+        out.push_str(&rest[..at]);
+        let url = &rest[at..];
+        let end = url
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | '"' | '\'' | '<' | '>'))
+            .unwrap_or(url.len());
+        out.push_str(&url_for_log(&url[..end]));
+        rest = &url[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn find_url(text: &str) -> Option<usize> {
+    let lower = text.to_ascii_lowercase();
+    [lower.find("https://"), lower.find("http://")]
+        .into_iter()
+        .flatten()
+        .min()
+}
+
+/// One URL for a log line, as [`text_for_log`] writes it.
+pub fn url_for_log(url: &str) -> String {
+    let Some(scheme_end) = url.find("://") else {
+        return url.to_string();
+    };
+    let (scheme, rest) = url.split_at(scheme_end + 3);
+    let rest = &rest[..rest.find(['?', '#']).unwrap_or(rest.len())];
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(host_end);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}{host}{path}")
+}
+
 /// `error` and each of its sources, joined with ": ". reqwest's own text ("error sending
 /// request for url ...") leaves out the cause (a refused connection, an unknown TLS issuer).
 pub fn error_chain(error: &dyn std::error::Error) -> String {
@@ -277,7 +319,7 @@ pub async fn post_with(
             .unwrap_or_else(|| http.retry_base_delay * 2u32.saturating_pow(attempt))
             .min(http.retry_max_delay);
         attempt += 1;
-        tracing::debug!(%message, attempt, "retrying the model request");
+        tracing::debug!(message = %text_for_log(&message), attempt, "retrying the model request");
         tokio::select! {
             biased;
             _ = signal.cancelled() => {

@@ -651,6 +651,156 @@ def test_nothing_outside_permission_starts_the_rust_permission_manager():
         assert not hits, f"{gate['name']} has a caller (audit F-4): " + "; ".join(hits[:5])
 
 
+# ---- pi-rust crates in zypi (Phase 3 W3, question Q2) -----------------------------------------
+
+AGENT_PATTERNS = [
+    r"\bzycode_[a-z0-9_]+\s*::",
+    r"\buse\s+zycode_[a-z0-9_]+\b",
+    r"\bextern\s+crate\s+zycode_",
+]
+WIRING = "codegen/pi-pager/src/backend/in_process.rs"
+
+
+def test_agent_crate_scan_lets_only_the_wiring_file_name_them(tmp_path):
+    tui = _tree(
+        tmp_path,
+        {
+            WIRING: "use zycode_acp::agent::Agent;\nfn f() { zycode_core::x(); }\n",
+            "codegen/pi-pager/src/backend/in_process_tests.rs": "use zycode_llm::MockStream;\n",
+            "codegen/pi-pager/src/acp/spawn.rs": (
+                "// zycode_core::panic_scope is in the wiring file\n"
+                "fn g(a: std::sync::Arc<zycode_acp :: agent::Agent>) {}\n"
+                "let zycode_dir = home.join(ZYCODE_DIR);\n"
+                "use zycode_session as session;\n"
+            ),
+            "codegen/pi-pager/src/backend/in_process.rs.bak/a.rs": "zycode_acp::x();\n",
+        },
+    )
+    hits = tb.scan_callers(tui, [], [WIRING], AGENT_PATTERNS)
+    assert hits == [
+        "crates/codegen/pi-pager/src/acp/spawn.rs:2: "
+        "fn g(a: std::sync::Arc<zycode_acp :: agent::Agent>) {}",
+        "crates/codegen/pi-pager/src/acp/spawn.rs:4: use zycode_session as session;",
+        # A path that only starts with the allowed file's name is not the allowed file.
+        "crates/codegen/pi-pager/src/backend/in_process.rs.bak/a.rs:1: zycode_acp::x();",
+    ]
+
+
+def test_dependency_scan_finds_renamed_and_target_dependencies(tmp_path):
+    tui = _tree(
+        tmp_path,
+        {
+            "codegen/pi-pager/Cargo.toml": "[dependencies]\nzycode-acp = { workspace = true }\n",
+            "codegen/pi-a/Cargo.toml": (
+                '[dependencies]\nacp = { package = "zycode-pi", path = "x" }\n'
+                "[target.'cfg(unix)'.dev-dependencies]\nzycode-core = \"1\"\n"
+            ),
+            "codegen/pi-b/Cargo.toml": '[dependencies]\nserde = "1"\n',
+            "codegen/pi-b/target/debug/Cargo.toml": '[dependencies]\nzycode-core = "1"\n',
+        },
+    )
+    assert tb.scan_dependents(tui, "zycode-", ["codegen/pi-pager"]) == [
+        "crates/codegen/pi-a/Cargo.toml: zycode-core",
+        "crates/codegen/pi-a/Cargo.toml: zycode-pi",
+    ]
+    assert tb.scan_dependents(tui, "", []) == []
+
+
+FORBIDDEN = (
+    r"(?:\b\w*(?:api_?key|authori[sz]ation|bearer|passw(?:or)?d|cookie|secret|credential"
+    r"|header)\w*\b)|(?:\b(?:\w+_)?token\b)|(?:\bbody\b)"
+)
+
+
+def _crates(tmp_path: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        path = tmp_path / "crates" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return tmp_path / "crates"
+
+
+def test_log_field_scan_finds_a_secret_in_a_call_over_several_lines(tmp_path):
+    text = (
+        "fn send() {\n"
+        "    tracing::debug!(\n"
+        "        url = %url,\n"
+        "        headers = ?request.headers(),\n"
+        '        "sending (a) request"\n'
+        "    );\n"
+        '    warn!("key: {}", api_key);\n'
+        '    tracing::info!(session = %id, tokens_before = 3, "compacted ({} tokens)", n);\n'
+        '    error!(%body, "the answer");\n'
+        "}\n"
+    )
+    root = _crates(tmp_path, {"zycode-llm/src/http.rs": text})
+    assert tb.scan_log_fields(root, FORBIDDEN) == [
+        "crates/zycode-llm/src/http.rs:2: headers in tracing::debug!(",
+        'crates/zycode-llm/src/http.rs:7: api_key in warn!("key: {}", api_key);',
+        'crates/zycode-llm/src/http.rs:9: body in error!(%body, "the answer");',
+    ]
+
+
+def test_log_field_scan_skips_tests_comments_and_calls_without_a_secret(tmp_path):
+    text = (
+        '// tracing::debug!(?headers, "old");\n'
+        'fn f() { tracing::warn!(text_len = 3, "{} tokens", n_tokens); }\n'
+        "#[cfg(test)]\n"
+        "mod tests {\n"
+        '    fn t() { tracing::debug!(?headers, "x"); }\n'
+        "}\n"
+    )
+    root = _crates(
+        tmp_path,
+        {
+            "zycode-a/src/lib.rs": text,
+            "zycode-a/src/tests.rs": "fn t() { debug!(?headers); }\n",
+            "zycode-a/tests/e2e.rs": "fn t() { debug!(?headers); }\n",
+        },
+    )
+    assert tb.scan_log_fields(root, FORBIDDEN) == []
+    assert tb.scan_log_fields(root, "") == []
+
+
+def test_a_macro_call_ends_at_its_own_bracket_not_one_in_a_string():
+    text = 'warn!(x = 1, "a ) in text \\" and more", y); debug!(headers);'
+    assert tb.macro_text(text, 0) == 'warn!(x = 1, "a ) in text \\" and more", y)'
+
+
+def test_manifest_agent_gates_are_well_formed():
+    gates = _manifest()["gates"]
+    crates = gates["agent_crates"]
+    assert crates["patterns"] and crates["dependency_prefix"] == "zycode-"
+    for allowed in crates["allowed"]:
+        assert (REPO_ROOT / "tui" / "crates" / allowed).is_file(), allowed
+    for crate in crates["dependents"]:
+        assert (REPO_ROOT / "tui" / "crates" / crate / "Cargo.toml").is_file(), crate
+    log_fields = gates["agent_log_fields"]
+    assert (REPO_ROOT / log_fields["root"]).is_dir()
+    assert re.compile(log_fields["forbidden"])
+
+
+def test_only_the_wiring_module_uses_the_pi_rust_crates():
+    """The same gate as `tui_baseline.py gates`, so the Python CI job also sees a regression."""
+    gate = _manifest()["gates"]["agent_crates"]
+    tui = REPO_ROOT / "tui"
+    hits = tb.scan_callers(tui, [], gate["allowed"], gate["patterns"])
+    hits += tb.scan_dependents(tui, gate["dependency_prefix"], gate["dependents"])
+    assert not hits, "; ".join(hits[:5])
+
+
+def test_no_tracing_call_of_pi_rust_names_a_secret():
+    gate = _manifest()["gates"]["agent_log_fields"]
+    hits = tb.scan_log_fields(REPO_ROOT / gate["root"], gate["forbidden"])
+    assert not hits, "; ".join(hits[:5])
+
+
+def test_tui_ci_runs_when_the_pi_rust_crates_change():
+    """`zypi` builds `crates/` by path since W2, so a change there must start TUI CI."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert text.count('- "crates/**"') == 2
+
+
 # ---- suite evaluation -------------------------------------------------------------------------
 
 

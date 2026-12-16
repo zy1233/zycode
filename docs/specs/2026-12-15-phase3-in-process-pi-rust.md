@@ -264,7 +264,7 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 |---|---|---|
 | W1 | `pi-pager` 抽出 `SessionBackend` trait（路线图 §4.3），现有 ACP 代码包成 `ExternalAcpBackend`；行为不变 | `tui-ci` 与 `scripts/tui_pty/` 全绿 |
 | W2 | `InProcessPiRustBackend`：`tui/` 以 path 依赖 `crates/`；`Lagged` 时调 `snapshot_session()` 重建；P3 的 hook 接上 S5 的标记。**用户 2026-12-16 改了计划**：进程内直接成为 `pi-rust` 引擎的默认方式，替换 ACP 子进程；开关 `ZYCODE_AGENT_TRANSPORT=acp`（或 `agent.toml` 的 `[agent] transport = "acp"`）改回 ACP 子进程 | RM-6 `Lagged` 单测；agent panic 只结束一轮，TUI panic 照旧结束进程；`graph.max_nodes` 有意抬高并写明原因 |
-| W3 | 门禁（Q2）：`tui/crates` 里只有接线模块能引用 `zycode_*`；`no_callers` 保持；`session_disk_reads` 照旧；`zycode-*` 的 `tracing` 事件不进本地日志文件，或证明不含密钥与请求头 | 新门禁在 `tui-ci` 里跑 |
+| W3 | 门禁（Q2）：`tui/crates` 里只有接线模块能引用 `zycode_*`；`no_callers` 保持；`session_disk_reads` 照旧；`zycode-*` 的 `tracing` 事件不进本地日志文件，或证明不含密钥与请求头。已做，见 §6.3.3 | 新门禁在 `tui-ci` 里跑 |
 | W4 | 平台验收（路线图 §5.2）：Linux 进程内模式全量 `scripts/tui_pty/`；macOS PTY 冒烟；Windows ConPTY 冒烟与手工清单 | 三端通过 |
 | W5 | ~~进程内成为 `pi-rust` 引擎的默认方式。何时切换，由用户定~~ 已在 W2 做（用户 2026-12-16：“直接改成默认行为替换acp子进程，允许开关启用acp”）。剩下的：W4 三端验收后，决定 ACP 开关留多久 | 用户定 |
 
@@ -307,6 +307,28 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 - `zycode_*` 的 `tracing` 事件现在进 `zypi` 的日志（默认 WARN 级以上）；它们是否含密钥或请求头，W3 查。以前子进程的 stderr 在 `~/.zycode/logs/agent.stderr.log`，进程内没有这个文件。
 - `scripts/tui_pty/` 的探针用 `PI_PYTHON`，所以跑的是 Python agent 子进程，没有覆盖进程内方式；W4 的全量 PTY 验收要加进程内的一组。
 - 积压重建时 `pi-pager` 只换了视图的状态；已经写到终端回滚区里的行不能收回（内联模式）。这条路径只在落后 4096 个事件时走。
+
+#### 6.3.3 W3 的结果（2026-12-16）
+
+门禁（`scripts/tui_baseline.toml`，`tui_baseline.py check` 在 `tui-ci` 里跑；`scripts/tests/test_tui_baseline.py` 对真实仓库跑同样的检查，所以 Python CI 也会看到）：
+
+- `agent_crates`（Q2）：`tui/crates` 的生产代码里，只有 `pi-pager/src/backend/in_process.rs` 可以写 `zycode_*` 的路径（`zycode_x::`、`use zycode_x`、`extern crate`）；只有 `pi-pager` 的 `Cargo.toml` 可以依赖名字以 `zycode-` 开头的包（改名的依赖按 `package` 也算，`[target.*]` 表也算）。测试文件、内联测试模块与注释不算。为此，W2 放在 `acp/spawn.rs` 里的停止线程移进 `in_process.rs`（`InProcessPiRustBackend::stop_thread`），`spawn.rs` 不再写 `zycode_*`。
+- `agent_log_fields`：`crates/` 生产代码里的 `tracing` 调用（整个调用：字段名、值与消息，不分大小写）不能提到请求头、密钥、token、密码、cookie、凭据或请求体。`tokens_before` 这类计数不算。
+- `no_callers` 与 `session_disk_reads` 照旧通过。
+- `tui-ci` 的触发路径加上 `crates/**`：W2 以后 `zypi` 以 path 编译 `crates/`，以前只改 `crates/` 不跑 TUI CI。
+
+`pi-rust` 的日志去哪里：
+
+- 默认：`zypi` 的 `init_tracing` 把事件写进内存里的日志窗格（`zycode_*` 是 WARN 及以上），不写磁盘。以前 `pi-rust` 子进程把 WARN 及以上写进 `~/.zycode/logs/agent.stderr.log`；现在默认没有磁盘文件。
+- 只有用户打开调试日志（`GROK_DEBUG_LOG`、`GROK_LOG_FILE`）时，`pi_telemetry::debug_log` 的 firehose 才把它们写到磁盘（INFO 或 `RUST_LOG` 给的级别）。崩溃报告（`pi-crash-handler`）只写信号与调用栈，不写事件；`instrumentation`、`sampling_log`、`hooks_log` 三个层只收它们自己的 target。
+
+检查 `pi-rust` 的 56 个 `tracing` 调用（`crates/*/src`，不含测试）：
+
+- 没有调用记录请求头、API key 或请求体。模型的 key 只在请求头里（Gemini 也用 `x-goog-api-key`，不放在 query）。MCP 的错误已经用 `without_url()` 与 `redact`。
+- 可能带密钥的只有 URL：模型端点（用户的 `base_url` 可以写 `user:key@host` 或 `?key=`），以及请求失败的文本（`reqwest` 的错误里有 URL）。`zycode_llm::http::text_for_log` 与 `url_for_log` 去掉 URL 的用户名、密码、query 与 fragment，保留 scheme、host 与路径；`openai.rs` 的两个 WARN 与 `http.rs` 的重试 DEBUG 用它们。给用户看的错误文本不变。4 个测试在 `crates/zycode-llm/tests/log_redaction.rs`。
+- 留下的、不是密钥但属于用户内容的：服务商的错误回答（最多 2000 个字符，OpenAI 等自己会遮住 key）、`response_schema` 不是 JSON 时模型回答的前 200 个字符、panic 的文本。它们只在 WARN 以上进窗格，只在调试日志打开时进磁盘。
+
+还没有做的：W4（三端 PTY 验收，进程内的一组）。
 
 ### 6.4 按 4 个批次替换旧支持层（W2 之后）
 

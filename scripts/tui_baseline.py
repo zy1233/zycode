@@ -375,27 +375,37 @@ def scan_session_disk_reads(
     return hits
 
 
-def scan_callers(tui_dir: Path, symbols: Sequence[str], allowed: Sequence[str]) -> list[str]:
+def scan_callers(
+    tui_dir: Path,
+    symbols: Sequence[str],
+    allowed: Sequence[str],
+    patterns: Sequence[str] = (),
+) -> list[str]:
     """`path:line: text` for every line of production code under `tui/crates` that names a symbol.
 
-    A file below one of the `allowed` paths (paths under `tui/crates`, such as
-    `codegen/pi-workspace/src/permission`) may name it, and every other file may not. Only the
-    `src` of each crate is read. Test files, inline test modules and comment lines are skipped,
-    as in `scan_session_disk_reads`. A symbol is a plain substring, so `spawn_permission_manager`
-    also matches `spawn_permission_manager_with_hub`.
+    A file that is one of the `allowed` paths, or below one of them (paths under `tui/crates`,
+    such as `codegen/pi-workspace/src/permission` or `codegen/pi-pager/src/backend/x.rs`), may
+    name it, and every other file may not. Only the `src` of each crate is read. Test files,
+    inline test modules and comment lines are skipped, as in `scan_session_disk_reads`. A symbol
+    is a plain substring, so `spawn_permission_manager` also matches
+    `spawn_permission_manager_with_hub`; a pattern is a regular expression.
     """
-    if not symbols:
+    parts = [re.escape(s) for s in symbols] + list(patterns)
+    if not parts:
         return []
-    pattern = re.compile("|".join(re.escape(s) for s in symbols))
-    prefixes = tuple(a.strip("/") + "/" for a in allowed)
+    pattern = re.compile("|".join(f"(?:{p})" for p in parts))
+    allowed_paths = tuple(a.strip("/") for a in allowed)
     crates = tui_dir / "crates"
     hits: list[str] = []
     for path in sorted(crates.rglob("*.rs")):
         relative = path.relative_to(crates)
-        parts = relative.parts
-        if "src" not in parts or relative.as_posix().startswith(prefixes):
+        segments = relative.parts
+        posix = relative.as_posix()
+        if "src" not in segments or any(
+            posix == a or posix.startswith(a + "/") for a in allowed_paths
+        ):
             continue
-        if is_test_source(Path(*parts[parts.index("src") + 1 :])):
+        if is_test_source(Path(*segments[segments.index("src") + 1 :])):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         if not pattern.search(text):
@@ -404,6 +414,122 @@ def scan_callers(tui_dir: Path, symbols: Sequence[str], allowed: Sequence[str]) 
             if pattern.search(stripped):
                 where = path.relative_to(tui_dir).as_posix()
                 hits.append(f"{where}:{number}: {stripped[:120]}")
+    return hits
+
+
+DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+
+
+def manifest_dependencies(manifest: dict[str, Any]) -> list[str]:
+    """The names of the packages that one `Cargo.toml` depends on, in every dependency table.
+
+    A dependency renamed with `package = "..."` counts under both names, so a rename does not
+    hide it. `[target.<cfg>.dependencies]` tables count too.
+    """
+    tables = [manifest.get(t, {}) for t in DEPENDENCY_TABLES]
+    for target in manifest.get("target", {}).values():
+        if isinstance(target, dict):
+            tables.extend(target.get(t, {}) for t in DEPENDENCY_TABLES)
+    names: list[str] = []
+    for table in tables:
+        for key, value in table.items():
+            names.append(key)
+            if isinstance(value, dict) and isinstance(value.get("package"), str):
+                names.append(value["package"])
+    return names
+
+
+def scan_dependents(tui_dir: Path, prefix: str, allowed: Sequence[str]) -> list[str]:
+    """`path: name` for every dependency whose name starts with `prefix`, in a crate not allowed.
+
+    Every `Cargo.toml` under `tui/crates` is read (not the workspace `tui/Cargo.toml`, which
+    only declares the dependency). `allowed` are crate directories under `tui/crates`
+    (`codegen/pi-pager`).
+    """
+    if not prefix:
+        return []
+    allowed_dirs = {a.strip("/") for a in allowed}
+    crates = tui_dir / "crates"
+    hits: list[str] = []
+    for path in sorted(crates.rglob("Cargo.toml")):
+        relative = path.relative_to(crates)
+        if "target" in relative.parts or relative.parent.as_posix() in allowed_dirs:
+            continue
+        manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+        names = sorted({n for n in manifest_dependencies(manifest) if n.startswith(prefix)})
+        hits.extend(f"{path.relative_to(tui_dir).as_posix()}: {name}" for name in names)
+    return hits
+
+
+LOG_MACRO_RE = re.compile(r"\b(?:tracing::)?(?:trace|debug|info|warn|error|event)!\s*[(\[{]")
+
+
+def macro_text(text: str, start: int) -> str:
+    """The text of a macro call from `start` (its name) to its closing bracket.
+
+    Brackets inside string and char literals do not count. A call that is not closed takes the
+    rest of the text.
+    """
+    open_at = LOG_MACRO_RE.match(text, start)
+    assert open_at is not None
+    depth = 0
+    i = open_at.end() - 1
+    in_string = False
+    while i < len(text):
+        c = text[i]
+        if in_string:
+            if c == "\\":
+                i += 2
+                continue
+            if c == '"':
+                in_string = False
+        elif c == '"':
+            in_string = True
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+        i += 1
+    return text[start:]
+
+
+def scan_log_fields(root: Path, forbidden: str) -> list[str]:
+    """`path:line: text` for every `tracing` call in production code that names a forbidden word.
+
+    `root` holds crates (`crates/`); only the `src` of each is read, and test files, inline test
+    modules and comment lines are skipped, as in `scan_session_disk_reads`. The whole call is
+    matched (field names, values and the message), case-insensitively, so a call that logs a
+    header, a key or a request body is found however it is written.
+    """
+    if not forbidden:
+        return []
+    word = re.compile(forbidden, re.IGNORECASE)
+    hits: list[str] = []
+    for path in sorted(root.rglob("*.rs")):
+        relative = path.relative_to(root)
+        segments = relative.parts
+        if "src" not in segments or "target" in segments:
+            continue
+        if is_test_source(Path(*segments[segments.index("src") + 1 :])):
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if not LOG_MACRO_RE.search(text):
+            continue
+        live = {number for number, _ in production_lines(text)}
+        starts = [0]
+        starts.extend(i + 1 for i, c in enumerate(text) if c == "\n")
+        for match in LOG_MACRO_RE.finditer(text):
+            number = text.count("\n", 0, match.start()) + 1
+            if number not in live:
+                continue
+            call = macro_text(text, match.start())
+            found = word.search(call)
+            if found:
+                line = text[starts[number - 1] :].split("\n", 1)[0].strip()
+                where = path.relative_to(root.parent).as_posix()
+                hits.append(f"{where}:{number}: {found.group(0)} in {line[:100]}")
     return hits
 
 
@@ -668,6 +794,39 @@ def run_gates(manifest: dict[str, Any], tui_dir: Path) -> tuple[list[Check], dic
                 f"no session file reads in {', '.join(Path(c).name for c in disk_reads['crates'])}",
                 "pass" if not hits else "fail",
                 "no production code reads or locates session files"
+                if not hits
+                else "; ".join(hits[:5]),
+            )
+        )
+
+    agent_crates = gates.get("agent_crates", {})
+    if agent_crates:
+        hits = scan_callers(
+            tui_dir, [], agent_crates["allowed"], agent_crates["patterns"]
+        ) + scan_dependents(tui_dir, agent_crates["dependency_prefix"], agent_crates["dependents"])
+        extra["agent_crates"] = len(hits)
+        checks.append(
+            Check(
+                f"{agent_crates['name']} only in "
+                + ", ".join(Path(a).name for a in agent_crates["allowed"]),
+                "pass" if not hits else "fail",
+                "no other code names them, and only "
+                + ", ".join(Path(d).name for d in agent_crates["dependents"])
+                + " depends on them"
+                if not hits
+                else "; ".join(hits[:5]),
+            )
+        )
+
+    log_fields = gates.get("agent_log_fields", {})
+    if log_fields:
+        hits = scan_log_fields(tui_dir.parent / log_fields["root"], log_fields["forbidden"])
+        extra["agent_log_fields"] = len(hits)
+        checks.append(
+            Check(
+                f"no secret in the tracing calls of {log_fields['root']}/",
+                "pass" if not hits else "fail",
+                "no call names a header, key, token, password, cookie or request body"
                 if not hits
                 else "; ".join(hits[:5]),
             )

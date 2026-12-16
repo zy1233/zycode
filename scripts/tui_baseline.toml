@@ -91,6 +91,36 @@ name = "the Rust permission manager"
 symbols = ["spawn_permission_manager"]
 allowed = ["codegen/pi-workspace/src/permission"]
 
+# Phase 3, question Q2 (docs/specs/2026-12-15-phase3-in-process-pi-rust.md, step W3): `zypi`
+# runs pi-rust in its own process, and only the wiring module of `pi-pager` may use the crates
+# of `crates/` (`zycode_*`). Every other part of the pager reaches the agent through
+# `SessionBackend`, so it cannot call around the permission callback or read the agent's state.
+# Production code under `tui/crates` may not name a `zycode_*` crate (a path `zycode_x::`, a
+# `use zycode_x`, an `extern crate`) outside `allowed`, and only the crates in `dependents` may
+# list a dependency whose name starts with `dependency_prefix`. Skipped, as in the gates above:
+# test files, inline test modules and comment lines. The patterns are regular expressions.
+[gates.agent_crates]
+name = "the pi-rust crates (zycode_*)"
+patterns = [
+    '\bzycode_[a-z0-9_]+\s*::',
+    '\buse\s+zycode_[a-z0-9_]+\b',
+    '\bextern\s+crate\s+zycode_',
+]
+allowed = ["codegen/pi-pager/src/backend/in_process.rs"]
+dependency_prefix = "zycode-"
+dependents = ["codegen/pi-pager"]
+
+# Phase 3 step W3: the `tracing` events of pi-rust now go to the subscriber of `zypi`. By default
+# that is the log pane in memory (WARN and up); only the opt-in debug logs (`GROK_DEBUG_LOG`,
+# `GROK_LOG_FILE`) write them to disk. No `tracing` call in the production code of `crates/` may
+# name a header, a key, a token, a password, a cookie, a credential or a request body (field
+# name, value or message; case-insensitive regular expression). Counts such as `tokens_before`
+# do not match. URLs in log fields go through `zycode_llm::http::text_for_log`, which drops the
+# user name, the password, the query and the fragment.
+[gates.agent_log_fields]
+root = "crates"
+forbidden = '(?:\b\w*(?:api_?key|authori[sz]ation|bearer|passw(?:or)?d|cookie|secret|credential|header)\w*\b)|(?:\b(?:\w+_)?token\b)|(?:\bbody\b)'
+
 [graph]
 package = "pi-pager-bin"
 

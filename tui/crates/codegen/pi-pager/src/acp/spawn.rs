@@ -278,7 +278,7 @@ pub async fn spawn_agent_process(
                 in_process::EVENT_CAPACITY,
                 in_process::default_agent,
             );
-            let thread = in_process_stop_thread(backend.agent().clone(), agent_cancel.clone())?;
+            let thread = backend.stop_thread(agent_cancel.clone())?;
             (thread, Backend::new(backend), None)
         }
         AgentLaunch::Command(command) => {
@@ -300,31 +300,6 @@ pub async fn spawn_agent_process(
         cancel: agent_cancel,
         auth_manager,
     })
-}
-
-/// The thread that [`AgentProcessGuard`] joins for pi-rust in this process: on cancel it stops
-/// the running turns and ends the MCP servers of the open sessions (a stdio server is a child
-/// process), in an agent scope.
-fn in_process_stop_thread(
-    agent: std::sync::Arc<zycode_acp::agent::Agent>,
-    cancel: CancellationToken,
-) -> Result<thread::JoinHandle<Result<()>>> {
-    let runtime = tokio::runtime::Handle::current();
-    Ok(thread::Builder::new()
-        .name("pi-rust-in-process".into())
-        .spawn(move || -> Result<()> {
-            runtime.block_on(async move {
-                cancel.cancelled().await;
-                zycode_core::panic_scope::catch_future(InProcessPiRustBackend::shut_down(&agent))
-                    .await
-                    .map_err(|payload| {
-                        anyhow::anyhow!(
-                            "pi-rust panicked while it stopped: {}",
-                            zycode_core::panic_scope::panic_text(payload.as_ref())
-                        )
-                    })
-            })
-        })?)
 }
 
 /// Resolve a spawn program path for the current host (WSL translates `D:/…` → `/mnt/d/…`).
