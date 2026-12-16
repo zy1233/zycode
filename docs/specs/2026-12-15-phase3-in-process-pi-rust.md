@@ -346,10 +346,11 @@ Linux：`scripts/tui_pty/` 的脚本加了 `--agent in-process`（默认仍是 `
 
 Python agent 的回归：`smoke.py` 23/23，`exit_matrix.py` 12/12，`mode_probe.py` 的表不变，`net_audit.py --mock` 13/13。
 
-进程内的运行找到两个问题，都在这一步修了：
+这一步的运行找到三个问题，都在这一步修了：
 
 1. **回合结束的提示在回答上面**（`smoke.py`，3 次中 3 次）。`prompt` 的回答比它之前的事件先到 `pi-pager` 的事件循环，所以“Worked for …”画在“Hello from mock”上面。修法：`InProcessPiRustBackend::settled`。会产生事件的调用（`prompt`、新建与加载会话、模式、模型、配置项）返回前，把“已发出的最后一个事件序号”交给泵；泵把这个序号之前的事件都交给 `pi-pager` 后，再等 `pi-pager` 处理完（取回全部 256 个背压许可），才放行回答。错误也等。单测 `a_prompt_answers_after_the_pager_has_handled_its_events`（慢的 `pi-pager`，3 轮）。修后 4 次中 4 次通过。
 2. **退出 `zypi` 后 bash 工具的进程还在**（`exit_matrix.py`，12 种中 10 种）。进程内时，`zypi` 退出就丢掉这一轮的任务；工具的 future 没有再被轮询，它的取消与超时分支不会运行，`ProcessTreeKiller` 随 future 一起丢掉，子进程继续运行。修法：`zycode-tools` 的 bash 工具在命令结束前持有 `KillOnDrop`，future 被丢掉时杀掉整个进程树（Unix 的进程组，Windows 的 Job Object）。单测 `a_dropped_call_kills_its_tree`。修后 12 种中 10 种通过。
+3. **Windows 上 `zypi` 一启动就栈溢出**（CI 的 `portable_smoke.py`，10 次中 10 次，状态 `0xC00000FD`）。Windows 主线程的栈默认 1 MiB，Linux 与 macOS 是 8 MiB；调试版的启动 future 用的栈多于 1 MiB。这个问题与进程内无关：Linux 上 `ulimit -s 1024` 时，进程内与 `--agent python` 都在启动时 `SIGSEGV`，2 MiB 时全部通过。以前没有发现，因为 CI 以前不在 Windows 的终端里启动 `zypi`。修法：`tui/.cargo/config.toml` 的两个 Windows 目标加 `link-arg=/STACK:8388608`（主线程 8 MiB，与 Linux 一样）。
 
 macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_term.py`）。Linux 与 macOS 用 POSIX pty，Windows 用 ConPTY（`pywinpty`），进程用 `psutil` 查，不读 `/proc`。检查：启动（没有 agent 子进程）、一轮与状态栏的模型名、`/exit`（状态 0，不留进程）、`--continue`、未知的 `--resume`（状态 1）、权限问题与 Allow once、一轮运行 `bash` 时的 Ctrl-C（命令结束，`zypi` 继续）、Ctrl-Q 两次与 SIGTERM（Windows 是 TerminateProcess；`zypi` 与命令都结束）、硬结束（`hard-kill`）；`--print` 加上 `zypi -p`。Linux 上进程内全部通过，`--agent python` 的对照也全部通过。`tui-ci.yml` 在三端跑它：新任务 `macos`（macos-15，编译 `zypi`，装 Python agent 以跑 `-p`）；`windows` 任务在单测之后跑；`test` 任务跑它与 `smoke.py --agent in-process`。`scripts/tui_pty/**` 的改动现在也触发 TUI CI。Windows 只有人能看的部分（中文输入法、真彩色、改变窗口大小、剪贴板）在 `docs/specs/2026-12-16-phase3-windows-manual-checklist.md`，发布前由人做一次。
 

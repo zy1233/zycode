@@ -59,10 +59,26 @@ rustflags = [
 ]
 
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "force-unwind-tables=yes", "-C", "target-feature=+crt-static"]
+# The Windows main thread gets 1 MiB of stack by default; Linux and macOS give 8 MiB.
+# zypi runs pi-rust inside the zypi process (Phase 3), and the async start-up future
+# is too big for 1 MiB in a debug build (STATUS_STACK_OVERFLOW at start).
+# Give the main thread 8 MiB, the same as Linux.
+rustflags = [
+    "-C", "force-unwind-tables=yes",
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/STACK:8388608",
+]
 
 [target.aarch64-pc-windows-msvc]
-rustflags = ["-C", "force-unwind-tables=yes", "-C", "target-feature=+crt-static"]
+# The Windows main thread gets 1 MiB of stack by default; Linux and macOS give 8 MiB.
+# zypi runs pi-rust inside the zypi process (Phase 3), and the async start-up future
+# is too big for 1 MiB in a debug build (STATUS_STACK_OVERFLOW at start).
+# Give the main thread 8 MiB, the same as Linux.
+rustflags = [
+    "-C", "force-unwind-tables=yes",
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/STACK:8388608",
+]
 
 
 # jemalloc page size for Apple Silicon (macOS aarch64 uses 16KB pages = 2^14).
