@@ -236,6 +236,15 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 - 进程内测试加了 1 个：提示等权限问题时取快照（`running`，有提示与工具调用）；提示结束后快照的 `history` 与关闭后再加载时回放的更新完全一样；加载后再取快照也一样；列表、错误的游标、未知的 id、删除两次。
 - JSONL v3 一致性测试（`tests/conformance/jsonl_v3/` 与 `zycode-harness` 的 `jsonl_v3.rs`）S3 没有改动，照旧通过。
 
+#### 6.2.4 S4 的结果（2026-12-16）
+
+- 新测试 `crates/zycode-acp/tests/dual_adapter.rs`，在 `crates-ci` 里随 `cargo test --workspace` 跑。每个场景跑两次：一次启动 `pi-rust`（`PI_USE_MOCK=1`，工具调用用 `PI_TEST_TOOL_CALL`）经 stdio 说 ACP，一次在测试进程里用 `PiSessionService::in_process`（同样的 mock 模型）。进程内的事件用 `wire_event` 转成 ACP 程序写的 JSON，权限问题直接序列化。比较两样：事件与权限问题的序列，以及每个请求的响应（结果或错误）。比较前替换每次都会变的值：两个临时目录（也按真实路径）、UUID、时间、项目信任问题的 id。
+- 9 个场景：普通提示加列表、关闭、加载、恢复、删除；工具调用允许；工具调用拒绝；Auto 模式（`_meta.autoMode`）加模式与配置项（含错误）；不信任的项目答“不信任”；答“信任”；权限问题等待时 `steer`；权限问题等待时取消；`/btw`、`btw_cancel` 与 `/compact`。在权限问题上做的步骤是确定的：问题到时先发这些请求、等它们的响应，再回答问题。进程内一边用多线程运行时，与 `zypi` 一样。
+- 测试找到两个竞态，两条路径都可能出现，现在改掉了，顺序与 Python 一样：
+  - 项目信任问题答完后，会话先算“已定”，再发命令列表；在等这个答案的提示可能在两者之间检查“命令列表发过没有”，于是命令列表发两次。现在先发设置的通知，再算“已定”（Python 在一个任务里做，中间不等待）。
+  - `session/cancel` 先停提示再清空 `steer` 队列；被停的提示的更新（工具失败、“Operation aborted”）可能排在队列更新前面。现在先清空队列（Python 的取消在被取消的任务下次等待时才生效，所以队列更新总在前面）。
+- 本地连跑 30 次都通过。ACP 线上对比（11 个场景）与 main 一样（只有 S2 已记下的那一处不同）；ACP 契约测试 54 个、JSONL v3 测试 3 个通过。
+
 ### 6.3 接线（`zypi`）
 
 | 步 | 内容 | 退出条件 |

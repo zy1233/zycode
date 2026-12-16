@@ -732,12 +732,14 @@ impl Agent {
     }
 
     /// Cancel the running prompt of a session and empty its steer queue (`session/cancel`).
+    /// The queue first, as in Python (where the cancelled task stops only at its next wait): the
+    /// emptied queue goes out before the updates of the turn that stops.
     pub fn cancel_session(&self, id: &str) {
         if let Ok(state) = self.session(id) {
+            self.abort_steers(&state);
             if let Some(token) = state.run.lock().unwrap().as_ref() {
                 token.cancel();
             }
-            self.abort_steers(&state);
         }
     }
 
@@ -1530,6 +1532,11 @@ impl Agent {
             }
             let agent = self.clone();
             let handle = tokio::spawn(async move {
+                // Settled after the notices, as in Python (one task, no wait between): a prompt
+                // that waited for the answer then finds the command list sent, and does not send
+                // it a second time. Also when the task is stopped (a load or close of the
+                // session), since the guard is dropped then.
+                let _settle = setup.state.trust.settled.clone().drop_guard();
                 agent.settle_project_trust(&setup.state).await;
                 agent.finish_setup(&setup);
             });
@@ -1581,12 +1588,11 @@ impl Agent {
         texts
     }
 
-    /// `_settle_project_trust`: put the question to the user and act on the answer. Whatever
-    /// happens, the session ends up settled, so a prompt held back by the question goes on:
-    /// with the project's resources on a yes, without them otherwise (also when asking
+    /// `_settle_project_trust`: put the question to the user and act on the answer. The caller
+    /// settles the session afterwards, whatever happens, so a prompt held back by the question
+    /// goes on: with the project's resources on a yes, without them otherwise (also when asking
     /// failed: the session is still useful).
     async fn settle_project_trust(&self, state: &SessionState) {
-        let _settle = state.trust.settled.clone().drop_guard();
         if let Err(error) = self.ask_about_project(state).await {
             tracing::warn!(cwd = %state.cwd.display(), %error, "could not ask about trusting the project");
             state.trust.set_why(Some(NoticeReason::Unasked));
