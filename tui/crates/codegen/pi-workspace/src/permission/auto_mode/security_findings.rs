@@ -172,7 +172,7 @@ impl BashSecurityAssessment {
     /// projection consumed by manager telemetry and trace evidence. Findings are
     /// never recomputed for analytics; this is the canonical set handed to the
     /// classifier. Crate-private so the finding set never crosses the crate
-    /// boundary (external OTEL must not gain finding fields).
+    /// boundary.
     pub(crate) fn tokens(&self) -> Vec<String> {
         self.0.iter().map(|f| f.token().to_owned()).collect()
     }

@@ -106,8 +106,10 @@ package = "pi-pager-bin"
 # base without the change). Phase D.3 (r38) left it at 954: it removed code and eight dependency
 # edges of three crates, and every package still has another user. Then 942 (Phase 3 P2: `sentry`,
 # its nine crates and `pi-mixpanel` left, with `os_info`, `uname`, `hostname` and `ureq`; one local
-# run on Linux, 954 on the same base without the change).
-x86_64-unknown-linux-gnu = 942
+# run on Linux, 954 on the same base without the change). Then 941 (Phase 3: the external OTLP
+# export left `pi-telemetry`; `opentelemetry-otlp` and its stack stay, because `pi-tracing` and
+# others still use them, so one package left; one local run on Linux).
+x86_64-unknown-linux-gnu = 941
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).
@@ -175,8 +177,11 @@ targets = ["--lib", "--test", "sandbox_requirements_pin", "--test", "test_config
 # PR 3): the two pure tests of `auto_launch_from_selection`: 610 + 2 = 612 (one local run on Linux).
 # Then 611 (Phase 3, P2): the config test of the Sentry and Mixpanel switches
 # (`telemetry_enabled_from_toml_recognizes_modes`) went with the switches (Linux CI, PR #199).
-reference_passed = 611
-min_passed = 594
+# Then 603 (Phase 3): the external OTLP export left, and the 8 config tests of the external and
+# internal OTLP resolvers went with it: 611 - 8 = 603 (one local run on Linux; the floor keeps the
+# distance of 17, so it goes down on purpose).
+reference_passed = 603
+min_passed = 586
 
 [[test.suite]]
 package = "pi-pager"
@@ -323,8 +328,12 @@ targets = ["--lib"]
 # 9 tests went with them (the scrubber and `before_send` tests of `sentry.rs`, the Mixpanel tests
 # of the client and of the config): 218 - 9 = 209 (Linux CI, PR #199; the floor keeps the
 # distance of 9, so it goes down on purpose).
-reference_passed = 209
-min_passed = 200
+# Then 103 (Phase 3): the external OTLP export (`external/`, `otlp_http.rs`, `redact_common.rs`)
+# left, and its 106 unit tests went with it: 34 of `external/config.rs`, 37 of `external/tests.rs`,
+# 17 of `external/providers.rs`, 8 of `external/truncate.rs`, 5 of `otlp_http.rs` and 5 of
+# `redact_common.rs`: 209 - 106 = 103 (one local run on Linux; the floor keeps the distance of 9).
+reference_passed = 103
+min_passed = 94
 
 [[test.suite]]
 package = "pi-file-utils"

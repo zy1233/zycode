@@ -171,13 +171,6 @@ pub fn init_tracing() -> TracingHandle {
         .with(sampling_log_layer)
         .with(hooks_log_layer);
     pi_telemetry::debug_log::install_firehose(registry, "tui");
-    pi_telemetry::external::init(pi_shell::agent::config::resolve_external_otel_config(
-        pi_telemetry::external::config::ExternalClientInfo {
-            service_version: pi_version::full_version().to_owned(),
-            client_version: pi_version::VERSION.to_owned(),
-            app_entrypoint: "tui".to_owned(),
-        },
-    ));
     TracingHandle { rx }
 }
 #[cfg(test)]

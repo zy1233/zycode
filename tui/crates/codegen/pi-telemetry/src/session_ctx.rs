@@ -19,10 +19,6 @@ use crate::events::TelemetryEvent;
 pub struct TelemetryCtx {
     pub session_id: String,
     pub prompt_index: Arc<tokio::sync::Mutex<usize>>,
-    /// Per-prompt correlation UUID for the external OTEL stream (`prompt.id`,
-    /// events only — never metrics). Set at turn start where `prompt_index`
-    /// increments; `None` outside a prompt.
-    pub prompt_id: Arc<parking_lot::Mutex<Option<String>>>,
 }
 
 impl TelemetryCtx {
@@ -30,38 +26,8 @@ impl TelemetryCtx {
         Self {
             session_id,
             prompt_index,
-            prompt_id: Arc::new(parking_lot::Mutex::new(None)),
         }
     }
-}
-
-/// Snapshot of the ambient ctx for the external OTEL stream.
-pub(crate) struct ExternalCtxSnapshot {
-    pub session_id: String,
-    pub turn_number: Option<u32>,
-    pub prompt_id: Option<String>,
-}
-
-/// Rotate the per-prompt correlation UUID at turn start (where
-/// `prompt_index` increments). No-op outside a session ctx scope. The id is
-/// attached as `prompt.id` to external OTEL events only.
-pub fn begin_prompt_id() {
-    let _ = TELEMETRY_CTX.try_with(|c| {
-        *c.prompt_id.lock() = Some(uuid::Uuid::new_v4().to_string());
-    });
-}
-
-/// Snapshot the task-local ctx (if any) for external emission. Non-blocking:
-/// a contended `prompt_index` lock yields `turn_number = None` rather than
-/// stalling the emitting task.
-pub(crate) fn external_ctx_snapshot() -> Option<ExternalCtxSnapshot> {
-    TELEMETRY_CTX
-        .try_with(|c| ExternalCtxSnapshot {
-            session_id: c.session_id.clone(),
-            turn_number: c.prompt_index.try_lock().map(|g| *g as u32).ok(),
-            prompt_id: c.prompt_id.lock().clone(),
-        })
-        .ok()
 }
 
 tokio::task_local! {
@@ -132,44 +98,26 @@ impl EmitterOrigin {
 const _: () = assert!(EmitterOrigin::ALL.len() == <EmitterOrigin as strum::EnumCount>::COUNT);
 
 /// Product analytics event (type-safe). Only fires in `Enabled` mode.
-/// Unconditionally fans out to the external OTEL stream first ("one call
-/// site, two sinks, independent gates"): the external gate is
-/// `external::is_active()`, independent of `TelemetryMode`.
 pub fn log_event<T: TelemetryEvent>(data: T) {
-    crate::external::emit(&data);
     if !client::is_enabled() {
         return;
     }
     emit_event(T::NAME, data);
 }
 
-/// Emit one event to the external stream always (no-op unless the stream is
-/// active) and to the product events/Mixpanel funnel only when `internal_enabled`.
-///
-/// Used by call sites whose internal sink is gated by a *stricter* predicate
-/// than [`log_event`]'s own `TelemetryMode::Enabled` check (the shell's
-/// `telemetry_enabled` = `Enabled && !ZDR`, or `!is_data_collection_disabled()`).
-/// Because [`log_event`] already fans out to the external sink before its
-/// internal gate, the two branches are **mutually exclusive**: routing through
-/// `log_event` when internal is enabled reaches both sinks, and calling
-/// [`crate::external::emit`] directly otherwise keeps `session.count` /
-/// `turn.count` exactly-once on every path while never sending an internal
-/// record under ZDR.
+/// Product analytics event behind a stricter gate than [`log_event`]'s own
+/// `TelemetryMode::Enabled` check (the shell's `telemetry_enabled` =
+/// `Enabled && !ZDR`, or `!is_data_collection_disabled()`).
 pub fn log_event_dual<T: TelemetryEvent>(internal_enabled: bool, data: T) {
     if internal_enabled {
         log_event(data);
-    } else {
-        crate::external::emit(&data);
     }
 }
 
 /// Session lifecycle event (type-safe). Fires in both `Enabled` and
 /// `SessionMetrics` modes. Emits with the [`EmitterOrigin::Shell`] prefix;
 /// workspace-side callers use [`log_session_event_with_origin`].
-/// Unconditionally fans out to the external OTEL stream first (independent
-/// gate; see [`log_event`]).
 pub fn log_session_event<T: TelemetryEvent>(data: T) {
-    crate::external::emit(&data);
     if !client::is_session_metrics_enabled() {
         return;
     }
@@ -179,14 +127,6 @@ pub fn log_session_event<T: TelemetryEvent>(data: T) {
 /// Session lifecycle event tagged with the emitting [`EmitterOrigin`]. Fires in
 /// both `Enabled` and `SessionMetrics` modes; the origin selects the analytics
 /// event-name prefix (`grok-shell-*` vs `grok-workspace-*`).
-///
-/// Deliberately **no external fan-out** here: workspace-side callers
-/// (`EmitterOrigin::Workspace` — remote sampler / workspace server, a
-/// different process and monitoring audience) invoke this directly, and the
-/// external stream is Shell-origin only. An `external = …` macro arm on a
-/// workspace-only event therefore has no effect (pinned by test in
-/// `external::tests`). If the external stream ever needs workspace events,
-/// the hook moves here behind an explicit `origin == Shell` filter.
 pub fn log_session_event_with_origin<T: TelemetryEvent>(origin: EmitterOrigin, data: T) {
     if !client::is_session_metrics_enabled() {
         return;

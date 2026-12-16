@@ -16,29 +16,12 @@ pub use permission_analytics::*;
 /// Binds a product event name to a struct. Implement via `telemetry_event!` below.
 pub trait TelemetryEvent: Serialize + Send + 'static {
     const NAME: &'static str;
-
-    /// Curated external-OTEL representation (see [`crate::external`]).
-    /// Default: not exported externally. Override via the macro's
-    /// `external = …` arm — the mapping functions live together in
-    /// `external/schema.rs` so the whole wire schema is one reviewable file.
-    fn external_record(&self) -> Option<crate::external::schema::ExternalRecord> {
-        None
-    }
 }
 
 macro_rules! telemetry_event {
     ($struct:path, $name:literal) => {
         impl $crate::events::TelemetryEvent for $struct {
             const NAME: &'static str = $name;
-        }
-    };
-    ($struct:path, $name:literal, external = $mapper:path) => {
-        impl $crate::events::TelemetryEvent for $struct {
-            const NAME: &'static str = $name;
-
-            fn external_record(&self) -> Option<$crate::external::schema::ExternalRecord> {
-                $mapper(self)
-            }
         }
     };
 }
@@ -1188,8 +1171,7 @@ pub struct SessionHarness {
     pub memory_enabled: bool,
     pub memory_retrieval_mode: MemoryRetrievalMode,
     /// Whether the session cwd is inside a git repo (same value `SessionNew`
-    /// carries). Additive analytics-visible field, added for the external
-    /// `session_start` event (design ‡ footnote).
+    /// carries).
     pub is_git_repo: bool,
 }
 
@@ -1228,12 +1210,6 @@ pub struct PromptSubmitted {
     /// interjections).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen_mode: Option<String>,
-    /// Raw prompt text for the external stream's `OTEL_LOG_USER_PROMPTS`
-    /// gate **only**. `#[serde(skip)]`: never serialized to product events/analytics;
-    /// dropped at external emit time unless the gate is on (then capped at
-    /// 60 KB and secret-scrubbed).
-    #[serde(skip)]
-    pub prompt_text: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1490,16 +1466,6 @@ pub struct ToolCallCompleted {
     pub duration_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_result_size_bytes: Option<u64>,
-    /// Primary file path of the call, for the external stream only
-    /// (`#[serde(skip)]`: never serialized to product events/analytics). Always reduced to
-    /// `file_extension`; the full path rides the `OTEL_LOG_TOOL_DETAILS` gate.
-    #[serde(skip)]
-    pub file_path: Option<String>,
-    /// Tool parameters for the external stream's `OTEL_LOG_TOOL_DETAILS`
-    /// gate **only** (`#[serde(skip)]`; reduced to 4 KB / depth 2 / 20 items
-    /// at emit time).
-    #[serde(skip)]
-    pub parameters: Option<serde_json::Value>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1970,7 +1936,7 @@ pub struct RateLimitHit {
 }
 
 /// Model-API failure at the turn level (non-rate-limit). Category/class only
-/// — no message text (external `api_error` event; also a product event).
+/// — no message text.
 #[derive(Serialize)]
 pub struct ApiError {
     /// Fixed classification (`auth`, `server_error`, `timeout`, …).
@@ -1987,44 +1953,6 @@ pub struct ApiError {
 #[derive(Serialize)]
 pub struct InternalError {
     pub error_type: String,
-}
-
-// ---------------------------------------------------------------------------
-// External-OTEL stream meta-events (product-events only — adoption visibility;
-// never exported externally)
-// ---------------------------------------------------------------------------
-
-/// Emitted once per process (post-auth) when the external OTEL stream is
-/// configured. Endpoint reduced to `scheme://host[:port]` — we measure
-/// adoption without learning collector details.
-#[derive(Serialize)]
-pub struct ExternalOtelConfigured {
-    pub metrics_exporter: String,
-    pub logs_exporter: String,
-    pub protocol: String,
-    pub logs_endpoint_origin: String,
-    pub metrics_endpoint_origin: String,
-    pub prompts_gate: bool,
-    pub details_gate: bool,
-    /// Startup source of the master switch: `env` | `config`.
-    pub source: String,
-}
-
-/// Remote (fleet) policy applied to the external stream mid-run.
-#[derive(Serialize)]
-pub struct ExternalOtelRemotePolicyApplied {
-    /// `force_disable` | `gates_locked`.
-    pub action: String,
-}
-
-/// Export-health counters for the external stream, emitted on the internal
-/// pipeline at shutdown (never externally — avoid feedback loops).
-#[derive(Serialize)]
-pub struct ExternalOtelExportHealth {
-    pub records_dropped: u64,
-    pub metric_exports_dropped: u64,
-    pub export_failures: u64,
-    pub export_successes: u64,
 }
 
 /// Once per session. Carries no `command` string or script output.
@@ -2196,78 +2124,38 @@ telemetry_event!(
 );
 telemetry_event!(CliUpdate, "cli_update");
 
-telemetry_event!(Login, "login", external = crate::external::schema::map_auth);
+telemetry_event!(Login, "login");
 telemetry_event!(LoginPickerShown, "login_picker_shown");
 telemetry_event!(LoginMethodChosen, "login_method_chosen");
 telemetry_event!(LoginCompleted, "login_completed");
 telemetry_event!(LoginFailed, "login_failed");
 telemetry_event!(LoginAbandoned, "login_abandoned");
 telemetry_event!(ApiKeySaveResult, "api_key_save_result");
-telemetry_event!(
-    PlanModeToggled,
-    "plan_mode_toggled",
-    external = crate::external::schema::map_plan_mode_toggled
-);
-telemetry_event!(
-    ContextualTip,
-    "contextual_tip",
-    external = crate::external::schema::map_contextual_tip
-);
+telemetry_event!(PlanModeToggled, "plan_mode_toggled");
+telemetry_event!(ContextualTip, "contextual_tip");
 telemetry_event!(PromptSuggestion, "prompt_suggestion");
-telemetry_event!(
-    YoloToggled,
-    "yolo_toggled",
-    external = crate::external::schema::map_yolo_toggled
-);
+telemetry_event!(YoloToggled, "yolo_toggled");
 telemetry_event!(SlashCommandUsed, "slash_command_used");
 telemetry_event!(PermissionPrompted, "permission_prompted");
-telemetry_event!(
-    PermissionDecisionPayload,
-    "permission_decision",
-    external = crate::external::schema::map_tool_decision
-);
+telemetry_event!(PermissionDecisionPayload, "permission_decision");
 telemetry_event!(AutoCompactFired, "auto_compact_fired");
 telemetry_event!(CompactionTriggered, "compaction_triggered");
-telemetry_event!(
-    CompactionCompleted,
-    "compaction_completed",
-    external = crate::external::schema::map_compaction
-);
+telemetry_event!(CompactionCompleted, "compaction_completed");
 telemetry_event!(AutoCompactSuppressed, "auto_compact_suppressed");
 telemetry_event!(CompactionRetryDegraded, "compaction_retry_degraded");
-telemetry_event!(
-    SubagentLaunched,
-    "subagent_launched",
-    external = crate::external::schema::map_subagent_launched
-);
-telemetry_event!(
-    SubagentCompleted,
-    "subagent_completed",
-    external = crate::external::schema::map_subagent_completed
-);
+telemetry_event!(SubagentLaunched, "subagent_launched");
+telemetry_event!(SubagentCompleted, "subagent_completed");
 telemetry_event!(SubagentLimitHit, "subagent_limit_hit");
 telemetry_event!(SubagentRateLimitWaited, "subagent_rate_limit_waited");
 telemetry_event!(WorkflowRunStarted, "workflow_run_started");
 telemetry_event!(WorkflowRunEnded, "workflow_run_ended");
-telemetry_event!(
-    ModelSwitched,
-    "model_switched",
-    external = crate::external::schema::map_model_switched
-);
+telemetry_event!(ModelSwitched, "model_switched");
 telemetry_event!(PluginAdded, "plugin_added");
 telemetry_event!(PluginRemoved, "plugin_removed");
-telemetry_event!(
-    PluginInstalled,
-    "plugin_installed",
-    external = crate::external::schema::map_plugin_installed
-);
+telemetry_event!(PluginInstalled, "plugin_installed");
 telemetry_event!(PluginUninstalled, "plugin_uninstalled");
 telemetry_event!(PluginReloaded, "plugin_reloaded");
-telemetry_event!(
-    PluginUsed,
-    "plugin_used",
-    external = crate::external::schema::map_plugin_used
-);
+telemetry_event!(PluginUsed, "plugin_used");
 telemetry_event!(ExtensionsModalOpened, "extensions_modal_opened");
 telemetry_event!(ExtensionsModalAction, "extensions_modal_action");
 telemetry_event!(HookAdded, "hook_added");
@@ -2278,39 +2166,15 @@ telemetry_event!(HookBlocked, "hook_blocked");
 telemetry_event!(ClientHookGate, "client_hook_gate");
 telemetry_event!(SkillAdded, "skill_added");
 telemetry_event!(SkillRemoved, "skill_removed");
-telemetry_event!(
-    SkillDispatched,
-    "skill_dispatched",
-    external = crate::external::schema::map_skill_activated
-);
-telemetry_event!(
-    McpServerConnected,
-    "mcp_server_connected",
-    external = crate::external::schema::map_mcp_server_connected
-);
-telemetry_event!(
-    McpServerFailed,
-    "mcp_server_failed",
-    external = crate::external::schema::map_mcp_server_failed
-);
+telemetry_event!(SkillDispatched, "skill_dispatched");
+telemetry_event!(McpServerConnected, "mcp_server_connected");
+telemetry_event!(McpServerFailed, "mcp_server_failed");
 telemetry_event!(McpInitCompleted, "mcp_init_completed");
 telemetry_event!(McpToolCalled, "mcp_tool_called");
-telemetry_event!(
-    SessionHarness,
-    "session_harness",
-    external = crate::external::schema::map_session_start
-);
+telemetry_event!(SessionHarness, "session_harness");
 telemetry_event!(SessionLoad, "session_load");
-telemetry_event!(
-    SessionNew,
-    "session_new",
-    external = crate::external::schema::map_session_new
-);
-telemetry_event!(
-    PromptSubmitted,
-    "prompt_submitted",
-    external = crate::external::schema::map_user_prompt
-);
+telemetry_event!(SessionNew, "session_new");
+telemetry_event!(PromptSubmitted, "prompt_submitted");
 telemetry_event!(UserFeedback, "user_feedback");
 telemetry_event!(RolloutSurvey, "rollout_survey");
 telemetry_event!(PrCreated, "pr_created");
@@ -2325,41 +2189,17 @@ telemetry_event!(CancellationCompleted, "cancellation_completed");
 telemetry_event!(HeapThresholdCrossed, "heap_threshold_crossed");
 telemetry_event!(ProcessResourceUsage, "process_resource_usage");
 telemetry_event!(ProcessResourceLimits, "process_resource_limits");
-telemetry_event!(
-    TurnCompleted,
-    "turn_completed",
-    external = crate::external::schema::map_turn_completed
-);
+telemetry_event!(TurnCompleted, "turn_completed");
 telemetry_event!(ShellTrueNoop, "shell_true_noop");
 telemetry_event!(ActionStationarityNudge, "action_stationarity_nudge");
 telemetry_event!(ActionStationarityStop, "action_stationarity_stop");
-telemetry_event!(
-    ToolCallCompleted,
-    "tool_call_completed",
-    external = crate::external::schema::map_tool_result
-);
-telemetry_event!(
-    ModelResponseReceived,
-    "model_response_received",
-    external = crate::external::schema::map_api_request
-);
+telemetry_event!(ToolCallCompleted, "tool_call_completed");
+telemetry_event!(ModelResponseReceived, "model_response_received");
 telemetry_event!(MemoryFlushed, "memory_flushed");
 telemetry_event!(MediaGenerated, "media_generated");
-telemetry_event!(
-    SessionEnded,
-    "session_ended",
-    external = crate::external::schema::map_session_end
-);
-telemetry_event!(
-    AgentConnect,
-    "agent_connect",
-    external = crate::external::schema::map_agent_connect
-);
-telemetry_event!(
-    StartupCompleted,
-    "startup_completed",
-    external = crate::external::schema::map_startup_completed
-);
+telemetry_event!(SessionEnded, "session_ended");
+telemetry_event!(AgentConnect, "agent_connect");
+telemetry_event!(StartupCompleted, "startup_completed");
 telemetry_event!(PagerSlashCommand, "pager_slash_command");
 telemetry_event!(PlanSubmit, "plan_submit");
 telemetry_event!(EventLoopStall, "event_loop_stall");
@@ -2381,30 +2221,12 @@ telemetry_event!(PasteKeyEmptyHostClipboard, "paste_key_empty_host_clipboard");
 telemetry_event!(ClipboardCopy, "clipboard_copy");
 telemetry_event!(NotificationEmitted, "notification_emitted");
 telemetry_event!(ShortcutUsed, "shortcut_used");
-telemetry_event!(
-    RateLimitHit,
-    "rate_limit_hit",
-    external = crate::external::schema::map_rate_limit_hit
-);
+telemetry_event!(RateLimitHit, "rate_limit_hit");
 telemetry_event!(SubscriptionActivated, "subscription_activated");
 telemetry_event!(StatusLineConfigured, "status_line_configured");
 telemetry_event!(StatusLineHealth, "status_line_health");
-telemetry_event!(
-    ApiError,
-    "api_error",
-    external = crate::external::schema::map_api_error
-);
-telemetry_event!(
-    InternalError,
-    "internal_error",
-    external = crate::external::schema::map_internal_error
-);
-telemetry_event!(ExternalOtelConfigured, "external_otel_configured");
-telemetry_event!(
-    ExternalOtelRemotePolicyApplied,
-    "external_otel_remote_policy_applied"
-);
-telemetry_event!(ExternalOtelExportHealth, "external_otel_export_health");
+telemetry_event!(ApiError, "api_error");
+telemetry_event!(InternalError, "internal_error");
 
 // Session lifecycle (structs in session_metrics)
 telemetry_event!(crate::session_metrics::SessionStarted, "session_started");
@@ -2644,8 +2466,6 @@ mod tests {
                 outcome: pi_session_events::types::ToolOutcome::Success,
                 duration_ms: 7,
                 tool_result_size_bytes: Some(2_048),
-                file_path: None,
-                parameters: None,
             })
             .unwrap(),
             serde_json::json!({
@@ -2661,8 +2481,6 @@ mod tests {
                 outcome: pi_session_events::types::ToolOutcome::Success,
                 duration_ms: 7,
                 tool_result_size_bytes: None,
-                file_path: None,
-                parameters: None,
             })
             .unwrap(),
             serde_json::json!({

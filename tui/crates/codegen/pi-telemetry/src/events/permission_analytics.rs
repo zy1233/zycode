@@ -413,9 +413,7 @@ pub struct PermissionDecisionPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subagent_type: Option<String>,
     // ── Manager-resolved analytics (content-free; None when the manager
-    //    returned no event, so the shell omits rather than fabricates). These
-    //    additions are NOT part of the external OTEL projection: `map_tool_decision`
-    //    ignores them, so the external record stays byte-for-byte unchanged. ──
+    //    returned no event, so the shell omits rather than fabricates). ──
     /// Whether the manager *attempted* a UI prompt (its `user_prompted`). This is
     /// not proof the client rendered a prompt; a human response is proven only by
     /// `prompt_outcome` being `Allow`/`Reject`.

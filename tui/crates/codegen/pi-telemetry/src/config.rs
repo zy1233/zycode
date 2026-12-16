@@ -119,24 +119,6 @@ pub struct TelemetryConfig {
     pub events_api_key: Option<String>,
     /// `None` = inherit from `[features] telemetry`. `Some(false)` = disable GCS uploads only.
     pub trace_upload: Option<bool>,
-    /// External OTEL master switch (`= GROK_EXTERNAL_OTEL`, env wins).
-    pub otel_enabled: Option<bool>,
-    /// External OTEL metrics exporter: `otlp` | `console` | `none`.
-    pub otel_metrics_exporter: Option<String>,
-    /// External OTEL logs/events exporter: `otlp` | `console` | `none`.
-    pub otel_logs_exporter: Option<String>,
-    /// External OTLP base endpoint (`/v1/logs`, `/v1/metrics` appended for HTTP).
-    pub otel_endpoint: Option<String>,
-    /// External OTLP transport: `http/protobuf` | `grpc`.
-    #[serde(alias = "otel_transport")]
-    pub otel_protocol: Option<String>,
-    pub otel_certificate: Option<String>,
-    pub otel_client_certificate: Option<String>,
-    pub otel_client_key: Option<String>,
-    /// External OTEL content gate (admins can pin to `false` via requirements).
-    pub otel_log_user_prompts: Option<bool>,
-    /// External OTEL content gate (admins can pin to `false` via requirements).
-    pub otel_log_tool_details: Option<bool>,
 }
 fn internal_defaults() -> (Option<String>, Option<String>) {
     (None, None)
@@ -158,16 +140,6 @@ impl Default for TelemetryConfig {
             events_url,
             events_api_key,
             trace_upload: None,
-            otel_enabled: None,
-            otel_metrics_exporter: None,
-            otel_logs_exporter: None,
-            otel_endpoint: None,
-            otel_protocol: None,
-            otel_certificate: None,
-            otel_client_certificate: None,
-            otel_client_key: None,
-            otel_log_user_prompts: None,
-            otel_log_tool_details: None,
         }
     }
 }

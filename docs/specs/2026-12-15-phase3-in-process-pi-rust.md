@@ -84,7 +84,7 @@ Q1 决定 TUI 调用 agent 的形状；Q2 至 Q4 的方案按 C2 写。
 - 运行时的 `SENTRY_DSN` 不再有作用；CHANGELOG 写明。
 - 这一拆分与接线无关，可以单独一个 PR，放在接线之前。
 - 做了（P2，§6.1.1）。没有拆成两个 crate：`zycode` 本来就不用 Sentry 与 Mixpanel，所以直接删掉，`pi-telemetry` 留下产品事件、OpenTelemetry 与 unified log。
-- OTLP 导出（查过，2026-12-15，`pi-pager/src/tracing.rs`、`pi-shell` 的 `resolve_external_otel_config`、`pi-telemetry/src/external/`）：`zypi` 启动时调用 `pi_telemetry::external::init`，但默认关。只有下面之一打开它时才向外发送：`requirements.toml` 的固定值、环境变量 `GROK_EXTERNAL_OTEL`、配置的 `[telemetry] otel_enabled`。它只发事件与指标，用户的提示与工具细节另有开关（`otel_log_user_prompts`、`otel_log_tool_details`）。旧的内部 trace 管线已经没有导出器，只剩配置项。**待用户定**：OTLP 导出留下（默认关，用户自己打开）还是也删掉。
+- OTLP 导出（查过，2026-12-15，`pi-pager/src/tracing.rs`、`pi-shell` 的 `resolve_external_otel_config`、`pi-telemetry/src/external/`）：`zypi` 启动时调用 `pi_telemetry::external::init`，但默认关。只有下面之一打开它时才向外发送：`requirements.toml` 的固定值、环境变量 `GROK_EXTERNAL_OTEL`、配置的 `[telemetry] otel_enabled`。它只发事件与指标，用户的提示与工具细节另有开关（`otel_log_user_prompts`、`otel_log_tool_details`）。旧的内部 trace 管线已经没有导出器，只剩配置项。用户定了（2026-12-16）：**单开 PR 删掉**，结果见 §6.1.2。
 
 ### 方案（定之前写的）
 
@@ -178,6 +178,15 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 | `zypi --version` | 23 ms | 23 ms | 0 |
 
 没有测 `release-dist`（thin LTO、`codegen-units = 1`），它的差可能不同；退出门禁要的 `release-dist` 对比留到 W2 前补。
+
+#### 6.1.2 删 OTLP 导出（2026-12-16）
+
+用户在 P1–P4 合并前定了（§4）：OTLP 导出也删，单开一个 PR。
+
+- 删了 `pi-telemetry` 的 `external/`（向客户自己的 collector 发事件与指标）、`otlp_http.rs`、`redact_common.rs`，`zypi` 启动与退出时对它的调用（`pi-pager` 的 `tracing.rs`、`signal_handler.rs`，`pi-pager-bin` 的 `main.rs`），`TelemetryConfig` 的 10 个 `otel_*` 配置项，事件里只给 OTLP 用的字段（`prompt_text`、`file_path`、`parameters`、`prompt_id`）与 3 个 `ExternalOtel*` 事件，`pi-shell` `EndpointsConfig` 里没人读的内部 OTLP 配置与解析函数，`pi-config-types` 的两个远端开关。
+- 不再有作用的变量与配置：`GROK_EXTERNAL_OTEL`，`[telemetry] otel_*`，`requirements.toml` 对它的固定值，以及内部管线的 `OTEL_EXPORTER_OTLP_*`、`GROK_INTERNAL_OTLP_*`。`TelemetryConfig` 不拒绝未知键，所以旧的 `otel_*` 键照常解析，只是不再被读。
+- 依赖图 942 → 941。`opentelemetry-otlp` 与它的依赖没有离开：`pi-tracing`（`init_fastrace`，只有 `pi-workspace` 的 `workspace_server` 程序在设了 `GROK_WORKSPACE_OTLP_ENDPOINT` 时调用，它不是 `zypi`）与 `pi-computer-hub-sdk`（`trace_donate`，`zypi` 里没有调用者）还用它们，所以不加 `deny_crates`。`zypi` 里已经没有启动 OTLP 导出的代码。
+- 测试：`pi-telemetry --lib` 209 → 103（−106，删掉的代码里的单测），`pi-shell` 611 → 603（−8，外部与内部 OTLP 解析函数的配置测试），还删了 `pi-telemetry/tests/` 里 9 个 OTLP 集成测试文件与 `otlp_collector` 测试工具。
 
 
 ### 6.2 类型化会话服务（Q1）

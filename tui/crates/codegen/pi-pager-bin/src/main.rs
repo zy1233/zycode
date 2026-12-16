@@ -83,7 +83,6 @@ fn init_tracing_simple(app_entrypoint: &'static str) {
 /// The TUI has its own signal handler (`app::signal_handler`) that does the
 /// full crossterm teardown.
 fn shutdown_and_flush_telemetry(exit_code: i32) -> ! {
-    pi_telemetry::external::shutdown();
     pi_telemetry::debug_log::flush();
     std::process::exit(exit_code);
 }
