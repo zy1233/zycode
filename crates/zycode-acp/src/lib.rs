@@ -9,6 +9,7 @@ pub mod git_context;
 pub mod goal;
 pub mod projection;
 pub mod rpc;
+pub mod service;
 pub mod system_prompt;
 pub mod token_count;
 pub mod trust;

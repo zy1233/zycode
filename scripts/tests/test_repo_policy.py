@@ -171,9 +171,12 @@ CRATE_DEPENDS_ON: dict[str, set[str]] = {
         "zycode-mcp",
         "zycode-protocol",
         "zycode-safety",
+        "zycode-session",
         "zycode-tools",
         "zycode-web",
     },
+    # The typed session service (Phase 3, S1): its types and the client port, no zycode crate.
+    "zycode-session": set(),
     "zycode-protocol": set(),
     "zycode-ahp": {"zycode-protocol"},
     "zycode-daemon": {"zycode-ahp", "zycode-protocol"},

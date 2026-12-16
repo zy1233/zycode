@@ -7,54 +7,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct RpcError {
-    pub code: i64,
-    pub message: String,
-    pub data: Option<Value>,
-}
-
-impl RpcError {
-    pub fn method_not_found(method: &str) -> Self {
-        Self {
-            code: -32601,
-            message: "Method not found".into(),
-            data: Some(json!({"method": method})),
-        }
-    }
-
-    pub fn invalid_params(data: Value) -> Self {
-        Self {
-            code: -32602,
-            message: "Invalid params".into(),
-            data: Some(data),
-        }
-    }
-
-    pub fn internal(message: impl Into<String>) -> Self {
-        Self {
-            code: -32603,
-            message: "Internal error".into(),
-            data: Some(json!({"details": message.into()})),
-        }
-    }
-
-    pub fn parse_error() -> Self {
-        Self {
-            code: -32700,
-            message: "Parse error".into(),
-            data: None,
-        }
-    }
-
-    fn to_json(&self) -> Value {
-        let mut error = json!({"code": self.code, "message": self.message});
-        if let Some(data) = &self.data {
-            error["data"] = data.clone();
-        }
-        error
-    }
-}
+/// The error of a request: the session service's error, which is a JSON-RPC error.
+pub use zycode_session::ServiceError as RpcError;
 
 pub type RpcResult = Result<Value, RpcError>;
 

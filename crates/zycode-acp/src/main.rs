@@ -9,6 +9,7 @@ use tokio::sync::mpsc;
 use zycode_acp::agent::{AGENT_NAME, Agent, resolve_home};
 use zycode_acp::config::load_local_env;
 use zycode_acp::rpc::{Connection, RpcError};
+use zycode_acp::service::prompt_request;
 use zycode_core::StreamFn;
 
 fn main() {
@@ -148,7 +149,7 @@ async fn serve(home: std::path::PathBuf) -> i32 {
             (Some(method), Some(id)) if method == "session/prompt" => {
                 // The turn is registered before the next line is read; it runs while other
                 // requests (and `session/cancel`) are read.
-                let turn = match agent.start_prompt(params) {
+                let turn = match prompt_request(&params).and_then(|r| agent.start_prompt(&r)) {
                     Ok(turn) => turn,
                     Err(e) => {
                         conn.respond(id, Err(e));
@@ -159,7 +160,10 @@ async fn serve(home: std::path::PathBuf) -> i32 {
                 let conn = conn.clone();
                 prompts.spawn(async move {
                     let result = agent.run_turn(turn).await;
-                    conn.respond(id, result);
+                    conn.respond(
+                        id,
+                        result.map(|r| serde_json::to_value(r).unwrap_or(Value::Null)),
+                    );
                 });
             }
             (Some(method), Some(id)) if method == "_pi/session/btw" => {

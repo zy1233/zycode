@@ -1,0 +1,413 @@
+//! The typed session service of pi-rust ([`zycode_session::SessionService`]) and the ACP adapter
+//! around it (Phase 3, step S1).
+//!
+//! [`PiSessionService`] is the service: create a session, prompt, cancel, steer. The ACP program
+//! reads a JSON-RPC request leniently, as it always did (an image with no `mimeType` is a PNG, a
+//! steer may say `session_id`, an MCP server may give `env` as an object), makes the typed
+//! request of it, calls the service, and sends the typed answer and events as JSON
+//! ([`AcpClient`]).
+
+use std::sync::Arc;
+
+use serde_json::{Map, Value, json};
+use zycode_session::{
+    BackendEvent, EventKind, ServiceError, ServiceResult, SessionClient, SessionService,
+    SteerRequest, SteerResponse, acp,
+};
+
+use crate::agent::Agent;
+use crate::rpc::Connection;
+
+/// The service of one [`Agent`].
+#[derive(Clone)]
+pub struct PiSessionService(pub Arc<Agent>);
+
+#[async_trait::async_trait]
+impl SessionService for PiSessionService {
+    async fn new_session(
+        &self,
+        request: acp::NewSessionRequest,
+    ) -> ServiceResult<acp::NewSessionResponse> {
+        // The client's servers, as the ACP program reads them (names made unique, a server with
+        // no command or URL skipped).
+        let servers = serde_json::to_value(&request.mcp_servers).unwrap_or(Value::Null);
+        let servers = zycode_mcp::client_mcp_servers(Some(&servers));
+        let cwd = request.cwd.to_string_lossy().into_owned();
+        self.0
+            .create_session(cwd, request.meta.as_ref(), servers)
+            .await
+    }
+
+    async fn prompt(&self, request: acp::PromptRequest) -> ServiceResult<acp::PromptResponse> {
+        let turn = self.0.start_prompt(&request)?;
+        self.0.run_turn(turn).await
+    }
+
+    async fn cancel(&self, notification: acp::CancelNotification) {
+        self.0.cancel_session(&notification.session_id.0);
+    }
+
+    async fn steer(&self, request: SteerRequest) -> ServiceResult<SteerResponse> {
+        self.0.steer(request)
+    }
+}
+
+/// The text and image blocks of a prompt, as pi-rust reads them; other kinds are dropped
+/// (`_prompt_to_text_images` reads no other kind). An image with no `mimeType` is a PNG.
+pub fn prompt_blocks(blocks: &[Value]) -> Vec<acp::ContentBlock> {
+    blocks
+        .iter()
+        .filter_map(|block| {
+            let field = |key: &str| block.get(key).and_then(Value::as_str);
+            match field("type") {
+                Some("text") => Some(acp::ContentBlock::Text(acp::TextContent::new(
+                    field("text").unwrap_or(""),
+                ))),
+                Some("image") => Some(acp::ContentBlock::Image(acp::ImageContent::new(
+                    field("data").unwrap_or(""),
+                    field("mimeType").unwrap_or("image/png"),
+                ))),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The client's MCP servers in their ACP form, after pi-rust's lenient reading. Reading them
+/// again ([`zycode_mcp::client_mcp_servers`]) gives the same servers.
+pub fn mcp_servers(raw: Option<&Value>) -> Vec<acp::McpServer> {
+    zycode_mcp::client_mcp_servers(raw)
+        .into_iter()
+        .map(|server| match server.transport {
+            zycode_mcp::Transport::Stdio => acp::McpServer::Stdio(
+                acp::McpServerStdio::new(server.name, server.command)
+                    .args(server.args)
+                    .env(
+                        server
+                            .env
+                            .into_iter()
+                            .map(|(name, value)| acp::EnvVariable::new(name, value))
+                            .collect(),
+                    ),
+            ),
+            transport => {
+                let headers: Vec<acp::HttpHeader> = server
+                    .headers
+                    .into_iter()
+                    .map(|(name, value)| acp::HttpHeader::new(name, value))
+                    .collect();
+                if transport == zycode_mcp::Transport::Http {
+                    acp::McpServer::Http(
+                        acp::McpServerHttp::new(server.name, server.url).headers(headers),
+                    )
+                } else {
+                    acp::McpServer::Sse(
+                        acp::McpServerSse::new(server.name, server.url).headers(headers),
+                    )
+                }
+            }
+        })
+        .collect()
+}
+
+/// The parameters of `session/new`, read as the ACP program always read them.
+pub fn new_session_request(params: &Value) -> Result<acp::NewSessionRequest, ServiceError> {
+    let cwd = params
+        .get("cwd")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ServiceError::invalid_params(json!({"reason": "cwd is required"})))?;
+    Ok(acp::NewSessionRequest::new(cwd)
+        .mcp_servers(mcp_servers(params.get("mcpServers")))
+        .meta(params.get("_meta").and_then(Value::as_object).cloned()))
+}
+
+/// The parameters of `session/prompt`.
+pub fn prompt_request(params: &Value) -> Result<acp::PromptRequest, ServiceError> {
+    let id = params
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ServiceError::invalid_params(json!({"reason": "sessionId is required"})))?;
+    let blocks = params
+        .get("prompt")
+        .and_then(Value::as_array)
+        .map(|b| prompt_blocks(b))
+        .unwrap_or_default();
+    Ok(acp::PromptRequest::new(id.to_string(), blocks))
+}
+
+/// A string parameter by its ACP name or its snake_case name, trimmed; `None` when blank.
+fn trimmed_param(params: &Value, name: &str, snake: &str) -> Option<String> {
+    params
+        .get(name)
+        .or_else(|| params.get(snake))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// The parameters of `_pi/session/steer` (X9, `_handle_steer`), and the checks that the wire
+/// form needs.
+pub fn steer_request(params: &Value) -> Result<SteerRequest, ServiceError> {
+    let invalid = |reason: &str| {
+        ServiceError::invalid_params(json!({"reason": reason, "method": "pi/session/steer"}))
+    };
+    let session_id = trimmed_param(params, "sessionId", "session_id")
+        .ok_or_else(|| invalid("sessionId is required"))?;
+    let blocks = params
+        .get("prompt")
+        .and_then(Value::as_array)
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| invalid("prompt must be a non-empty list"))?;
+    Ok(SteerRequest {
+        session_id: session_id.into(),
+        prompt: prompt_blocks(blocks),
+        steer_id: trimmed_param(params, "steerId", "steer_id"),
+    })
+}
+
+/// The ACP client of the service: its events go out as notifications, its permission
+/// questions as `session/request_permission`.
+pub struct AcpClient {
+    conn: Arc<Connection>,
+}
+
+impl AcpClient {
+    pub fn new(conn: Arc<Connection>) -> Self {
+        Self { conn }
+    }
+}
+
+#[async_trait::async_trait]
+impl SessionClient for AcpClient {
+    fn event(&self, event: Arc<BackendEvent>) {
+        let (method, params) = wire_event(&event.kind);
+        self.conn.notify(method, params);
+    }
+
+    async fn request_permission(
+        &self,
+        request: acp::RequestPermissionRequest,
+    ) -> ServiceResult<acp::RequestPermissionResponse> {
+        let params =
+            serde_json::to_value(&request).map_err(|e| ServiceError::internal(e.to_string()))?;
+        match self
+            .conn
+            .request("session/request_permission", params)
+            .await
+        {
+            None => Err(ServiceError::client_gone()),
+            Some(Err(error)) => Err(error),
+            Some(Ok(result)) => Ok(permission_response(&result)),
+        }
+    }
+}
+
+/// The client's answer to `session/request_permission`, read as pi-rust always read it: an
+/// option that the client selected (`optionId`, or `option_id`), else no option.
+pub fn permission_response(result: &Value) -> acp::RequestPermissionResponse {
+    let outcome = result.get("outcome").and_then(Value::as_object);
+    let selected = outcome
+        .filter(|o| o.get("outcome").and_then(Value::as_str) == Some("selected"))
+        .and_then(|o| o.get("optionId").or_else(|| o.get("option_id")))
+        .and_then(Value::as_str);
+    let outcome = match selected {
+        Some(id) => acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(
+            id.to_string(),
+        )),
+        None => acp::RequestPermissionOutcome::Cancelled,
+    };
+    acp::RequestPermissionResponse::new(outcome)
+}
+
+/// The selected option of an answer, or `None`.
+pub fn selected_option(response: &acp::RequestPermissionResponse) -> Option<&str> {
+    match &response.outcome {
+        acp::RequestPermissionOutcome::Selected(selected) => Some(&selected.option_id.0),
+        _ => None,
+    }
+}
+
+/// The method and parameters of an event on the wire.
+pub fn wire_event(kind: &EventKind) -> (&str, Value) {
+    match kind {
+        EventKind::Session(notification) => {
+            let mut params = serde_json::to_value(notification).unwrap_or(Value::Null);
+            if let Some(update) = params.get_mut("update") {
+                keep_old_wire(update);
+            }
+            ("session/update", params)
+        }
+        EventKind::Queue(update) => (
+            "_pi/queue_update",
+            serde_json::to_value(update).unwrap_or(Value::Null),
+        ),
+        EventKind::Extension { method, params } => (method.as_str(), params.clone()),
+    }
+}
+
+/// Keep the wire as pi-rust sent it before the ACP types. The types leave out a field that has
+/// its default value, but pi-rust always sent the status and the kind of a new tool call (an old
+/// client may read them with no default). And the types send `"oldText": null` for the diff of a
+/// new file, where pi-rust sent no `oldText`.
+fn keep_old_wire(update: &mut Value) {
+    let Some(update) = update.as_object_mut() else {
+        return;
+    };
+    let kind = update
+        .get("sessionUpdate")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let kind = kind.as_deref();
+    if kind == Some("tool_call") {
+        fill(update, "kind", "other");
+        fill(update, "status", "pending");
+    }
+    if matches!(kind, Some("tool_call" | "tool_call_update"))
+        && let Some(content) = update.get_mut("content").and_then(Value::as_array_mut)
+    {
+        for item in content.iter_mut().filter_map(Value::as_object_mut) {
+            if item.get("type").and_then(Value::as_str) == Some("diff")
+                && item.get("oldText").is_some_and(Value::is_null)
+            {
+                item.remove("oldText");
+            }
+        }
+    }
+}
+
+fn fill(object: &mut Map<String, Value>, key: &str, value: &str) {
+    if !object.contains_key(key) {
+        object.insert(key.into(), value.into());
+    }
+}
+
+/// A session update that pi-rust builds as JSON (`projection`), as its ACP type. An update that
+/// the type cannot read goes out as it is, so that no update is lost. A debug build stops
+/// instead, so that the tests (which run debug builds) find such an update.
+pub fn session_update(session_id: &str, update: Value) -> EventKind {
+    match serde_json::from_value::<acp::SessionUpdate>(update.clone()) {
+        Ok(typed) => EventKind::Session(Box::new(acp::SessionNotification::new(
+            session_id.to_string(),
+            typed,
+        ))),
+        Err(error) => {
+            debug_assert!(false, "a session update has no ACP type: {error}: {update}");
+            tracing::warn!(%error, "a session update has no ACP type; sent as it is");
+            EventKind::Extension {
+                method: "session/update".into(),
+                params: json!({"sessionId": session_id, "update": update}),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prompt_keeps_text_and_images_and_gives_an_image_its_default_type() {
+        let blocks = prompt_blocks(&[
+            json!({"type": "text", "text": "a"}),
+            json!({"type": "image", "data": "AAA"}),
+            json!({"type": "audio", "data": "x"}),
+        ]);
+        assert_eq!(
+            serde_json::to_value(&blocks).unwrap(),
+            json!([{"type": "text", "text": "a"},
+                   {"type": "image", "data": "AAA", "mimeType": "image/png"}])
+        );
+    }
+
+    #[test]
+    fn mcp_servers_read_twice_are_the_same_servers() {
+        let raw = json!([
+            {"name": "", "command": " node ", "args": ["a", 1], "env": {"K": "v"}},
+            {"name": "web", "type": "http", "url": "https://x", "headers": [{"name": "A", "value": "b"}]},
+            {"name": "web", "type": "sse", "url": "https://y", "headers": []},
+            {"name": "broken"},
+        ]);
+        let first = zycode_mcp::client_mcp_servers(Some(&raw));
+        let typed = mcp_servers(Some(&raw));
+        let again = zycode_mcp::client_mcp_servers(Some(&serde_json::to_value(&typed).unwrap()));
+        assert_eq!(first, again);
+        assert_eq!(first.len(), 3);
+    }
+
+    #[test]
+    fn an_answer_is_read_leniently() {
+        let read = |v: Value| {
+            let response = permission_response(&v);
+            selected_option(&response).map(str::to_string)
+        };
+        assert_eq!(
+            read(json!({"outcome": {"outcome": "selected", "optionId": "allow-once"}})).as_deref(),
+            Some("allow-once")
+        );
+        assert_eq!(
+            read(json!({"outcome": {"outcome": "selected", "option_id": " x "}})).as_deref(),
+            Some(" x ")
+        );
+        assert_eq!(read(json!({"outcome": {"outcome": "cancelled"}})), None);
+        assert_eq!(read(json!({"outcome": "selected"})), None);
+        assert_eq!(read(json!(null)), None);
+    }
+
+    #[test]
+    fn a_new_tool_call_keeps_its_status_and_kind_on_the_wire() {
+        let kind = session_update(
+            "s",
+            json!({"sessionUpdate": "tool_call", "toolCallId": "c", "title": "t",
+                   "kind": "other", "status": "pending"}),
+        );
+        let (method, params) = wire_event(&kind);
+        assert_eq!(method, "session/update");
+        assert_eq!(params["update"]["status"], "pending");
+        assert_eq!(params["update"]["kind"], "other");
+    }
+
+    /// Each kind of update that pi-rust sends is read by its ACP type, and goes out as it came.
+    #[test]
+    fn the_updates_of_pi_rust_have_acp_types_and_keep_their_wire_form() {
+        let updates = [
+            crate::projection::chunk("agent_message_chunk", "a", None),
+            crate::projection::chunk("agent_thought_chunk", "b", Some(json!({"pi/x": 1}))),
+            crate::projection::chunk("user_message_chunk", "c", None),
+            crate::context_usage::usage_update(10, 200),
+            json!({"sessionUpdate": "tool_call", "toolCallId": "c", "title": "echo", "kind": "execute",
+                   "status": "pending", "content": [{"type": "terminal", "terminalId": "c"}],
+                   "rawInput": {"command": "echo"}, "_meta": {"pi/toolName": "bash"}}),
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "failed",
+                   "content": [{"type": "content", "content": {"type": "text", "text": "x"}}],
+                   "rawOutput": {"content": [], "details": {}}}),
+            json!({"sessionUpdate": "available_commands_update",
+                   "availableCommands": [{"name": "mcp", "description": "d", "input": {"hint": "<args>"}}]}),
+            json!({"sessionUpdate": "config_option_update", "configOptions": [
+                {"id": "mode", "name": "Mode", "type": "select", "currentValue": "ask",
+                 "options": [{"value": "ask", "name": "Ask", "description": "x"}]},
+                {"id": "thinking_level", "name": "Thinking", "category": "thought_level",
+                 "type": "select", "currentValue": "off", "options": [{"value": "off", "name": "Off"}]}]}),
+        ];
+        for update in updates {
+            let kind = session_update("s", update.clone());
+            assert!(matches!(kind, EventKind::Session(_)), "{update}");
+            let (_, params) = wire_event(&kind);
+            assert_eq!(params["update"], update);
+        }
+    }
+
+    #[test]
+    fn the_diff_of_a_new_file_has_no_old_text_on_the_wire() {
+        let kind = session_update(
+            "s",
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed",
+                   "content": [{"type": "diff", "path": "a", "newText": "b"},
+                               {"type": "diff", "path": "a", "oldText": "x", "newText": "b"}]}),
+        );
+        let (_, params) = wire_event(&kind);
+        let content = params["update"]["content"].as_array().unwrap();
+        assert!(content[0].get("oldText").is_none());
+        assert_eq!(content[1]["oldText"], "x");
+    }
+}

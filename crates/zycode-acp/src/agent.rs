@@ -39,16 +39,21 @@ use crate::context_usage::{
 use crate::git_context::{budget, format_git_status, snapshot_git_context};
 use crate::projection::{Projector, project_replay, tool_kind};
 use crate::rpc::{Connection, RpcError, RpcResult};
+use crate::service::{AcpClient, PiSessionService, selected_option, session_update};
 use crate::system_prompt::{build_system_prompt, load_prompt_files, load_session_skills};
 use crate::token_count::{
     AnthropicCountCall, AnthropicCounter, COUNT_LOCAL, COUNT_PROVIDER, ProviderCache,
     TokenizerStore,
 };
 use crate::trust::{
-    NoticeReason, ProjectTrustDecision, TrustReason, TrustStore, decide_project_trust,
-    notice_reason, project_key, realpath, skipped_project_resources, trust_explanation,
-    trust_options, trust_outcome_grants, trust_tool_call, unsaved_trust_notice,
+    NoticeReason, ProjectTrustDecision, TRUST_OPTION_ID, TrustReason, TrustStore,
+    decide_project_trust, notice_reason, project_key, realpath, skipped_project_resources,
+    trust_explanation, trust_options, trust_tool_call, unsaved_trust_notice,
     untrusted_project_notice,
+};
+use zycode_session::{
+    Emitter, EventKind, QueueUpdate, QueuedSteer, SessionClient, SessionService, SteerOutcome,
+    SteerRefusal, SteerRequest, SteerResponse, acp,
 };
 
 pub const AGENT_NAME: &str = "pi-rust";
@@ -100,7 +105,7 @@ struct SessionState {
 /// setup has sent the command list (`_open_notices`); after that they go out at once. A session
 /// that is closed or bound again drops them (`_forget_notices`).
 struct NoticeGate {
-    conn: Arc<Connection>,
+    events: Arc<Emitter>,
     session_id: String,
     inner: Mutex<GateState>,
 }
@@ -113,9 +118,9 @@ struct GateState {
 }
 
 impl NoticeGate {
-    fn new(conn: Arc<Connection>, session_id: &str) -> Self {
+    fn new(events: Arc<Emitter>, session_id: &str) -> Self {
         Self {
-            conn,
+            events,
             session_id: session_id.to_string(),
             inner: Mutex::new(GateState::default()),
         }
@@ -155,13 +160,10 @@ impl NoticeGate {
     }
 
     fn send(&self, text: &str) {
-        self.conn.notify(
-            "session/update",
-            json!({
-                "sessionId": self.session_id,
-                "update": crate::projection::chunk("agent_message_chunk", text, None),
-            }),
-        );
+        self.events.emit(session_update(
+            &self.session_id,
+            crate::projection::chunk("agent_message_chunk", text, None),
+        ));
     }
 }
 
@@ -266,7 +268,9 @@ struct Setup {
 pub struct Turn {
     state: Arc<SessionState>,
     token: CancellationToken,
-    blocks: Vec<Value>,
+    /// The prompt's text (the text blocks joined with nothing between) and its images.
+    text: String,
+    images: Vec<ContentBlock>,
     _running: tokio::sync::OwnedMutexGuard<()>,
 }
 
@@ -306,7 +310,8 @@ impl SessionState {
 }
 
 pub struct Agent {
-    conn: Arc<Connection>,
+    /// Where the events go, and who answers the permission questions (the client).
+    events: Arc<Emitter>,
     config: Mutex<AgentConfig>,
     repo: SessionRepo,
     sessions: Mutex<HashMap<String, Arc<SessionState>>>,
@@ -416,12 +421,6 @@ fn require_session_id(params: &Value) -> Result<String, RpcError> {
         .ok_or_else(|| RpcError::invalid_params(json!({"reason": "sessionId is required"})))
 }
 
-/// The prompt's text (joined with nothing between; `/skill:<name> [args]` expanded) and images.
-fn prompt_message(blocks: &[Value], skills: &[Skill]) -> UserMessage {
-    let (text, images) = prompt_text_images(blocks);
-    user_message(expand_skill_command(&text, skills), images)
-}
-
 /// `_create_user_message`: the text, then the images.
 fn user_message(text: String, images: Vec<ContentBlock>) -> UserMessage {
     let mut content = vec![ContentBlock::text(text)];
@@ -452,6 +451,23 @@ fn prompt_text_images(blocks: &[Value]) -> (String, Vec<ContentBlock>) {
                     .and_then(Value::as_str)
                     .unwrap_or("image/png")
                     .into(),
+            }),
+            _ => {}
+        }
+    }
+    (text, images)
+}
+
+/// [`prompt_text_images`] of typed blocks.
+fn typed_text_images(blocks: &[acp::ContentBlock]) -> (String, Vec<ContentBlock>) {
+    let mut text = String::new();
+    let mut images = Vec::new();
+    for block in blocks {
+        match block {
+            acp::ContentBlock::Text(t) => text.push_str(&t.text),
+            acp::ContentBlock::Image(i) => images.push(ContentBlock::Image {
+                data: i.data.clone(),
+                mime_type: i.mime_type.clone(),
             }),
             _ => {}
         }
@@ -503,6 +519,32 @@ fn literal_compact(text: &str) -> Option<Option<String>> {
     Some((!instructions.is_empty()).then(|| instructions.to_string()))
 }
 
+/// What `session/load` and `session/resume` read for a binding: `_meta` (the start mode) and the
+/// client's MCP servers.
+fn client_setup(
+    params: &Value,
+) -> (
+    Option<&Map<String, Value>>,
+    Vec<zycode_mcp::ClientMcpServer>,
+) {
+    (
+        params.get("_meta").and_then(Value::as_object),
+        zycode_mcp::client_mcp_servers(params.get("mcpServers")),
+    )
+}
+
+/// The JSON of a typed answer.
+fn to_wire<T: serde::Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+/// A typed answer of JSON that pi-rust builds; it fails the request when the type cannot read
+/// it (a test covers each answer of the service).
+fn from_wire<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, RpcError> {
+    serde_json::from_value(value)
+        .map_err(|e| RpcError::internal(format!("an answer has no ACP type: {e}")))
+}
+
 /// A string parameter by its ACP name or its snake_case name, trimmed; `None` when blank.
 fn trimmed_param(params: &Value, name: &str, snake: &str) -> Option<String> {
     params
@@ -515,8 +557,19 @@ fn trimmed_param(params: &Value, name: &str, snake: &str) -> Option<String> {
 }
 
 impl Agent {
+    /// The agent of the ACP program: its client is the other end of `conn`.
     pub fn new(
         conn: Arc<Connection>,
+        home: PathBuf,
+        stream_fn: Arc<dyn StreamFn>,
+        mock: bool,
+    ) -> Self {
+        Self::with_client(Arc::new(AcpClient::new(conn)), home, stream_fn, mock)
+    }
+
+    /// The agent of a client in this process.
+    pub fn with_client(
+        client: Arc<dyn SessionClient>,
         home: PathBuf,
         stream_fn: Arc<dyn StreamFn>,
         mock: bool,
@@ -526,7 +579,7 @@ impl Agent {
         let sessions_dir = home.join("sessions");
         let _ = std::fs::create_dir_all(&sessions_dir);
         Self {
-            conn,
+            events: Arc::new(Emitter::new(client)),
             config: Mutex::new(config),
             repo: SessionRepo::new(sessions_dir),
             sessions: Mutex::new(HashMap::new()),
@@ -607,21 +660,29 @@ impl Agent {
                 Ok(self.initialize())
             }
             "authenticate" => Ok(json!({})),
-            "session/new" => self.new_session(params).await,
+            "session/new" => {
+                let request = crate::service::new_session_request(&params)?;
+                let response = self.service().new_session(request).await?;
+                Ok(to_wire(&response))
+            }
             "session/load" => self.load_session(params, true).await,
             "session/resume" => self.load_session(params, false).await,
             "session/close" => self.close_session(params).await,
             "session/list" => self.list_sessions(params),
             "session/prompt" => {
-                let turn = self.start_prompt(params)?;
-                self.run_turn(turn).await
+                let request = crate::service::prompt_request(&params)?;
+                let response = self.service().prompt(request).await?;
+                Ok(to_wire(&response))
             }
             "session/set_config_option" => self.set_config_option(params).await,
             "session/set_mode" => self.set_mode(params).await,
             // Register item X1 (an extension method: `_` on the wire).
             "_pi/session/delete" => self.delete_session(params).await,
             // Register items X9 and X10.
-            "_pi/session/steer" => self.steer(&params),
+            "_pi/session/steer" => {
+                let request = crate::service::steer_request(&params)?;
+                Ok(self.service().steer(request).await?.to_json())
+            }
             "_pi/session/btw" => {
                 let run = self.start_btw(&params)?;
                 self.run_btw(run).await
@@ -633,16 +694,27 @@ impl Agent {
         }
     }
 
-    pub async fn handle_notification(&self, method: &str, params: Value) {
+    /// The typed session service of this agent.
+    pub fn service(self: &Arc<Self>) -> PiSessionService {
+        PiSessionService(self.clone())
+    }
+
+    /// Cancel the running prompt of a session and empty its steer queue (`session/cancel`).
+    pub fn cancel_session(&self, id: &str) {
+        if let Ok(state) = self.session(id) {
+            if let Some(token) = state.run.lock().unwrap().as_ref() {
+                token.cancel();
+            }
+            self.abort_steers(&state);
+        }
+    }
+
+    pub async fn handle_notification(self: &Arc<Self>, method: &str, params: Value) {
         match method {
             "session/cancel" => {
-                if let Some(id) = str_param(&params, "sessionId")
-                    && let Ok(state) = self.session(id)
-                {
-                    if let Some(token) = state.run.lock().unwrap().as_ref() {
-                        token.cancel();
-                    }
-                    self.abort_steers(&state);
+                if let Some(id) = str_param(&params, "sessionId") {
+                    let cancel = acp::CancelNotification::new(id.to_string());
+                    self.service().cancel(cancel).await;
                 }
             }
             // `pi/yolo_mode_changed` (the pager's mode setting): the mode of every open session,
@@ -773,10 +845,9 @@ impl Agent {
     /// second value says that the mode came from the config.
     fn start_mode(
         &self,
-        params: &Value,
+        meta: Option<&Map<String, Value>>,
         previous: Option<PermissionMode>,
     ) -> (PermissionMode, bool) {
-        let meta = params.get("_meta");
         let flag = |key: &str| meta.and_then(|m| m.get(key)).and_then(Value::as_bool) == Some(true);
         if flag("yoloMode") {
             return (PermissionMode::AlwaysApprove, false);
@@ -793,16 +864,13 @@ impl Agent {
 
     /// Auto for a new binding of a session: the breaker of its model step tells the user.
     fn new_auto(&self, session_id: &str) -> AutoSession {
-        let conn = self.conn.clone();
+        let events = self.events.clone();
         let id = session_id.to_string();
         AutoSession::new(Some(Box::new(move |text: String| {
-            conn.notify(
-                "session/update",
-                json!({
-                    "sessionId": id,
-                    "update": crate::projection::chunk("agent_message_chunk", &text, None),
-                }),
-            );
+            events.emit(session_update(
+                &id,
+                crate::projection::chunk("agent_message_chunk", &text, None),
+            ));
         })))
     }
 
@@ -820,7 +888,10 @@ impl Agent {
         &self,
         file: Session,
         cwd: PathBuf,
-        params: &Value,
+        (meta, mcp_servers): (
+            Option<&Map<String, Value>>,
+            Vec<zycode_mcp::ClientMcpServer>,
+        ),
         (trust, skills): (ProjectTrustDecision, Vec<Skill>),
     ) -> Arc<SessionState> {
         let config = self.config();
@@ -850,7 +921,7 @@ impl Agent {
         // Auto is made for every binding, with the user's messages of the session (the model
         // step reads them); it is ready before the session answers when it starts in Auto.
         let previous = self.sessions.lock().unwrap().get(&id).map(|s| s.mode());
-        let (mode, from_config) = self.start_mode(params, previous);
+        let (mode, from_config) = self.start_mode(meta, previous);
         let auto = Arc::new(self.new_auto(&id));
         auto.load_history(&file.branch());
         auto.set_from_config(from_config);
@@ -863,11 +934,11 @@ impl Agent {
             auto.enter(&inputs).await;
         }
         // The MCP servers of the client (`set_client_mcp_servers`, then `pi-mcp`).
-        let notices = Arc::new(NoticeGate::new(self.conn.clone(), &id));
+        let notices = Arc::new(NoticeGate::new(self.events.clone(), &id));
         let mcp = {
             let notices = notices.clone();
             Arc::new(zycode_mcp::Manager::new(
-                zycode_mcp::client_mcp_servers(params.get("mcpServers")),
+                mcp_servers,
                 Some(cwd.clone()),
                 config.home.clone(),
                 zycode_mcp::Settings::from_env(),
@@ -964,11 +1035,15 @@ impl Agent {
             || self.repo.has_session(id)
     }
 
-    async fn new_session(&self, params: Value) -> RpcResult {
-        let cwd = str_param(&params, "cwd")
-            .ok_or_else(|| RpcError::invalid_params(json!({"reason": "cwd is required"})))?
-            .to_string();
-        let chosen = params.get("_meta").and_then(|m| m.get("sessionId"));
+    /// Make a session (`session/new`). Of `meta`, `sessionId` (a UUID the client chose),
+    /// `yoloMode` and `autoMode` are read.
+    pub async fn create_session(
+        &self,
+        cwd: String,
+        meta: Option<&Map<String, Value>>,
+        mcp_servers: Vec<zycode_mcp::ClientMcpServer>,
+    ) -> Result<acp::NewSessionResponse, RpcError> {
+        let chosen = meta.and_then(|m| m.get("sessionId"));
         let id = match chosen {
             None | Some(Value::Null) => uuid::Uuid::now_v7().to_string(),
             Some(raw) => {
@@ -994,10 +1069,10 @@ impl Agent {
             .map_err(|e| RpcError::internal(e.to_string()))?;
         self.reserved.lock().unwrap().insert(id.clone());
         let state = self
-            .register(file, PathBuf::from(&cwd), &params, opened)
+            .register(file, PathBuf::from(&cwd), (meta, mcp_servers), opened)
             .await;
         self.queue_setup(&state);
-        Ok(self.session_response(&state, true))
+        from_wire(self.session_response(&state, true))
     }
 
     /// Cancel the session's running turn and wait until it wrote its last entry, so that no
@@ -1036,7 +1111,12 @@ impl Agent {
                     .map_err(|e| RpcError::internal(e.to_string()))?;
                 let opened = self.open_project(Path::new(&meta.cwd)).await;
                 let state = self
-                    .register(file, PathBuf::from(&meta.cwd), &params, opened)
+                    .register(
+                        file,
+                        PathBuf::from(&meta.cwd),
+                        client_setup(&params),
+                        opened,
+                    )
                     .await;
                 if replay {
                     let messages = {
@@ -1072,7 +1152,7 @@ impl Agent {
                             .create(&id, &cwd, true)
                             .map_err(|e| RpcError::internal(e.to_string()))?;
                         self.reserved.lock().unwrap().insert(id.clone());
-                        self.register(file, PathBuf::from(&cwd), &params, opened)
+                        self.register(file, PathBuf::from(&cwd), client_setup(&params), opened)
                             .await
                     }
                 }
@@ -1472,23 +1552,19 @@ impl Agent {
                     None,
                 ),
             );
-            let answer = self
-                .conn
-                .request(
-                    "session/request_permission",
-                    json!({
-                        "sessionId": state.id,
-                        "toolCall": trust_tool_call(&project, &decision),
-                        "options": trust_options(),
-                    }),
-                )
-                .await;
+            let request = from_wire::<acp::RequestPermissionRequest>(json!({
+                "sessionId": state.id,
+                "toolCall": trust_tool_call(&project, &decision),
+                "options": trust_options(),
+            }))
+            .map_err(|e| e.to_string())?;
+            let answer = self.events.client().request_permission(request).await;
             let result = match answer {
-                None => return Err("the client went away".into()),
-                Some(Err(error)) => return Err(format!("{} ({})", error.message, error.code)),
-                Some(Ok(result)) => result,
+                Err(error) if error.is_client_gone() => return Err("the client went away".into()),
+                Err(error) => return Err(format!("{} ({})", error.message, error.code)),
+                Ok(result) => result,
             };
-            if !trust_outcome_grants(result.get("outcome")) {
+            if selected_option(&result) != Some(TRUST_OPTION_ID) {
                 state.trust.set_why(Some(NoticeReason::Declined));
                 return Ok(());
             }
@@ -1525,7 +1601,7 @@ impl Agent {
     /// `pi/queue_update` (X9): the steers in the queue; with `cleared`, the ids of the steers
     /// that were dropped (`clearedByAbort`), so that a client can give their text back.
     fn send_queue_update(&self, state: &SessionState, cleared: Option<Vec<String>>) {
-        let items: Vec<Value> = state
+        let items: Vec<QueuedSteer> = state
             .steers
             .lock()
             .unwrap()
@@ -1538,18 +1614,18 @@ impl Agent {
                     Some((at, _)) => format!("{}...", &flat[..at]),
                     None => flat,
                 };
-                json!({"steerId": steer.id, "preview": preview})
+                QueuedSteer {
+                    steer_id: steer.id.clone(),
+                    preview,
+                }
             })
             .collect();
-        let mut params = json!({
-            "sessionId": state.id,
-            "steer": items,
-            "clearedByAbort": cleared.is_some(),
-        });
-        if let Some(ids) = cleared.filter(|ids| !ids.is_empty()) {
-            params["clearedSteerIds"] = json!(ids);
-        }
-        self.conn.notify("_pi/queue_update", params);
+        self.events.emit(EventKind::Queue(QueueUpdate {
+            session_id: state.id.clone().into(),
+            steer: items,
+            cleared_by_abort: cleared.is_some(),
+            cleared_steer_ids: cleared.filter(|ids| !ids.is_empty()),
+        }));
     }
 
     /// `_clear_undelivered_steers`: at the end of a run, the steers that the model never saw
@@ -1588,52 +1664,52 @@ impl Agent {
             .map(|s| s.id)
             .filter(|id| !id.is_empty())
             .collect();
-        let conn = self.conn.clone();
+        let events = self.events.clone();
         let state = state.clone();
         tokio::spawn(async move {
             // The prompt holds this lock to its end (`idle_event.wait()`).
             let _idle = state.running.lock().await;
-            let mut params = json!({
-                "sessionId": state.id,
-                "steer": [],
-                "clearedByAbort": true,
-            });
-            if !cleared.is_empty() {
-                params["clearedSteerIds"] = json!(cleared);
-            }
-            conn.notify("_pi/queue_update", params);
+            events.emit(EventKind::Queue(QueueUpdate {
+                session_id: state.id.clone().into(),
+                steer: Vec::new(),
+                cleared_by_abort: true,
+                cleared_steer_ids: (!cleared.is_empty()).then_some(cleared),
+            }));
         });
     }
 
     /// `pi/session/steer` (X9, `_handle_steer`): a user message for the running prompt, given
     /// to the model at the next turn boundary.
-    fn steer(&self, params: &Value) -> RpcResult {
+    pub fn steer(&self, request: SteerRequest) -> Result<SteerResponse, RpcError> {
         let invalid = |reason: &str| {
             RpcError::invalid_params(json!({"reason": reason, "method": "pi/session/steer"}))
         };
-        let id = trimmed_param(params, "sessionId", "session_id")
-            .ok_or_else(|| invalid("sessionId is required"))?;
+        let id = request.session_id.0.to_string();
         let state = self.session(&id)?;
-        let blocks = params
-            .get("prompt")
-            .and_then(Value::as_array)
-            .filter(|b| !b.is_empty())
-            .ok_or_else(|| invalid("prompt must be a non-empty list"))?;
-        let (text, images) = prompt_text_images(blocks);
+        if request.prompt.is_empty() {
+            return Err(invalid("prompt must be a non-empty list"));
+        }
+        let (text, images) = typed_text_images(&request.prompt);
         if text.trim().is_empty() && images.is_empty() {
             return Err(invalid("prompt must contain text or image content"));
         }
-        let steer_id = trimmed_param(params, "steerId", "steer_id")
+        let steer_id = request
+            .steer_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let refused = |reason: &str| {
-            Ok(json!({"sessionId": id, "steerId": steer_id, "queued": false, "reason": reason}))
+        let answer = |outcome| SteerResponse {
+            session_id: id.clone().into(),
+            steer_id: steer_id.clone(),
+            outcome,
         };
+        let refused = |reason| Ok(answer(SteerOutcome::Refused(reason)));
         if !state.trust.settled.is_cancelled() {
-            return refused("waiting_for_trust");
+            return refused(SteerRefusal::WaitingForTrust);
         }
         let token = state.run.lock().unwrap().clone();
         if token.as_ref().is_some_and(CancellationToken::is_cancelled) {
-            return refused("aborting");
+            return refused(SteerRefusal::Aborting);
         }
         let queue_length = {
             let mut steers = state.steers.lock().unwrap();
@@ -1641,8 +1717,10 @@ impl Agent {
                 RunPhase::Running => {}
                 // A prompt whose run has not started yet; after the run, the answer is near and
                 // the client sends the text as a prompt.
-                RunPhase::Idle if token.is_some() => return refused("waiting_for_barriers"),
-                _ => return refused("idle"),
+                RunPhase::Idle if token.is_some() => {
+                    return refused(SteerRefusal::WaitingForBarriers);
+                }
+                _ => return refused(SteerRefusal::Idle),
             }
             let mut steered_msg = user_message(text, images);
             steered_msg.steered = Some(true);
@@ -1654,9 +1732,7 @@ impl Agent {
             steers.queue.len()
         };
         self.send_queue_update(&state, None);
-        Ok(json!({
-            "sessionId": id, "steerId": steer_id, "queued": true, "queueLength": queue_length,
-        }))
+        Ok(answer(SteerOutcome::Queued { queue_length }))
     }
 
     /// The checks of `pi/session/btw` (X10, `_handle_btw`), and its slot: taken before the
@@ -1716,13 +1792,13 @@ impl Agent {
         } else {
             "done"
         };
-        self.conn.notify(
-            "_pi/btw_update",
-            json!({
+        self.events.emit(EventKind::Extension {
+            method: "_pi/btw_update".into(),
+            params: json!({
                 "sessionId": run.state.id, "btwId": run.btw_id, "kind": kind, "delta": "",
                 "error": result.error, "stopReason": result.stop_reason,
             }),
-        );
+        });
         Ok(json!({
             "sessionId": run.state.id, "btwId": run.btw_id,
             "stopReason": result.stop_reason, "error": result.error,
@@ -1796,13 +1872,13 @@ impl Agent {
             &model,
         );
         let on_update = |kind: &'static str, delta: &str| {
-            self.conn.notify(
-                "_pi/btw_update",
-                json!({
+            self.events.emit(EventKind::Extension {
+                method: "_pi/btw_update".into(),
+                params: json!({
                     "sessionId": state.id, "btwId": run.btw_id, "kind": kind, "delta": delta,
                     "error": null,
                 }),
-            );
+            });
         };
         Ok(crate::btw::run_btw(
             context,
@@ -2038,23 +2114,15 @@ impl Agent {
     }
 
     fn update(&self, session_id: &str, update: Value) {
-        self.conn.notify(
-            "session/update",
-            json!({"sessionId": session_id, "update": update}),
-        );
+        self.events.emit(session_update(session_id, update));
     }
 
     /// Register a turn of `session/prompt` before anything awaits, so that a `session/cancel`,
     /// `session/load` or `session/close` that comes right after it (in the same write) finds it,
     /// as in Python, where the turn is registered before its first `await`.
-    pub fn start_prompt(&self, params: Value) -> Result<Turn, RpcError> {
-        let id = require_session_id(&params)?;
-        let state = self.session(&id)?;
-        let blocks = params
-            .get("prompt")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+    pub fn start_prompt(&self, request: &acp::PromptRequest) -> Result<Turn, RpcError> {
+        let state = self.session(&request.session_id.0)?;
+        let (text, images) = typed_text_images(&request.prompt);
         let busy = || RpcError::invalid_params(json!({"reason": "busy"}));
         let mut run = state.run.lock().unwrap();
         if run.is_some() {
@@ -2068,7 +2136,8 @@ impl Agent {
         Ok(Turn {
             state: state.clone(),
             token,
-            blocks,
+            text,
+            images,
             _running: running,
         })
     }
@@ -2076,7 +2145,7 @@ impl Agent {
     /// Run a turn that [`Agent::start_prompt`] registered. Every prompt gets an answer: a
     /// panic in the turn is answered with -32603, as Python answers an uncaught error. The
     /// turn's slot is free again when this returns, and also when its future is dropped.
-    pub async fn run_turn(self: &Arc<Self>, turn: Turn) -> RpcResult {
+    pub async fn run_turn(self: &Arc<Self>, turn: Turn) -> Result<acp::PromptResponse, RpcError> {
         use futures::FutureExt;
         std::panic::AssertUnwindSafe(self.run_turn_unguarded(turn))
             .catch_unwind()
@@ -2092,7 +2161,10 @@ impl Agent {
             })
     }
 
-    async fn run_turn_unguarded(self: &Arc<Self>, turn: Turn) -> RpcResult {
+    async fn run_turn_unguarded(
+        self: &Arc<Self>,
+        turn: Turn,
+    ) -> Result<acp::PromptResponse, RpcError> {
         let token = turn.token.clone();
         let state = turn.state.clone();
         // Until the user has answered the question about the project, nothing of it is
@@ -2103,7 +2175,7 @@ impl Agent {
             _ = token.cancelled() => {}
         }
         if token.is_cancelled() {
-            return Ok(json!({"stopReason": "cancelled"}));
+            return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
         }
         // The turn barrier (`_wait_for_turn_barriers`): an MCP server that is starting may soon
         // supply tools. The wait ends when the servers are ready, or given up, or on
@@ -2113,7 +2185,7 @@ impl Agent {
             _ = token.cancelled() => {}
         }
         if token.is_cancelled() {
-            return Ok(json!({"stopReason": "cancelled"}));
+            return Ok(acp::PromptResponse::new(acp::StopReason::Cancelled));
         }
         // Fallback: the command list, if the setup sent none (a skill may have come since).
         if !state.commands_advertised.load(Ordering::SeqCst) {
@@ -2121,13 +2193,13 @@ impl Agent {
         }
         // A literal `/btw` from a client that cannot route the side chat: a notice, no turn,
         // nothing written (X10).
-        let (text, images) = prompt_text_images(&turn.blocks);
+        let (text, images) = (turn.text.clone(), turn.images.clone());
         if is_literal_btw(&text) {
             self.update(
                 &state.id,
                 crate::projection::chunk("agent_message_chunk", LITERAL_BTW_NOTICE, None),
             );
-            return Ok(json!({"stopReason": "end_turn"}));
+            return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
         }
         // `/compact [instructions]`: the context is compacted now. No turn runs, and the prompt
         // is not written; the user sees what came of it (`harness.compact`).
@@ -2138,7 +2210,7 @@ impl Agent {
                 crate::projection::chunk("agent_message_chunk", &answer, None),
             );
             drop(turn);
-            return Ok(json!({"stopReason": "end_turn"}));
+            return Ok(acp::PromptResponse::new(acp::StopReason::EndTurn));
         }
         // Auto's model step reads what the user typed (never text of the assistant or a tool).
         state.auto.note_user_message(&text);
@@ -2186,7 +2258,10 @@ impl Agent {
             .await
             .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?;
         self.take_in_other_writes(&turn.state).await?;
-        let user = prompt_message(&turn.blocks, &state.skills());
+        let user = user_message(
+            expand_skill_command(&turn.text, &state.skills()),
+            turn.images.clone(),
+        );
         let (result, calls) = self
             .run_prompt(&turn.state, user, tools, system_prompt, token.clone())
             .await;
@@ -2202,11 +2277,9 @@ impl Agent {
             Err(LoopError::MaxTurns(_)) => "max_turn_requests",
             Err(_) => "end_turn",
         };
-        let mut response = json!({"stopReason": stop_reason});
-        if let Some(usage) = prompt_usage(&calls) {
-            response["usage"] = usage;
-        }
-        Ok(response)
+        let stop_reason: acp::StopReason = from_wire(json!(stop_reason))?;
+        let usage = prompt_usage(&calls).map(from_wire).transpose()?;
+        Ok(acp::PromptResponse::new(stop_reason).usage(usage))
     }
 
     async fn run_prompt(
@@ -2539,7 +2612,7 @@ impl Agent {
         text: String,
         images: Vec<ContentBlock>,
         output: String,
-    ) -> RpcResult {
+    ) -> Result<acp::PromptResponse, RpcError> {
         let state = turn.state.clone();
         let mut reply = zycode_core::AssistantMessage::empty("langchain", "unknown", "unknown");
         reply.content.push(ContentBlock::text(output.clone()));
@@ -2564,7 +2637,7 @@ impl Agent {
         if let Some(error) = state.inner.lock().await.write_error.take() {
             return Err(error);
         }
-        Ok(json!({"stopReason": "end_turn"}))
+        Ok(acp::PromptResponse::new(acp::StopReason::EndTurn))
     }
 
     /// The session's system prompt: the kept one, else built now (prompt files and skills on
@@ -2619,9 +2692,7 @@ impl Agent {
         signal: &CancellationToken,
     ) -> Option<BeforeToolCallResult> {
         let _one_at_a_time = state.asking.lock().await;
-        let request = self.conn.request(
-            "session/request_permission",
-            json!({
+        let request = from_wire::<acp::RequestPermissionRequest>(json!({
                 "sessionId": state.id,
                 "toolCall": {
                     "toolCallId": call_id,
@@ -2635,21 +2706,26 @@ impl Agent {
                     {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
                     {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
                 ],
-            }),
-        );
-        let answer = tokio::select! {
-            _ = signal.cancelled() => return Some(BeforeToolCallResult { block: true, reason: Some("Cancelled".into()) }),
-            answer = request => answer,
+        }));
+        let answer = match request {
+            Ok(request) => {
+                let client = self.events.client();
+                tokio::select! {
+                    _ = signal.cancelled() => return Some(BeforeToolCallResult { block: true, reason: Some("Cancelled".into()) }),
+                    answer = client.request_permission(request) => answer,
+                }
+            }
+            Err(error) => Err(error),
         };
         let allowed = match answer {
-            None => {
+            Err(error) if error.is_client_gone() => {
                 return Some(BeforeToolCallResult {
                     block: true,
                     reason: Some("No ACP client connected".into()),
                 });
             }
-            Some(Ok(result)) => outcome_allows(result.get("outcome")),
-            Some(Err(_)) => false,
+            Ok(result) => option_allows(selected_option(&result)),
+            Err(_) => false,
         };
         (!allowed).then(|| BeforeToolCallResult {
             block: true,
@@ -2711,6 +2787,13 @@ impl Agent {
         inner.messages = convert_to_llm(&inner.file.build_context().messages);
         Ok(())
     }
+}
+
+/// [`outcome_allows`] of a typed answer: the id of the selected option.
+pub fn option_allows(option: Option<&str>) -> bool {
+    let Some(id) = option else { return false };
+    let id = id.trim().to_lowercase();
+    !id.is_empty() && !id.starts_with("reject")
 }
 
 /// A selected option whose id does not start with `reject` (`permissions.outcome_allows`).

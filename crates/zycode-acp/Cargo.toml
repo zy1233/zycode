@@ -22,6 +22,7 @@ reqwest.workspace = true
 dirs.workspace = true
 dunce.workspace = true
 regex.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
@@ -39,6 +40,7 @@ zycode-protocol.workspace = true
 zycode-safety.workspace = true
 zycode-tools.workspace = true
 zycode-web.workspace = true
+zycode-session.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

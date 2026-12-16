@@ -37,6 +37,7 @@ PUBLISHED = {
     "zycode-tools": "zycode-pi-tools",
     "zycode-web": "zycode-pi-web",
     "zycode-protocol": "zycode-pi-protocol",
+    "zycode-session": "zycode-pi-session",
 }
 
 
