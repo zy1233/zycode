@@ -556,13 +556,15 @@ fn normalize(value: &Value, home: &Path, cwd: &Path) -> Value {
     value
 }
 
-/// A folder as JSON writes it: its path and its real path, with `\` doubled on Windows.
+/// A folder as JSON writes it: its path and its real path, with `\` doubled on Windows, and
+/// with `/` in place of `\` (as in the trust notice's TOML hint).
 fn paths(path: &Path) -> Vec<String> {
     let mut forms: HashSet<String> = HashSet::new();
     let real = dunce::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
     for p in [path.to_path_buf(), real] {
         let shown = p.display().to_string();
         forms.insert(shown.replace('\\', "\\\\"));
+        forms.insert(shown.replace('\\', "/"));
         forms.insert(shown);
     }
     let mut forms: Vec<String> = forms.into_iter().collect();
