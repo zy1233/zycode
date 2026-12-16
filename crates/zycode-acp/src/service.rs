@@ -1,8 +1,9 @@
 //! The typed session service of pi-rust ([`zycode_session::SessionService`]) and the ACP adapter
-//! around it (Phase 3, steps S1 and S2).
+//! around it (Phase 3, steps S1 to S3).
 //!
 //! [`PiSessionService`] is the service: create a session, prompt, cancel, steer (S1); the mode,
-//! the config options and side questions (S2). The ACP program
+//! the config options and side questions (S2); load, resume, close, list, delete and snapshots
+//! (S3). The ACP program
 //! reads a JSON-RPC request leniently, as it always did (an image with no `mimeType` is a PNG, a
 //! steer may say `session_id`, an MCP server may give `env` as an object), makes the typed
 //! request of it, calls the service, and sends the typed answer and events as JSON
@@ -12,8 +13,10 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 use zycode_session::{
-    BackendEvent, BtwCancelRequest, BtwCancelResponse, BtwRequest, BtwResponse, EventKind,
-    ServiceError, ServiceResult, SessionClient, SessionService, SteerRequest, SteerResponse, acp,
+    BackendEvent, BtwCancelRequest, BtwCancelResponse, BtwRequest, BtwResponse,
+    DeleteSessionRequest, DeleteSessionResponse, EventKind, ServiceError, ServiceResult,
+    SessionClient, SessionService, SessionSnapshot, SnapshotRequest, SteerRequest, SteerResponse,
+    acp,
 };
 
 use crate::agent::{Agent, require_session_id};
@@ -108,6 +111,148 @@ impl SessionService for PiSessionService {
     async fn btw_cancel(&self, request: BtwCancelRequest) -> ServiceResult<BtwCancelResponse> {
         self.agent.btw_cancel(&request)
     }
+
+    async fn load_session(
+        &self,
+        request: acp::LoadSessionRequest,
+    ) -> ServiceResult<acp::LoadSessionResponse> {
+        let response = self
+            .bind(
+                &request.session_id,
+                &request.cwd,
+                request.meta.as_ref(),
+                &request.mcp_servers,
+                true,
+            )
+            .await?;
+        from_answer(response)
+    }
+
+    async fn resume_session(
+        &self,
+        request: acp::ResumeSessionRequest,
+    ) -> ServiceResult<acp::ResumeSessionResponse> {
+        let response = self
+            .bind(
+                &request.session_id,
+                &request.cwd,
+                request.meta.as_ref(),
+                &request.mcp_servers,
+                false,
+            )
+            .await?;
+        from_answer(response)
+    }
+
+    async fn close_session(
+        &self,
+        request: acp::CloseSessionRequest,
+    ) -> ServiceResult<acp::CloseSessionResponse> {
+        self.agent.close_session(&request.session_id.0).await?;
+        Ok(acp::CloseSessionResponse::default())
+    }
+
+    async fn list_sessions(
+        &self,
+        request: acp::ListSessionsRequest,
+    ) -> ServiceResult<acp::ListSessionsResponse> {
+        let cwd = request
+            .cwd
+            .as_ref()
+            .map(|c| c.to_string_lossy().into_owned());
+        self.agent
+            .list_sessions(request.cursor.as_deref(), cwd.as_deref())
+    }
+
+    async fn delete_session(
+        &self,
+        request: DeleteSessionRequest,
+    ) -> ServiceResult<DeleteSessionResponse> {
+        self.agent.delete_session(&request.session_id.0).await?;
+        Ok(DeleteSessionResponse {
+            session_id: request.session_id,
+            deleted: true,
+        })
+    }
+
+    async fn snapshot_session(&self, request: SnapshotRequest) -> ServiceResult<SessionSnapshot> {
+        self.agent.snapshot_session(&request.session_id.0).await
+    }
+}
+
+impl PiSessionService {
+    /// Load or resume: the client's servers are read as the ACP program reads them, and a client
+    /// in this process gets the session's setup before the call returns, as for a new session.
+    async fn bind(
+        &self,
+        id: &acp::SessionId,
+        cwd: &std::path::Path,
+        meta: Option<&Map<String, Value>>,
+        servers: &[acp::McpServer],
+        replay: bool,
+    ) -> ServiceResult<Value> {
+        let servers = serde_json::to_value(servers).unwrap_or(Value::Null);
+        let servers = zycode_mcp::client_mcp_servers(Some(&servers));
+        let response = self
+            .agent
+            .load_session(&id.0, &cwd.to_string_lossy(), meta, servers, replay)
+            .await?;
+        if !self.acp {
+            self.agent.send_notices();
+        }
+        Ok(response)
+    }
+}
+
+/// A typed answer of JSON that pi-rust builds.
+fn from_answer<T: serde::de::DeserializeOwned>(value: Value) -> ServiceResult<T> {
+    serde_json::from_value(value)
+        .map_err(|e| ServiceError::internal(format!("an answer has no ACP type: {e}")))
+}
+
+/// `session/load`: `sessionId` is needed; `cwd` (used for a new empty session), `_meta` and
+/// `mcpServers` are read as before.
+pub fn load_session_request(params: &Value) -> ServiceResult<acp::LoadSessionRequest> {
+    let id = require_session_id(params)?;
+    let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("");
+    Ok(acp::LoadSessionRequest::new(id, cwd)
+        .mcp_servers(mcp_servers(params.get("mcpServers")))
+        .meta(params.get("_meta").and_then(Value::as_object).cloned()))
+}
+
+/// `session/resume`, read as `session/load`.
+pub fn resume_session_request(params: &Value) -> ServiceResult<acp::ResumeSessionRequest> {
+    let id = require_session_id(params)?;
+    let cwd = params.get("cwd").and_then(Value::as_str).unwrap_or("");
+    Ok(acp::ResumeSessionRequest::new(id, cwd)
+        .mcp_servers(mcp_servers(params.get("mcpServers")))
+        .meta(params.get("_meta").and_then(Value::as_object).cloned()))
+}
+
+/// `session/close`: `sessionId` is needed.
+pub fn close_session_request(params: &Value) -> ServiceResult<acp::CloseSessionRequest> {
+    Ok(acp::CloseSessionRequest::new(require_session_id(params)?))
+}
+
+/// `session/list`: an optional `cursor` and `cwd`, each a string. Nothing here is refused; a
+/// cursor that this agent did not issue is refused by the list.
+pub fn list_sessions_request(params: &Value) -> acp::ListSessionsRequest {
+    let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_string);
+    acp::ListSessionsRequest::new()
+        .cursor(text("cursor"))
+        .cwd(text("cwd").map(std::path::PathBuf::from))
+}
+
+/// `_pi/session/delete` (X1): `sessionId` or `session_id`, trimmed, is needed.
+pub fn delete_session_request(params: &Value) -> ServiceResult<DeleteSessionRequest> {
+    let id = trimmed(params, "sessionId", "session_id").ok_or_else(|| {
+        ServiceError::invalid_params(
+            json!({"reason": "sessionId is required", "method": "pi/session/delete"}),
+        )
+    })?;
+    Ok(DeleteSessionRequest {
+        session_id: id.into(),
+    })
 }
 
 /// The id of a request, trimmed; `None` when it is missing or empty. Both spellings are read.

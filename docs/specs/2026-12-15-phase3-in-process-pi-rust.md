@@ -195,7 +195,7 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 |---|---|---|
 | S1 | 新 crate（暂名 `zycode-session`，crates.io 名 `zycode-pi-session`）：会话服务的类型（请求、事件 `Arc<BackendEvent>` 加 `event_seq`、`SessionStateSnapshot`、权限回调 `PermissionPrompter`）与创建、提示、取消、`steer` | `zycode-acp` 的这几条路径改为调用服务；ACP 契约测试与 `tests/conformance/acp/` 全绿 |
 | S2 | 服务加 `/btw`、权限、项目信任、Auto 模式 | 同上，含 Auto 语料测试 |
-| S3 | 服务加加载、列表、删除、压缩、`/tree` 分支导航、`snapshot_session()` | 同上；JSONL v3 一致性测试全绿 |
+| S3 | 服务加加载、列表、删除、压缩、`/tree` 分支导航、`snapshot_session()`（`/tree` 后来定为新功能，另做，见 §6.2.3） | 同上；JSONL v3 一致性测试全绿 |
 | S4 | 双适配器场景测试：同一套场景（提示、工具调用、`steer`、`/btw`、取消、权限含 Auto 与不信任的项目、加载、列表、压缩）经 ACP 适配器与直接调用服务各跑一遍，比较归一化后的事件序列；进 `crates-ci` | 两条路径的事件序列一致 |
 | S5 | agent 的保护范围标记：`guarded`、`run_turn` 等设 task-local 标记；agent 自己 `tokio::spawn` 的任务包起来 | 一个会 panic 的测试工具在服务里变成工具错误，进程不结束 |
 
@@ -223,6 +223,18 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 - ACP 类型的特性改为 `unstable`，与 `zypi` 用的一样。W2 时 `tui/` 以 path 依赖 `crates/`，cargo 会把两边的特性合在一起；如果 `crates/` 只开一部分，合起来后有的类型会变（例如 `SetSessionConfigOptionRequest.value` 在 `unstable_boolean_config` 下是枚举），代码会编译不过。现在两边一样，`crates/` 在 CI 里就按 `zypi` 的特性编译。
 - 线上 JSON：线上对比加了 4 个场景（模式与配置项、`/btw`、项目信任答“不信任”、答“信任”），共 10 个。新程序与 main 一样，只有一处不同：`session/set_config_option` 的 `value` 不是字符串也不是布尔值（例如数字或缺少）时，错误里的 `value` 现在是 `""`，以前是原值。ACP 规定这个值是字符串，没有测试用到这种值。
 - Auto 语料测试（`zycode-safety` 的 `parity.rs`：`tests/conformance/auto_mode/` 的规则与底线向量）S2 没有改动，照旧通过。
+
+#### 6.2.3 S3 的结果（2026-12-16）
+
+- `SessionService` 加了 6 个方法：`load_session`、`resume_session`、`close_session`、`list_sessions`（ACP 类型）、`delete_session`（`_pi/session/delete`，X1；`DeleteSessionRequest`、`DeleteSessionResponse`）与 `snapshot_session`。进程内的加载与恢复在返回前开始会话的设置，与 S2 的新会话一样。
+- 压缩不加方法：`/compact` 是一个提示，S1 起就经 `prompt` 走服务。
+- `/tree` 分支导航不在 S3 做。`pi-rust` 现在没有这个功能：`zycode-harness` 能读 `branch_summary` 条目，但不能换分支；Python 的 harness 有 `navigate_tree`，可是 Python 的 ACP 程序也不提供它。所以 `/tree` 不是移进服务，而是一个新功能（harness 的换分支与分支摘要、服务方法、`zypi` 的界面），要单独定、单独做。
+- 快照用 ACP 的更新表示，不用 RM-1 的 `SessionStateSnapshot`。原因：`zypi` 已经会应用 `session/load` 的回放更新，进程内的 `Lagged` 恢复可以用同一段代码（清空会话视图，应用 `history`，再只应用 `seq` 以后的事件）；RM-1 的类型是守护进程的投影（`daemon_epoch`、`ApprovalBroker` 的待批准项、把消息压成文本），`zypi` 要为它另写一套转换。`SessionSnapshot` 有：`seq`、`history`、`running`、`modes`、`config_options`、`commands`、`steer_queue`。
+- `history` 是文件里的会话（与 `session/load` 回放的一样），加上正在运行的提示已经显示、但还没写进文件的部分。为此 `Emitter` 现在在一个锁里给事件编号、交给客户端，并按会话记下这部分：连续的文本合成一条，同一个工具调用的更新合成一条，计划只留最后一个；一条消息写进文件时（`persist`，在文件的锁里）删掉显示它的更新。快照在文件的锁里同时读文件和这部分，所以 `seq` 以前的事件都在快照里，以后的都不在。事件现在按编号的顺序到客户端（以前不保证）。
+- 已知的小缺口：MCP 服务器发给用户的行不写进文件，下一条助手消息写进文件时会从快照里消失；并行的工具调用里，一个结果写进文件时不影响别的调用。
+- 线上 JSON：线上对比加了 1 个场景（列表、关闭、加载、恢复、删除，含错误），共 11 个。新程序与 main 一样（只有 S2 已记下的那一处不同）。
+- 进程内测试加了 1 个：提示等权限问题时取快照（`running`，有提示与工具调用）；提示结束后快照的 `history` 与关闭后再加载时回放的更新完全一样；加载后再取快照也一样；列表、错误的游标、未知的 id、删除两次。
+- JSONL v3 一致性测试（`tests/conformance/jsonl_v3/` 与 `zycode-harness` 的 `jsonl_v3.rs`）S3 没有改动，照旧通过。
 
 ### 6.3 接线（`zypi`）
 

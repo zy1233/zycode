@@ -10,12 +10,13 @@
 //! paths cannot drift apart in shape. The types that ACP does not have (steer, the steer queue)
 //! are here.
 //!
-//! This step covers creating a session, a prompt, cancel and steer. `/btw`, the question about a
-//! project, load, list, delete and compaction come in later steps (S2, S3); until then their
-//! events are [`EventKind::Extension`].
+//! S1 covered creating a session, a prompt, cancel and steer; S2 the modes, the config options and
+//! `/btw`; S3 load, resume, close, list, delete and [`SessionService::snapshot_session`].
+//! Compaction is the `/compact` prompt. The events that ACP has no update for are
+//! [`EventKind::Extension`].
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -168,17 +169,38 @@ pub trait SessionClient: Send + Sync {
     ) -> ServiceResult<acp::RequestPermissionResponse>;
 }
 
-/// Gives the events of one service their numbers and passes them to the client.
+/// Gives the events of one service their numbers and passes them to the client, and keeps the
+/// part of each session's chat that is shown and not yet in its file (for
+/// [`SessionService::snapshot_session`]).
 pub struct Emitter {
     client: Arc<dyn SessionClient>,
-    seq: AtomicU64,
+    state: Mutex<EmitState>,
+}
+
+#[derive(Default)]
+struct EmitState {
+    seq: u64,
+    live: HashMap<String, Vec<acp::SessionUpdate>>,
+}
+
+/// What a session's file took in, for [`Emitter::commit`]: the updates that showed it are not
+/// kept for a snapshot after that, because the file has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Committed<'a> {
+    /// A user message: the user chunks go.
+    User,
+    /// An assistant message: the text and thought chunks go. Its tool calls stay until their
+    /// results are in the file.
+    Assistant,
+    /// The result of one tool call: the updates of that call go.
+    ToolResult(&'a str),
 }
 
 impl Emitter {
     pub fn new(client: Arc<dyn SessionClient>) -> Self {
         Self {
             client,
-            seq: AtomicU64::new(0),
+            state: Mutex::new(EmitState::default()),
         }
     }
 
@@ -186,10 +208,22 @@ impl Emitter {
         &self.client
     }
 
-    /// Number the event and pass it on. The number is taken and the event passed on under no
-    /// lock of the emitter, so a caller that needs two events in order sends them from one task.
+    /// Number the event and pass it on. Events go to the client in the order of their numbers
+    /// (under the emitter's lock), so [`SessionClient::event`] must not wait or call back into the
+    /// service.
     pub fn emit(&self, kind: EventKind) {
-        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut state = self.state.lock().unwrap();
+        state.seq += 1;
+        let seq = state.seq;
+        if let EventKind::Session(notification) = &kind {
+            record(
+                state
+                    .live
+                    .entry(notification.session_id.0.to_string())
+                    .or_default(),
+                &notification.update,
+            );
+        }
         self.client.event(Arc::new(BackendEvent { seq, kind }));
     }
 
@@ -200,6 +234,133 @@ impl Emitter {
             update,
         ))));
     }
+
+    /// The session's file has a message now: drop the updates that showed it.
+    pub fn commit(&self, session_id: &str, committed: Committed<'_>) {
+        let mut state = self.state.lock().unwrap();
+        let Some(live) = state.live.get_mut(session_id) else {
+            return;
+        };
+        live.retain(|update| match (committed, update) {
+            (Committed::User, acp::SessionUpdate::UserMessageChunk(_)) => false,
+            (
+                Committed::Assistant,
+                acp::SessionUpdate::AgentMessageChunk(_) | acp::SessionUpdate::AgentThoughtChunk(_),
+            ) => false,
+            (Committed::ToolResult(id), acp::SessionUpdate::ToolCall(call)) => {
+                *call.tool_call_id.0 != *id
+            }
+            (Committed::ToolResult(id), acp::SessionUpdate::ToolCallUpdate(call)) => {
+                *call.tool_call_id.0 != *id
+            }
+            _ => true,
+        });
+    }
+
+    /// Drop what is kept of a session (it was closed, deleted or bound again).
+    pub fn forget(&self, session_id: &str) {
+        self.state.lock().unwrap().live.remove(session_id);
+    }
+
+    /// The number of the last event, and the updates of the session that its file does not have
+    /// yet. Both are read under one lock, so an event after the number is not in the updates.
+    pub fn live(&self, session_id: &str) -> (u64, Vec<acp::SessionUpdate>) {
+        let state = self.state.lock().unwrap();
+        (
+            state.seq,
+            state.live.get(session_id).cloned().unwrap_or_default(),
+        )
+    }
+}
+
+/// Keep an update of the chat for a snapshot: text that follows text of the same kind is
+/// joined to it, an update of a tool call is folded into the last one of that call, and a plan
+/// replaces the plan. State updates (commands, mode, config options, usage, session info) and
+/// history that the agent sends again (`_meta.isReplay`) are not kept: a snapshot has the
+/// state and the file has the history.
+fn record(live: &mut Vec<acp::SessionUpdate>, update: &acp::SessionUpdate) {
+    use acp::SessionUpdate as U;
+    match update {
+        U::UserMessageChunk(chunk) | U::AgentMessageChunk(chunk) | U::AgentThoughtChunk(chunk) => {
+            if is_replay(chunk.meta.as_ref()) {
+                return;
+            }
+            if let (Some(last), acp::ContentBlock::Text(text)) = (live.last_mut(), &chunk.content) {
+                let last_chunk = match (last, update) {
+                    (U::UserMessageChunk(a), U::UserMessageChunk(_))
+                    | (U::AgentMessageChunk(a), U::AgentMessageChunk(_))
+                    | (U::AgentThoughtChunk(a), U::AgentThoughtChunk(_)) => Some(a),
+                    _ => None,
+                };
+                if let Some(last_chunk) = last_chunk
+                    && last_chunk.meta == chunk.meta
+                    && last_chunk.message_id == chunk.message_id
+                    && let acp::ContentBlock::Text(last_text) = &mut last_chunk.content
+                    && last_text.meta == text.meta
+                    && last_text.annotations == text.annotations
+                {
+                    last_text.text.push_str(&text.text);
+                    return;
+                }
+            }
+            live.push(update.clone());
+        }
+        U::ToolCall(call) => {
+            if !is_replay(call.meta.as_ref()) {
+                live.push(update.clone());
+            }
+        }
+        U::ToolCallUpdate(call) => {
+            if is_replay(call.meta.as_ref()) {
+                return;
+            }
+            let earlier = live.iter_mut().rev().find_map(|u| match u {
+                U::ToolCallUpdate(e) if e.tool_call_id == call.tool_call_id => Some(e),
+                _ => None,
+            });
+            match earlier {
+                Some(earlier) => {
+                    let (to, from) = (&mut earlier.fields, &call.fields);
+                    if from.kind.is_some() {
+                        to.kind = from.kind;
+                    }
+                    if from.status.is_some() {
+                        to.status = from.status;
+                    }
+                    if from.title.is_some() {
+                        to.title.clone_from(&from.title);
+                    }
+                    if from.content.is_some() {
+                        to.content.clone_from(&from.content);
+                    }
+                    if from.locations.is_some() {
+                        to.locations.clone_from(&from.locations);
+                    }
+                    if from.raw_input.is_some() {
+                        to.raw_input.clone_from(&from.raw_input);
+                    }
+                    if from.raw_output.is_some() {
+                        to.raw_output.clone_from(&from.raw_output);
+                    }
+                    if call.meta.is_some() {
+                        earlier.meta.clone_from(&call.meta);
+                    }
+                }
+                None => live.push(update.clone()),
+            }
+        }
+        U::Plan(_) => {
+            live.retain(|u| !matches!(u, U::Plan(_)));
+            live.push(update.clone());
+        }
+        _ => {}
+    }
+}
+
+fn is_replay(meta: Option<&acp::Meta>) -> bool {
+    meta.and_then(|m| m.get("isReplay"))
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 /// A user message for the running prompt of a session, given to the model at the next turn
@@ -333,8 +494,58 @@ impl BtwCancelResponse {
     }
 }
 
+/// Delete a session (on the wire: `_pi/session/delete`, register item X1).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeleteSessionRequest {
+    pub session_id: acp::SessionId,
+}
+
+/// The answer to [`DeleteSessionRequest`]: `deleted` is true also when there was nothing to
+/// delete.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeleteSessionResponse {
+    pub session_id: acp::SessionId,
+    pub deleted: bool,
+}
+
+impl DeleteSessionResponse {
+    /// The wire form of the answer to `_pi/session/delete`.
+    pub fn to_json(&self) -> Value {
+        json!({"sessionId": self.session_id, "deleted": self.deleted})
+    }
+}
+
+/// Ask for the state of an open session (roadmap §4.3, RM-6: a client whose event queue ran
+/// over takes this and goes on with the events after [`SessionSnapshot::seq`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotRequest {
+    pub session_id: acp::SessionId,
+}
+
+/// The state of an open session at one event number. A client clears its view of the session,
+/// applies `history` as it applies the updates of `session/load`, takes the state, and then
+/// applies only the events with a number above `seq`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionSnapshot {
+    pub session_id: acp::SessionId,
+    /// The number of the last event that the snapshot covers.
+    pub seq: u64,
+    /// The chat: what its file has (as `session/load` replays it, `_meta.isReplay`), then what
+    /// the running prompt showed that the file does not have yet.
+    pub history: Vec<acp::SessionUpdate>,
+    /// A prompt is running.
+    pub running: bool,
+    pub modes: Option<acp::SessionModeState>,
+    pub config_options: Vec<acp::SessionConfigOption>,
+    /// The slash commands; empty until the agent first sent them.
+    pub commands: Vec<acp::AvailableCommand>,
+    /// The steers waiting for the running prompt, as a queue event lists them.
+    pub steer_queue: Vec<QueuedSteer>,
+}
+
 /// The session service. Step S1: create a session, prompt, cancel, steer. Step S2: the
-/// permission mode (Auto included), the other config options and side questions. Permission
+/// permission mode (Auto included), the other config options and side questions. Step S3:
+/// load, resume, close, list, delete and snapshots. Permission
 /// questions, the question about the project included, go to [`SessionClient::request_permission`].
 #[async_trait::async_trait]
 pub trait SessionService: Send + Sync {
@@ -379,6 +590,43 @@ pub trait SessionService: Send + Sync {
     async fn btw(&self, request: BtwRequest) -> ServiceResult<BtwResponse>;
 
     async fn btw_cancel(&self, request: BtwCancelRequest) -> ServiceResult<BtwCancelResponse>;
+
+    /// Open a saved session and send its chat as updates (`_meta.isReplay`) before the answer.
+    /// A canonical UUID with no file opens an empty session in `cwd`; any other unknown id is
+    /// refused (-32002). A session that is open already is bound again, after its running prompt
+    /// stopped.
+    async fn load_session(
+        &self,
+        request: acp::LoadSessionRequest,
+    ) -> ServiceResult<acp::LoadSessionResponse>;
+
+    /// As [`SessionService::load_session`], with no replay.
+    async fn resume_session(
+        &self,
+        request: acp::ResumeSessionRequest,
+    ) -> ServiceResult<acp::ResumeSessionResponse>;
+
+    /// End an open session: its prompt and side chats stop, its MCP servers end. An unknown
+    /// session is accepted.
+    async fn close_session(
+        &self,
+        request: acp::CloseSessionRequest,
+    ) -> ServiceResult<acp::CloseSessionResponse>;
+
+    /// The saved sessions, newest first, a page at a time, of one folder or of all.
+    async fn list_sessions(
+        &self,
+        request: acp::ListSessionsRequest,
+    ) -> ServiceResult<acp::ListSessionsResponse>;
+
+    /// Close a session and delete its file. A file that another process writes is not deleted.
+    async fn delete_session(
+        &self,
+        request: DeleteSessionRequest,
+    ) -> ServiceResult<DeleteSessionResponse>;
+
+    /// The state of an open session now.
+    async fn snapshot_session(&self, request: SnapshotRequest) -> ServiceResult<SessionSnapshot>;
 }
 
 #[cfg(test)]
@@ -400,6 +648,94 @@ mod tests {
         ) -> ServiceResult<acp::RequestPermissionResponse> {
             Err(ServiceError::internal("no user"))
         }
+    }
+
+    fn text(kind: &str, text: &str) -> acp::SessionUpdate {
+        let chunk = acp::ContentChunk::new(text.into());
+        match kind {
+            "user" => acp::SessionUpdate::UserMessageChunk(chunk),
+            "thought" => acp::SessionUpdate::AgentThoughtChunk(chunk),
+            _ => acp::SessionUpdate::AgentMessageChunk(chunk),
+        }
+    }
+
+    fn tool_update(id: &str, status: acp::ToolCallStatus) -> acp::SessionUpdate {
+        acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
+            id.to_string(),
+            acp::ToolCallUpdateFields::new().status(status),
+        ))
+    }
+
+    fn wire(updates: &[acp::SessionUpdate]) -> Value {
+        serde_json::to_value(updates).unwrap()
+    }
+
+    #[test]
+    fn the_shown_part_of_a_chat_is_kept_until_the_file_has_it() {
+        let emitter = Emitter::new(Arc::new(Recorder::default()));
+        emitter.session_update("s", text("agent", "Hel"));
+        emitter.session_update("s", text("agent", "lo"));
+        emitter.session_update("s", text("thought", "hm"));
+        emitter.session_update(
+            "s",
+            acp::SessionUpdate::ToolCall(acp::ToolCall::new("t1".to_string(), "read")),
+        );
+        emitter.session_update("s", tool_update("t1", acp::ToolCallStatus::InProgress));
+        emitter.session_update(
+            "s",
+            acp::SessionUpdate::AvailableCommandsUpdate(acp::AvailableCommandsUpdate::new(vec![])),
+        );
+        emitter.session_update("other", text("agent", "x"));
+        let (seq, live) = emitter.live("s");
+        assert_eq!(seq, 7);
+        assert_eq!(
+            wire(&live),
+            wire(&[
+                text("agent", "Hello"),
+                text("thought", "hm"),
+                acp::SessionUpdate::ToolCall(acp::ToolCall::new("t1".to_string(), "read")),
+                tool_update("t1", acp::ToolCallStatus::InProgress),
+            ])
+        );
+        // A later update of the same call is folded in.
+        emitter.session_update("s", tool_update("t1", acp::ToolCallStatus::Completed));
+        assert_eq!(emitter.live("s").1.len(), 4);
+        emitter.commit("s", Committed::Assistant);
+        let live = emitter.live("s").1;
+        assert_eq!(
+            wire(&live),
+            wire(&[
+                acp::SessionUpdate::ToolCall(acp::ToolCall::new("t1".to_string(), "read")),
+                tool_update("t1", acp::ToolCallStatus::Completed),
+            ])
+        );
+        emitter.commit("s", Committed::ToolResult("t1"));
+        assert!(emitter.live("s").1.is_empty());
+        assert_eq!(emitter.live("other").1.len(), 1);
+        emitter.forget("other");
+        assert!(emitter.live("other").1.is_empty());
+    }
+
+    #[test]
+    fn replayed_history_and_chunks_with_other_meta_are_not_joined() {
+        let emitter = Emitter::new(Arc::new(Recorder::default()));
+        let mut replay = acp::Meta::new();
+        replay.insert("isReplay".into(), json!(true));
+        emitter.session_update(
+            "s",
+            acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new("old".into()).meta(replay)),
+        );
+        emitter.session_update("s", text("user", "a"));
+        let mut steered = acp::Meta::new();
+        steered.insert("pi/steered".into(), json!(true));
+        emitter.session_update(
+            "s",
+            acp::SessionUpdate::UserMessageChunk(acp::ContentChunk::new("b".into()).meta(steered)),
+        );
+        let live = emitter.live("s").1;
+        assert_eq!(live.len(), 2);
+        emitter.commit("s", Committed::User);
+        assert!(emitter.live("s").1.is_empty());
     }
 
     #[test]

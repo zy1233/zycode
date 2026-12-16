@@ -52,9 +52,9 @@ use crate::trust::{
     untrusted_project_notice,
 };
 use zycode_session::{
-    BtwCancelRequest, BtwCancelResponse, BtwRequest, BtwResponse, Emitter, EventKind, QueueUpdate,
-    QueuedSteer, SessionClient, SessionService, SteerOutcome, SteerRefusal, SteerRequest,
-    SteerResponse, acp,
+    BtwCancelRequest, BtwCancelResponse, BtwRequest, BtwResponse, Committed, Emitter, EventKind,
+    QueueUpdate, QueuedSteer, SessionClient, SessionService, SessionSnapshot, SteerOutcome,
+    SteerRefusal, SteerRequest, SteerResponse, acp,
 };
 
 pub const AGENT_NAME: &str = "pi-rust";
@@ -495,18 +495,16 @@ fn literal_compact(text: &str) -> Option<Option<String>> {
     Some((!instructions.is_empty()).then(|| instructions.to_string()))
 }
 
-/// What `session/load` and `session/resume` read for a binding: `_meta` (the start mode) and the
-/// client's MCP servers.
-fn client_setup(
-    params: &Value,
-) -> (
-    Option<&Map<String, Value>>,
-    Vec<zycode_mcp::ClientMcpServer>,
-) {
-    (
-        params.get("_meta").and_then(Value::as_object),
-        zycode_mcp::client_mcp_servers(params.get("mcpServers")),
-    )
+/// The replay updates of a session's messages, as `session/load` sends them.
+fn replay_updates(messages: &[zycode_harness::ContextMessage]) -> Vec<Value> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            zycode_harness::ContextMessage::Core(m) => Some(project_replay(m)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }
 
 /// The JSON of a typed answer.
@@ -530,6 +528,29 @@ fn trimmed_param(params: &Value, name: &str, snake: &str) -> Option<String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+/// The steers in the queue of a session, as `pi/queue_update` lists them.
+fn queued_steers(state: &SessionState) -> Vec<QueuedSteer> {
+    state
+        .steers
+        .lock()
+        .unwrap()
+        .queue
+        .iter()
+        .map(|steer| {
+            let text = steer.message.content.joined_text();
+            let flat = text.trim().replace('\n', " ");
+            let preview = match flat.char_indices().nth(120) {
+                Some((at, _)) => format!("{}...", &flat[..at]),
+                None => flat,
+            };
+            QueuedSteer {
+                steer_id: steer.id.clone(),
+                preview,
+            }
+        })
+        .collect()
 }
 
 impl Agent {
@@ -646,10 +667,26 @@ impl Agent {
                 let response = self.service().new_session(request).await?;
                 Ok(to_wire(&response))
             }
-            "session/load" => self.load_session(params, true).await,
-            "session/resume" => self.load_session(params, false).await,
-            "session/close" => self.close_session(params).await,
-            "session/list" => self.list_sessions(params),
+            "session/load" => {
+                let request = crate::service::load_session_request(&params)?;
+                let response = self.service().load_session(request).await?;
+                Ok(to_wire(&response))
+            }
+            "session/resume" => {
+                let request = crate::service::resume_session_request(&params)?;
+                let response = self.service().resume_session(request).await?;
+                Ok(to_wire(&response))
+            }
+            "session/close" => {
+                let request = crate::service::close_session_request(&params)?;
+                let response = self.service().close_session(request).await?;
+                Ok(to_wire(&response))
+            }
+            "session/list" => {
+                let request = crate::service::list_sessions_request(&params);
+                let response = self.service().list_sessions(request).await?;
+                Ok(to_wire(&response))
+            }
             "session/prompt" => {
                 let request = crate::service::prompt_request(&params)?;
                 let response = self.service().prompt(request).await?;
@@ -666,7 +703,10 @@ impl Agent {
                 Ok(to_wire(&response))
             }
             // Register item X1 (an extension method: `_` on the wire).
-            "_pi/session/delete" => self.delete_session(params).await,
+            "_pi/session/delete" => {
+                let request = crate::service::delete_session_request(&params)?;
+                Ok(self.service().delete_session(request).await?.to_json())
+            }
             // Register items X9 and X10.
             "_pi/session/steer" => {
                 let request = crate::service::steer_request(&params)?;
@@ -1069,9 +1109,17 @@ impl Agent {
         }
     }
 
-    async fn load_session(&self, params: Value, replay: bool) -> RpcResult {
-        let id = require_session_id(&params)?;
-        let cwd = str_param(&params, "cwd").unwrap_or("").to_string();
+    /// `session/load` (`replay`) and `session/resume`: bind a saved session, or an empty one for
+    /// a canonical UUID with no file. The answer is the JSON of the load response.
+    pub async fn load_session(
+        &self,
+        id: &str,
+        cwd: &str,
+        meta: Option<&Map<String, Value>>,
+        servers: Vec<zycode_mcp::ClientMcpServer>,
+        replay: bool,
+    ) -> RpcResult {
+        let id = id.to_string();
         let open = self.sessions.lock().unwrap().get(&id).cloned();
         if let Some(open) = open {
             self.stop_run(&open).await?;
@@ -1082,31 +1130,24 @@ impl Agent {
             *self.config.lock().unwrap() = fresh;
         }
         let state = match self.repo.find(&id) {
-            Some(meta) => {
+            Some(meta_file) => {
                 let file = self
                     .repo
-                    .open(&meta)
+                    .open(&meta_file)
                     .map_err(|e| RpcError::internal(e.to_string()))?;
-                let opened = self.open_project(Path::new(&meta.cwd)).await;
+                let opened = self.open_project(Path::new(&meta_file.cwd)).await;
+                // What was shown of the session before is in its file now.
+                self.events.forget(&id);
                 let state = self
-                    .register(
-                        file,
-                        PathBuf::from(&meta.cwd),
-                        client_setup(&params),
-                        opened,
-                    )
+                    .register(file, PathBuf::from(&meta_file.cwd), (meta, servers), opened)
                     .await;
                 if replay {
                     let messages = {
                         let inner = state.inner.try_lock().expect("a new state is free");
                         inner.file.build_context().messages
                     };
-                    for message in messages {
-                        if let zycode_harness::ContextMessage::Core(m) = message {
-                            for update in project_replay(&m) {
-                                self.update(&id, update);
-                            }
-                        }
+                    for update in replay_updates(&messages) {
+                        self.update(&id, update);
                     }
                 }
                 state
@@ -1124,13 +1165,14 @@ impl Agent {
                 match existing {
                     Some(state) => state,
                     None => {
-                        let opened = self.open_project(Path::new(&cwd)).await;
+                        let opened = self.open_project(Path::new(cwd)).await;
                         let file = self
                             .repo
-                            .create(&id, &cwd, true)
+                            .create(&id, cwd, true)
                             .map_err(|e| RpcError::internal(e.to_string()))?;
                         self.reserved.lock().unwrap().insert(id.clone());
-                        self.register(file, PathBuf::from(&cwd), client_setup(&params), opened)
+                        self.events.forget(&id);
+                        self.register(file, PathBuf::from(cwd), (meta, servers), opened)
                             .await
                     }
                 }
@@ -1140,36 +1182,26 @@ impl Agent {
         Ok(self.session_response(&state, false))
     }
 
-    async fn close_session(&self, params: Value) -> RpcResult {
-        let id = require_session_id(&params)?;
-        self.cancel_session_btw(&id);
-        let state = self.sessions.lock().unwrap().remove(&id);
-        self.reserved.lock().unwrap().remove(&id);
+    /// `session/close`: end an open session. An unknown one is accepted.
+    pub async fn close_session(&self, id: &str) -> Result<(), RpcError> {
+        self.cancel_session_btw(id);
+        let state = self.sessions.lock().unwrap().remove(id);
+        self.reserved.lock().unwrap().remove(id);
+        self.events.forget(id);
         if let Some(state) = state {
             state.trust.end();
             let stopped = self.stop_run(&state).await;
             Self::end_mcp(&state).await;
             stopped?;
         }
-        Ok(json!({}))
+        Ok(())
     }
 
     /// `pi/session/delete` (register item X1): end the session as `session/close` does, forget
     /// it, and delete its file. Idempotent. A chat that another process writes is not deleted
     /// under it (X11).
-    async fn delete_session(&self, params: Value) -> RpcResult {
-        let raw = params.get("sessionId").or_else(|| params.get("session_id"));
-        let Some(id) = raw
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            return Err(RpcError::invalid_params(
-                json!({"reason": "sessionId is required", "method": "pi/session/delete"}),
-            ));
-        };
-        let id = id.to_string();
-        let metadata = self.repo.find(&id);
+    pub async fn delete_session(&self, id: &str) -> Result<(), RpcError> {
+        let metadata = self.repo.find(id);
         let held = match &metadata {
             Some(meta) => Some(
                 zycode_harness::file_lock::try_hold(&meta.path)
@@ -1177,15 +1209,7 @@ impl Agent {
             ),
             None => None,
         };
-        self.cancel_session_btw(&id);
-        let state = self.sessions.lock().unwrap().remove(&id);
-        self.reserved.lock().unwrap().remove(&id);
-        if let Some(state) = state {
-            state.trust.end();
-            let stopped = self.stop_run(&state).await;
-            Self::end_mcp(&state).await;
-            stopped?;
-        }
+        self.close_session(id).await?;
         if let Some(meta) = &metadata {
             let deleted = self.repo.delete(meta);
             drop(held);
@@ -1193,11 +1217,17 @@ impl Agent {
             zycode_harness::file_lock::discard(&meta.path);
             deleted.map_err(|e| RpcError::internal(e.to_string()))?;
         }
-        Ok(json!({"sessionId": id, "deleted": true}))
+        Ok(())
     }
 
-    fn list_sessions(&self, params: Value) -> RpcResult {
-        let after = match str_param(&params, "cursor") {
+    /// `session/list`: a page of the saved sessions, newest first. `cursor` is one that this
+    /// agent issued.
+    pub fn list_sessions(
+        &self,
+        cursor: Option<&str>,
+        cwd: Option<&str>,
+    ) -> Result<acp::ListSessionsResponse, RpcError> {
+        let after = match cursor {
             None => None,
             Some(cursor) => Some(decode_cursor(cursor).ok_or_else(|| {
                 RpcError::invalid_params(
@@ -1205,27 +1235,62 @@ impl Agent {
                 )
             })?),
         };
-        let cwd = str_param(&params, "cwd");
         let page = self
             .repo
             .list_page(SESSION_LIST_PAGE_SIZE, after.as_deref(), cwd);
-        let sessions: Vec<Value> = page
+        let sessions = page
             .sessions
             .iter()
             .map(|m| {
-                json!({
-                    "sessionId": m.id,
-                    "cwd": m.cwd,
-                    "title": zycode_harness::session_title(&m.path),
-                    "updatedAt": zycode_harness::updated_at(&m.path, &m.created_at),
-                })
+                acp::SessionInfo::new(m.id.clone(), m.cwd.clone())
+                    .title(zycode_harness::session_title(&m.path))
+                    .updated_at(zycode_harness::updated_at(&m.path, &m.created_at))
             })
             .collect();
-        let mut result = json!({"sessions": sessions});
-        if let Some(after) = page.next_after {
-            result["nextCursor"] = encode_cursor(&after).into();
-        }
-        Ok(result)
+        Ok(acp::ListSessionsResponse::new(sessions)
+            .next_cursor(page.next_after.as_deref().map(encode_cursor)))
+    }
+
+    /// The state of an open session now (`snapshot_session`). The file and the shown updates are
+    /// read under the lock of the file, which a message that goes into the file holds too.
+    pub async fn snapshot_session(&self, id: &str) -> Result<SessionSnapshot, RpcError> {
+        let state = self.session(id)?;
+        let (messages, (seq, live)) = {
+            let inner = state.inner.lock().await;
+            (inner.file.build_context().messages, self.events.live(id))
+        };
+        let mut history: Vec<acp::SessionUpdate> = replay_updates(&messages)
+            .into_iter()
+            .map(from_wire)
+            .collect::<Result<_, _>>()?;
+        // A tool call that the file has already: its creation is in the history.
+        let known: HashSet<String> = history
+            .iter()
+            .filter_map(|u| match u {
+                acp::SessionUpdate::ToolCall(call) => Some(call.tool_call_id.0.to_string()),
+                _ => None,
+            })
+            .collect();
+        history.extend(live.into_iter().filter(|u| match u {
+            acp::SessionUpdate::ToolCall(call) => !known.contains(&*call.tool_call_id.0),
+            _ => true,
+        }));
+        let response: acp::LoadSessionResponse = from_wire(self.session_response(&state, false))?;
+        let commands = if state.commands_advertised.load(Ordering::SeqCst) {
+            from_wire(Value::Array(self.commands(&state)))?
+        } else {
+            Vec::new()
+        };
+        Ok(SessionSnapshot {
+            session_id: id.to_string().into(),
+            seq,
+            history,
+            running: state.run.lock().unwrap().is_some(),
+            modes: response.modes,
+            config_options: response.config_options.unwrap_or_default(),
+            commands,
+            steer_queue: queued_steers(&state),
+        })
     }
 
     /// `session/set_config_option`: `model`, `thinking_level` or `mode`.
@@ -1612,25 +1677,7 @@ impl Agent {
     /// `pi/queue_update` (X9): the steers in the queue; with `cleared`, the ids of the steers
     /// that were dropped (`clearedByAbort`), so that a client can give their text back.
     fn send_queue_update(&self, state: &SessionState, cleared: Option<Vec<String>>) {
-        let items: Vec<QueuedSteer> = state
-            .steers
-            .lock()
-            .unwrap()
-            .queue
-            .iter()
-            .map(|steer| {
-                let text = steer.message.content.joined_text();
-                let flat = text.trim().replace('\n', " ");
-                let preview = match flat.char_indices().nth(120) {
-                    Some((at, _)) => format!("{}...", &flat[..at]),
-                    None => flat,
-                };
-                QueuedSteer {
-                    steer_id: steer.id.clone(),
-                    preview,
-                }
-            })
-            .collect();
+        let items = queued_steers(state);
         self.events.emit(EventKind::Queue(QueueUpdate {
             session_id: state.id.clone().into(),
             steer: items,
@@ -2081,6 +2128,16 @@ impl Agent {
     /// `/skill:<name>` commands, then `/btw` for a client that routes it, then `/compact`. The
     /// web commands are passthrough: the prompt goes to the model as it is, which calls the tool.
     fn advertise_commands(&self, state: &SessionState) {
+        let commands = self.commands(state);
+        self.update(
+            &state.id,
+            json!({"sessionUpdate": "available_commands_update", "availableCommands": commands}),
+        );
+        state.commands_advertised.store(true, Ordering::SeqCst);
+    }
+
+    /// The slash commands of a session, as `available_commands_update` lists them.
+    fn commands(&self, state: &SessionState) -> Vec<Value> {
         let mut seen: HashSet<String> = HashSet::from([
             LOG_COMMAND.to_string(),
             zycode_mcp::COMMAND.to_string(),
@@ -2136,11 +2193,7 @@ impl Agent {
                 "input": {"hint": "[instructions]"},
             }));
         }
-        self.update(
-            &state.id,
-            json!({"sessionUpdate": "available_commands_update", "availableCommands": commands}),
-        );
-        state.commands_advertised.store(true, Ordering::SeqCst);
+        commands
     }
 
     fn update(&self, session_id: &str, update: Value) {
@@ -2771,7 +2824,16 @@ impl Agent {
             return;
         }
         match inner.file.append_message(message) {
-            Ok(_) => inner.messages.push(message.clone()),
+            Ok(_) => {
+                inner.messages.push(message.clone());
+                // Under the lock of the file, as a snapshot reads it.
+                let committed = match message {
+                    Message::User(_) => Committed::User,
+                    Message::Assistant(_) => Committed::Assistant,
+                    Message::ToolResult(result) => Committed::ToolResult(&result.tool_call_id),
+                };
+                self.events.commit(&state.id, committed);
+            }
             Err(error) => {
                 inner.write_error = Some(write_error(&state.id, &error));
                 if let Some(token) = state.run.lock().unwrap().as_ref() {
