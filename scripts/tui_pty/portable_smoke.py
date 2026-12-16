@@ -156,10 +156,10 @@ class Run:
             detail += self.diagnose(code)
         result.check("/exit ends zypi with status 0", code == 0, detail)
         if code == 0:
-            # Seen on Windows only: some exits take close to 20 s. Report it with the log of
-            # zypi's exit steps, without failing the run, until the cause is known.
+            # An exit takes well under a second. On Windows one used to wait for the 20 s exit
+            # timeout (the input drain at teardown); the log shows the step that waits.
             slow = took > 5
-            result.gap(
+            result.check(
                 "/exit ends zypi within 5 s",
                 not slow,
                 f"{took:.1f}s" + (self.diagnose(code) if slow else ""),

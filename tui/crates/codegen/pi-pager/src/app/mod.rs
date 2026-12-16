@@ -1431,7 +1431,10 @@ fn restore_terminal_with(
     tracing::info!("exit: writer drained; writing the teardown sequences");
     teardown(mode, inline_cursor_row);
     tracing::info!("exit: draining pending input events");
+    #[cfg(not(windows))]
     let _ = event_loop::drain_pending_events(std::time::Duration::from_millis(10), |_| false);
+    #[cfg(windows)]
+    event_loop::discard_pending_console_input();
     tracing::info!("exit: leaving raw mode");
     let _ = terminal::disable_raw_mode();
     tracing::info!("exit: terminal restored");

@@ -346,12 +346,13 @@ Linux：`scripts/tui_pty/` 的脚本加了 `--agent in-process`（默认仍是 `
 
 Python agent 的回归：`smoke.py` 23/23，`exit_matrix.py` 12/12，`mode_probe.py` 的表不变，`net_audit.py --mock` 13/13。
 
-这一步的运行找到四个问题，都在这一步修了：
+这一步的运行找到五个问题，都在这一步修了：
 
 1. **回合结束的提示在回答上面**（`smoke.py`，3 次中 3 次）。`prompt` 的回答比它之前的事件先到 `pi-pager` 的事件循环，所以“Worked for …”画在“Hello from mock”上面。修法：`InProcessPiRustBackend::settled`。会产生事件的调用（`prompt`、新建与加载会话、模式、模型、配置项）返回前，把“已发出的最后一个事件序号”交给泵；泵把这个序号之前的事件都交给 `pi-pager` 后，再等 `pi-pager` 处理完（取回全部 256 个背压许可），才放行回答。错误也等。单测 `a_prompt_answers_after_the_pager_has_handled_its_events`（慢的 `pi-pager`，3 轮）。修后 4 次中 4 次通过。
 2. **退出 `zypi` 后 bash 工具的进程还在**（`exit_matrix.py`，12 种中 10 种）。进程内时，`zypi` 退出就丢掉这一轮的任务；工具的 future 没有再被轮询，它的取消与超时分支不会运行，`ProcessTreeKiller` 随 future 一起丢掉，子进程继续运行。修法：`zycode-tools` 的 bash 工具在命令结束前持有 `KillOnDrop`，future 被丢掉时杀掉整个进程树（Unix 的进程组，Windows 的 Job Object）。单测 `a_dropped_call_kills_its_tree`。修后 12 种中 10 种通过。
 3. **Windows 上 `zypi` 一启动就栈溢出**（CI 的 `portable_smoke.py`，10 次中 10 次，状态 `0xC00000FD`）。Windows 主线程的栈默认 1 MiB，Linux 与 macOS 是 8 MiB；调试版的启动 future 用的栈多于 1 MiB。这个问题与进程内无关：Linux 上 `ulimit -s 1024` 时，进程内与 `--agent python` 都在启动时 `SIGSEGV`，2 MiB 时全部通过。以前没有发现，因为 CI 以前不在 Windows 的终端里启动 `zypi`。修法：`tui/.cargo/config.toml` 的两个 Windows 目标加 `link-arg=/STACK:8388608`（主线程 8 MiB，与 Linux 一样）。
 4. **Windows 上结束 `zypi` 后 bash 工具的进程还在**（CI 的 `portable_smoke.py`，`terminate` 与 `hard-kill`）。bash 工具的 Job Object 以前没有设 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，所以 `TerminateProcess` 结束 `zypi` 后，Job 里的进程继续运行。修法：bash 工具用 `ProcessTreeKiller::new_kill_on_close`；命令自己结束时调用新的 `keep_on_close`，清掉这个限制，所以命令放到后台的进程与以前一样留下来。单测 `closing_a_kill_on_close_job_ends_the_tree_unless_it_is_kept`（只在 Windows 运行）。
+5. **Windows 上 `/exit` 有时要 20 秒才结束 `zypi`**（CI 的 `portable_smoke.py`，大约 10 次中 1 次，每次是不同的一项）。退出步骤的日志显示，`zypi` 停在终端恢复的“丢掉待处理的输入”这一步，直到 20 秒的退出超时强制结束进程。原因：crossterm 在 Windows 上的 `poll` 对任何输入记录都返回 true，也包括 `read` 跳过的记录（按键松开、焦点、菜单），于是 `read` 一直等下一个真正的事件。修法：Windows 上这一步改为 `FlushConsoleInputBuffer`，不再 `poll`/`read`；其他平台不变。`zypi` 现在在日志里记下退出的每一步；`portable_smoke.py` 检查每次 `/exit` 在 5 秒内结束，失败时打印屏幕与 `zypi` 的调试日志的末尾。
 
 macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_term.py`）。Linux 与 macOS 用 POSIX pty，Windows 用 ConPTY（`pywinpty`），进程用 `psutil` 查，不读 `/proc`。检查：启动（没有 agent 子进程）、一轮与状态栏的模型名、`/exit`（状态 0，不留进程）、`--continue`、未知的 `--resume`（状态 1）、权限问题与 Allow once、一轮运行 `bash` 时的 Ctrl-C（命令结束，`zypi` 继续）、Ctrl-Q 两次与 SIGTERM（Windows 是 TerminateProcess；`zypi` 与命令都结束）、硬结束（`hard-kill`）；`--print` 加上 `zypi -p`。Linux 上进程内全部通过，`--agent python` 的对照也全部通过。`tui-ci.yml` 在三端跑它：新任务 `macos`（macos-15，编译 `zypi`，装 Python agent 以跑 `-p`）；`windows` 任务在单测之后跑；`test` 任务跑它与 `smoke.py --agent in-process`。`scripts/tui_pty/**` 的改动现在也触发 TUI CI。Windows 只有人能看的部分（中文输入法、真彩色、改变窗口大小、剪贴板）在 `docs/specs/2026-12-16-phase3-windows-manual-checklist.md`，发布前由人做一次。
 

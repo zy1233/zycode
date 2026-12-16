@@ -122,6 +122,25 @@ pub(super) fn drain_pending_events(
     kept
 }
 
+/// Discard the console's pending input records (Windows teardown). Poll-draining them with
+/// [`drain_pending_events`] can block there: `poll` reports any input record, also one that
+/// `read` skips (a key release, a focus or menu record), and `read` then waits for the next
+/// real event. On the CI runners an exit waited that way until the 20 s exit timeout (W4).
+#[cfg(windows)]
+pub(super) fn discard_pending_console_input() {
+    use windows_sys::Win32::System::Console::{
+        FlushConsoleInputBuffer, GetStdHandle, STD_INPUT_HANDLE,
+    };
+    // SAFETY: both calls take and return plain handles; an invalid or non-console handle makes
+    // `FlushConsoleInputBuffer` fail, which is ignored.
+    unsafe {
+        let handle = GetStdHandle(STD_INPUT_HANDLE);
+        if !handle.is_null() {
+            FlushConsoleInputBuffer(handle);
+        }
+    }
+}
+
 /// Capture keyboard type-ahead pending in the terminal input queue.
 ///
 /// Contract: keeps genuine typing (printable keys, Backspace, Paste) and drops
