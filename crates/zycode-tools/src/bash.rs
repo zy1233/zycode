@@ -1075,11 +1075,17 @@ mod tests {
             .await
             .unwrap_err();
         assert!(e.ends_with("Command timed out after 1.5 seconds"), "{e}");
-        let tick = dir.path().join("tick.txt");
+        // Git Bash's `mv` on Windows can remove tick.txt before it renames tick.tmp: a kill
+        // between the two leaves only tick.tmp, with the last count.
+        let read_tick = || {
+            std::fs::read_to_string(dir.path().join("tick.txt"))
+                .or_else(|_| std::fs::read_to_string(dir.path().join("tick.tmp")))
+                .unwrap()
+        };
         tokio::time::sleep(Duration::from_millis(300)).await;
-        let first = std::fs::read_to_string(&tick).unwrap();
+        let first = read_tick();
         tokio::time::sleep(Duration::from_millis(800)).await;
-        let second = std::fs::read_to_string(&tick).unwrap();
+        let second = read_tick();
         assert!(!first.trim().is_empty());
         assert_eq!(first, second, "the background loop still runs");
     }
