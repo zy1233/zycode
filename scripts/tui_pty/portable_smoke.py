@@ -114,15 +114,20 @@ def tool_call(name: str, **arguments: str) -> str:
 class Run:
     """One zypi under a terminal in a fresh (or given) home; ends it and removes it on exit."""
 
+    count = 0
+
     def __init__(self, ctx: Context, *flags: str, root: Path | None = None, **extra: str):
         from any_term import AnyTerm
 
         self.ctx = ctx
         self.root = root or env.scratch("pi-portable-")
         self.keep = root is not None
+        # zypi's debug log, one file a run: shown when /exit does not end zypi.
+        Run.count += 1
+        self.log = self.root / f"zypi-debug-{Run.count}.log"
         self.term = AnyTerm(
             [ctx.zypi, *flags],
-            run_env(self.root, ctx.agent, ctx.python, **extra),
+            run_env(self.root, ctx.agent, ctx.python, GROK_DEBUG_LOG=str(self.log), **extra),
             cwd=str(self.root / "work"),
         )
 
@@ -146,10 +151,24 @@ class Run:
         code = self.term.wait_exit(20)
         detail = f"status={code}"
         if code != 0:
-            # What the screen shows helps to see why (a turn still running, a queued message).
-            lines = [line.rstrip() for line in self.term.text().splitlines() if line.strip()]
-            detail += "\n         screen: " + "\n         screen: ".join(lines[-8:])
+            detail += self.diagnose(code)
         result.check("/exit ends zypi with status 0", code == 0, detail)
+
+    def diagnose(self, code: int | None) -> str:
+        """The screen, when zypi ended (if it does within 40 s more) and its debug log's end."""
+        pad = "\n         "
+        lines = [line.rstrip() for line in self.term.text().splitlines() if line.strip()]
+        out = pad + "screen: " + (pad + "screen: ").join(lines[-8:])
+        if code is None:
+            start = time.monotonic()
+            later = self.term.wait_exit(40)
+            out += pad + f"after 40 s more: status={later} at +{time.monotonic() - start:.1f}s"
+        try:
+            log = self.log.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as e:
+            log = [f"(no debug log: {e})"]
+        out += "".join(pad + "log: " + line[:220] for line in log[-30:])
+        return out
 
 
 @dataclass

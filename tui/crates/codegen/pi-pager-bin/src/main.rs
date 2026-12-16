@@ -222,7 +222,9 @@ fn run_and_shutdown<F: std::future::Future>(
     grace: std::time::Duration,
 ) -> F::Output {
     let output = runtime.block_on(fut);
+    tracing::info!("exit: main task done; shutting the runtime down");
     runtime.shutdown_timeout(grace);
+    tracing::info!("exit: runtime shut down");
     output
 }
 /// Return freed-but-retained jemalloc pages to the OS.

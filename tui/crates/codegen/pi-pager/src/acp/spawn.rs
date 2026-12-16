@@ -107,7 +107,10 @@ impl Drop for AgentProcessGuard {
             return;
         };
         let timeout = AGENT_EXIT_GRACE + BRIDGE_JOIN_SLACK;
-        match join_bridge_thread(handle, timeout) {
+        tracing::info!("agent stop: joining the agent thread");
+        let outcome = join_bridge_thread(handle, timeout);
+        tracing::info!(?outcome, "agent stop: joined");
+        match outcome {
             JoinOutcome::Joined => {}
             JoinOutcome::Failed(error) => {
                 tracing::warn!(%error, "agent bridge exited with error after cancel");

@@ -189,9 +189,14 @@ impl InProcessPiRustBackend {
     /// Stop the running turns and end the MCP servers of the open sessions (a stdio server is a
     /// child process), as `pi-rust` does when its client goes away.
     pub async fn shut_down(agent: &Agent) {
+        tracing::info!("pi-rust stop: cancelling the turns");
         agent.cancel_all();
-        let _ =
+        let closed =
             tokio::time::timeout(std::time::Duration::from_secs(8), agent.close_all_mcp()).await;
+        tracing::info!(
+            timed_out = closed.is_err(),
+            "pi-rust stop: MCP servers closed"
+        );
     }
 
     fn opened(&self, session_id: &acp::SessionId) {
