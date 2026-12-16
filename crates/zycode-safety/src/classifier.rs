@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use futures::{FutureExt as _, StreamExt as _};
+use futures::StreamExt as _;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -607,10 +607,10 @@ impl ModelClassifier {
         timeout: f64,
         signal: &CancellationToken,
     ) -> ModelAnswer {
-        let work =
-            std::panic::AssertUnwindSafe(self.classify_inner(request, target, timeout, signal))
-                .catch_unwind()
-                .await;
+        let work = zycode_core::panic_scope::catch_future(
+            self.classify_inner(request, target, timeout, signal),
+        )
+        .await;
         work.unwrap_or_else(|_| {
             tracing::warn!("the model step of Auto failed");
             self.failed("an internal error");
@@ -954,9 +954,12 @@ impl ModelClassifier {
         flight: &CancellationToken,
         signal: &CancellationToken,
     ) -> Run {
-        let work =
-            std::panic::AssertUnwindSafe(stream_answer(target, prompt, max_tokens, flight.clone()))
-                .catch_unwind();
+        let work = zycode_core::panic_scope::catch_future(stream_answer(
+            target,
+            prompt,
+            max_tokens,
+            flight.clone(),
+        ));
         let outcome = tokio::select! {
             biased;
             _ = flight.cancelled() => Run::Cancelled,

@@ -1,5 +1,5 @@
 //! The typed session service of pi-rust ([`zycode_session::SessionService`]) and the ACP adapter
-//! around it (Phase 3, steps S1 to S3).
+//! around it (Phase 3, steps S1 to S3; S5 runs each call in an agent scope).
 //!
 //! [`PiSessionService`] is the service: create a session, prompt, cancel, steer (S1); the mode,
 //! the config options and side questions (S2); load, resume, close, list, delete and snapshots
@@ -18,6 +18,8 @@ use zycode_session::{
     SessionClient, SessionService, SessionSnapshot, SnapshotRequest, SteerRequest, SteerResponse,
     acp,
 };
+
+use zycode_core::panic_scope;
 
 use crate::agent::{Agent, require_session_id};
 use crate::btw::parse_btw_history;
@@ -49,134 +51,198 @@ impl PiSessionService {
     }
 }
 
+/// Run one call of the service in an agent scope (`panic_scope`, Phase 3 step S5): a program
+/// that embeds the agent lets a panic of the agent come here, and the call answers an internal
+/// error (-32603), as Python answers an uncaught error. A prompt also catches a panic of its
+/// turn itself, with the same answer.
+async fn guard<T>(
+    method: &str,
+    call: impl std::future::Future<Output = ServiceResult<T>>,
+) -> ServiceResult<T> {
+    panic_scope::catch_future(call)
+        .await
+        .unwrap_or_else(|payload| {
+            let text = panic_scope::panic_text(payload.as_ref());
+            tracing::error!(method, %text, "a call of the session service panicked");
+            Err(ServiceError::internal(format!("{method} failed: {text}")))
+        })
+}
+
+/// [`guard`] for a call that has no answer.
+async fn guard_unit(method: &str, call: impl std::future::Future<Output = ()>) {
+    if let Err(payload) = panic_scope::catch_future(call).await {
+        let text = panic_scope::panic_text(payload.as_ref());
+        tracing::error!(method, %text, "a call of the session service panicked");
+    }
+}
+
 #[async_trait::async_trait]
 impl SessionService for PiSessionService {
     async fn new_session(
         &self,
         request: acp::NewSessionRequest,
     ) -> ServiceResult<acp::NewSessionResponse> {
-        // The client's servers, as the ACP program reads them (names made unique, a server with
-        // no command or URL skipped).
-        let servers = serde_json::to_value(&request.mcp_servers).unwrap_or(Value::Null);
-        let servers = zycode_mcp::client_mcp_servers(Some(&servers));
-        let cwd = request.cwd.to_string_lossy().into_owned();
-        let response = self
-            .agent
-            .create_session(cwd, request.meta.as_ref(), servers)
-            .await?;
-        if !self.acp {
-            self.agent.send_notices();
-        }
-        Ok(response)
+        guard("new_session", async move {
+            // The client's servers, as the ACP program reads them (names made unique, a server with
+            // no command or URL skipped).
+            let servers = serde_json::to_value(&request.mcp_servers).unwrap_or(Value::Null);
+            let servers = zycode_mcp::client_mcp_servers(Some(&servers));
+            let cwd = request.cwd.to_string_lossy().into_owned();
+            let response = self
+                .agent
+                .create_session(cwd, request.meta.as_ref(), servers)
+                .await?;
+            if !self.acp {
+                self.agent.send_notices();
+            }
+            Ok(response)
+        })
+        .await
     }
 
     async fn prompt(&self, request: acp::PromptRequest) -> ServiceResult<acp::PromptResponse> {
-        let turn = self.agent.start_prompt(&request)?;
-        self.agent.run_turn(turn).await
+        guard("prompt", async move {
+            let turn = self.agent.start_prompt(&request)?;
+            self.agent.run_turn(turn).await
+        })
+        .await
     }
 
     async fn cancel(&self, notification: acp::CancelNotification) {
-        self.agent.cancel_session(&notification.session_id.0);
+        guard_unit("cancel", async move {
+            self.agent.cancel_session(&notification.session_id.0);
+        })
+        .await
     }
 
     async fn steer(&self, request: SteerRequest) -> ServiceResult<SteerResponse> {
-        self.agent.steer(request)
+        guard("steer", async move { self.agent.steer(request) }).await
     }
 
     async fn set_mode(
         &self,
         request: acp::SetSessionModeRequest,
     ) -> ServiceResult<acp::SetSessionModeResponse> {
-        self.agent.set_mode(&request).await?;
-        Ok(acp::SetSessionModeResponse::default())
+        guard("set_mode", async move {
+            self.agent.set_mode(&request).await?;
+            Ok(acp::SetSessionModeResponse::default())
+        })
+        .await
     }
 
     async fn set_config_option(
         &self,
         request: acp::SetSessionConfigOptionRequest,
     ) -> ServiceResult<acp::SetSessionConfigOptionResponse> {
-        let options = self.agent.set_config_option(&request).await?;
-        Ok(acp::SetSessionConfigOptionResponse::new(options))
+        guard("set_config_option", async move {
+            let options = self.agent.set_config_option(&request).await?;
+            Ok(acp::SetSessionConfigOptionResponse::new(options))
+        })
+        .await
     }
 
     async fn set_default_mode(&self, mode: acp::SessionModeId) {
-        self.agent.set_default_mode(&mode.0).await;
+        guard_unit("set_default_mode", async move {
+            self.agent.set_default_mode(&mode.0).await;
+        })
+        .await
     }
 
     async fn btw(&self, request: BtwRequest) -> ServiceResult<BtwResponse> {
-        let run = self.agent.start_btw(&request)?;
-        self.agent.run_btw(run).await
+        guard("btw", async move {
+            let run = self.agent.start_btw(&request)?;
+            self.agent.run_btw(run).await
+        })
+        .await
     }
 
     async fn btw_cancel(&self, request: BtwCancelRequest) -> ServiceResult<BtwCancelResponse> {
-        self.agent.btw_cancel(&request)
+        guard("btw_cancel", async move { self.agent.btw_cancel(&request) }).await
     }
 
     async fn load_session(
         &self,
         request: acp::LoadSessionRequest,
     ) -> ServiceResult<acp::LoadSessionResponse> {
-        let response = self
-            .bind(
-                &request.session_id,
-                &request.cwd,
-                request.meta.as_ref(),
-                &request.mcp_servers,
-                true,
-            )
-            .await?;
-        from_answer(response)
+        guard("load_session", async move {
+            let response = self
+                .bind(
+                    &request.session_id,
+                    &request.cwd,
+                    request.meta.as_ref(),
+                    &request.mcp_servers,
+                    true,
+                )
+                .await?;
+            from_answer(response)
+        })
+        .await
     }
 
     async fn resume_session(
         &self,
         request: acp::ResumeSessionRequest,
     ) -> ServiceResult<acp::ResumeSessionResponse> {
-        let response = self
-            .bind(
-                &request.session_id,
-                &request.cwd,
-                request.meta.as_ref(),
-                &request.mcp_servers,
-                false,
-            )
-            .await?;
-        from_answer(response)
+        guard("resume_session", async move {
+            let response = self
+                .bind(
+                    &request.session_id,
+                    &request.cwd,
+                    request.meta.as_ref(),
+                    &request.mcp_servers,
+                    false,
+                )
+                .await?;
+            from_answer(response)
+        })
+        .await
     }
 
     async fn close_session(
         &self,
         request: acp::CloseSessionRequest,
     ) -> ServiceResult<acp::CloseSessionResponse> {
-        self.agent.close_session(&request.session_id.0).await?;
-        Ok(acp::CloseSessionResponse::default())
+        guard("close_session", async move {
+            self.agent.close_session(&request.session_id.0).await?;
+            Ok(acp::CloseSessionResponse::default())
+        })
+        .await
     }
 
     async fn list_sessions(
         &self,
         request: acp::ListSessionsRequest,
     ) -> ServiceResult<acp::ListSessionsResponse> {
-        let cwd = request
-            .cwd
-            .as_ref()
-            .map(|c| c.to_string_lossy().into_owned());
-        self.agent
-            .list_sessions(request.cursor.as_deref(), cwd.as_deref())
+        guard("list_sessions", async move {
+            let cwd = request
+                .cwd
+                .as_ref()
+                .map(|c| c.to_string_lossy().into_owned());
+            self.agent
+                .list_sessions(request.cursor.as_deref(), cwd.as_deref())
+        })
+        .await
     }
 
     async fn delete_session(
         &self,
         request: DeleteSessionRequest,
     ) -> ServiceResult<DeleteSessionResponse> {
-        self.agent.delete_session(&request.session_id.0).await?;
-        Ok(DeleteSessionResponse {
-            session_id: request.session_id,
-            deleted: true,
+        guard("delete_session", async move {
+            self.agent.delete_session(&request.session_id.0).await?;
+            Ok(DeleteSessionResponse {
+                session_id: request.session_id,
+                deleted: true,
+            })
         })
+        .await
     }
 
     async fn snapshot_session(&self, request: SnapshotRequest) -> ServiceResult<SessionSnapshot> {
-        self.agent.snapshot_session(&request.session_id.0).await
+        guard("snapshot_session", async move {
+            self.agent.snapshot_session(&request.session_id.0).await
+        })
+        .await
     }
 }
 

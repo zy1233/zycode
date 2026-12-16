@@ -250,7 +250,7 @@ impl Transport for StreamableHttp {
         if content_type.starts_with(EVENT_STREAM) {
             let core = self.core.clone();
             let versions = self.protocol_version.clone();
-            let task = tokio::spawn(async move {
+            let task = zycode_core::panic_scope::spawn(async move {
                 let mut stream = response.bytes_stream();
                 let mut parser = SseParser::default();
                 let mut done = false;

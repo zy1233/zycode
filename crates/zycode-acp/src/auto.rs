@@ -32,7 +32,6 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use futures::FutureExt as _;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
@@ -697,7 +696,7 @@ impl AutoSession {
             return;
         }
         let context = make_context(inputs);
-        let check = tokio::task::spawn_blocking(move || context_problems(&context));
+        let check = zycode_core::panic_scope::spawn_blocking(move || context_problems(&context));
         let found =
             tokio::time::timeout(Duration::from_secs_f64(DECISION_TIMEOUT_SECONDS), check).await;
         *self.start_problems.lock().unwrap() = Some(match found {
@@ -722,8 +721,9 @@ impl AutoSession {
         let budget = self
             .budget
             .unwrap_or_else(|| decision_budget(&inputs.config));
-        let work = std::panic::AssertUnwindSafe(self.decide_inner(&call, inputs, target, signal))
-            .catch_unwind();
+        let work = zycode_core::panic_scope::catch_future(
+            self.decide_inner(&call, inputs, target, signal),
+        );
         let mut verdict = match tokio::time::timeout(Duration::from_secs_f64(budget), work).await {
             Ok(Ok(verdict)) => verdict,
             Ok(Err(_)) => {
@@ -770,9 +770,10 @@ impl AutoSession {
             .as_ref()
             .is_some_and(|p| !p.is_empty());
         let config = inputs.config.clone();
-        let live_failed = tokio::task::spawn_blocking(move || !live_problems(&config).is_empty())
-            .await
-            .unwrap_or(true);
+        let live_failed =
+            zycode_core::panic_scope::spawn_blocking(move || !live_problems(&config).is_empty())
+                .await
+                .unwrap_or(true);
         if start_failed || live_failed {
             return AutoVerdict::ask(Reason::Unclear, "session.check_failed", "floor");
         }
@@ -791,7 +792,7 @@ impl AutoSession {
         let context = make_context(inputs);
         let model_step = inputs.config.auto.classifier == AutoClassifier::Model;
         let judged = tool_call.clone();
-        let decision = tokio::task::spawn_blocking(move || {
+        let decision = zycode_core::panic_scope::spawn_blocking(move || {
             if model_step {
                 decide(&judged, &context)
             } else {

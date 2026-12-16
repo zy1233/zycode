@@ -245,6 +245,19 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
   - `session/cancel` 先停提示再清空 `steer` 队列；被停的提示的更新（工具失败、“Operation aborted”）可能排在队列更新前面。现在先清空队列（Python 的取消在被取消的任务下次等待时才生效，所以队列更新总在前面）。
 - 本地连跑 30 次都通过。ACP 线上对比（11 个场景）与 main 一样（只有 S2 已记下的那一处不同）；ACP 契约测试 54 个、JSONL v3 测试 3 个通过。
 
+#### 6.2.5 S5 的结果（2026-12-16）
+
+- 标记放在 `crates/` 里：`zycode-core` 的新模块 `panic_scope`（`zycode-core` 不依赖别的 `zycode-*` crate，所有要用它的 crate 都依赖它）。`tui/` 的 `pi-crash-handler` 不能被 `crates/` 依赖，所以 P3 的 `enter_agent_scope()` 先不用；W2 时 `zypi` 的 panic hook 改为问 `zycode_core::panic_scope::in_agent_scope()`。
+- `panic_scope` 有：`in_agent_scope()`；`enter()`（按线程计数的标记，可以嵌套）；`catch(f)` 与 `catch_future(fut)`（在标记里运行并 `catch_unwind`；future 在每次 poll 时进入标记，因为它可能换线程）；`scoped(fut)`；`spawn(fut)` 与 `spawn_blocking(f)`（新任务在标记里运行；任务里的 panic 只结束这个任务，`JoinHandle` 给出错误，和 `tokio` 一样）；`panic_text(payload)`。
+- 用到的地方：
+  - 6 处原有的 `catch_unwind`（工具调用的 `guarded`、`run_turn`、Auto 的 `decide`、规则的 `decide`、分类器的两处、`walk.rs` 的工作线程）改用 `catch` 与 `catch_future`。
+  - agent 自己起的任务都改用 `panic_scope::spawn` 与 `panic_scope::spawn_blocking`：`zycode-acp`（项目信任的任务、清空 `steer` 队列、Auto、分词器、上下文用量、写会话文件）、`zycode-llm`（3 个提供方的流）、`zycode-mcp`（stdio、SSE、HTTP 的读任务，JSON-RPC 的回答，连接任务）、`zycode-tools`（`bash`、`find`、`grep`、`ls`）、`zycode-web`（HTML 转文本）。`pi-rust` 程序自己的 `main.rs` 不改：进程内不用它。
+  - `PiSessionService` 的每个方法都在标记里运行，panic 回答内部错误（-32603，`<方法> failed: <panic 文本>`），没有回答的方法（`cancel`、`set_default_mode`）只记日志。这样 `zypi` 调用服务时，agent 代码里任何地方的 panic 都在标记里。ACP 程序也经过它：以前 ACP 程序处理一个经过服务的请求时 panic，放在任务里的请求（`set_config_option`）得不到回答，其余的请求结束程序；现在回答 -32603，和 Python 对未捕获的异常一样。没有 panic 时线上 JSON 不变。
+- `Agent::with_tools(tools)`：嵌入 agent 的程序给每个会话加的工具（在内置工具、`pi-goal-x` 与 `pi-web-access` 之后，MCP 工具之前）。测试用它加一个会 panic 的工具。
+- 测试 `crates/zycode-acp/tests/panic_scope.rs` 装一个和 `zypi` 一样的 hook，不同的是它把标记以外的 panic 记下来，不结束进程（这样失败时测试能说出是哪个 panic）。3 个测试：会 panic 的工具经进程内服务变成工具错误，模型看到 panic 文本，这一轮照常结束；工具在 `panic_scope::spawn` 的任务里 panic，只结束那个任务；模型 panic 时提示回答 -32603，会话与服务之后照常可用。三者都要求 panic 在标记里。把 `enter()` 临时改成不计数时，3 个测试都失败。`panic_scope` 自己有 3 个单元测试。
+- 还没有覆盖的：第三方 crate 自己起的任务（例如 `hyper` 的连接任务）不在标记里，那里的 panic 仍会被 `zypi` 的 hook 当作 TUI 的 panic，结束进程；客户端（`zypi`）的 `SessionClient::event` 与 `request_permission` 在 agent 的标记里被调用，它们的 panic 会被当作 agent 的 panic 收下。W2 接线时再看是否要处理。
+- 线上对比（11 个场景）与 main 一样（只有 S2 已记下的那一处不同）；ACP 契约测试 54 个、JSONL v3 测试 3 个、S4 的双适配器测试通过。
+
 ### 6.3 接线（`zypi`）
 
 | 步 | 内容 | 退出条件 |

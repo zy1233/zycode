@@ -573,18 +573,12 @@ fn immediate(tool_call: &ToolCall, message: impl Into<String>) -> Preparation {
 /// Runs `fut`; a panic comes back as `Err(text)`. Python catches `Exception` around the prepare
 /// step with the before hook, the tool call and the after hook, and makes it an error result
 /// that the model sees; a panic in a tool (a bad argument value) must not end the run instead.
+/// The future runs in an agent scope (`panic_scope`), so a program that embeds the agent lets
+/// the panic come here.
 async fn guarded<T>(fut: impl std::future::Future<Output = T>) -> Result<T, String> {
-    use futures::FutureExt;
-    std::panic::AssertUnwindSafe(fut)
-        .catch_unwind()
+    crate::panic_scope::catch_future(fut)
         .await
-        .map_err(|payload| {
-            payload
-                .downcast_ref::<&str>()
-                .map(|s| s.to_string())
-                .or_else(|| payload.downcast_ref::<String>().cloned())
-                .unwrap_or_else(|| "unknown panic".into())
-        })
+        .map_err(|payload| crate::panic_scope::panic_text(payload.as_ref()))
 }
 
 async fn prepare_tool_call(

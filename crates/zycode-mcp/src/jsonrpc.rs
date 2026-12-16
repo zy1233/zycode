@@ -174,7 +174,7 @@ impl Peer {
         let transport = open(core.clone()).await?;
         let answer_with = transport.clone();
         // The requests of the server get the answers of the SDK's default callbacks.
-        let answering = tokio::spawn(async move {
+        let answering = zycode_core::panic_scope::spawn(async move {
             while let Some(request) = requests.recv().await {
                 let id = request.get("id").cloned().unwrap_or(Value::Null);
                 let method = request.get("method").and_then(Value::as_str).unwrap_or("");

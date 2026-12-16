@@ -8,6 +8,7 @@ pub mod env;
 pub mod events;
 pub mod messages;
 pub mod model;
+pub mod panic_scope;
 pub mod stream;
 pub mod structured;
 pub mod tool;

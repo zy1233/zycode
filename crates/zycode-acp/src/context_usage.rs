@@ -425,7 +425,7 @@ pub async fn count_context(
         .iter()
         .flat_map(|(_, item)| item.texts.iter().cloned())
         .collect();
-    let counts = tokio::task::spawn_blocking(move || counter.count(&flat))
+    let counts = zycode_core::panic_scope::spawn_blocking(move || counter.count(&flat))
         .await
         .unwrap_or_default();
     let mut counts = counts.into_iter();

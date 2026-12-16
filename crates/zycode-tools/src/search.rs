@@ -147,10 +147,11 @@ impl AgentTool for FindTool {
             return Err(format!("Path not found: {}", root.display()));
         }
         let sig = signal.clone();
-        let results =
-            tokio::task::spawn_blocking(move || find_matches(&root, &pattern, limit, &sig))
-                .await
-                .map_err(|e| e.to_string())??;
+        let results = zycode_core::panic_scope::spawn_blocking(move || {
+            find_matches(&root, &pattern, limit, &sig)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
         abort_check(&signal)?;
         if results.is_empty() {
             return Ok(ToolResult::text("No files found matching pattern"));
@@ -288,7 +289,7 @@ impl AgentTool for GrepTool {
         let literal = opt_bool(&args, "literal");
         let sig = signal.clone();
         let search_root = root.clone();
-        let (matches, limit_reached) = tokio::task::spawn_blocking(move || {
+        let (matches, limit_reached) = zycode_core::panic_scope::spawn_blocking(move || {
             let query = Query {
                 pattern: &pattern,
                 glob: glob.as_deref(),

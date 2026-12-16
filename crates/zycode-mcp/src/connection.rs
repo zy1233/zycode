@@ -229,7 +229,9 @@ impl ServerConnection {
         let generation = inner.generation;
         let stop = inner.stop.clone();
         let started = inner.started.clone();
-        inner.task = Some(tokio::spawn(me.run(generation, stop, started)));
+        inner.task = Some(zycode_core::panic_scope::spawn(
+            me.run(generation, stop, started),
+        ));
     }
 
     async fn run(

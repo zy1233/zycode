@@ -26,7 +26,6 @@
 //! `scripts/auto_rules_parity.py`) holds the answers of `pi-python` that the tests compare.
 
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
@@ -760,7 +759,7 @@ fn decide_inner(call: &ToolCall, ctx: &AutoContext) -> RuleDecision {
 /// The rules' answer for one call: ALLOW, ASK, or JUDGE (a model may still decide). A fault in
 /// the rules is an ASK, never an ALLOW.
 pub fn decide(call: &ToolCall, ctx: &AutoContext) -> RuleDecision {
-    catch_unwind(AssertUnwindSafe(|| decide_inner(call, ctx)))
+    zycode_core::panic_scope::catch(|| decide_inner(call, ctx))
         .unwrap_or_else(|_| ask(Reason::InternalError, "pipeline.internal_error"))
 }
 

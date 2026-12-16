@@ -461,7 +461,7 @@ fn spawn_pump(
     let fd: std::os::fd::OwnedFd = reader.into();
     let mut reader =
         tokio::net::unix::pipe::Receiver::from_owned_fd(fd).map_err(|e| e.to_string())?;
-    Ok(tokio::spawn(async move {
+    Ok(zycode_core::panic_scope::spawn(async move {
         let mut buf = vec![0u8; 8192];
         loop {
             match reader.read(&mut buf).await {
@@ -483,7 +483,7 @@ fn spawn_pump(
     dirty: Flag,
 ) -> Result<tokio::task::JoinHandle<()>, String> {
     use std::io::Read as _;
-    Ok(tokio::task::spawn_blocking(move || {
+    Ok(zycode_core::panic_scope::spawn_blocking(move || {
         let mut buf = vec![0u8; 8192];
         loop {
             match reader.read(&mut buf) {
@@ -627,7 +627,7 @@ impl BashTool {
             // The pump already reads the output, so a long command cannot block on a full
             // output pipe while it is written.
             let bytes = command.clone().into_bytes();
-            tokio::spawn(async move {
+            zycode_core::panic_scope::spawn(async move {
                 use tokio::io::AsyncWriteExt as _;
                 let _ = stdin.write_all(&bytes).await;
                 let _ = stdin.shutdown().await;

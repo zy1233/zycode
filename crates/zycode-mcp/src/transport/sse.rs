@@ -126,7 +126,7 @@ impl Sse {
             }
         };
         let reader_core = core.clone();
-        let reader = tokio::spawn(async move {
+        let reader = zycode_core::panic_scope::spawn(async move {
             let handle = |event: SseEvent| match event.event.as_str() {
                 "message" if !event.data.is_empty() => {
                     match serde_json::from_str::<Value>(&event.data) {

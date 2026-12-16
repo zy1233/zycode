@@ -11,7 +11,6 @@
 //! a result weighs) reaches `max_held`, the workers read only the folder the caller waits for.
 
 use std::collections::HashMap;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
@@ -219,7 +218,7 @@ fn run_job<C, T, R, W>(
         let weight = (reader.weight)(&result);
         (children, result, weight)
     };
-    let outcome = catch_unwind(AssertUnwindSafe(read));
+    let outcome = zycode_core::panic_scope::catch(read);
     let mut s = lock(state);
     let Ok((children, result, weight)) = outcome else {
         s.failed = true;

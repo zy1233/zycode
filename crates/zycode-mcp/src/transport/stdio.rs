@@ -180,7 +180,7 @@ impl Stdio {
         let killer = ProcessTreeKiller::new_kill_on_close(&child);
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
-        let reader = tokio::spawn(async move {
+        let reader = zycode_core::panic_scope::spawn(async move {
             if let Some(stdout) = stdout {
                 let mut reader = BufReader::new(stdout);
                 let mut line = Vec::new();

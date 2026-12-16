@@ -311,7 +311,11 @@ impl TokenizerStore {
             }
         }
         let read = path.clone();
-        let counter = match tokio::task::spawn_blocking(move || load_tokenizer_file(&read)).await {
+        let counter = match zycode_core::panic_scope::spawn_blocking(move || {
+            load_tokenizer_file(&read)
+        })
+        .await
+        {
             Ok(Ok(counter)) => Arc::new(counter) as Arc<dyn TextCounter>,
             Ok(Err(error)) => {
                 let file = path.file_name().unwrap_or_default().to_string_lossy();
@@ -348,7 +352,7 @@ impl TokenizerStore {
             .map(|e| e.trim().to_string())
             .filter(|e| !e.is_empty())
             .unwrap_or_else(|| DEFAULT_ENDPOINT.to_string());
-        let task = tokio::spawn(download(
+        let task = zycode_core::panic_scope::spawn(download(
             self.client.clone(),
             spec.url(&endpoint),
             spec.sha256.clone(),
@@ -398,7 +402,7 @@ async fn download(
             "the SHA-256 of {url} is not the one in the manifest"
         ));
     }
-    tokio::task::spawn_blocking(move || write_atomic(&path, &data))
+    zycode_core::panic_scope::spawn_blocking(move || write_atomic(&path, &data))
         .await
         .map_err(|e| e.to_string())?
 }

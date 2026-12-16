@@ -568,7 +568,7 @@ impl FetchUrlTool {
         let raw = decode(&body, charset_of(&content_type).as_deref());
         let text = if params.extract_text && content_type.to_lowercase().contains("html") {
             // Off the async threads: it takes a while on a big page.
-            tokio::task::spawn_blocking(move || crate::html::simple_html_to_text(&raw))
+            zycode_core::panic_scope::spawn_blocking(move || crate::html::simple_html_to_text(&raw))
                 .await
                 .map_err(|e| Stop::Failed(e.to_string()))?
         } else {

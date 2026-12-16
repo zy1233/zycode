@@ -443,7 +443,13 @@ impl StreamFn for AnthropicStream {
         options: StreamOptions,
     ) -> AssistantStream {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(run(self.http.clone(), model.clone(), context, options, tx));
+        zycode_core::panic_scope::spawn(run(
+            self.http.clone(),
+            model.clone(),
+            context,
+            options,
+            tx,
+        ));
         Box::pin(http::receiver_stream(rx))
     }
 }

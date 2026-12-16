@@ -9,10 +9,11 @@ use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 use zycode_core::agent_loop::{BeforeToolCallContext, BeforeToolCallResult, LoopHooks};
+use zycode_core::panic_scope;
 use zycode_core::{
     AgentContext, AgentEvent, AgentEventKind, AgentLoopConfig, ContentBlock, EventSink,
     ExecutionMode, LoopError, Message, StopReason, StreamFn, ThinkingLevel, ToolAnnotations,
-    UserContent, UserMessage, run_agent_loop,
+    ToolRef, UserContent, UserMessage, run_agent_loop,
 };
 use zycode_harness::compaction::{
     CompactionSettings, compact_preparation, estimate_context_tokens, prepare_compaction,
@@ -336,6 +337,9 @@ pub struct Agent {
     /// the counts that the provider gave.
     tokenizers: TokenizerStore,
     provider_counts: Arc<Mutex<ProviderCache>>,
+    /// The tools that the program which embeds the agent adds to every session
+    /// ([`Agent::with_tools`]), after the built-in ones.
+    extra_tools: Vec<ToolRef>,
 }
 
 /// A `pi/session/btw` request that passed its checks and holds its slot.
@@ -591,7 +595,16 @@ impl Agent {
             mode_lock: tokio::sync::Mutex::new(()),
             tokenizers,
             provider_counts: Arc::new(Mutex::new(ProviderCache::default())),
+            extra_tools: Vec::new(),
         }
+    }
+
+    /// Add tools to every session of this agent, after the built-in tools and those of
+    /// `pi-goal-x` and `pi-web-access`, before those of the MCP servers. For a program that
+    /// embeds the agent; the tests use it for a tool that panics.
+    pub fn with_tools(mut self, tools: Vec<ToolRef>) -> Self {
+        self.extra_tools = tools;
+        self
     }
 
     fn config(&self) -> AgentConfig {
@@ -1017,7 +1030,7 @@ impl Agent {
     async fn decide_trust(&self, cwd: &Path) -> ProjectTrustDecision {
         let config = self.config();
         let cwd = cwd.to_path_buf();
-        tokio::task::spawn_blocking(move || decide_project_trust(&config, &cwd))
+        zycode_core::panic_scope::spawn_blocking(move || decide_project_trust(&config, &cwd))
             .await
             .unwrap_or_else(|error| {
                 tracing::error!(%error, "deciding about the project failed");
@@ -1041,12 +1054,14 @@ impl Agent {
     async fn session_skills(&self, cwd: &Path, trusted: bool) -> Vec<Skill> {
         let config = self.config();
         let cwd = cwd.to_path_buf();
-        tokio::task::spawn_blocking(move || load_session_skills(&cwd, &config, trusted))
-            .await
-            .unwrap_or_else(|error| {
-                tracing::error!(%error, "loading the skills failed");
-                Vec::new()
-            })
+        zycode_core::panic_scope::spawn_blocking(move || {
+            load_session_skills(&cwd, &config, trusted)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!(%error, "loading the skills failed");
+            Vec::new()
+        })
     }
 
     fn id_taken(&self, id: &str) -> bool {
@@ -1531,7 +1546,7 @@ impl Agent {
                 continue;
             }
             let agent = self.clone();
-            let handle = tokio::spawn(async move {
+            let handle = zycode_core::panic_scope::spawn(async move {
                 // Settled after the notices, as in Python (one task, no wait between): a prompt
                 // that waited for the answer then finds the command list sent, and does not send
                 // it a second time. Also when the task is stopped (a load or close of the
@@ -1660,7 +1675,7 @@ impl Agent {
             let fingerprint = decision.fingerprint.clone().unwrap_or_default();
             let described: Vec<String> = decision.resources.iter().map(|r| r.describe()).collect();
             let path = project.clone();
-            let saved = tokio::task::spawn_blocking(move || {
+            let saved = zycode_core::panic_scope::spawn_blocking(move || {
                 store.remember(&path, &fingerprint, &described)
             })
             .await
@@ -1730,7 +1745,7 @@ impl Agent {
             .collect();
         let events = self.events.clone();
         let state = state.clone();
-        tokio::spawn(async move {
+        zycode_core::panic_scope::spawn(async move {
             // The prompt holds this lock to its end (`idle_event.wait()`).
             let _idle = state.running.lock().await;
             events.emit(EventKind::Queue(QueueUpdate {
@@ -1888,6 +1903,7 @@ impl Agent {
         let mut tools = zycode_tools::coding_tools(&state.cwd);
         tools.extend(state.goal.tools());
         tools.extend(zycode_web::web_tools());
+        tools.extend(self.extra_tools.iter().cloned());
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         let kept = state.system_prompt.lock().await.clone();
         let system_prompt = match kept {
@@ -2025,6 +2041,7 @@ impl Agent {
         let mut tools = zycode_tools::coding_tools(&state.cwd);
         tools.extend(state.goal.tools());
         tools.extend(zycode_web::web_tools());
+        tools.extend(self.extra_tools.iter().cloned());
         tools.extend(state.mcp.tools());
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         let kept = state.system_prompt.lock().await.clone();
@@ -2234,17 +2251,12 @@ impl Agent {
     /// Run a turn that [`Agent::start_prompt`] registered. Every prompt gets an answer: a
     /// panic in the turn is answered with -32603, as Python answers an uncaught error. The
     /// turn's slot is free again when this returns, and also when its future is dropped.
+    /// The turn runs in an agent scope (`panic_scope`).
     pub async fn run_turn(self: &Arc<Self>, turn: Turn) -> Result<acp::PromptResponse, RpcError> {
-        use futures::FutureExt;
-        std::panic::AssertUnwindSafe(self.run_turn_unguarded(turn))
-            .catch_unwind()
+        panic_scope::catch_future(self.run_turn_unguarded(turn))
             .await
             .unwrap_or_else(|payload| {
-                let text = payload
-                    .downcast_ref::<&str>()
-                    .map(|s| s.to_string())
-                    .or_else(|| payload.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "unknown panic".into());
+                let text = panic_scope::panic_text(payload.as_ref());
                 tracing::error!(%text, "a turn panicked");
                 Err(RpcError::internal(format!("the turn failed: {text}")))
             })
@@ -2331,6 +2343,7 @@ impl Agent {
         let mut tools = zycode_tools::coding_tools_with_limits(&state.cwd, Some(limits_for_call));
         tools.extend(state.goal.tools());
         tools.extend(zycode_web::web_tools());
+        tools.extend(self.extra_tools.iter().cloned());
         tools.extend(state.mcp.tools());
         let tools = AutoOrdered::wrap(tools, &state.auto);
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
@@ -2752,9 +2765,11 @@ impl Agent {
         let cwd = realpath(&state.cwd);
         let mut options = {
             let (cwd, config) = (cwd.clone(), config.clone());
-            tokio::task::spawn_blocking(move || load_prompt_files(&cwd, &config, trusted))
-                .await
-                .map_err(|e| e.to_string())??
+            zycode_core::panic_scope::spawn_blocking(move || {
+                load_prompt_files(&cwd, &config, trusted)
+            })
+            .await
+            .map_err(|e| e.to_string())??
         };
         options.skills = state.skills().as_ref().clone();
         if config.git_enabled && trusted {

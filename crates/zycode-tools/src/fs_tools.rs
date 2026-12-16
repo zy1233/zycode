@@ -258,7 +258,7 @@ impl AgentTool for LsTool {
             return Err(format!("Not a directory: {}", dir.display()));
         }
         let scan_dir = dir.clone();
-        let (results, limit_reached) = tokio::task::spawn_blocking(move || {
+        let (results, limit_reached) = zycode_core::panic_scope::spawn_blocking(move || {
             let mut names: Vec<String> = std::fs::read_dir(&scan_dir)
                 .map_err(|e| format!("Cannot read directory: {e}"))?
                 .filter_map(|e| e.ok())
