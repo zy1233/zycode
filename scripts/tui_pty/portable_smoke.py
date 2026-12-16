@@ -144,7 +144,12 @@ class Run:
         self.term.pump(0.5)
         self.term.send("\r")
         code = self.term.wait_exit(20)
-        result.check("/exit ends zypi with status 0", code == 0, f"status={code}")
+        detail = f"status={code}"
+        if code != 0:
+            # What the screen shows helps to see why (a turn still running, a queued message).
+            lines = [line.rstrip() for line in self.term.text().splitlines() if line.strip()]
+            detail += "\n         screen: " + "\n         screen: ".join(lines[-8:])
+        result.check("/exit ends zypi with status 0", code == 0, detail)
 
 
 @dataclass
@@ -238,6 +243,9 @@ def check_resume(ctx: Context) -> Result:
             # The reply of the new turn: the mock's text below the new message.
             answered = run.term.wait_for(r"again[\s\S]*Hello from mock", 30)
             result.check("a turn after --continue is answered", answered)
+            # Let the turn end before /exit, as in the first run: a message typed while a
+            # turn runs waits in the queue.
+            run.term.pump(1.0)
             run.exit_by_command(result)
     finally:
         env.remove(root)
