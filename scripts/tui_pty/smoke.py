@@ -253,6 +253,11 @@ def main() -> int:
             replayed = term.wait_for(r"Hello from mock", 15)
             show(term, "after resume")
             check("resumed session replays its history", replayed and "again" in term.text())
+            # The model comes with the session's config options, which can reach the status
+            # line a moment after the replayed history: wait for it.
+            deadline = time.monotonic() + 5
+            while "Second model" not in status_line(term) and time.monotonic() < deadline:
+                term.pump(0.1)
             check(
                 "resumed session keeps the chosen model",
                 "Second model" in status_line(term),
