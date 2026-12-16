@@ -148,11 +148,22 @@ class Run:
         self.term.type("/exit")
         self.term.pump(0.5)
         self.term.send("\r")
+        start = time.monotonic()
         code = self.term.wait_exit(20)
+        took = time.monotonic() - start
         detail = f"status={code}"
         if code != 0:
             detail += self.diagnose(code)
         result.check("/exit ends zypi with status 0", code == 0, detail)
+        if code == 0:
+            # Seen on Windows only: some exits take close to 20 s. Report it with the log of
+            # zypi's exit steps, without failing the run, until the cause is known.
+            slow = took > 5
+            result.gap(
+                "/exit ends zypi within 5 s",
+                not slow,
+                f"{took:.1f}s" + (self.diagnose(code) if slow else ""),
+            )
 
     def diagnose(self, code: int | None) -> str:
         """The screen, when zypi ended (if it does within 40 s more) and its debug log's end."""
