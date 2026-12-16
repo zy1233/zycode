@@ -1360,7 +1360,7 @@ fn set_simple_mode_propagates_to_every_agent() {
     let mut agent_b = AgentView::new(
         AgentSession {
             id: id_b,
-            acp_tx: app.acp_tx.clone(),
+            backend: app.backend.clone(),
             session_id: Some("test-session-b".into()),
             models: ModelState::default(),
             state: AgentState::Idle,

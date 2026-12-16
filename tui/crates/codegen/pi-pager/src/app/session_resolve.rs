@@ -17,9 +17,9 @@
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
+use crate::backend::SessionBackend;
 use agent_client_protocol as acp;
 use chrono::{DateTime, Utc};
-use pi_acp_lib::AcpAgentTx;
 
 use super::session_startup::{MaterializedStartup, SessionStartupIntent, require_uuid_session_id};
 use super::session_title_resolve::{is_uuid_shaped, select_by_title, title_miss_hint};
@@ -104,11 +104,11 @@ fn resume(session: &ListedSession, here: &Path) -> MaterializedStartup {
 
 /// Every session of `cwd`, or of every directory when `cwd` is `None`.
 async fn list_all(
-    tx: &AcpAgentTx,
+    backend: &dyn SessionBackend,
     cwd: Option<&Path>,
 ) -> Result<(Vec<ListedSession>, WalkEnd), acp::Error> {
     let mut rows = Vec::new();
-    let end = walk_session_list(tx, cwd, |page| {
+    let end = walk_session_list(backend, cwd, |page| {
         rows.extend(page.sessions.iter().map(ListedSession::from));
         ControlFlow::Continue(())
     })
@@ -118,11 +118,11 @@ async fn list_all(
 
 /// The session with this id, in any directory: pages are read until it shows up.
 async fn find_by_id(
-    tx: &AcpAgentTx,
+    backend: &dyn SessionBackend,
     id: &str,
 ) -> Result<(Option<ListedSession>, WalkEnd), acp::Error> {
     let mut found = None;
-    let end = walk_session_list(tx, None, |page| {
+    let end = walk_session_list(backend, None, |page| {
         match page
             .sessions
             .iter()
@@ -161,7 +161,7 @@ fn cut_note(end: WalkEnd) -> String {
 /// session that does not exist, a title that fits more than one session, or an id that is not
 /// free.
 pub async fn resolve_startup(
-    tx: &AcpAgentTx,
+    backend: &dyn SessionBackend,
     intent: SessionStartupIntent,
     cwd: &Path,
 ) -> anyhow::Result<MaterializedStartup> {
@@ -170,7 +170,7 @@ pub async fn resolve_startup(
         SessionStartupIntent::NewAuto => return Ok(MaterializedStartup::NewAuto),
         SessionStartupIntent::NewWithId { session_id } => {
             require_uuid_session_id(&session_id)?;
-            match find_by_id(tx, &session_id).await {
+            match find_by_id(backend, &session_id).await {
                 Ok((Some(_), _)) => {
                     anyhow::bail!("Session ID {session_id} is already in use.")
                 }
@@ -191,7 +191,7 @@ pub async fn resolve_startup(
             session_id: None,
             most_recent_for_cwd: true,
         } => {
-            let (rows, _end) = list_all(tx, Some(cwd)).await.map_err(list_error)?;
+            let (rows, _end) = list_all(backend, Some(cwd)).await.map_err(list_error)?;
             let Some(latest) = most_recent(&rows) else {
                 anyhow::bail!(
                     "No session found for current directory. \
@@ -204,7 +204,7 @@ pub async fn resolve_startup(
             session_id: Some(arg),
             ..
         } if is_uuid_shaped(&arg) => {
-            let (found, end) = find_by_id(tx, &arg).await.map_err(list_error)?;
+            let (found, end) = find_by_id(backend, &arg).await.map_err(list_error)?;
             let Some(session) = found else {
                 anyhow::bail!("Session does not exist: {arg}{}", cut_note(end));
             };
@@ -214,7 +214,7 @@ pub async fn resolve_startup(
             session_id: Some(arg),
             ..
         } => {
-            let (rows, end) = list_all(tx, Some(cwd)).await.map_err(list_error)?;
+            let (rows, end) = list_all(backend, Some(cwd)).await.map_err(list_error)?;
             let Some(session) = select_by_title(&arg, &rows)? else {
                 anyhow::bail!(
                     "Session does not exist: {}{}",

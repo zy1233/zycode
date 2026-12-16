@@ -305,7 +305,7 @@ pub(in crate::app::dispatch) fn dispatch_new_session_inner_with_id(
     let agent = AgentView::new(
         AgentSession {
             id: agent_id,
-            acp_tx: app.acp_tx.clone(),
+            backend: app.backend.clone(),
             session_id: None,
             models: app.models.clone(),
             state: AgentState::Idle,
@@ -591,7 +591,7 @@ pub(in crate::app::dispatch) fn dispatch_new_worktree_session(
     let mut agent = AgentView::new(
         AgentSession {
             id: agent_id,
-            acp_tx: app.acp_tx.clone(),
+            backend: app.backend.clone(),
             session_id: None,
             models: app.models.clone(),
             state: AgentState::Idle,

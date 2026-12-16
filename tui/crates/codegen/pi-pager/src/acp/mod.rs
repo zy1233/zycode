@@ -29,9 +29,10 @@ pub use pi_telemetry::startup::{AgentKind, Owner, StartupOutcome, StartupPhase, 
 use anyhow::Result;
 use tokio_util::sync::CancellationToken;
 
+use crate::backend::{Backend, SessionBackend};
 use crate::client_identity::{PAGER_CLIENT_TYPE, PAGER_CLIENT_VERSION};
 use agent_client_protocol as acp;
-use pi_acp_lib::{AcpAgentTx, AcpClientRx, acp_send};
+use pi_acp_lib::{AcpAgentTx, AcpClientRx};
 use pi_shell::agent::auth_method::AuthMethodKind;
 use pi_shell::agent::config::Config as AgentConfig;
 use pi_shell::sampling::types::ReasoningEffort;
@@ -65,8 +66,10 @@ pub enum AuthStartMode {
 
 /// Result of connecting to an agent.
 pub struct AcpConnection {
-    /// Send requests to the agent.
+    /// The ACP channel of the agent process (the stdio bridge).
     pub tx: AcpAgentTx,
+    /// Send requests to the agent: an [`crate::backend::ExternalAcpBackend`] on `tx`.
+    pub backend: Backend,
     /// Receive notifications from the agent.
     pub rx: AcpClientRx,
     /// Available models and current selection.
@@ -208,6 +211,7 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
     let spawned = spawn::spawn_agent_process(agent_config, cancel).await?;
     let auth_manager = spawned.auth_manager.clone();
     let (tx, rx) = (spawned.channel.tx, spawned.channel.rx);
+    let backend = Backend::from(tx.clone());
 
     startup::enter(StartupPhase::AcpInitialize);
     let (
@@ -218,7 +222,7 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
         available_commands,
         cancel_rewind_enabled,
         pi_capabilities,
-    ) = match initialize(&tx, &flags).await {
+    ) = match initialize(&*backend, &flags).await {
         Ok(initialized) => initialized,
         // What `initialize` saw is a closed channel; the bridge knows why it closed.
         Err(error) => {
@@ -235,7 +239,7 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
     startup::enter(StartupPhase::EagerAuth);
     let (needs_login, login_label, login_method_id, auth_start_mode, auth_meta) =
         bounded_eager_auth(
-            &tx,
+            &*backend,
             &auth_methods,
             default_auth_method_id.as_ref(),
             needs_login,
@@ -247,6 +251,7 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
 
     Ok(AcpConnection {
         tx,
+        backend,
         rx,
         models,
         is_grok_shell,
@@ -340,7 +345,7 @@ pub fn parse_default_auth_method_id(meta: Option<&acp::Meta>) -> Option<acp::Aut
 
 /// Send InitializeRequest and parse the response.
 async fn initialize(
-    tx: &AcpAgentTx,
+    backend: &dyn SessionBackend,
     flags: &ConnectFlags,
 ) -> Result<(
     ModelState,
@@ -362,7 +367,7 @@ async fn initialize(
         )
         .meta(build_initialize_meta(flags).as_object().cloned());
 
-    let resp: acp::InitializeResponse = acp_send(req, tx).await?;
+    let resp: acp::InitializeResponse = backend.initialize(req).await?;
 
     // Check if this is a grok-shell agent
     let is_grok_shell = resp
@@ -508,7 +513,7 @@ pub fn find_interactive_login_method(
 ///
 /// Returns `(needs_login, login_label, login_method_id, auth_start_mode, auth_meta)`.
 async fn eager_auth_or_login_fallback(
-    tx: &AcpAgentTx,
+    backend: &dyn SessionBackend,
     auth_methods: &[acp::AuthMethod],
     default_auth_method_id: Option<&acp::AuthMethodId>,
     needs_login: bool,
@@ -536,7 +541,7 @@ async fn eager_auth_or_login_fallback(
             None,
         );
     }
-    match authenticate(tx, auth_methods, default_auth_method_id).await {
+    match authenticate(backend, auth_methods, default_auth_method_id).await {
         Ok(meta) => (
             needs_login,
             login_label,
@@ -563,7 +568,7 @@ async fn eager_auth_or_login_fallback(
 /// so a hung agent cannot gate the first draw. On timeout the inputs pass
 /// through unchanged and the agent finishes authentication in the background.
 async fn bounded_eager_auth(
-    tx: &AcpAgentTx,
+    backend: &dyn SessionBackend,
     auth_methods: &[acp::AuthMethod],
     default_auth_method_id: Option<&acp::AuthMethodId>,
     needs_login: bool,
@@ -580,7 +585,7 @@ async fn bounded_eager_auth(
     match tokio::time::timeout(
         pi_shell::http::STARTUP_AUTH_REFRESH_TIMEOUT,
         eager_auth_or_login_fallback(
-            tx,
+            backend,
             auth_methods,
             default_auth_method_id,
             needs_login,
@@ -611,7 +616,7 @@ async fn bounded_eager_auth(
 /// Returns the response `meta` (contains `team_name`, etc.) so callers can
 /// propagate it to the UI.
 async fn authenticate(
-    tx: &AcpAgentTx,
+    backend: &dyn SessionBackend,
     auth_methods: &[acp::AuthMethod],
     default_auth_method_id: Option<&acp::AuthMethodId>,
 ) -> Result<Option<serde_json::Value>> {
@@ -629,8 +634,9 @@ async fn authenticate(
         })),
     );
 
-    let resp: acp::AuthenticateResponse =
-        acp_send(acp::AuthenticateRequest::new(method_id), tx).await?;
+    let resp: acp::AuthenticateResponse = backend
+        .authenticate(acp::AuthenticateRequest::new(method_id))
+        .await?;
     Ok(resp.meta.map(serde_json::Value::Object))
 }
 

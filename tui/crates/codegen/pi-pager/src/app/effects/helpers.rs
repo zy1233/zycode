@@ -2,7 +2,7 @@
 use std::path::Path;
 use agent_client_protocol as acp;
 use tokio::task::JoinSet;
-use pi_acp_lib::{AcpAgentTx, acp_send};
+use crate::backend::Backend;
 use super::actions::{PermissionModePersist, TaskResult};
 use crate::acp::model_state::MODEL_CONFIG_ID_META_KEY;
 use crate::acp::session_list::walk_session_list;
@@ -21,19 +21,14 @@ const SESSION_RPC_SLACK: std::time::Duration = std::time::Duration::from_secs(50
 pub(super) fn session_rpc_timeout() -> std::time::Duration {
     SESSION_RPC_FLOOR.max(pi_workspace::envrc::loader_budget() + SESSION_RPC_SLACK)
 }
-/// `acp_send` bounded by [`session_rpc_timeout`]; on expiry, an error naming
+/// A request bounded by [`session_rpc_timeout`]; on expiry, an error naming
 /// `action` instead of an eternal spinner.
-pub(super) async fn acp_send_bounded<R, T>(
-    request: T,
-    tx: &tokio::sync::mpsc::UnboundedSender<R>,
+pub(super) async fn bounded<T>(
+    request: impl std::future::Future<Output = Result<T, acp::Error>>,
     action: &str,
-) -> Result<T::Response, acp::Error>
-where
-    T: pi_acp_lib::AcpRequest,
-    R: From<pi_acp_lib::AcpArgs<T>> + std::fmt::Debug,
-{
+) -> Result<T, acp::Error> {
     let timeout = session_rpc_timeout();
-    match tokio::time::timeout(timeout, acp_send(request, tx)).await {
+    match tokio::time::timeout(timeout, request).await {
         Ok(result) => result,
         Err(_elapsed) => {
             Err(
@@ -560,11 +555,11 @@ pub(super) fn session_picker_entries_from_acp(
 /// [`walk_session_list`]; the pages read before a cut are shown. An error on any page is the
 /// error of the whole fill: a list that silently stops half way would hide sessions.
 pub(super) async fn fetch_session_list(
-    tx: &AcpAgentTx,
+    tx: &Backend,
     cwd: &Path,
 ) -> Result<Vec<crate::app::app_view::SessionPickerEntry>, acp::Error> {
     let mut entries = Vec::new();
-    walk_session_list(tx, Some(cwd), |page| {
+    walk_session_list(&**tx, Some(cwd), |page| {
         entries.extend(session_picker_entries_from_acp(page));
         std::ops::ControlFlow::Continue(())
     })
@@ -572,17 +567,17 @@ pub(super) async fn fetch_session_list(
     Ok(entries)
 }
 
-pub(super) async fn send_logout(_tx: &AcpAgentTx) {}
+pub(super) async fn send_logout(_tx: &Backend) {}
 
 /// Best-effort auth cancel: stops the shell's device/loopback wait so a
 /// later login is single-flight. Errors are ignored — UI already left
 /// `Authenticating`. `request_seq` scopes the cancel to the abandoned attempt.
-pub(super) async fn send_auth_cancel(_tx: &AcpAgentTx, _request_seq: u64) -> TaskResult {
+pub(super) async fn send_auth_cancel(_tx: &Backend, _request_seq: u64) -> TaskResult {
     TaskResult::AuthCancelComplete
 }
 
 pub(super) async fn send_authenticate(
-    tx: &AcpAgentTx,
+    tx: &Backend,
     request_seq: u64,
     method_id: acp::AuthMethodId,
     use_oauth: bool,
@@ -596,7 +591,7 @@ pub(super) async fn send_authenticate(
         meta["force_interactive"] = serde_json::json!(true);
     }
     let req = acp::AuthenticateRequest::new(method_id).meta(meta.as_object().cloned());
-    match acp_send(req, tx).await {
+    match tx.authenticate(req).await {
         Ok(resp) => {
             ulog::info("auth completed", None, None);
             TaskResult::AuthComplete {
@@ -981,7 +976,7 @@ pub(crate) async fn persist_permission_mode_and_notify(
     canonical: &'static str,
     session_id: Option<acp::SessionId>,
     persist: PermissionModePersist,
-    tx: AcpAgentTx,
+    tx: Backend,
 ) -> TaskResult {
     let enabled = canonical == "always-approve";
     let auto_mode = canonical == "auto";
@@ -993,18 +988,12 @@ pub(crate) async fn persist_permission_mode_and_notify(
     let disk_outcome: Result<(), String> = disk_result.map_err(|e| e.to_string());
     if should_send_yolo_acp_notification(&disk_outcome, persist) && session_id.is_some()
     {
-        let params = serde_json::json!({
-            "yolo_mode": enabled,
-            "auto_mode": auto_mode,
-            "permission_mode": config_str,
-        });
-        let notification = acp::ExtNotification::new(
-            "pi/yolo_mode_changed",
-            serde_json::value::to_raw_value(&params)
-                .expect("serialize yolo_mode_changed params")
-                .into(),
-        );
-        if let Err(e) = acp_send(notification, &tx).await {
+        let change = crate::backend::PermissionModeChanged {
+            yolo_mode: enabled,
+            auto_mode,
+            permission_mode: config_str.to_string(),
+        };
+        if let Err(e) = tx.permission_mode_changed(change).await {
             tracing::warn!("Failed to send yolo_mode_changed notification: {e}");
         }
     }

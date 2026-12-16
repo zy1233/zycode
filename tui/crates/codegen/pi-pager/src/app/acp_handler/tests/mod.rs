@@ -14,7 +14,7 @@ pub(super) fn make_session(session_id: Option<&str>) -> AgentSession {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     AgentSession {
         id: AgentId(0),
-        acp_tx: tx,
+        backend: tx.into(),
         session_id: session_id.map(acp::SessionId::new),
         models: ModelState::default(),
         state: AgentState::Idle,

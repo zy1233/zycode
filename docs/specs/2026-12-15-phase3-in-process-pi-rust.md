@@ -270,6 +270,14 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 
 `DaemonClientBackend`（`zypi attach`，路线图 Phase 3 交付第 3 项）现在代码里没有；排在 W5 之后，单独设计。
 
+#### 6.3.1 W1 的结果（2026-12-16）
+
+- `pi-pager` 的新模块 `backend`：`SessionBackend` trait、`Backend`（`Arc<dyn SessionBackend>`，视图与任务共享）与 `ExternalAcpBackend`。trait 的方法用 ACP 类型与 `pi_acp_lib` 的扩展类型（`steer`、`/btw`、上下文、删除会话、权限模式），错误是 ACP 错误，所以 `pi-pager` 对所有后端用同一种错误处理。只有 `ExternalAcpBackend` 把扩展请求变成 `ExtRequest` 与 `ExtNotification`；W2 的进程内后端不编码 JSON。
+- `pi-pager` 发给 agent 的请求都经过 `Backend`：`effects`（创建、加载、列表、提示、取消、模式、模型、配置项、`steer`、`/btw`、上下文、删除、登录、权限模式）、`acp/mod.rs` 的 `initialize` 与登录、`session/list` 的分页、启动时的会话解析。`AppView` 与 `AgentSession` 的 `acp_tx` 改为 `backend`（`AgentSession` 的那个以前没有人读）。`AcpConnection` 保留 `tx`（端到端测试用它），并加 `backend`。
+- 这一步不动的：agent 发给 `pi-pager` 的消息（会话更新、权限问题、文件与终端请求）仍经 `AcpClientRx`；W2 为进程内后端加事件路径与 `Lagged` 时的快照重建。`zypi export` 的回放（`export_cmd/replay.rs`）有自己的 agent 与通道，没有改。
+- 线上不变：`pi/session/delete`、`pi/yolo_mode_changed`、`/btw` 取消的参数与以前一样，3 个单元测试比较线上形式。只有不会发生的路径变了：扩展参数或回答的 JSON 编码失败时，错误文本现在是 ACP 内部错误的文本。
+- 检查：`tui_baseline.py check` 全部门禁通过（依赖图 941 个包，与以前一样；`async-trait` 已在图里；警告 0）；`pi-pager` 单测 5282 个通过（含 4 个新测试）；Python agent 端到端 19 个通过；`scripts/tui_pty/`：`smoke` 23/23、`resume_matrix` 16/16、`exit_matrix` 12/12、`print_exit` 4/4，`mode_probe` 的表与 README 描述的一样。
+
 ### 6.4 按 4 个批次替换旧支持层（W2 之后）
 
 | 批次 | 替换 | 现在的用处 | 要先定的 |

@@ -102,7 +102,7 @@ fn dispatch_load_session_ungated(
     let agent = AgentView::new(
         AgentSession {
             id: agent_id,
-            acp_tx: app.acp_tx.clone(),
+            backend: app.backend.clone(),
             session_id: Some(acp_session_id),
             models: app.models.clone(),
             state: AgentState::Idle,

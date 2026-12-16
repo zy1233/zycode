@@ -9,7 +9,7 @@ pub fn make_agent_view(session_id: Option<&str>, cwd: &str) -> crate::app::agent
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let session = AgentSession {
         id: AgentId(0),
-        acp_tx: tx,
+        backend: tx.into(),
         session_id: session_id.map(agent_client_protocol::SessionId::new),
         models: crate::acp::model_state::ModelState::default(),
         state: AgentState::Idle,

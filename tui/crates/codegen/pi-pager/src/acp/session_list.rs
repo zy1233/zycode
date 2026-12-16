@@ -9,8 +9,8 @@ use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::path::Path;
 
+use crate::backend::SessionBackend;
 use agent_client_protocol as acp;
-use pi_acp_lib::{AcpAgentTx, acp_send};
 
 /// How many `session/list` pages one walk follows. The Python agent's pages hold 50 sessions, so
 /// this is 5000 of them: more than a picker can use, and a bound on an agent that never stops
@@ -38,7 +38,7 @@ pub(crate) enum WalkEnd {
 /// last two give [`WalkEnd::Cut`] and a warning in the log. An error on any page is the error of
 /// the whole walk: a list that silently stops half way would hide sessions.
 pub(crate) async fn walk_session_list(
-    tx: &AcpAgentTx,
+    backend: &dyn SessionBackend,
     cwd: Option<&Path>,
     mut visit: impl FnMut(&acp::ListSessionsResponse) -> ControlFlow<()>,
 ) -> Result<WalkEnd, acp::Error> {
@@ -48,7 +48,7 @@ pub(crate) async fn walk_session_list(
         let request = acp::ListSessionsRequest::default()
             .cwd(cwd.map(Path::to_path_buf))
             .cursor(cursor.take());
-        let resp = acp_send(request, tx).await?;
+        let resp = backend.list_sessions(request).await?;
         if visit(&resp).is_break() {
             return Ok(WalkEnd::Stopped);
         }

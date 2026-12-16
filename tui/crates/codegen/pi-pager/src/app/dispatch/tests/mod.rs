@@ -58,7 +58,7 @@ fn test_app() -> AppView {
         current_ui: pi_shell::agent::config::UiConfig::default(),
         cwd: PathBuf::from("/tmp"),
         cwd_has_git_ancestor: false,
-        acp_tx: tx,
+        backend: tx.into(),
         scratch: crate::scrollback::render::ScratchBuffer::new(),
         cursor: crate::render::draw::CursorState::new(),
         pending_action: None,
@@ -212,7 +212,7 @@ fn test_app() -> AppView {
 fn make_test_agent_session(app: &AppView, id: AgentId, sid: &str) -> AgentSession {
     AgentSession {
         id,
-        acp_tx: app.acp_tx.clone(),
+        backend: app.backend.clone(),
         session_id: Some(sid.to_string().into()),
         models: ModelState::default(),
         state: AgentState::Idle,
@@ -319,7 +319,7 @@ fn insert_placeholder_agent(app: &mut AppView, id: AgentId) {
     let mut agent = AgentView::new(
         AgentSession {
             id,
-            acp_tx: app.acp_tx.clone(),
+            backend: app.backend.clone(),
             session_id: Some("placeholder".into()),
             models: ModelState::default(),
             state: AgentState::Idle,

@@ -256,6 +256,7 @@ impl Traffic {
 /// A connected agent plus the loop that plays the client's side of the conversation.
 struct Live {
     tx: AcpAgentTx,
+    backend: pi_pager::backend::Backend,
     cancel: CancellationToken,
     bridge: Option<std::thread::JoinHandle<anyhow::Result<()>>>,
     traffic: Arc<Traffic>,
@@ -283,6 +284,7 @@ impl Live {
         ));
         Live {
             tx: connection.tx.clone(),
+            backend: connection.backend.clone(),
             cancel: connection.cancel.clone(),
             bridge: connection.bridge_thread.take(),
             traffic,
@@ -676,7 +678,7 @@ async fn continue_and_resume_are_resolved_by_asking_the_agent() {
     // session of the other directory.
     let (id, original_cwd, title) = resumed(
         resolve_startup(
-            &live.tx,
+            &*live.backend,
             SessionStartupIntent::Resume {
                 session_id: None,
                 most_recent_for_cwd: true,
@@ -693,7 +695,7 @@ async fn continue_and_resume_are_resolved_by_asking_the_agent() {
     // `--continue` in a directory without sessions.
     let empty = tempfile::tempdir().unwrap();
     let error = resolve_startup(
-        &live.tx,
+        &*live.backend,
         SessionStartupIntent::Resume {
             session_id: None,
             most_recent_for_cwd: true,
@@ -706,7 +708,7 @@ async fn continue_and_resume_are_resolved_by_asking_the_agent() {
 
     // `--resume <id>` from another directory: the session's own directory is what it loads in.
     let (id, original_cwd, _) = resumed(
-        resolve_startup(&live.tx, resume_intent(&recent.to_string()), &here(&other))
+        resolve_startup(&*live.backend, resume_intent(&recent.to_string()), &here(&other))
             .await
             .expect("--resume <id>"),
     );
@@ -716,12 +718,12 @@ async fn continue_and_resume_are_resolved_by_asking_the_agent() {
     // `--resume <title>`: the title is the first message with its white space collapsed, matched
     // without regard to letter case, in this directory.
     let (id, ..) = resumed(
-        resolve_startup(&live.tx, resume_intent("second topic"), &here(&work))
+        resolve_startup(&*live.backend, resume_intent("second topic"), &here(&work))
             .await
             .expect("--resume <title>"),
     );
     assert_eq!(id, recent.to_string());
-    let error = resolve_startup(&live.tx, resume_intent("second topic"), &here(&other))
+    let error = resolve_startup(&*live.backend, resume_intent("second topic"), &here(&other))
         .await
         .expect_err("titles are matched per directory");
     assert!(
@@ -731,7 +733,7 @@ async fn continue_and_resume_are_resolved_by_asking_the_agent() {
 
     // An id that no session has: an error before any terminal exists, and it names the id.
     let unknown = uuid::Uuid::new_v4().to_string();
-    let error = resolve_startup(&live.tx, resume_intent(&unknown), &here(&work))
+    let error = resolve_startup(&*live.backend, resume_intent(&unknown), &here(&work))
         .await
         .expect_err("an unknown id");
     assert!(error.to_string().contains(&unknown), "{error:#}");
@@ -752,7 +754,7 @@ async fn a_title_two_sessions_share_is_ambiguous() {
     let two = new_session(&live.tx, work.path()).await.session_id;
     prompt(&live.tx, &two, "Hello").await;
 
-    let error = resolve_startup(&live.tx, resume_intent("hello"), work.path())
+    let error = resolve_startup(&*live.backend, resume_intent("hello"), work.path())
         .await
         .expect_err("two sessions have that title");
     let message = error.to_string();
@@ -785,11 +787,11 @@ async fn a_session_id_is_checked_against_the_agents_sessions() {
     let existing = new_session(&live.tx, work.path()).await.session_id;
     prompt(&live.tx, &existing, "hello").await;
 
-    let error = resolve_startup(&live.tx, new_with_id(&existing.to_string()), work.path())
+    let error = resolve_startup(&*live.backend, new_with_id(&existing.to_string()), work.path())
         .await
         .expect_err("the id is in use");
     assert!(error.to_string().contains("is already in use"), "{error:#}");
-    let error = resolve_startup(&live.tx, new_with_id("my-run-1"), work.path())
+    let error = resolve_startup(&*live.backend, new_with_id("my-run-1"), work.path())
         .await
         .expect_err("not a UUID");
     assert!(
@@ -798,7 +800,7 @@ async fn a_session_id_is_checked_against_the_agents_sessions() {
     );
 
     let fresh = uuid::Uuid::new_v4().to_string();
-    match resolve_startup(&live.tx, new_with_id(&fresh), work.path())
+    match resolve_startup(&*live.backend, new_with_id(&fresh), work.path())
         .await
         .expect("a free id")
     {
@@ -821,7 +823,7 @@ async fn a_session_id_is_checked_against_the_agents_sessions() {
 
     // With its first message the session is saved, and the check of the pager finds the id too.
     prompt(&live.tx, &created.session_id, "hello").await;
-    let error = resolve_startup(&live.tx, new_with_id(&fresh), work.path())
+    let error = resolve_startup(&*live.backend, new_with_id(&fresh), work.path())
         .await
         .expect_err("the id is in use now");
     assert!(error.to_string().contains("is already in use"), "{error:#}");

@@ -87,6 +87,7 @@ pi-ratatui-inline = { workspace = true }
 # ACP
 agent-client-protocol = { workspace = true }
 pi-acp-lib = { workspace = true }
+async-trait = { workspace = true }
 # Crash-recovery registry of open TUI sessions.
 pi-active-sessions = { workspace = true }
 pi-config = { workspace = true }

@@ -20,7 +20,7 @@ use helpers::*;
 use std::path::Path;
 use agent_client_protocol as acp;
 use tokio::task::JoinSet;
-use pi_acp_lib::{AcpAgentTx, acp_send};
+use crate::backend::Backend;
 use pi_telemetry::startup::{self, StartupPhase};
 use actions::{
     ClipboardPasteTarget, Effect, ProbedAttachment, 
@@ -45,7 +45,7 @@ fn apply_permission_mode_override(
 pub(crate) fn execute(
     effect: Effect,
     tasks: &mut JoinSet<TaskResult>,
-    acp_tx: &AcpAgentTx,
+    backend: &Backend,
     cwd: &Path,
     session_flags: &SessionFlags,
 ) -> (bool, EffectMeta) {
@@ -90,7 +90,7 @@ pub(crate) fn execute(
                 });
         }
         Effect::Logout => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks
                 .spawn(async move {
                     send_logout(&tx).await;
@@ -98,11 +98,11 @@ pub(crate) fn execute(
                 });
         }
         Effect::CancelAuth { request_seq } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks.spawn(async move { send_auth_cancel(&tx, request_seq).await });
         }
         Effect::SwitchAccount { request_seq, method_id, use_oauth } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             let abort_handle = tasks
                 .spawn(async move {
                     send_logout(&tx).await;
@@ -118,7 +118,7 @@ pub(crate) fn execute(
             permission_mode_override,
             preferred_session_id,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             // No `mcp_servers` on the request: the Python agent connects to none (plan 1.P4), so
             // what the project and the user's other tools configure (`.mcp.json`,
             // `~/.claude.json`, Cursor's `mcp.json`) is not sent to a process that would drop it.
@@ -140,10 +140,10 @@ pub(crate) fn execute(
                     let _phase = startup::phase_scope(StartupPhase::SessionCreate);
                     ulog::info("session.create.start", None, None);
                     let create_start = std::time::Instant::now();
-                    let result = helpers::acp_send_bounded(
-                            acp::NewSessionRequest::new(session_cwd.clone())
-                                .meta(meta),
-                            &tx,
+                    let result = helpers::bounded(
+                            tx.new_session(
+                                acp::NewSessionRequest::new(session_cwd.clone()).meta(meta),
+                            ),
                             "Session creation",
                         )
                         .await;
@@ -204,7 +204,7 @@ pub(crate) fn execute(
             });
         }
         Effect::LoadSession { agent_id, session_id, session_cwd } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             let meta = session_flags.to_meta();
             let cwd = session_cwd.unwrap_or_else(|| cwd.to_path_buf());
             // No `mcp_servers`, as in `CreateSession`.
@@ -214,13 +214,14 @@ pub(crate) fn execute(
                     let _phase = startup::phase_scope(StartupPhase::SessionCreate);
                     ulog::info("session.load.start", Some(&acp_session_id.0), None);
                     let load_started = std::time::Instant::now();
-                    let result = helpers::acp_send_bounded(
-                            acp::LoadSessionRequest::new(
-                                    acp_session_id.clone(),
-                                    cwd.clone(),
-                                )
-                                .meta(meta.clone()),
-                            &tx,
+                    let result = helpers::bounded(
+                            tx.load_session(
+                                acp::LoadSessionRequest::new(
+                                        acp_session_id.clone(),
+                                        cwd.clone(),
+                                    )
+                                    .meta(meta.clone()),
+                            ),
                             "Session loading",
                         )
                         .await;
@@ -280,7 +281,7 @@ pub(crate) fn execute(
                 });
         }
         Effect::FetchSessionList { seq } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             let cwd = cwd.to_path_buf();
             tasks
                 .spawn(async move {
@@ -301,7 +302,7 @@ pub(crate) fn execute(
             prompt_id,
             skill_token_ranges,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             let screen_mode = session_flags.screen_mode_label;
             let is_api_key_auth = session_flags.is_api_key_auth;
             tasks
@@ -325,7 +326,7 @@ pub(crate) fn execute(
                                 .as_object()
                                 .cloned(),
                         );
-                    let result = acp_send(req, &tx).await;
+                    let result = tx.prompt(req).await;
                     let send_elapsed_ms = send_start.elapsed().as_millis() as u64;
                     ulog::info(
                         "prompt.acp_send.done",
@@ -354,7 +355,7 @@ pub(crate) fn execute(
                 });
         }
         Effect::SendPromptBlocks { agent_id, session_id, blocks, prompt_id } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             let screen_mode = session_flags.screen_mode_label;
             let is_api_key_auth = session_flags.is_api_key_auth;
             tasks
@@ -374,7 +375,7 @@ pub(crate) fn execute(
                     let meta = prompt_request_meta(&prompt_id, screen_mode);
                     let req = acp::PromptRequest::new(session_id.clone(), blocks)
                         .meta(meta.as_object().cloned());
-                    let result = acp_send(req, &tx).await;
+                    let result = tx.prompt(req).await;
                     let send_elapsed_ms = send_start.elapsed().as_millis() as u64;
                     ulog::info(
                         "prompt.acp_send.done",
@@ -403,7 +404,7 @@ pub(crate) fn execute(
                 });
         }
         Effect::SendBashCommand { agent_id, session_id, command, prompt_id } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             let screen_mode = session_flags.screen_mode_label;
             let is_api_key_auth = session_flags.is_api_key_auth;
             tasks
@@ -436,7 +437,7 @@ pub(crate) fn execute(
                                 .as_object()
                                 .cloned(),
                         );
-                    let result = acp_send(req, &tx).await;
+                    let result = tx.prompt(req).await;
                     let send_elapsed_ms = send_start.elapsed().as_millis() as u64;
                     ulog::info(
                         "prompt.acp_send.done",
@@ -469,7 +470,7 @@ pub(crate) fn execute(
             trigger,
             rewind_prompt_id,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             let trigger_str = trigger.map(|t| t.as_wire_str());
             tasks
                 .spawn(async move {
@@ -496,7 +497,7 @@ pub(crate) fn execute(
                     }
                     let req = acp::CancelNotification::new(session_id.clone())
                         .meta(meta.as_object().cloned());
-                    let result = acp_send(req, &tx).await;
+                    let result = tx.cancel(req).await;
                     ulog::info(
                         "cancel.acp_send.done",
                         Some(&session_id.0),
@@ -514,11 +515,11 @@ pub(crate) fn execute(
                 });
         }
         Effect::SetSessionMode { session_id, mode_id } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks
                 .spawn(async move {
                     let req = acp::SetSessionModeRequest::new(session_id, mode_id);
-                    if let Err(e) = acp_send(req, &tx).await {
+                    if let Err(e) = tx.set_session_mode(req).await {
                         tracing::warn!("Failed to set session mode: {e}");
                     }
                     TaskResult::CancelComplete
@@ -532,7 +533,7 @@ pub(crate) fn execute(
             prev_model_id,
             config_option_id,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks
                 .spawn(async move {
                     let meta = effort
@@ -558,7 +559,7 @@ pub(crate) fn execute(
                                     &*model_id.0,
                                 )
                                 .meta(meta);
-                            acp_send(req, &tx).await.map(|_| ())
+                            tx.set_session_config_option(req).await.map(|_| ())
                         }
                         None => {
                             let req = acp::SetSessionModelRequest::new(
@@ -566,7 +567,7 @@ pub(crate) fn execute(
                                     model_id.clone(),
                                 )
                                 .meta(meta);
-                            acp_send(req, &tx).await.map(|_| ())
+                            tx.set_session_model(req).await.map(|_| ())
                         }
                     };
                     let result = sent
@@ -713,7 +714,7 @@ pub(crate) fn execute(
                 });
         }
         Effect::PersistPermissionMode { canonical, session_id, persist } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks
                 .spawn(
                     persist_permission_mode_and_notify(
@@ -750,7 +751,7 @@ pub(crate) fn execute(
             use_oauth,
             force_interactive,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             let abort_handle = tasks
                 .spawn(async move {
                     send_authenticate(
@@ -788,25 +789,15 @@ pub(crate) fn execute(
             cwd,
             after,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks.spawn(async move {
-                let payload = serde_json::json!({
-                    "sessionId": session_id.clone(),
-                    "cwd": cwd.clone(),
-                    "source": source.clone(),
-                });
-                let ext = match serde_json::value::to_raw_value(&payload) {
-                    Ok(raw) => acp::ExtRequest::new("pi/session/delete", raw.into()),
-                    Err(error) => {
-                        return TaskResult::DeleteSessionFailed {
-                            source,
-                            session_id,
-                            error: sanitize_user_error(&error.to_string()),
-                        };
-                    }
+                let req = crate::backend::DeleteSessionRequest {
+                    session_id: session_id.clone(),
+                    cwd,
+                    source: source.clone(),
                 };
-                match acp_send(ext, &tx).await {
-                    Ok(_) => {
+                match tx.delete_session(req).await {
+                    Ok(()) => {
                         forget_session_cache(&session_id).await;
                         TaskResult::DeleteSessionComplete {
                             source,
@@ -829,33 +820,17 @@ pub(crate) fn execute(
             prompt_blocks,
             display_text,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks.spawn(async move {
                 let req = pi_acp_lib::extensions::steer::SteerSessionRequest {
                     session_id: session_id.0.to_string(),
                     prompt: prompt_blocks,
                     steer_id: Some(steer_id.clone()),
                 };
-                let ext = match serde_json::value::to_raw_value(&req) {
-                    Ok(raw) => acp::ExtRequest::new(
-                        pi_acp_lib::extensions::steer::STEER_METHOD,
-                        raw.into(),
-                    ),
-                    Err(error) => {
-                        return TaskResult::SteerSessionComplete {
-                            agent_id,
-                            steer_id,
-                            display_text,
-                            result: Err(sanitize_user_error(&error.to_string())),
-                        };
-                    }
-                };
-                let result = match acp_send(ext, &tx).await {
-                    Ok(resp) => serde_json::to_value(&resp)
-                        .and_then(serde_json::from_value::<pi_acp_lib::extensions::steer::SteerSessionResponse>)
-                        .map_err(|e| sanitize_user_error(&e.to_string())),
-                    Err(error) => Err(sanitize_user_error(&error.to_string())),
-                };
+                let result = tx
+                    .steer(req)
+                    .await
+                    .map_err(|error| sanitize_user_error(&error.to_string()));
                 TaskResult::SteerSessionComplete {
                     agent_id,
                     steer_id,
@@ -871,7 +846,7 @@ pub(crate) fn execute(
             question,
             history,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks.spawn(async move {
                 let req = pi_acp_lib::extensions::btw::BtwRequest {
                     session_id: session_id.0.to_string(),
@@ -879,24 +854,10 @@ pub(crate) fn execute(
                     prompt: vec![acp::ContentBlock::Text(acp::TextContent::new(question))],
                     history,
                 };
-                let ext = match serde_json::value::to_raw_value(&req) {
-                    Ok(raw) => {
-                        acp::ExtRequest::new(pi_acp_lib::extensions::btw::BTW_METHOD, raw.into())
-                    }
-                    Err(error) => {
-                        return TaskResult::BtwComplete {
-                            agent_id,
-                            btw_id,
-                            result: Err(sanitize_user_error(&error.to_string())),
-                        };
-                    }
-                };
-                let result = match acp_send(ext, &tx).await {
-                    Ok(resp) => serde_json::to_value(&resp)
-                        .and_then(serde_json::from_value::<pi_acp_lib::extensions::btw::BtwResponse>)
-                        .map_err(|e| sanitize_user_error(&e.to_string())),
-                    Err(error) => Err(sanitize_user_error(&error.to_string())),
-                };
+                let result = tx
+                    .btw(req)
+                    .await
+                    .map_err(|error| sanitize_user_error(&error.to_string()));
                 TaskResult::BtwComplete {
                     agent_id,
                     btw_id,
@@ -905,19 +866,13 @@ pub(crate) fn execute(
             });
         }
         Effect::CancelBtw { session_id, btw_id } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks.spawn(async move {
                 let req = pi_acp_lib::extensions::btw::BtwCancelRequest {
                     session_id: session_id.0.to_string(),
                     btw_id,
                 };
-                if let Ok(raw) = serde_json::value::to_raw_value(&req) {
-                    let ext = acp::ExtRequest::new(
-                        pi_acp_lib::extensions::btw::BTW_CANCEL_METHOD,
-                        raw.into(),
-                    );
-                    let _ = acp_send(ext, &tx).await;
-                }
+                let _ = tx.btw_cancel(req).await;
                 TaskResult::BtwCancelComplete
             });
         }
@@ -926,30 +881,17 @@ pub(crate) fn execute(
             session_id,
             exact,
         } => {
-            let tx = acp_tx.clone();
+            let tx = backend.clone();
             tasks.spawn(async move {
                 let req = pi_acp_lib::extensions::context::ContextBreakdownRequest {
                     session_id: session_id.0.to_string(),
                     count: exact
                         .then(|| pi_acp_lib::extensions::context::COUNT_PROVIDER.to_string()),
                 };
-                let result = match serde_json::value::to_raw_value(&req) {
-                    Ok(raw) => {
-                        let ext = acp::ExtRequest::new(
-                            pi_acp_lib::extensions::context::CONTEXT_METHOD,
-                            raw.into(),
-                        );
-                        match acp_send(ext, &tx).await {
-                            Ok(resp) => serde_json::to_value(&resp)
-                                .and_then(serde_json::from_value::<
-                                    pi_acp_lib::extensions::context::ContextBreakdownResponse,
-                                >)
-                                .map_err(|e| sanitize_user_error(&e.to_string())),
-                            Err(error) => Err(sanitize_user_error(&error.to_string())),
-                        }
-                    }
-                    Err(error) => Err(sanitize_user_error(&error.to_string())),
-                };
+                let result = tx
+                    .context_breakdown(req)
+                    .await
+                    .map_err(|error| sanitize_user_error(&error.to_string()));
                 TaskResult::ContextBreakdownFetched { agent_id, result }
             });
         }

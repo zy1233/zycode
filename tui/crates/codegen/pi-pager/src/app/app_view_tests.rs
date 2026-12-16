@@ -101,7 +101,7 @@ pub(crate) fn test_app() -> AppView {
         status_line: Default::default(),
         cwd: std::path::PathBuf::from("/tmp"),
         cwd_has_git_ancestor: false,
-        acp_tx: tx,
+        backend: tx.into(),
         scratch: crate::scrollback::render::ScratchBuffer::new(),
         cursor: CursorState::new(),
         pending_action: None,
@@ -246,7 +246,7 @@ pub(crate) fn test_app_with_agent() -> AppView {
     let mut agent = AgentView::new(
         AgentSession {
             id,
-            acp_tx: app.acp_tx.clone(),
+            backend: app.backend.clone(),
             session_id: Some("test-session".into()),
             models: ModelState::default(),
             state: AgentState::Idle,

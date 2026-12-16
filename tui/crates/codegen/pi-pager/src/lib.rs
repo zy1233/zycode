@@ -3,6 +3,7 @@
 //! A clean-room implementation built on the v3 pager rendering engine.
 pub mod acp;
 pub(crate) mod actions;
+pub mod backend;
 pub mod app;
 pub mod brand;
 pub mod client_identity;

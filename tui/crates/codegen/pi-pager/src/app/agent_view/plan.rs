@@ -744,7 +744,7 @@ mod plan_chip_tests {
         AgentView::new(
             AgentSession {
                 id: AgentId(0),
-                acp_tx: tx,
+                backend: tx.into(),
                 session_id: None,
                 models: ModelState::default(),
                 state: AgentState::Idle,

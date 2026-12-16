@@ -724,7 +724,7 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
     let materialized = match bounded_resolve(
         &cancel,
         connect_ui_timeout,
-        session_resolve::resolve_startup(&connection.tx, intent, &startup_cwd),
+        session_resolve::resolve_startup(&*connection.backend, intent, &startup_cwd),
     )
     .await
     {

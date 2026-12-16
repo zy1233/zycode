@@ -908,7 +908,7 @@ pub(crate) async fn run(
     crate::unified_log::info("pager started", None, None);
     pi_telemetry::startup::enter(pi_telemetry::startup::StartupPhase::AppInit);
     let mut app = AppView::new(
-        connection.tx,
+        connection.backend,
         connection.models,
         connection.available_commands,
     );
@@ -3394,7 +3394,7 @@ fn process_effects(
 ) -> bool {
     let flags = session_flags_for_effects(app);
     for eff in effs {
-        let (quit, meta) = effects::execute(eff, tasks, &app.acp_tx, &app.cwd, &flags);
+        let (quit, meta) = effects::execute(eff, tasks, &app.backend, &app.cwd, &flags);
         // Install auth abort handle if the current auth state still matches.
         if let Some((seq, abort_handle)) = meta.auth_abort_handle
             && let super::app_view::AuthState::Authenticating {
@@ -3565,7 +3565,7 @@ mod tests {
         app.default_yolo = true;
         app.current_ui.permission_mode = Some("always-approve".into());
         let (acp_tx, mut acp_rx) = tokio::sync::mpsc::unbounded_channel();
-        app.acp_tx = acp_tx;
+        app.backend = acp_tx.into();
         let create_effects = dispatch::dispatch(Action::NewSession, &mut app);
         let mode_effects = dispatch::dispatch(
             Action::SetPermissionMode(crate::app::actions::PermissionModeKind::Auto),
@@ -3662,7 +3662,7 @@ mod tests {
     async fn welcome_paste_preserves_create_and_forwarded_prompt() {
         let mut app = crate::app::app_view::tests::test_app();
         let (acp_tx, mut acp_rx) = tokio::sync::mpsc::unbounded_channel();
-        app.acp_tx = acp_tx;
+        app.backend = acp_tx.into();
         let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel();
         drop(input_tx);
         let mut tasks = JoinSet::new();
@@ -3700,7 +3700,7 @@ mod tests {
             },
         );
         let (acp_tx, _acp_rx) = tokio::sync::mpsc::unbounded_channel();
-        app.acp_tx = acp_tx;
+        app.backend = acp_tx.into();
         let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel();
         let _ = input_tx.send(press(KeyCode::Char('b')));
         let _ = input_tx.send(press(KeyCode::Char('c')));

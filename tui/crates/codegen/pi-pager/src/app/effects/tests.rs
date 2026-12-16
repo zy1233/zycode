@@ -634,7 +634,7 @@ async fn persist_permission_mode_acp_notification_fires_once_on_best_effort() {
             "always-approve",
             session_id,
             PermissionModePersist::BestEffort,
-            tx,
+            tx.into(),
         )
         .await;
     tokio::task::yield_now().await;
@@ -669,7 +669,7 @@ async fn persist_permission_mode_acp_notification_gated_on_disk_for_with_rollbac
             "always-approve",
             session_id,
             PermissionModePersist::WithRollback("ask"),
-            tx,
+            tx.into(),
         )
         .await;
     tokio::task::yield_now().await;
@@ -705,7 +705,7 @@ async fn persist_permission_mode_no_session_id_suppresses_acp() {
             "always-approve",
             None,
             PermissionModePersist::BestEffort,
-            tx,
+            tx.into(),
         )
         .await;
     tokio::task::yield_now().await;
@@ -728,7 +728,7 @@ async fn persist_permission_mode_best_effort_failure_returns_dedicated_variant()
             "always-approve",
             None,
             PermissionModePersist::BestEffort,
-            tx,
+            tx.into(),
         )
         .await;
     match result {
@@ -979,7 +979,7 @@ async fn fetch_session_list_uses_standard_session_list() {
     execute(
         Effect::FetchSessionList { seq: 8 },
         &mut tasks,
-        &tx,
+        &tx.clone().into(),
         Path::new("."),
         &SessionFlags::default(),
     );
@@ -1019,7 +1019,7 @@ async fn session_new_and_load_send_no_mcp_servers() {
             preferred_session_id: None,
         },
         &mut tasks,
-        &tx,
+        &tx.clone().into(),
         project.path(),
         &SessionFlags::default(),
     );
@@ -1030,7 +1030,7 @@ async fn session_new_and_load_send_no_mcp_servers() {
             session_cwd: Some(project.path().to_path_buf()),
         },
         &mut tasks,
-        &tx,
+        &tx.clone().into(),
         project.path(),
         &SessionFlags::default(),
     );
@@ -1097,7 +1097,7 @@ async fn run_fetch_session_list(tx: &pi_acp_lib::AcpAgentTx, seq: u64) -> TaskRe
     execute(
         Effect::FetchSessionList { seq },
         &mut tasks,
-        tx,
+        &tx.clone().into(),
         Path::new("/work"),
         &SessionFlags::default(),
     );
@@ -1207,7 +1207,7 @@ async fn fetch_session_list_echoes_seq_on_error() {
     execute(
         Effect::FetchSessionList { seq: 9 },
         &mut tasks,
-        &tx,
+        &tx.clone().into(),
         Path::new("."),
         &SessionFlags::default(),
     );
@@ -1242,7 +1242,7 @@ async fn fetch_session_list_ignores_kind_facet_filter() {
             seq: 1,
         },
         &mut tasks,
-        &tx,
+        &tx.clone().into(),
         Path::new("."),
         &SessionFlags::default(),
     );
@@ -1709,7 +1709,7 @@ fn delete_session_removes_the_pager_cache_after_the_agent_confirms() {
                         after: AfterSessionDelete::Stay,
                     },
                     &mut tasks,
-                    &tx,
+                    &tx.clone().into(),
                     Path::new("."),
                     &SessionFlags::default(),
                 );

@@ -8,7 +8,6 @@ use crate::acp::tracker::{AcpUpdateTracker, TurnActivity};
 use crate::scrollback::EntryId;
 use crate::scrollback::state::ScrollbackState;
 use agent_client_protocol as acp;
-use pi_acp_lib::AcpAgentTx;
 use pi_shell::sampling::types::ReasoningEffort;
 use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
@@ -236,7 +235,8 @@ pub fn remember_prompt(list: &mut Vec<String>, text: &str) {
 /// the tracker directly.
 pub struct AgentSession {
     pub id: AgentId,
-    pub acp_tx: AcpAgentTx,
+    /// Where this session's requests go.
+    pub backend: crate::backend::Backend,
     pub session_id: Option<acp::SessionId>,
     pub models: ModelState,
     pub state: AgentState,
@@ -661,7 +661,7 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         AgentSession {
             id: AgentId(0),
-            acp_tx: tx,
+            backend: tx.into(),
             session_id: None,
             models: ModelState::default(),
             state: AgentState::Idle,

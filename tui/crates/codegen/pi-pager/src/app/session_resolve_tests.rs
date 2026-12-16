@@ -2,7 +2,7 @@
 //! `tests/python_agent_e2e.rs`.
 
 use super::*;
-use pi_acp_lib::AcpAgentMessage;
+use pi_acp_lib::{AcpAgentMessage, AcpAgentTx};
 use std::sync::{Arc, Mutex};
 
 const A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -75,7 +75,12 @@ async fn resolve(
     tx: &AcpAgentTx,
     intent: SessionStartupIntent,
 ) -> anyhow::Result<MaterializedStartup> {
-    resolve_startup(tx, intent, Path::new(WORK)).await
+    resolve_startup(
+        &*crate::backend::Backend::from(tx.clone()),
+        intent,
+        Path::new(WORK),
+    )
+    .await
 }
 
 fn resume_id(id: &str) -> SessionStartupIntent {

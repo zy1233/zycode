@@ -20,7 +20,6 @@ use crate::views::welcome::WelcomePromptFocus;
 use agent_client_protocol as acp;
 use crossterm::event::{Event, KeyCode, KeyEventKind};
 use indexmap::IndexMap;
-use pi_acp_lib::AcpAgentTx;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -463,8 +462,8 @@ pub struct AppView {
     /// Whether the cwd is inside a git repository (any ancestor has `.git`).
     /// Pre-computed at startup so dispatch stays free of filesystem I/O.
     pub cwd_has_git_ancestor: bool,
-    /// ACP channel for sending requests (shared resource, cloned into agents).
-    pub acp_tx: AcpAgentTx,
+    /// Where requests to the agent go (shared resource, cloned into agents).
+    pub backend: crate::backend::Backend,
     /// Reusable scratch buffer for rendering.
     pub scratch: ScratchBuffer,
     /// Cursor state for blink-preserving cursor management.
@@ -1015,7 +1014,7 @@ impl AppView {
     }
     /// Create a new AppView with the given ACP connection details.
     pub fn new(
-        acp_tx: AcpAgentTx,
+        backend: impl Into<crate::backend::Backend>,
         models: ModelState,
         bootstrap_acp_commands: Vec<agent_client_protocol::AvailableCommand>,
     ) -> Self {
@@ -1040,7 +1039,7 @@ impl AppView {
             cwd_has_git_ancestor: std::env::current_dir()
                 .ok()
                 .is_some_and(|c| c.ancestors().any(|p| p.join(".git").exists())),
-            acp_tx,
+            backend: backend.into(),
             scratch: ScratchBuffer::new(),
             cursor: CursorState::new(),
             pending_action: None,

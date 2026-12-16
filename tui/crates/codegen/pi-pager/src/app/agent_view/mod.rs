@@ -1837,7 +1837,7 @@ pub(crate) mod test_fixtures {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut session = AgentSession {
             id: AgentId(0),
-            acp_tx: tx,
+            backend: tx.into(),
             session_id: Some(acp::SessionId::new("test-session")),
             models: ModelState::default(),
             state: AgentState::TurnRunning,
@@ -1878,7 +1878,7 @@ pub(crate) mod test_fixtures {
         AgentView::new(
             AgentSession {
                 id: AgentId(0),
-                acp_tx: tx,
+                backend: tx.into(),
                 session_id: None,
                 models: ModelState::default(),
                 state: AgentState::Idle,
@@ -2401,7 +2401,7 @@ pub(crate) fn test_agent_view(session_id: Option<&str>, cwd: std::path::PathBuf)
     AgentView::new(
         crate::app::agent::AgentSession {
             id: crate::app::agent::AgentId(0),
-            acp_tx: tx,
+            backend: tx.into(),
             session_id: session_id.map(agent_client_protocol::SessionId::new),
             models: crate::acp::model_state::ModelState::default(),
             state: crate::app::agent::AgentState::Idle,
