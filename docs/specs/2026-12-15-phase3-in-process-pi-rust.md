@@ -265,7 +265,7 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 | W1 | `pi-pager` 抽出 `SessionBackend` trait（路线图 §4.3），现有 ACP 代码包成 `ExternalAcpBackend`；行为不变 | `tui-ci` 与 `scripts/tui_pty/` 全绿 |
 | W2 | `InProcessPiRustBackend`：`tui/` 以 path 依赖 `crates/`；`Lagged` 时调 `snapshot_session()` 重建；P3 的 hook 接上 S5 的标记。**用户 2026-12-16 改了计划**：进程内直接成为 `pi-rust` 引擎的默认方式，替换 ACP 子进程；开关 `ZYCODE_AGENT_TRANSPORT=acp`（或 `agent.toml` 的 `[agent] transport = "acp"`）改回 ACP 子进程 | RM-6 `Lagged` 单测；agent panic 只结束一轮，TUI panic 照旧结束进程；`graph.max_nodes` 有意抬高并写明原因 |
 | W3 | 门禁（Q2）：`tui/crates` 里只有接线模块能引用 `zycode_*`；`no_callers` 保持；`session_disk_reads` 照旧；`zycode-*` 的 `tracing` 事件不进本地日志文件，或证明不含密钥与请求头。已做，见 §6.3.3 | 新门禁在 `tui-ci` 里跑 |
-| W4 | 平台验收（路线图 §5.2）：Linux 进程内模式全量 `scripts/tui_pty/`；macOS PTY 冒烟；Windows ConPTY 冒烟与手工清单 | 三端通过 |
+| W4 | 平台验收（路线图 §5.2）：Linux 进程内模式全量 `scripts/tui_pty/`；macOS PTY 冒烟；Windows ConPTY 冒烟与手工清单。见 §6.3.4 | 三端通过 |
 | W5 | ~~进程内成为 `pi-rust` 引擎的默认方式。何时切换，由用户定~~ 已在 W2 做（用户 2026-12-16：“直接改成默认行为替换acp子进程，允许开关启用acp”）。剩下的：W4 三端验收后，决定 ACP 开关留多久 | 用户定 |
 
 `DaemonClientBackend`（`zypi attach`，路线图 Phase 3 交付第 3 项）现在代码里没有；排在 W4 之后，单独设计。
@@ -328,7 +328,38 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 - 可能带密钥的只有 URL：模型端点（用户的 `base_url` 可以写 `user:key@host` 或 `?key=`），以及请求失败的文本（`reqwest` 的错误里有 URL）。`zycode_llm::http::text_for_log` 与 `url_for_log` 去掉 URL 的用户名、密码、query 与 fragment，保留 scheme、host 与路径；`openai.rs` 的两个 WARN 与 `http.rs` 的重试 DEBUG 用它们。给用户看的错误文本不变。4 个测试在 `crates/zycode-llm/tests/log_redaction.rs`。
 - 留下的、不是密钥但属于用户内容的：服务商的错误回答（最多 2000 个字符，OpenAI 等自己会遮住 key）、`response_schema` 不是 JSON 时模型回答的前 200 个字符、panic 的文本。它们只在 WARN 以上进窗格，只在调试日志打开时进磁盘。
 
-还没有做的：W4（三端 PTY 验收，进程内的一组）。
+还没有做的：W4（三端 PTY 验收，进程内的一组）。已做，见 §6.3.4。
+
+#### 6.3.4 W4 的结果（2026-12-16）
+
+Linux：`scripts/tui_pty/` 的脚本加了 `--agent in-process`（默认仍是 `python`）。进程内的一组用 `ZYCODE_ENGINE=rust`、`ZYCODE_AGENT_TRANSPORT=in-process`、mock 模型（`PI_USE_MOCK=1`）与 `PI_TEST_TOOL_CALL`。
+
+| 脚本 | 进程内 | 说明 |
+|---|---|---|
+| `smoke.py` | 20/20 | 不能有 agent 子进程，不能写 agent 的 stderr 日志 |
+| `exit_matrix.py` | 10/12 | 两个 `kill -9`（会话首进程、shell 的作业）留下工具的进程，见下面的缺口 |
+| `resume_matrix.py` | 16/16 | |
+| `mode_probe.py` | 与 Python agent 同一张表（16 行） | `[auto] classifier` 写进 `agent.toml` |
+| `net_audit.py` | `--mock` 13/13，`--mock --no-network` 13/13 | 进程内时 `zypi` 就是 agent；真实模型时阳性对照查 `zypi` |
+| `status_line_probe.py` | 2/2 | 只跑没有状态代理的两次（代理是 Python agent） |
+| `print_exit.py`、`flags_probe.py`、`settings_probe.py` | 不适用 | `-p` 总是用 Python agent；后两个读 `zypi` 与 agent 之间的 ACP 线，进程内没有这条线 |
+
+Python agent 的回归：`smoke.py` 23/23，`exit_matrix.py` 12/12，`mode_probe.py` 的表不变，`net_audit.py --mock` 13/13。
+
+进程内的运行找到两个问题，都在这一步修了：
+
+1. **回合结束的提示在回答上面**（`smoke.py`，3 次中 3 次）。`prompt` 的回答比它之前的事件先到 `pi-pager` 的事件循环，所以“Worked for …”画在“Hello from mock”上面。修法：`InProcessPiRustBackend::settled`。会产生事件的调用（`prompt`、新建与加载会话、模式、模型、配置项）返回前，把“已发出的最后一个事件序号”交给泵；泵把这个序号之前的事件都交给 `pi-pager` 后，再等 `pi-pager` 处理完（取回全部 256 个背压许可），才放行回答。错误也等。单测 `a_prompt_answers_after_the_pager_has_handled_its_events`（慢的 `pi-pager`，3 轮）。修后 4 次中 4 次通过。
+2. **退出 `zypi` 后 bash 工具的进程还在**（`exit_matrix.py`，12 种中 10 种）。进程内时，`zypi` 退出就丢掉这一轮的任务；工具的 future 没有再被轮询，它的取消与超时分支不会运行，`ProcessTreeKiller` 随 future 一起丢掉，子进程继续运行。修法：`zycode-tools` 的 bash 工具在命令结束前持有 `KillOnDrop`，future 被丢掉时杀掉整个进程树（Unix 的进程组，Windows 的 Job Object）。单测 `a_dropped_call_kills_its_tree`。修后 12 种中 10 种通过。
+
+macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_term.py`）。Linux 与 macOS 用 POSIX pty，Windows 用 ConPTY（`pywinpty`），进程用 `psutil` 查，不读 `/proc`。检查：启动（没有 agent 子进程）、一轮与状态栏的模型名、`/exit`（状态 0，不留进程）、`--continue`、未知的 `--resume`（状态 1）、权限问题与 Allow once、一轮运行 `bash` 时的 Ctrl-C（命令结束，`zypi` 继续）、Ctrl-Q 两次与 SIGTERM（Windows 是 TerminateProcess；`zypi` 与命令都结束）、硬结束（`hard-kill`）；`--print` 加上 `zypi -p`。Linux 上进程内全部通过，`--agent python` 的对照也全部通过。`tui-ci.yml` 在三端跑它：新任务 `macos`（macos-15，编译 `zypi`，装 Python agent 以跑 `-p`）；`windows` 任务在单测之后跑；`test` 任务跑它与 `smoke.py --agent in-process`。`scripts/tui_pty/**` 的改动现在也触发 TUI CI。Windows 只有人能看的部分（中文输入法、真彩色、改变窗口大小、剪贴板）在 `docs/specs/2026-12-16-phase3-windows-manual-checklist.md`，发布前由人做一次。
+
+缺口：硬结束（`kill -9`）。ACP 子进程方式下，`zypi` 死后 agent 子进程看到 stdin 关闭，自己结束工具的进程。进程内时没有进程留下来做这件事：Linux 与 macOS 上工具的进程组继续运行（`exit_matrix.py` 的两个 `kill-9`，`portable_smoke.py` 的 `hard-kill` 报 `GAP`，不算失败）。Windows 上没有这个缺口：Job Object 设了 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`，`zypi` 的句柄关闭时 Job 结束全部进程。可选的做法（由用户定）：
+
+- A：接受，并写进文档。`kill -9` 是少见的操作，留下的进程是用户的命令。
+- B：Linux 上工具的子进程设 `PR_SET_PDEATHSIG`（只管直接子进程，而且是相对启动它的线程，要一个专用的启动线程）；macOS 没有对应的机制。
+- C：一个小的看守进程：`zypi` 启动它，把工具的进程组告诉它；它与 `zypi` 之间的管道关闭时，它杀掉这些进程组（Linux 与 macOS 都能用）。
+
+还没有做的：macOS 与 Windows 的 CI 结果（PR 的 CI 跑）；Windows 手工清单（要人做）；上面缺口的决定。
 
 ### 6.4 按 4 个批次替换旧支持层（W2 之后）
 

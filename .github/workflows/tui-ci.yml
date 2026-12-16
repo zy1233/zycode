@@ -20,6 +20,8 @@ on:
       - "tests/conformance/home-dir-vectors.json"
       - "scripts/tui_baseline.py"
       - "scripts/tui_baseline.toml"
+      # The PTY smoke tests that the jobs run (Phase 3 W4).
+      - "scripts/tui_pty/**"
       - ".github/workflows/tui-ci.yml"
   pull_request:
     paths:
@@ -29,6 +31,8 @@ on:
       - "tests/conformance/home-dir-vectors.json"
       - "scripts/tui_baseline.py"
       - "scripts/tui_baseline.toml"
+      # The PTY smoke tests that the jobs run (Phase 3 W4).
+      - "scripts/tui_pty/**"
       - ".github/workflows/tui-ci.yml"
   workflow_dispatch:
     inputs:
@@ -188,6 +192,15 @@ jobs:
           SANDBOX_E2E_REQUIRE_ENFORCEMENT: "1"
         run: python scripts/tui_baseline.py test --out tui-baseline
 
+      # Phase 3, W4: zypi with pi-rust inside it under a pty. portable_smoke.py is the check that
+      # the macOS and Windows jobs run too; smoke.py goes deeper (sessions, logs, /proc).
+      - name: Build zypi and run the PTY smoke tests (in-process pi-rust)
+        run: |
+          (cd tui && cargo build -p pi-pager-bin)
+          python -m pip install pyte psutil
+          python scripts/tui_pty/portable_smoke.py --zypi tui/target/debug/zypi --python "$(command -v python)" --print
+          python scripts/tui_pty/smoke.py --zypi tui/target/debug/zypi --python "$(command -v python)" --agent in-process
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -262,6 +275,78 @@ jobs:
       - name: Unit tests (pi-pager-render, pi-pager)
         working-directory: tui
         run: cargo nextest run --lib --no-fail-fast -p pi-pager-render -p pi-pager
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Phase 3, W4: the zypi just built, with pi-rust inside it, under a ConPTY (pywinpty).
+      # Start, a turn, a permission question, Ctrl-C, Ctrl-Q, the end of the process and its
+      # exit codes (scripts/tui_pty/portable_smoke.py). What only a person can check (Chinese IME,
+      # true colour, a window resize, the clipboard) is in docs/specs/
+      # 2026-12-16-phase3-windows-manual-checklist.md.
+      - name: ConPTY smoke test (in-process pi-rust)
+        run: |
+          python -m pip install pyte psutil pywinpty
+          python scripts/tui_pty/portable_smoke.py --zypi tui/target/debug/zypi.exe
+
+  macos:
+    name: Build zypi + PTY smoke (macOS arm64)
+    # Phase 3, W4 (roadmap section 5.2): zypi with pi-rust inside it under a macOS pty. The deep
+    # scripts of scripts/tui_pty/ read /proc and run on Linux only; portable_smoke.py finds
+    # processes with psutil instead. `--print` adds `zypi -p`, which uses the Python agent.
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Rust toolchain (pinned by tui/rust-toolchain.toml)
+        working-directory: tui
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc --version --verbose
+
+      # The same step as in the job `check` (see the comment there).
+      - name: Keep only the pinned Rust toolchain
+        working-directory: tui
+        run: |
+          pinned="$(basename "$(rustc --print sysroot)")"
+          rustup default "$pinned"
+          for t in $(rustup toolchain list --quiet); do
+            [ "$t" = "$pinned" ] || rustup toolchain uninstall "$t" || echo "::warning::could not uninstall the Rust toolchain $t"
+          done
+          rustup toolchain list
+
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "28.x"
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tui
+          shared-key: tui-macos-arm64-smoke
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build zypi
+        working-directory: tui
+        run: |
+          cargo build -p pi-pager-bin
+          target/debug/zypi --version
+
+      - name: Install the Python agent (for zypi -p) and the test tools
+        run: |
+          pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli" -e "./packages/pi-web-access" -e "./packages/pi-goal-x" -e "./packages/pi-dynamic-workflows"
+          python -m pip install pyte psutil
+
+      - name: PTY smoke test (in-process pi-rust)
+        run: python scripts/tui_pty/portable_smoke.py --zypi tui/target/debug/zypi --python "$(command -v python)" --print
 
   release-baseline:
     name: Release build baseline (Linux x86_64)

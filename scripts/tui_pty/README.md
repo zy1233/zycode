@@ -3,7 +3,27 @@
 Drivers that run the real `zypi` binary under a pseudo-terminal (a [pyte](https://pypi.org/project/pyte/)
 screen reads what it draws) and look at the process tree it leaves. They are the Linux counterpart of
 the macOS PTY runs in `docs/PLAN/archive/PLAN-RUST-AGENT-RUNTIME-REMOVAL-EXECUTION-LOG.md` (sections 10.7 and 10.10). They need
-a built `zypi`, so they are not part of `pytest` or CI.
+a built `zypi`, so they are not part of `pytest`. CI (`tui-ci.yml`) runs `portable_smoke.py` on Linux, macOS and
+Windows, and `smoke.py --agent in-process` on Linux.
+
+## Which agent: `--agent`
+
+Since Phase 3 (W2) a plain `zypi` runs pi-rust inside its own process; the Python agent is a child process over
+ACP only when it is chosen. The scripts were written for the Python agent, and that stays their default.
+`--agent in-process` runs the same checks against pi-rust inside zypi (`ZYCODE_ENGINE=rust`,
+`ZYCODE_AGENT_TRANSPORT=in-process`, mock model with `PI_USE_MOCK=1`, tool calls with `PI_TEST_TOOL_CALL`):
+
+| Script | `--agent in-process` | Result (2026-12-16, Linux) |
+|--------|----------------------|----------------------------|
+| `smoke.py` | yes: no agent process and no agent stderr log may appear | 20/20 |
+| `exit_matrix.py` | yes: `--always-approve`, the mock calls `bash`; no agent process to watch | 10/12: `kill -9` of zypi (both launch styles) leaves the tool running (spec of Phase 3, section W4) |
+| `resume_matrix.py` | yes | 16/16 |
+| `mode_probe.py` | yes: `[auto] classifier` in `agent.toml` | the same table as the Python agent (16 rows) |
+| `net_audit.py` | yes: zypi is the agent, so in a real run the positive control is on zypi | `--mock` 13/13, `--mock --no-network` 13/13 |
+| `status_line_probe.py` | yes: only the two runs with no status proxy (the proxy is a Python agent) | 2/2 |
+| `portable_smoke.py` | the default (`--agent python` is the control) | 10 runs, all checks pass |
+| `print_exit.py` | no: `zypi -p` always uses the Python agent | |
+| `flags_probe.py`, `settings_probe.py` | no: they read the ACP wire between zypi and the agent, and an in-process agent has none | |
 
 | Script | What it checks |
 |--------|----------------|
@@ -16,9 +36,11 @@ a built `zypi`, so they are not part of `pytest` or CI.
 | `status_line_probe.py` | Whether the status row is drawn from the right facts (`[ui.status_line]`, `type = "command"` and `"builtin"`). The Python agent sends no status, so with the plain agent the row is built from what zypi knows (directory, session id, model): it must be drawn with the model of the session, and a command script must run with a payload that names that model and session and has no number zypi cannot know (a context percentage, a cost). With `status_proxy_agent.py`, which adds a `session_status` message of its own, the row must show the model that message names: this second run shows that a status from the agent is read first. Execution log section 10.14 has the first result (the row stayed empty); section 10.15 has the change |
 
 | `flags_probe.py` | Which command-line flags of the interactive `zypi` change anything for the Python agent (plan 1.P6, decision 8). It runs zypi once without the flag and once with it, in a throw-away home, and prints what is different: the ACP lines zypi sent, the agent's arguments and variables, the model, the tools and the system prompt of the LLM call, the label on the prompt box, the files that appeared, or that zypi refused to start (exit status and first line). `NO CHANGE` means that the flag does not reach the agent; a flag that works inside zypi (`--no-alt-screen`) or writes a file (`--debug-file`) shows in `label` and `files`. About 65 flags, about 5 minutes. Judges nothing; `-p` has its own contract (`print_mode.rs`) and is not run |
+| `portable_smoke.py` | The Phase 3 smoke test of every platform (roadmap section 5.2): start (no agent process), a turn and the model on the status bar, `/exit` (status 0, nothing left), `--continue`, `--resume` with an unknown id (status 1), a permission question answered with Allow once, Ctrl-C during a `bash` call (the call ends, zypi runs on), Ctrl-Q twice and SIGTERM (Windows: TerminateProcess) during a call (zypi and the call end); `--print` adds `zypi -p`. It runs through `any_term.py`: a POSIX pty on Linux and macOS, a ConPTY (`pywinpty`) on Windows, and `psutil` for the processes, so it reads no `/proc` |
 | `settings_probe.py` | The same question for the settings page (plan decision 14): the rows that the page offers; the permission question with `remember_tool_approvals` unset, on and off; the row that the cursor is on for each value of `default_selected_permission`; whether `[models].default` is the model of the next start; whether a config file that sets the other settings meant for the old agent changes anything on the wire. Judges nothing |
 
-`pty_term.py` is the driver (`Term`, plus `/proc` helpers); `zypi_env.py` finds the binary and builds
+`pty_term.py` is the driver (`Term`, plus `/proc` helpers); `any_term.py` wraps it for macOS and adds a ConPTY driver for
+Windows (used by `portable_smoke.py` only); `zypi_env.py` finds the binary and builds
 a throw-away home. `status_proxy_agent.py` is a stand-in agent: the Python agent plus a status message of its own.
 `status_line_probe.py` starts it through `PI_AGENT_COMMAND`.
 
@@ -31,7 +53,7 @@ both ways into a log; it starts `context_spy_agent.py`, which is the Python agen
 
 ## Running
 
-Linux only (they use `pty`, `termios` and `/proc`). From the repository root:
+Linux only (they use `pty`, `termios` and `/proc`), except `portable_smoke.py`. From the repository root:
 
 ```bash
 pip install pyte                       # into the interpreter that runs the scripts
@@ -47,6 +69,10 @@ python scripts/tui_pty/flags_probe.py --zypi tui/target/debug/zypi --python .ven
 python scripts/tui_pty/settings_probe.py --zypi tui/target/debug/zypi --python .venv/bin/python   # --list: only the rows
 python scripts/tui_pty/net_audit.py --mock --zypi tui/target/debug/zypi --python .venv/bin/python
 python scripts/tui_pty/net_audit.py --mock --no-network --zypi tui/target/debug/zypi --python .venv/bin/python
+# Any of the above with pi-rust inside zypi in place of the Python agent:
+python scripts/tui_pty/smoke.py --agent in-process --zypi tui/target/debug/zypi --python .venv/bin/python
+# Linux, macOS and Windows (pip install pyte psutil, and pywinpty on Windows):
+python scripts/tui_pty/portable_smoke.py --zypi tui/target/debug/zypi --python .venv/bin/python --print
 # One real turn. The key comes from the environment, never from the command line:
 REAL_LLM_API_KEY=... python scripts/tui_pty/net_audit.py --model-from ~/.zycode/agent.toml \
     --zypi tui/target/debug/zypi --python .venv/bin/python

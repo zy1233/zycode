@@ -961,7 +961,12 @@ mod tests {
         let t = tool(dir.path());
         let pidfile = dir.path().join("pid");
         let command = format!("echo $$ > {}; exec sleep 30", pidfile.display());
-        let call = t.execute("1", json!({"command": command}), CancellationToken::new(), noop());
+        let call = t.execute(
+            "1",
+            json!({"command": command}),
+            CancellationToken::new(),
+            noop(),
+        );
         // Run the call until the command has written its pid, then drop it.
         let pid = tokio::select! {
             _ = call => panic!("the command ended"),
