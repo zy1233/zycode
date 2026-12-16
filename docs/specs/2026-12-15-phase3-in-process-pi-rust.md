@@ -199,6 +199,22 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 | S4 | 双适配器场景测试：同一套场景（提示、工具调用、`steer`、`/btw`、取消、权限含 Auto 与不信任的项目、加载、列表、压缩）经 ACP 适配器与直接调用服务各跑一遍，比较归一化后的事件序列；进 `crates-ci` | 两条路径的事件序列一致 |
 | S5 | agent 的保护范围标记：`guarded`、`run_turn` 等设 task-local 标记；agent 自己 `tokio::spawn` 的任务包起来 | 一个会 panic 的测试工具在服务里变成工具错误，进程不结束 |
 
+#### 6.2.1 S1 的结果（2026-12-16）
+
+- 新 crate `crates/zycode-session`（crates.io 名 `zycode-pi-session`，lib 名 `zycode_session`）。它只放类型与端口，不放实现：
+  - 请求与响应用 ACP 的 schema 类型（`agent-client-protocol-schema` 固定为 `=0.11.4`，与 `zypi` 用的版本相同），从 crate 里以 `acp` 导出。这样 `zypi` 的进程内后端与 ACP 适配器说同一套类型，不用再定义一套。
+  - `BackendEvent { seq, kind }`：`seq` 从 1 开始，每个会话服务一个计数器（`Emitter`）。`EventKind` 有 3 种：`Session`（ACP 的 `session/update`）、`Queue`（`steer` 队列变化）与 `Extension`（`/btw` 这类扩展通知）。
+  - `SessionClient`：一个端口，有 `event()` 与 `request_permission()` 两个方法。计划写的是两个端口（`PermissionPrompter` 加事件流）；合成一个，因为两者总是同一个客户端提供，分开只多一个要同步的对象。
+  - `SessionService`：`new_session`、`prompt`、`cancel`、`steer`。`steer` 的请求、拒绝原因与响应也有类型（`SteerRequest`、`SteerRefusal`、`SteerResponse`）。
+  - `ServiceError`（原 `zycode-acp` 的 `RpcError` 移到这里；`rpc.rs` 里保留同名别名）。
+- `SessionStateSnapshot` 推到 S3，与 `snapshot_session()` 一起做。`zycode-protocol` 已经有 RM-1 的 `SessionStateSnapshot`，S3 时决定用它还是另定。
+- `zycode-acp`：`Agent` 不再直接拿 ACP 连接，改拿 `Emitter`；`AcpClient` 把连接包成 `SessionClient`，`Agent::with_client` 给进程内的客户端用。`service.rs` 的 `PiSessionService` 实现 `SessionService`。`session/new`、`session/prompt`、`session/cancel` 与 `_pi/session/steer` 先把 JSON 读成类型化请求，再调用服务。
+- 线上 JSON 不变：
+  - 读请求是宽松的，与旧代码一样（例如图片没有 `mimeType` 时当作 `image/png`，权限回答读 `optionId` 也读 `option_id`，MCP 服务器配置照旧经 `client_mcp_servers` 读）。
+  - 写事件时 `keep_old_wire` 补回旧输出有、schema 类型会省掉的字段（`tool_call` 的 `kind: "other"` 与 `status: "pending"`），并去掉 schema 类型会多写的 diff `"oldText": null`。
+  - 一个 `session/update` 读不成 schema 类型时，debug 构建 `debug_assert!` 失败（测试会发现），release 构建退回 `Extension`，照旧发原 JSON。
+- 验证：用 mock 模型录了旧程序（main 8a5e21c）6 个场景的线上 JSON（普通提示、工具调用、拒绝权限、bash、`steer`、斜杠命令），新程序在 6 个场景里输出一样（按键排序后比较；对象里键的顺序变了，ACP 不依赖它）。ACP Python 契约测试 54 个对 debug 构建（带 `debug_assert!`）全过。
+
 ### 6.3 接线（`zypi`）
 
 | 步 | 内容 | 退出条件 |
