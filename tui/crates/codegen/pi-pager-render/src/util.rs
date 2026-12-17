@@ -396,11 +396,16 @@ mod tests {
 
     #[test]
     fn system_time_from_instant_reflects_elapsed() {
-        let ten_min_ago = Instant::now() - Duration::from_secs(600);
-        let elapsed = system_time_from_instant(ten_min_ago)
+        // On Windows an `Instant` counts from boot, so on a machine that booted less than ten
+        // minutes ago `Instant::now() - 600 s` panics. Use one minute there.
+        let (earlier, expected) = match Instant::now().checked_sub(Duration::from_secs(600)) {
+            Some(instant) => (instant, "10m"),
+            None => (Instant::now() - Duration::from_secs(60), "1m"),
+        };
+        let elapsed = system_time_from_instant(earlier)
             .elapsed()
             .unwrap_or_default();
-        assert_eq!(format_time_ago(elapsed), "10m");
+        assert_eq!(format_time_ago(elapsed), expected);
     }
 
     #[test]
