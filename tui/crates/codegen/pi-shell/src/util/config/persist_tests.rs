@@ -707,25 +707,6 @@ fn merge_section_models_only_updates_set_fields_preserves_others() {
     assert!(!m.contains_key("session_summary"));
 }
 #[test]
-fn persist_preferred_model_flow_roundtrips_via_load_and_new_from_toml_cfg() {
-    let original = "[models]\ndefault = \"grok-old\"\nweb_search = \"some-search\"\n";
-    let root: TomlValue = toml::from_str(original).unwrap();
-    let mut cfg = load_config_from_toml(&root);
-    cfg.models.default = Some("grok-persisted".to_string());
-    let mut table = if let TomlValue::Table(t) = root {
-        t
-    } else {
-        TomlMap::new()
-    };
-    merge_section(&mut table, "models", &cfg.models);
-    let reloaded_root = TomlValue::Table(table);
-    let reloaded = load_config_from_toml(&reloaded_root);
-    assert_eq!(reloaded.models.default.as_deref(), Some("grok-persisted"));
-    let cfg2 =
-        crate::agent::config::Config::new_from_toml_cfg(&reloaded_root).expect("new_from_toml_cfg");
-    assert_eq!(cfg2.models.default.as_deref(), Some("grok-persisted"));
-}
-#[test]
 fn merge_section_cli_show_tips_writes_under_cli_section() {
     let mut table = TomlMap::new();
     let cfg = crate::agent::config::CliConfig {

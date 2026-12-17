@@ -136,13 +136,6 @@ mod scheduler_background_loops_tests {
     }
 }
 
-/// `[toolset.web_search]` domain keys. Read here from the raw config layers, not
-/// through `ShellToolsetConfig::web_search` (a `SamplerConfig`, which has no such
-/// fields), so they must be exempt from the unrecognized-key scan.
-pub(crate) const WEB_SEARCH_DOMAIN_CONFIG_PATHS: &[&str] = &[
-    "toolset.web_search.allowed_domains",
-    "toolset.web_search.excluded_domains",
-];
 
 #[cfg(test)]
 mod web_search_domains_tests {}

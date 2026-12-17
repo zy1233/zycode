@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pi_config::campaigns::{
     CampaignEntry, filter_active_campaigns, ids_touching_paths, merge_campaign_entries,
 };
-use pi_config::config_override::{PatchPath, patch_touches_any};
+use pi_config::config_override::PatchPath;
 use pi_config::{
     CampaignsState, ConfigLayers, campaigns_state_path, load_dismissed_ids_from_home,
     user_grok_home,
@@ -303,108 +303,14 @@ fn as_string(v: Option<toml::Value>) -> Option<String> {
     v.and_then(|v| v.as_str().map(str::to_owned))
 }
 
-/// Resolved campaign state for one [`CampaignField`] after the overlay.
-struct CampaignFieldValue {
-    /// Effective value (campaign value if it won, else the merged base value).
-    value: Option<toml::Value>,
-    /// Whether an active campaign actually changed the effective value.
-    driven: bool,
-    /// Pre-campaign value to recover to; `Some` only when `driven` and the base had one.
-    recovery: Option<toml::Value>,
-}
 
-/// A config field a campaign may temporarily override until the user sets it.
-/// `apply_campaign_fields` drives every [`CAMPAIGN_FIELDS`] entry, so the resolve
-/// pass is one row here. A field still needs its runtime state, a `persist_*`
-/// writer through [`persist_user_choice`], and any field-specific reaction (e.g.
-/// the model catalog-miss/live-session handling in `agent::models`).
-struct CampaignField {
-    /// Path into the effective config; also the dismiss key shared with the writer.
-    path: PatchPath,
-    /// Store the resolved value, flag, and recovery onto the agent config.
-    store: fn(&mut crate::agent::config::Config, CampaignFieldValue),
-    /// Clear the campaign-driven flag + recovery (value untouched). Used when
-    /// resolution fails so the runtime state is defined (fail closed, matching
-    /// the apply path) instead of stale.
-    reset: fn(&mut crate::agent::config::Config),
-}
 
 /// Path of the `models.default` campaign field, shared by the registry row and
 /// its dismiss writer so the two can't drift.
 const MODELS_DEFAULT_PATH: PatchPath = &["models", "default"];
 
-const CAMPAIGN_FIELDS: &[CampaignField] = &[CampaignField {
-    path: MODELS_DEFAULT_PATH,
-    store: |cfg, r| {
-        cfg.models.default = as_string(r.value);
-        cfg.models.default_is_campaign_driven = r.driven;
-        cfg.models.pre_campaign_default = as_string(r.recovery);
-    },
-    reset: |cfg| {
-        cfg.models.default_is_campaign_driven = false;
-        cfg.models.pre_campaign_default = None;
-    },
-}];
 
-/// Resolve each [`CAMPAIGN_FIELDS`] entry's value, campaign-driven flag, and
-/// recovery value from the campaign overlay and store them onto `cfg`. Pure given
-/// the resolved `base`/`effective`/`active`; the I/O lives in [`sync_campaign_fields`].
-fn apply_campaign_fields(
-    cfg: &mut crate::agent::config::Config,
-    base: &toml::Value,
-    effective: &toml::Value,
-    active: &[CampaignEntry],
-) {
-    for field in CAMPAIGN_FIELDS {
-        let value = read_path(effective, field.path);
-        let base_value = read_path(base, field.path);
-        // A campaign only *drives* a field when it actually changed the effective
-        // value: requirements are re-merged after campaigns, so an admin pin wins
-        // and the campaign patch is a no-op (don't flag it).
-        let driven = value != base_value
-            && active
-                .iter()
-                .any(|e| patch_touches_any(&e.patch, &[field.path]));
-        let recovery = if driven { base_value } else { None };
-        (field.store)(
-            cfg,
-            CampaignFieldValue {
-                value,
-                driven,
-                recovery,
-            },
-        );
-    }
-}
 
-/// Seed the remote cache, set every [`CAMPAIGN_FIELDS`] entry (value + flag +
-/// recovery) from the campaign overlay, then re-apply requirements so admin pins win.
-pub fn sync_campaign_fields(cfg: &mut crate::agent::config::Config) {
-    let remote = remote_campaigns_from_settings(cfg.remote_settings.as_ref());
-    // Seed the process-global cache from the parse we already did (skip on `None`
-    // so a failed fetch can't clobber a previously-seeded cache).
-    if cfg.remote_settings.is_some() {
-        set_remote_campaigns(remote.clone());
-    }
-    let Ok(layers) = ConfigLayers::load() else {
-        // Fail closed like the apply path: leave the field values as loaded but
-        // clear the campaign-driven flags/recovery so they can't go stale (a
-        // stale flag would mislabel a user value as campaign-driven, or vice
-        // versa disarm the live-session guard for a campaign value).
-        tracing::warn!("campaigns: config layer load failed; clearing campaign-driven field state");
-        for field in CAMPAIGN_FIELDS {
-            (field.reset)(cfg);
-        }
-        return;
-    };
-    let dismissed = load_dismissed_ids();
-    let base = layers.effective_config_base();
-    let active = resolve_active_campaigns_from_layers(&layers, &base, &remote, &dismissed);
-    let mut effective = base.clone();
-    layers.apply_campaign_overrides(&mut effective, &active);
-    apply_campaign_fields(cfg, &base, &effective, &active);
-    let _ = crate::config::apply_requirements(cfg);
-}
 
 /// Dismiss any active campaign whose patch touches `path`, then persist the
 /// setting via `update_config`. The single field-keyed chokepoint, so a new
@@ -652,41 +558,6 @@ mod tests {
         assert_eq!(ids, vec!["release".to_string()]);
     }
 
-    /// `apply_campaign_fields` flags a field campaign-driven only when the campaign
-    /// actually changed the effective value: a campaign win sets the flag + recovery,
-    /// but a requirements win (effective == base) does not (and stores no recovery).
-    #[test]
-    fn campaign_field_flags_campaign_win_not_requirements_win() {
-        let active = vec![CampaignEntry {
-            id: "release".into(),
-            patch: models_default_patch("campaign-model"),
-        }];
-        let base: toml::Value = toml::from_str("[models]\ndefault = \"base-model\"\n").unwrap();
-
-        // Campaign won the effective default.
-        let mut cfg = crate::agent::config::Config::default();
-        let won: toml::Value = toml::from_str("[models]\ndefault = \"campaign-model\"\n").unwrap();
-        apply_campaign_fields(&mut cfg, &base, &won, &active);
-        assert_eq!(cfg.models.default.as_deref(), Some("campaign-model"));
-        assert!(cfg.models.default_is_campaign_driven);
-        assert_eq!(
-            cfg.models.pre_campaign_default.as_deref(),
-            Some("base-model")
-        );
-
-        // Requirements re-merge clobbered the campaign back to the base value.
-        let mut cfg = crate::agent::config::Config::default();
-        apply_campaign_fields(&mut cfg, &base, &base, &active);
-        assert_eq!(cfg.models.default.as_deref(), Some("base-model"));
-        assert!(!cfg.models.default_is_campaign_driven);
-        assert_eq!(cfg.models.pre_campaign_default, None);
-
-        // No active campaign touching the field: never driven.
-        let mut cfg = crate::agent::config::Config::default();
-        apply_campaign_fields(&mut cfg, &base, &won, &[]);
-        assert!(!cfg.models.default_is_campaign_driven);
-        assert_eq!(cfg.models.pre_campaign_default, None);
-    }
 
     /// Fix: in leader mode the pager seeds the remote-campaign cache so the
     /// dismiss path (which runs in the pager process) can see remote campaigns.
@@ -810,31 +681,4 @@ mod tests {
         }
     }
 
-    /// Every registry row's `reset` clears the campaign-driven runtime state a
-    /// prior `store` set (used on the resolution-failure path so flags can't go
-    /// stale).
-    #[test]
-    fn campaign_field_reset_clears_driven_state() {
-        let mut cfg = crate::agent::config::Config::default();
-        for field in CAMPAIGN_FIELDS {
-            (field.store)(
-                &mut cfg,
-                CampaignFieldValue {
-                    value: Some(toml::Value::String("campaign-model".into())),
-                    driven: true,
-                    recovery: Some(toml::Value::String("base-model".into())),
-                },
-            );
-        }
-        assert!(cfg.models.default_is_campaign_driven);
-        assert!(cfg.models.pre_campaign_default.is_some());
-
-        for field in CAMPAIGN_FIELDS {
-            (field.reset)(&mut cfg);
-        }
-        assert!(!cfg.models.default_is_campaign_driven);
-        assert_eq!(cfg.models.pre_campaign_default, None);
-        // The field *value* is left as loaded; reset only clears the metadata.
-        assert_eq!(cfg.models.default.as_deref(), Some("campaign-model"));
-    }
 }
