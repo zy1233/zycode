@@ -168,7 +168,7 @@ pub struct OAuth2ProviderConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referrer: Option<String>,
 }
-pub const PI_OAUTH2_ISSUER: &str = "https://auth.x.ai";
+pub(crate) const PI_OAUTH2_ISSUER: &str = "https://auth.x.ai";
 /// Local-dev OAuth2 issuer (accounts-app running on localhost).
 const PI_OAUTH2_LOCAL_ISSUER: &str = "http://localhost:22255";
 const DEFAULT_OAUTH2_REFERRER: &str = "grok-build";
@@ -181,18 +181,12 @@ pub(crate) fn use_local_auth() -> bool {
 }
 /// Returns the active pi OAuth2 issuer: the local-dev issuer when
 /// `GROK_LOCAL_AUTH=1` is set, otherwise the production issuer.
-pub fn pi_oauth2_issuer() -> &'static str {
+pub(crate) fn pi_oauth2_issuer() -> &'static str {
     if use_local_auth() {
         PI_OAUTH2_LOCAL_ISSUER
     } else {
         PI_OAUTH2_ISSUER
     }
-}
-/// Whether `issuer` is a recognised pi OAuth2 issuer (production or local-dev).
-/// Use this instead of comparing to [`PI_OAUTH2_ISSUER`] so local-dev counts as
-/// first-party pi auth.
-pub fn is_pi_oauth2_issuer(issuer: &str) -> bool {
-    issuer == PI_OAUTH2_ISSUER || issuer == PI_OAUTH2_LOCAL_ISSUER
 }
 impl GrokComConfig {
     /// Whether `pi.api_key` auth is disabled. Pinning a team
@@ -212,7 +206,7 @@ impl GrokComConfig {
         matches!(self.preferred_method, Some(PreferredAuthMethod::ApiKey))
     }
     /// The auth.json scope key for this config.
-    pub fn auth_scope(&self) -> String {
+    pub(crate) fn auth_scope(&self) -> String {
         if let Some(ref oidc) = self.oidc {
             format!("{}::{}", oidc.issuer.trim_end_matches('/'), oidc.client_id)
         } else if let Some(ref oauth2) = self.oauth2 {

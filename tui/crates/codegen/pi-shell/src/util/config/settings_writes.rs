@@ -112,29 +112,8 @@ pub async fn set_default_model(value: String) -> Result<()> {
     .await
 }
 
-/// Persist `[privacy].privacy_banner_acked` (RFC 3339 UTC dismiss time).
-pub async fn set_privacy_banner_acked(acked_at_rfc3339: String) -> Result<()> {
-    update_config(|cfg| {
-        cfg.privacy.privacy_banner_acked = Some(acked_at_rfc3339);
-    })
-    .await
-}
 
-/// Persist `[telemetry].trace_upload`.
-pub async fn set_trace_upload(value: bool) -> Result<()> {
-    update_config(|cfg| {
-        cfg.telemetry.trace_upload = Some(value);
-    })
-    .await
-}
 
-/// Persist `[features].feedback_trace_card`.
-pub async fn set_feedback_trace_card(value: bool) -> Result<()> {
-    update_config(|cfg| {
-        cfg.features.feedback_trace_card = Some(value);
-    })
-    .await
-}
 
 /// Persist `[ui].fork_secondary_model` via `update_config`.
 ///
@@ -290,15 +269,6 @@ pub async fn set_default_selected_permission(value: String) -> Result<()> {
     update_config(|cfg| cfg.ui.default_selected_permission = Some(value)).await
 }
 
-/// Persist `[ui].cancel_subagents_on_turn_cancel` via `update_config`.
-/// Canonical values: `ask` (clear / prompt each time), `always_stop`,
-/// `always_continue`.
-pub async fn set_cancel_subagents_on_turn_cancel(value: String) -> Result<()> {
-    update_config(|cfg| {
-        cfg.ui.cancel_subagents_on_turn_cancel = if value == "ask" { None } else { Some(value) };
-    })
-    .await
-}
 
 /// Persist `[ui].screen_mode` (`fullscreen` | `minimal`). Empty clears the key.
 pub async fn set_screen_mode(value: String) -> Result<()> {

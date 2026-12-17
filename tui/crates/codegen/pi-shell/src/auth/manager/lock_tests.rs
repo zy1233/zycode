@@ -217,30 +217,6 @@ fn inodes_do_not_match_after_unlink_and_recreate() {
     assert!(!inodes_match(&file, &lock_path).unwrap());
 }
 
-#[cfg(unix)]
-#[test]
-fn held_guard_reports_not_live_after_out_of_band_unlink_and_recreate() {
-    let dir = TempDir::new().unwrap();
-    let path = auth_json_path(&dir);
-
-    let lock = try_lock_auth_file_nonblocking(&path).expect("acquire");
-    assert!(lock.still_live(&path), "freshly acquired lock must be live");
-
-    let lock_path = path.with_file_name("auth.json.lock");
-    std::fs::remove_file(&lock_path).unwrap();
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&lock_path)
-        .unwrap();
-
-    assert!(
-        !lock.still_live(&path),
-        "after unlink+recreate the held guard must report not-live"
-    );
-}
 
 #[cfg(unix)]
 #[tokio::test]
@@ -479,7 +455,7 @@ fn dropping_the_guard_silences_the_heartbeat_before_anyone_else_can_hold_the_loc
     let heartbeat = LockHeartbeat::spawn(file.try_clone().unwrap(), StdDuration::from_millis(1));
     drop(AuthFileLock {
         heartbeat: Some(heartbeat),
-        file,
+        _file: file,
     });
 
     let mut second = OpenOptions::new()
@@ -579,55 +555,6 @@ async fn old_empty_lock_held_by_live_process_is_never_broken() {
     let _ = child.wait();
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn waiter_survives_sibling_recovery_on_live_inode() {
-    let dir = TempDir::new().unwrap();
-    let path = auth_json_path(&dir);
-    let lock_path = path.with_file_name("auth.json.lock");
-
-    let mut child = spawn_lock_holder_subprocess(&lock_path, "pid", /*age_secs*/ 120);
-    let inode_before = inode_of(&lock_path);
-
-    let waiter_path = path.clone();
-    let waiter = tokio::spawn(async move {
-        try_lock_auth_file_async(&waiter_path, StdDuration::from_secs(10), Heartbeat::Skip)
-            .await
-            .into_guard()
-    });
-    tokio::time::sleep(StdDuration::from_millis(300)).await;
-
-    let recovery =
-        try_lock_auth_file_async(&path, StdDuration::from_secs(1), Heartbeat::Skip).await;
-    assert!(
-        recovery.into_guard().is_none(),
-        "recovery must not steal the lock from a live holder"
-    );
-    assert_eq!(
-        inode_of(&lock_path),
-        inode_before,
-        "recovery must never unlink/recreate the lock file"
-    );
-
-    let released_at = tokio::time::Instant::now();
-    child.stdin.take().unwrap().write_all(b"release\n").unwrap();
-    let lock = tokio::time::timeout(StdDuration::from_secs(5), waiter)
-        .await
-        .expect("waiter must not stall after the holder releases")
-        .expect("waiter task must not panic")
-        .expect("waiter must acquire the lock");
-    assert!(
-        released_at.elapsed() < StdDuration::from_secs(3),
-        "waiter must wake promptly on release, not burn its budget on a dead inode"
-    );
-    assert!(
-        lock.still_live(&path),
-        "the waiter's guard must hold the LIVE inode"
-    );
-    assert_eq!(inode_of(&lock_path), inode_before);
-
-    let _ = child.wait();
-}
 
 #[cfg(unix)]
 #[test]

@@ -1041,17 +1041,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "backon"
-version = "1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cffb0e931875b666fc4fcb20fee52e9bbd1ef836fd9e9e04ec21555f9f85f7ef"
-dependencies = [
- "fastrand",
- "gloo-timers",
- "tokio",
-]
-
-[[package]]
 name = "backtrace"
 version = "0.3.76"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6347,21 +6336,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-bundle"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "flate2",
- "pi-config",
- "prod-mc-cli-chat-proxy-types",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
-]
-
-[[package]]
 name = "pi-chat-state"
 version = "0.1.0"
 dependencies = [
@@ -7048,9 +7022,7 @@ version = "1.0.8"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
- "async-trait",
  "axum",
- "backon",
  "chrono",
  "ctor",
  "dhat",
@@ -7058,8 +7030,6 @@ dependencies = [
  "filetime",
  "flate2",
  "fs2",
- "git2",
- "image",
  "indexmap",
  "jsonwebtoken",
  "libc",
@@ -7068,8 +7038,6 @@ dependencies = [
  "parking_lot",
  "pi-announcements",
  "pi-auth",
- "pi-bundle",
- "pi-chat-state",
  "pi-config",
  "pi-config-types",
  "pi-file-utils",
@@ -7079,24 +7047,19 @@ dependencies = [
  "pi-sandbox",
  "pi-shared",
  "pi-shell-base",
- "pi-shell-terminal",
  "pi-status-line",
- "pi-system-power",
  "pi-telemetry",
  "pi-test-support",
  "pi-token-estimation",
  "pi-tools",
- "pi-tty-utils",
  "pi-version",
  "pi-workspace",
- "prod-mc-cli-chat-proxy-types",
  "reqwest 0.12.24",
  "semver",
  "serde",
  "serde_ignored",
  "serde_json",
  "serial_test",
- "strum 0.27.2",
  "tar",
  "tempfile",
  "thiserror 2.0.18",
@@ -7131,36 +7094,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-shell-terminal"
-version = "0.1.0"
-dependencies = [
- "agent-client-protocol",
- "async-trait",
- "base64 0.22.1",
- "chrono",
- "futures",
- "libc",
- "pi-acp-lib",
- "pi-config",
- "pi-paths",
- "pi-sandbox",
- "pi-tools",
- "pi-tty-utils",
- "pi-workspace",
- "portable-pty",
- "process-wrap",
- "serde",
- "serde_json",
- "shlex",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
- "uuid",
- "windows 0.61.3",
-]
-
-[[package]]
 name = "pi-sqlite-journal"
 version = "0.1.0"
 dependencies = [
@@ -7179,14 +7112,6 @@ dependencies = [
  "serde_json",
  "strum 0.27.2",
  "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "pi-system-power"
-version = "0.1.0"
-dependencies = [
- "windows-sys 0.59.0",
- "zbus",
 ]
 
 [[package]]
@@ -7659,20 +7584,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "process-wrap"
-version = "9.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e5fd83ab7fa55fd06f5e665e3fc52b8bca451c0486b8ea60ad649cd1c10a5da"
-dependencies = [
- "futures",
- "indexmap",
- "nix 0.30.1",
- "tokio",
- "tracing",
- "windows 0.61.3",
 ]
 
 [[package]]

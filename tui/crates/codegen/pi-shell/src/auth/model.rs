@@ -22,7 +22,7 @@ pub(crate) fn default_coding_data_retention_opt_out() -> bool {
 /// Token provenance (debugging/auth.json only -- no code branches on this).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum AuthMode {
+pub(crate) enum AuthMode {
     /// Deprecated. Kept for deserializing old auth.json files.
     #[serde(alias = "grok")]
     WebLogin,
@@ -40,7 +40,7 @@ pub enum AuthMode {
 pub(crate) const TEAM_PRINCIPAL_TYPE: &str = "Team";
 
 #[derive(Clone, Serialize, Deserialize)]
-pub struct GrokAuth {
+pub(crate) struct GrokAuth {
     pub key: String,
     pub auth_mode: AuthMode,
     pub create_time: DateTime<Utc>,
@@ -117,35 +117,7 @@ impl std::fmt::Debug for GrokAuth {
     }
 }
 
-impl GrokAuth {
-    /// Seconds since this credential was minted. Negative when the local
-    /// clock stepped back past `create_time` (NTP correction, VM restore, or
-    /// a sibling machine's clock via an adopted auth.json) — `create_time`
-    /// is always stamped from the minting machine's local clock.
-    pub(crate) fn mint_age_seconds(&self) -> i64 {
-        Utc::now()
-            .signed_duration_since(self.create_time)
-            .num_seconds()
-    }
-
-
-    /// Carry `/user`-derived fields from a previous auth so refresh rebuilds don't drop them.
-    pub(crate) fn carry_user_profile_from(&mut self, prev: &GrokAuth) {
-        self.user_id = prev.user_id.clone();
-        self.email = prev.email.clone();
-        self.principal_type = prev.principal_type.clone();
-        self.principal_id = prev.principal_id.clone();
-        self.team_id = prev.team_id.clone();
-        self.team_name = prev.team_name.clone();
-        self.team_role = prev.team_role.clone();
-        self.organization_id = prev.organization_id.clone();
-        self.organization_name = prev.organization_name.clone();
-        self.organization_role = prev.organization_role.clone();
-        self.user_blocked_reason = prev.user_blocked_reason.clone();
-        self.team_blocked_reasons = prev.team_blocked_reasons.clone();
-        self.coding_data_retention_opt_out = prev.coding_data_retention_opt_out;
-    }
-}
+impl GrokAuth {}
 
 impl Default for GrokAuth {
     fn default() -> Self {
@@ -242,7 +214,7 @@ pub(crate) struct UserInfo {
 /// flow) are skipped — they are validated via a per-request DB lookup
 /// server-side which fails at high volume.  Skipping them here forces
 /// affected users to re-authenticate via OIDC on next launch.
-pub fn lookup_auth(map: &AuthStore, scope: &str) -> Option<GrokAuth> {
+pub(crate) fn lookup_auth(map: &AuthStore, scope: &str) -> Option<GrokAuth> {
     let auth = map.get(scope).cloned().or_else(|| {
         if scope == LEGACY_SCOPE {
             None

@@ -2,12 +2,6 @@ pub(crate) mod acp_types;
 pub(crate) mod handle;
 pub use self::acp_types::*;
 pub use self::handle::*;
-pub use self::result::{Empty, ExtMethodResult};
-pub use prod_mc_cli_chat_proxy_types::feedback_types::{
-    ClientType, FeedbackImage, FeedbackTerminalInfo, MAX_FEEDBACK_IMAGE_BYTES,
-    MAX_FEEDBACK_IMAGE_TOTAL_BYTES, MAX_FEEDBACK_IMAGES, RatingType, feedback_image_extension,
-    validate_feedback_images,
-};
 /// Describes who originated a prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PromptOrigin {
@@ -149,7 +143,4 @@ mod tests {
 }
 /// Share session request/response types
 pub(crate) mod share {}
-pub use pi_shared::session::info;
-pub(crate) mod result;
 pub mod title;
-pub(crate) mod workflow;

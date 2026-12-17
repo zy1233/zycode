@@ -15,11 +15,8 @@ mod enrichment;
 pub(super) mod lock;
 #[path = "manager/refresh_chain.rs"]
 mod refresh_chain;
-#[path = "manager/sleep_gate.rs"]
-mod sleep_gate;
 
 use lock::{LockAcquire, try_lock_auth_file_async};
-use sleep_gate::SleepGate;
 
 use crate::util::dual_clock::DualClock;
 
@@ -32,9 +29,9 @@ use super::model::UserInfo;
 use super::model::{
     AuthMode, GrokAuth, early_invalidation, is_expired, is_expired_with_buffer, lookup_auth,
 };
-use super::refresh::{RefreshOutcome, TokenRefresher, resolve_refresh_credential};
+use super::refresh::resolve_refresh_credential;
 use super::storage::{
-    AuthFileLock, read_auth_json, read_auth_json_or_empty_recovering_corrupt, write_auth_json,
+    read_auth_json, read_auth_json_or_empty_recovering_corrupt, write_auth_json,
 };
 
 #[cfg(test)]
@@ -174,17 +171,9 @@ pub struct AuthManager {
     scope: String,
     grok_com_config: GrokComConfig,
     proxy_base_url: String,
-    refresher: RwLock<Option<Arc<dyn TokenRefresher>>>,
-    /// Idempotency guard for `configure_refresher` so double-calls
-    /// don't reset internal state (e.g. `OidcRefresher::upload_in_flight`).
-    refresher_configured: std::sync::atomic::AtomicBool,
     /// Serializes concurrent refresh attempts (async, held across .await).
     refresh_lock: tokio::sync::Mutex<()>,
     permanent_failure: RwLock<Option<ScopedRefreshFailure>>,
-    /// Notified after every successful token refresh (key changed).
-    /// Used by `ModelsManager` to trigger model catalog recovery
-    /// after sleep/wake without relying on the file watcher.
-    refresh_notify: Arc<tokio::sync::Notify>,
     /// Last state `read_disk_auth` observed for this manager's scope.
     /// Drives transition-level unified logging: hot retry loops read the
     /// disk every few seconds, so per-read logging would flood and no
@@ -195,32 +184,6 @@ pub struct AuthManager {
     /// Model `api_key` / resolved `env_key` for voice/tools without a session.
     /// Not a session token (those live on `inner`). Prefers over disk; env wins.
     process_static_api_key: parking_lot::RwLock<Option<String>>,
-    sleep_gate: SleepGate,
-    /// Count of in-flight IdP refreshes (the network call only), so a
-    /// sleep-imminent transition can wait for a refresh straddling suspend to
-    /// finish before acknowledging sleep. Maintained by [`InFlightGuard`].
-    refresh_in_flight: std::sync::atomic::AtomicU32,
-    /// Pairs with `refresh_drain_cv` to let `set_system_sleep_imminent` (called
-    /// on the OS power-listener thread) block until `refresh_in_flight` reaches
-    /// zero. A plain `Mutex`/`Condvar` rather than the async `refresh_notify`
-    /// because the power callback is synchronous and runs off any runtime.
-    refresh_drain_lock: parking_lot::Mutex<()>,
-    /// Condvar signaled by [`InFlightGuard::drop`] when the in-flight count hits
-    /// zero; waited on by `hold_sleep_ack_until_refresh_drains`.
-    refresh_drain_cv: parking_lot::Condvar,
-    /// Idempotency guard for `start_system_power_listener`.
-    power_listener_started: std::sync::atomic::AtomicBool,
-    /// When the current unbroken run of dark-wake refresh deferrals began, on
-    /// two clocks (see [`DualClock`]); `None` outside such a run. Bounds the
-    /// deferral to [`sleep_gate::DARK_WAKE_DEFER_MAX`] so a machine stuck
-    /// reporting dark wake can't defer refresh forever — see
-    /// [`AuthManager::should_defer_for_dark_wake`].
-    dark_wake_defer_since: parking_lot::RwLock<Option<DualClock>>,
-    /// Test-only override for [`AuthManager::is_dark_wake`]. `Some(_)` forces
-    /// the dark-wake decision so the refresh-deferral path is unit-testable
-    /// without a real macOS dark wake. `None` = consult the OS.
-    #[cfg(test)]
-    dark_wake_override: parking_lot::Mutex<Option<bool>>,
     /// Test-only override for [`AuthManager::is_devbox_environment`]. CI runs in
     /// K8s pods where the real check is `true`, which would otherwise let
     /// `DevboxRecovery` adopt a seeded valid token; `Some(_)` pins the result.
@@ -411,22 +374,11 @@ impl AuthManager {
             scope,
             grok_com_config,
             proxy_base_url,
-            refresher: RwLock::new(None),
-            refresher_configured: std::sync::atomic::AtomicBool::new(false),
             refresh_lock: tokio::sync::Mutex::new(()),
             permanent_failure: RwLock::new(None),
-            refresh_notify: Arc::new(tokio::sync::Notify::new()),
             disk_state: RwLock::new(disk_state),
             static_key_cache: parking_lot::Mutex::new(None),
             process_static_api_key: parking_lot::RwLock::new(None),
-            sleep_gate: SleepGate::default(),
-            refresh_in_flight: std::sync::atomic::AtomicU32::new(0),
-            refresh_drain_lock: parking_lot::Mutex::new(()),
-            refresh_drain_cv: parking_lot::Condvar::new(),
-            power_listener_started: std::sync::atomic::AtomicBool::new(false),
-            dark_wake_defer_since: parking_lot::RwLock::new(None),
-            #[cfg(test)]
-            dark_wake_override: parking_lot::Mutex::new(None),
             #[cfg(test)]
             devbox_override: parking_lot::Mutex::new(None),
         }
@@ -608,13 +560,6 @@ impl AuthManager {
         f(guard.as_ref())
     }
 
-    /// Returns true if credentials exist but have expired.
-    pub(crate) fn is_expired(&self) -> bool {
-        self.inner
-            .read()
-            .as_ref()
-            .is_some_and(|a| self.is_token_expired(a))
-    }
 
     /// In-memory bearer regardless of the early-invalidation buffer.
     /// Prefer [`Self::auth`] when `.await` is available.
@@ -677,73 +622,6 @@ impl AuthManager {
 
     // ── Persistence + enrichment ──────────────────────────────────────
 
-    /// Persist rotated tokens to disk + cache, then spawn `/user` enrichment.
-    ///
-    /// Invariants:
-    /// - **Disk write before any network I/O** (else a sibling process can
-    ///   reuse the not-yet-rotated RT and the IdP returns `invalid_grant`).
-    /// - **Caller holds the `auth.json` file lock** (production callers:
-    ///   `refresh_chain` Success arm, `flow::run_auth_flow`).
-    ///
-    /// Returns the input `GrokAuth` BEFORE enrichment lands; callers
-    /// needing the post-enrichment view re-read `current()`.
-    pub(crate) async fn update(self: &Arc<Self>, auth: GrokAuth) -> std::io::Result<GrokAuth> {
-        let update_started = std::time::Instant::now();
-        let map = match read_auth_json_or_empty_recovering_corrupt(&self.path) {
-            Ok(map) => map,
-            Err(e) => {
-                // Non-recoverable error (PermissionDenied, etc.) — keep conservative.
-                tracing::warn!(error = %e, "auth: read failed, updating in-memory only");
-                pi_telemetry::unified_log::warn(
-                    "auth update skipped disk write (read failed)",
-                    None,
-                    Some(serde_json::json!({ "error": e.to_string() })),
-                );
-                self.with_inner_write(|inner| *inner = Some(auth.clone()));
-                self.spawn_user_info_enrichment(auth.clone());
-                return Ok(auth);
-            }
-        };
-        let mut map = map;
-        // One entry per scope (personal and team share the scope key).
-        tracing::debug!(scope = %self.scope, "auth: storing token");
-        map.insert(self.scope.clone(), auth.clone());
-        let write_result = write_auth_json(&self.path, &map);
-        let elapsed_ms = update_started.elapsed().as_millis() as u64;
-        match &write_result {
-            Ok(()) => pi_telemetry::unified_log::info(
-                "auth update disk written",
-                None,
-                Some(serde_json::json!({
-                    "rt_prefix": auth.refresh_token.as_deref().map(bearer_suffix),
-                    "key_prefix": bearer_suffix(&auth.key),
-                    "elapsed_ms": elapsed_ms,
-                })),
-            ),
-            Err(e) => pi_telemetry::unified_log::error(
-                "auth update disk write failed",
-                None,
-                Some(serde_json::json!({
-                    "error": e.to_string(),
-                    "elapsed_ms": elapsed_ms,
-                })),
-            ),
-        }
-        // Always update in-memory, even if disk write failed. This lets the
-        // current session work with fresh credentials while the user fixes the
-        // filesystem (e.g. read-only disk). Without this, a disk failure leaves
-        // the stale/dead token in memory and the user is completely stuck.
-        *self.permanent_failure.write() = None;
-        self.with_inner_write(|inner| *inner = Some(auth.clone()));
-
-        // Fire-and-forget enrichment. Off the critical path -- a slow
-        // `/user` would otherwise widen the sibling-process
-        // `invalid_grant` race window.
-        self.spawn_user_info_enrichment(auth.clone());
-
-        write_result?;
-        Ok(auth)
-    }
 
     /// Persist to disk and cache without spawning the background `/user` task
     /// (already merged inline, or a stale fetch must not race a fresh write).
@@ -802,12 +680,6 @@ impl AuthManager {
         enrichment::spawn(Arc::clone(self), auth);
     }
 
-    /// Run the external auth command and parse its output. Pure: no
-    /// state mutation, no logging (refresher logs once on its arm).
-    pub(crate) async fn run_external_refresh_command(&self, command: &str) -> Option<GrokAuth> {
-        let prev = self.inner_auth_or_external_default();
-        crate::auth::refresh_with_command(command, &prev).await
-    }
 
     /// Hot-swap credentials (called by config watcher). Does NOT write to disk.
     /// Clears a sticky permanent verdict only when the new bearer is wire-valid
@@ -922,61 +794,8 @@ impl AuthManager {
         Some(refreshed)
     }
 
-    /// Current auth or an `External`-defaulted placeholder. **External
-    /// path only** -- the placeholder's `auth_mode = External` would
-    /// mis-classify an OIDC token. Carries user fields forward into the
-    /// binary's freshly-minted token.
-    fn inner_auth_or_external_default(&self) -> GrokAuth {
-        self.inner.read().clone().unwrap_or_else(|| GrokAuth {
-            auth_mode: AuthMode::External,
-            ..Default::default()
-        })
-    }
 
-    /// `true` when the refresh token on disk is present and differs from the
-    /// one we actually spent — i.e. a sibling process rotated the RT while our
-    /// exchange was in flight, so the rejection we just got is a lost race
-    /// rather than a revoked session.
-    ///
-    /// The single definition of "disk moved past the token we spent". Two
-    /// hand-rolled copies of this comparison is how the wrong one survived
-    /// long enough to log a dozen processes out at once.
-    ///
-    /// Takes an already-observed `disk_rt` rather than reading `auth.json`
-    /// itself, so one observation drives the decision, the unattributed
-    /// fallback, and the telemetry that explains them. A second read can catch
-    /// a *later* sibling write and produce a record that contradicts the
-    /// branch it documents — in the log whose whole purpose is post-incident
-    /// truth. Callers read under the auth file lock, so the observation
-    /// includes the sibling's committed write.
-    ///
-    /// Disk holding no RT is *not* divergence: there is no successor to fall
-    /// back to, so the rejection must be honored.
-    fn refresh_token_superseded(disk_rt: Option<&str>, spent_rt: &str) -> bool {
-        disk_rt.is_some_and(|disk_rt| disk_rt != spent_rt)
-    }
 
-    /// `true` when a sibling process has rotated the refresh token on disk
-    /// past the one in memory. Used by `refresh_chain` to demote a
-    /// `PermanentFailure` to transient so the sibling's fresher token can be
-    /// tried on the next attempt.
-    ///
-    /// Requires an in-memory RT: empty `inner` means the disk credential is
-    /// the only candidate (not a multi-process rotation). Does **not**
-    /// require a non-expired disk AT — a sibling may still hold a usable RT
-    /// while its AT is buffer/hard-expired.
-    ///
-    /// Only a fallback for authorities that cannot report which RT they spent.
-    /// Attributed refreshers pass the token they actually sent to
-    /// [`Self::refresh_token_superseded`] directly; because
-    /// `resolve_refresh_credential` is disk-first, the RT actually sent is
-    /// usually the disk one, and comparing disk against *memory* then answers
-    /// `false` in precisely the case that needs the demotion.
-    fn sibling_has_different_refresh_token(&self, disk_rt: Option<&str>) -> bool {
-        self.current_or_expired()
-            .and_then(|a| a.refresh_token)
-            .is_some_and(|mem_rt| Self::refresh_token_superseded(disk_rt, &mem_rt))
-    }
 
     /// Re-read `auth.json` from disk without updating in-memory state.
     pub(crate) fn read_disk_auth(&self) -> Option<GrokAuth> {
@@ -1078,44 +897,6 @@ impl AuthManager {
 
     // ── Refresher setup ─────────────────────────────────────────────
 
-    /// Set up refresh capability. Call once per `Arc<AuthManager>` at
-    /// startup; subsequent calls are no-op via an atomic guard (so
-    /// per-session call sites don't reset refresher-internal state
-    /// like `OidcRefresher::upload_in_flight`). Returns `true` if
-    /// this call installed the refresher.
-    pub fn configure_refresher(
-        self: &Arc<Self>,
-        auth_provider_command: Option<String>,
-        diagnostic_uploader: Option<super::refresh::DiagnosticUploader>,
-    ) -> bool {
-        use std::sync::atomic::Ordering;
-        // Idempotent: the AcqRel CAS publishes the subsequent
-        // `refresher.write()` to any reader that observes
-        // `refresher_configured == true`; the Acquire-failure pairs.
-        if self
-            .refresher_configured
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            tracing::debug!("auth: configure_refresher already wired; ignoring");
-            return false;
-        }
-        let refresher = super::refresh::build_refresher(
-            Arc::clone(self),
-            auth_provider_command,
-            diagnostic_uploader,
-        );
-        *self.refresher.write() = Some(refresher);
-        true
-    }
-
-    /// Test-only: inject a refresher, bypassing the idempotency guard.
-    #[cfg(test)]
-    pub(crate) fn set_refresher(&self, refresher: Arc<dyn TokenRefresher>) {
-        use std::sync::atomic::Ordering;
-        *self.refresher.write() = Some(refresher);
-        self.refresher_configured.store(true, Ordering::SeqCst);
-    }
 
     // ── Pre-request dispatch ──────────────────────────────────────────
 
@@ -1125,7 +906,7 @@ impl AuthManager {
     /// Also the team-pin gate: a cached/refreshed wrong-team session is cleared
     /// and rejected here, never handed to a consumer.
     #[tracing::instrument(skip(self), fields(token_type = tracing::field::Empty))]
-    pub async fn auth(self: &Arc<Self>) -> Result<GrokAuth, AuthError> {
+    pub(crate) async fn auth(self: &Arc<Self>) -> Result<GrokAuth, AuthError> {
         let auth = self.auth_dispatch().await?;
         if let Some(e) = self.cached_token_policy_error(&auth) {
             self.reject_and_clear(&e);
@@ -1358,173 +1139,6 @@ impl AuthManager {
 
     // ── Refresh chain (single mutation point) ─────────────────────────
 
-    /// The only mutation point: persists on success, records the verdict on failure.
-    /// `_lock` type-enforces that the persisting `update()` runs under the file lock.
-    async fn apply_refresh_outcome(
-        self: &Arc<Self>,
-        outcome: RefreshOutcome,
-        reason: RefreshReason,
-        attempted_key: Option<String>,
-        _lock: &AuthFileLock,
-    ) -> Result<GrokAuth, AuthError> {
-        let pre_key_suffix = attempted_key.as_deref().map(bearer_suffix);
-        match outcome {
-            RefreshOutcome::Success(new_auth) => match self.update(*new_auth).await {
-                Ok(auth) => {
-                    let new_suffix = bearer_suffix(&auth.key);
-                    pi_telemetry::unified_log::info(
-                        "auth.refresh.success",
-                        None,
-                        Some(serde_json::json!({
-                            "expires_at": auth.expires_at.map(|e| e.to_rfc3339()),
-                            "old_key_prefix": pre_key_suffix,
-                            "new_key_prefix": new_suffix,
-                            "key_changed": pre_key_suffix != Some(new_suffix),
-                        })),
-                    );
-                    tracing::info!(expires_at = ?auth.expires_at, "auth.refresh.success");
-                    self.refresh_notify.notify_waiters();
-                    Ok(auth)
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, "auth: failed to persist refreshed token");
-                    pi_telemetry::unified_log::warn(
-                        "auth.refresh.persist_failed",
-                        None,
-                        Some(serde_json::json!({ "error": format!("{e}") })),
-                    );
-                    Err(AuthError::transient_source(e))
-                }
-            },
-            RefreshOutcome::PermanentFailure {
-                error,
-                tried_key,
-                tried_refresh_token,
-            } => {
-                tracing::warn!(reason = ?error.reason, "auth.refresh.permanent_failure");
-                pi_telemetry::unified_log::warn(
-                    "auth.refresh.permanent_failure",
-                    None,
-                    Some(serde_json::json!({
-                        "reason": format!("{:?}", error.reason),
-                    })),
-                );
-                // A sibling may have successfully refreshed while we got a 401.
-                // If disk has a valid token, adopt it instead.
-                if let Some(refreshed) = self.try_adopt_disk_token(
-                    reason,
-                    "auth: adopted sibling token after PermanentFailure",
-                ) {
-                    return Ok(refreshed);
-                }
-                // Client contract: only genuine IdP RT rejection discards.
-                // Escalated `Other` / `ClientRejected` retain credentials.
-                // When mem and disk RTs diverge, clear only the side that was
-                // actually tried so an untried successor RT (e.g. mem after a
-                // disk-persist failure) is not wiped by a disk-first invalid_grant.
-                let failed_reason = error.reason;
-                let is_rtr = failed_reason
-                    == crate::auth::error::RefreshTokenFailedReason::RefreshTokenRejected;
-                if is_rtr {
-                    let mem = self.current_or_expired();
-                    let disk = self.read_disk_auth();
-                    // Diverging RTs mean a sibling rotated while we were in
-                    // flight: our RT was superseded, not revoked. Demote
-                    // without recording so the next attempt picks up the
-                    // sibling's token (no sticky lockout, no credential loss).
-                    //
-                    // When the refresher told us which RT it spent (every
-                    // in-tree OIDC path), compare disk against *that*. The
-                    // legacy disk-vs-memory heuristic is only a fallback for
-                    // unattributed authorities: it asks the wrong question,
-                    // because `resolve_refresh_credential` is disk-first, so
-                    // the RT actually spent is usually the disk one and the
-                    // comparison collapses to "false" exactly when it matters.
-                    //
-                    // Both arms and the log below read one `disk` observation.
-                    // Re-reading per use lets the decision and the line that
-                    // explains it disagree about what disk held.
-                    let disk_rt = disk.as_ref().and_then(|d| d.refresh_token.as_deref());
-                    let sibling_rotated = match tried_refresh_token.as_deref() {
-                        Some(tried_rt) => Self::refresh_token_superseded(disk_rt, tried_rt),
-                        None => {
-                            tried_key.is_none() && self.sibling_has_different_refresh_token(disk_rt)
-                        }
-                    };
-                    if sibling_rotated {
-                        tracing::info!("auth: sibling-rotation detected; demoting to transient");
-                        pi_telemetry::unified_log::info(
-                            "auth.refresh.sibling_rotation_demoted",
-                            None,
-                            Some(serde_json::json!({
-                                "reason": format!("{failed_reason:?}"),
-                                "tried_rt_prefix": tried_refresh_token
-                                    .as_deref()
-                                    .map(bearer_suffix),
-                                "disk_rt_prefix": disk_rt.map(bearer_suffix),
-                            })),
-                        );
-                        return Err(AuthError::transient(format!(
-                            "sibling-rotation: {failed_reason:?}"
-                        )));
-                    }
-                    let (clear_mem, clear_disk) = match (tried_key.as_ref(), &mem, &disk) {
-                        (Some(tk), m, d) => {
-                            let mem_match = m.as_ref().is_some_and(|a| a.key == *tk);
-                            let disk_match = d.as_ref().is_some_and(|a| a.key == *tk);
-                            if mem_match || disk_match {
-                                (mem_match, disk_match)
-                            } else {
-                                (true, true)
-                            }
-                        }
-                        (None, _, _) => (true, true),
-                    };
-                    if let Some(key) = tried_key.or(attempted_key) {
-                        self.record_permanent_failure(key, error);
-                    }
-                    let mut disk_mutation = "unchanged";
-                    if clear_disk {
-                        disk_mutation = match self.write_scope_removal(&self.scope) {
-                            Ok(m) => m.label(),
-                            Err(e) => {
-                                tracing::warn!(
-                                    error = %e,
-                                    "auth: failed to clear credentials after permanent refresh failure"
-                                );
-                                "write_failed"
-                            }
-                        };
-                    }
-                    if clear_mem {
-                        self.clear_inner();
-                    }
-                    pi_telemetry::unified_log::warn(
-                        "auth: cleared credentials after permanent refresh failure",
-                        None,
-                        Some(serde_json::json!({
-                            "reason": format!("{failed_reason:?}"),
-                            "disk_mutation": disk_mutation,
-                            "cleared_mem": clear_mem,
-                            "cleared_disk": clear_disk,
-                        })),
-                    );
-                } else if let Some(key) = tried_key.or(attempted_key) {
-                    self.record_permanent_failure(key, error);
-                }
-                Err(AuthError::permanent(failed_reason))
-            }
-            RefreshOutcome::TransientFailure { message } => {
-                tracing::warn!(%message, "auth.refresh.transient_failure");
-                pi_telemetry::unified_log::warn(
-                    "auth.refresh.transient_failure",
-                    None,
-                    Some(serde_json::json!({ "message": &message })),
-                );
-                Err(AuthError::transient(message))
-            }
-        }
-    }
 
     /// Re-read auth.json from disk and update the in-memory cache (used by the
     /// refresh chains). Non-destructive: only updates in-memory if disk has a
@@ -1583,30 +1197,6 @@ impl AuthManager {
         current_key.as_deref() != Some(&candidate.key)
     }
 
-    /// Record a permanent-failure verdict scoped to `token_key` (the rejected
-    /// credential).
-    pub(crate) fn record_permanent_failure(
-        &self,
-        token_key: String,
-        error: crate::auth::error::RefreshTokenFailedError,
-    ) {
-        // Don't advertise a TTL for a sticky (never-expiring) verdict.
-        let ttl_seconds = (!error.reason.is_sticky()).then(|| PERMANENT_FAILURE_TTL.as_secs());
-        pi_telemetry::unified_log::warn(
-            "auth.permanent_failure.set",
-            None,
-            Some(serde_json::json!({
-                "reason": format!("{:?}", error.reason),
-                "message": error.reason.user_message(),
-                "ttl_seconds": ttl_seconds,
-            })),
-        );
-        *self.permanent_failure.write() = Some(ScopedRefreshFailure {
-            token_key,
-            error,
-            recorded_at: DualClock::now(),
-        });
-    }
 
     /// Key the sticky verdict is scoped to: the credential a refresh for
     /// `reason` would send, via the shared [`resolve_refresh_credential`] (so
@@ -1670,38 +1260,7 @@ impl AuthManager {
         }
     }
 
-    /// Test-only: age the cached `permanent_failure` past its TTL so
-    /// the `permanent_failure()` getter treats it as expired.
-    #[cfg(test)]
-    pub(crate) fn force_permanent_failure_aged_out(&self) {
-        if let Some(pf) = self.permanent_failure.write().as_mut() {
-            let past_ttl = PERMANENT_FAILURE_TTL + StdDuration::from_secs(1);
-            // `checked_sub`: a bare `Instant - Duration` panics on a machine
-            // whose monotonic clock hasn't been up for `past_ttl` yet (fresh
-            // boot / fresh VM). Falling back to `now` leaves the verdict live,
-            // which the asserting test will surface loudly.
-            let now_mono = std::time::Instant::now();
-            let now_wall = std::time::SystemTime::now();
-            pf.recorded_at = DualClock {
-                mono: now_mono.checked_sub(past_ttl).unwrap_or(now_mono),
-                wall: now_wall.checked_sub(past_ttl).unwrap_or(now_wall),
-            };
-        }
-    }
 
-    /// Test-only: simulate a system suspend between recording and reading the
-    /// cached `permanent_failure` — the monotonic clock stays fresh while the
-    /// wall clock is rewound past the TTL (a suspend pauses the monotonic
-    /// clock, so on wake `mono` reads short while `wall` reads long).
-    #[cfg(test)]
-    pub(crate) fn force_permanent_failure_wall_aged_out(&self) {
-        if let Some(pf) = self.permanent_failure.write().as_mut() {
-            let now = std::time::SystemTime::now();
-            pf.recorded_at.wall = now
-                .checked_sub(PERMANENT_FAILURE_TTL + StdDuration::from_secs(1))
-                .unwrap_or(now);
-        }
-    }
 
     // ── 401 recovery entry point ──────────────────────────────────────
 

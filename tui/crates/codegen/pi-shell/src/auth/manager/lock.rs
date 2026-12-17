@@ -389,7 +389,10 @@ fn lock_guard(file: File, heartbeat: Heartbeat) -> AuthFileLock {
             }
         },
     };
-    AuthFileLock { heartbeat, file }
+    AuthFileLock {
+        heartbeat,
+        _file: file,
+    }
 }
 
 #[must_use]
@@ -557,13 +560,6 @@ fn salvage_at_deadline(
     }
 }
 
-pub(crate) fn read_holder_at(auth_json_path: &Path) -> Option<LockHolder> {
-    OpenOptions::new()
-        .read(true)
-        .open(auth_json_path.with_file_name(LOCK_FILE_NAME))
-        .ok()
-        .map(|mut file| read_holder(&mut file))
-}
 
 #[cfg(all(test, unix))]
 pub(crate) mod test_support {

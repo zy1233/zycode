@@ -195,73 +195,12 @@ impl VersionPolicy {
         )
     }
 
-    /// `None` on a contradictory range, so the fail-open guard lives in one place.
-    fn effective_required_minimum(&self) -> Option<&Version> {
-        (!self.has_contradictory_required_range())
-            .then_some(self.required_minimum.as_ref())
-            .flatten()
-    }
 
-    fn effective_required_maximum(&self) -> Option<&Version> {
-        (!self.has_contradictory_required_range())
-            .then_some(self.required_maximum.as_ref())
-            .flatten()
-    }
 
-    /// Shared clamp core: cap at the ceilings, then the hard `required_minimum`
-    /// last so it wins over a lower ceiling.
-    fn clamp_version(&self, mut v: Version) -> Version {
-        if let Some(c) = &self.maximum
-            && v > *c
-        {
-            v = c.clone();
-        }
-        if let Some(hi) = self.effective_required_maximum()
-            && v > *hi
-        {
-            v = hi.clone();
-        }
-        if let Some(lo) = self.effective_required_minimum()
-            && v < *lo
-        {
-            v = lo.clone();
-        }
-        v
-    }
 
-    /// Clamp then skip; the single place that ordering lives. `None` means an
-    /// anti-downgrade skip.
-    pub fn resolve_target(&self, latest: &str) -> Option<String> {
-        let target = self.clamp(latest);
-        (!self.skips_update_target(&target)).then_some(target)
-    }
 
-    /// Clamp `target` into range. An unparseable target resolves to the lowest
-    /// in-range version when a hard floor applies, else passes through unchanged.
-    fn clamp(&self, target: &str) -> String {
-        match Version::parse(target) {
-            Ok(v) => self.clamp_version(v).to_string(),
-            Err(_) if self.effective_required_minimum().is_some() => {
-                self.clamp_version(Version::new(0, 0, 0)).to_string()
-            }
-            Err(_) => target.to_string(),
-        }
-    }
 
-    /// Anti-downgrade: skip a target below the soft `minimum`. Never clamps up.
-    fn skips_update_target(&self, target: &str) -> bool {
-        matches!(
-            (&self.minimum, Version::parse(target)),
-            (Some(min), Ok(t)) if t < *min
-        )
-    }
 
-    /// Lowest version an explicit `--version` pin may install, always agreeing
-    /// with [`clamp`](Self::clamp). Only the hard `required_minimum` blocks a pin.
-    pub fn installable_floor(&self) -> Option<Version> {
-        self.effective_required_minimum()?;
-        Some(self.clamp_version(Version::new(0, 0, 0)))
-    }
 }
 
 #[cfg(test)]
@@ -393,94 +332,10 @@ mod tests {
         assert!(p.has_contradictory_required_range());
     }
 
-    fn pol(
-        min: Option<&str>,
-        max: Option<&str>,
-        rmin: Option<&str>,
-        rmax: Option<&str>,
-    ) -> VersionPolicy {
-        VersionPolicy {
-            minimum: min.map(v),
-            maximum: max.map(v),
-            required_minimum: rmin.map(v),
-            required_maximum: rmax.map(v),
-        }
-    }
 
-    #[test]
-    fn soft_minimum_skips_a_downgrade_but_never_clamps_up() {
-        let p = pol(Some("0.2.100"), None, None, None);
-        assert!(p.skips_update_target("0.2.50"));
-        assert_eq!(p.clamp("0.2.50"), "0.2.50");
-        assert!(!p.skips_update_target("0.2.100"));
-        assert!(!p.skips_update_target("dev"));
-        assert!(!pol(None, None, None, None).skips_update_target("0.0.1"));
-        assert_eq!(p.installable_floor(), None);
-    }
 
-    #[test]
-    fn clamp_caps_at_ceilings_and_the_hard_floor_wins() {
-        assert_eq!(pol(None, None, None, None).clamp("0.2.200"), "0.2.200");
-        assert_eq!(
-            pol(None, Some("0.2.150"), None, None).clamp("0.2.200"),
-            "0.2.150"
-        );
-        assert_eq!(
-            pol(None, None, None, Some("0.2.150")).clamp("0.2.200"),
-            "0.2.150"
-        );
-        // Hard floor wins over a lower soft ceiling.
-        assert_eq!(
-            pol(None, Some("0.2.100"), Some("0.2.180"), None).clamp("0.2.50"),
-            "0.2.180"
-        );
-        // Contradictory hard range is ignored (fail open).
-        assert_eq!(
-            pol(None, None, Some("0.3.0"), Some("0.2.0")).clamp("0.2.120"),
-            "0.2.120"
-        );
-        // Unparseable target: floored to the hard minimum, else passed through.
-        assert_eq!(
-            pol(None, None, Some("0.2.100"), None).clamp("dev"),
-            "0.2.100"
-        );
-        assert_eq!(pol(None, None, None, None).clamp("dev"), "dev");
-    }
 
-    #[test]
-    fn resolve_target_clamps_then_skips() {
-        assert_eq!(
-            pol(None, None, None, None).resolve_target("0.2.200"),
-            Some("0.2.200".into())
-        );
-        assert_eq!(
-            pol(Some("0.2.100"), None, None, None).resolve_target("0.2.50"),
-            None
-        );
-        assert_eq!(
-            pol(None, Some("0.2.150"), None, None).resolve_target("0.2.200"),
-            Some("0.2.150".into())
-        );
-        // max < min clamps below the floor, then the skip catches the clamped
-        // value. This is the ordering every updater path depends on.
-        assert_eq!(
-            pol(Some("0.2.100"), Some("0.2.50"), None, None).resolve_target("0.2.200"),
-            None
-        );
-    }
 
-    #[test]
-    fn installable_floor_tracks_only_the_hard_minimum() {
-        assert_eq!(
-            pol(None, None, Some("0.2.120"), None).installable_floor(),
-            Some(v("0.2.120"))
-        );
-        // Contradictory hard range is ignored, so there is no floor.
-        assert_eq!(
-            pol(None, None, Some("0.3.0"), Some("0.2.0")).installable_floor(),
-            None
-        );
-    }
 
     #[test]
     fn whitespace_and_empty_values_are_ignored() {

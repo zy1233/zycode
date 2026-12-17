@@ -3,12 +3,6 @@ use std::path::PathBuf;
 
 // MCP server config value types extracted to `pi-config-types` (config
 // dependency inversion); re-exported so `crate::util::config::*` paths keep working.
-pub use pi_config_types::{
-    KNOWN_MCP_SERVER_FIELDS, McpJsonOAuthBlock, McpPreferenceSource, McpPreferencesFile,
-    McpServerConfig, McpServerConfigProblem, McpServerPreferences, McpServerProblemSeverity,
-    McpServerTransportConfig, McpSetupConfig, McpSetupDerivedValue, McpSetupField,
-    McpSetupFieldType, McpSetupOption, McpSetupResolution,
-};
 // Permission-policy value types likewise extracted; re-exported to keep paths stable.
 pub(crate) use pi_config_types::PermissionConfig;
 

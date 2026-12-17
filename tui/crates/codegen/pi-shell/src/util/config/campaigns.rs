@@ -16,7 +16,7 @@ use pi_config::{
     CampaignsState, ConfigLayers, campaigns_state_path, load_dismissed_ids_from_home,
     user_grok_home,
 };
-use pi_config_types::{CampaignOverride, RemoteSettings};
+use pi_config_types::CampaignOverride;
 
 /// FIFO cap on persisted dismissed ids; evicting the oldest can re-nudge for a
 /// still-live campaign after a user dismisses more than this over the CLI's life.
@@ -27,21 +27,7 @@ static DISMISS_TMP_NONCE: AtomicU64 = AtomicU64::new(0);
 
 static REMOTE_CAMPAIGN_CACHE: RwLock<Vec<CampaignEntry>> = RwLock::new(Vec::new());
 
-/// Seed the process-global remote campaign cache. A `None` settings value (e.g.
-/// a failed fetch) is a no-op so it can't clobber a previously-seeded cache;
-/// `Some` with zero campaigns legitimately clears it (campaigns withdrawn).
-pub fn set_remote_campaigns_from_settings(remote: Option<&RemoteSettings>) {
-    let Some(remote) = remote else {
-        return;
-    };
-    set_remote_campaigns(remote_campaigns_from_settings(Some(remote)));
-}
 
-fn set_remote_campaigns(entries: Vec<CampaignEntry>) {
-    if let Ok(mut g) = REMOTE_CAMPAIGN_CACHE.write() {
-        *g = entries;
-    }
-}
 
 fn cached_remote_campaigns() -> Vec<CampaignEntry> {
     REMOTE_CAMPAIGN_CACHE
@@ -160,17 +146,6 @@ fn remote_campaign_to_entry(c: CampaignOverride) -> Option<CampaignEntry> {
     Some(CampaignEntry { id, patch })
 }
 
-pub fn remote_campaigns_from_settings(remote: Option<&RemoteSettings>) -> Vec<CampaignEntry> {
-    remote
-        .map(|rs| {
-            rs.campaigns
-                .iter()
-                .cloned()
-                .filter_map(remote_campaign_to_entry)
-                .collect()
-        })
-        .unwrap_or_default()
-}
 
 /// The single campaign-resolution path: `GROK_CAMPAIGNS_OVERRIDE` (replaces all
 /// sources and beats the kill switch) → kill switch → layer+remote merge →
@@ -228,80 +203,11 @@ pub fn load_effective_config() -> std::io::Result<toml::Value> {
     Ok(effective)
 }
 
-/// Effective config with **disk campaigns only** — no remote cache, no
-/// `GROK_CAMPAIGNS_OVERRIDE`. For one-shot CLI entrypoints that never fetch
-/// remote settings: calling [`load_effective_config`] there would silently
-/// resolve against a never-seeded cache, so the divergence is named instead
-/// of implied (mirrors `ConfigLayers::effective_config_disk_only`).
-pub fn load_effective_config_disk_only() -> std::io::Result<toml::Value> {
-    Ok(ConfigLayers::load()?.effective_config_disk_only())
-}
 
-/// The effective `models.default` while an **active** campaign drives it, plus
-/// the pre-campaign base value it overrode.
-pub struct CampaignModelsDefault {
-    /// The campaign-nudged default model.
-    pub value: String,
-    /// The pre-campaign base `models.default` (`None` when the user had none).
-    pub pre_campaign: Option<String>,
-}
 
-/// Resolve [`CampaignModelsDefault`] fresh from the config layers, the remote
-/// campaign cache, and the on-disk dismiss state.
-///
-/// `None` unless an active (non-dismissed, kill-switch-respecting,
-/// requirements-losing) campaign changes the effective `models.default`.
-/// Session creation uses this to apply a campaign to `/new` even when remote
-/// settings arrived only after boot: the `ModelsManager`'s `current_model_id`
-/// was resolved pre-campaign, and a campaign-only flip deliberately never
-/// re-targets it (see `ModelsManager::apply_config`), so `/new` re-evaluates
-/// here instead.
-///
-/// Reading the dismiss state fresh makes a `/model` pick win instantly:
-/// [`persist_user_choice`] records the dismissal before the config write, so
-/// the very next `/new` resolves campaign-free.
-pub fn campaign_driven_models_default() -> Option<CampaignModelsDefault> {
-    let layers = ConfigLayers::load().ok()?;
-    campaign_driven_models_default_from(&layers, &cached_remote_campaigns(), &load_dismissed_ids())
-}
 
-/// Env-free resolution core of [`campaign_driven_models_default`] (unit-testable
-/// without touching `GROK_HOME` / the process-global cache).
-fn campaign_driven_models_default_from(
-    layers: &ConfigLayers,
-    remote: &[CampaignEntry],
-    dismissed: &HashSet<String>,
-) -> Option<CampaignModelsDefault> {
-    let base = layers.effective_config_base();
-    let active = resolve_active_campaigns_from_layers(layers, &base, remote, dismissed);
-    if active.is_empty() {
-        return None;
-    }
-    let mut effective = base.clone();
-    layers.apply_campaign_overrides(&mut effective, &active);
-    let base_value = read_path(&base, MODELS_DEFAULT_PATH);
-    let value = read_path(&effective, MODELS_DEFAULT_PATH);
-    if value == base_value {
-        return None;
-    }
-    Some(CampaignModelsDefault {
-        value: as_string(value)?,
-        pre_campaign: as_string(base_value),
-    })
-}
 
-/// Read the value at `path` from an effective-config tree.
-fn read_path(tree: &toml::Value, path: PatchPath) -> Option<toml::Value> {
-    let mut cur = tree;
-    for key in path {
-        cur = cur.get(*key)?;
-    }
-    Some(cur.clone())
-}
 
-fn as_string(v: Option<toml::Value>) -> Option<String> {
-    v.and_then(|v| v.as_str().map(str::to_owned))
-}
 
 
 
@@ -440,79 +346,7 @@ mod tests {
         );
     }
 
-    /// Dismiss bookkeeping deliberately ignores the kill switch: a model pick
-    /// made while `GROK_CAMPAIGNS=0` must still record the dismissal, or a
-    /// later re-enabled campaign would override the user's explicit choice.
-    #[test]
-    #[serial]
-    fn dismiss_resolution_ignores_kill_switch() {
-        let _over = EnvGuard::unset("GROK_CAMPAIGNS_OVERRIDE");
-        let _kill = EnvGuard::set("GROK_CAMPAIGNS", "0");
 
-        let mut patch = serde_json::Map::new();
-        patch.insert("models".into(), serde_json::json!({ "default": "m" }));
-        let rs = RemoteSettings {
-            campaigns: vec![CampaignOverride {
-                id: Some("dismiss-during-kill-switch".into()),
-                patch,
-            }],
-            ..Default::default()
-        };
-        set_remote_campaigns_from_settings(Some(&rs));
-
-        let resolved = resolve_dismissable_campaigns();
-        // Clear the process-global cache before asserting so a failure can't
-        // leak state into sibling tests.
-        set_remote_campaigns_from_settings(Some(&RemoteSettings::default()));
-        assert!(
-            resolved
-                .iter()
-                .any(|c| c.id == "dismiss-during-kill-switch"),
-            "kill switch must not hide a campaign from dismiss bookkeeping"
-        );
-    }
-
-    /// `campaign_driven_models_default_from` tracks remote entries and
-    /// dismissals: `Some` while the campaign is active, `None` the instant its
-    /// dismissal lands, so a `/new` right after a `/model` pick never re-nudges.
-    #[test]
-    #[serial]
-    fn campaign_driven_models_default_tracks_remote_and_dismissals() {
-        let _over = EnvGuard::unset("GROK_CAMPAIGNS_OVERRIDE");
-        let _kill = EnvGuard::unset("GROK_CAMPAIGNS");
-
-        let layers = ConfigLayers {
-            user: toml::from_str("[models]\ndefault = \"config-model\"\n").unwrap(),
-            ..Default::default()
-        };
-        let remote = vec![CampaignEntry {
-            id: "t-models-nudge".into(),
-            patch: models_default_patch("campaign-model"),
-        }];
-
-        let nudge = campaign_driven_models_default_from(&layers, &remote, &HashSet::new())
-            .expect("active campaign drives the default");
-        assert_eq!(nudge.value, "campaign-model");
-        assert_eq!(nudge.pre_campaign.as_deref(), Some("config-model"));
-
-        // A dismissal (what a `/model` pick records first) deactivates the
-        // nudge for the very next resolution.
-        let dismissed: HashSet<String> = ["t-models-nudge".to_string()].into_iter().collect();
-        assert!(
-            campaign_driven_models_default_from(&layers, &remote, &dismissed).is_none(),
-            "a dismissed campaign must not nudge"
-        );
-
-        // A campaign that loses to a requirements pin never reports
-        // campaign-driven.
-        let mut pinned = layers.clone();
-        pinned.user_requirements =
-            Some(toml::from_str("[models]\ndefault = \"config-model\"\n").unwrap());
-        assert!(
-            campaign_driven_models_default_from(&pinned, &remote, &HashSet::new()).is_none(),
-            "a requirements-pinned default must not report campaign-driven"
-        );
-    }
 
     /// `GROK_CAMPAIGNS_OVERRIDE="[]"` replaces all sources with nothing — even
     /// layer + remote campaigns resolve to empty.
@@ -559,35 +393,6 @@ mod tests {
     }
 
 
-    /// Fix: in leader mode the pager seeds the remote-campaign cache so the
-    /// dismiss path (which runs in the pager process) can see remote campaigns.
-    /// Verify a seeded remote campaign round-trips into the dismiss-id set.
-    #[test]
-    #[serial]
-    fn seeded_remote_campaign_is_visible_to_dismiss() {
-        let _env = EnvGuard::unset("GROK_CAMPAIGNS_OVERRIDE");
-        let mut patch = serde_json::Map::new();
-        patch.insert("models".into(), serde_json::json!({ "default": "m" }));
-        let rs = RemoteSettings {
-            campaigns: vec![CampaignOverride {
-                id: Some("remote-1".into()),
-                patch,
-            }],
-            ..Default::default()
-        };
-        set_remote_campaigns_from_settings(Some(&rs));
-        let cached = cached_remote_campaigns();
-        assert!(cached.iter().any(|c| c.id == "remote-1"));
-
-        let path: &[PatchPath] = &[&["models", "default"]];
-        assert_eq!(
-            ids_touching_paths(&cached, path),
-            vec!["remote-1".to_string()]
-        );
-
-        // Clear the process-global cache so other tests aren't affected.
-        set_remote_campaigns_from_settings(Some(&RemoteSettings::default()));
-    }
 
     /// An override-supplied campaign whose id is already dismissed is dropped.
     #[test]

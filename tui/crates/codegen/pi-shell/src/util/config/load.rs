@@ -1,12 +1,5 @@
 use super::mcp::*;
 use toml::Value as TomlValue;
-pub async fn load_config() -> Config {
-    let root: TomlValue = match crate::config::load_effective_config() {
-        Ok(v) => v,
-        Err(_) => return Config::default(),
-    };
-    load_config_from_toml(&root)
-}
 /// Parse `Config` from a pre-loaded TOML value. Used by both async and sync paths.
 pub fn load_config_from_toml(root: &TomlValue) -> Config {
     let table = match root.as_table() {

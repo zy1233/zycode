@@ -3,7 +3,7 @@ use toml::Value as TomlValue;
 /// How the agent handles tool execution permissions. Defined in
 /// `pi-telemetry`; re-exported here so existing call sites continue
 /// to work.
-pub use pi_telemetry::enums::PermissionMode;
+pub(crate) use pi_telemetry::enums::PermissionMode;
 
 /// Parse a `permission_mode` canonical string to `PermissionMode`.
 ///
@@ -75,7 +75,7 @@ pub fn permission_mode_from_ui_if_set(ui: &TomlValue) -> Option<PermissionMode> 
 /// one, so callers pick their own fallback (headless keeps Ask; interactive
 /// launches soft-default to auto). CLI is applied above this by the launch
 /// helpers. Managed/requirements TOML already deep-merge into effective config.
-pub fn selected_permission_mode(
+pub(crate) fn selected_permission_mode(
     effective_ui: Option<&TomlValue>,
     remote_permission_mode: Option<&str>,
 ) -> Option<PermissionMode> {
@@ -194,45 +194,11 @@ pub fn effective_yolo_for_launch(
 
 /// Whether this launch starts in Auto because something chose it: `--permission-mode auto`, a
 /// `[ui]` permission key or the remote `permission_mode`. When nothing selects a mode the answer is
-/// `false` (Ask); contrast [`effective_auto_for_launch_interactive`], which soft-defaults to Auto.
+/// `false` (Ask).
 pub fn effective_auto_for_launch(
     cli_always_approve: bool,
     cli_permission_mode: Option<&str>,
     remote_permission_mode: Option<&str>,
-) -> bool {
-    effective_auto_for_launch_impl(
-        cli_always_approve,
-        cli_permission_mode,
-        remote_permission_mode,
-        false,
-    )
-}
-
-/// [`effective_auto_for_launch`] for interactive (TUI) launches: identical
-/// precedence, except that when nothing selects a mode — no CLI flag, no
-/// effective TOML `[ui]` permission key, no remote `permission_mode` — the
-/// launch soft-defaults to **auto** instead of ask. Every explicit choice
-/// still wins (including an explicit `"ask"` from any source), the feature
-/// gate's remote kill-switch makes the default inert, and yolo precedence is
-/// unchanged.
-pub fn effective_auto_for_launch_interactive(
-    cli_always_approve: bool,
-    cli_permission_mode: Option<&str>,
-    remote_permission_mode: Option<&str>,
-) -> bool {
-    effective_auto_for_launch_impl(
-        cli_always_approve,
-        cli_permission_mode,
-        remote_permission_mode,
-        true,
-    )
-}
-
-fn effective_auto_for_launch_impl(
-    cli_always_approve: bool,
-    cli_permission_mode: Option<&str>,
-    remote_permission_mode: Option<&str>,
-    unset_defaults_auto: bool,
 ) -> bool {
     // Feature gate (default ON): when the auto permission-mode feature is
     // disabled, Auto is inert — never launch into it regardless of CLI/config,
@@ -252,23 +218,18 @@ fn effective_auto_for_launch_impl(
     if yolo.yolo {
         return false;
     }
-    auto_launch_from_selection(
-        cli_always_approve,
-        cli_permission_mode,
-        || load_selected_permission_mode(remote_permission_mode),
-        unset_defaults_auto,
-    )
+    auto_launch_from_selection(cli_always_approve, cli_permission_mode, || {
+        load_selected_permission_mode(remote_permission_mode)
+    })
 }
 
 /// The part of the launch decision that comes after the gate and the yolo checks. `selected` is
-/// read only when the command line has no `--permission-mode`. `unset_defaults_auto` is what a
-/// launch does when nothing selects a mode: `true` is the interactive soft default (Auto), `false`
-/// is Ask.
+/// read only when the command line has no `--permission-mode`. When nothing selects a mode the
+/// launch asks.
 fn auto_launch_from_selection(
     cli_always_approve: bool,
     cli_permission_mode: Option<&str>,
     selected: impl FnOnce() -> Option<PermissionMode>,
-    unset_defaults_auto: bool,
 ) -> bool {
     // --yolo + --permission-mode auto: prefer yolo only when mode is full bypass.
     if cli_always_approve && matches!(cli_permission_mode, Some("auto")) {
@@ -277,10 +238,7 @@ fn auto_launch_from_selection(
     if let Some(mode) = cli_permission_mode {
         return mode == "auto";
     }
-    match selected() {
-        Some(mode) => mode.is_auto(),
-        None => unset_defaults_auto,
-    }
+    selected().is_some_and(|mode| mode.is_auto())
 }
 
 /// Pure precedence logic (testable).
@@ -745,67 +703,36 @@ mod tests {
         );
     }
 
-    /// Interactive resolver: explicit choices and yolo precedence are
-    /// identical to the strict resolver (CLI cases are host-independent).
-    #[test]
-    fn effective_auto_for_launch_interactive_explicit_choices_win() {
-        let _g = crate::util::config::resolve::AUTO_PERMISSION_MODE_ENV_LOCK
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        unsafe { std::env::set_var("GROK_AUTO_PERMISSION_MODE", "1") };
-        assert!(effective_auto_for_launch_interactive(
-            false,
-            Some("auto"),
-            None
-        ));
-        assert!(
-            !effective_auto_for_launch_interactive(false, Some("ask"), None),
-            "explicit --permission-mode ask beats the soft default"
-        );
-        assert!(
-            !effective_auto_for_launch_interactive(true, None, None),
-            "--yolo beats the soft default"
-        );
-        unsafe { std::env::remove_var("GROK_AUTO_PERMISSION_MODE") };
-    }
 
-    /// The one difference between the two launch variants is what a launch does when nothing
-    /// selects a mode: the strict one asks, the interactive one soft-defaults to Auto. Pure: the
-    /// selection is passed in, so the host's config does not matter.
-    #[test]
-    fn nothing_selected_asks_for_the_strict_variant_and_autos_for_the_interactive_one() {
-        let unset = || None;
-        assert!(!auto_launch_from_selection(false, None, unset, false));
-        assert!(auto_launch_from_selection(false, None, unset, true));
-    }
 
-    /// Every explicit choice wins over the fallback, for both variants.
-    #[test]
-    fn an_explicit_choice_decides_whatever_the_fallback_is() {
-        for fallback in [false, true] {
-            let auto = || Some(PermissionMode::Auto);
-            let ask = || Some(PermissionMode::Ask);
-            let bypass = || Some(PermissionMode::AlwaysApprove);
-            assert!(auto_launch_from_selection(false, None, auto, fallback));
-            assert!(!auto_launch_from_selection(false, None, ask, fallback));
-            assert!(!auto_launch_from_selection(false, None, bypass, fallback));
-            // The command line beats the config and is never read together with it.
-            let never = || -> Option<PermissionMode> { panic!("config read despite a CLI mode") };
-            assert!(auto_launch_from_selection(false, Some("auto"), never, fallback));
-            assert!(!auto_launch_from_selection(false, Some("default"), never, fallback));
-            assert!(!auto_launch_from_selection(false, Some("ask"), never, fallback));
-            assert!(!auto_launch_from_selection(
-                false,
-                Some("bypassPermissions"),
-                never,
-                fallback
-            ));
-            assert!(!auto_launch_from_selection(true, Some("auto"), never, fallback));
-        }
-    }
 
     // Pure tests for the policy predicate itself live next to its canonical
     // definition in `pi_workspace::permission::claude_compat`.
+
+    /// When nothing selects a mode, a launch asks. Pure: the selection is passed in, so the host's
+    /// config does not matter.
+    #[test]
+    fn nothing_selected_asks() {
+        assert!(!auto_launch_from_selection(false, None, || None));
+    }
+
+    /// Every explicit choice decides the launch.
+    #[test]
+    fn an_explicit_choice_decides() {
+        let auto = || Some(PermissionMode::Auto);
+        let ask = || Some(PermissionMode::Ask);
+        let bypass = || Some(PermissionMode::AlwaysApprove);
+        assert!(auto_launch_from_selection(false, None, auto));
+        assert!(!auto_launch_from_selection(false, None, ask));
+        assert!(!auto_launch_from_selection(false, None, bypass));
+        // The command line beats the config and is never read together with it.
+        let never = || -> Option<PermissionMode> { panic!("config read despite a CLI mode") };
+        assert!(auto_launch_from_selection(false, Some("auto"), never));
+        assert!(!auto_launch_from_selection(false, Some("default"), never));
+        assert!(!auto_launch_from_selection(false, Some("ask"), never));
+        assert!(!auto_launch_from_selection(false, Some("bypassPermissions"), never));
+        assert!(!auto_launch_from_selection(true, Some("auto"), never));
+    }
 
     #[test]
     fn resolve_launch_yolo_policy_pin_neutralizes_requested_bypass() {

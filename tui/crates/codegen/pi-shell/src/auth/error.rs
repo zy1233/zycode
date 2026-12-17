@@ -4,21 +4,13 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
-pub enum AuthError {
+pub(crate) enum AuthError {
     #[error("Not logged in. Run `grok login`.")]
     NotLoggedIn,
 
     /// Token expired and no refresh authority available.
     #[error("Token expired. Run `grok login` to re-authenticate.")]
     TokenExpiredNoRefresh,
-
-    /// Server rejected the token (401) with no recovery path.
-    #[error("Authentication rejected by server. Run `grok login` to re-authenticate.")]
-    ServerRejectedNoRecovery,
-
-    /// All recovery strategies exhausted.
-    #[error("Auth recovery exhausted; re-authentication required.")]
-    RecoveryExhausted,
 
     /// A session's team principal violates the `force_login_team_uuid` pin.
     /// `message` states which team is required vs. returned.
@@ -39,7 +31,7 @@ pub enum AuthError {
 /// `#[non_exhaustive]`): "permanent vs transient" is a closed decision every
 /// caller must make, so a future third state should break consumers loudly.
 #[derive(Debug, Error)]
-pub enum RefreshTokenError {
+pub(crate) enum RefreshTokenError {
     /// The credential is dead; the user must re-authenticate.
     #[error(transparent)]
     Permanent(#[from] RefreshTokenFailedError),
@@ -58,7 +50,7 @@ pub enum RefreshTokenError {
 /// [`RefreshTokenFailedReason::user_message`] and is not prefixed.
 #[derive(Debug, Error)]
 #[error("auth refresh failed: {0}")]
-pub struct RefreshTransientError(#[source] Box<dyn std::error::Error + Send + Sync>);
+pub(crate) struct RefreshTransientError(#[source] Box<dyn std::error::Error + Send + Sync>);
 
 /// A terminal refresh failure. `reason` is machine-readable; the user-facing
 /// copy is derived from it via [`RefreshTokenFailedReason::user_message`], so
@@ -66,7 +58,7 @@ pub struct RefreshTransientError(#[source] Box<dyn std::error::Error + Send + Sy
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("{}", .reason.user_message())]
 #[non_exhaustive]
-pub struct RefreshTokenFailedError {
+pub(crate) struct RefreshTokenFailedError {
     pub reason: RefreshTokenFailedReason,
 }
 
@@ -80,19 +72,10 @@ impl From<RefreshTokenFailedReason> for RefreshTokenFailedError {
 /// our IdP actually emits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum RefreshTokenFailedReason {
+pub(crate) enum RefreshTokenFailedReason {
     /// `invalid_grant` — the refresh token is no longer valid (expired, reused,
     /// or revoked; the IdP does not distinguish these).
     RefreshTokenRejected,
-    /// `invalid_client` — the client/app credential was rejected.
-    ClientRejected,
-    /// The operator's `auth_provider_command` could not mint a credential in a
-    /// headless run (`GROK_AUTH_EXPIRED=1`).
-    ProviderInteractiveRequired,
-    /// Escalation from repeated transient failures (OIDC). Never a raw IdP
-    /// code: an unrecognized terminal code is classified transient, not
-    /// `Other` (see `classify_terminal`).
-    Other,
 }
 
 impl RefreshTokenFailedReason {
@@ -102,7 +85,6 @@ impl RefreshTokenFailedReason {
     pub(crate) fn is_sticky(self) -> bool {
         match self {
             Self::RefreshTokenRejected => true,
-            Self::ClientRejected | Self::ProviderInteractiveRequired | Self::Other => false,
         }
     }
 
@@ -113,31 +95,10 @@ impl RefreshTokenFailedReason {
             Self::RefreshTokenRejected => {
                 "Your session has expired. Run `grok login` to sign in again.".into()
             }
-            Self::ClientRejected => {
-                "Authentication is temporarily unavailable. Run `grok login` if this persists."
-                    .into()
-            }
-            Self::ProviderInteractiveRequired => provider_login_message(None),
-            Self::Other => {
-                "Authentication could not be refreshed. Run `grok login` to sign in again.".into()
-            }
         }
     }
 }
 
-/// `label` is the operator's `auth_provider_label`, where the surface has one.
-pub(crate) fn provider_login_message(label: Option<&str>) -> Cow<'static, str> {
-    match label {
-        Some(label) => format!(
-            "Your session expired and {label} could not renew it in the background. \
-             Run /login to sign in again."
-        )
-        .into(),
-        None => "Your session expired and your sign-in helper could not renew it in the \
-                 background. Run /login to sign in again."
-            .into(),
-    }
-}
 
 impl AuthError {
     /// A retryable refresh failure with a message-only cause, for the genuinely

@@ -5,7 +5,6 @@ mod compaction;
 mod crash_handler;
 mod display_refresh;
 mod features;
-mod mcp;
 mod tool_approvals;
 mod toolset;
 mod ui;
@@ -16,12 +15,7 @@ pub(crate) use compaction::*;
 pub use crash_handler::*;
 pub use display_refresh::*;
 pub use features::*;
-pub use mcp::*;
 pub use tool_approvals::*;
 pub use toolset::*;
 pub use ui::*;
 pub use version::*;
-
-// Single crate-wide env-mutation mutex; `permissions.rs` tests name it via this module's path.
-#[cfg(test)]
-pub(crate) use auto_mode::AUTO_PERMISSION_MODE_ENV_LOCK;

@@ -67,5 +67,3 @@ pub fn load_crash_handler_enabled_sync() -> bool {
     .value
 }
 
-#[cfg(test)]
-mod crash_handler_gate_tests {}

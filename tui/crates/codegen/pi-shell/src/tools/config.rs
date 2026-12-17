@@ -32,19 +32,3 @@ pub struct AskUserQuestionToolConfig {
 
 
 
-#[cfg(test)]
-mod tests {
-
-
-
-    // -- resolve_file_toolset precedence tests ---
-
-    // -- resolve_params precedence tests ---
-
-    // -- to_bash_params_json allow_background_operator precedence (local > remote > true) --
-
-    // -- max_timeout_secs: production sets the 10h foreground ceiling explicitly
-    //    (also the binary default); overridable via config.toml --
-
-    // -- foreground_block_budget_ms: only emitted when set (server defaults to 15s) --
-}

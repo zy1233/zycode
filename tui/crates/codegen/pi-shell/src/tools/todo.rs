@@ -2,8 +2,6 @@
 //!
 //! Types are canonical in `pi-tools`. This module adds ACP ↔ TodoItem
 //! conversions since `pi-tools` is protocol-agnostic.
-
-pub use pi_tools::implementations::grok_build::todo::TodoId;
 pub use pi_tools::implementations::grok_build::todo::TodoItem;
 pub use pi_tools::implementations::grok_build::todo::TodoPriority;
 pub use pi_tools::implementations::grok_build::todo::TodoStatus;

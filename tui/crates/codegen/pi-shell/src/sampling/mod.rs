@@ -9,4 +9,3 @@ pub mod error;
 pub mod types;
 
 pub use self::conversation::*;
-pub use pi_sampling_types::ApiBackend;

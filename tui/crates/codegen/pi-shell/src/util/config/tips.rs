@@ -15,7 +15,7 @@ pub(crate) fn show_tips_from_toml_opt(root: &TomlValue) -> Option<bool> {
 /// Local `[tips]` config section.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub struct TipsOverride {
+pub(crate) struct TipsOverride {
     pub tips: Vec<String>,
     /// When true, drop remote/default tips entirely.
     pub exclude_default: bool,

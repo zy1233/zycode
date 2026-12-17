@@ -3,10 +3,6 @@
 //! The server is authoritative once the upstream record exists; until then this is what stops the
 //! notice re-asking on every launch.
 
-use anyhow::Result;
-
-use super::persist::update_config;
-
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct ConsentConfig {
     /// One entry per notice id, so two notices at once cannot overwrite each other's answers.
@@ -29,36 +25,6 @@ pub struct ConsentAnswer {
     pub acked: bool,
 }
 
-/// Version is monotonic within a notice, so a stale replay cannot lower the record.
-pub async fn set_consent_answer(
-    account: Option<String>,
-    notice_id: String,
-    version: i32,
-    acked: bool,
-) -> Result<()> {
-    update_config(|cfg| {
-        let entry = cfg.consent.answers.entry(notice_id).or_default();
-
-        // A different account restarts the count rather than inheriting the previous version.
-        let recorded = if entry.account == account {
-            entry.version
-        } else {
-            0
-        };
-        entry.account = account;
-
-        // The ack belongs to a version, so a replay cannot mark a higher one acked.
-        if version > recorded {
-            entry.version = version;
-            entry.acked = acked;
-        } else if version == recorded {
-            // The local write and the server ack race for the same version, and the local one
-            // carries `false`. Losing that race must not retract an ack that already landed.
-            entry.acked |= acked;
-        }
-    })
-    .await
-}
 
 #[cfg(test)]
 #[path = "consent_tests.rs"]

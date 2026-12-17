@@ -5,11 +5,10 @@ use std::sync::Arc;
 
 use crate::auth::error::AuthError;
 use crate::auth::model::GrokAuth;
-use crate::auth::refresh::{RefreshReason, TokenRefresher};
+use crate::auth::refresh::RefreshReason;
 use crate::auth::storage::AuthFileLock;
 
 use super::lock::{self, LockAcquire};
-use super::sleep_gate::InFlightGuard;
 use super::{AuthManager, LOCK_TIMEOUT_WAIT, REFRESH_LOCK_TIMEOUT, TokenType};
 
 /// `Held` is the live lock, proven before the irreversible IdP call; `Adopted`
@@ -29,28 +28,10 @@ enum RefreshStep {
     Recheck,
     AdoptBeforeLock,
     AcquireLock,
-    DeferForPowerState(ActiveRefresh),
-    RevalidateLock(ActiveRefresh),
-    Exchange(ActiveRefresh),
     Refreshed(Box<GrokAuth>),
     Failed(AuthError),
 }
 
-/// State owned from file-lock acquisition through the exchange.
-struct ActiveRefresh {
-    file_lock: AuthFileLock,
-    refresher: Arc<dyn TokenRefresher>,
-    attempted_key: Option<String>,
-}
-
-/// Why a not-yet-started refresh must wait for the power state.
-enum RefreshDeferral {
-    /// The sleep gate is raised; an exchange would straddle the suspend.
-    SleepImminent { has_live_token: bool },
-    /// A dark wake could re-sleep mid-exchange; applies only while a wire-valid
-    /// token makes waiting free.
-    DarkWake,
-}
 
 impl AuthManager {
     /// Runs one refresh attempt; all persistence and verdict recording happen
@@ -122,42 +103,12 @@ impl AuthManager {
                 RefreshStep::AcquireLock => {
                     match self.acquire_refresh_lock_or_adopt(reason).await {
                         Ok(LockOutcome::Adopted(auth)) => RefreshStep::Refreshed(auth),
-                        Ok(LockOutcome::Held(file_lock)) => match self.refresher.read().clone() {
-                            Some(refresher) => RefreshStep::DeferForPowerState(ActiveRefresh {
-                                file_lock,
-                                refresher,
-                                attempted_key: self.attempted_verdict_key(reason),
-                            }),
-                            None => {
-                                tracing::warn!("auth: no refresher configured");
-                                RefreshStep::Failed(AuthError::transient("no refresher configured"))
-                            }
-                        },
-                        Err(err) => RefreshStep::Failed(err),
-                    }
-                }
-                RefreshStep::DeferForPowerState(active) => {
-                    match self.defer_refresh_for_power_state(reason) {
-                        Ok(()) => RefreshStep::RevalidateLock(active),
-                        Err(err) => RefreshStep::Failed(err),
-                    }
-                }
-                RefreshStep::RevalidateLock(ActiveRefresh {
-                    file_lock,
-                    refresher,
-                    attempted_key,
-                }) => match self.revalidate_lock_or_reacquire(file_lock, reason).await {
-                    Ok(LockOutcome::Held(file_lock)) => RefreshStep::Exchange(ActiveRefresh {
-                        file_lock,
-                        refresher,
-                        attempted_key,
-                    }),
-                    Ok(LockOutcome::Adopted(auth)) => RefreshStep::Refreshed(auth),
-                    Err(err) => RefreshStep::Failed(err),
-                },
-                RefreshStep::Exchange(active) => {
-                    match self.exchange_refresh_token(active, reason).await {
-                        Ok(auth) => RefreshStep::Refreshed(Box::new(auth)),
+                        // zypi wires no token refresher: with the lock held and no sibling
+                        // token to adopt, the attempt fails as transient.
+                        Ok(LockOutcome::Held(_file_lock)) => {
+                            tracing::warn!("auth: no refresher configured");
+                            RefreshStep::Failed(AuthError::transient("no refresher configured"))
+                        }
                         Err(err) => RefreshStep::Failed(err),
                     }
                 }
@@ -165,53 +116,6 @@ impl AuthManager {
                 RefreshStep::Failed(err) => return Err(err),
             };
         }
-    }
-
-    /// Sends the refresh token under the in-flight guard and applies the outcome.
-    async fn exchange_refresh_token(
-        self: &Arc<Self>,
-        active: ActiveRefresh,
-        reason: RefreshReason,
-    ) -> Result<GrokAuth, AuthError> {
-        let ActiveRefresh {
-            file_lock,
-            refresher,
-            attempted_key,
-        } = active;
-        // Never abort an in-flight exchange: the IdP may already have rotated the token.
-        let outcome = {
-            // Claim the slot before re-checking the gate: a sleep either sees our slot
-            // (and waits for us) or we see its gate and back out.
-            let _in_flight = InFlightGuard::new(self);
-            if self.is_sleep_gated() {
-                pi_telemetry::unified_log::warn(
-                    "auth.sleep.refresh_deferred",
-                    /*sid*/ None,
-                    Some(serde_json::json!({
-                        "reason": format!("{reason:?}"),
-                        "has_live_token": self.current().is_some(),
-                        "stage": "pre_idp",
-                    })),
-                );
-                return Err(AuthError::transient(
-                    "refresh deferred: system sleep imminent",
-                ));
-            }
-            // A dark wake sends no `WillSleep`, so hold the system awake for the exchange.
-            let _awake = if self.is_dark_wake() {
-                pi_telemetry::unified_log::debug(
-                    "auth.refresh.dark_wake_assertion",
-                    /*sid*/ None,
-                    Some(serde_json::json!({ "reason": format!("{reason:?}") })),
-                );
-                pi_system_power::hold_awake("grok: OIDC token refresh")
-            } else {
-                None
-            };
-            refresher.refresh(reason).await
-        };
-        self.apply_refresh_outcome(outcome, reason, attempted_key, &file_lock)
-            .await
     }
 
     /// On lock timeout, adopts a sibling's fresh token or returns transient — never
@@ -323,89 +227,6 @@ impl AuthManager {
         Err(AuthError::transient(message))
     }
 
-    fn power_state_deferral(&self, reason: RefreshReason) -> Option<RefreshDeferral> {
-        if self.is_sleep_gated() {
-            return Some(RefreshDeferral::SleepImminent {
-                has_live_token: self.current().is_some(),
-            });
-        }
-        if reason == RefreshReason::PreRequest
-            && self.current_wire_valid().is_some()
-            && self.should_defer_for_dark_wake()
-        {
-            return Some(RefreshDeferral::DarkWake);
-        }
-        None
-    }
 
-    /// Safe to defer: the refresh token has not been sent yet.
-    fn defer_refresh_for_power_state(&self, reason: RefreshReason) -> Result<(), AuthError> {
-        match self.power_state_deferral(reason) {
-            Some(RefreshDeferral::SleepImminent { has_live_token }) => {
-                pi_telemetry::unified_log::warn(
-                    "auth.sleep.refresh_deferred",
-                    /*sid*/ None,
-                    Some(serde_json::json!({
-                        "reason": format!("{reason:?}"),
-                        "has_live_token": has_live_token,
-                    })),
-                );
-                Err(AuthError::transient(
-                    "refresh deferred: system sleep imminent",
-                ))
-            }
-            Some(RefreshDeferral::DarkWake) => {
-                pi_telemetry::unified_log::warn(
-                    "auth.dark_wake.refresh_deferred",
-                    /*sid*/ None,
-                    Some(serde_json::json!({ "reason": format!("{reason:?}") })),
-                );
-                Err(AuthError::transient(
-                    "refresh deferred: dark wake (display off; system may re-sleep)",
-                ))
-            }
-            None => {
-                self.end_dark_wake_defer_run();
-                Ok(())
-            }
-        }
-    }
 
-    // TODO: deletable with `AuthFileLock::still_live`.
-    /// Re-locks if the lock file was replaced under us; adopts a sibling's fresh
-    /// token if one landed.
-    pub(super) async fn revalidate_lock_or_reacquire(
-        &self,
-        file_lock: AuthFileLock,
-        reason: RefreshReason,
-    ) -> Result<LockOutcome, AuthError> {
-        if file_lock.still_live(&self.path) {
-            return Ok(LockOutcome::Held(file_lock));
-        }
-        pi_telemetry::unified_log::warn(
-            "auth.refresh.lock_lost_before_idp",
-            /*sid*/ None,
-            Some(serde_json::json!({ "reason": format!("{reason:?}") })),
-        );
-        let replacer = lock::read_holder_at(&self.path);
-        pi_telemetry::session_ctx::log_event(
-            pi_telemetry::events::AuthLockReplacedOutFromUnder {
-                holder_pid: replacer.and_then(|h| h.pid),
-                holder_state: replacer.map(|h| h.state.label()),
-                holder_age_secs: replacer.and_then(|h| h.age_secs),
-            },
-        );
-        drop(file_lock);
-        let lock_started = std::time::Instant::now();
-        let acquire = self
-            .try_lock_auth_file_async(REFRESH_LOCK_TIMEOUT, lock::Heartbeat::Attach)
-            .await;
-        self.resolve_refresh_acquire(
-            acquire,
-            lock_started,
-            reason,
-            "auth: adopted sibling token after lock-loss revalidation",
-        )
-        .await
-    }
 }

@@ -39,7 +39,7 @@ pub const FREE_USAGE_USER_MESSAGE: &str = "You\u{2019}ve reached your free Grok 
 /// Whether flattened server detail is free-usage-quota exhaustion (paywall),
 /// not transient throttling. Sniffs the well-known code embedded by
 /// `parse_error_bytes`.
-pub fn is_free_usage_exhausted_error(detail: &str) -> bool {
+pub(crate) fn is_free_usage_exhausted_error(detail: &str) -> bool {
     detail.contains(FREE_USAGE_EXHAUSTED_ERROR_CODE)
 }
 

@@ -3,12 +3,6 @@ use toml::Value as TomlValue;
 /// Env override for the **auto** permission-mode feature gate.
 pub(crate) const ENV_AUTO_PERMISSION_MODE: &str = "GROK_AUTO_PERMISSION_MODE";
 
-/// Crate-wide serialization lock for tests that mutate
-/// `GROK_AUTO_PERMISSION_MODE`. Every test reading the gate (here and in
-/// `permissions.rs`, compiled into the same test binary) locks this so a
-/// concurrent setter can't make them flaky.
-#[cfg(test)]
-pub(crate) static AUTO_PERMISSION_MODE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Extract the `[auto_mode] enabled` gate from one TOML layer (the local opt-in
 /// that replaced `[features] auto_permission_mode`).
@@ -43,14 +37,6 @@ fn resolve_auto_permission_mode_layers(
 static REMOTE_AUTO_MODE_CONFIG: std::sync::RwLock<Option<crate::agent::config::AutoModeConfig>> =
     std::sync::RwLock::new(None);
 
-/// Update ONLY the gate `enabled` in the cached remote config (the pager
-/// kill-switch path carries just the bool). Seeds a default config first so
-/// `prompt_type`/`classifier_model`/`reasoning_effort` are not clobbered.
-pub fn cache_remote_auto_permission_mode_enabled(value: Option<bool>) {
-    if let Ok(mut guard) = REMOTE_AUTO_MODE_CONFIG.write() {
-        guard.get_or_insert_with(Default::default).enabled = value;
-    }
-}
 
 fn cached_remote_auto_permission_mode_enabled() -> Option<bool> {
     REMOTE_AUTO_MODE_CONFIG
@@ -101,5 +87,3 @@ pub fn auto_permission_mode_enabled_from_disk() -> bool {
     )
 }
 
-#[cfg(test)]
-mod auto_permission_mode_gate_tests {}

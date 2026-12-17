@@ -1,120 +1,13 @@
-pub use pi_config_types::{
-    DEFAULT_RECENCY_DECAY, MemoryConfig, MemoryDreamConfig, MemoryDreamSettings,
-    MemoryEmbeddingConfig, MemoryEmbeddingSettings, MemoryFlushConfig, MemoryFlushSettings,
-    MemoryGcConfig, MemoryGcSettings, MemoryIndexConfig, MemoryIndexSettings,
-    MemoryInitialInjectionConfig, MemoryInitialInjectionSettings, MemorySearchConfig,
-    MemorySearchSettings, MemorySessionConfig, MemorySessionSettings, MemorySettings,
-    MemoryWatcherConfig, MemoryWatcherSettings, MmrConfig, MmrSettings, PruningConfig,
-    PruningSettings, TemporalDecayConfig, TemporalDecaySettings,
-};
-use serde::Deserialize;
-/// Managed MCP connector fetching config (`[managed_mcps]` in config.toml).
-///
-/// See [`Self::resolve`] for full priority chain.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct ManagedMcpsConfig {
-    pub enabled: bool,
-    pub gateway_tools_enabled: bool,
-}
-impl Default for ManagedMcpsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            gateway_tools_enabled: false,
-        }
-    }
-}
-/// Resolved model pin for the next-prompt suggestion call (tab-autocomplete
-/// ghost text), `env > config.toml > remote` — see
-/// [`ModelOverrideConfig::resolve`].
-///
-/// Unlike the other auxiliary overrides this does not collapse to a plain
-/// model string: the consumer (`handle_suggest_prompt`) must distinguish
-/// an explicit pin from "unpinned" (where the client hint and the built-in
-/// `grok-build-0.1` default apply), and whether the pin came from the env
-/// escape hatch. Every effective model except an env pin is catalog-guarded —
-/// when the model is not in the shell's catalog (e.g. `grok-build-0.1` for
-/// OAuth users, whose catalogs exclude it) the per-turn suggestion request is
-/// skipped entirely rather than fired doomed. The env pin is deliberately
-/// exempt so `GROK_PROMPT_SUGGESTIONS_MODEL` keeps working for models a
-/// catalog does not list (mirrors the pager, which forwards the env value
-/// without checking its catalog).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum PromptSuggestModelPin {
-    /// `GROK_PROMPT_SUGGESTIONS_MODEL` — used verbatim, bypasses the
-    /// catalog guard.
-    Env(String),
-    /// `[models] prompt_suggestion` in config.toml, or the remote
-    /// `prompt_suggestion_model` (remote settings) — catalog-guarded.
-    Pinned(String),
-    /// No explicit pin: the client hint, then the built-in default apply
-    /// (both catalog-guarded).
-    #[default]
-    Unpinned,
-}
-/// Raw `[tools.media_gen]` counts; resolve via
-/// [`ToolsConfig::resolve_max_parallel_image_gen_calls`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct MediaGenToolsConfig {
-    #[serde(default)]
-    pub max_parallel_image_gen_calls: Option<i64>,
-    #[serde(default)]
-    pub max_parallel_video_gen_calls: Option<i64>,
-}
-/// Tool behavior configuration (`[tools]` in config.toml).
-///
-/// Controls cross-cutting tool behavior such as `.gitignore` filtering.
-///
-/// ```toml
-/// [tools]
-/// disable_zdr_incompatible_tools = true
-/// # [tools.media_gen] — see MediaGenToolsConfig
-/// # [tools.zdr_video_output_s3] — see ZdrVideoOutputS3Config
-/// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default)]
-pub struct ToolsConfig {
-    /// When `true`, all tools (including `read_file`) filter gitignored
-    /// files. When `false` (default), each tool picks its own default.
-    pub respect_gitignore: bool,
-    /// Restrict tools whose pi API requires server-side artifact storage
-    /// (currently just the video tools): without a valid
-    /// `[tools.zdr_video_output_s3]` bucket they stay advertised but return
-    /// setup guidance at call time. Intended for ZDR-bound teams via
-    /// `~/.grok/managed_config.toml`. Defaults to `false`.
-    pub disable_zdr_incompatible_tools: bool,
-    /// Optional S3 bucket config for ZDR video output. When present (and
-    /// valid), video tools presign an upload URL and pass it to the API so
-    /// the generated video lands in a team-owned bucket instead of being
-    /// downloaded locally. Only effective when `disable_zdr_incompatible_tools`
-    /// is `true`. Populated from `[tools.zdr_video_output_s3]` in config.
-    pub zdr_video_output_s3:
-        Option<pi_tools::implementations::grok_build::video_gen::ZdrVideoOutputS3Config>,
-    pub media_gen: MediaGenToolsConfig,
-}
-/// Storage mode for session persistence.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum StorageMode {
-    /// Local JSONL only (default)
-    #[default]
-    Local,
-    /// Local + HTTP flush at end of turn
-    Writeback,
-}
 /// The `[skills]` table from an effective config, shared by the reload
 /// dispatch and `grok inspect`.
 /// Effective config: layers + campaign overlay (remote cache + `GROK_CAMPAIGNS_OVERRIDE`).
 pub use crate::util::config::load_effective_config;
 pub(crate) use pi_config::ConfigLayers;
-pub use pi_config::{
-    GROK_CONFIG_ENV, GROK_CONFIG_PATH_ENV, MDM_REQUIREMENTS_SOURCE, OverlaySource,
-    RequirementsLayer, RequirementsSource, ResolvedOverlay, claude_managed_settings_probe_path,
-    load_config_file, load_from_disk, load_managed_config, load_merged_requirements,
-    load_system_managed_config, load_toml_file, requirements_layers, resolved_env_overlay,
-    system_config_dir, user_grok_home,
-};
+pub use pi_config::load_from_disk;
+pub use pi_config::load_managed_config;
+pub use pi_config::load_merged_requirements;
+pub(crate) use pi_config::load_system_managed_config;
+pub(crate) use pi_config::resolved_env_overlay;
 /// A sandbox profile a launch asks for, as reported by [`requested_sandbox_profile`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestedSandbox {
@@ -297,7 +190,5 @@ pub fn apply_sandbox(
     }
 }
 pub(crate) use pi_config::deep_merge_toml;
-#[cfg(test)]
-pub(crate) mod test_env_locks;
 #[cfg(test)]
 mod tests;

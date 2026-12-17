@@ -5,13 +5,12 @@ pub(crate) use pi_telemetry::unified_log;
 pub mod agent;
 pub mod auth;
 pub mod config;
-pub use pi_shell_base::env;
+pub(crate) use pi_shell_base::env;
 pub mod heap_profile;
 pub use pi_http as http;
 pub use pi_models as models;
 pub mod sampling;
 pub mod session;
-pub(crate) use pi_shell_terminal as terminal;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod tools;

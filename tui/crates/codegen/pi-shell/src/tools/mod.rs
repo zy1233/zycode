@@ -8,4 +8,6 @@ pub(crate) mod config;
 pub mod todo;
 
 // Re-export key types from pi-tools for convenience
-pub use self::todo::{TodoId, TodoItem, TodoPriority, TodoStatus};
+pub use self::todo::TodoItem;
+pub use self::todo::TodoPriority;
+pub use self::todo::TodoStatus;

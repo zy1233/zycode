@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 /// Maximum Unicode scalars in a session title. Counted after the control characters are
 /// removed and the title is trimmed.
-pub const MAX_TITLE_SCALARS: usize = 100;
+pub(crate) const MAX_TITLE_SCALARS: usize = 100;
 
 /// C0/C1 controls plus the bidi/format overrides. Shared by the code that drops them from a
 /// title that is kept and the code that replaces them with U+FFFD in a title that is shown, so

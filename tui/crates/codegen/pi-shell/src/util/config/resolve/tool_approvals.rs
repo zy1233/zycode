@@ -3,5 +3,3 @@
 /// drift from the resolver.
 pub const DEFAULT_REMEMBER_TOOL_APPROVALS: bool = true;
 
-#[cfg(test)]
-mod remember_tool_approvals_gate_tests {}

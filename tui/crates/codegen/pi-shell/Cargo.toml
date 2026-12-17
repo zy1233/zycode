@@ -32,7 +32,6 @@ anyhow = { workspace = true }
 pi-announcements = { workspace = true }
 pi-version = { workspace = true }
 
-async-trait = { workspace = true }
 chrono = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
 loom = { workspace = true, optional = true }
@@ -54,28 +53,17 @@ tokio = { workspace = true, features = [
 tracing = { workspace = true }
 obfstr = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v5", "v7"] }
-backon = { workspace = true }
-git2 = { version = "0.20", default-features = false, features = [
-    "vendored-libgit2",
-] }
-image = { workspace = true, features = ["png", "jpeg", "gif", "webp"] }
 dhat = { workspace = true, optional = true }
 jsonwebtoken = { version = "10", features = ["rust_crypto"] }
-strum = { workspace = true }
 
 pi-shell-base = { workspace = true }
-pi-shell-terminal = { workspace = true }
 pi-shared = { workspace = true }
 pi-status-line = { workspace = true }
 pi-sandbox = { path = "../pi-sandbox", default-features = false }
-pi-chat-state = { path = "../pi-chat-state" }
 pi-token-estimation = { workspace = true }
 pi-sampling-types = { path = "../pi-sampling-types" }
 pi-tools = { path = "../pi-tools" }
-pi-tty-utils = { workspace = true }
-pi-system-power = { workspace = true }
 pi-workspace = { workspace = true }
-pi-bundle = { workspace = true }
 pi-config = { workspace = true }
 pi-config-types = { workspace = true }
 pi-file-utils = { path = "../pi-file-utils" }
@@ -83,7 +71,6 @@ pi-auth = { workspace = true, features = ["middleware"] }
 pi-telemetry = { workspace = true }
 pi-http = { workspace = true }
 pi-models = { workspace = true }
-prod-mc-cli-chat-proxy-types = { path = "../../../prod/mc/cli-chat-proxy-types" }
 fs2 = { workspace = true }
 semver = { workspace = true }
 parking_lot.workspace = true
@@ -101,9 +88,6 @@ pi-status-line = { workspace = true, features = ["test-support"] }
 ctor = { workspace = true }
 filetime = { workspace = true }
 tempfile = { workspace = true }
-# `extensions::bundle` tests build archives with `bundle::test_helpers`, which
-# is `#[cfg(test)]`-only inside pi-bundle without this feature.
-pi-bundle = { workspace = true, features = ["test-support"] }
 pi-workspace = { workspace = true, features = ["test-support"] }
 pi-config = { workspace = true, features = [] }
 semver = { workspace = true }

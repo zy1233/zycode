@@ -3,12 +3,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::model::{API_KEY_SCOPE, AuthMode, AuthStore, GrokAuth};
+use super::model::AuthStore;
 
 #[must_use]
 pub(crate) struct AuthFileLock {
     pub(super) heartbeat: Option<super::manager::lock::LockHeartbeat>,
-    pub(super) file: File,
+    /// Held only to keep the flock alive until drop.
+    pub(super) _file: File,
 }
 
 impl Drop for AuthFileLock {
@@ -18,29 +19,7 @@ impl Drop for AuthFileLock {
     }
 }
 
-impl AuthFileLock {
-    // TODO: delete once the token endpoint tolerates racing refreshes; guards the
-    // one-shot refresh-token contract.
-    /// False if the lock file was replaced out from under us.
-    #[cfg(unix)]
-    pub(crate) fn still_live(&self, auth_json_path: &Path) -> bool {
-        use std::os::unix::fs::MetadataExt;
-        let lock_path = auth_json_path.with_file_name(super::manager::lock::LOCK_FILE_NAME);
-        let (Ok(fd_meta), Ok(path_meta)) = (self.file.metadata(), std::fs::metadata(&lock_path))
-        else {
-            return false;
-        };
-        fd_meta.ino() == path_meta.ino() && fd_meta.dev() == path_meta.dev()
-    }
-
-    /// Non-Unix has no inode identity, so revalidation is deliberately a no-op.
-    #[cfg(not(unix))]
-    pub(crate) fn still_live(&self, _auth_json_path: &Path) -> bool {
-        true
-    }
-}
-
-pub fn read_auth_json(auth_file: &Path) -> std::io::Result<AuthStore> {
+pub(crate) fn read_auth_json(auth_file: &Path) -> std::io::Result<AuthStore> {
     let mut file = File::open(auth_file)?;
     let mut contents = String::new();
     file.read_to_string(&mut contents)?;
@@ -360,242 +339,6 @@ fn restore_prior_bytes(auth_file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Read the API key from the `pi::api_key` scope in auth.json.
-pub fn read_api_key(grok_home: &Path) -> Option<String> {
-    let path = grok_home.join("auth.json");
-    let map = read_auth_json(&path).ok()?;
-    map.get(API_KEY_SCOPE).map(|a| a.key.clone())
-}
 
-/// Store a plain API key in auth.json under the `pi::api_key` scope.
-///
-/// Uses the corrupt-recovery reader so a malformed auth.json (e.g. from a
-/// previous crash) can be healed when the user sets an API key.
-pub fn store_api_key(grok_home: &Path, api_key: &str) -> std::io::Result<()> {
-    let path = grok_home.join("auth.json");
-    let mut map = read_auth_json_or_empty_recovering_corrupt(&path)?;
-    map.insert(
-        API_KEY_SCOPE.to_owned(),
-        GrokAuth {
-            key: api_key.to_owned(),
-            auth_mode: AuthMode::ApiKey,
-            ..Default::default()
-        },
-    );
-    write_auth_json(&path, &map)
-}
 
-/// Remove the `pi::api_key` scope from auth.json.
-pub fn clear_api_key(grok_home: &Path) -> std::io::Result<()> {
-    let path = grok_home.join("auth.json");
-    if let Ok(mut map) = read_auth_json(&path) {
-        map.remove(API_KEY_SCOPE);
-        if map.is_empty() {
-            let _ = std::fs::remove_file(&path);
-        } else {
-            write_auth_json(&path, &map)?;
-        }
-    }
-    Ok(())
-}
 
-#[cfg(test)]
-mod write_fallback_tests {
-    use super::*;
-
-    fn sample_store() -> AuthStore {
-        let mut map = AuthStore::new();
-        map.insert(
-            API_KEY_SCOPE.to_owned(),
-            GrokAuth {
-                key: "secret-key".to_owned(),
-                auth_mode: AuthMode::ApiKey,
-                ..Default::default()
-            },
-        );
-        map
-    }
-
-    fn read_key(path: &Path) -> Option<String> {
-        read_auth_json(path)
-            .ok()
-            .and_then(|m| m.get(API_KEY_SCOPE).map(|a| a.key.clone()))
-    }
-
-    fn fake_storage_full(_: &Path, _: &AuthStore) -> std::io::Result<()> {
-        Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
-    }
-
-    fn fake_permission_denied(_: &Path, _: &AuthStore) -> std::io::Result<()> {
-        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
-    }
-
-    /// Simulates an in-place write that truncates the file (destroying the
-    /// old content, as `open_secure_file` does) and then fails partway — the
-    /// torn-write case the rollback must recover from.
-    fn fake_truncate_then_fail(path: &Path, _: &AuthStore) -> std::io::Result<()> {
-        crate::util::secure_file::open_secure_file(path)?; // truncates to 0 bytes
-        Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
-    }
-
-    #[test]
-    fn in_place_write_roundtrips() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        write_auth_json_in_place(&path, &sample_store()).unwrap();
-        assert_eq!(read_key(&path).as_deref(), Some("secret-key"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn in_place_write_is_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        write_auth_json_in_place(&path, &sample_store()).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "in-place write must stay 0o600");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn write_tightens_preexisting_world_readable_auth_json() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        std::fs::write(&path, b"{}").unwrap();
-        let mut loose = std::fs::metadata(&path).unwrap().permissions();
-        loose.set_mode(0o644);
-        std::fs::set_permissions(&path, loose).unwrap();
-
-        write_auth_json(&path, &sample_store()).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(
-            mode & 0o777,
-            0o600,
-            "rewrite must tighten preexisting open perms"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn read_tightens_world_readable_auth_json() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        write_auth_json(&path, &sample_store()).unwrap();
-        let mut loose = std::fs::metadata(&path).unwrap().permissions();
-        loose.set_mode(0o644);
-        std::fs::set_permissions(&path, loose).unwrap();
-
-        let _ = read_auth_json(&path).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(
-            mode & 0o777,
-            0o600,
-            "load must tighten open auth.json perms"
-        );
-    }
-
-    /// A `StorageFull` (ENOSPC) failure on the atomic path must fall back to
-    /// the in-place write so the credential still lands on disk.
-    #[test]
-    fn falls_back_to_in_place_on_storage_full() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        write_auth_json_with(&path, &sample_store(), fake_storage_full).unwrap();
-        assert_eq!(
-            read_key(&path).as_deref(),
-            Some("secret-key"),
-            "disk-full atomic write must fall back to a successful in-place write"
-        );
-    }
-
-    /// Non-ENOSPC errors must propagate unchanged and must NOT trigger the
-    /// in-place fallback (e.g. a permission error should not write the file).
-    #[test]
-    fn propagates_non_storage_full_errors() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        let err = write_auth_json_with(&path, &sample_store(), fake_permission_denied).unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
-        assert!(!path.exists(), "non-ENOSPC failure must not write the file");
-    }
-
-    /// The normal (real atomic) path still works end to end.
-    #[test]
-    fn atomic_write_roundtrips() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        write_auth_json(&path, &sample_store()).unwrap();
-        assert_eq!(read_key(&path).as_deref(), Some("secret-key"));
-    }
-
-    /// On a failed atomic write, the `TmpReclaim` guard must remove the temp
-    /// file so no orphan accumulates. Here `auth.json` is a directory, so the
-    /// `rename` fails after the temp file is written.
-    #[test]
-    fn atomic_write_reclaims_tmp_on_failure() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        std::fs::create_dir(&path).unwrap();
-
-        assert!(
-            write_auth_json_atomic(&path, &sample_store()).is_err(),
-            "rename onto a directory must fail"
-        );
-
-        let orphans: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
-            .collect();
-        assert!(
-            orphans.is_empty(),
-            "TmpReclaim must remove the temp file on failure: {orphans:?}"
-        );
-    }
-
-    /// A fallback write that truncates then fails must roll back to the prior
-    /// bytes instead of leaving an empty/torn file — otherwise a second
-    /// disk-full failure would destroy a previously-valid credential.
-    #[test]
-    fn in_place_restores_prior_bytes_on_failure() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        // Seed a valid prior credential.
-        write_auth_json_in_place(&path, &sample_store()).unwrap();
-        assert_eq!(read_key(&path).as_deref(), Some("secret-key"));
-
-        let mut replacement = AuthStore::new();
-        replacement.insert(
-            API_KEY_SCOPE.to_owned(),
-            GrokAuth {
-                key: "replacement-key".to_owned(),
-                auth_mode: AuthMode::ApiKey,
-                ..Default::default()
-            },
-        );
-        let err = write_auth_json_in_place_with(&path, &replacement, fake_truncate_then_fail)
-            .unwrap_err();
-        assert_eq!(err.kind(), std::io::ErrorKind::StorageFull);
-        assert_eq!(
-            read_key(&path).as_deref(),
-            Some("secret-key"),
-            "a failed in-place write must restore the prior credential, not leave an empty file"
-        );
-    }
-
-    /// Rollback after a failed write must keep the file owner-only (0o600).
-    #[cfg(unix)]
-    #[test]
-    fn in_place_restore_is_owner_only() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("auth.json");
-        write_auth_json_in_place(&path, &sample_store()).unwrap();
-        let _ = write_auth_json_in_place_with(&path, &sample_store(), fake_truncate_then_fail);
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600, "restored file must stay 0o600");
-    }
-}

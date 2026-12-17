@@ -397,6 +397,7 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 - `pi-tools` 的源码从约 138,700 行减到约 13,200 行。构建脚本删掉了，所以编译时不再下载 ripgrep、ugrep、bfs 和 fd。`pi-tools` 不再依赖 `pi-tools-api`、`pi-sandbox`、`pi-file-utils`、`reqwest` 等约 40 个包。
 - `graph.max_nodes` 从 949 降到 848。随之离开依赖图的有 `pi-tracing`、`pi-computer-hub-core`、`pi-computer-hub-sdk`、`pi-interjection-core`、`opentelemetry-otlp` 与它的整套依赖、`fastrace`、`pdf_oxide`、`scraper`、`async-lsp`。`pi-tools-api` 仍经 `pi-tool-runtime` 留在图里，第 3 步处理。
 - 残留门禁 `leader` 182 → 171，`x.ai` 198 → 155。
+- 剩下的 236 个测试全部通过；删掉的代码的测试一起删了。`pi-tools` 不在门禁的测试 suite 里。
 
 **批次 2 第 3 步的结果（2026-12-17）。** 第 3 步删掉 `pi-tools` 外围 `zypi` 不用的 crate 和代码：
 
@@ -412,7 +413,15 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 - 删掉 `pi-workspace-types`（约 10,400 行，旧工作区服务端的线上类型）。`zypi` 只用其中两个名字：`MCP_TOOL_NAME_DELIMITER` 移进 `pi-mcp`，`TargetClientId` 移进 `pi-workspace::file_system`。它进入 `deny_crates`。
 - `pi-pager` 里的 `parse_permission_rules_lenient` 没有调用者，删掉；随之 `pi-workspace` 的权限规则解析（`permission::rules`）也没有调用者，删掉。还删了批次 2 第 1 步留下的空模块文件。`pi-workspace` 从约 5,800 行减到约 5,300 行。
 - `graph.max_nodes` 从 830 降到 829；残留门禁 `x.ai` 153 → 144。
-- 剩下的 236 个测试全部通过；删掉的代码的测试一起删了。`pi-tools` 不在门禁的测试 suite 里。
+
+**批次 4 的结果（2026-12-17）。** `pi-shell` 是 pager 的设置、登录和会话辅助代码。pi-rust 里没有对应的部分，所以批次 4 也是删掉 `zypi` 不调用的代码：
+
+- `pi-shell` 含测试从约 23,700 行减到约 14,600 行。删掉的有：没有调用者的设置解析与再导出、旧 agent 的模型与 MCP 设置残留、子进程辅助、空模块文件。
+- 登录的令牌刷新：`zypi` 从不装配刷新器（`set_refresher` 只在测试里调用），所以刷新器接口（`TokenRefresher`、`RefreshOutcome`）、刷新结果的处理、系统睡眠时推迟刷新的逻辑（`sleep_gate`）和只测它们的测试一起删掉。留下的行为不变：先采用别的进程写到磁盘的新令牌；没有可采用的令牌时报告"没有配置刷新器"的暂时错误。
+- `effective_auto_for_launch`（pager 启动时判断是否进入 Auto）留着；没人用的交互版本删掉。
+- 只被删掉的代码用的 crate 一起删掉：`pi-bundle`、`pi-shell-terminal`、`pi-system-power`；`pi-shell` 不再依赖 `git2`、`image`、`strum`、`async-trait`、`backon` 等 11 个包。
+- `graph.max_nodes` 从 829 降到 824（`backon`、`process-wrap` 也离开了依赖图）；残留门禁 `leader` 171 → 157，`x.ai` 144 → 133。
+- `pi-shell` 的测试 420 → 255（−165：`auth` 79 个，其中多数测刷新器；`config` 49 个；`agent` 27 个；`util` 9 个；`session` 1 个），门禁的下限 403 → 238，距离不变。
 
 ### 6.5 Phase 3 退出门禁
 

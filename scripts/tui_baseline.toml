@@ -63,8 +63,8 @@ tracked_crates = [
 # removes lines.
 [gates.residue]
 "grok agent" = 0
-"leader" = 171
-"x.ai" = 144
+"leader" = 157
+"x.ai" = 133
 
 # ADR1 (plan section 10.16): the pager asks the agent which sessions exist (`session/list`) and
 # reads no session files itself. Production code in these crates (paths under tui/crates) must
@@ -167,8 +167,11 @@ package = "pi-pager-bin"
 # step 3: `pi-tool-runtime` stopped using `pi-tools-api`, so `pi-tools-api`, `pi-proto-build` and the
 # protobuf and gRPC build stack (`prost`, `prost-build`, `tonic`, `tonic-build`, `pbjson-build` and
 # others) left; one local run on Linux). Then 829 (Phase 3 batch 3: `pi-workspace-types` left; the
-# two items that `zypi` used moved into `pi-workspace` and `pi-mcp`; one local run on Linux).
-x86_64-unknown-linux-gnu = 829
+# two items that `zypi` used moved into `pi-workspace` and `pi-mcp`; one local run on Linux). Then 824
+# (Phase 3 batch 4: `pi-shell` dropped the code that `zypi` never calls, with the token refresher
+# that `zypi` never wires; `pi-bundle`, `pi-shell-terminal`, `pi-system-power`, `backon` and
+# `process-wrap` left; one local run on Linux).
+x86_64-unknown-linux-gnu = 824
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).
@@ -243,8 +246,12 @@ targets = ["--lib", "--test", "sandbox_requirements_pin", "--test", "test_config
 # about 180 of their tests went with them: 603 - 180 = 423 (Linux CI, PR #212; the floor keeps the
 # distance of 17). Then 420 (Phase 3 batch 1, step 3): the 3 tests of the `[subagents]` settings left
 # with `pi-subagent-resolution` (one local run on Linux; the floor keeps the distance of 17).
-reference_passed = 420
-min_passed = 403
+# Then 255 (Phase 3 batch 4): the code that `zypi` never calls left `pi-shell` and took 165 tests
+# with it: 79 of `auth` (most of them drove the token refresher, which `zypi` never wires), 49 of
+# `config`, 27 of `agent`, 9 of `util` and 1 of `session`. None was added: 420 - 165 = 255 (one
+# local run on Linux; the floor keeps the distance of 17).
+reference_passed = 255
+min_passed = 238
 
 [[test.suite]]
 package = "pi-pager"
