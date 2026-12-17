@@ -15,7 +15,7 @@
 //!
 //! # Example — custom model output
 //!
-//! ```rust
+//! ```ignore
 //! use serde::Serialize;
 //! use pi_tool_runtime::render::ToolOutput;
 //! use pi_tool_runtime::ContentBlock;
@@ -39,7 +39,7 @@
 //! Types that don't override `model_output()` get automatic extraction.
 //! Embedded images and resources are promoted; the rest is JSON text:
 //!
-//! ```rust
+//! ```ignore
 //! use serde::Serialize;
 //! use pi_tool_runtime::render::ToolOutput;
 //!
@@ -48,8 +48,6 @@
 //! impl ToolOutput for SimpleOutput {}
 //! // model sees: ContentBlock::Text { text: r#"{"answer":"..."}"# }
 //! ```
-
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -185,7 +183,7 @@ pub struct ToolStreamError {
 /// | 3 | Object with `"content": [...]` (MCP `CallToolResult`) | `structuredContent` (if any) as JSON text, followed by the content array |
 /// | 4 | Object with mixed fields | block-shaped fields extracted, rest as JSON text |
 /// | 5 | Anything else | `ContentBlock::Text` with the stringified value |
-pub fn extract_content_blocks(value: &Value) -> Vec<ContentBlock> {
+pub(crate) fn extract_content_blocks(value: &Value) -> Vec<ContentBlock> {
     // 1. Value IS a single ContentBlock.
     if let Some(block) = try_parse_block(value) {
         return vec![block];
@@ -350,27 +348,7 @@ fn value_to_block(value: &Value) -> ContentBlock {
 // Type-erased extractor (used by the toolbox registry)
 // ---------------------------------------------------------------------------
 
-/// Type-erased model output extractor.
-pub type ModelOutputExtractor = Arc<dyn Fn(&Value) -> Option<Vec<ContentBlock>> + Send + Sync>;
 
-/// Build a [`ModelOutputExtractor`] for a concrete output type.
-pub fn extractor_for<T>() -> ModelOutputExtractor
-where
-    T: ToolOutput + serde::de::DeserializeOwned + 'static,
-{
-    Arc::new(|value: &Value| {
-        serde_json::from_value::<T>(value.clone())
-            .ok()
-            .map(|output| {
-                let blocks = output.model_output();
-                if blocks.is_empty() {
-                    extract_content_blocks(value)
-                } else {
-                    blocks
-                }
-            })
-    })
-}
 
 #[cfg(test)]
 mod tests {

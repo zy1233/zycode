@@ -279,16 +279,6 @@ impl TypedToolOutput {
         }
     }
 
-    /// Override the `chat_completion_output` that [`Self::from_value`]
-    /// leaves `None` — used by wire-decode boundaries that recover the
-    /// frame the plain `from_value` path cannot carry.
-    pub fn with_chat_completion_output(
-        mut self,
-        chat_completion_output: Option<ToolChatCompletionResponse>,
-    ) -> Self {
-        self.chat_completion_output = chat_completion_output;
-        self
-    }
 }
 
 impl ToolOutput for TypedToolOutput {
@@ -436,5 +426,3 @@ pub trait ToolFamily: Send + Sync {
     }
 }
 
-/// Convenience alias for the most common [`ToolFamily`] handle shape.
-pub type ArcToolFamily = Arc<dyn ToolFamily>;

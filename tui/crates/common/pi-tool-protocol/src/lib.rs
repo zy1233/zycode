@@ -10,65 +10,98 @@
 
 mod capabilities;
 mod connection;
-pub mod envelope;
+pub(crate) mod envelope;
 pub mod error_codes;
-pub mod error_wire;
-pub mod frames;
+pub(crate) mod error_wire;
+pub(crate) mod frames;
 mod handshake;
 mod hook;
 mod ids;
-pub mod methods;
-pub mod notification_wire;
-pub mod output_wire;
+pub(crate) mod methods;
+pub(crate) mod notification_wire;
+pub(crate) mod output_wire;
 mod registration;
 mod registry_error;
-pub mod session_event;
-pub mod turn_hook;
+pub(crate) mod session_event;
+pub(crate) mod turn_hook;
 
-pub use capabilities::{HookKind, NotificationSchemas, StreamingSpec, ToolCapabilities, ToolScope};
-pub use connection::{ConnectionKind, ToolDefinitionMode};
-pub use envelope::{
-    JsonRpcError, JsonRpcId, JsonRpcNotification, JsonRpcRequest, JsonRpcResponse, JsonRpcVersion,
-    ResponseOutcome,
-};
-pub use error_codes::{
-    ERROR_CODES, WORKSPACE_UNAVAILABLE_JSONRPC_CODE, WORKSPACE_UNAVAILABLE_MESSAGE,
-    WORKSPACE_UNAVAILABLE_SUBCODE, WorkspaceGonePhase, WorkspaceGoneReason,
-    WorkspaceUnavailableDetails, workspace_unavailable_wire,
-};
+pub use capabilities::HookKind;
+
+pub use capabilities::NotificationSchemas;
+
+pub use capabilities::StreamingSpec;
+
+pub use capabilities::ToolCapabilities;
+
+pub use capabilities::ToolScope;
+pub use connection::ConnectionKind;
+pub use connection::ToolDefinitionMode;
+pub use envelope::JsonRpcError;
+pub use envelope::JsonRpcId;
+pub use envelope::JsonRpcNotification;
+pub use envelope::JsonRpcRequest;
+pub use envelope::JsonRpcResponse;
+pub use envelope::JsonRpcVersion;
+pub use envelope::ResponseOutcome;
+pub use error_codes::ERROR_CODES;
 pub use error_wire::ToolErrorWire;
-pub use frames::{
-    AttachRoute, HookFrame, HookReplyFrame, IMAGE_CAPABILITIES_V1, IdleWithholdReason, LastSeq,
-    LogsDonateParams, MAX_DONATION_BYTES, MAX_IMAGE_CAPABILITIES, MAX_IMAGE_CAPABILITY_LEN,
-    MAX_LOG_RECORDS_PER_DONATION, MAX_METRICS_PER_DONATION, MAX_SPANS_PER_DONATION,
-    MAX_SYSTEM_NOTIFY_PAYLOAD_BYTES, MetricsDonateParams, NotificationFilter, PingFrame, PongFrame,
-    ServeParams, ServeResult, ServerBindAck, ServerBindOutcome, ServerBindParams, ServerInfo,
-    ServerUnbindAck, ServerUnbindOutcome, ServerUnbindParams, ServersListParams, ServersListResult,
-    SessionAttachServerParams, SessionAttachServerResult, SessionBindParams, SessionBindResult,
-    SessionBindServerParams, SessionBindServerResult, SessionCloseParams, SessionOpenParams,
-    SessionOpenResult, SessionUnbindParams, SessionUnbindServerParams, SubscribeAck,
-    SubscribeNotificationsParams, SubscribeOutcome, SystemNotifyParams, ToolCallParams,
-    ToolCallProgressFrame, ToolCallResult, ToolNotificationFrame, ToolSearchResult,
-    ToolServerConnectionStatus, ToolServerDisconnectReason, ToolServerEvictParams,
-    ToolServerGetStatusParams, ToolServerGetStatusResult, ToolServerLifecycleStatus,
-    ToolServerStatusPayload, ToolsChanged, ToolsListParams, ToolsListResult, ToolsSearchParams,
-    ToolsSearchResultBody, TracesDonateParams, UnsubscribeAck, UnsubscribeNotificationsParams,
-    UnsubscribeOutcome, is_image_capability_token,
-};
-pub use handshake::{HelloAckMsg, HelloMsg, PROTOCOL_VERSION};
+pub use frames::AttachRoute;
+pub use frames::HookFrame;
+pub use frames::IMAGE_CAPABILITIES_V1;
+pub use frames::LastSeq;
+pub use frames::NotificationFilter;
+pub use frames::PingFrame;
+pub use frames::PongFrame;
+pub use frames::ServerBindAck;
+pub use frames::ServerBindOutcome;
+pub use frames::SessionAttachServerParams;
+pub use frames::SessionAttachServerResult;
+pub use frames::SessionBindResult;
+pub use frames::SessionBindServerParams;
+pub use frames::SessionBindServerResult;
+pub use frames::SessionCloseParams;
+pub use frames::SessionOpenParams;
+pub use frames::SessionUnbindServerParams;
+pub use frames::SubscribeAck;
+pub use frames::SubscribeNotificationsParams;
+pub use frames::SubscribeOutcome;
+pub use frames::ToolCallParams;
+pub use frames::ToolCallProgressFrame;
+pub use frames::ToolCallResult;
+pub use frames::ToolNotificationFrame;
+pub use frames::ToolSearchResult;
+pub use frames::ToolsChanged;
+pub use frames::ToolsListParams;
+pub use frames::ToolsListResult;
+pub use frames::ToolsSearchParams;
+pub use frames::ToolsSearchResultBody;
+pub use frames::UnsubscribeAck;
+pub use frames::UnsubscribeNotificationsParams;
+pub use frames::UnsubscribeOutcome;
+pub use handshake::HelloAckMsg;
+pub use handshake::HelloMsg;
 pub use hook::HookEvent;
-pub use ids::{
-    ConnectionId, FrameSeq, IdError, RequestId, ServerId, SessionId, ToolCallId, ToolId, UserId,
-};
-pub use methods::{Method, UNKNOWN_METHOD_MSG_PREFIX};
-pub use notification_wire::{
-    KNOWN_NOTIFICATION_KINDS, KnownVariantCollision, WireCustomNotification, WireToolNotification,
-    check_custom_kind, known_notification_kinds,
-};
-pub use output_wire::{McpBlock, ToolOutputWire};
-pub use registration::{
-    RegistrationOutcome, ToolDescriptionWithSchema, ToolRegistration, ToolServerRegistration,
-    TransportKind,
-};
+pub use ids::ConnectionId;
+pub use ids::FrameSeq;
+pub use ids::IdError;
+pub use ids::RequestId;
+pub use ids::ServerId;
+pub use ids::SessionId;
+pub use ids::ToolCallId;
+pub use ids::ToolId;
+pub use ids::UserId;
+pub use methods::Method;
+pub use notification_wire::KNOWN_NOTIFICATION_KINDS;
+pub use notification_wire::WireCustomNotification;
+pub use notification_wire::WireToolNotification;
+pub use output_wire::McpBlock;
+pub use output_wire::ToolOutputWire;
+pub use registration::RegistrationOutcome;
+pub use registration::ToolDescriptionWithSchema;
+pub use registration::ToolRegistration;
+pub use registration::ToolServerRegistration;
+pub use registration::TransportKind;
 pub use registry_error::RegistryError;
-pub use session_event::{SessionEvent, SessionPhase, ToolCallOutcome};
+pub use session_event::SessionEvent;
+pub use session_event::SessionPhase;
+pub use session_event::ToolCallOutcome;

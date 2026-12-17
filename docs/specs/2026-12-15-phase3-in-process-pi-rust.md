@@ -397,6 +397,13 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 - `pi-tools` 的源码从约 138,700 行减到约 13,200 行。构建脚本删掉了，所以编译时不再下载 ripgrep、ugrep、bfs 和 fd。`pi-tools` 不再依赖 `pi-tools-api`、`pi-sandbox`、`pi-file-utils`、`reqwest` 等约 40 个包。
 - `graph.max_nodes` 从 949 降到 848。随之离开依赖图的有 `pi-tracing`、`pi-computer-hub-core`、`pi-computer-hub-sdk`、`pi-interjection-core`、`opentelemetry-otlp` 与它的整套依赖、`fastrace`、`pdf_oxide`、`scraper`、`async-lsp`。`pi-tools-api` 仍经 `pi-tool-runtime` 留在图里，第 3 步处理。
 - 残留门禁 `leader` 182 → 171，`x.ai` 198 → 155。
+
+**批次 2 第 3 步的结果（2026-12-17）。** 第 3 步删掉 `pi-tools` 外围 `zypi` 不用的 crate 和代码：
+
+- `pi-tool-runtime` 不再用 `pi-tools-api`，所以删掉了 `pi-tools-api` 和只被它用的 protobuf 构建 crate `pi-proto-build`。第 2 步之后在 `zypi` 里没有使用者的 `pi-tracing`、`pi-tracing-macros`、`pi-computer-hub-core`、`pi-computer-hub-sdk`、`pi-interjection-core`、`pi-secrets` 也删掉了（`pi-mcp` 里只测 computer hub 的一个测试一起删）。
+- `pi-tool-runtime`、`pi-tool-protocol`、`pi-tool-types` 只留 `zypi` 用的代码：含测试分别从约 5,400、7,000、4,300 行减到约 4,600、4,900、1,100 行。`pi-tool-types` 不再依赖 `minijinja`，`prompt-render` feature 删掉了。
+- 整个 `tui/` 少了约 34,000 行。`graph.max_nodes` 从 848 降到 830：`pi-tools-api`、`pi-proto-build` 和 protobuf 与 gRPC 的构建依赖（`prost`、`prost-build`、`tonic`、`tonic-build`、`pbjson-build` 等）离开了依赖图。残留门禁 `x.ai` 155 → 153。
+- `pi-tools` 本身还在（约 13,200 行）。它剩下的是 pager 的工具展示类型和几个工具函数，12 个 crate 用了其中 71 个不同的路径，所以"移走小类型"不成立。怎么处理由用户决定：移到别的 crate 再删 `pi-tools`（主要是改路径）、保持现状，或让 pager 改用 pi-rust（`zycode-protocol`）的类型（较大的设计改动）。
 - 剩下的 236 个测试全部通过；删掉的代码的测试一起删了。`pi-tools` 不在门禁的测试 suite 里。
 
 ### 6.5 Phase 3 退出门禁

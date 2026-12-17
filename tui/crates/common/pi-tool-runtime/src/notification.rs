@@ -126,21 +126,6 @@ pub struct BashExecutionFailed {
     pub error: String,
 }
 
-/// Emitted when a tool reads a file. Subscribers use this for state
-/// snapshotting (rewind, audit) of accessed files.
-///
-/// **Reserved for a future `ToolNotification::FileRead` variant.** The
-/// struct is kept in the public API so adapters can construct it ahead of
-/// time, but it is not currently dispatched by any
-/// [`ToolNotificationHandle`] helper. Adding the enum variant here is a
-/// breaking change for exhaustive `match` consumers, so the variant is
-/// deferred until a downstream crate has a real consumer wired up.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileRead {
-    pub tool_call_id: String,
-    /// Absolute filesystem path of the file that was read.
-    pub absolute_path: PathBuf,
-}
 
 /// Emitted when a tool writes a file. Carries the full pre- and post-edit
 /// content so subscribers can rewind without re-reading the disk.
@@ -385,16 +370,7 @@ pub struct ToolNotificationHandle {
 }
 
 impl ToolNotificationHandle {
-    /// Wrap a sender obtained elsewhere.
-    pub fn new(sender: mpsc::UnboundedSender<ToolNotification>) -> Self {
-        Self { sender }
-    }
 
-    /// Alias for [`Self::new`]. Tests and consumers that own the receiver
-    /// half use this for symmetry.
-    pub fn from_sender(sender: mpsc::UnboundedSender<ToolNotification>) -> Self {
-        Self { sender }
-    }
 
     /// Build both halves of a fresh channel and return them paired.
     pub fn channel() -> (Self, mpsc::UnboundedReceiver<ToolNotification>) {
@@ -413,7 +389,7 @@ impl ToolNotificationHandle {
 
     /// Send a fully-built notification. Errors are deliberately swallowed;
     /// notifications are best-effort.
-    pub fn send(&self, notification: ToolNotification) {
+    pub(crate) fn send(&self, notification: ToolNotification) {
         let _ = self.sender.unbounded_send(notification);
     }
 
@@ -423,65 +399,15 @@ impl ToolNotificationHandle {
         self.send(ToolNotification::BashOutputChunk(chunk));
     }
 
-    /// Send a [`ToolNotification::BashExecutionComplete`]: a bash command
-    /// exited (normally or via signal).
-    pub fn send_bash_complete(&self, complete: BashExecutionComplete) {
-        self.send(ToolNotification::BashExecutionComplete(complete));
-    }
 
-    /// Send a [`ToolNotification::BashExecutionTimeout`]: a bash command
-    /// exceeded its configured timeout and was killed.
-    pub fn send_bash_timeout(&self, timeout: BashExecutionTimeout) {
-        self.send(ToolNotification::BashExecutionTimeout(timeout));
-    }
 
-    /// Send a [`ToolNotification::BashExecutionBackgrounded`]: a
-    /// foreground bash command was moved to the background.
-    pub fn send_bash_backgrounded(&self, backgrounded: BashExecutionBackgrounded) {
-        self.send(ToolNotification::BashExecutionBackgrounded(backgrounded));
-    }
 
-    /// Send a [`ToolNotification::BashExecutionFailed`]: a bash command
-    /// could not be spawned.
-    pub fn send_bash_failed(&self, failed: BashExecutionFailed) {
-        self.send(ToolNotification::BashExecutionFailed(failed));
-    }
 
-    /// Send a [`ToolNotification::FileWritten`]: a tool wrote to a file
-    /// on disk.
-    pub fn send_file_written(&self, written: FileWritten) {
-        self.send(ToolNotification::FileWritten(written));
-    }
 
-    /// Send a [`ToolNotification::TaskCompleted`]: a background task
-    /// transitioned to a terminal state.
-    pub fn send_task_complete(&self, task_completed: TaskSnapshot) {
-        self.send(ToolNotification::TaskCompleted(task_completed));
-    }
 
-    /// Send a [`ToolNotification::PlanModeEntered`]: the agent
-    /// transitioned into plan mode.
-    pub fn send_plan_mode_entered(&self, entered: PlanModeEntered) {
-        self.send(ToolNotification::PlanModeEntered(entered));
-    }
 
-    /// Send a [`ToolNotification::PlanModeExited`]: the agent transitioned
-    /// out of plan mode and the captured plan is attached.
-    pub fn send_plan_mode_exited(&self, exited: PlanModeExited) {
-        self.send(ToolNotification::PlanModeExited(exited));
-    }
 
-    /// Send a [`ToolNotification::UserQuestionAsked`]: the agent issued a
-    /// structured question payload to the user.
-    pub fn send_user_question_asked(&self, asked: UserQuestionAsked) {
-        self.send(ToolNotification::UserQuestionAsked(asked));
-    }
 
-    /// Send a [`ToolNotification::LspServerStarting`]: an LSP server is
-    /// being spawned.
-    pub fn send_lsp_starting(&self, starting: LspServerStarting) {
-        self.send(ToolNotification::LspServerStarting(starting));
-    }
 
     /// Send a [`ToolNotification::LspServerReady`]: an LSP server
     /// finished its initialise handshake.
@@ -489,45 +415,10 @@ impl ToolNotificationHandle {
         self.send(ToolNotification::LspServerReady(ready));
     }
 
-    /// Send a [`ToolNotification::LspServerCrashed`]: an LSP server
-    /// process died unexpectedly.
-    pub fn send_lsp_crashed(&self, crashed: LspServerCrashed) {
-        self.send(ToolNotification::LspServerCrashed(crashed));
-    }
 
-    /// Send a [`ToolNotification::LspServerRetrying`]: an LSP server is
-    /// being restarted after a crash.
-    pub fn send_lsp_retrying(&self, retrying: LspServerRetrying) {
-        self.send(ToolNotification::LspServerRetrying(retrying));
-    }
 
-    /// Send a [`ToolNotification::LspServerFailed`]: an LSP server is
-    /// permanently dead (init failure or retry budget exhausted).
-    pub fn send_lsp_failed(&self, failed: LspServerFailed) {
-        self.send(ToolNotification::LspServerFailed(failed));
-    }
 
-    /// Send a [`ToolNotification::ScheduledTaskFired`]: a recurring or
-    /// one-shot scheduled task fired and its prompt should be executed.
-    pub fn send_scheduled_task_fired(&self, fired: ScheduledTaskFired) {
-        self.send(ToolNotification::ScheduledTaskFired(fired));
-    }
 
-    /// Send a [`ToolNotification::ScheduledTaskRemoved`]: a scheduled task
-    /// was deleted, expired, or a one-shot variant completed.
-    pub fn send_scheduled_task_removed(&self, removed: ScheduledTaskRemoved) {
-        self.send(ToolNotification::ScheduledTaskRemoved(removed));
-    }
 
-    /// Send a [`ToolNotification::ScheduledTaskCreated`]: a new scheduled
-    /// task was registered and should appear in subscriber views.
-    pub fn send_scheduled_task_created(&self, created: ScheduledTaskCreated) {
-        self.send(ToolNotification::ScheduledTaskCreated(created));
-    }
 
-    /// Send a [`ToolNotification::MonitorEvent`]: a streaming event from
-    /// a Monitor background process, ready for conversation injection.
-    pub fn send_monitor_event(&self, event: MonitorEvent) {
-        self.send(ToolNotification::MonitorEvent(event));
-    }
 }

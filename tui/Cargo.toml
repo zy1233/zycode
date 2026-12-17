@@ -3,7 +3,6 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/build/pi-proto-build",
     "crates/codegen/pi-acp-lib",
     "crates/codegen/pi-chat-state",
     "crates/codegen/pi-compaction-transcript",
@@ -35,7 +34,6 @@ members = [
     "crates/codegen/pi-paths",
     "crates/codegen/pi-sampling-types",
     "crates/codegen/pi-sandbox",
-    "crates/codegen/pi-secrets",
     "crates/codegen/pi-session-events",
     "crates/codegen/pi-shared",
     "crates/codegen/pi-shell",
@@ -45,7 +43,6 @@ members = [
     "crates/codegen/pi-telemetry",
     "crates/codegen/pi-test-support",
     "crates/codegen/pi-tools",
-    "crates/codegen/pi-tools-api",
     "crates/codegen/pi-version",
     "crates/codegen/pi-voice",
     "crates/codegen/pi-workspace",
@@ -56,18 +53,13 @@ members = [
     "crates/codegen/pi-sqlite-journal",
     "crates/codegen/pi-system-power",
     "crates/codegen/pi-token-estimation",
-    "crates/codegen/pi-tracing-macros",
     "crates/codegen/pi-tty-utils",
     "crates/common/pi-circuit-breaker",
-    "crates/common/pi-computer-hub-core",
-    "crates/common/pi-computer-hub-sdk",
     "crates/common/pi-compaction",
-    "crates/common/pi-interjection-core",
     "crates/common/pi-test-utils",
     "crates/common/pi-tool-protocol",
     "crates/common/pi-tool-runtime",
     "crates/common/pi-tool-types",
-    "crates/common/pi-tracing",
     "prod/mc/cli-chat-proxy-types",
     "third_party/dagre_rust",
     "third_party/graphlib_rust",
@@ -268,8 +260,6 @@ wl-clipboard-rs = "0.9"
 pi-acp-lib = { path = "crates/codegen/pi-acp-lib" }
 pi-circuit-breaker = { path = "crates/common/pi-circuit-breaker" }
 pi-compaction-transcript = { path = "crates/codegen/pi-compaction-transcript" }
-pi-computer-hub-core = { path = "crates/common/pi-computer-hub-core" }
-pi-computer-hub-sdk = { path = "crates/common/pi-computer-hub-sdk" }
 pi-fuzzy-file-search = { path = "crates/codegen/pi-fuzzy-file-search" }
 pi-gix-status = { path = "crates/codegen/pi-gix-status" }
 pi-active-sessions = { path = "crates/codegen/pi-active-sessions" }
@@ -287,7 +277,6 @@ pi-markdown-core = { path = "crates/codegen/pi-markdown-core" }
 pi-mcp = { path = "crates/codegen/pi-mcp" }
 pi-mermaid = { path = "crates/codegen/pi-mermaid" }
 pi-models = { path = "crates/codegen/pi-models" }
-pi-secrets = { path = "crates/codegen/pi-secrets" }
 pi-session-events = { path = "crates/codegen/pi-session-events" }
 pi-shared = { path = "crates/codegen/pi-shared" }
 pi-shell = { path = "crates/codegen/pi-shell" }
@@ -297,13 +286,10 @@ pi-status-line = { path = "crates/codegen/pi-status-line" }
 pi-telemetry = { path = "crates/codegen/pi-telemetry" }
 pi-test-support = { path = "crates/codegen/pi-test-support" }
 pi-tools = { path = "crates/codegen/pi-tools" }
-pi-tools-api = { path = "crates/codegen/pi-tools-api" }
 pi-version = { path = "crates/codegen/pi-version" }
 pi-workspace = { path = "crates/codegen/pi-workspace" }
 pi-workspace-types = { path = "crates/codegen/pi-workspace-types" }
-pi-interjection-core = { path = "crates/common/pi-interjection-core" }
 pi-prompt-queue = { path = "crates/codegen/pi-prompt-queue" }
-pi-proto-build = { path = "crates/build/pi-proto-build" }
 pi-ratatui-inline = { path = "crates/codegen/pi-ratatui-inline" }
 pi-ratatui-textarea = { path = "crates/codegen/pi-ratatui-textarea" }
 pi-sqlite-journal = { path = "crates/codegen/pi-sqlite-journal" }
@@ -313,7 +299,6 @@ pi-token-estimation = { path = "crates/codegen/pi-token-estimation" }
 pi-tool-protocol = { path = "crates/common/pi-tool-protocol" }
 pi-tool-runtime = { path = "crates/common/pi-tool-runtime" }
 pi-tool-types = { path = "crates/common/pi-tool-types" }
-pi-tracing = { path = "crates/common/pi-tracing" }
 pi-tty-utils = { path = "crates/codegen/pi-tty-utils" }
 zbus = { version = "5" }
 zstd = "0.13"

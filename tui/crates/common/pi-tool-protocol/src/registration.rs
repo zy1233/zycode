@@ -94,17 +94,7 @@ pub struct ToolRegistration {
     pub metadata: Option<serde_json::Value>,
 }
 
-impl ToolRegistration {
-    /// Derive the canonical `ToolId` from `description.{namespace, name}`.
-    /// The `tool_id` payload field MUST equal this value; the IC service
-    /// router enforces the invariant at register-tool time.
-    pub fn derive_tool_id(&self) -> Result<ToolId, IdError> {
-        match &self.description.namespace {
-            Some(ns) => ToolId::new(format!("{ns}:{}", self.description.name)),
-            None => ToolId::new(self.description.name.as_str()),
-        }
-    }
-}
+impl ToolRegistration {}
 
 /// Multi-tool registration. The whole batch shares one `server_id` and one
 /// `sessions` value; per-tool outcomes are reported individually via

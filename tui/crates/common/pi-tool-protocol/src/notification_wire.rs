@@ -25,18 +25,11 @@ pub enum WireToolNotification {
 }
 
 /// Free-form notification payload for kinds the computer hub does not
-/// recognise. The `kind` MUST NOT collide with a known PascalCase variant
-/// (see [`check_custom_kind`]).
+/// recognise. The `kind` MUST NOT collide with a known PascalCase variant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WireCustomNotification {
     pub kind: String,
     pub payload: serde_json::Value,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("custom notification kind {kind:?} collides with a known variant")]
-pub struct KnownVariantCollision {
-    pub kind: String,
 }
 
 /// PascalCase variant names of known notification types.
@@ -66,21 +59,3 @@ pub const KNOWN_NOTIFICATION_KINDS: &[&str] = &[
     "ScheduledTaskCreated",
     "MonitorEvent",
 ];
-
-pub const fn known_notification_kinds() -> &'static [&'static str] {
-    KNOWN_NOTIFICATION_KINDS
-}
-
-/// Reject custom notification kinds whose name shadows a known PascalCase
-/// variant. Runs at notification-emit time; an empty `kind` is accepted
-/// here (the producer is responsible for validating that the field is
-/// non-empty).
-pub fn check_custom_kind(kind: &str) -> Result<(), KnownVariantCollision> {
-    if KNOWN_NOTIFICATION_KINDS.contains(&kind) {
-        Err(KnownVariantCollision {
-            kind: kind.to_owned(),
-        })
-    } else {
-        Ok(())
-    }
-}

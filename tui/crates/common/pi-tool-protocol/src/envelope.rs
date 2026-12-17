@@ -24,7 +24,7 @@ use crate::{FrameSeq, IdError, RequestId, SessionId};
 pub struct JsonRpcVersion;
 
 impl JsonRpcVersion {
-    pub const VERSION: &'static str = "2.0";
+    pub(crate) const VERSION: &'static str = "2.0";
 }
 
 impl fmt::Display for JsonRpcVersion {
@@ -79,10 +79,6 @@ impl JsonRpcId {
         Self::String(s.into())
     }
 
-    /// Build a fresh UUID v7-backed id.
-    pub fn new_uuid_v7() -> Self {
-        Self::String(uuid::Uuid::now_v7().to_string())
-    }
 
     pub fn from_request_id(id: &RequestId) -> Self {
         Self::String(id.as_str().to_owned())

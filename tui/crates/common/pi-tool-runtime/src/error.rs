@@ -159,7 +159,7 @@ impl std::error::Error for ToolError {
 
 impl ToolError {
     /// Core constructor. All other constructors delegate here.
-    pub fn new(kind: ToolErrorKind, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(kind: ToolErrorKind, detail: impl Into<String>) -> Self {
         Self {
             kind,
             detail: detail.into(),
@@ -215,21 +215,9 @@ impl ToolError {
         Self::new(ToolErrorKind::RateLimited, detail)
     }
 
-    pub fn usage_pool_exhausted(detail: impl Into<String>) -> Self {
-        Self::new(ToolErrorKind::UsagePoolExhausted, detail)
-    }
 
-    pub fn usage_limit_reached(detail: impl Into<String>) -> Self {
-        Self::new(ToolErrorKind::UsageLimitReached, detail)
-    }
 
-    pub fn global_rate_limit(detail: impl Into<String>) -> Self {
-        Self::new(ToolErrorKind::GlobalRateLimit, detail)
-    }
 
-    pub fn concurrency_limit(detail: impl Into<String>) -> Self {
-        Self::new(ToolErrorKind::ConcurrencyLimit, detail)
-    }
 
     pub fn service_unavailable(detail: impl Into<String>) -> Self {
         Self::new(ToolErrorKind::ServiceUnavailable, detail)
@@ -244,21 +232,12 @@ impl ToolError {
             .with_details(serde_json::json!({ "tool_id": tool_id.as_str() }))
     }
 
-    pub fn terminal_error(tool_id: ToolId, detail: impl Into<String>) -> Self {
-        Self::new(ToolErrorKind::TerminalError, detail)
-            .with_details(serde_json::json!({ "tool_id": tool_id.as_str() }))
-    }
 
     pub fn custom(code: impl Into<String>, detail: impl Into<String>) -> Self {
         Self::new(ToolErrorKind::Custom, detail)
             .with_details(serde_json::json!({ "code": code.into() }))
     }
 
-    /// Snake-case identifier for the kind. Delegates to
-    /// [`ToolErrorKind::as_str`].
-    pub fn variant_name(&self) -> &'static str {
-        self.kind.as_str()
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -481,54 +460,6 @@ mod wire_bridge_tests {
         );
     }
 
-    #[test]
-    fn rate_limit_and_usage_kinds_merge_subcode_uniformly() {
-        // Same property as service_unavailable, applied to every
-        // Custom-mapped kind: object details without a `code` key gain the
-        // subcode, so decode-side recognizers keying on `details.code` can
-        // still classify the error.
-        let cases: [(ToolError, &str); 5] = [
-            (ToolError::rate_limited("slow down"), "rate_limited"),
-            (
-                ToolError::usage_pool_exhausted("pool empty"),
-                "usage_pool_exhausted",
-            ),
-            (
-                ToolError::usage_limit_reached("limit hit"),
-                "usage_limit_reached",
-            ),
-            (
-                ToolError::global_rate_limit("global limit"),
-                "global_rate_limit",
-            ),
-            (
-                ToolError::concurrency_limit("too many in flight"),
-                "concurrency_limit",
-            ),
-        ];
-        for (err, subcode) in cases {
-            let err = err.with_details(serde_json::json!({ "retry_after_ms": 250 }));
-            let ToolErrorWire::Custom {
-                subcode: got,
-                details,
-                ..
-            } = ToolErrorWire::from(err)
-            else {
-                panic!("expected Custom for {subcode}");
-            };
-            assert_eq!(got, subcode);
-            let details = details.expect("details preserved");
-            assert_eq!(
-                details.get("code").and_then(|v| v.as_str()),
-                Some(subcode),
-                "subcode merged for {subcode}",
-            );
-            assert_eq!(
-                details.get("retry_after_ms").and_then(|v| v.as_u64()),
-                Some(250),
-            );
-        }
-    }
 
     #[test]
     fn custom_details_with_code_does_not_clobber_existing_code() {

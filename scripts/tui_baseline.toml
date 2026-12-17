@@ -18,7 +18,8 @@ channel = "1.96.0"
 # and no Mixpanel events, and Phase 3 runs the agent inside it.
 # `pi-agent` and `pi-subagent-resolution` left with Phase 3 batch 1 (user, 2026-12-17: "先删旧代码").
 # Phase 3 batch 2, step 1 deleted the workspace server of `pi-workspace`; the seven crates that only
-# it used left with it.
+# it used left with it. Step 3 deleted `pi-tools-api` and its protobuf build crate `pi-proto-build`;
+# `pi-tracing` and the computer-hub crates had no user in `zypi` after step 2.
 deny_crates = [
     "pi-sampler",
     "async-openai",
@@ -33,6 +34,11 @@ deny_crates = [
     "pi-hunk-tracker",
     "pi-diag-server",
     "pi-computer-hub-mcp-adapter",
+    "pi-tools-api",
+    "pi-proto-build",
+    "pi-tracing",
+    "pi-computer-hub-core",
+    "pi-computer-hub-sdk",
 ]
 # Whole-word matches anywhere under tui/crates are runtime remnants and fail the gate.
 # `spawn_permission_manager`: the Rust permission manager of `pi-workspace` (audit F-4) was code
@@ -56,7 +62,7 @@ tracked_crates = [
 [gates.residue]
 "grok agent" = 0
 "leader" = 171
-"x.ai" = 155
+"x.ai" = 153
 
 # ADR1 (plan section 10.16): the pager asks the agent which sessions exist (`session/list`) and
 # reads no session files itself. Production code in these crates (paths under tui/crates) must
@@ -155,8 +161,11 @@ package = "pi-pager-bin"
 # and with them `pi-tracing`, `pi-computer-hub-core`, `pi-computer-hub-sdk`,
 # `pi-interjection-core`, `opentelemetry-otlp` and its stack, `fastrace`, `pdf_oxide`, `scraper`,
 # `html5ever`, `htmd`, `async-lsp`, `taffy` and the registry packages that only they used.
-# `pi-tools-api` stays, through `pi-tool-runtime`. One local run on Linux).
-x86_64-unknown-linux-gnu = 848
+# `pi-tools-api` stays, through `pi-tool-runtime`. One local run on Linux). Then 830 (Phase 3 batch 2,
+# step 3: `pi-tool-runtime` stopped using `pi-tools-api`, so `pi-tools-api`, `pi-proto-build` and the
+# protobuf and gRPC build stack (`prost`, `prost-build`, `tonic`, `tonic-build`, `pbjson-build` and
+# others) left; one local run on Linux).
+x86_64-unknown-linux-gnu = 830
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

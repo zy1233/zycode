@@ -4,10 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ConnectionId, ConnectionKind, ServerId, UserId};
 
-/// Wire-protocol version both ends speak. Bumped when an incompatible
-/// schema change lands; minor additions go through capability
-/// negotiation rather than a version bump.
-pub const PROTOCOL_VERSION: &str = "1.0.0";
 
 /// First frame sent by the client after the WebSocket upgrade succeeds.
 ///

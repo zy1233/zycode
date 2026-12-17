@@ -952,58 +952,6 @@ fn test_mcp_erased_tool_id_is_qualified() {
     assert_ne!(id_a, id_b);
 }
 
-#[test]
-fn test_same_raw_name_different_servers_no_local_registry_collision() {
-    use pi_computer_hub_sdk::LocalRegistry;
-    use pi_tool_runtime::Tool;
-
-    let mcp_state = Arc::new(Mutex::new(McpState::new(vec![])));
-    let registry = LocalRegistry::new();
-
-    let tool_a = McpErasedTool {
-        tool: McpTool::new(
-            "SearchUsers".to_string(),
-            "Search users on calendar".to_string(),
-            "calendar".to_string(),
-            Arc::clone(&mcp_state),
-            serde_json::json!({"type": "object"}),
-            None,
-        ),
-    };
-    let tool_b = McpErasedTool {
-        tool: McpTool::new(
-            "SearchUsers".to_string(),
-            "Search users on teams".to_string(),
-            "teams".to_string(),
-            Arc::clone(&mcp_state),
-            serde_json::json!({"type": "object"}),
-            None,
-        ),
-    };
-
-    let id_a = tool_a.id();
-    let id_b = tool_b.id();
-
-    let displaced_a = registry.register(tool_a);
-    assert!(
-        displaced_a.is_none(),
-        "first registration should not displace"
-    );
-
-    let displaced_b = registry.register(tool_b);
-    assert!(
-        displaced_b.is_none(),
-        "second registration must not overwrite first"
-    );
-
-    assert!(
-        registry.find(&id_a).is_some(),
-        "calendar tool must be found"
-    );
-    assert!(registry.find(&id_b).is_some(), "teams tool must be found");
-    assert_eq!(registry.len(), 2);
-}
-
 fn make_test_client(name: &str) -> Arc<McpClient> {
     Arc::new(McpClient::stub(name))
 }

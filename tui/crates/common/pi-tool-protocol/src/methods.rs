@@ -40,26 +40,10 @@ macro_rules! define_methods {
                 }
             }
 
-            /// Inverse of [`Self::as_wire_str`]. Returns `None` for
-            /// strings that don't match any known method.
-            pub fn from_wire_str(s: &str) -> Option<Self> {
-                match s {
-                    $($wire => Some(Self::$variant),)*
-                    _ => None,
-                }
-            }
         }
     };
 }
 
-/// Message prefix the hub uses when rejecting a request whose `method`
-/// string does not parse into [`Method`] — the shape an OLD hub produces
-/// for verbs it predates. Current clients answer hub skew from the
-/// `hello_ack` `capabilities` advertisement instead of sniffing this
-/// message, but the shape stays pinned here: terminal binaries built
-/// while the SDK still keyed old-hub detection on this exact prefix
-/// remain in the fleet. Do not change casually.
-pub const UNKNOWN_METHOD_MSG_PREFIX: &str = "unknown method `";
 
 define_methods! {
     // harness → service
@@ -147,55 +131,7 @@ impl std::fmt::Display for Method {
 mod tests {
     use super::*;
 
-    #[test]
-    fn round_trip_as_wire_str_from_wire_str() {
-        let all = [
-            Method::SessionOpen,
-            Method::SessionClose,
-            Method::SessionBindServer,
-            Method::SessionUnbindServer,
-            Method::SessionAttachServer,
-            Method::ToolsList,
-            Method::ToolsSearch,
-            Method::ToolCall,
-            Method::ToolCancel,
-            Method::ToolNotify,
-            Method::SystemNotify,
-            Method::SubscribeNotifications,
-            Method::UnsubscribeNotifications,
-            Method::Hook,
-            Method::Hello,
-            Method::HelloAck,
-            Method::Ping,
-            Method::Pong,
-            Method::ToolCallProgress,
-            Method::ToolNotification,
-            Method::HookReply,
-            Method::TracesDonate,
-            Method::LogsDonate,
-            Method::MetricsDonate,
-            Method::ToolCallRequest,
-            Method::ToolsChanged,
-            Method::SubscribeAck,
-            Method::UnsubscribeAck,
-            Method::ServersList,
-            Method::ToolServerStatus,
-            Method::ToolServerGetStatus,
-            Method::ToolServerEvict,
-            Method::Serve,
-            Method::SessionBind,
-            Method::SessionUnbind,
-        ];
-        for m in all {
-            assert_eq!(Method::from_wire_str(m.as_wire_str()), Some(m));
-        }
-    }
 
-    #[test]
-    fn from_wire_str_returns_none_for_unknown() {
-        assert_eq!(Method::from_wire_str("not_a_method"), None);
-        assert_eq!(Method::from_wire_str(""), None);
-    }
 
     #[test]
     fn serde_round_trip_matches_wire_str() {

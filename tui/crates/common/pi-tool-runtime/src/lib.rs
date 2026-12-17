@@ -8,38 +8,70 @@
 
 #![forbid(unsafe_code)]
 
-pub mod context;
-pub mod dispatch;
+pub(crate) mod context;
+pub(crate) mod dispatch;
 pub mod error;
-pub mod notification;
-pub mod render;
-pub mod search;
-pub mod streaming;
-pub mod tool;
+pub(crate) mod notification;
+pub(crate) mod render;
+pub(crate) mod search;
+pub(crate) mod streaming;
+pub(crate) mod tool;
 
-pub use context::{
-    BehaviorVersion, Cancellation, Cwd, ListToolsContext, SessionContext, ToolCallContext,
-    TraceContext, TypedExtensions, WorkspaceBindMetadata, WorkspaceViewerContext,
-};
+pub use context::BehaviorVersion;
+
+pub use context::Cwd;
+
+pub use context::ListToolsContext;
+
+pub use context::ToolCallContext;
+
+pub use context::TraceContext;
+
+pub use context::TypedExtensions;
 pub use dispatch::ToolDispatch;
-pub use error::{ToolError, ToolErrorKind};
-pub use notification::{
-    BashExecutionBackgrounded, BashExecutionComplete, BashExecutionFailed, BashExecutionTimeout,
-    BashNotificationBase, BashOutputChunk, FileRead, FileWritten, LspServerCrashed,
-    LspServerFailed, LspServerReady, LspServerRetrying, LspServerStarting, MonitorEvent,
-    PlanModeEntered, PlanModeExited, ScheduledTaskCreated, ScheduledTaskFired,
-    ScheduledTaskRemoved, TaskKind, TaskSnapshot, ToolNotification, ToolNotificationHandle,
-    UserQuestionAsked,
-};
-pub use render::{
-    ModelOutputExtractor, ToolChatCompletion, ToolChatCompletionResponse, ToolCodeExecutionResult,
-    ToolOutput, ToolStreamError, extract_content_blocks, extractor_for,
-};
-pub use search::{SearchSnapshot, ServerSummary, ToolIndex, ToolSearchIndex, ToolSearchResult};
-pub use streaming::{PartialResultPayload, stream_chunk};
-pub use tool::{
-    ArcTool, ArcToolFamily, ContentBlock, Tool, ToolDyn, ToolFamily, ToolProgress, ToolStream,
-    ToolStreamItem, ToolVariant, TypedToolOutput, terminal_only, with_progress,
-};
-
-pub use pi_tool_protocol::{StreamingSpec, ToolCallId, ToolCapabilities, ToolId, ToolScope};
+pub use error::ToolError;
+pub use error::ToolErrorKind;
+pub use notification::BashExecutionBackgrounded;
+pub use notification::BashExecutionComplete;
+pub use notification::BashExecutionFailed;
+pub use notification::BashExecutionTimeout;
+pub use notification::BashNotificationBase;
+pub use notification::BashOutputChunk;
+pub use notification::FileWritten;
+pub use notification::LspServerCrashed;
+pub use notification::LspServerFailed;
+pub use notification::LspServerReady;
+pub use notification::LspServerRetrying;
+pub use notification::LspServerStarting;
+pub use notification::MonitorEvent;
+pub use notification::PlanModeEntered;
+pub use notification::PlanModeExited;
+pub use notification::ScheduledTaskCreated;
+pub use notification::ScheduledTaskFired;
+pub use notification::ScheduledTaskRemoved;
+pub use notification::TaskKind;
+pub use notification::TaskSnapshot;
+pub use notification::ToolNotification;
+pub use notification::ToolNotificationHandle;
+pub use notification::UserQuestionAsked;
+pub use render::ToolChatCompletion;
+pub use render::ToolChatCompletionResponse;
+pub use render::ToolCodeExecutionResult;
+pub use render::ToolOutput;
+pub use search::SearchSnapshot;
+pub use search::ServerSummary;
+pub use search::ToolIndex;
+pub use search::ToolSearchIndex;
+pub use search::ToolSearchResult;
+pub use tool::ArcTool;
+pub use tool::ContentBlock;
+pub use tool::Tool;
+pub use tool::ToolDyn;
+pub use tool::ToolFamily;
+pub use tool::ToolProgress;
+pub use tool::ToolStream;
+pub use tool::ToolStreamItem;
+pub use tool::ToolVariant;
+pub use tool::TypedToolOutput;
+pub use tool::terminal_only;
+pub use tool::with_progress;

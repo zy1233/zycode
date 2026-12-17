@@ -18,7 +18,7 @@ const TRUE_LITERALS: [&str; 3] = ["true", "yes", "1"];
 const FALSE_LITERALS: [&str; 3] = ["false", "no", "0"];
 
 /// Parse a JSON value into a `bool` per the accepted forms; `None` otherwise.
-pub fn lenient_bool_from_json(value: &serde_json::Value) -> Option<bool> {
+pub(crate) fn lenient_bool_from_json(value: &serde_json::Value) -> Option<bool> {
     match value {
         serde_json::Value::Bool(b) => Some(*b),
         serde_json::Value::Null => Some(false),
@@ -84,7 +84,7 @@ where
 /// - `null` → empty list.
 ///
 /// Booleans, objects, and nested arrays are rejected (`None`).
-pub fn lenient_string_list_from_json(value: &serde_json::Value) -> Option<Vec<String>> {
+pub(crate) fn lenient_string_list_from_json(value: &serde_json::Value) -> Option<Vec<String>> {
     fn item_to_string(v: &serde_json::Value) -> Option<String> {
         match v {
             serde_json::Value::String(s) => Some(s.clone()),
@@ -101,7 +101,7 @@ pub fn lenient_string_list_from_json(value: &serde_json::Value) -> Option<Vec<St
 
 /// Deserialize a `Vec<String>` per [`lenient_string_list_from_json`]; pair
 /// with `#[serde(default)]` so an absent key yields an empty list.
-pub fn deserialize_lenient_string_list<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+pub(crate) fn deserialize_lenient_string_list<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
