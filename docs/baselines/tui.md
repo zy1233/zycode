@@ -49,7 +49,7 @@ python scripts/tui_baseline.py release           # release-dist 构建 + 体积 
 | deny crate | `pi-sampler`、`async-openai`（D.1 起）、`sentry`、`pi-mixpanel`（Phase 3 P2 起）不在 `tui/Cargo.lock`，`cargo tree -p pi-pager-bin -i <crate>` 报 `did not match any packages` | 是 |
 | deny word | `MvpAgent`、`acp_session_impl`、`SamplerActor` 在 `tui/crates` 下整词零命中 | 是 |
 | 读盘 | `pi-pager`、`pi-pager-bin`、`pi-pager-render` 与 `pi-shared` 的生产代码（`src/`）不调用 `pi-shell` 会话存储的读取函数，也不拼会话目录；模式见清单 `[gates.session_disk_reads]`。测试文件、`#[cfg(test)]` 模块与注释行不查。`pytest` 里也跑一遍（`test_no_pager_code_reads_session_files_in_this_tree`）。ADR1 落地时加（r13）：`main` 上 18 处命中，现在 0 处。r15 删了 `pi-shell` 里的存储层本身，模式留着，防止它被写回来。r45（审计 F-2）：门禁原来只看前两个 crate，而粘贴的图片与图表缓存的路径是后两个 crate 拼的，所以它们在 `sessions/` 里放了文件却没有被查到；后两个 crate 加进了清单，也加了两个拼路径的模式（`sessions_cwd_dir`、`session::session_dir`）。缓存现在在 `<home>/pager-cache/<会话号>/`，pager 删会话时一并删它 | 是 |
-| 调用者 | 清单 `[[gates.no_callers]]`：一个符号在允许的目录之外没有调用者。现在只有一条：`spawn_permission_manager`（含 `_with_hub`）在 `pi-workspace/src/permission/` 之外为 0 处。Rust 的权限管理器（含 Auto：一个让模型来判断的分类器）没有人启动；权限都由 Python agent 决定（计划原则 P1）。代码留着（D.4：用户决定不重构 `pi-workspace`），这条门禁防它被接回 pager 进程，成为第二个决定权限的引擎。测试文件、`#[cfg(test)]` 模块与注释行不查。`pytest` 里也跑一遍。r45 加（审计 F-4） | 是 |
+| 调用者 | 清单 `[[gates.no_callers]]`：一个符号在允许的目录之外没有调用者。r45 加了一条（审计 F-4）：`spawn_permission_manager` 在 `pi-workspace/src/permission/` 之外没有调用者。Phase 3 批次 2 第 1 步把 Rust 的权限管理器删了（权限由 `pi-rust` 决定），这条换成了 deny word `spawn_permission_manager`（上一行）。清单里现在没有这类门禁；机制与单测留着 | 是 |
 | 残留词上限 | `tui/crates` 下含 `grok agent`、`leader`、`x.ai` 的行数（忽略大小写，词前不紧跟字母或数字）各不超过清单 `[gates.residue]` 的上限：0 / 213 / 240，见 §4。`pytest` 里也跑一遍（`test_the_residue_ceilings_hold_in_this_tree`） | 是 |
 | 依赖图上限 | `cargo tree -p pi-pager-bin --target x86_64-unknown-linux-gnu` 的唯一包数 ≤ 941（Phase 3 删了 OTLP 导出之后在 Linux 上本地实测 941；Phase 3 P2 删了 Sentry 与 Mixpanel 之后是 942；阶段 D.3 后在 Linux 上本地实测仍是 954；阶段 D.1 后是 954，删除 `pi-update` 后是 965，r16 是 970，r15 与更早是 980） | 是 |
 | 消费者构建 | `cargo check --locked -p pi-pager-bin -p pi-pager-minimal` | 是 |
@@ -158,7 +158,7 @@ macOS 环境：Apple Silicon，Homebrew `cargo` / `rustc` 1.96.1（**不是**钉
 
 ## 4. deny-list 与保留理由（0.4）
 
-硬性禁止：`pi-sampler`、`async-openai`、`sentry`、`pi-mixpanel`（crate、`Cargo.lock`、依赖图；后者自阶段 D.1 起，会话历史用的 Responses 类型在 `pi-sampling-types/src/rs.rs`）；词级禁止：`MvpAgent`、`acp_session_impl`、`SamplerActor`。
+硬性禁止：`pi-sampler`、`async-openai`、`sentry`、`pi-mixpanel`（crate、`Cargo.lock`、依赖图；后者自阶段 D.1 起，会话历史用的 Responses 类型在 `pi-sampling-types/src/rs.rs`）；词级禁止：`MvpAgent`、`acp_session_impl`、`SamplerActor`、`spawn_permission_manager`（Phase 3 批次 2 第 1 步加）。
 
 ### 残留词（计划阶段 C 的退出条件）
 
@@ -171,14 +171,14 @@ macOS 环境：Apple Silicon，Homebrew `cargo` / `rustc` 1.96.1（**不是**钉
 | 词 | 行数 | 是什么 | 去向 |
 |---|---|---|---|
 | `leader` | 236 | 已删除的 leader 进程这个概念的名字与注释：遥测的 `LeaderMode`、`leader_converge`（36 行）；自动更新的「leader 重启」「leader 每小时检查」（25）；`pi-workspace` 的 `leader_reaped`（26）；`pi-mcp` 的「旧 leader」（19）；`pi-pager` 里的注释（42）等 | 阶段 D：遥测与更新的清理，D.4 |
-| `leader` | 9 | POSIX 的 session leader / 进程组 leader（`pi-shell-terminal`、`pi-mermaid`、`pi-workspace-daemon` 等） | 留下：这是正确的用词 |
+| `leader` | 9 | POSIX 的 session leader / 进程组 leader（`pi-shell-terminal`、`pi-mermaid` 等） | 留下：这是正确的用词 |
 | `x.ai` | 170 | xAI 的服务地址与网页：`api.x.ai/v1`、`auth.x.ai`、`docs.x.ai`、语音的 `wss://api.x.ai/v1/stt`、`x.ai/cli/install.sh` 等，在认证、语音、远程、更新与 `pi-tools` 的代码和测试里 | 阶段 D.3（auth 层）、D.1（`pi-tools`），更新与语音随各自的清理 |
 | `x.ai` | 118 | 旧 Rust agent 的扩展方法名（`x.ai/mcp/…`、`x.ai/fs/…`、`x.ai/tool…`、`x.ai/search/fuzzy/…`），出现在注释、文档与测试里；pager 不再发它们 | 随所在代码一起删（D.4） |
 | `x.ai` | 16 | 过滤本身：入口处丢弃 `x.ai/` 与 `_x.ai/` 开头的扩展通知（`acp/vendor.rs`、`channel.rs` 与它们的测试）；其余是对 `x.ai` 域名的判断和测试夹具 | 过滤留下，它是「不实现 `x.ai/*`」的执行点；其余随 D.3 |
 
 分类用的是同一条匹配规则（先判地址与网页，再判方法名，剩下的算其他）；`leader` 的 9 行是行里同时有 `session leader`、`process group leader` 或 `setsid` 的。行数是 r11 的末态（245 与 304），r15 之后的 243 与 297、r27 之后的 239 与 282 没有按类重算；行数降了，就同时降清单里的上限。
 
-`pi-agent` 与 `pi-subagent-resolution` 已在 Phase 3 批次 1 删除（用户，2026-12-17："先删旧代码"），现在在 `deny_crates` 里。
+`pi-agent` 与 `pi-subagent-resolution` 已在 Phase 3 批次 1 删除（用户，2026-12-17："先删旧代码"），现在在 `deny_crates` 里。Phase 3 批次 2 第 1 步删了 `pi-workspace` 的工作区服务端（`zypi` 不链接它），只被它用的 `pi-workspace-daemon`、`pi-workspace-client`、`pi-codebase-graph`、`pi-hooks`、`pi-hunk-tracker`、`pi-diag-server`、`pi-computer-hub-mcp-adapter` 一起删了，也在 `deny_crates` 里。
 
 下列 crate **允许存在**，但必须有理由与缩减方案；`check` 会把它们在 `pi-pager-bin` 依赖图里的直接依赖者列进报告，便于看出是否有新的依赖方悄悄加入。
 
@@ -186,8 +186,7 @@ macOS 环境：Apple Silicon，Homebrew `cargo` / `rustc` 1.96.1（**不是**钉
 |---|---|---|---|
 | `pi-sampling-types` | `pi-acp-lib`、`pi-chat-state`、`pi-compaction-transcript`、`pi-shell`（Phase 3 批次 1 后） | pager 经 `pi_shell::sampling` 使用对话项、reasoning-effort 元数据与错误文案（18 个符号） | 阶段 B.2：把这 18 个符号迁到不依赖 provider 栈的叶子 crate，再做 D.1 |
 | `pi-tools` | 14 个 crate（含 `pi-pager`、`pi-pager-render`、`pi-shell`、`pi-workspace`） | pager 用其中约 55 个工具展示类型与少量工具函数；渲染 crate 也依赖它 | 阶段 D.1（`pi-tools-api` 是现成落点） |
-| `pi-workspace` | `pi-http`、`pi-pager`、`pi-pager-bin`、`pi-pager-render`、`pi-shell`、`pi-shell-terminal` | pager 主要用其中的 `permission` | 阶段 D.4 |
-| `pi-hooks` | `pi-workspace` | 只被 `pi-workspace` 间接带入，pager 不直接依赖 | 随 `pi-workspace` 的 D.4 一并处理 |
+| `pi-workspace` | `pi-http`、`pi-pager`、`pi-pager-bin`、`pi-pager-render`、`pi-shell`、`pi-shell-terminal` | pager 用其中 `permission` 的类型与 bash 规则辅助函数、`trust`、`folder_trust`、模糊文件搜索的再导出（批次 2 第 1 步后约 7,000 行，不再依赖 `pi-tools`） | Phase 3 批次 3 |
 | `pi-mcp` | `pi-config-types`、`pi-workspace` | MCP server 配置结构（`pi-config-types::mcp`）与 `pi-workspace` 的 MCP 接入；`/mcp` 界面与 `pi-shell` 的依赖已在 r5 删除；Python 侧 `mcp_servers` 的取舍见计划 1.P4 | 随 1.P4 / D.4 决定 |
 
 ### 保留清单（0.5）

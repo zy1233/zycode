@@ -633,22 +633,19 @@ def test_caller_scan_with_no_symbols_finds_nothing(tmp_path):
     assert tb.scan_callers(tui, [], ALLOWED) == []
 
 
-def test_manifest_no_callers_gate_is_well_formed():
-    gates = _manifest()["gates"]["no_callers"]
-    assert gates, "the audit F-4 gate is gone"
-    for gate in gates:
+def test_manifest_no_callers_gates_are_well_formed():
+    # The audit F-4 gate left when Phase 3 batch 2 deleted the permission manager; the deny word
+    # below took its place. Any gate added later must still be well formed.
+    for gate in _manifest()["gates"].get("no_callers", []):
         assert gate["name"] and gate["symbols"] and gate["allowed"]
         assert all(isinstance(s, str) and s for s in gate["symbols"])
         for allowed in gate["allowed"]:
             assert (REPO_ROOT / "tui" / "crates" / allowed).is_dir(), allowed
-    assert "spawn_permission_manager" in {s for g in gates for s in g["symbols"]}
 
 
-def test_nothing_outside_permission_starts_the_rust_permission_manager():
-    """The same gate as `tui_baseline.py gates`, so the Python CI job also sees a regression."""
-    for gate in _manifest()["gates"]["no_callers"]:
-        hits = tb.scan_callers(REPO_ROOT / "tui", gate["symbols"], gate["allowed"])
-        assert not hits, f"{gate['name']} has a caller (audit F-4): " + "; ".join(hits[:5])
+def test_the_rust_permission_manager_is_a_deny_word():
+    """Audit F-4: the manager is deleted, and the deny word keeps it from coming back."""
+    assert "spawn_permission_manager" in _manifest()["gates"]["deny_words"]
 
 
 # ---- pi-rust crates in zypi (Phase 3 W3, question Q2) -----------------------------------------

@@ -5565,16 +5565,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9fbbcab51052fe104eb5e5d351cf728d30a5be1fe14d9be8a3b097481fb97de"
 
 [[package]]
-name = "libmimalloc-sys"
-version = "0.1.44"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "667f4fec20f29dfc6bc7357c582d91796c169ad7e2fce709468aefeb2c099870"
-dependencies = [
- "cc",
- "libc",
-]
-
-[[package]]
 name = "libredox"
 version = "0.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5928,15 +5918,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimalloc"
-version = "0.1.48"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1ee66a4b64c74f4ef288bcbb9192ad9c3feaad75193129ac8509af543894fd8"
-dependencies = [
- "libmimalloc-sys",
-]
-
-[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6170,12 +6151,6 @@ dependencies = [
  "cfg_aliases 0.2.1",
  "libc",
 ]
-
-[[package]]
-name = "nohash-hasher"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
 
 [[package]]
 name = "nom"
@@ -6931,18 +6906,6 @@ dependencies = [
 
 [[package]]
 name = "petgraph"
-version = "0.6.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4c5cc86750666a3ed20bdaf5ca2a0344f9c67674cae0515bec2da16fbaa47db"
-dependencies = [
- "fixedbitset 0.4.2",
- "indexmap",
- "serde",
- "serde_derive",
-]
-
-[[package]]
-name = "petgraph"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3672b37090dbd86368a4145bc067582552b29c27377cad4e0a306c97f9bd7772"
@@ -7213,41 +7176,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-codebase-graph"
-version = "0.1.0"
-dependencies = [
- "ahash",
- "clap",
- "crossbeam",
- "dashmap",
- "dunce",
- "git2",
- "hashbrown 0.15.5",
- "ignore",
- "libc",
- "mimalloc",
- "nohash-hasher",
- "num_cpus",
- "once_cell",
- "petgraph 0.6.5",
- "pi-paths",
- "rayon",
- "rustc-hash 2.1.1",
- "serde",
- "serde_json",
- "smallvec",
- "tempfile",
- "tokio",
- "tracing",
- "tree-sitter",
- "tree-sitter-go",
- "tree-sitter-javascript",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-typescript",
-]
-
-[[package]]
 name = "pi-compaction"
 version = "0.1.0"
 dependencies = [
@@ -7284,24 +7212,6 @@ dependencies = [
  "schemars 1.0.4",
  "serde",
  "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "pi-computer-hub-mcp-adapter"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures",
- "pi-computer-hub-sdk",
- "pi-tool-protocol",
- "pi-tool-runtime",
- "pi-tool-types",
- "prometheus",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
  "tokio",
  "tracing",
 ]
@@ -7395,21 +7305,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "pi-diag-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "pi-version",
- "reqwest 0.12.24",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -7541,24 +7436,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-hooks"
-version = "0.1.0"
-dependencies = [
- "fastrand",
- "pi-config",
- "pi-tools",
- "regex",
- "serde",
- "serde_json",
- "shellexpand",
- "strum 0.27.2",
- "tempfile",
- "thiserror 2.0.18",
- "toml 0.9.12+spec-1.1.0",
- "tracing",
-]
-
-[[package]]
 name = "pi-http"
 version = "0.1.0"
 dependencies = [
@@ -7573,27 +7450,6 @@ dependencies = [
  "rustls",
  "serde_json",
  "tracing",
-]
-
-[[package]]
-name = "pi-hunk-tracker"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dunce",
- "gix",
- "pi-gix-status",
- "pi-test-utils",
- "rustc-hash 2.1.1",
- "serde",
- "serde_json",
- "similar",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -8478,123 +8334,29 @@ version = "0.1.220-alpha.4"
 dependencies = [
  "agent-client-protocol",
  "anyhow",
- "arc-swap",
- "async-stream",
- "async-trait",
- "axum",
- "base64 0.22.1",
- "bstr",
- "chrono",
- "clap",
- "dashmap",
  "dirs 6.0.0",
  "dunce",
- "fastrace",
  "fs2",
- "futures",
  "git2",
  "glob",
- "hashbrown 0.16.1",
  "ignore",
- "indexmap",
  "infer",
- "libc",
- "nix 0.30.1",
- "nohash-hasher",
- "parking_lot",
- "pi-acp-lib",
- "pi-auth",
- "pi-codebase-graph",
- "pi-computer-hub-mcp-adapter",
- "pi-computer-hub-sdk",
  "pi-config",
  "pi-config-types",
- "pi-diag-server",
- "pi-extra-ca",
  "pi-fast-worktree",
- "pi-file-utils",
  "pi-fuzzy-file-search",
- "pi-hooks",
- "pi-hunk-tracker",
  "pi-mcp",
- "pi-paths",
- "pi-sandbox",
- "pi-session-events",
- "pi-telemetry",
- "pi-test-utils",
- "pi-tool-protocol",
- "pi-tool-runtime",
- "pi-tool-types",
- "pi-tools",
- "pi-tools-api",
- "pi-tracing",
- "pi-tty-utils",
  "pi-version",
- "pi-workspace-client",
- "pi-workspace-daemon",
  "pi-workspace-types",
- "prometheus",
- "rand 0.9.5",
- "regex",
- "reqwest 0.12.24",
- "rustc-hash 2.1.1",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "smallvec",
- "tar",
  "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tokio-tungstenite 0.27.0",
- "tokio-util",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "tree-sitter",
  "tree-sitter-bash",
  "url",
- "urlencoding",
- "uuid",
- "wait-timeout",
- "zstd",
-]
-
-[[package]]
-name = "pi-workspace-client"
-version = "0.1.0"
-dependencies = [
- "pi-computer-hub-sdk",
- "pi-tool-protocol",
- "pi-tool-runtime",
- "pi-tool-types",
- "pi-workspace-types",
- "schemars 1.0.4",
- "semver",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "pi-workspace-daemon"
-version = "0.1.0"
-dependencies = [
- "clap",
- "fs2",
- "libc",
- "pi-computer-hub-sdk",
- "pi-tty-utils",
- "prometheus",
- "reqwest 0.12.24",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "windows 0.61.3",
 ]
 
 [[package]]
@@ -11912,60 +11674,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "tree-sitter-go"
-version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8560a4d2f835cc0d4d2c2e03cbd0dde2f6114b43bc491164238d333e28b16ea"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-javascript"
-version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68204f2abc0627a90bdf06e605f5c470aa26fdcb2081ea553a04bdad756693f5"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
 name = "tree-sitter-language"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4013970217383f67b18aef68f6fb2e8d409bc5755227092d32efb0422ba24b8"
-
-[[package]]
-name = "tree-sitter-python"
-version = "0.25.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bf85fd39652e740bf60f46f4cda9492c3a9ad75880575bf14960f775cb74a1c"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-rust"
-version = "0.24.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "439e577dbe07423ec2582ac62c7531120dbfccfa6e5f92406f93dd271a120e45"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
-
-[[package]]
-name = "tree-sitter-typescript"
-version = "0.23.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c5f76ed8d947a75cc446d5fccd8b602ebf0cde64ccf2ffa434d873d7a575eff"
-dependencies = [
- "cc",
- "tree-sitter-language",
-]
 
 [[package]]
 name = "tree_magic_mini"

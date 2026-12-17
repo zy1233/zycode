@@ -6,7 +6,6 @@ members = [
     "crates/build/pi-proto-build",
     "crates/codegen/pi-acp-lib",
     "crates/codegen/pi-chat-state",
-    "crates/codegen/pi-codebase-graph",
     "crates/codegen/pi-compaction-transcript",
     "crates/codegen/pi-crash-handler",
     "crates/codegen/pi-fast-worktree",
@@ -19,11 +18,9 @@ members = [
     "crates/codegen/pi-bundle",
     "crates/codegen/pi-config",
     "crates/codegen/pi-config-types",
-    "crates/codegen/pi-diag-server",
     "crates/codegen/pi-env",
     "crates/codegen/pi-extra-ca",
     "crates/codegen/pi-home",
-    "crates/codegen/pi-hooks",
     "crates/codegen/pi-http",
     "crates/codegen/pi-markdown",
     "crates/codegen/pi-markdown-core",
@@ -52,10 +49,7 @@ members = [
     "crates/codegen/pi-version",
     "crates/codegen/pi-voice",
     "crates/codegen/pi-workspace",
-    "crates/codegen/pi-workspace-client",
-    "crates/codegen/pi-workspace-daemon",
     "crates/codegen/pi-workspace-types",
-    "crates/codegen/pi-hunk-tracker",
     "crates/codegen/pi-prompt-queue",
     "crates/codegen/pi-ratatui-inline",
     "crates/codegen/pi-ratatui-textarea",
@@ -66,7 +60,6 @@ members = [
     "crates/codegen/pi-tty-utils",
     "crates/common/pi-circuit-breaker",
     "crates/common/pi-computer-hub-core",
-    "crates/common/pi-computer-hub-mcp-adapter",
     "crates/common/pi-computer-hub-sdk",
     "crates/common/pi-compaction",
     "crates/common/pi-interjection-core",
@@ -285,7 +278,6 @@ pi-auth = { path = "crates/codegen/pi-auth" }
 pi-bundle = { path = "crates/codegen/pi-bundle" }
 pi-config = { path = "crates/codegen/pi-config" }
 pi-config-types = { path = "crates/codegen/pi-config-types" }
-pi-diag-server = { path = "crates/codegen/pi-diag-server" }
 pi-env = { path = "crates/codegen/pi-env" }
 pi-extra-ca = { path = "crates/codegen/pi-extra-ca" }
 pi-home = { path = "crates/codegen/pi-home" }

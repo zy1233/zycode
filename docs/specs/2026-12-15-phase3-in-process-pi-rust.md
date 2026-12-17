@@ -383,6 +383,15 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 2. 删 `pi-shell` 里旧 agent 的配置（`agent::config::Config` 与只有它用的代码）。
 3. 把 `RepoDirChain` 与两个项目目录检查移进 `pi-workspace`，删 `pi-agent`、`pi-subagent-resolution`，降低 `graph.max_nodes`。
 
+**批次 2 第 1 步的结果（2026-12-17）。** `zypi` 只用 `pi-workspace` 里的文件夹信任、权限规则（规则匹配、bash 命令拆分、命令风险、Auto 模式的快速通过列表）、项目配置、`envrc` 的超时和几个 git 帮助函数。旧的 workspace 服务端（`workspace_server` 等程序、`pi-workspace-daemon`、hub、MCP 桥、上传、遥测和权限管理器）`zypi` 一个也不调用，所以这一步把它们全部删掉：
+
+- `pi-workspace` 的源码从约 100,100 行减到约 5,800 行，`Cargo.toml` 不再直接依赖 `pi-tools`。
+- 只有这部分旧代码使用的 6 个 crate 一起删掉：`pi-codebase-graph`、`pi-computer-hub-mcp-adapter`、`pi-diag-server`、`pi-hooks`、`pi-hunk-tracker`、`pi-workspace-client`。它们和 `pi-workspace-daemon` 进入 `deny_crates`。
+- `graph.max_nodes` 从 973 降到 949；残留门禁 `leader` 209 → 182，`x.ai` 236 → 198。
+- `no_callers` 门禁检查的是 `spawn_permission_manager` 只在权限模块里被调用。这个函数已删掉，所以门禁换成禁用词 `spawn_permission_manager`。
+
+`pi-tools` 还通过 `pi-config-types`（`pi-announcements`）和 `pi-mcp` 进入 `zypi` 的依赖图。第 2 步删掉 `pi-tools` 里 `zypi` 不链接的代码，第 3 步把剩下的小类型移出去，删掉 `pi-tools` 与 `pi-tools-api`。
+
 ### 6.5 Phase 3 退出门禁
 
 路线图 §5.2 的门禁照旧（`pi-pager` 单测、RM-6 `Lagged` 单测、Linux `tui_pty`、macOS PTY 冒烟、Windows ConPTY 冒烟与手工清单、`ExternalAcpBackend` 对 `pi-python` 的回归）。另加：

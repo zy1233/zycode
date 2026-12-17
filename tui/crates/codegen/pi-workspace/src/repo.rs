@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// Outside a git repo `git_root` is `None` and `dirs` is just `[cwd]`, matching
 /// every walker's no-repo branch (probe `cwd` only).
 #[derive(Debug, Clone)]
-pub struct RepoDirChain {
+pub(crate) struct RepoDirChain {
     /// Git worktree root (`workdir`), or `None` when `cwd` is not inside a repo.
     pub git_root: Option<PathBuf>,
     /// `cwd` up to and including `git_root`, cwd-first (`[cwd]` with no repo).
@@ -40,7 +40,7 @@ pub struct RepoDirChain {
 
 impl RepoDirChain {
     /// Resolve the chain for `cwd`: ONE `git2` discovery + ONE upward walk.
-    pub fn resolve(cwd: &Path) -> Self {
+    pub(crate) fn resolve(cwd: &Path) -> Self {
         let git_root = git2::Repository::discover(cwd)
             .ok()
             .and_then(|repo| repo.workdir().map(|p| p.to_path_buf()))
@@ -109,13 +109,13 @@ fn existing_subdirs_along(chain_dirs: &[PathBuf], subdirs: &[&str]) -> Vec<PathB
 
 /// Existing project-level plugin dirs (`.grok/plugins` / `.claude/plugins`) under
 /// a precomputed cwd→git-root chain ([`RepoDirChain::dirs`]).
-pub fn project_plugin_dirs_in(chain_dirs: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn project_plugin_dirs_in(chain_dirs: &[PathBuf]) -> Vec<PathBuf> {
     existing_subdirs_along(chain_dirs, &[".grok/plugins", ".claude/plugins"])
 }
 
 /// Existing project-level agent dirs (`.grok/agents` / `.claude/agents`) under
 /// a precomputed cwd→git-root chain ([`RepoDirChain::dirs`]).
-pub fn project_agent_dirs_in(chain_dirs: &[PathBuf]) -> Vec<PathBuf> {
+pub(crate) fn project_agent_dirs_in(chain_dirs: &[PathBuf]) -> Vec<PathBuf> {
     existing_subdirs_along(chain_dirs, &[".grok/agents", ".claude/agents"])
 }
 

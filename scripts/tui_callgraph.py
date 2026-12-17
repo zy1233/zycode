@@ -74,7 +74,6 @@ SUPPORT_CRATES = (
     "pi-sampling-types",
     "pi-tools",
     "pi-workspace",
-    "pi-hooks",
     "pi-mcp",
 )
 # References that keep the LLM provider stack (async-openai and friends) in the dependency graph.

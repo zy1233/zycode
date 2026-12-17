@@ -17,6 +17,8 @@ channel = "1.96.0"
 # `sentry` and `pi-mixpanel` left with Phase 3 P2 (user, 2026-12-15): zypi sends no error reports
 # and no Mixpanel events, and Phase 3 runs the agent inside it.
 # `pi-agent` and `pi-subagent-resolution` left with Phase 3 batch 1 (user, 2026-12-17: "先删旧代码").
+# Phase 3 batch 2, step 1 deleted the workspace server of `pi-workspace`; the seven crates that only
+# it used left with it.
 deny_crates = [
     "pi-sampler",
     "async-openai",
@@ -24,15 +26,24 @@ deny_crates = [
     "pi-mixpanel",
     "pi-agent",
     "pi-subagent-resolution",
+    "pi-workspace-daemon",
+    "pi-workspace-client",
+    "pi-codebase-graph",
+    "pi-hooks",
+    "pi-hunk-tracker",
+    "pi-diag-server",
+    "pi-computer-hub-mcp-adapter",
 ]
 # Whole-word matches anywhere under tui/crates are runtime remnants and fail the gate.
-deny_words = ["MvpAgent", "acp_session_impl", "SamplerActor"]
+# `spawn_permission_manager`: the Rust permission manager of `pi-workspace` (audit F-4) was code
+# that nothing started; Phase 3 batch 2 deleted it. pi-rust decides every permission, and a second
+# engine in the pager process must not come back (this word replaces the `no_callers` gate).
+deny_words = ["MvpAgent", "acp_session_impl", "SamplerActor", "spawn_permission_manager"]
 # Present on purpose; the report lists their direct dependents (reasons: docs/baselines/tui.md).
 tracked_crates = [
     "pi-sampling-types",
     "pi-tools",
     "pi-workspace",
-    "pi-hooks",
     "pi-mcp",
 ]
 
@@ -44,8 +55,8 @@ tracked_crates = [
 # removes lines.
 [gates.residue]
 "grok agent" = 0
-"leader" = 209
-"x.ai" = 236
+"leader" = 182
+"x.ai" = 198
 
 # ADR1 (plan section 10.16): the pager asks the agent which sessions exist (`session/list`) and
 # reads no session files itself. Production code in these crates (paths under tui/crates) must
@@ -83,20 +94,6 @@ patterns = [
     "sessions_cwd_dir",
     "session::session_dir",
 ]
-
-# Audit F-4 (AUDIT-RUST-RUNTIME-REMOVAL): the permission manager of `pi-workspace` (in
-# `permission/`, with the Auto mode: a classifier that asks a model) is code that nothing starts.
-# The agent in Python decides every permission (plan principle P1). The manager runs only when
-# something calls `spawn_permission_manager` or `spawn_permission_manager_with_hub`, and no code
-# outside `permission/` does. The code stays (the user decided not to refactor `pi-workspace`,
-# plan D.4). This gate keeps it from coming alive: a caller outside `permission/` would put a
-# second engine in the pager process that decides permissions with its own rules.
-# Skipped: test files, inline `#[cfg(test)] mod ... {}` blocks, and comment lines. A symbol is a
-# plain substring. If the manager is deleted, delete this gate with it.
-[[gates.no_callers]]
-name = "the Rust permission manager"
-symbols = ["spawn_permission_manager"]
-allowed = ["codegen/pi-workspace/src/permission"]
 
 # Phase 3, question Q2 (docs/specs/2026-12-15-phase3-in-process-pi-rust.md, step W3): `zypi`
 # runs pi-rust in its own process, and only the wiring module of `pi-pager` may use the crates
@@ -150,8 +147,11 @@ package = "pi-pager-bin"
 # workspace by path: the ten `zycode-pi*` crates, `tokenizers` and its stack, `grep-*`, `toml`,
 # `yaml-rust2` and others, 34 new packages; one local run on Linux, 941 on the same base without
 # the change). Then 973 (Phase 3 batch 1: `pi-agent` and `pi-subagent-resolution` left; one local
-# run on Linux).
-x86_64-unknown-linux-gnu = 973
+# run on Linux). Then 949 (Phase 3 batch 2, step 1: the workspace server of `pi-workspace` left, with
+# `pi-workspace-daemon`, `pi-workspace-client`, `pi-codebase-graph`, `pi-hooks`, `pi-hunk-tracker`,
+# `pi-diag-server`, `pi-computer-hub-mcp-adapter` and the registry packages that only they used; one
+# local run on Linux).
+x86_64-unknown-linux-gnu = 949
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

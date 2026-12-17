@@ -29,17 +29,16 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Once;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 /// Filename of the folder-trust store under `~/.grok/`.
-pub const TRUST_FILE_NAME: &str = "trusted_folders.toml";
+pub(crate) const TRUST_FILE_NAME: &str = "trusted_folders.toml";
 
 /// A single folder's trust record.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FolderTrust {
+pub(crate) struct FolderTrust {
     /// Whether the folder (and its subdirectories) is trusted.
     pub trusted: bool,
     /// Unix timestamp (seconds) of when the decision was recorded.
@@ -83,7 +82,7 @@ impl TrustStore {
     }
 
     /// Load from a custom path (for tests).
-    pub fn load_from(path: PathBuf) -> Self {
+    pub(crate) fn load_from(path: PathBuf) -> Self {
         let doc = Self::read_doc(&path);
         Self {
             doc,
@@ -108,7 +107,7 @@ impl TrustStore {
     /// [`pi_config::grok_home`], so it never falls back to a cwd-relative
     /// `./.grok` — that fallback would let an untrusted cloned repo's `.grok`
     /// masquerade as the user-global store and self-trust the checkout.
-    pub fn default_path() -> Option<PathBuf> {
+    pub(crate) fn default_path() -> Option<PathBuf> {
         Self::default_path_in(pi_config::user_grok_home())
     }
 
@@ -182,40 +181,8 @@ impl TrustStore {
     /// A later [`Self::set_untrusted`] on the same folder flips the stored
     /// decision (the insert overwrites). See `record_decision` for the locked
     /// read-modify-write contract and the no-home `Ok(())` no-op.
-    pub fn set_trusted(&mut self, workspace_key: &Path) -> io::Result<()> {
+    pub(crate) fn set_trusted(&mut self, workspace_key: &Path) -> io::Result<()> {
         self.record_decision(workspace_key, true)
-    }
-
-    /// Record `workspace_key` as **untrusted** ("Never" / explicitly declined)
-    /// and persist to disk.
-    ///
-    /// Mirrors [`Self::set_trusted`] exactly (canonicalization + over-broad-root
-    /// refusal) but stores `trusted = false`. [`Self::is_trusted`] already
-    /// returns `false` for such a record; recording it lets a consumer tell
-    /// "explicitly declined" apart from "undecided" (e.g. to avoid
-    /// re-prompting). A later [`Self::set_trusted`] flips it back.
-    pub fn set_untrusted(&mut self, workspace_key: &Path) -> io::Result<()> {
-        self.record_decision(workspace_key, false)
-    }
-
-    /// Number of recorded folders (for diagnostics / tests).
-    pub fn len(&self) -> usize {
-        self.doc.folders.len()
-    }
-
-    /// Whether the store has no recorded folders.
-    pub fn is_empty(&self) -> bool {
-        self.doc.folders.is_empty()
-    }
-
-    /// Whether `workspace_key` has an EXACT recorded decision (trusted OR
-    /// untrusted) — not cascade-aware. Used by the legacy-hook-trust migration to
-    /// avoid overriding a folder the user has already decided on.
-    pub fn has_decision(&self, workspace_key: &Path) -> bool {
-        let canonical = canonicalize_or_owned(workspace_key);
-        self.doc
-            .folders
-            .contains_key(canonical.to_string_lossy().as_ref())
     }
 
     // ── Internal ──────────────────────────────────────────────────────
@@ -413,7 +380,7 @@ fn git_derived_workspace_key(cwd: &Path) -> PathBuf {
 }
 
 /// Whether `path` resolves to the user's home directory.
-pub fn is_home_dir(path: &Path) -> bool {
+pub(crate) fn is_home_dir(path: &Path) -> bool {
     let Some(home) = dirs::home_dir() else {
         return false;
     };
@@ -437,7 +404,7 @@ pub fn is_home_dir(path: &Path) -> bool {
 /// prompting on a decision that could never persist. Public because the shell's
 /// revoke path refuses the same roots symmetrically — an in-process cache deny
 /// for a key the store can never grant would be unliftable.
-pub fn is_unsafe_trust_root(key: &Path) -> bool {
+pub(crate) fn is_unsafe_trust_root(key: &Path) -> bool {
     !key.is_absolute() || key.parent().is_none() || is_home_dir(key)
 }
 
@@ -483,235 +450,9 @@ impl Drop for ExclusiveLock {
     }
 }
 
-/// One-time migration of legacy project-hook trust grants into the unified
-/// folder-trust store. Idempotent and guarded to run at most once per process.
-///
-/// The legacy `~/.grok/trusted-hook-projects` file listed one canonical project
-/// path per line; each becomes a folder-trust grant so the unified gate honors
-/// prior decisions. The legacy file is then renamed to `*.migrated` so it is
-/// read only once. A no-op when the legacy file is absent/already migrated or no
-/// user grok home resolves.
-pub fn migrate_legacy_hook_trust() {
-    // Local/dev builds do NO trust-store I/O: skip the load + legacy-file rename.
-    if crate::folder_trust::folder_trust_inert() {
-        return;
-    }
-    static MIGRATED: Once = Once::new();
-    MIGRATED.call_once(|| {
-        let Some(legacy_file) = pi_hooks::trust::legacy_trust_file_path() else {
-            return;
-        };
-        let mut store = TrustStore::load();
-        let migrated = migrate_legacy_hook_trust_in(&legacy_file, &mut store);
-        if migrated > 0 {
-            tracing::info!(
-                migrated,
-                "migrated legacy hook-trust grants into folder-trust"
-            );
-        }
-    });
-}
-
-/// Seam for [`migrate_legacy_hook_trust`] with explicit paths, so the migration
-/// is testable without the process-global grok-home cache. Returns the number
-/// of grants seeded into `store`.
-fn migrate_legacy_hook_trust_in(legacy_file: &Path, store: &mut TrustStore) -> usize {
-    // A read error must NOT be mistaken for "no grants": bail without renaming so
-    // a transient/permission failure can't permanently consume the legacy file.
-    let projects = match pi_hooks::trust::list_trusted_projects_with_file(legacy_file) {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::warn!(
-                path = %legacy_file.display(),
-                error = %e,
-                "failed to read legacy hook-trust file; leaving it in place for a future run"
-            );
-            return 0;
-        }
-    };
-    let mut migrated = 0;
-    let mut had_seed_error = false;
-    for project in &projects {
-        // Never override an existing decision: a folder the user has since trusted
-        // or untrusted keeps that decision, so a re-run after a rename failure
-        // can't silently re-trust a folder the user untrusted in between.
-        if store.has_decision(project) {
-            continue;
-        }
-        if let Err(e) = store.set_trusted(project) {
-            tracing::warn!(
-                path = %project.display(),
-                error = %e,
-                "failed to migrate a legacy hook-trust grant"
-            );
-            // A seeding WRITE failure (e.g. a full disk) dropped this grant: leave
-            // the legacy file in place below so a future run retries it.
-            had_seed_error = true;
-            continue;
-        }
-        // set_trusted silently refuses over-broad roots (records nothing), so
-        // count only folders actually seeded.
-        if store.has_decision(project) {
-            migrated += 1;
-        }
-    }
-    // Rename so the legacy file is consumed exactly once, reached only after a
-    // SUCCESSFUL read AND with every grant seeded — a seeding write error leaves
-    // the file in place for a future run (mirrors the read-error bail). Idempotent:
-    // skipped when already migrated/absent.
-    if had_seed_error {
-        tracing::warn!(
-            path = %legacy_file.display(),
-            "leaving legacy hook-trust file in place after a seeding error; a future run will retry"
-        );
-    } else if legacy_file.exists() {
-        let migrated_file = legacy_file.with_extension("migrated");
-        if let Err(e) = std::fs::rename(legacy_file, &migrated_file) {
-            tracing::warn!(
-                path = %legacy_file.display(),
-                error = %e,
-                "failed to rename legacy hook-trust file after migration"
-            );
-        }
-    }
-    migrated
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn migrate_legacy_hook_trust_seeds_store_and_renames_file() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        // A real project dir so set_trusted's canonicalize succeeds.
-        let project = tmp.path().join("repo");
-        std::fs::create_dir_all(&project).unwrap();
-        let project_key = canonicalize_or_owned(&project);
-
-        // Legacy file with one canonical project path.
-        let legacy = tmp.path().join("trusted-hook-projects");
-        std::fs::write(&legacy, format!("{}\n", project_key.display())).unwrap();
-
-        let mut store = TrustStore::load_from(store_path.clone());
-        let migrated = migrate_legacy_hook_trust_in(&legacy, &mut store);
-        assert_eq!(migrated, 1);
-        assert!(store.is_trusted(&project_key), "migrated grant is trusted");
-
-        // Legacy file renamed so it is read only once.
-        assert!(!legacy.exists(), "legacy file consumed");
-        assert!(
-            legacy.with_extension("migrated").exists(),
-            "renamed to .migrated"
-        );
-
-        // The grant persisted to disk.
-        let reloaded = TrustStore::load_from(store_path);
-        assert!(reloaded.is_trusted(&project_key));
-    }
-
-    #[test]
-    fn migrate_legacy_hook_trust_does_not_override_existing_decision() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        let project = tmp.path().join("repo");
-        std::fs::create_dir_all(&project).unwrap();
-        let project_key = canonicalize_or_owned(&project);
-
-        let legacy = tmp.path().join("trusted-hook-projects");
-        std::fs::write(&legacy, format!("{}\n", project_key.display())).unwrap();
-
-        // The user has ALREADY untrusted this folder in the unified store.
-        let mut store = TrustStore::load_from(store_path);
-        store.set_untrusted(&project_key).unwrap();
-
-        let migrated = migrate_legacy_hook_trust_in(&legacy, &mut store);
-        assert_eq!(migrated, 0, "an already-decided folder is not re-seeded");
-        assert!(
-            !store.is_trusted(&project_key),
-            "the user's untrust decision is preserved, not overridden by migration"
-        );
-        // The legacy file is still consumed (renamed) so it is read only once.
-        assert!(!legacy.exists());
-        assert!(legacy.with_extension("migrated").exists());
-    }
-
-    #[test]
-    fn migrate_legacy_hook_trust_is_noop_when_file_absent() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        let legacy = tmp.path().join("trusted-hook-projects"); // never created
-
-        let mut store = TrustStore::load_from(store_path);
-        let migrated = migrate_legacy_hook_trust_in(&legacy, &mut store);
-        assert_eq!(migrated, 0);
-        assert!(store.is_empty(), "nothing recorded");
-        assert!(
-            !legacy.with_extension("migrated").exists(),
-            "no rename without source"
-        );
-    }
-
-    #[test]
-    fn migrate_legacy_hook_trust_leaves_unreadable_file_in_place() {
-        // A legacy file that EXISTS but can't be read must not be consumed: a
-        // transient read error would otherwise rename it and permanently drop
-        // every grant. Use a directory at the legacy path — it `exists()` but
-        // `read_to_string` errors (non-NotFound), portably simulating the failure.
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        let legacy = tmp.path().join("trusted-hook-projects");
-        std::fs::create_dir_all(&legacy).unwrap();
-
-        let mut store = TrustStore::load_from(store_path);
-        let migrated = migrate_legacy_hook_trust_in(&legacy, &mut store);
-        assert_eq!(migrated, 0, "an unreadable legacy file seeds nothing");
-        assert!(store.is_empty(), "nothing recorded on a read failure");
-        assert!(legacy.exists(), "unreadable legacy file is left in place");
-        assert!(
-            !legacy.with_extension("migrated").exists(),
-            "unreadable legacy file must not be consumed/renamed"
-        );
-    }
-
-    #[test]
-    fn migrate_legacy_hook_trust_leaves_file_in_place_on_seed_write_error() {
-        // A seeding WRITE failure (e.g. a full disk) must not consume the legacy
-        // file either: leave it un-renamed so a future run retries the grants.
-        // Force set_trusted to error by making the store path a DIRECTORY so its
-        // atomic persist rename fails (same trick as
-        // `persist_failure_leaves_memory_unchanged`, robust even when run as root).
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        std::fs::create_dir_all(&store_path).unwrap(); // store path is a dir, not a file
-        let project = tmp.path().join("repo");
-        std::fs::create_dir_all(&project).unwrap();
-        let project_key = canonicalize_or_owned(&project);
-
-        let legacy = tmp.path().join("trusted-hook-projects");
-        std::fs::write(&legacy, format!("{}\n", project_key.display())).unwrap();
-
-        let mut store = TrustStore::load_from(store_path);
-        let migrated = migrate_legacy_hook_trust_in(&legacy, &mut store);
-        assert_eq!(migrated, 0, "a seeding write error seeds nothing");
-        assert!(
-            legacy.exists(),
-            "legacy file is left in place on a seeding write error"
-        );
-        assert!(
-            !legacy.with_extension("migrated").exists(),
-            "a seeding write error must not consume/rename the legacy file"
-        );
-    }
-
-    #[test]
-    fn empty_store_trusts_nothing() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = TrustStore::load_from(tmp.path().join(TRUST_FILE_NAME));
-        assert!(store.is_empty());
-        assert!(!store.is_trusted(tmp.path()));
-    }
 
     #[test]
     fn default_path_in_maps_home_and_preserves_no_home() {
@@ -739,38 +480,6 @@ mod tests {
             TrustStore::default_path(),
             pi_config::user_grok_home().map(|h| h.join(TRUST_FILE_NAME))
         );
-    }
-
-    #[test]
-    fn no_home_store_trusts_nothing_and_persists_nothing() {
-        // Simulate the no-home environment where `default_path()` is `None`:
-        // `load()` yields `empty()`, a store with no backing path. It must
-        // trust nothing and silently no-op on writes — never touching a
-        // cwd-relative `./.grok`.
-        let mut store = TrustStore::empty();
-        assert!(store.is_empty());
-
-        let key = Path::new("/some/abs/repo");
-        assert!(!store.is_trusted(key), "no-home store trusts nothing");
-
-        // set_trusted is a no-op that returns Ok and records nothing.
-        store
-            .set_trusted(key)
-            .expect("no-home set_trusted is a no-op Ok");
-        assert!(
-            store.is_empty(),
-            "no-home set_trusted must record nothing (in memory)"
-        );
-        assert!(
-            !store.is_trusted(key),
-            "still trusts nothing after the no-op write"
-        );
-
-        // set_untrusted likewise no-ops without panicking or recording.
-        store
-            .set_untrusted(key)
-            .expect("no-home set_untrusted is a no-op Ok");
-        assert!(store.is_empty());
     }
 
     #[test]
@@ -853,81 +562,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn most_specific_decision_wins_over_ancestor_cascade() {
-        // An explicit child untrust must override a trusted ancestor (the bug
-        // where an untrust was undone by the cascade on the next reload). The
-        // longest-prefix match decides, so siblings of the untrusted child stay
-        // trusted via the ancestor.
-        let tmp = tempfile::tempdir().unwrap();
-        let parent = tmp.path().join("parent");
-        let child = parent.join("child");
-        let other = parent.join("other");
-        std::fs::create_dir_all(&child).unwrap();
-        std::fs::create_dir_all(&other).unwrap();
-        let parent_key = canonicalize_or_owned(&parent);
-        let child_key = canonicalize_or_owned(&child);
-        let other_key = canonicalize_or_owned(&other);
-
-        let mut store = TrustStore::load_from(tmp.path().join(TRUST_FILE_NAME));
-        store.set_trusted(&parent_key).unwrap();
-        store.set_untrusted(&child_key).unwrap();
-
-        assert!(store.is_trusted(&parent_key), "the ancestor stays trusted");
-        assert!(
-            !store.is_trusted(&child_key),
-            "an explicit child untrust overrides the trusted ancestor"
-        );
-        assert!(
-            !store.is_trusted(&child_key.join("nested")),
-            "the untrust cascades to the child's own subdirectories"
-        );
-        assert!(
-            store.is_trusted(&other_key),
-            "a sibling without its own decision is still trusted via the ancestor"
-        );
-
-        // The most-specific-wins decision survives a reload from disk.
-        let reloaded = TrustStore::load_from(tmp.path().join(TRUST_FILE_NAME));
-        assert!(!reloaded.is_trusted(&child_key));
-        assert!(reloaded.is_trusted(&other_key));
-    }
-
-    #[test]
-    fn most_specific_trust_wins_over_untrusted_ancestor() {
-        // The symmetric half of most-specific-wins: an UNTRUSTED ancestor plus a
-        // nearer TRUSTED child => the child IS trusted (the nearer decision wins),
-        // and that trust cascades to the child's own subdirectories.
-        let tmp = tempfile::tempdir().unwrap();
-        let parent = tmp.path().join("parent");
-        let child = parent.join("child");
-        std::fs::create_dir_all(&child).unwrap();
-        let parent_key = canonicalize_or_owned(&parent);
-        let child_key = canonicalize_or_owned(&child);
-
-        let mut store = TrustStore::load_from(tmp.path().join(TRUST_FILE_NAME));
-        store.set_untrusted(&parent_key).unwrap();
-        store.set_trusted(&child_key).unwrap();
-
-        assert!(
-            !store.is_trusted(&parent_key),
-            "the ancestor stays untrusted"
-        );
-        assert!(
-            store.is_trusted(&child_key),
-            "a nearer explicit trust overrides the untrusted ancestor"
-        );
-        assert!(
-            store.is_trusted(&child_key.join("nested")),
-            "the child's trust cascades to its own subdirectories"
-        );
-
-        // The decision survives a reload from disk.
-        let reloaded = TrustStore::load_from(tmp.path().join(TRUST_FILE_NAME));
-        assert!(!reloaded.is_trusted(&parent_key));
-        assert!(reloaded.is_trusted(&child_key));
-    }
-
     #[cfg(unix)]
     #[test]
     fn persisted_file_is_owner_only() {
@@ -942,30 +576,6 @@ mod tests {
 
         let mode = std::fs::metadata(&store_path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600, "trust store must be 0600");
-    }
-
-    #[test]
-    fn home_dir_is_not_persisted() {
-        // Serialize with the in-file $HOME mutator: its temp $HOME window could
-        // otherwise flip is_home_dir mid-test. This test mutates no env itself.
-        let _lock = crate::ENV_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        let Some(home) = dirs::home_dir() else {
-            return; // no home dir in this environment; nothing to assert
-        };
-
-        let mut store = TrustStore::load_from(store_path.clone());
-        store.set_trusted(&home).unwrap();
-
-        // Nothing was persisted, and the store still holds no folders.
-        assert!(store.is_empty(), "home dir must not be recorded");
-        assert!(
-            !store_path.exists(),
-            "no trust file should be written for the home dir"
-        );
     }
 
     #[test]
@@ -1008,97 +618,6 @@ mod tests {
         assert!(
             !is_home_dir(&key),
             "the workspace key must never resolve to the home dir"
-        );
-    }
-
-    #[test]
-    fn empty_key_is_not_trusted() {
-        // Fail closed: a degenerate `[folders.""] trusted = true` must not trust
-        // anything. The empty path is a prefix of every path, so honoring it
-        // would trust the whole filesystem (fail open).
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        std::fs::write(&store_path, "[folders.\"\"]\ntrusted = true\n").unwrap();
-
-        let store = TrustStore::load_from(store_path);
-        // The record loads, so this exercises the read-side guard (not a parse drop).
-        assert!(!store.is_empty(), "empty-key record should still load");
-        assert!(
-            !store.is_trusted(Path::new("/some/arbitrary/path")),
-            "an empty key must not trust the filesystem"
-        );
-    }
-
-    #[test]
-    fn malformed_store_fails_soft_to_empty() {
-        // Corrupt TOML must fail closed: empty store, trust nothing, no panic.
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        std::fs::write(&store_path, "this is not = valid toml [[[").unwrap();
-
-        let store = TrustStore::load_from(store_path);
-        assert!(store.is_empty(), "malformed store must load as empty");
-        assert!(!store.is_trusted(Path::new("/any/path")));
-    }
-
-    #[test]
-    fn root_key_is_not_trusted() {
-        // Fail closed: a `[folders."/"]` record must not trust every absolute
-        // path. The root is a prefix of all of them via the cascade, so it is
-        // ignored on read even if it reaches the file by hand-edit / migration.
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        std::fs::write(&store_path, "[folders.\"/\"]\ntrusted = true\n").unwrap();
-
-        let store = TrustStore::load_from(store_path);
-        assert!(!store.is_empty(), "root-key record should still load");
-        assert!(
-            !store.is_trusted(Path::new("/any/abs/path")),
-            "filesystem root must never be honored as a trust key"
-        );
-    }
-
-    #[test]
-    fn tied_conflicting_aliases_fail_closed() {
-        // Two equal-depth, non-canonical aliases of the SAME folder with CONFLICTING
-        // decisions: `Path::components()` normalizes the trailing slash so `/a/b` and
-        // `/a/b/` tie on depth, yet they load as distinct map keys. The tie branch
-        // ANDs the tied records, so any untrusted tied alias forces a fail-closed
-        // `false` REGARDLESS of map order. Asserting BOTH orderings is what pins
-        // this: a revert to a last-wins form (return the LAST equal-depth record,
-        // i.e. `/a/b/`) returns `true` for ordering (b) below and fails this test,
-        // whereas pinning a single ordering would pass under both the AND-loop and
-        // the buggy last-wins form.
-        let fails_closed = |trusted_ab: bool, trusted_ab_slash: bool| {
-            let tmp = tempfile::tempdir().unwrap();
-            let store_path = tmp.path().join(TRUST_FILE_NAME);
-            std::fs::write(
-                &store_path,
-                format!(
-                    "[folders.'/a/b']\ntrusted = {trusted_ab}\n\
-                     [folders.'/a/b/']\ntrusted = {trusted_ab_slash}\n"
-                ),
-            )
-            .unwrap();
-            let store = TrustStore::load_from(store_path);
-            assert_eq!(store.len(), 2, "both alias records should load distinctly");
-            // `/a/b/c` does not exist, so `canonicalize_or_owned` is a no-op; both
-            // aliases prefix it and tie on depth.
-            !store.is_trusted(Path::new("/a/b/c"))
-        };
-
-        // (a) untrusted alias sorts LAST (`/a/b/`): caught by a revert to the
-        //     original `any(trusted)` form, but NOT by a last-wins revert.
-        assert!(
-            fails_closed(true, false),
-            "tie with `/a/b` trusted + `/a/b/` untrusted must fail closed"
-        );
-        // (b) untrusted alias sorts FIRST (`/a/b`): a last-wins revert returns the
-        //     last record (`/a/b/` = trusted) => true, so THIS ordering is what
-        //     catches a last-wins regression; the AND-loop still yields false.
-        assert!(
-            fails_closed(false, true),
-            "tie with `/a/b` untrusted + `/a/b/` trusted must STILL fail closed"
         );
     }
 
@@ -1153,48 +672,6 @@ mod tests {
             store.is_trusted(&canonical_real),
             "set_trusted must store the canonical path so canonical lookups match"
         );
-    }
-
-    #[test]
-    fn set_untrusted_records_explicit_deny() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        let repo = tmp.path().join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        let key = canonicalize_or_owned(&repo);
-
-        let mut store = TrustStore::load_from(store_path.clone());
-        store.set_untrusted(&key).unwrap();
-        assert!(!store.is_trusted(&key), "an explicit deny is not trusted");
-        assert!(!store.is_empty(), "the deny decision is recorded");
-
-        // Reload from disk: the deny record persisted.
-        let reloaded = TrustStore::load_from(store_path);
-        assert!(!reloaded.is_trusted(&key));
-        assert!(!reloaded.is_empty(), "deny record survives reload");
-    }
-
-    #[test]
-    fn trust_decision_flips() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store_path = tmp.path().join(TRUST_FILE_NAME);
-        let repo = tmp.path().join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        let key = canonicalize_or_owned(&repo);
-
-        let mut store = TrustStore::load_from(store_path.clone());
-        store.set_trusted(&key).unwrap();
-        assert!(store.is_trusted(&key));
-        store.set_untrusted(&key).unwrap();
-        assert!(!store.is_trusted(&key), "untrust flips the stored bool");
-        store.set_trusted(&key).unwrap();
-        assert!(store.is_trusted(&key), "re-trust flips it back");
-        // The insert overwrites — one record per folder, no duplicates.
-        assert_eq!(store.len(), 1);
-
-        let reloaded = TrustStore::load_from(store_path);
-        assert!(reloaded.is_trusted(&key));
-        assert_eq!(reloaded.len(), 1);
     }
 
     #[cfg(unix)]

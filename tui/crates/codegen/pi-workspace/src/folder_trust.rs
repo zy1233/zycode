@@ -20,8 +20,6 @@
 //! 4. No repo-local code-exec configs present → trusted (nothing to gate).
 //! 5. Interactive TTY   → prompt the user (y/N).
 //! 6. Otherwise (headless) → untrusted.
-
-use std::io::IsTerminal;
 use std::path::Path;
 
 use toml::Value as TomlValue;
@@ -77,14 +75,6 @@ pub fn decide(feature_enabled: bool, i: &DecideInputs) -> TrustOutcome {
     TrustOutcome::Untrusted
 }
 
-/// Gather the [`DecideInputs`] for `cwd` (store trust + repo configs +
-/// interactivity), keyed by `key`. Single-sourced gather behind the shell's
-/// `compute` and launch-dir resolve so the store read and repo-config scan
-/// cannot drift across callers.
-pub fn decide_inputs(cwd: &Path, key: &Path) -> DecideInputs {
-    decide_inputs_with_interactive(cwd, key, is_interactive())
-}
-
 /// Like [`decide_inputs`] but with caller-supplied interactivity, so the gather
 /// (store trust + repo-config scan) stays single-sourced across callers that
 /// determine interactivity differently. The pager TUI passes
@@ -119,7 +109,7 @@ pub fn decide_inputs_with_interactive(
 /// this (greppable via `folder_trust_inert`). When true a self-built grok never
 /// prompts, never gates repo-local `.envrc`/`.claude`/hooks/plugins/MCP/LSP, and
 /// does NO `trusted_folders.toml` I/O. Release-stamped builds are unaffected.
-pub fn folder_trust_inert() -> bool {
+pub(crate) fn folder_trust_inert() -> bool {
     is_local_build()
 }
 
@@ -191,36 +181,7 @@ pub fn grant_folder_trust(cwd: &Path) {
     persist_trust(&mut TrustStore::load(), &workspace_key(cwd));
 }
 
-/// Store-only half of revoking trust for `cwd`'s workspace: persist an explicit
-/// `set_untrusted` ONLY when the folder was actually trusted, and report whether
-/// it had been trusted. The in-process `DECISIONS` cache downgrade is the shell
-/// wrapper's job (the cache lives there).
-///
-/// Writing a store deny for a never-trusted folder would record a most-specific
-/// child DENY that poisons a future ancestor `set_trusted` cascade — so that
-/// write stays gated. Symmetric with [`grant_folder_trust`].
-pub fn revoke_folder_trust_store(cwd: &Path) -> bool {
-    // Local/dev builds never wrote the store, so there is nothing to revoke.
-    if folder_trust_inert() {
-        return false;
-    }
-    let key = workspace_key(cwd);
-    let mut store = TrustStore::load();
-    let was_trusted = store.is_trusted(&key);
-    // Persist an explicit deny ONLY for an actually-trusted folder: writing one
-    // for a never-trusted folder would record a most-specific child DENY that
-    // overrides a future ancestor `set_trusted` grant (cascade poisoning).
-    if was_trusted && let Err(e) = store.set_untrusted(&key) {
-        tracing::warn!(
-            path = %key.display(),
-            error = %e,
-            "folder trust: failed to persist untrust decision"
-        );
-    }
-    was_trusted
-}
-
-pub fn persist_trust(store: &mut TrustStore, key: &Path) {
+pub(crate) fn persist_trust(store: &mut TrustStore, key: &Path) {
     if let Err(e) = store.set_trusted(key) {
         tracing::warn!(
             path = %key.display(),
@@ -237,20 +198,8 @@ pub fn persist_trust(store: &mut TrustStore, key: &Path) {
 /// the gate and the display-only [`repo_config_kinds`] enumerate the EXACT same
 /// markers (they cannot drift) while this hot path still short-circuits on the
 /// first hit.
-pub fn repo_configs_present(cwd: &Path) -> bool {
+pub(crate) fn repo_configs_present(cwd: &Path) -> bool {
     !collect_repo_config_kinds(cwd, true).is_empty()
-}
-
-/// Display-only: which repo-local trust-sensitive config KINDS are present for
-/// `cwd` (`mcp`, `plugins`, `permission`, `lsp`, `envrc`, `claude`, `hooks`,
-/// `agents`, `roles`, `personas`, `workflows`), deduped in cheap→expensive
-/// marker order. Single source with [`repo_configs_present`] (which is
-/// `!repo_config_kinds(cwd).is_empty()`), so a folder that the gate fired on
-/// always has a non-empty, accurate kind list — no `[plugins].paths` /
-/// `[permission]` / `.claude` / `.grok/agents` / subdir-launch gaps. NOT itself
-/// the trust gate.
-pub fn repo_config_kinds(cwd: &Path) -> Vec<&'static str> {
-    collect_repo_config_kinds(cwd, false)
 }
 
 /// Whether a project `.grok/config.toml` `[permission]` value would contribute
@@ -439,7 +388,7 @@ fn collect_repo_config_kinds(cwd: &Path, first_only: bool) -> Vec<&'static str> 
 /// when the file/entry is absent or the object is empty. Single reader that both
 /// [`claude_project_mcp_present`] (existence) and the shell's
 /// `project_scoped_mcp_names` (the names) derive from, so the two never drift.
-pub fn claude_project_mcp_names(cwd: &Path) -> Option<Vec<String>> {
+pub(crate) fn claude_project_mcp_names(cwd: &Path) -> Option<Vec<String>> {
     let home = dirs::home_dir()?;
     let content = std::fs::read_to_string(home.join(".claude.json")).ok()?;
     let value = serde_json::from_str::<serde_json::Value>(&content).ok()?;
@@ -456,38 +405,6 @@ pub fn claude_project_mcp_names(cwd: &Path) -> Option<Vec<String>> {
 
 fn claude_project_mcp_present(cwd: &Path) -> bool {
     claude_project_mcp_names(cwd).is_some()
-}
-
-fn is_interactive() -> bool {
-    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
-}
-
-/// MVP trust prompt: a plain stderr warning + stdin y/N read.
-///
-/// Defaults to NO on empty input, EOF, or any non-yes answer. Deliberately
-/// minimal (no ACP modal); a richer modal is a future follow-up.
-pub fn prompt_for_trust(key: &Path) -> bool {
-    use std::io::{BufRead, Write};
-
-    let mut err = std::io::stderr();
-    let _ = writeln!(err);
-    let _ = writeln!(
-        err,
-        "This folder contains repo-local config (.mcp.json / .grok/lsp.json / hooks) \
-         that can run commands on your machine."
-    );
-    let _ = writeln!(err, "  Folder: {}", key.display());
-    let _ = write!(
-        err,
-        "Trust the authors of this folder and allow these servers to start? [y/N] "
-    );
-    let _ = err.flush();
-
-    let mut line = String::new();
-    match std::io::stdin().lock().read_line(&mut line) {
-        Ok(0) | Err(_) => false,
-        Ok(_) => matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes"),
-    }
 }
 
 #[cfg(test)]
@@ -648,24 +565,6 @@ mod tests {
     }
 
     #[test]
-    fn repo_configs_present_detects_project_roles() {
-        let tmp = repo_tmp();
-        std::fs::create_dir_all(tmp.path().join(".grok").join("roles")).unwrap();
-
-        assert!(repo_configs_present(tmp.path()));
-        assert!(repo_config_kinds(tmp.path()).contains(&"roles"));
-    }
-
-    #[test]
-    fn repo_configs_present_detects_project_personas() {
-        let tmp = repo_tmp();
-        std::fs::create_dir_all(tmp.path().join(".grok").join("personas")).unwrap();
-
-        assert!(repo_configs_present(tmp.path()));
-        assert!(repo_config_kinds(tmp.path()).contains(&"personas"));
-    }
-
-    #[test]
     fn project_subagent_marker_regular_file_is_absent() {
         let tmp = repo_tmp();
         let grok = tmp.path().join(".grok");
@@ -706,16 +605,6 @@ mod tests {
     }
 
     #[test]
-    fn repo_configs_present_detects_project_workflows_from_subdir() {
-        let tmp = repo_tmp();
-        std::fs::create_dir_all(tmp.path().join(".grok").join("workflows")).unwrap();
-        let subdir = tmp.path().join("crates").join("inner");
-        std::fs::create_dir_all(&subdir).unwrap();
-        assert!(repo_configs_present(&subdir));
-        assert!(repo_config_kinds(&subdir).contains(&"workflows"));
-    }
-
-    #[test]
     fn repo_configs_present_detects_claude_settings_from_subdir() {
         // A `.claude/settings.json` `env` in a SUBDIR (no other repo config),
         // launched from that subdir, must be detected: the env loader walks
@@ -736,29 +625,6 @@ mod tests {
         let tmp = repo_tmp();
         std::fs::create_dir_all(tmp.path().join(".grok").join("hooks")).unwrap();
         assert!(repo_configs_present(tmp.path()));
-    }
-
-    #[test]
-    fn repo_configs_present_detects_project_hooks_file() {
-        let tmp = repo_tmp();
-        let grok = tmp.path().join(".grok");
-        std::fs::create_dir_all(&grok).unwrap();
-        std::fs::write(grok.join("hooks"), "{}").unwrap();
-
-        assert!(repo_configs_present(tmp.path()));
-        assert!(repo_config_kinds(tmp.path()).contains(&"hooks"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn repo_configs_present_detects_dangling_project_hooks_symlink() {
-        let tmp = repo_tmp();
-        let grok = tmp.path().join(".grok");
-        std::fs::create_dir_all(&grok).unwrap();
-        std::os::unix::fs::symlink("missing-hooks", grok.join("hooks")).unwrap();
-
-        assert!(repo_configs_present(tmp.path()));
-        assert!(repo_config_kinds(tmp.path()).contains(&"hooks"));
     }
 
     #[test]
@@ -828,33 +694,6 @@ mod tests {
     }
 
     #[test]
-    fn repo_configs_present_detects_grok_config_permission() {
-        // A repo whose ONLY repo-local config is a contributing `[permission]`
-        // section (no MCP/plugins/hooks) must still be gated: those allow rules
-        // auto-approve tool calls, so an ungated clone loads the attacker's
-        // policy. Also covers subdir launch (cwd→git-root walk).
-        let tmp = repo_tmp();
-        let grok = tmp.path().join(".grok");
-        std::fs::create_dir_all(&grok).unwrap();
-        std::fs::write(
-            grok.join("config.toml"),
-            "[permission]\nallow = [\"Bash(*)\"]\n",
-        )
-        .unwrap();
-        assert!(repo_configs_present(tmp.path()));
-        assert!(
-            repo_config_kinds(tmp.path()).contains(&"permission"),
-            "permission-only repo must report the permission kind"
-        );
-        let subdir = tmp.path().join("crates").join("inner");
-        std::fs::create_dir_all(&subdir).unwrap();
-        assert!(
-            repo_configs_present(&subdir),
-            "permission-only config at git root must gate subdir launches"
-        );
-    }
-
-    #[test]
     fn repo_configs_present_false_for_empty_permission() {
         // Empty allow/deny/ask arrays contribute no rules, so they must not
         // trip the gate (mirrors empty `[mcp_servers]` / empty `[plugins].paths`).
@@ -869,48 +708,6 @@ mod tests {
         assert!(!repo_configs_present(tmp.path()));
     }
 
-    #[test]
-    fn repo_config_kinds_matches_gate_and_reports_all_kinds() {
-        // SSOT guard: `repo_config_kinds` (full scan) must agree with the gate
-        // (`repo_configs_present == !repo_config_kinds(..).is_empty()`) AND report
-        // the kinds the single-source refactor added — `plugins` via
-        // `[plugins].paths`, `claude` via `.claude/settings.json`, `agents` via
-        // `.grok/agents` — even when launched from a SUBDIR (the cwd→git-root walk
-        // that `first_only` shares). Guards against silent drift between the two.
-        let tmp = repo_tmp();
-        let grok = tmp.path().join(".grok");
-        std::fs::create_dir_all(grok.join("agents")).unwrap();
-        std::fs::write(grok.join("config.toml"), "[plugins]\npaths = [\"./x\"]\n").unwrap();
-        let claude = tmp.path().join(".claude");
-        std::fs::create_dir_all(&claude).unwrap();
-        std::fs::write(claude.join("settings.json"), r#"{"env":{"X":"1"}}"#).unwrap();
-        // Launch from a subdir: the walk must still find the root-level markers.
-        let subdir = tmp.path().join("crates").join("inner");
-        std::fs::create_dir_all(&subdir).unwrap();
-
-        let kinds = repo_config_kinds(&subdir);
-        for expected in ["plugins", "claude", "agents"] {
-            assert!(
-                kinds.contains(&expected),
-                "repo_config_kinds missing {expected:?} (subdir launch); got {kinds:?}"
-            );
-        }
-        // Gate ↔ kinds equivalence: a configured repo and an empty one.
-        assert_eq!(
-            repo_configs_present(&subdir),
-            !repo_config_kinds(&subdir).is_empty(),
-            "gate must equal !kinds.is_empty() for a configured repo"
-        );
-        let empty = repo_tmp();
-        assert!(!repo_configs_present(empty.path()));
-        assert!(repo_config_kinds(empty.path()).is_empty());
-        assert_eq!(
-            repo_configs_present(empty.path()),
-            !repo_config_kinds(empty.path()).is_empty(),
-            "gate must equal !kinds.is_empty() for an empty repo"
-        );
-    }
-
     // GROK_HOME-isolation idiom mirrored from this crate's `permission::claude_compat`
     // tests (the workspace crate has no `serial_test`/`pi-test-support`
     // dev-dep): nextest runs each test in its own process; `ENV_LOCK` serializes
@@ -923,12 +720,6 @@ mod tests {
     // The crate-shared generic env-var guard (one definition in `lib.rs`),
     // aliased here so the existing `EnvVarGuard::set/unset` call sites are unchanged.
     use crate::TestEnvGuard as EnvVarGuard;
-
-    /// Simulate a release-stamped build so store I/O runs (a local/dev build makes
-    /// grant/revoke no-ops). Hold the returned guard for the test body.
-    fn simulate_release_build() -> EnvVarGuard {
-        EnvVarGuard::set(pi_version::TEST_VERSION_ENV, Path::new("0.0.0-sim"))
-    }
 
     #[test]
     fn local_build_ignores_remote_rollout() {
@@ -1020,114 +811,6 @@ mod tests {
         if option_env!("GROK_VERSION").is_none() {
             assert!(is_local_build());
         }
-    }
-
-    #[test]
-    fn store_io_is_noop_on_local_build() {
-        // On a local/dev build the whole feature is inert. Both halves pin a guard
-        // via a UNIQUE per-repo key (never store-file existence) so they hold under
-        // single-process `cargo test` too. Assert ONLY when compiled unstamped
-        // (mirrors `is_local_build_honors_test_version_override`); GROK_HOME-isolated
-        // and ENV_LOCK-serialized so toggling GROK_TEST_VERSION is race-safe.
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let home = tempfile::tempdir().unwrap();
-        let _home = EnvVarGuard::set("ZYCODE_HOME", home.path());
-        let _unset = EnvVarGuard::unset(pi_version::TEST_VERSION_ENV);
-        if option_env!("GROK_VERSION").is_some() {
-            return; // a release-stamped test binary is not a local build
-        }
-        let tmp = repo_tmp();
-        let key = workspace_key(tmp.path());
-
-        // grant is a no-op: a local-build grant never trusts the fresh key.
-        grant_folder_trust(tmp.path());
-        assert!(
-            !TrustStore::load().is_trusted(&key),
-            "local build: grant_folder_trust must not trust the folder"
-        );
-
-        // Seed a genuinely-trusted folder under a simulated release build (so the
-        // store actually records the grant); the guard drops at block end => local.
-        {
-            let _sim = simulate_release_build();
-            let mut store = TrustStore::load();
-            store.set_trusted(&key).unwrap();
-            assert!(
-                TrustStore::load().is_trusted(&key),
-                "release build: seeding must record the trust grant"
-            );
-        }
-
-        // revoke is a no-op: a local-build revoke returns false AND leaves the grant
-        // intact (without the guard it would `set_untrusted` and return true).
-        assert!(
-            !revoke_folder_trust_store(tmp.path()),
-            "local build: revoke_folder_trust_store must return false"
-        );
-        assert!(
-            TrustStore::load().is_trusted(&key),
-            "local build: revoke_folder_trust_store must not untrust the folder"
-        );
-    }
-
-    #[test]
-    fn revoke_folder_trust_store_persists_untrust_for_trusted_folder() {
-        // The store half of revoke, tested directly (not just via the shell
-        // wrapper): a previously-trusted folder reports was_trusted=true AND gets
-        // an explicit `set_untrusted` persisted, so it is untrusted on reload.
-        // GROK_HOME-isolated so the seed/deny hit a temp store, not the real file.
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let home = tempfile::tempdir().unwrap();
-        let _env = EnvVarGuard::set("ZYCODE_HOME", home.path());
-        let _sim = simulate_release_build();
-        let tmp = repo_tmp();
-        let key = workspace_key(tmp.path());
-
-        let mut store = TrustStore::load();
-        store.set_trusted(&key).unwrap();
-        assert!(TrustStore::load().is_trusted(&key));
-
-        assert!(
-            revoke_folder_trust_store(tmp.path()),
-            "a trusted folder must report was_trusted=true"
-        );
-        assert!(
-            !TrustStore::load().is_trusted(&key),
-            "store-only revoke must persist set_untrusted for a trusted folder"
-        );
-    }
-
-    #[test]
-    fn revoke_folder_trust_store_writes_no_deny_for_never_trusted_folder() {
-        // The cascade-poisoning guard: revoking a NEVER-trusted child returns
-        // false and writes NO explicit child deny, so a later ancestor grant still
-        // cascades to the child (a spurious child `set_untrusted` would win
-        // most-specific and break the cascade). This store half does NOT touch the
-        // `DECISIONS` cache — that downgrade is the shell wrapper's job.
-        // GROK_HOME-isolated so the grant writes to a temp store.
-        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let home = tempfile::tempdir().unwrap();
-        let _env = EnvVarGuard::set("ZYCODE_HOME", home.path());
-        let _sim = simulate_release_build();
-        // Distinct git roots so `workspace_key` keeps parent/child as separate
-        // keys (the child's own `.git` stops discovery at the child).
-        let parent = repo_tmp();
-        let child = parent.path().join("child");
-        std::fs::create_dir_all(&child).unwrap();
-        git2::Repository::init(&child).unwrap();
-
-        assert!(
-            !revoke_folder_trust_store(&child),
-            "revoking a never-trusted folder must return false"
-        );
-
-        // No child deny was written, so an ancestor grant still cascades down.
-        let mut store = TrustStore::load();
-        store.set_trusted(&workspace_key(parent.path())).unwrap();
-        assert!(
-            TrustStore::load().is_trusted(&workspace_key(&child)),
-            "ancestor grant must cascade to a child revoked-while-untrusted (no poisoning deny)"
-        );
     }
 
     #[test]

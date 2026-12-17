@@ -14,7 +14,7 @@ pub struct BashCommandHighlights {
 /// - `span_start` / `span_end`: byte range in the original script covering
 ///   the highlighted command part (command name + args).
 #[derive(Debug, Clone)]
-pub struct PlainCommand {
+pub(crate) struct PlainCommand {
     words: Vec<String>,
     span_start: usize,
     span_end: usize,
@@ -22,7 +22,7 @@ pub struct PlainCommand {
 
 impl PlainCommand {
     /// Returns the command words (command name + args, env assignments stripped).
-    pub fn words(&self) -> &[String] {
+    pub(crate) fn words(&self) -> &[String] {
         &self.words
     }
 
@@ -47,7 +47,7 @@ impl PlainCommand {
 
 /// Parse the provided bash source using tree-sitter-bash, returning a Tree on
 /// success or None if parsing failed.
-pub fn try_parse_shell(src: &str) -> Option<Tree> {
+pub(crate) fn try_parse_shell(src: &str) -> Option<Tree> {
     let lang = BASH.into();
     let mut parser = Parser::new();
     #[expect(clippy::expect_used)]
@@ -63,7 +63,7 @@ pub fn try_parse_shell(src: &str) -> Option<Tree> {
 /// command and the parse tree does not contain disallowed constructs
 /// (parentheses, redirections, substitutions, control flow, etc.). Otherwise
 /// returns `None`.
-pub fn try_parse_word_only_commands_sequence(tree: &Tree, src: &str) -> Option<Vec<PlainCommand>> {
+pub(crate) fn try_parse_word_only_commands_sequence(tree: &Tree, src: &str) -> Option<Vec<PlainCommand>> {
     if tree.root_node().has_error() {
         return None;
     }
@@ -161,19 +161,6 @@ pub fn try_parse_word_only_commands_sequence(tree: &Tree, src: &str) -> Option<V
     Some(commands)
 }
 
-/// Classify "setup" or "wrapper" commands you want to skip when looking for the
-/// "first important command" (cd/export/sleep/timeout/etc).
-pub(crate) fn is_setup_command(cmd: &[String]) -> bool {
-    if cmd.is_empty() {
-        return true;
-    }
-
-    matches!(
-        cmd[0].as_str(),
-        "cd" | "pushd" | "popd" | "export" | "unset" | "set" | "sleep" | "timeout"
-    )
-}
-
 /// A GNU `env` `NAME=VALUE` assignment operand (skipped during option scanning).
 fn is_env_assignment(tok: &str) -> bool {
     let Some(eq) = tok.find('=') else {
@@ -188,14 +175,11 @@ fn is_env_assignment(tok: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-struct EnvScan<'a> {
-    chdir: Option<&'a str>,
+struct EnvScan {
     /// GNU/BSD `env -S`/`--split-string` rewrites argv; never peel past it.
     has_split_string: bool,
     /// Unknown/value-taking option arity not modeled — refuse peel + Ask.
     options_uncertain: bool,
-    /// High-confidence literal packed script for Bash deny recursion only.
-    split_string_script: Option<String>,
     command_start: usize,
 }
 
@@ -240,42 +224,23 @@ fn decode_env_option_token(raw: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// Safe subset for recursing a packed `env -S` operand as a Bash script: no
-/// env-S quotes/escapes/comments/expansions that could diverge under reparse.
-/// Includes bare `\` so `\t`/`\n`/… stay non-extractable (Ask floor only).
-fn is_high_confidence_env_s_payload(s: &str) -> bool {
-    !s.is_empty()
-        && !s.contains('\0')
-        && !s
-            .chars()
-            .any(|c| matches!(c, '\'' | '"' | '\\' | '#' | '`' | '$' | '\n' | '\r'))
-}
 
-/// Safe-subset check + own. Callers must pass already-literal text (separate
-/// argv word, or payload carved after option-token quote removal) — never raw
-/// shell-escape sequences meant for env-S.
-fn take_high_confidence_payload(raw: &str) -> Option<String> {
-    is_high_confidence_env_s_payload(raw).then(|| raw.to_owned())
-}
 
 /// Classification of one short-option token for GNU/BSD `env` (minimal table).
-enum EnvShort<'a> {
-    SplitStringNext,
-    SplitStringGlued(&'a str),
-    /// Cluster `S` after modeled no-arg shorts: detect only.
-    SplitStringDetect,
+enum EnvShort {
+    /// `-S`, alone or after modeled no-arg shorts (`-iS`).
+    SplitString,
     NoArg,
-    ArgNeedNext(char),
-    /// Glued arg-taking short; `kind` is `u`/`C`/`P`/`a` (operand is rest of token).
-    ArgGlued {
-        kind: char,
-    },
+    /// Arg-taking `u`/`C`/`P`/`a` whose operand is the next word.
+    ArgNeedNext,
+    /// Arg-taking short with its operand glued on (rest of the token).
+    ArgGlued,
     Uncertain,
 }
 
 /// Walk one short-option token. Arg-taking `u`/`C`/`P`/`a` absorb the rest of
 /// the token as their operand (do not treat `S` inside that operand as `-S`).
-fn classify_env_short(tok: &str) -> EnvShort<'_> {
+fn classify_env_short(tok: &str) -> EnvShort {
     if !tok.starts_with('-') || tok.starts_with("--") || tok == "-" {
         return EnvShort::Uncertain;
     }
@@ -283,25 +248,21 @@ fn classify_env_short(tok: &str) -> EnvShort<'_> {
     if body.is_empty() {
         return EnvShort::Uncertain;
     }
-    if let Some(rest) = body.strip_prefix('S') {
-        return if rest.is_empty() {
-            EnvShort::SplitStringNext
-        } else {
-            EnvShort::SplitStringGlued(rest)
-        };
+    if body.starts_with('S') {
+        return EnvShort::SplitString;
     }
     let chars: Vec<char> = body.chars().collect();
     let mut idx = 0usize;
     while idx < chars.len() {
         match chars[idx] {
             'i' | 'v' | '0' => idx += 1,
-            'S' => return EnvShort::SplitStringDetect,
-            kind @ ('u' | 'C' | 'P' | 'a') => {
+            'S' => return EnvShort::SplitString,
+            'u' | 'C' | 'P' | 'a' => {
                 let has_glued = body.char_indices().nth(idx + 1).is_some();
                 return if has_glued {
-                    EnvShort::ArgGlued { kind }
+                    EnvShort::ArgGlued
                 } else {
-                    EnvShort::ArgNeedNext(kind)
+                    EnvShort::ArgNeedNext
                 };
             }
             _ => return EnvShort::Uncertain,
@@ -321,15 +282,12 @@ fn take_option_operand<'a>(cmd: &'a [String], i: &mut usize) -> Option<&'a str> 
     }
 }
 
-/// Scan a leading `env`'s options/assignments → its `-C`/`--chdir` target (last
-/// wins), whether a split-string rewrite is present, an optional high-confidence
-/// packed script, and the index where the inner command starts. `env` permutes
-/// options with `NAME=VALUE`. Minimal GNU/BSD table — unknown arity fails closed.
-fn env_scan(cmd: &[String]) -> EnvScan<'_> {
-    let mut chdir = None;
+/// Scan a leading `env`'s options/assignments → whether a split-string rewrite
+/// is present, whether an option's arity is unknown, and the index where the
+/// inner command starts. `env` permutes options with `NAME=VALUE`. Minimal GNU/BSD table — unknown arity fails closed.
+fn env_scan(cmd: &[String]) -> EnvScan {
     let mut has_split_string = false;
     let mut options_uncertain = false;
-    let mut split_string_script = None;
     let mut i = 1usize;
     while let Some(tok_raw) = cmd.get(i).map(String::as_str) {
         if tok_raw == "--" {
@@ -351,17 +309,13 @@ fn env_scan(cmd: &[String]) -> EnvScan<'_> {
 
         if tok_raw.starts_with("--") {
             if tok_raw == "--chdir" {
-                match take_option_operand(cmd, &mut i) {
-                    Some(dir) => chdir = Some(dir),
-                    None => {
-                        options_uncertain = true;
-                        break;
-                    }
+                if take_option_operand(cmd, &mut i).is_none() {
+                    options_uncertain = true;
+                    break;
                 }
                 continue;
             }
-            if let Some(dir) = tok_raw.strip_prefix("--chdir=") {
-                chdir = Some(dir);
+            if tok_raw.starts_with("--chdir=") {
                 i += 1;
                 continue;
             }
@@ -390,19 +344,10 @@ fn env_scan(cmd: &[String]) -> EnvScan<'_> {
             if tok_raw == "--split-string" {
                 // WHY: `-S` re-tokenizes a packed string; do not peel past it.
                 has_split_string = true;
-                if let Some(raw) = cmd.get(i + 1).map(String::as_str) {
-                    split_string_script = take_high_confidence_payload(raw);
-                }
                 break;
             }
-            if let Some(payload) = tok_raw.strip_prefix("--split-string=") {
-                let decoded = decode_env_option_token(tok_raw);
-                let payload = decoded
-                    .as_ref()
-                    .strip_prefix("--split-string=")
-                    .unwrap_or(payload);
+            if tok_raw.starts_with("--split-string=") {
                 has_split_string = true;
-                split_string_script = take_high_confidence_payload(payload);
                 break;
             }
             // WHY: unknown long may take a value and hide a later `-S`.
@@ -413,45 +358,18 @@ fn env_scan(cmd: &[String]) -> EnvScan<'_> {
         let tok_decoded = decode_env_option_token(tok_raw);
         let tok = tok_decoded.as_ref();
         match classify_env_short(tok) {
-            EnvShort::SplitStringNext => {
-                has_split_string = true;
-                if let Some(raw) = cmd.get(i + 1).map(String::as_str) {
-                    split_string_script = take_high_confidence_payload(raw);
-                }
-                break;
-            }
-            EnvShort::SplitStringGlued(payload) => {
-                has_split_string = true;
-                split_string_script = take_high_confidence_payload(payload);
-                break;
-            }
-            EnvShort::SplitStringDetect => {
+            EnvShort::SplitString => {
                 has_split_string = true;
                 break;
             }
             EnvShort::NoArg => i += 1,
-            EnvShort::ArgNeedNext(kind) => match take_option_operand(cmd, &mut i) {
-                Some(operand) => {
-                    if kind == 'C' {
-                        chdir = Some(operand);
-                    }
-                }
-                None => {
+            EnvShort::ArgNeedNext => {
+                if take_option_operand(cmd, &mut i).is_none() {
                     options_uncertain = true;
                     break;
                 }
-            },
-            EnvShort::ArgGlued { kind } => {
-                if kind == 'C' {
-                    chdir = Some(
-                        tok_raw
-                            .strip_prefix("-C")
-                            .filter(|d| !d.is_empty())
-                            .unwrap_or(""),
-                    );
-                }
-                i += 1;
             }
+            EnvShort::ArgGlued => i += 1,
             EnvShort::Uncertain => {
                 options_uncertain = true;
                 break;
@@ -459,25 +377,10 @@ fn env_scan(cmd: &[String]) -> EnvScan<'_> {
         }
     }
     EnvScan {
-        chdir,
         has_split_string,
         options_uncertain,
-        split_string_script,
         command_start: i,
     }
-}
-
-/// High-confidence packed `env -S`/`--split-string` operand when `words` is an
-/// env invocation stopped on a recoverable literal form. Bash deny only.
-pub(crate) fn env_split_string_script(words: &[String]) -> Option<String> {
-    if words.first()?.rsplit(['/', '\\']).next()? != "env" {
-        return None;
-    }
-    let scan = env_scan(words);
-    if !scan.has_split_string {
-        return None;
-    }
-    scan.split_string_script
 }
 
 /// Strip a leading wrapper (`timeout`/`env`/`nice`/`stdbuf`/`ionice`/`chrt`) and
@@ -573,71 +476,21 @@ pub(crate) fn strip_wrapper_command(cmd: &[String]) -> Option<&[String]> {
     Some(inner)
 }
 
-/// True if `words`' head is a command [`strip_wrapper_command`] would peel — i.e.
-/// its basename is in the canonical wrapper set. Reports membership only (so bare
-/// `env`, which `strip_wrapper_command` returns `None` for, still counts). Keep
-/// the set in sync with `strip_wrapper_command`'s match arms.
-pub(crate) fn is_wrapper_command(words: &[String]) -> bool {
-    matches!(
-        words.first().and_then(|w| w.rsplit(['/', '\\']).next()),
-        Some("timeout" | "nice" | "ionice" | "chrt" | "stdbuf" | "env")
-    )
-}
 
 pub(crate) const MAX_WRAPPER_DEPTH: usize = 8;
-/// Independent budget for `shell -c` recursion (not wrapper peel layers).
-pub(crate) const MAX_INLINE_SHELL_DEPTH: usize = 8;
-
-pub(crate) struct CheckedWrapperPeel<'a> {
-    pub(crate) words: &'a [String],
-    pub(crate) has_chdir: bool,
-    /// `env -S`/`--split-string` rewrite was seen; callers must Ask (floor).
-    pub(crate) has_split_string: bool,
-    /// Unmodeled env option arity; callers must Ask and must not peel.
-    pub(crate) env_options_uncertain: bool,
-    pub(crate) exhausted: bool,
-}
-
-/// Peel canonical wrappers while retaining cwd, split-string, and exhaustion facts.
-pub(crate) fn unwrap_wrappers_checked(words: &[String]) -> CheckedWrapperPeel<'_> {
-    let mut current = words;
-    let mut has_chdir = false;
-    let mut has_split_string = false;
-    let mut env_options_uncertain = false;
-    for _ in 0..MAX_WRAPPER_DEPTH {
-        if current.first().and_then(|w| w.rsplit(['/', '\\']).next()) == Some("env") {
-            let scan = env_scan(current);
-            has_chdir |= scan.chdir.is_some();
-            has_split_string |= scan.has_split_string;
-            env_options_uncertain |= scan.options_uncertain;
-        }
-        match strip_wrapper_command(current) {
-            Some(inner) => current = inner,
-            None => {
-                return CheckedWrapperPeel {
-                    words: current,
-                    has_chdir,
-                    has_split_string,
-                    env_options_uncertain,
-                    exhausted: false,
-                };
-            }
-        }
-    }
-    CheckedWrapperPeel {
-        words: current,
-        has_chdir,
-        has_split_string,
-        env_options_uncertain,
-        exhausted: is_wrapper_command(current) && strip_wrapper_command(current).is_some(),
-    }
-}
 
 /// Repeatedly strip wrapper commands (e.g. `timeout 30 nice -n 10 rm -rf /`).
 /// Bounded to avoid pathological loops. Returns the original slice if no
 /// wrapper is present.
 pub(crate) fn unwrap_wrappers(words: &[String]) -> &[String] {
-    unwrap_wrappers_checked(words).words
+    let mut current = words;
+    for _ in 0..MAX_WRAPPER_DEPTH {
+        match strip_wrapper_command(current) {
+            Some(inner) => current = inner,
+            None => break,
+        }
+    }
+    current
 }
 
 /// Peel wrapper commands (`timeout`, `nice`, `env`, …) from a command's words,
@@ -646,327 +499,6 @@ pub(crate) fn unwrap_wrappers(words: &[String]) -> &[String] {
 /// so its pre-fill and match preview agree with enforcement on wrapped commands.
 pub fn unwrap_command_wrappers(words: &[String]) -> &[String] {
     unwrap_wrappers(words)
-}
-
-/// Result of peeling shell-transparent prefixes (`exec` / `command` / `builtin`).
-/// Not part of the canonical wrapper set — used only by security gates.
-pub(crate) enum TransparentPrefixPeel<'a> {
-    Ready(&'a [String]),
-    Ambiguous,
-}
-
-pub(crate) const MAX_TRANSPARENT_PREFIX_DEPTH: usize = 8;
-/// Bound on alternating wrapper ↔ transparent normalize rounds.
-pub(crate) const MAX_NORMALIZE_ROUNDS: usize = MAX_WRAPPER_DEPTH + MAX_TRANSPARENT_PREFIX_DEPTH;
-
-/// Peel `exec`/`command`/`builtin` after canonical wrappers. Unknown options and
-/// depth exhaustion (a ninth peelable transparent prefix remains) Ask.
-pub(crate) fn peel_transparent_prefixes(words: &[String]) -> TransparentPrefixPeel<'_> {
-    let mut current = words;
-    for _ in 0..MAX_TRANSPARENT_PREFIX_DEPTH {
-        match strip_transparent_prefix(current) {
-            TransparentStrip::NotPrefix => return TransparentPrefixPeel::Ready(current),
-            TransparentStrip::Peeled(inner) => current = inner,
-            TransparentStrip::Ambiguous => return TransparentPrefixPeel::Ambiguous,
-        }
-    }
-    // WHY: mirror wrapper exhaustion — a remaining peelable prefix is unmodeled.
-    match strip_transparent_prefix(current) {
-        TransparentStrip::NotPrefix => TransparentPrefixPeel::Ready(current),
-        TransparentStrip::Peeled(_) | TransparentStrip::Ambiguous => {
-            TransparentPrefixPeel::Ambiguous
-        }
-    }
-}
-
-/// Normalized argv after bounded alternation of wrapper and transparent peels.
-pub(crate) struct NormalizedCommandPeel<'a> {
-    pub(crate) words: &'a [String],
-    pub(crate) has_chdir: bool,
-    pub(crate) has_split_string: bool,
-    pub(crate) env_options_uncertain: bool,
-    pub(crate) exhausted: bool,
-    pub(crate) ambiguous: bool,
-}
-
-/// Alternate canonical wrappers and transparent prefixes to a bounded fixed
-/// point so shapes like `command timeout command env -S …` surface the pack.
-/// Ambiguity, depth exhaustion, chdir, split-string, and uncertain env options
-/// all fail closed (callers Ask).
-pub(crate) fn normalize_command_words(words: &[String]) -> NormalizedCommandPeel<'_> {
-    let mut current = words;
-    let mut has_chdir = false;
-    let mut has_split_string = false;
-    let mut env_options_uncertain = false;
-    let mut exhausted = false;
-    let mut ambiguous = false;
-
-    for _ in 0..MAX_NORMALIZE_ROUNDS {
-        let start_len = current.len();
-        let start_ptr = current.as_ptr();
-
-        let wrapped = unwrap_wrappers_checked(current);
-        has_chdir |= wrapped.has_chdir;
-        has_split_string |= wrapped.has_split_string;
-        env_options_uncertain |= wrapped.env_options_uncertain;
-        exhausted |= wrapped.exhausted;
-        current = wrapped.words;
-
-        // Opaque pack / uncertain env options: do not peel further.
-        if has_split_string || env_options_uncertain {
-            break;
-        }
-
-        match peel_transparent_prefixes(current) {
-            TransparentPrefixPeel::Ready(inner) => current = inner,
-            TransparentPrefixPeel::Ambiguous => {
-                ambiguous = true;
-                break;
-            }
-        }
-
-        if current.len() == start_len && std::ptr::eq(current.as_ptr(), start_ptr) {
-            break;
-        }
-    }
-
-    if !ambiguous && !has_split_string && !env_options_uncertain {
-        // Remaining peelable head after the budget is unmodeled → fail closed.
-        let still_wrapper = is_wrapper_command(current) && strip_wrapper_command(current).is_some();
-        let still_transparent = !matches!(
-            strip_transparent_prefix(current),
-            TransparentStrip::NotPrefix
-        );
-        if still_wrapper || still_transparent {
-            exhausted = true;
-        }
-    }
-
-    NormalizedCommandPeel {
-        words: current,
-        has_chdir,
-        has_split_string,
-        env_options_uncertain,
-        exhausted,
-        ambiguous,
-    }
-}
-
-enum TransparentStrip<'a> {
-    NotPrefix,
-    Peeled(&'a [String]),
-    Ambiguous,
-}
-
-fn strip_transparent_prefix(cmd: &[String]) -> TransparentStrip<'_> {
-    let head = match cmd.first().map(String::as_str) {
-        Some(h) if !h.is_empty() && h != "\0" => h.rsplit(['/', '\\']).next().unwrap_or(h),
-        _ => return TransparentStrip::NotPrefix,
-    };
-    match head {
-        "exec" => strip_exec_prefix(cmd),
-        "command" => strip_command_prefix(cmd),
-        "builtin" => strip_builtin_prefix(cmd),
-        _ => TransparentStrip::NotPrefix,
-    }
-}
-
-/// `exec [-cl] [-a name] [command [arguments]]`
-fn strip_exec_prefix(cmd: &[String]) -> TransparentStrip<'_> {
-    let mut i = 1usize;
-    while let Some(tok) = cmd.get(i).map(String::as_str) {
-        if tok == "--" {
-            i += 1;
-            break;
-        }
-        if tok == "-" || !tok.starts_with('-') {
-            break;
-        }
-        if matches!(tok, "-c" | "-l" | "-cl" | "-lc") {
-            i += 1;
-            continue;
-        }
-        if tok == "-a" {
-            match cmd.get(i + 1).map(String::as_str) {
-                Some(v) if v != "\0" && !v.is_empty() => i += 2,
-                _ => return TransparentStrip::Ambiguous,
-            }
-            continue;
-        }
-        if let Some(rest) = tok.strip_prefix("-a").filter(|r| !r.is_empty()) {
-            if rest == "\0" {
-                return TransparentStrip::Ambiguous;
-            }
-            i += 1;
-            continue;
-        }
-        // Combined shorts that include only c/l plus optional glued -a are rare;
-        // anything else is unmodeled.
-        if tok.starts_with('-')
-            && !tok.starts_with("--")
-            && tok.chars().skip(1).all(|c| matches!(c, 'c' | 'l'))
-        {
-            i += 1;
-            continue;
-        }
-        return TransparentStrip::Ambiguous;
-    }
-    match cmd.get(i..) {
-        Some(inner) if !inner.is_empty() => TransparentStrip::Peeled(inner),
-        // Redirect-only `exec` has no command word; leave it for the AST redirect path.
-        _ => TransparentStrip::NotPrefix,
-    }
-}
-
-/// `command [-p] command [arguments]` — do not peel display forms `-v`/`-V`.
-fn strip_command_prefix(cmd: &[String]) -> TransparentStrip<'_> {
-    let mut i = 1usize;
-    while let Some(tok) = cmd.get(i).map(String::as_str) {
-        if tok == "--" {
-            i += 1;
-            break;
-        }
-        if tok == "-" || !tok.starts_with('-') {
-            break;
-        }
-        if matches!(tok, "-v" | "-V" | "--help" | "--version")
-            || (tok.starts_with('-')
-                && !tok.starts_with("--")
-                && tok.chars().skip(1).any(|c| c == 'v' || c == 'V'))
-        {
-            // Display/query mode is not an execute peel.
-            return TransparentStrip::NotPrefix;
-        }
-        if tok == "-p"
-            || (tok.starts_with('-')
-                && !tok.starts_with("--")
-                && tok.chars().skip(1).all(|c| c == 'p'))
-        {
-            i += 1;
-            continue;
-        }
-        return TransparentStrip::Ambiguous;
-    }
-    match cmd.get(i..) {
-        Some(inner) if !inner.is_empty() => TransparentStrip::Peeled(inner),
-        _ => TransparentStrip::NotPrefix,
-    }
-}
-
-/// `builtin [shell-builtin [arguments]]` — no options modeled.
-fn strip_builtin_prefix(cmd: &[String]) -> TransparentStrip<'_> {
-    match cmd.get(1).map(String::as_str) {
-        None => TransparentStrip::NotPrefix,
-        Some(tok) if tok.starts_with('-') && tok != "-" => TransparentStrip::Ambiguous,
-        Some(_) => match cmd.get(1..) {
-            Some(inner) if !inner.is_empty() => TransparentStrip::Peeled(inner),
-            _ => TransparentStrip::NotPrefix,
-        },
-    }
-}
-
-/// Simple shell-like splitter that:
-/// - splits on whitespace (outside of quotes)
-/// - handles single and double quotes, removing the quotes
-/// - handles backslash escapes in a basic way
-fn sh_split_simple(s: &str) -> Vec<String> {
-    let mut result = Vec::new();
-    let mut current = String::new();
-    let mut chars = s.chars().peekable();
-    let mut in_single = bool::default();
-    let mut in_double = bool::default();
-
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' if !in_double => {
-                in_single = !in_single;
-            }
-            '"' if !in_single => {
-                in_double = !in_double;
-            }
-            '\\' => {
-                // basic escape: take next char literally
-                if let Some(next) = chars.next() {
-                    current.push(next);
-                }
-            }
-            c if c.is_whitespace() && !in_single && !in_double => {
-                if !current.is_empty() {
-                    result.push(current);
-                    current = String::new();
-                }
-            }
-            c => current.push(c),
-        }
-    }
-
-    if !current.is_empty() {
-        result.push(current);
-    }
-
-    result
-}
-
-/// Given a bash *script string* like:
-///
-/// ```bash
-/// PI_API_KEY='pi-some-key' cargo run --bin pi-pager
-/// ```
-///
-/// returns the first "important" command as a `BashCommandHighlights` where:
-/// - `prefix` = tokens before the highlighted command (env assignments, setup commands, operators)
-/// - `highlighted_words` = the main command + args (like the old return)
-/// - `suffix` = tokens after the highlighted command.
-///
-/// For the above example:
-///   prefix: ["PI_API_KEY=pi-some-key"]
-///   highlighted_words: ["cargo", "run", "--bin", "pi-pager"]
-///   suffix: []
-pub fn primary_command_from_script(script: &str) -> Option<BashCommandHighlights> {
-    let tree = try_parse_shell(script)?;
-    let commands = try_parse_word_only_commands_sequence(&tree, script)?;
-
-    // Peel wrappers before the setup check and before choosing the highlight:
-    // enforcement matches grants against wrapper-peeled words (`evaluate_bash`
-    // calls `unwrap_wrappers`), so an "Always allow" saved from unpeeled words
-    // (`env FOO=1 …`) could never match. Peeling first also gives a script
-    // that is only `timeout 30 cargo test` a primary command, so its prompt
-    // keeps the always-allow rows.
-    let primary = commands.into_iter().find_map(|c| {
-        let peeled = unwrap_wrappers(&c.words);
-        if peeled.is_empty() || is_setup_command(peeled) {
-            return None;
-        }
-        let peeled_off = c.words.len() - peeled.len();
-        let peeled_words = c.words[peeled_off..].to_vec();
-        Some((c, peeled_off, peeled_words))
-    });
-    let (primary, peeled_off, peeled_words) = primary?;
-
-    let prefix_str = &script[..primary.span_start];
-    let suffix_str = &script[primary.span_end..];
-
-    // Peeled wrapper words stay visible as prefix context so the rendered
-    // command is still the full invocation; only the grant scope narrows.
-    let mut prefix = sh_split_simple(prefix_str);
-    prefix.extend_from_slice(&primary.words[..peeled_off]);
-
-    Some(BashCommandHighlights {
-        prefix,
-        highlighted_words: peeled_words,
-        suffix: sh_split_simple(suffix_str),
-    })
-}
-
-/// Parse all commands from a bash script using tree-sitter.
-///
-/// Returns `Some(Vec<PlainCommand>)` with every command in source order
-/// (including "setup" commands like `cd`, `sleep`, etc.), or `None` if
-/// the script contains constructs that tree-sitter-bash cannot cleanly
-/// decompose into plain word-only commands.
-pub fn all_commands_from_script(script: &str) -> Option<Vec<PlainCommand>> {
-    let tree = try_parse_shell(script)?;
-    try_parse_word_only_commands_sequence(&tree, script)
 }
 
 /// Parse a single `command` node into a list of "words", rejecting anything
@@ -1222,468 +754,11 @@ pub fn range_fully_inside(start: usize, end: usize, ranges: &[(usize, usize)]) -
     ranges.iter().any(|&(rs, re)| start >= rs && end <= re)
 }
 
-/// Split `line` (a physical line whose first byte is at `line_start` in the
-/// full script that produced `breaks`) into contiguous slices at any soft
-/// breaks that fall strictly inside the line.
-///
-/// When there are no applicable breaks, returns a single-element vec with
-/// `line` unchanged.
-pub fn split_physical_line_at_soft_breaks<'a>(
-    line: &'a str,
-    line_start: usize,
-    breaks: &[usize],
-) -> Vec<&'a str> {
-    let line_end = line_start + line.len();
-    let mut rel: Vec<usize> = breaks
-        .iter()
-        .copied()
-        .filter(|&b| b > line_start && b < line_end)
-        .map(|b| b - line_start)
-        .filter(|&b| line.is_char_boundary(b))
-        .collect();
-    rel.dedup();
-    if rel.is_empty() {
-        return vec![line];
-    }
-
-    let mut chunks = Vec::with_capacity(rel.len() + 1);
-    let mut start = 0usize;
-    for b in rel {
-        if b > start {
-            chunks.push(&line[start..b]);
-            start = b;
-        }
-    }
-    if start < line.len() {
-        chunks.push(&line[start..]);
-    }
-    if chunks.is_empty() {
-        chunks.push(line);
-    }
-    chunks
-}
-
-/// Slice of `script` at each soft-break, for tests / debugging. Each slice
-/// ends at an operator (inclusive); the final slice is the remainder.
-pub fn soft_break_chunks(script: &str) -> Vec<&str> {
-    let breaks = soft_break_offsets_after_operators(script);
-    if breaks.is_empty() {
-        return vec![script];
-    }
-    let mut out = Vec::with_capacity(breaks.len() + 1);
-    let mut start = 0usize;
-    for b in breaks {
-        if b > start && b <= script.len() {
-            out.push(&script[start..b]);
-            start = b;
-        }
-    }
-    if start < script.len() {
-        out.push(&script[start..]);
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        BashCommandHighlights, all_commands_from_script, env_split_string_script,
-        heredoc_payload_byte_ranges, normalize_command_words, primary_command_from_script,
-        range_fully_inside, soft_break_chunks, soft_break_offsets_after_operators,
-        split_physical_line_at_soft_breaks, try_parse_shell, unwrap_wrappers_checked,
-    };
-
-    #[test]
-    fn env_split_string_scan_contract() {
-        let words = |script: &str| {
-            all_commands_from_script(script)
-                .expect(script)
-                .into_iter()
-                .next()
-                .expect(script)
-                .words()
-                .to_vec()
-        };
-        for script in [
-            "env -S 'rm -rf x'",
-            "env --split-string 'rm -rf x'",
-            "env --split-string='rm -rf x'",
-            "env -S'rm -rf x'",
-        ] {
-            let w = words(script);
-            let peeled = unwrap_wrappers_checked(&w);
-            assert!(peeled.has_split_string, "{script}");
-            assert_eq!(
-                env_split_string_script(&w).as_deref(),
-                Some("rm -rf x"),
-                "{script}"
-            );
-            assert_eq!(
-                peeled.words.first().map(String::as_str),
-                Some("env"),
-                "{script}"
-            );
-        }
-        for script in [
-            "env -iS 'rm -rf x'",
-            "env -vS 'rm -rf x'",
-            "env -0S 'rm -rf x'",
-        ] {
-            let w = words(script);
-            let peeled = unwrap_wrappers_checked(&w);
-            assert!(peeled.has_split_string, "{script}");
-            assert!(env_split_string_script(&w).is_none(), "{script}");
-        }
-        let unknown_cluster = words("env -xS 'rm -rf x'");
-        let peeled = unwrap_wrappers_checked(&unknown_cluster);
-        assert!(peeled.env_options_uncertain);
-        assert!(!peeled.has_split_string);
-        assert!(env_split_string_script(&unknown_cluster).is_none());
-        for script in [
-            "env -uS rm -rf x",
-            "env -CS rm -rf x",
-            "env -PSfoo rm -rf x",
-        ] {
-            let w = words(script);
-            let peeled = unwrap_wrappers_checked(&w);
-            assert!(!peeled.has_split_string, "{script}");
-            assert!(env_split_string_script(&w).is_none(), "{script}");
-        }
-        for script in [
-            "env -P /usr/bin -S 'rm -rf x'",
-            "env --path /usr/bin -S 'rm -rf x'",
-            "env --path=/usr/bin -S 'rm -rf x'",
-            "env -a name -S 'rm -rf x'",
-            "env -u NAME -S 'rm -rf x'",
-            "env -C /tmp -S 'rm -rf x'",
-            "env - -S 'rm -rf x'",
-            "env -iv -S 'rm -rf x'",
-        ] {
-            let w = words(script);
-            let peeled = unwrap_wrappers_checked(&w);
-            assert!(peeled.has_split_string, "{script}");
-            assert_eq!(
-                env_split_string_script(&w).as_deref(),
-                Some("rm -rf x"),
-                "{script}"
-            );
-            assert_eq!(
-                peeled.words.first().map(String::as_str),
-                Some("env"),
-                "{script}"
-            );
-        }
-        for script in [
-            r"env -S '\trm -rf x'",
-            r"env -S '\nrm -rf x'",
-            "env -S 'echo $HOME'",
-            "env -S 'rm #x'",
-            "env -S",
-        ] {
-            let w = words(script);
-            let peeled = unwrap_wrappers_checked(&w);
-            assert!(peeled.has_split_string, "{script}");
-            assert!(env_split_string_script(&w).is_none(), "{script}");
-        }
-        let tabbed = words("env -S 'rm\t-rf x'");
-        assert!(unwrap_wrappers_checked(&tabbed).has_split_string);
-        assert_eq!(
-            env_split_string_script(&tabbed).as_deref(),
-            Some("rm\t-rf x")
-        );
-        let dashed = words("env -- -S 'rm -rf x'");
-        let peeled = unwrap_wrappers_checked(&dashed);
-        assert!(!peeled.has_split_string);
-        assert!(env_split_string_script(&dashed).is_none());
-        for script in [
-            "env --block-signal SEGV -S 'rm -rf x'",
-            "env -x foo -S 'rm -rf x'",
-            "env --prefix /usr/bin -S 'rm -rf x'",
-        ] {
-            let w = words(script);
-            let peeled = unwrap_wrappers_checked(&w);
-            assert!(peeled.env_options_uncertain, "{script}");
-            assert!(!peeled.has_split_string, "{script}");
-        }
-        let ordinary = words("env FOO=1 rm -rf x");
-        let peeled = unwrap_wrappers_checked(&ordinary);
-        assert!(!peeled.has_split_string);
-        assert_eq!(
-            peeled.words.iter().map(String::as_str).collect::<Vec<_>>(),
-            vec!["rm", "-rf", "x"]
-        );
-        let prefix = words("env -P /usr/bin rm -rf x");
-        let peeled = unwrap_wrappers_checked(&prefix);
-        assert!(!peeled.has_split_string && !peeled.env_options_uncertain);
-        assert_eq!(
-            peeled.words.iter().map(String::as_str).collect::<Vec<_>>(),
-            vec!["rm", "-rf", "x"]
-        );
-        let deep = words("command timeout 5 command env -S 'rm -rf x'");
-        let norm = normalize_command_words(&deep);
-        assert!(norm.has_split_string);
-        assert_eq!(
-            env_split_string_script(norm.words).as_deref(),
-            Some("rm -rf x")
-        );
-    }
-
-    #[test]
-    fn test_parse_plain_commands_from_script() {
-        let command = "python3 something.py";
-        assert_eq!(
-            primary_command_from_script(command),
-            Some(BashCommandHighlights {
-                prefix: vec![],
-                highlighted_words: vec!["python3".to_owned(), "something.py".to_owned()],
-                suffix: vec![],
-            })
-        );
-
-        let environment_key_command = "PI_API_KEY='pi-some-key' cargo run --bin pi-pager";
-        assert_eq!(
-            primary_command_from_script(environment_key_command),
-            Some(BashCommandHighlights {
-                prefix: vec!["PI_API_KEY=pi-some-key".to_owned()],
-                highlighted_words: vec![
-                    "cargo".to_owned(),
-                    "run".to_owned(),
-                    "--bin".to_owned(),
-                    "pi-pager".to_owned()
-                ],
-                suffix: vec![],
-            })
-        );
-
-        let cd_directory_command = "cd something/interesting/wow && python3 -c \"some text\\\" here \" | blah function important";
-        assert_eq!(
-            primary_command_from_script(cd_directory_command),
-            Some(BashCommandHighlights {
-                prefix: vec![
-                    "cd".to_owned(),
-                    "something/interesting/wow".to_owned(),
-                    "&&".to_owned()
-                ],
-                highlighted_words: vec![
-                    "python3".to_owned(),
-                    "-c".to_owned(),
-                    "some text\\\" here ".to_owned()
-                ],
-                suffix: vec![
-                    "|".to_owned(),
-                    "blah".to_owned(),
-                    "function".to_owned(),
-                    "important".to_owned()
-                ],
-            })
-        );
-
-        let redirection_command = "cargo build --bin pi-pager 2>&1";
-        assert_eq!(
-            primary_command_from_script(redirection_command),
-            Some(BashCommandHighlights {
-                prefix: vec![],
-                highlighted_words: vec![
-                    "cargo".to_owned(),
-                    "build".to_owned(),
-                    "--bin".to_owned(),
-                    "pi-pager".to_owned(),
-                ],
-                suffix: vec!["2>&1".to_owned(),],
-            })
-        );
-
-        let long_command = "grep -r \"ToolKind\" ~/.cargo/registry/src/ 2>/dev/null | grep \"enum\" | head -5 || find ~/.cargo -name \"*.rs\" -exec grep -l \"enum ToolKind\" {} \\; 2>/dev/null | head -5";
-        assert_eq!(
-            primary_command_from_script(long_command),
-            Some(BashCommandHighlights {
-                prefix: vec![],
-                highlighted_words: vec![
-                    "grep".to_owned(),
-                    "-r".to_owned(),
-                    "ToolKind".to_owned(),
-                    "~/.cargo/registry/src/".to_owned(),
-                ],
-                suffix: vec![
-                    "2>/dev/null".to_owned(),
-                    "|".to_owned(),
-                    "grep".to_owned(),
-                    "enum".to_owned(),
-                    "|".to_owned(),
-                    "head".to_owned(),
-                    "-5".to_owned(),
-                    "||".to_owned(),
-                    "find".to_owned(),
-                    "~/.cargo".to_owned(),
-                    "-name".to_owned(),
-                    "*.rs".to_owned(),
-                    "-exec".to_owned(),
-                    "grep".to_owned(),
-                    "-l".to_owned(),
-                    "enum ToolKind".to_owned(),
-                    "{}".to_owned(),
-                    ";".to_owned(),
-                    "2>/dev/null".to_owned(),
-                    "|".to_owned(),
-                    "head".to_owned(),
-                    "-5".to_owned(),
-                ],
-            })
-        );
-
-        let another_long_command = "cargo test --package pi-shell --lib -- permission::bash_command_splitting::tests::test_parse_plain_commands_from_script --exact --nocapture 2>&1";
-        assert_eq!(
-            primary_command_from_script(another_long_command),
-            Some(BashCommandHighlights {
-                prefix: vec![],
-                highlighted_words: vec![
-                    "cargo".to_owned(),
-                    "test".to_owned(),
-                    "--package".to_owned(),
-                    "pi-shell".to_owned(),
-                    "--lib".to_owned(),
-                    "--".to_owned(),
-                    "permission::bash_command_splitting::tests::test_parse_plain_commands_from_script".to_owned(),
-                    "--exact".to_owned(),
-                    "--nocapture".to_owned(),
-                ],
-                suffix: vec!["2>&1".to_owned(),],
-            })
-        );
-
-        let another_long_command_python = r#"python -c "
-        import os
-        os.environ.get("something")
-        ""#;
-        assert_eq!(
-            primary_command_from_script(another_long_command_python),
-            Some(BashCommandHighlights {
-                prefix: vec![],
-                highlighted_words: vec![
-                    "python".to_owned(),
-                    "-c".to_owned(),
-                    "\"\n        import os\n        os.environ.get(\"something\")\n        \""
-                        .to_owned()
-                ],
-                suffix: vec![],
-            })
-        );
-    }
-
-    #[test]
-    fn test_sleep_and_timeout_commands_skipped() {
-        // sleep 5 && foo should extract "foo" as the primary command
-        let sleep_command = "sleep 5 && foo --bar";
-        assert_eq!(
-            primary_command_from_script(sleep_command),
-            Some(BashCommandHighlights {
-                prefix: vec!["sleep".to_owned(), "5".to_owned(), "&&".to_owned()],
-                highlighted_words: vec!["foo".to_owned(), "--bar".to_owned()],
-                suffix: vec![],
-            })
-        );
-
-        // timeout 60 && foo should extract "foo" as the primary command
-        let timeout_command = "timeout 60 && foo --bar";
-        assert_eq!(
-            primary_command_from_script(timeout_command),
-            Some(BashCommandHighlights {
-                prefix: vec!["timeout".to_owned(), "60".to_owned(), "&&".to_owned()],
-                highlighted_words: vec!["foo".to_owned(), "--bar".to_owned()],
-                suffix: vec![],
-            })
-        );
-
-        // sleep 5 && timeout 60 foo should extract "foo" as the primary command
-        // Note: "timeout 60 foo" is parsed as one command where timeout takes 60 and foo as args
-        // So the primary should skip sleep and get to the timeout command, but timeout is also skipped
-        let sleep_timeout_command = "sleep 5 && timeout 60 && foo --bar";
-        assert_eq!(
-            primary_command_from_script(sleep_timeout_command),
-            Some(BashCommandHighlights {
-                prefix: vec![
-                    "sleep".to_owned(),
-                    "5".to_owned(),
-                    "&&".to_owned(),
-                    "timeout".to_owned(),
-                    "60".to_owned(),
-                    "&&".to_owned()
-                ],
-                highlighted_words: vec!["foo".to_owned(), "--bar".to_owned()],
-                suffix: vec![],
-            })
-        );
-
-        // Combined with cd: cd /path && sleep 5 && git status
-        let cd_sleep_command = "cd /some/path && sleep 5 && git status";
-        assert_eq!(
-            primary_command_from_script(cd_sleep_command),
-            Some(BashCommandHighlights {
-                prefix: vec![
-                    "cd".to_owned(),
-                    "/some/path".to_owned(),
-                    "&&".to_owned(),
-                    "sleep".to_owned(),
-                    "5".to_owned(),
-                    "&&".to_owned()
-                ],
-                highlighted_words: vec!["git".to_owned(), "status".to_owned()],
-                suffix: vec![],
-            })
-        );
-
-        // Wrapped command: the wrapper peels into the prefix and the inner
-        // program is the primary (see `primary_command_peels_wrappers_into_prefix`).
-        let timeout_wrapped = "timeout 60 cargo test";
-        assert_eq!(
-            primary_command_from_script(timeout_wrapped),
-            Some(BashCommandHighlights {
-                prefix: vec!["timeout".to_owned(), "60".to_owned()],
-                highlighted_words: vec!["cargo".to_owned(), "test".to_owned()],
-                suffix: vec![],
-            })
-        );
-
-        // But if we chain it properly with &&, we can extract the real command
-        let timeout_chained = "timeout 60 && cargo test";
-        assert_eq!(
-            primary_command_from_script(timeout_chained),
-            Some(BashCommandHighlights {
-                prefix: vec!["timeout".to_owned(), "60".to_owned(), "&&".to_owned()],
-                highlighted_words: vec!["cargo".to_owned(), "test".to_owned()],
-                suffix: vec![],
-            })
-        );
-
-        // Test sleep with no following command just returns None (no primary command)
-        let sleep_only = "sleep 5";
-        assert_eq!(primary_command_from_script(sleep_only), None);
-    }
-
-    /// The highlighted words must be the wrapper-peeled form — the exact words
-    /// `evaluate_bash` compares grants against — or an "Always allow" saved
-    /// from the highlight could never match at enforcement time.
-    #[test]
-    fn primary_command_peels_wrappers_into_prefix() {
-        assert_eq!(
-            primary_command_from_script("env FOO=1 cargo test"),
-            Some(BashCommandHighlights {
-                prefix: vec!["env".to_owned(), "FOO=1".to_owned()],
-                highlighted_words: vec!["cargo".to_owned(), "test".to_owned()],
-                suffix: vec![],
-            })
-        );
-        assert_eq!(
-            primary_command_from_script("nice -n 5 make -j8"),
-            Some(BashCommandHighlights {
-                prefix: vec!["nice".to_owned(), "-n".to_owned(), "5".to_owned()],
-                highlighted_words: vec!["make".to_owned(), "-j8".to_owned()],
-                suffix: vec![],
-            })
-        );
-        // A bare wrapper with nothing inside is not a primary command.
-        assert_eq!(primary_command_from_script("timeout 30"), None);
-    }
+        heredoc_payload_byte_ranges, range_fully_inside, soft_break_offsets_after_operators,
+        try_parse_shell, };
 
     // ── soft_break_offsets_after_operators ────────────────────────────
 
@@ -1714,29 +789,6 @@ mod tests {
                 }
             })
             .collect()
-    }
-
-    #[test]
-    fn soft_break_simple_and_and_or_pipe_semi() {
-        let script = "git status && cargo test || true; echo done | cat";
-        let ops = break_operator_suffixes(script);
-        assert_eq!(ops, vec!["&&", "||", ";", "|"]);
-        let chunks = soft_break_chunks(script);
-        assert!(chunks[0].ends_with("&&"));
-        assert!(chunks.last().unwrap().contains("cat"));
-    }
-
-    #[test]
-    fn soft_break_ignores_and_inside_double_quotes() {
-        let script = r#"echo "a && b" && echo real"#;
-        let ops = break_operator_suffixes(script);
-        // Only the real list operator after the closing quote.
-        assert_eq!(ops, vec!["&&"]);
-        let chunks = soft_break_chunks(script);
-        assert_eq!(chunks.len(), 2);
-        assert!(chunks[0].contains(r#""a && b""#));
-        assert!(chunks[0].ends_with("&&"));
-        assert!(chunks[1].contains("echo real"));
     }
 
     #[test]
@@ -1806,15 +858,6 @@ mod tests {
     }
 
     #[test]
-    fn soft_break_no_operators_returns_empty() {
-        assert!(soft_break_offsets_after_operators("echo hello world").is_empty());
-        assert_eq!(
-            soft_break_chunks("echo hello world"),
-            vec!["echo hello world"]
-        );
-    }
-
-    #[test]
     fn soft_break_empty_script() {
         assert!(soft_break_offsets_after_operators("").is_empty());
     }
@@ -1834,26 +877,6 @@ mod tests {
             soft_break_offsets_after_operators(script).is_empty(),
             "background & is not a soft-break operator"
         );
-    }
-
-    #[test]
-    fn split_physical_line_filters_breaks_to_line_range() {
-        let script = "a && b\nc && d";
-        let breaks = soft_break_offsets_after_operators(script);
-        assert_eq!(breaks.len(), 2);
-
-        let line0 = "a && b";
-        let chunks0 = split_physical_line_at_soft_breaks(line0, 0, &breaks);
-        assert_eq!(chunks0.len(), 2);
-        assert!(chunks0[0].ends_with("&&"));
-        assert_eq!(chunks0[1].trim(), "b");
-
-        let line1_start = script.find('\n').unwrap() + 1;
-        let line1 = "c && d";
-        let chunks1 = split_physical_line_at_soft_breaks(line1, line1_start, &breaks);
-        assert_eq!(chunks1.len(), 2);
-        assert!(chunks1[0].ends_with("&&"));
-        assert_eq!(chunks1[1].trim(), "d");
     }
 
     #[test]
