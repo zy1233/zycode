@@ -6,8 +6,6 @@ use crate::permission::exec_risk::{
     };
 
 mod bash_grants;
-pub(crate) mod reasons;
-mod request_classification;
 
 pub use bash_grants::always_allow_scope_persists;
 

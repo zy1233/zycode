@@ -41,9 +41,8 @@ use pi_tools::types::{
 use pi_tools::util::{ProcessGroup, ProcessScope};
 
 /// MCP tool name delimiter: server names are qualified as `"server__tool"`.
-/// Canonical definition lives in `pi_workspace_types`; re-exported here
-/// for callers that historically imported it from this module.
-pub use pi_workspace_types::MCP_TOOL_NAME_DELIMITER;
+/// `pi_workspace::permission` re-exports it for the permission layer.
+pub const MCP_TOOL_NAME_DELIMITER: &str = "__";
 
 /// Reqwest 0.13 twin of the 0.12 adapters in `pi_extra_ca`.
 fn with_extra_root_certificates(mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {

@@ -6658,7 +6658,6 @@ dependencies = [
  "pi-tool-types",
  "pi-tools",
  "pi-version",
- "pi-workspace-types",
  "regex",
  "reqwest 0.13.4",
  "rmcp",
@@ -7370,7 +7369,6 @@ dependencies = [
  "pi-fuzzy-file-search",
  "pi-mcp",
  "pi-version",
- "pi-workspace-types",
  "serde",
  "serde_json",
  "tempfile",
@@ -7380,17 +7378,6 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-bash",
  "url",
-]
-
-[[package]]
-name = "pi-workspace-types"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chrono",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
 ]
 
 [[package]]

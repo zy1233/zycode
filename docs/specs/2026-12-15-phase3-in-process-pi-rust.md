@@ -404,6 +404,14 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 - `pi-tool-runtime`、`pi-tool-protocol`、`pi-tool-types` 只留 `zypi` 用的代码：含测试分别从约 5,400、7,000、4,300 行减到约 4,600、4,900、1,100 行。`pi-tool-types` 不再依赖 `minijinja`，`prompt-render` feature 删掉了。
 - 整个 `tui/` 少了约 34,000 行。`graph.max_nodes` 从 848 降到 830：`pi-tools-api`、`pi-proto-build` 和 protobuf 与 gRPC 的构建依赖（`prost`、`prost-build`、`tonic`、`tonic-build`、`pbjson-build` 等）离开了依赖图。残留门禁 `x.ai` 155 → 153。
 - `pi-tools` 本身还在（约 13,200 行）。它剩下的是 pager 的工具展示类型和几个工具函数，12 个 crate 用了其中 71 个不同的路径，所以"移走小类型"不成立。怎么处理由用户决定：移到别的 crate 再删 `pi-tools`（主要是改路径）、保持现状，或让 pager 改用 pi-rust（`zycode-protocol`）的类型（较大的设计改动）。
+
+用户的决定（2026-12-17）："保持现状"。`pi-tools` 先留着，接着做批次 3。
+
+**批次 3 的结果（2026-12-17）。** `pi-workspace` 剩下的代码（文件夹信任、权限对话框的"始终允许"范围与 bash 规则辅助、模糊文件搜索、git 恢复）都有 pager 调用。pi-rust（`zycode-safety`、`zycode-harness`）里没有对应的部分，所以批次 3 也不是"换成"，而是删掉没有调用者的代码：
+
+- 删掉 `pi-workspace-types`（约 10,400 行，旧工作区服务端的线上类型）。`zypi` 只用其中两个名字：`MCP_TOOL_NAME_DELIMITER` 移进 `pi-mcp`，`TargetClientId` 移进 `pi-workspace::file_system`。它进入 `deny_crates`。
+- `pi-pager` 里的 `parse_permission_rules_lenient` 没有调用者，删掉；随之 `pi-workspace` 的权限规则解析（`permission::rules`）也没有调用者，删掉。还删了批次 2 第 1 步留下的空模块文件。`pi-workspace` 从约 5,800 行减到约 5,300 行。
+- `graph.max_nodes` 从 830 降到 829；残留门禁 `x.ai` 153 → 144。
 - 剩下的 236 个测试全部通过；删掉的代码的测试一起删了。`pi-tools` 不在门禁的测试 suite 里。
 
 ### 6.5 Phase 3 退出门禁

@@ -1,7 +1,6 @@
 //! Auto permission mode: the classifier prompt type and its safe fast-path
 //! command lists.
 
-mod security_findings;
 
 /// How much context [`build_classifier_messages`] includes (decreasing order).
 /// Also the type of the `[auto_mode] prompt_type` config field — the shell reads
@@ -45,6 +44,3 @@ pub(crate) const KUBECTL_UNSAFE_FLAGS: &[&str] = &[
     "--client-key",
     "--certificate-authority",
 ];
-
-#[cfg(test)]
-mod tests {}

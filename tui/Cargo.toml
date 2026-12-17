@@ -46,7 +46,6 @@ members = [
     "crates/codegen/pi-version",
     "crates/codegen/pi-voice",
     "crates/codegen/pi-workspace",
-    "crates/codegen/pi-workspace-types",
     "crates/codegen/pi-prompt-queue",
     "crates/codegen/pi-ratatui-inline",
     "crates/codegen/pi-ratatui-textarea",
@@ -288,7 +287,6 @@ pi-test-support = { path = "crates/codegen/pi-test-support" }
 pi-tools = { path = "crates/codegen/pi-tools" }
 pi-version = { path = "crates/codegen/pi-version" }
 pi-workspace = { path = "crates/codegen/pi-workspace" }
-pi-workspace-types = { path = "crates/codegen/pi-workspace-types" }
 pi-prompt-queue = { path = "crates/codegen/pi-prompt-queue" }
 pi-ratatui-inline = { path = "crates/codegen/pi-ratatui-inline" }
 pi-ratatui-textarea = { path = "crates/codegen/pi-ratatui-textarea" }

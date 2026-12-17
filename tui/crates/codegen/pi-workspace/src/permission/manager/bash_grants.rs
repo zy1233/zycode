@@ -41,6 +41,3 @@ pub(super) fn words_join_unambiguously(words: &[String]) -> bool {
                 [only] if only.spans_whole_script(&joined) && only.words() == words)
         })
 }
-
-#[cfg(test)]
-mod tests {}

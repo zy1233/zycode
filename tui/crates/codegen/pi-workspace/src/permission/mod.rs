@@ -2,16 +2,12 @@ pub(crate) mod auto_mode;
 pub mod bash_command_splitting;
 pub(crate) mod claude_settings;
 mod exec_risk;
-mod gate_preflight;
-mod hub_permission;
 mod manager;
 mod policy;
 mod prompter;
 pub mod resolution;
-pub mod rules;
 mod shell_access;
-mod state;
-pub mod types;
+pub(crate) mod types;
 
 pub use auto_mode::ClassifierPromptType;
 

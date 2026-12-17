@@ -19,7 +19,8 @@ channel = "1.96.0"
 # `pi-agent` and `pi-subagent-resolution` left with Phase 3 batch 1 (user, 2026-12-17: "先删旧代码").
 # Phase 3 batch 2, step 1 deleted the workspace server of `pi-workspace`; the seven crates that only
 # it used left with it. Step 3 deleted `pi-tools-api` and its protobuf build crate `pi-proto-build`;
-# `pi-tracing` and the computer-hub crates had no user in `zypi` after step 2.
+# `pi-tracing` and the computer-hub crates had no user in `zypi` after step 2. Batch 3 deleted
+# `pi-workspace-types`, the wire types of the old workspace server.
 deny_crates = [
     "pi-sampler",
     "async-openai",
@@ -39,6 +40,7 @@ deny_crates = [
     "pi-tracing",
     "pi-computer-hub-core",
     "pi-computer-hub-sdk",
+    "pi-workspace-types",
 ]
 # Whole-word matches anywhere under tui/crates are runtime remnants and fail the gate.
 # `spawn_permission_manager`: the Rust permission manager of `pi-workspace` (audit F-4) was code
@@ -62,7 +64,7 @@ tracked_crates = [
 [gates.residue]
 "grok agent" = 0
 "leader" = 171
-"x.ai" = 153
+"x.ai" = 144
 
 # ADR1 (plan section 10.16): the pager asks the agent which sessions exist (`session/list`) and
 # reads no session files itself. Production code in these crates (paths under tui/crates) must
@@ -164,8 +166,9 @@ package = "pi-pager-bin"
 # `pi-tools-api` stays, through `pi-tool-runtime`. One local run on Linux). Then 830 (Phase 3 batch 2,
 # step 3: `pi-tool-runtime` stopped using `pi-tools-api`, so `pi-tools-api`, `pi-proto-build` and the
 # protobuf and gRPC build stack (`prost`, `prost-build`, `tonic`, `tonic-build`, `pbjson-build` and
-# others) left; one local run on Linux).
-x86_64-unknown-linux-gnu = 830
+# others) left; one local run on Linux). Then 829 (Phase 3 batch 3: `pi-workspace-types` left; the
+# two items that `zypi` used moved into `pi-workspace` and `pi-mcp`; one local run on Linux).
+x86_64-unknown-linux-gnu = 829
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

@@ -18,29 +18,6 @@ pub enum OutputFormat {
     StreamingMessagesJson,
 }
 
-/// Parse `--allow` / `--deny` permission rules, warning on (and skipping) invalid entries.
-pub fn parse_permission_rules_lenient(
-    allow: &[String],
-    deny: &[String],
-) -> Vec<pi_workspace::permission::types::PermissionRule> {
-    use pi_workspace::permission::rules::parse_permission_rule;
-    use pi_workspace::permission::types::RuleAction;
-
-    let mut rules = Vec::new();
-    // Deny before allow is cosmetic: the policy evaluator is order-independent (deny > ask > allow).
-    for (flag, rule_str, action) in deny
-        .iter()
-        .map(|r| ("--deny", r, RuleAction::Deny))
-        .chain(allow.iter().map(|r| ("--allow", r, RuleAction::Allow)))
-    {
-        match parse_permission_rule(rule_str, action) {
-            Ok(rule) => rules.push(rule),
-            Err(e) => eprintln!("warning: {flag} \"{rule_str}\": {e}, skipping"),
-        }
-    }
-    rules
-}
-
 /// How a `--agent` argument resolves: an existing file path or a bare profile name.
 pub(crate) enum ResolvedAgent {
     FilePath(PathBuf),

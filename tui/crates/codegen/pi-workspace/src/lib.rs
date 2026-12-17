@@ -2,14 +2,11 @@
 pub mod envrc;
 pub mod file_system;
 pub mod folder_trust;
-pub(crate) mod git_odb;
-pub(crate) mod path_virtualization;
 pub mod permission;
 pub(crate) mod project_config;
 pub(crate) mod repo;
 pub mod session;
 pub mod trust;
-pub(crate) mod util;
 pub(crate) mod worktree;
 /// Crate-wide lock serializing every test that mutates the process-global
 /// environment (`GROK_HOME`, `HOME`, …). nextest isolates each test in its own
@@ -89,5 +86,3 @@ impl LockedTestEnv {
         self
     }
 }
-#[cfg(test)]
-mod init_metrics_tests {}

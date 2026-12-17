@@ -1,4 +1,3 @@
-use serde::{Deserialize, Serialize};
 /// Identifies the type of client connecting to the agent.
 /// Used to determine which permission UI features to enable
 /// and which feedback/experiment client type to report.
@@ -59,46 +58,6 @@ impl ClientType {
             _ => Self::Generic,
         }
     }
-}
-/// A single permission rule.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PermissionRule {
-    pub action: RuleAction,
-    #[serde(default)]
-    pub tool: ToolFilter,
-    pub pattern: Option<String>,
-    #[serde(default)]
-    pub pattern_mode: PatternMode,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum PatternMode {
-    #[default]
-    Glob,
-    Domain,
-}
-/// Action to take when rule matches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum RuleAction {
-    Allow,
-    #[default]
-    Deny,
-    Ask,
-}
-/// Tool filter for permission rules.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ToolFilter {
-    #[default]
-    Any,
-    Bash,
-    Edit,
-    Read,
-    Grep,
-    Mcp,
-    WebFetch,
-    WebSearch,
 }
 #[cfg(test)]
 mod tests {

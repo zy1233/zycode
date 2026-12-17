@@ -12,5 +12,26 @@ pub use pi_fuzzy_file_search::FuzzyMatchResult;
 
 pub use pi_fuzzy_file_search::FuzzyMatcherDaemonResults;
 
-// Canonical in pi-workspace-types; re-exported for existing paths.
-pub use pi_workspace_types::rpc::search::TargetClientId;
+/// Client ID structure for routing notifications across relay instances.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientId {
+    pub instance_id: String,
+    pub conn_id: String,
+}
+
+/// Target client ID for routing notifications.
+/// Used to specify which client should receive a notification.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum TargetClientId {
+    #[default]
+    None,
+    ClientId(ClientId),
+}
+
+impl TargetClientId {
+    pub fn is_none(&self) -> bool {
+        matches!(self, TargetClientId::None)
+    }
+}

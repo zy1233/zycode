@@ -16,7 +16,6 @@ ignore = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
-pi-workspace-types = { path = "../pi-workspace-types" }
 pi-config = { workspace = true }
 # Leaf config value types (RemoteSettings, BoolFlag) for the folder-trust decision.
 pi-config-types = { workspace = true }

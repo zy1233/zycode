@@ -72,14 +72,11 @@ pub struct BashCommandSelectedTerms {
 }
 
 /// Delimiter used to qualify MCP tool names as `"<server>__<tool>"`.
-/// Canonical definition lives in `pi_workspace_types` (so both the
-/// permission-validation layer and the MCP transport in `pi-mcp` can
-/// depend on it without dragging the full workspace or rmcp into each
-/// other). Re-exported here for backward-compat with callers that historically
-/// reached `pi_workspace::permission::MCP_TOOL_NAME_DELIMITER`.
+/// Canonical definition lives in `pi_mcp::servers`; re-exported here for callers
+/// that reach `pi_workspace::permission::MCP_TOOL_NAME_DELIMITER`.
 /// Model-callable MCP registration validates this delimiter before permission
 /// handling, so stripping it given a trusted `server_prefix` is unambiguous.
-pub use pi_workspace_types::MCP_TOOL_NAME_DELIMITER;
+pub use pi_mcp::servers::MCP_TOOL_NAME_DELIMITER;
 
 /// Extract the action segment of a qualified MCP tool name using a
 /// trusted `server_prefix`. Returns the full `tool_name` when there is
