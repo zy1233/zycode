@@ -390,6 +390,7 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 - S4 的双适配器场景测试全绿；
 - `zypi` 的依赖图里没有 `sentry` 与 `pi-mixpanel`；
 - agent panic 与 TUI panic 的测试（S5、W2）；
+- §6.4 的 4 个批次都做完，`pi-sampling-types` 也替换掉（用户，2026-12-17："留在 Phase 3"）：`tui/` 里不再有 `pi-agent`、`pi-sampling-types`、`pi-tools`、`pi-tools-api`、`pi-workspace`、`pi-workspace-*`、`pi-codebase-graph`、`pi-shell`，它们都在 `deny_crates` 里；
 - `release-dist` 的大小与冷启动对比（ACP 子进程与进程内）写进 Phase 3 的报告。
 
 #### 6.5.1 `release-dist` 的大小与冷启动（2026-12-17）
