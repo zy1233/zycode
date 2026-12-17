@@ -756,15 +756,6 @@ pub struct WorkspaceConfig {
     pub hook_global_sources: Vec<HookSourceConfig>,
     /// Project-scoped hook sources (e.g. `<project>/.grok/hooks/`).
     pub hook_project_sources: Vec<HookSourceConfig>,
-    /// Skill discovery configuration: additional skill paths and
-    /// path-prefix ignore list. Stored on `WorkspaceShared` for
-    /// `discover_skills` calls. Defaults to empty (no extra paths,
-    /// no ignores).
-    pub skills_config: crate::discovery::SkillsConfig,
-    /// Plugin discovery configuration: CLI plugin dirs, config paths,
-    /// and disabled/enabled lists. Stored on `WorkspaceShared` for
-    /// `discover_plugins` calls. Defaults to empty.
-    pub plugin_discovery_config: crate::discovery::PluginDiscoveryConfig,
     /// Optional server configuration. When `Some`, the workspace
     /// can connect to the server after construction via
     /// [`WorkspaceHandle::connect_hub`](crate::handle::WorkspaceHandle::connect_hub).
@@ -874,8 +865,6 @@ impl WorkspaceConfig {
             session_factory,
             hook_global_sources: vec![],
             hook_project_sources: vec![],
-            skills_config: Default::default(),
-            plugin_discovery_config: Default::default(),
             auth_provider: Some(auth_provider),
             hub_config: Some(hub_config),
             server_metadata,

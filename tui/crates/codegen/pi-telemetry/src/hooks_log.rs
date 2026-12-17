@@ -6,7 +6,7 @@
 //! ## When to use
 //!
 //! Use regular `tracing::info!` / `tracing::debug!` / `tracing::warn!` with
-//! targets `pi_hooks` or `pi_agent::plugins` at key lifecycle
+//! target `pi_hooks` at key lifecycle
 //! points — discovery, dispatch, execution, errors.
 //!
 //! ## Enabling
@@ -60,7 +60,7 @@ impl FormatTime for UptimeTimer {
 /// Build the hooks/plugins log layer.
 ///
 /// Writes to `~/.grok/logs/hooks.log` (or custom path via `GROK_HOOKS_LOG`).
-/// Filters to hooks (`pi_hooks`) and plugins (`pi_agent::plugins`) targets.
+/// Filters to the hooks target (`pi_hooks`).
 /// Set `GROK_HOOKS_LOG=0` to disable, `GROK_HOOKS_LOG=/path` to redirect.
 pub fn layer<S>() -> Option<impl Layer<S>>
 where
@@ -90,10 +90,8 @@ where
         *slot = Some(guard);
     }
 
-    // Filter for both hooks and plugins targets at debug level
-    let filter = tracing_subscriber::filter::EnvFilter::new(
-        "pi_hooks=debug,pi_agent::plugins=debug",
-    );
+    // Filter for the hooks target at debug level
+    let filter = tracing_subscriber::filter::EnvFilter::new("pi_hooks=debug");
     let fmt_layer = tracing_subscriber::fmt::layer()
         .with_target(true)
         .with_ansi(false)

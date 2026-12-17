@@ -14,7 +14,6 @@ members = [
     "crates/codegen/pi-fuzzy-file-search",
     "crates/codegen/pi-gix-status",
     "crates/codegen/pi-active-sessions",
-    "crates/codegen/pi-agent",
     "crates/codegen/pi-announcements",
     "crates/codegen/pi-auth",
     "crates/codegen/pi-bundle",
@@ -46,7 +45,6 @@ members = [
     "crates/codegen/pi-shell-base",
     "crates/codegen/pi-shell-terminal",
     "crates/codegen/pi-status-line",
-    "crates/codegen/pi-subagent-resolution",
     "crates/codegen/pi-telemetry",
     "crates/codegen/pi-test-support",
     "crates/codegen/pi-tools",
@@ -282,7 +280,6 @@ pi-computer-hub-sdk = { path = "crates/common/pi-computer-hub-sdk" }
 pi-fuzzy-file-search = { path = "crates/codegen/pi-fuzzy-file-search" }
 pi-gix-status = { path = "crates/codegen/pi-gix-status" }
 pi-active-sessions = { path = "crates/codegen/pi-active-sessions" }
-pi-agent = { path = "crates/codegen/pi-agent" }
 pi-announcements = { path = "crates/codegen/pi-announcements" }
 pi-auth = { path = "crates/codegen/pi-auth" }
 pi-bundle = { path = "crates/codegen/pi-bundle" }

@@ -439,10 +439,7 @@ async fn bounded_connect(
     use crate::acp::StartupOutcome;
     let context = || startup_failure::Context {
         target,
-        version: pi_version::display_version_with_commit(
-            pi_version::full_version(),
-            "",
-        ),
+        version: pi_version::display_version_with_commit(pi_version::full_version(), ""),
         log_path: pi_telemetry::unified_log::path(),
     };
     tokio::select! {

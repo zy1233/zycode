@@ -1,4 +1,3 @@
-use pi_agent::prompt::skills::SkillsConfig;
 use pi_tools::types::compat::CompatConfigToml;
 use std::path::PathBuf;
 
@@ -12,6 +11,28 @@ pub use pi_config_types::{
 };
 // Permission-policy value types likewise extracted; re-exported to keep paths stable.
 pub(crate) use pi_config_types::PermissionConfig;
+
+/// The `[skills]` table of `config.toml`. `zypi` does not read skills itself;
+/// it keeps the table so that saving another setting writes it back unchanged.
+/// Same fields as the agents' own `[skills]` settings.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, PartialEq)]
+pub struct SkillsConfig {
+    /// Additional skill locations (a `SKILL.md` file or a directory).
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Path prefixes to exclude.
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    /// Skill names that are disabled.
+    #[serde(default)]
+    pub disabled: Vec<String>,
+    /// Launcher-injected server-synced skill dirs.
+    #[serde(default)]
+    pub server_skill_dirs: Vec<String>,
+    /// Launcher-injected platform bundled skill dirs.
+    #[serde(default)]
+    pub bundled_skill_dirs: Vec<String>,
+}
 
 /// TUI/CLI settings. Composed from typed section configs defined in `agent::config`.
 #[derive(Debug, Clone, Default)]

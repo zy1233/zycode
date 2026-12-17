@@ -2963,11 +2963,7 @@ impl AppView {
                             if has_cloud {
                                 link_spans.clear();
                             }
-                            let cursor = if has_cloud {
-                                None
-                            } else {
-                                cursor_pos
-                            };
+                            let cursor = if has_cloud { None } else { cursor_pos };
                             return (cursor, Self::merge_escapes(notif_escapes, post_flush));
                         }
                     }

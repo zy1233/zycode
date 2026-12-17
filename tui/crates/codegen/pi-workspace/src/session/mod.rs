@@ -12,17 +12,17 @@ use crate::file_system::{AsyncFsWrapper, LocalFs};
 use crate::hub::{HubConfig, HubHandle};
 use crate::session::file_state::FileStateTracker;
 use parking_lot::RwLock;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
 use pi_computer_hub_mcp_adapter::McpBridgeHandle;
+use pi_hunk_tracker::HunkTrackerHandle;
 use pi_mcp::servers::McpState;
+use pi_tool_protocol::ToolId;
+use pi_tool_runtime::WorkspaceViewerContext;
 use pi_tools::notification::AcknowledgedToolNotification;
 use pi_tools::notification::types::ToolNotificationHandle;
 use pi_tools::registry::types::{FinalizedToolset, ToolConfig, ToolServerConfig};
-use pi_hunk_tracker::HunkTrackerHandle;
-use pi_tool_protocol::ToolId;
-use pi_tool_runtime::WorkspaceViewerContext;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 /// Minimal result types for git error reporting (duplicated from shell session/result).
 pub mod result {
     use serde::Serialize;
@@ -410,9 +410,7 @@ impl WorkspaceSession {
     }
     /// The session-lifetime terminal backend, injected into every toolset
     /// re-resolve so background tasks and shell state survive swaps.
-    pub(crate) fn terminal_backend(
-        &self,
-    ) -> &Arc<dyn pi_tools::computer::types::TerminalBackend> {
+    pub(crate) fn terminal_backend(&self) -> &Arc<dyn pi_tools::computer::types::TerminalBackend> {
         self.terminal_backend.backend()
     }
     /// Explicitly shut the session's terminal backend down (kills all of its
@@ -591,13 +589,6 @@ pub struct WorkspaceShared {
     pub(crate) memory_config: Option<MemoryConfig>,
     pub(crate) hook_registry: Arc<parking_lot::RwLock<pi_hooks::discovery::HookRegistry>>,
     pub(crate) hook_load_errors: Vec<pi_hooks::error::HookError>,
-    /// Skill discovery configuration (extra paths, ignore prefixes).
-    /// Used by `discover_skills` via the `discovery` module.
-    pub(crate) skills_config: crate::discovery::SkillsConfig,
-    /// Plugin discovery configuration (CLI dirs, config paths,
-    /// disabled/enabled lists). Used by `discover_plugins` via the
-    /// `discovery` module.
-    pub(crate) plugin_discovery_config: crate::discovery::PluginDiscoveryConfig,
     /// Live server connection handle. `None` until
     /// [`WorkspaceHandle::connect_hub`](crate::handle::WorkspaceHandle::connect_hub)
     /// is called (or if no [`HubConfig`] was provided).
@@ -671,8 +662,7 @@ pub struct WorkspaceShared {
     /// `Arc` shared with [`ActivityTracker`](crate::activity::ActivityTracker) so
     /// `Tool*` events resolve the right writer without a back-reference to
     /// `WorkspaceShared`. Stays empty whenever `events_enabled` is `false`.
-    pub(crate) session_event_writers:
-        Arc<dashmap::DashMap<String, pi_session_events::EventWriter>>,
+    pub(crate) session_event_writers: Arc<dashmap::DashMap<String, pi_session_events::EventWriter>>,
     /// In-flight before-turn enqueue tasks, keyed by `(session_id, turn)`.
     /// Stored by `on_before_turn`; evicted on every turn-end path. The `After`
     /// turn-hook handler awaits the handle for its ack's `artifact_count`; the
@@ -722,10 +712,7 @@ impl WorkspaceShared {
     /// WITHOUT touching the cache or the filesystem, so the flag-off path stays
     /// byte-for-byte identical to the legacy behaviour. The returned handle is
     /// `Clone + Send + Sync`; callers emit through it directly.
-    pub(crate) fn session_event_writer(
-        &self,
-        session_id: &str,
-    ) -> pi_session_events::EventWriter {
+    pub(crate) fn session_event_writer(&self, session_id: &str) -> pi_session_events::EventWriter {
         get_or_open_session_writer(
             self.events_enabled,
             &self.session_event_writers,
@@ -858,18 +845,6 @@ impl WorkspaceShared {
     ) -> &std::sync::Arc<parking_lot::Mutex<crate::file_system::CodebaseIndexManager>> {
         &self.codebase_indexes
     }
-    /// Skill discovery configuration (extra paths and ignore
-    /// prefixes). Used by the `discovery` module when the channel's
-    /// `discover_skills` method is called.
-    pub fn skills_config(&self) -> &crate::discovery::SkillsConfig {
-        &self.skills_config
-    }
-    /// Plugin discovery configuration (CLI dirs, config paths,
-    /// disabled/enabled lists). Used by the `discovery` module when
-    /// the channel's `discover_plugins` method is called.
-    pub fn plugin_discovery_config(&self) -> &crate::discovery::PluginDiscoveryConfig {
-        &self.plugin_discovery_config
-    }
     /// Re-resolve every session's toolset and emit `ToolsChanged` events.
     ///
     /// Shared implementation used by `on_mcp_snapshot_changed`,
@@ -978,11 +953,9 @@ impl WorkspaceShared {
                         &sid,
                         SwapAction::Applied,
                     );
-                    let _ =
-                        self.events
-                            .send(pi_workspace_types::WorkspaceEvent::ToolsChanged {
-                                session_id: sid,
-                            });
+                    let _ = self
+                        .events
+                        .send(pi_workspace_types::WorkspaceEvent::ToolsChanged { session_id: sid });
                     rebuilt += 1;
                 }
                 Err(e) => {

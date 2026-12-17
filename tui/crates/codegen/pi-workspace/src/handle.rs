@@ -1,15 +1,15 @@
 //! [`WorkspaceHandle`] -- public handle to a workspace instance.
 use fastrace::future::FutureExt as _;
 use fastrace::local::LocalSpan;
+use pi_hunk_tracker::{HunkTrackerActor, HunkTrackerHandle, TrackingMode};
+use pi_tool_protocol::ToolServerStatusPayload;
+use pi_tool_protocol::turn_hook::TurnHookOutcome;
 use prometheus::{
     Histogram, HistogramVec, IntCounter, IntCounterVec, register_histogram, register_histogram_vec,
     register_int_counter, register_int_counter_vec,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
-use pi_hunk_tracker::{HunkTrackerActor, HunkTrackerHandle, TrackingMode};
-use pi_tool_protocol::ToolServerStatusPayload;
-use pi_tool_protocol::turn_hook::TurnHookOutcome;
 /// Default SIGTERM drain budget (ms); override via
 /// `GROK_WORKSPACE_TERMINATION_GRACE_MS`. 45s fits under the K8s grace period.
 const DEFAULT_TERMINATION_GRACE_MS: u64 = 45_000;
@@ -193,8 +193,8 @@ use crate::telemetry::dc_log;
 use crate::workspace_ops::{
     GetFileEntry, GetFileResult, GetFilesRes, PutFileEntry, PutFileResult, PutFilesRes,
 };
-use pi_file_utils::queue::EnqueueOutcome;
 use pi_diag_server::DiagHandle;
+use pi_file_utils::queue::EnqueueOutcome;
 use pi_session_events::types::CancellationCategory;
 use pi_session_events::{Event, SessionRelationship, TurnOutcomeLabel};
 use pi_tool_protocol::turn_hook::{AfterTurnAckPayload, AfterTurnAckStatus};
@@ -433,9 +433,7 @@ pub struct WorkspaceHandle {
 }
 type AcknowledgedNotifyChannel = (
     pi_tools::notification::types::ToolNotificationHandle,
-    tokio::sync::mpsc::UnboundedReceiver<
-        pi_tools::notification::AcknowledgedToolNotification,
-    >,
+    tokio::sync::mpsc::UnboundedReceiver<pi_tools::notification::AcknowledgedToolNotification>,
 );
 /// Builds with no forwarder. They must not open the channel, because an unread one blocks every delete.
 fn acknowledged_notify_channel(_enabled: bool) -> Option<AcknowledgedNotifyChannel> {
@@ -604,25 +602,21 @@ impl WorkspaceHandle {
             (registry, errors)
         };
         let lsp: Option<Arc<dyn pi_tools::implementations::lsp::LspBackend>> = {
-            let sourced =
-                pi_tools::implementations::lsp::config::load_servers_with_plugins_sourced(
-                    &config.root_cwd,
-                    &[],
-                    &[],
-                    &[],
-                    &[],
-                );
-            let servers =
-                pi_tools::implementations::lsp::config::filter_project_lsp_when_untrusted(
-                    sourced,
-                    config.project_lsp_trusted,
-                );
+            let sourced = pi_tools::implementations::lsp::config::load_servers_with_plugins_sourced(
+                &config.root_cwd,
+                &[],
+                &[],
+                &[],
+                &[],
+            );
+            let servers = pi_tools::implementations::lsp::config::filter_project_lsp_when_untrusted(
+                sourced,
+                config.project_lsp_trusted,
+            );
             if servers.is_empty() {
                 None
             } else {
-                use pi_tools::implementations::lsp::{
-                    LspBackend, LspBackendAdapter, LspManager,
-                };
+                use pi_tools::implementations::lsp::{LspBackend, LspBackendAdapter, LspManager};
                 let mgr = Arc::new(tokio::sync::Mutex::new(LspManager::new(
                     servers,
                     config.root_cwd.clone(),
@@ -634,9 +628,8 @@ impl WorkspaceHandle {
                 Some(adapter)
             }
         };
-        let session_event_writers: Arc<
-            dashmap::DashMap<String, pi_session_events::EventWriter>,
-        > = Arc::new(dashmap::DashMap::new());
+        let session_event_writers: Arc<dashmap::DashMap<String, pi_session_events::EventWriter>> =
+            Arc::new(dashmap::DashMap::new());
         let activity_tracker =
             Arc::new(
                 crate::activity::ActivityTracker::with_prune_window(
@@ -681,8 +674,6 @@ impl WorkspaceHandle {
             memory_config: config.memory_config,
             hook_registry: Arc::new(parking_lot::RwLock::new(hook_registry)),
             hook_load_errors,
-            skills_config: config.skills_config,
-            plugin_discovery_config: config.plugin_discovery_config,
             hub_handle: tokio::sync::Mutex::new(None),
             hub_tools_snapshot: arc_swap::ArcSwap::new(Arc::new(vec![])),
             hub_config: config.hub_config,
@@ -2762,31 +2753,30 @@ impl WorkspaceHandle {
         let session_id_owned = session_id.to_owned();
         let event_writer = self.shared.session_event_writer(session_id);
         let rt_handle = tokio::runtime::Handle::current();
-        let mcp_results: Vec<
-            Result<pi_mcp::servers::McpClient, pi_mcp::servers::McpError>,
-        > = tokio::task::spawn_blocking(move || {
-            use std::collections::HashMap;
-            use pi_mcp::oauth_config::McpOAuthConfigMap;
-            use pi_mcp::servers::{McpClientTimeoutOverrides, McpMetaConfigMap};
-            let overrides_map: HashMap<String, McpClientTimeoutOverrides> = HashMap::new();
-            let meta_config_map = McpMetaConfigMap::new();
-            let oauth_config_map = McpOAuthConfigMap::new();
-            let ctx = pi_mcp::servers::McpSpawnCtx::for_session(
-                &session_id_owned,
-                &event_writer,
-                pi_mcp::servers::OauthInteractivity::Interactive,
-                None,
-            );
-            rt_handle.block_on(pi_mcp::servers::start_mcp_servers(
-                configs,
-                &overrides_map,
-                &meta_config_map,
-                &oauth_config_map,
-                &ctx,
-            ))
-        })
-        .await
-        .map_err(|e| WorkspaceError::JoinError(e.to_string()))?;
+        let mcp_results: Vec<Result<pi_mcp::servers::McpClient, pi_mcp::servers::McpError>> =
+            tokio::task::spawn_blocking(move || {
+                use pi_mcp::oauth_config::McpOAuthConfigMap;
+                use pi_mcp::servers::{McpClientTimeoutOverrides, McpMetaConfigMap};
+                use std::collections::HashMap;
+                let overrides_map: HashMap<String, McpClientTimeoutOverrides> = HashMap::new();
+                let meta_config_map = McpMetaConfigMap::new();
+                let oauth_config_map = McpOAuthConfigMap::new();
+                let ctx = pi_mcp::servers::McpSpawnCtx::for_session(
+                    &session_id_owned,
+                    &event_writer,
+                    pi_mcp::servers::OauthInteractivity::Interactive,
+                    None,
+                );
+                rt_handle.block_on(pi_mcp::servers::start_mcp_servers(
+                    configs,
+                    &overrides_map,
+                    &meta_config_map,
+                    &oauth_config_map,
+                    &ctx,
+                ))
+            })
+            .await
+            .map_err(|e| WorkspaceError::JoinError(e.to_string()))?;
         let mcp_state = session.mcp_state.clone();
         let mut started = Vec::new();
         let mut failed = Vec::new();
@@ -2887,12 +2877,12 @@ impl WorkspaceHandle {
             "session MCP servers initialized"
         );
         if !started.is_empty() {
-            let _ =
-                self.shared
-                    .events
-                    .send(pi_workspace_types::WorkspaceEvent::ToolsChanged {
-                        session_id: session_id.to_owned(),
-                    });
+            let _ = self
+                .shared
+                .events
+                .send(pi_workspace_types::WorkspaceEvent::ToolsChanged {
+                    session_id: session_id.to_owned(),
+                });
         }
         Ok(McpStartResult { started, failed })
     }
@@ -3669,10 +3659,8 @@ impl WorkspaceHandle {
                         let payload =
                             serde_json::to_value(&event).unwrap_or(serde_json::Value::Null);
                         let frame = pi_tool_protocol::ToolNotificationFrame::custom(
-                            pi_tool_protocol::ToolId::new(
-                                crate::hub_ids::WORKSPACE_EVENTS_TOOL_ID,
-                            )
-                            .expect("constant tool id"),
+                            pi_tool_protocol::ToolId::new(crate::hub_ids::WORKSPACE_EVENTS_TOOL_ID)
+                                .expect("constant tool id"),
                             "workspace_event",
                             payload,
                         );
@@ -3959,9 +3947,7 @@ pub(crate) fn apply_background_task_notification(
 /// notifications aren't misattributed across sessions.
 pub(crate) async fn run_activity_feed(
     tracker: Arc<crate::activity::ActivityTracker>,
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<
-        pi_tools::notification::types::ToolNotification,
-    >,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<pi_tools::notification::types::ToolNotification>,
 ) {
     while let Some(notification) = rx.recv().await {
         apply_background_task_notification(&tracker, &notification);
@@ -4206,7 +4192,7 @@ pub async fn connect_local_workspace(
         allow_insecure_ws,
         diag,
     };
-    let tool_config = pi_agent::workspace_grok_build_toolset();
+    let tool_config = crate::toolset::workspace_grok_build_toolset();
     let mut ws_config = WorkspaceConfig::new_for_proxy(
         cwd,
         Arc::new(factory),
@@ -4219,21 +4205,6 @@ pub async fn connect_local_workspace(
     ws_config.project_lsp_trusted = project_lsp_trusted;
     ws_config.require_explicit_toolset = require_explicit_toolset;
     ws_config.confine_fs_to_workspace_root = confine_fs_to_workspace_root;
-    if let Ok(dir) = std::env::var("GROK_WORKSPACE_SERVER_SKILLS_DIR")
-        && !dir.is_empty()
-    {
-        ws_config.skills_config.server_skill_dirs = vec![dir];
-    }
-    if let Ok(dir) = std::env::var("GROK_WORKSPACE_BUNDLED_SKILLS_DIR")
-        && !dir.is_empty()
-    {
-        let allowlist = std::env::var("GROK_WORKSPACE_BUNDLED_SKILLS_ALLOWLIST").ok();
-        ws_config
-            .skills_config
-            .ignore
-            .extend(bundled_allowlist_ignore_dirs(&dir, allowlist.as_deref()));
-        ws_config.skills_config.bundled_skill_dirs = vec![dir];
-    }
     let proxy_storage = Arc::new(crate::upload::ProxyStorageConfig::new(
         auth.clone(),
         api_base_url.clone(),
@@ -4315,48 +4286,6 @@ pub fn resolve_workspace_home() -> std::path::PathBuf {
         return std::path::PathBuf::from(p);
     }
     pi_config::grok_home().join("workspace")
-}
-/// Skill `ignore` entries for the allow-list: subdirs of `dir` not in the
-/// comma-separated list (`bundled__` prefix optional). Unreadable `dir` fails
-/// closed (ignore `dir` itself).
-///
-/// Unset and set-but-empty differ: unset means no filtering at all, empty means
-/// advertise none. The sandbox service relies on that to forward the tri-state
-/// of `AgentSandboxStartRequest.bundled_skills`.
-fn bundled_allowlist_ignore_dirs(dir: &str, allowlist: Option<&str>) -> Vec<String> {
-    let Some(allowlist) = allowlist else {
-        return vec![];
-    };
-    let allowed: std::collections::HashSet<&str> = allowlist
-        .split(',')
-        .map(|s| s.trim())
-        .map(|s| s.strip_prefix("bundled__").unwrap_or(s))
-        .filter(|s| !s.is_empty())
-        .collect();
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            tracing::warn!(
-                dir,
-                %err,
-                "bundled skills dir unreadable; allow-list ignores the whole dir"
-            );
-            return vec![dir.to_string()];
-        }
-    };
-    let mut dirs: Vec<String> = entries
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path().is_dir())
-        .filter(|entry| {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            let stripped = name.strip_prefix("bundled__").unwrap_or(&name);
-            !allowed.contains(stripped)
-        })
-        .map(|entry| entry.path().to_string_lossy().into_owned())
-        .collect();
-    dirs.sort();
-    dirs
 }
 /// Whether per-session `events.jsonl` recording is enabled
 /// (`GROK_WORKSPACE_EVENTS_ENABLED=true`). Any other value — including unset —
@@ -4828,8 +4757,6 @@ impl WorkspaceHandle {
             session_factory: Arc::new(WorkspaceSessionContextFactory::new()),
             hook_global_sources: vec![],
             hook_project_sources: vec![],
-            skills_config: Default::default(),
-            plugin_discovery_config: Default::default(),
             hub_config: None,
             auth_provider: None,
             server_metadata: None,
@@ -4870,8 +4797,6 @@ impl WorkspaceHandle {
             session_factory: factory,
             hook_global_sources: vec![],
             hook_project_sources: vec![],
-            skills_config: Default::default(),
-            plugin_discovery_config: Default::default(),
             hub_config: None,
             auth_provider: None,
             server_metadata: None,

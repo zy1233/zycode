@@ -783,16 +783,6 @@ async fn dispatch_get_session_summary_returns_object_or_null() {
     );
 }
 #[tokio::test]
-async fn dispatch_discover_skills_returns_array() {
-    let handle = make_handle();
-    let handler = WorkspaceRpcHandler::new(handle);
-    let result = handler
-        .dispatch("workspace.discover_skills", Value::Null, None)
-        .await;
-    assert!(result.is_ok());
-    assert!(result.unwrap().is_array());
-}
-#[tokio::test]
 async fn dispatch_load_envrc_returns_object() {
     let handle = make_handle();
     let handler = WorkspaceRpcHandler::new(handle);
@@ -2176,10 +2166,9 @@ async fn dispatch_knows_every_typed_method() {
     use crate::worktree::{ApplyWorktreeRequest, CreateWorktreeRequest, RemoveWorktreeRequest};
     use pi_workspace_types::rpc::git::{GitBranchInfoReq, GitMetadataReq};
     use pi_workspace_types::rpc::search::FuzzyStatusReq;
-    use pi_workspace_types::rpc::skills::DiscoverPluginsReq;
     use pi_workspace_types::rpc::workspace::{
         ConfigureMcpReq, DropSessionReq, InstallPluginReq, LoadEnvrcReq, LoadPermissionsReq,
-        LoadProjectConfigReq, RefreshPluginsReq, ResolveFileReferencesReq, ToolDefinitionsReq,
+        LoadProjectConfigReq, ResolveFileReferencesReq, ToolDefinitionsReq,
         UpdateToolConfigReq,
     };
     use pi_workspace_types::rpc::worktree::WorktreeCreateSyncReq;
@@ -2188,8 +2177,6 @@ async fn dispatch_knows_every_typed_method() {
         <WorkspaceInfoReq as WorkspaceRpc>::METHOD,
         <ReposListReq as WorkspaceRpc>::METHOD,
         <GitStatusReq as WorkspaceRpc>::METHOD,
-        <DiscoverSkillsReq as WorkspaceRpc>::METHOD,
-        <DiscoverAgentsMdReq as WorkspaceRpc>::METHOD,
         <GitStatusExtReq as WorkspaceRpc>::METHOD,
         <GitFilesReq as WorkspaceRpc>::METHOD,
         <GitDiffReq as WorkspaceRpc>::METHOD,
@@ -2267,8 +2254,6 @@ async fn dispatch_knows_every_typed_method() {
         <DropSessionReq as WorkspaceRpc>::METHOD,
         <ConfigureMcpReq as WorkspaceRpc>::METHOD,
         <InstallPluginReq as WorkspaceRpc>::METHOD,
-        <RefreshPluginsReq as WorkspaceRpc>::METHOD,
-        <DiscoverPluginsReq as WorkspaceRpc>::METHOD,
         <ExportGithubReq as WorkspaceRpc>::METHOD,
     ];
     let skipped_global_db_mutators = [

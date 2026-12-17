@@ -96,7 +96,7 @@ pub struct SuggestResponseParsed {
 }
 
 impl SuggestResponseParsed {
- /// Parse a raw JSON value from an ACP `legacy ext RPC` response.
+    /// Parse a raw JSON value from an ACP `legacy ext RPC` response.
     pub fn from_json(value: &serde_json::Value) -> Option<Self> {
         let result = value.get("result").unwrap_or(value);
         let generation = result.get("generation")?.as_u64()?;
@@ -326,7 +326,7 @@ pub struct SuggestionController {
     /// Whether AI-powered suggestions are enabled.
     /// Resolved at construction from `GROK_SUGGESTIONS_AI` env var.
     pub ai_enabled: bool,
- /// Model to use for AI suggestions. Sent in the `legacy ext RPC` request.
+    /// Model to use for AI suggestions. Sent in the `legacy ext RPC` request.
     /// Resolved at construction from `GROK_SUGGESTIONS_AI_MODEL` env var.
     pub ai_model: Option<String>,
 }
@@ -734,7 +734,7 @@ impl SuggestionController {
         generation == self.generation
     }
 
- /// Called when an ACP `legacy ext RPC` response arrives, with the text and
+    /// Called when an ACP `legacy ext RPC` response arrives, with the text and
     /// cursor the request was built from (the anchor item `replace_range`
     /// offsets index into, and the position Tab targets). Takes ownership to
     /// avoid copying strings. Discards stale responses.

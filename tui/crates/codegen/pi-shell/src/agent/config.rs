@@ -745,7 +745,6 @@ pub use pi_shared::ui_config::{ContextualHints, UiConfig};
 #[serde(default)]
 pub struct AgentSelectionConfig {
     /// Name of a built-in or discovered agent definition.
-    /// Looked up via `pi_agent::discovery::by_name_in_cwd()`.
     /// Examples: "grok-build", "browser-use", or a custom agent name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

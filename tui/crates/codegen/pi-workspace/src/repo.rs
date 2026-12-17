@@ -1,10 +1,9 @@
 //! Shared git-repo dir-chain primitive.
 //!
 //! One `git2` discovery + one cwd→root walk, reused across the many repo-local
-//! config marker checks the folder-trust gate runs back-to-back. Lives in its
-//! own module (rather than `discovery`) because it is a generic repo-walk
-//! primitive consumed cross-crate by `pi-workspace`, not agent-definition
-//! discovery.
+//! config marker checks the folder-trust gate runs back-to-back. Moved here from
+//! the removed `pi-agent` crate (Phase 3, batch 1), with the two project-dir
+//! walkers that the folder-trust gate uses.
 
 use std::path::{Path, PathBuf};
 
@@ -81,9 +80,8 @@ impl RepoDirChain {
     }
 }
 
-/// Whether `path` canonicalizes to the user's home directory. Local (not reused
-/// from `pi-workspace`, which depends on THIS crate) to keep the dep edge
-/// one-way; backs the home-is-dotfiles guard in [`RepoDirChain::resolve`].
+/// Whether `path` canonicalizes to the user's home directory; backs the
+/// home-is-dotfiles guard in [`RepoDirChain::resolve`].
 fn is_home_dir(path: &Path) -> bool {
     let Some(home) = dirs::home_dir() else {
         return false;
@@ -96,7 +94,7 @@ fn is_home_dir(path: &Path) -> bool {
 /// cwd→git-root chain ([`RepoDirChain::dirs`]), in chain order (cwd-first, then
 /// each `subdirs` entry in order). Shared body for the project plugin/agent dir
 /// walkers so the byte-identical double-loop lives in one place.
-pub(crate) fn existing_subdirs_along(chain_dirs: &[PathBuf], subdirs: &[&str]) -> Vec<PathBuf> {
+fn existing_subdirs_along(chain_dirs: &[PathBuf], subdirs: &[&str]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for dir in chain_dirs {
         for subdir in subdirs {
@@ -109,10 +107,21 @@ pub(crate) fn existing_subdirs_along(chain_dirs: &[PathBuf], subdirs: &[&str]) -
     found
 }
 
+/// Existing project-level plugin dirs (`.grok/plugins` / `.claude/plugins`) under
+/// a precomputed cwd→git-root chain ([`RepoDirChain::dirs`]).
+pub fn project_plugin_dirs_in(chain_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    existing_subdirs_along(chain_dirs, &[".grok/plugins", ".claude/plugins"])
+}
+
+/// Existing project-level agent dirs (`.grok/agents` / `.claude/agents`) under
+/// a precomputed cwd→git-root chain ([`RepoDirChain::dirs`]).
+pub fn project_agent_dirs_in(chain_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    existing_subdirs_along(chain_dirs, &[".grok/agents", ".claude/agents"])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serial_test::serial;
 
     /// RAII guard: set an env var, restore the prior value (or unset) on drop,
     /// so a test never leaves process-global env pointing at a dropped tempdir.
@@ -182,8 +191,10 @@ mod tests {
     }
 
     #[test]
-    #[serial(home_env)]
     fn resolve_treats_home_git_repo_as_no_repo() {
+        let _env_lock = crate::ENV_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // Home-is-a-git-repo (dotfiles in $HOME): discovery walks up to $HOME,
         // but the guard drops that root so a subdir resolves as no-repo (probe
         // cwd only) instead of spanning the whole home subtree. $HOME is guarded
@@ -201,8 +212,10 @@ mod tests {
     }
 
     #[test]
-    #[serial(home_env)]
     fn resolve_keeps_non_home_git_root() {
+        let _env_lock = crate::ENV_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         // The guard is home-EXACT: a git root that is NOT $HOME still resolves
         // normally (no over-trigger), so $HOME points at an unrelated dir here.
         let home = tempfile::tempdir().unwrap();

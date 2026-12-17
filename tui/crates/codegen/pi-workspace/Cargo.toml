@@ -35,7 +35,6 @@ tokio = { workspace = true, features = [
 ] }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v5", "v7"] }
-pi-agent = { path = "../pi-agent" }
 pi-tools = { path = "../pi-tools" }
 pi-tools-api = { path = "../pi-tools-api" }
 # `DiagHandle`, held by the hub config and threaded through `connect_hub`.

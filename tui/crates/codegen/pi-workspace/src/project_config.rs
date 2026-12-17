@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pi_agent::repo::RepoDirChain;
+use crate::repo::RepoDirChain;
 
 /// Filename of the project-local MCP server config.
 pub const MCP_JSON_FILENAME: &str = ".mcp.json";

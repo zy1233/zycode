@@ -73,7 +73,6 @@ SUPPORT_CRATES = (
     "pi-shell",
     "pi-sampling-types",
     "pi-tools",
-    "pi-agent",
     "pi-workspace",
     "pi-hooks",
     "pi-mcp",

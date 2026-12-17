@@ -307,7 +307,7 @@ fn collect_repo_config_kinds(cwd: &Path, first_only: bool) -> Vec<&'static str> 
     // discovers), and on a non-git dir each discover walks to the filesystem root
     // — wasteful anywhere, and Windows taxes every such syscall 10-100x.
     // Cheap→expensive, short-circuiting on first hit when `first_only`.
-    let chain = pi_agent::repo::RepoDirChain::resolve(cwd);
+    let chain = crate::repo::RepoDirChain::resolve(cwd);
     let mut kinds: Vec<&'static str> = Vec::new();
     // Record a distinct kind; when `first_only`, return as soon as one is found
     // (preserves the gate's first-hit short-circuit exactly).
@@ -406,7 +406,7 @@ fn collect_repo_config_kinds(cwd: &Path, first_only: bool) -> Vec<&'static str> 
     // one in a subdir launched via `cd sub && grok`) would resolve trusted and
     // run ungated. Uses the shared SSOT walk (cwd→git root) so detection matches
     // exactly what `discover_plugins` scans for Project scope (errs secure).
-    if !pi_agent::plugins::project_plugin_dirs_in(&chain.dirs).is_empty() {
+    if !crate::repo::project_plugin_dirs_in(&chain.dirs).is_empty() {
         hit!("plugins");
     }
     // Project AGENT dirs (`.grok/agents` / `.claude/agents`): a project agent
@@ -414,7 +414,7 @@ fn collect_repo_config_kinds(cwd: &Path, first_only: bool) -> Vec<&'static str> 
     // AND can SHADOW a built-in subagent by name, so an agents-only clone must
     // still be gated. Uses the shared SSOT walk (cwd→git root) so detection
     // can't drift from agent discovery — same pattern as the plugin line above.
-    if !pi_agent::discovery::project_agent_dirs_in(&chain.dirs).is_empty() {
+    if !crate::repo::project_agent_dirs_in(&chain.dirs).is_empty() {
         hit!("agents");
     }
     // Presence matches exact-cwd discovery without parsing repository content.

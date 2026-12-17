@@ -16,14 +16,21 @@ channel = "1.96.0"
 # crate must not appear in tui/Cargo.lock.
 # `sentry` and `pi-mixpanel` left with Phase 3 P2 (user, 2026-12-15): zypi sends no error reports
 # and no Mixpanel events, and Phase 3 runs the agent inside it.
-deny_crates = ["pi-sampler", "async-openai", "sentry", "pi-mixpanel"]
+# `pi-agent` and `pi-subagent-resolution` left with Phase 3 batch 1 (user, 2026-12-17: "先删旧代码").
+deny_crates = [
+    "pi-sampler",
+    "async-openai",
+    "sentry",
+    "pi-mixpanel",
+    "pi-agent",
+    "pi-subagent-resolution",
+]
 # Whole-word matches anywhere under tui/crates are runtime remnants and fail the gate.
 deny_words = ["MvpAgent", "acp_session_impl", "SamplerActor"]
 # Present on purpose; the report lists their direct dependents (reasons: docs/baselines/tui.md).
 tracked_crates = [
     "pi-sampling-types",
     "pi-tools",
-    "pi-agent",
     "pi-workspace",
     "pi-hooks",
     "pi-mcp",
@@ -37,8 +44,8 @@ tracked_crates = [
 # removes lines.
 [gates.residue]
 "grok agent" = 0
-"leader" = 213
-"x.ai" = 240
+"leader" = 209
+"x.ai" = 236
 
 # ADR1 (plan section 10.16): the pager asks the agent which sessions exist (`session/list`) and
 # reads no session files itself. Production code in these crates (paths under tui/crates) must
@@ -142,8 +149,9 @@ package = "pi-pager-bin"
 # (Phase 3 W2: `zypi` runs `pi-rust` in its own process, so `pi-pager` depends on the `crates/`
 # workspace by path: the ten `zycode-pi*` crates, `tokenizers` and its stack, `grep-*`, `toml`,
 # `yaml-rust2` and others, 34 new packages; one local run on Linux, 941 on the same base without
-# the change).
-x86_64-unknown-linux-gnu = 975
+# the change). Then 973 (Phase 3 batch 1: `pi-agent` and `pi-subagent-resolution` left; one local
+# run on Linux).
+x86_64-unknown-linux-gnu = 973
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

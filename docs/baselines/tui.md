@@ -178,15 +178,16 @@ macOS 环境：Apple Silicon，Homebrew `cargo` / `rustc` 1.96.1（**不是**钉
 
 分类用的是同一条匹配规则（先判地址与网页，再判方法名，剩下的算其他）；`leader` 的 9 行是行里同时有 `session leader`、`process group leader` 或 `setsid` 的。行数是 r11 的末态（245 与 304），r15 之后的 243 与 297、r27 之后的 239 与 282 没有按类重算；行数降了，就同时降清单里的上限。
 
+`pi-agent` 与 `pi-subagent-resolution` 已在 Phase 3 批次 1 删除（用户，2026-12-17："先删旧代码"），现在在 `deny_crates` 里。
+
 下列 crate **允许存在**，但必须有理由与缩减方案；`check` 会把它们在 `pi-pager-bin` 依赖图里的直接依赖者列进报告，便于看出是否有新的依赖方悄悄加入。
 
 | crate | 直接依赖者（r5 实测，Linux CI `ac1d3ff`；与 `0e71894` 相比只有 `pi-agent` 一行变了） | 现状理由 | 缩减方案 |
 |---|---|---|---|
-| `pi-sampling-types` | `pi-acp-lib`、`pi-agent`、`pi-chat-state`、`pi-compaction-transcript`、`pi-shell`、`pi-subagent-resolution` | pager 经 `pi_shell::sampling` 使用对话项、reasoning-effort 元数据与错误文案（18 个符号） | 阶段 B.2：把这 18 个符号迁到不依赖 provider 栈的叶子 crate，再做 D.1 |
+| `pi-sampling-types` | `pi-acp-lib`、`pi-chat-state`、`pi-compaction-transcript`、`pi-shell`（Phase 3 批次 1 后） | pager 经 `pi_shell::sampling` 使用对话项、reasoning-effort 元数据与错误文案（18 个符号） | 阶段 B.2：把这 18 个符号迁到不依赖 provider 栈的叶子 crate，再做 D.1 |
 | `pi-tools` | 14 个 crate（含 `pi-pager`、`pi-pager-render`、`pi-shell`、`pi-workspace`） | pager 用其中约 55 个工具展示类型与少量工具函数；渲染 crate 也依赖它 | 阶段 D.1（`pi-tools-api` 是现成落点） |
-| `pi-agent` | `pi-shell`、`pi-subagent-resolution`、`pi-workspace`（r5 末态；Linux CI `0e71894` 时还多一个 `pi-pager`，该普通依赖随后降成了 dev-dependency） | agents modal 已在 r5 删除，pager 里只剩测试在用它；`pi-shell` 的配置与 `pi-workspace` 的发现、目录信任仍用它的类型；为将来的 pi-rust 保留 | 阶段 D.4 再评估 |
 | `pi-workspace` | `pi-http`、`pi-pager`、`pi-pager-bin`、`pi-pager-render`、`pi-shell`、`pi-shell-terminal` | pager 主要用其中的 `permission` | 阶段 D.4 |
-| `pi-hooks` | `pi-agent`、`pi-workspace` | 只被上两者间接带入，pager 不直接依赖 | 随 `pi-agent` / `pi-workspace` 的 D.4 一并处理 |
+| `pi-hooks` | `pi-workspace` | 只被 `pi-workspace` 间接带入，pager 不直接依赖 | 随 `pi-workspace` 的 D.4 一并处理 |
 | `pi-mcp` | `pi-config-types`、`pi-workspace` | MCP server 配置结构（`pi-config-types::mcp`）与 `pi-workspace` 的 MCP 接入；`/mcp` 界面与 `pi-shell` 的依赖已在 r5 删除；Python 侧 `mcp_servers` 的取舍见计划 1.P4 | 随 1.P4 / D.4 决定 |
 
 ### 保留清单（0.5）

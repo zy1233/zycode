@@ -423,9 +423,7 @@ impl ResolveInputs<'static> {
         Self {
             policy_block: yolo_disabled_by_policy(),
             managed: managed_settings(),
-            managed_config_rules: managed_config_permissions(
-                &pi_config::managed_config_layers(),
-            ),
+            managed_config_rules: managed_config_permissions(&pi_config::managed_config_layers()),
             project_trusted,
         }
     }

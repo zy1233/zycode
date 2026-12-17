@@ -83,8 +83,6 @@ fn make_handle_with_factory(
         session_factory: factory,
         hook_global_sources: vec![],
         hook_project_sources: vec![],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: Some(Arc::new(pi_computer_hub_sdk::AuthCredential::bearer(
             "test-token",
@@ -1254,8 +1252,6 @@ fn make_persistent_shell_handle() -> WorkspaceHandle {
         session_factory: factory,
         hook_global_sources: vec![],
         hook_project_sources: vec![],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,
@@ -1701,8 +1697,6 @@ pub(crate) fn make_handle_with_events() -> (WorkspaceHandle, tempfile::TempDir) 
         session_factory: factory,
         hook_global_sources: vec![],
         hook_project_sources: vec![],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,
@@ -2328,8 +2322,6 @@ fn make_queue_backed_handle_with(
         session_factory: factory,
         hook_global_sources: vec![],
         hook_project_sources: vec![],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: Some(serde_json::json!({
@@ -2995,8 +2987,6 @@ async fn hook_registry_loads_from_settings_file() {
         session_factory: factory,
         hook_global_sources: vec![HookSourceConfig::SettingsFile(settings_path)],
         hook_project_sources: vec![],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,
@@ -3030,8 +3020,6 @@ async fn hook_registry_loads_from_directory() {
         session_factory: factory,
         hook_global_sources: vec![],
         hook_project_sources: vec![HookSourceConfig::Directory(hooks_dir)],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,
@@ -3087,8 +3075,6 @@ async fn hook_load_errors_reported_for_bad_file() {
         session_factory: factory,
         hook_global_sources: vec![HookSourceConfig::SettingsFile(bad_path)],
         hook_project_sources: vec![],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,
@@ -3128,8 +3114,6 @@ async fn hook_registry_global_and_project_sources_merge() {
         session_factory: factory,
         hook_global_sources: vec![HookSourceConfig::SettingsFile(global_settings)],
         hook_project_sources: vec![HookSourceConfig::SettingsFile(project_settings)],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,
@@ -3156,8 +3140,6 @@ async fn hook_registry_missing_source_is_non_fatal() {
         session_factory: factory,
         hook_global_sources: vec![HookSourceConfig::SettingsFile(missing)],
         hook_project_sources: vec![],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,
@@ -3188,8 +3170,6 @@ async fn hook_registry_empty_directory_yields_empty_registry() {
         session_factory: factory,
         hook_global_sources: vec![],
         hook_project_sources: vec![HookSourceConfig::Directory(empty_dir)],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,
@@ -4778,46 +4758,6 @@ async fn after_turn_decodes_cancellation_fields_into_events_jsonl() {
 fn after_turn_watchdog_default_is_8s() {
     assert_eq!(after_turn_watchdog(), std::time::Duration::from_secs(8));
 }
-fn bundled_dir_fixture(subdirs: &[&str]) -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    for name in subdirs {
-        std::fs::create_dir(tmp.path().join(name)).expect("create subdir");
-    }
-    std::fs::write(tmp.path().join("BUILD.bazel"), b"").expect("create file");
-    tmp
-}
-#[test]
-fn bundled_allowlist_unset_ignores_nothing() {
-    let tmp = bundled_dir_fixture(&["bundled__pdf", "bundled__xlsx"]);
-    let dir = tmp.path().to_string_lossy().into_owned();
-    assert_eq!(
-        bundled_allowlist_ignore_dirs(&dir, None),
-        Vec::<String>::new(),
-        "an unset allow-list must produce no ignore entries"
-    );
-}
-#[test]
-fn bundled_allowlist_empty_ignores_everything() {
-    let tmp = bundled_dir_fixture(&["bundled__pdf", "bundled__xlsx"]);
-    let dir = tmp.path().to_string_lossy().into_owned();
-    let want = vec![
-        tmp.path()
-            .join("bundled__pdf")
-            .to_string_lossy()
-            .into_owned(),
-        tmp.path()
-            .join("bundled__xlsx")
-            .to_string_lossy()
-            .into_owned(),
-    ];
-    for allowlist in ["", "  ", " , ,"] {
-        assert_eq!(
-            bundled_allowlist_ignore_dirs(&dir, Some(allowlist)),
-            want,
-            "allow-list {allowlist:?} must ignore every bundled skill"
-        );
-    }
-}
 #[test]
 fn workspace_tool_definitions_path_is_session_root() {
     assert_eq!(
@@ -4955,72 +4895,6 @@ async fn workspace_tool_definitions_payload_matches_chat_completions_shape() {
         );
     }
 }
-#[test]
-fn bundled_allowlist_ignores_complement() {
-    let tmp = bundled_dir_fixture(&["bundled__pdf", "bundled__xlsx", "bundled__docx"]);
-    let dir = tmp.path().to_string_lossy().into_owned();
-    let got = bundled_allowlist_ignore_dirs(&dir, Some("xlsx, pdf"));
-    let want = vec![
-        tmp.path()
-            .join("bundled__docx")
-            .to_string_lossy()
-            .into_owned(),
-    ];
-    assert_eq!(got, want);
-}
-#[test]
-fn bundled_allowlist_strips_bundled_prefix() {
-    let tmp = bundled_dir_fixture(&["bundled__pdf", "xlsx", "bundled__skip"]);
-    let dir = tmp.path().to_string_lossy().into_owned();
-    let got = bundled_allowlist_ignore_dirs(&dir, Some("bundled__pdf,bundled__xlsx"));
-    let want = vec![
-        tmp.path()
-            .join("bundled__skip")
-            .to_string_lossy()
-            .into_owned(),
-    ];
-    assert_eq!(got, want);
-}
-#[test]
-fn bundled_allowlist_unreadable_dir_fails_closed() {
-    let got = bundled_allowlist_ignore_dirs("/nonexistent/bundled-skills", Some("pdf"));
-    assert_eq!(got, vec!["/nonexistent/bundled-skills".to_string()]);
-}
-/// Unique skill names: discovery also reads the dev machine's `~/.grok`.
-#[tokio::test]
-async fn bundled_allowlist_filters_discovery() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    for name in ["allowlist-e2e-kept", "allowlist-e2e-blocked"] {
-        let skill_dir = tmp.path().join(format!("bundled__{name}"));
-        std::fs::create_dir(&skill_dir).expect("create subdir");
-        std::fs::write(
-            skill_dir.join("SKILL.md"),
-            format!("---\nname: {name}\ndescription: test\n---\nbody"),
-        )
-        .expect("write SKILL.md");
-    }
-    let dir = tmp.path().to_string_lossy().into_owned();
-    let cwd = tempfile::tempdir().expect("tempdir");
-    let mut config = crate::discovery::SkillsConfig {
-        bundled_skill_dirs: vec![dir.clone()],
-        ..Default::default()
-    };
-    config.ignore.extend(bundled_allowlist_ignore_dirs(
-        &dir,
-        Some("allowlist-e2e-kept"),
-    ));
-    let skills = crate::discovery::discover_skills(cwd.path(), &config).await;
-    let names: Vec<&str> = skills
-        .iter()
-        .filter_map(|s| s["name"].as_str())
-        .filter(|n| n.starts_with("allowlist-e2e-"))
-        .collect();
-    assert_eq!(
-        names,
-        vec!["allowlist-e2e-kept"],
-        "only the allowlisted skill survives"
-    );
-}
 #[tokio::test]
 async fn workspace_tool_definitions_payload_none_for_unknown_session() {
     let handle = make_handle();
@@ -5052,8 +4926,6 @@ fn make_handle_with_queue_routing(
         session_factory: factory,
         hook_global_sources: vec![],
         hook_project_sources: vec![],
-        skills_config: Default::default(),
-        plugin_discovery_config: Default::default(),
         hub_config: None,
         auth_provider: None,
         server_metadata: None,

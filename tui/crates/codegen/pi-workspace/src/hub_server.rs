@@ -10,25 +10,23 @@ use crate::rpc_envelope::{RpcEnvelope, envelope_err};
 use crate::workspace_ops::{RpcActivityClass, WorkspaceOp, WorkspaceRpc};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use prometheus::{HistogramVec, IntCounterVec, register_histogram_vec, register_int_counter_vec};
-use serde_json::Value;
 use pi_computer_hub_sdk::ToolServerHandler;
-use pi_tools::computer::types::KillOutcome;
-use pi_tools::computer::types::TaskKind;
-use pi_tools::implementations::grok_build::scheduler::interval::interval_to_human;
-use pi_tools::implementations::grok_build::scheduler::types::{
-    SchedulerCommand, SchedulerHandle,
-};
-use pi_tools::registry::types::FinalizedToolset;
-use pi_tools::types::resources::Terminal;
-use pi_workspace_types::rpc::workspace::{
-    BackgroundTaskSnapshotWire, KillTaskOutcome, ScheduledTaskSnapshotWire, TasksSnapshotResponse,
-};
 use pi_tool_protocol::{HookEvent, HookFrame, SessionId, ToolId, ToolServerEvictParams};
 use pi_tool_runtime::{
     ToolCallContext, ToolError, ToolErrorKind, ToolStream, TypedToolOutput, terminal_only,
 };
 use pi_tool_types::ToolDescription;
+use pi_tools::computer::types::KillOutcome;
+use pi_tools::computer::types::TaskKind;
+use pi_tools::implementations::grok_build::scheduler::interval::interval_to_human;
+use pi_tools::implementations::grok_build::scheduler::types::{SchedulerCommand, SchedulerHandle};
+use pi_tools::registry::types::FinalizedToolset;
+use pi_tools::types::resources::Terminal;
+use pi_workspace_types::rpc::workspace::{
+    BackgroundTaskSnapshotWire, KillTaskOutcome, ScheduledTaskSnapshotWire, TasksSnapshotResponse,
+};
+use prometheus::{HistogramVec, IntCounterVec, register_histogram_vec, register_int_counter_vec};
+use serde_json::Value;
 /// Deprecation monitor for the self-attested `caller_session_id` param:
 /// `kind="param_mismatch"` — the param disagreed with the server-bound envelope
 /// session (envelope trusted); `kind="envelope_absent"` — no envelope
@@ -420,13 +418,12 @@ impl WorkspaceRpcHandler {
         use pi_workspace_types::rpc::git::{GitBranchInfoReq, GitMetadataReq};
         use pi_workspace_types::rpc::presence::PresenceNoteReq;
         use pi_workspace_types::rpc::search::FuzzyStatusReq;
-        use pi_workspace_types::rpc::skills::DiscoverPluginsReq;
         use pi_workspace_types::rpc::workspace::{
             ConfigureMcpReq, DeleteScheduledTaskReq, DeleteScheduledTaskResponse, DropSessionReq,
             InstallPluginReq, KillTaskReq, KillTaskResponse, ListBackgroundTasksReq,
             ListBackgroundTasksResponse, ListTodosReq, ListTodosResponse, LoadEnvrcReq,
-            LoadPermissionsReq, LoadProjectConfigReq, RefreshPluginsReq, ResolveFileReferencesReq,
-            TasksSnapshotReq, ToolDefinitionsReq, UpdateToolConfigReq, WorkspaceInfo,
+            LoadPermissionsReq, LoadProjectConfigReq, ResolveFileReferencesReq, TasksSnapshotReq,
+            ToolDefinitionsReq, UpdateToolConfigReq, WorkspaceInfo,
         };
         use pi_workspace_types::rpc::worktree::WorktreeCreateSyncReq;
         tracing::debug!(method, "workspace rpc dispatch");
@@ -690,28 +687,6 @@ impl WorkspaceRpcHandler {
                 ensure_client_fs_queries_enabled()?;
                 dispatch_op::<ClientFsReadFileReq>(params, &self.workspace, bound_session).await
             }
-            <DiscoverSkillsReq as WorkspaceRpc>::METHOD => {
-                let cwd = self.workspace.root_cwd()?;
-                let skills =
-                    crate::discovery::discover_skills(&cwd, self.workspace.shared.skills_config())
-                        .await;
-                Ok(Value::Array(skills))
-            }
-            <DiscoverAgentsMdReq as WorkspaceRpc>::METHOD => {
-                let cwd = self.workspace.root_cwd()?;
-                let files = crate::discovery::discover_agents_md(&cwd).await;
-                Ok(Value::Array(files))
-            }
-            <DiscoverPluginsReq as WorkspaceRpc>::METHOD => {
-                let cwd = self.workspace.root_cwd()?;
-                let plugins = crate::discovery::discover_plugins(
-                    &cwd,
-                    self.workspace.shared.plugin_discovery_config(),
-                    &crate::discovery::PluginTrustStore::load(),
-                    true,
-                );
-                Ok(Value::Array(plugins))
-            }
             <ExportGithubReq as WorkspaceRpc>::METHOD => {
                 dispatch_op::<ExportGithubReq>(params, &self.workspace, None).await
             }
@@ -735,16 +710,6 @@ impl WorkspaceRpcHandler {
                 note_mutation::<InstallPluginReq>(&self.workspace);
                 let _ = params;
                 Ok(Value::Null)
-            }
-            <RefreshPluginsReq as WorkspaceRpc>::METHOD => {
-                let cwd = self.workspace.root_cwd()?;
-                let plugins = crate::discovery::discover_plugins(
-                    &cwd,
-                    self.workspace.shared.plugin_discovery_config(),
-                    &crate::discovery::PluginTrustStore::load(),
-                    true,
-                );
-                Ok(Value::Array(plugins))
             }
             <ConfigureMcpReq as WorkspaceRpc>::METHOD => {
                 note_mutation::<ConfigureMcpReq>(&self.workspace);

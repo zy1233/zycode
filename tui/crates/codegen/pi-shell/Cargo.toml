@@ -75,8 +75,6 @@ pi-tools = { path = "../pi-tools" }
 pi-tty-utils = { workspace = true }
 pi-system-power = { workspace = true }
 pi-workspace = { workspace = true }
-pi-subagent-resolution = { path = "../pi-subagent-resolution" }
-pi-agent = { path = "../pi-agent" }
 pi-bundle = { workspace = true }
 pi-config = { workspace = true }
 pi-config-types = { workspace = true }

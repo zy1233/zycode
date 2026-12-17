@@ -124,8 +124,6 @@ const _: () = assert!(
 /// giving the lock holder time to finish writing.
 const LOCK_TIMEOUT_WAIT: StdDuration = StdDuration::from_secs(2);
 
-
-
 /// Sticky permanent-refresh verdict, scoped to the credential that produced it
 /// (`token_key`). The scope is what makes invalidation automatic: any other
 /// credential reads through as "no failure", so no manual clearing is needed.
@@ -514,9 +512,6 @@ impl AuthManager {
         *self.inner.write() = None;
     }
 
-
-
-
     // ── Read methods ─────────────────────────────────────────────────
     //
     // | wire-bound bearer            | `auth().await` / `get_valid_token().await` |
@@ -807,7 +802,6 @@ impl AuthManager {
         enrichment::spawn(Arc::clone(self), auth);
     }
 
-
     /// Run the external auth command and parse its output. Pure: no
     /// state mutation, no logging (refresher logs once on its arm).
     pub(crate) async fn run_external_refresh_command(&self, command: &str) -> Option<GrokAuth> {
@@ -939,7 +933,6 @@ impl AuthManager {
         })
     }
 
-
     /// `true` when the refresh token on disk is present and differs from the
     /// one we actually spent — i.e. a sibling process rotated the RT while our
     /// exchange was in flight, so the rejection we just got is a lost race
@@ -999,8 +992,6 @@ impl AuthManager {
             .ok()
             .and_then(|map| lookup_auth(&map, &self.scope))
     }
-
-
 
     /// Like [`read_disk_auth`] but also returns the [`DiskAuthState`] so callers
     /// can tell a transient disk anomaly (`FileMissing`/`Unreadable`) apart from
@@ -1125,7 +1116,6 @@ impl AuthManager {
         *self.refresher.write() = Some(refresher);
         self.refresher_configured.store(true, Ordering::SeqCst);
     }
-
 
     // ── Pre-request dispatch ──────────────────────────────────────────
 
@@ -1714,9 +1704,6 @@ impl AuthManager {
     }
 
     // ── 401 recovery entry point ──────────────────────────────────────
-
-
-
 
     // ── Proactive refresh ─────────────────────────────────────────────
 }

@@ -7147,37 +7147,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pi-agent"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "dirs 6.0.0",
- "dunce",
- "git2",
- "ignore",
- "minijinja",
- "pi-config",
- "pi-hooks",
- "pi-sampling-types",
- "pi-token-estimation",
- "pi-tool-types",
- "pi-tools",
- "pi-tty-utils",
- "regex",
- "serde",
- "serde_json",
- "serde_yaml",
- "serial_test",
- "sha2 0.10.9",
- "strum 0.27.2",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
- "zeroize",
-]
-
-[[package]]
 name = "pi-announcements"
 version = "0.1.0"
 dependencies = [
@@ -8118,7 +8087,6 @@ dependencies = [
  "loom",
  "obfstr",
  "parking_lot",
- "pi-agent",
  "pi-announcements",
  "pi-auth",
  "pi-bundle",
@@ -8134,7 +8102,6 @@ dependencies = [
  "pi-shell-base",
  "pi-shell-terminal",
  "pi-status-line",
- "pi-subagent-resolution",
  "pi-system-power",
  "pi-telemetry",
  "pi-test-support",
@@ -8233,24 +8200,6 @@ dependencies = [
  "serde_json",
  "strum 0.27.2",
  "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "pi-subagent-resolution"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "pi-agent",
- "pi-sampling-types",
- "pi-tool-types",
- "pi-tools",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "toml 0.9.12+spec-1.1.0",
- "tracing",
 ]
 
 [[package]]
@@ -8554,7 +8503,6 @@ dependencies = [
  "nohash-hasher",
  "parking_lot",
  "pi-acp-lib",
- "pi-agent",
  "pi-auth",
  "pi-codebase-graph",
  "pi-computer-hub-mcp-adapter",

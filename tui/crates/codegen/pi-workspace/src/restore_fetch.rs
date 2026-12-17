@@ -21,8 +21,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use wait_timeout::ChildExt;
 use pi_tty_utils::{ProcessGroup, git_command, git_command_locking, global_process_scope};
+use wait_timeout::ChildExt;
 
 /// Shared wall-clock budget for head+base targeted fetches.
 pub(crate) const RESTORE_FETCH_BUDGET: Duration = Duration::from_secs(60);

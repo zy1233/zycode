@@ -873,26 +873,6 @@ max_results = 8
         assert!((mem.search.mmr.lambda - 0.3).abs() < f64::EPSILON);
     });
 }
-#[test]
-fn roles_default_to_empty() {
-    let cfg: SubagentsConfig = toml::from_str("").unwrap();
-    assert!(cfg.roles.is_empty());
-}
-#[test]
-fn personas_default_to_empty() {
-    let cfg: SubagentsConfig = toml::from_str("").unwrap();
-    assert!(cfg.personas.is_empty());
-}
-#[test]
-fn render_io_summary_shows_bundled_for_bundled_personas() {
-    let persona = SubagentPersona {
-        instructions: Some("Bundled instructions".to_string()),
-        source_path: Some("/tmp/home/.grok/bundled/personas/reviewer.toml".to_string()),
-        ..Default::default()
-    };
-    let summary = persona.render_io_summary("reviewer");
-    assert!(summary.contains("[bundled]"));
-}
 /// `GROK_SANDBOX` is process-global; serialize the tests that read it.
 static SANDBOX_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Run `f` with `GROK_SANDBOX` set to `value` (Some) or removed (None).

@@ -133,7 +133,7 @@ impl PermissionState {
 /// Synchronous filesystem work (git discovery + canonicalize): call from the
 /// blocking pool via [`resolve_store_dirs`] on the async paths.
 fn permission_scope_root(cwd: &AbsPathBuf) -> std::path::PathBuf {
-    match pi_agent::repo::RepoDirChain::resolve(cwd.as_path()).git_root {
+    match crate::repo::RepoDirChain::resolve(cwd.as_path()).git_root {
         // git2 workdirs can carry a trailing separator; re-collecting the
         // components drops it so the encoded store key matches the plain
         // spelling of the same directory.
@@ -1234,10 +1234,7 @@ allowed_mcp_servers = ["a"]
         let dir = dunce::canonicalize(tmp.path()).unwrap();
         let cwd = AbsPathBuf::new(dir.clone()).unwrap();
         // Guard: skip if the system temp dir is itself inside a repo.
-        if pi_agent::repo::RepoDirChain::resolve(&dir)
-            .git_root
-            .is_none()
-        {
+        if crate::repo::RepoDirChain::resolve(&dir).git_root.is_none() {
             assert_eq!(permission_scope_root(&cwd), dir);
             assert!(legacy_state_dir(&cwd, &state_dir_for_cwd(&cwd)).is_none());
         }

@@ -64,7 +64,7 @@ pub const RMCP_SSE_NOISE_TARGET: &str = "rmcp::transport::common::client_side_ss
 // crates at debug regardless of a narrowing RUST_LOG, with deps at info so they
 // don't flood. Curated first-party allowlist: new grok crates default to `info`
 // until added here.
-const FIREHOSE_BASE_DIRECTIVES: &str = "info,pi_pager=debug,pi_shell=debug,pi_tools=debug,pi_telemetry=debug,pi_agent=debug,pi_mcp=debug,pi_session_search=debug,pi_acp_lib=debug,sampling_log=off";
+const FIREHOSE_BASE_DIRECTIVES: &str = "info,pi_pager=debug,pi_shell=debug,pi_tools=debug,pi_telemetry=debug,pi_mcp=debug,pi_session_search=debug,pi_acp_lib=debug,sampling_log=off";
 
 // Full firehose directives: the curated crate list plus the pager's ACP
 // update target (built from the constant above, not a literal).
