@@ -391,3 +391,43 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 - `zypi` 的依赖图里没有 `sentry` 与 `pi-mixpanel`；
 - agent panic 与 TUI panic 的测试（S5、W2）；
 - `release-dist` 的大小与冷启动对比（ACP 子进程与进程内）写进 Phase 3 的报告。
+
+#### 6.5.1 `release-dist` 的大小与冷启动（2026-12-17）
+
+这一节是上面最后一条门禁要的报告。
+
+**怎样量。** 代码是 main 的 8e57d37（批次 1 的第 1、2 步已合并）。机器是一台 Linux x86_64 云 VM（4 核，15 GB）。
+
+- `zypi`：`cargo build --locked --profile release-dist -p pi-pager-bin`（thin LTO，`codegen-units = 1`，`panic = "unwind"`），再像发布 CI 一样 `objcopy --strip-all`。
+- `pi-rust`：`cargo build --locked --release --bin pi-rust`（`crates/`），再像发布 CI 一样 `strip`。
+- 冷启动：新脚本 `scripts/tui_pty/cold_start.py`。同一个 `zypi` 跑两种方式：进程内（`ZYCODE_AGENT_TRANSPORT=in-process`），以及 ACP 子进程（`ZYCODE_AGENT_TRANSPORT=acp`，`ZYCODE_RUST_AGENT_BIN` 指向上面的 `pi-rust`）。每次都是新的临时 home、mock 模型（`PI_USE_MOCK=1`）、120×40 的伪终端。两种方式交替跑，各 1 次预热（不计）加 15 次。脚本每 2 ms 看一次屏幕。
+  - "欢迎页"：从启动 `zypi` 到屏幕上出现欢迎页。
+  - "第一个回答"：欢迎页一出现就输入 `hello`，到屏幕上出现 mock 的回答。这包括 agent 启动、新会话和一轮。
+  - "内存"：第一个回答之后，`zypi` 与它所有子进程的 `VmRSS` 之和。
+
+**大小（Linux x86_64，strip 之后）。**
+
+| | 进程内（现在的默认） | ACP 子进程（开关） | 1.6.0 发布（ACP 子进程） |
+|---|---|---|---|
+| `zypi` | 55.0 MB | 55.0 MB | 49.2 MB |
+| `pi-rust` | 不要 | 17.6 MB | 16.4 MB |
+| 合计 | **55.0 MB** | 72.6 MB | 65.6 MB |
+
+不 strip 的 `release-dist` `zypi` 是 380.6 MB（`debug = 1` 的行表与符号；发布 CI 把它们放进 `.debug` 文件）。1.6.0 的两个数是 GitHub Release 上 `zypi-linux-x86_64` 与 `pi-rust-linux-x86_64` 的大小。
+
+- `zypi` 比 1.6.0 大 5.8 MB（+12%）。里面加了 pi-rust 的 agent 代码，`panic` 改成了 `unwind`（P3：`release` 下 strip 之后 +23%）；删掉的有 Sentry、Mixpanel、OTLP 与批次 1 的旧代码。
+- 只用进程内时，用户只要一个程序：比 1.6.0 的 `zypi` 加 `pi-rust` 少 10.6 MB（−16%）。只要发布包还带 ACP 开关要的 `pi-rust`，就省不下这一部分；它什么时候可以不带，跟着"ACP 开关保留多久"的决定走。
+
+**冷启动与内存（15 次的中位数，括号里是最小与最大）。**
+
+| | 进程内 | ACP 子进程 | 差 |
+|---|---|---|---|
+| 欢迎页 | 35.1 ms（34.7–39.5） | 36.1 ms（34.9–42.2） | −1.0 ms |
+| 第一个回答 | 47.9 ms（47.1–57.8） | 48.9 ms（47.2–54.4） | −1.0 ms |
+| 内存（`zypi` 与子进程） | 38.3 MiB（37.9–38.7） | 47.4 MiB（47.2–47.9） | −9.1 MiB（−19%） |
+| 进程数 | 1 | 2 | −1 |
+
+- 冷启动差不到 1 ms，在测量的散布以内：两种方式都在 50 ms 以内回答第一轮。用户感觉不到差。
+- 进程内少一个进程，少 9 MiB 内存（一个 `pi-rust` 进程与它的 tokio 运行时）。
+- 这些数只来自一台 Linux 云 VM 与 mock 模型。真实模型的一轮由网络决定，两种方式一样。macOS 与 Windows 没有量（`cold_start.py` 用 `/proc`）。
+
