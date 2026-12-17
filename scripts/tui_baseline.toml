@@ -64,7 +64,7 @@ tracked_crates = [
 [gates.residue]
 "grok agent" = 0
 "leader" = 157
-"x.ai" = 133
+"x.ai" = 131
 
 # ADR1 (plan section 10.16): the pager asks the agent which sessions exist (`session/list`) and
 # reads no session files itself. Production code in these crates (paths under tui/crates) must
@@ -419,8 +419,12 @@ targets = ["--lib"]
 # round trip and the `raw_output` lift of every backend tool kind): 320 - 39 - 3 + 2 = 280 on Linux
 # (one local run). The floor keeps the same distance as before (10). `pi-chat-state` is not a suite
 # here; its prefix-stability tests now run on the Chat Completions wire and keep their count.
-reference_passed = 280
-min_passed = 270
+# Phase 3 batch 5 deleted the code of this crate that zypi does not call, with its 200 tests
+# (`conversation` 80, `error.rs` 45, `chat_completions_tests.rs` 20, `doom_loop.rs` 16,
+# `messages_tests.rs` 13, `provider_error.rs` 10, `messages.rs` 6, `types.rs` 6,
+# `tool_overrides.rs` 4): 280 - 200 = 80 on Linux (one local run). The floor keeps its distance (10).
+reference_passed = 80
+min_passed = 70
 
 # The sandbox: its lib tests and the four end-to-end files (`deny_paths_e2e` needs `bwrap` on
 # Linux; `landlock_enforcement_e2e` and `read_write_trailing_glob_e2e` need Landlock). The files

@@ -423,6 +423,14 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 - `graph.max_nodes` 从 829 降到 824（`backon`、`process-wrap` 也离开了依赖图）；残留门禁 `leader` 171 → 157，`x.ai` 144 → 133。
 - `pi-shell` 的测试 420 → 255（−165：`auth` 79 个，其中多数测刷新器；`config` 49 个；`agent` 27 个；`util` 9 个；`session` 1 个），门禁的下限 403 → 238，距离不变。
 
+**批次 5 的结果（2026-12-17）。** `pi-sampling-types` 是 pager 用的对话项与采样请求类型，是 Phase 3 的最后一批。批次 5 同样只删 `zypi` 不调用的代码：
+
+- `pi-sampling-types` 含测试从约 13,000 行减到约 4,700 行。删掉的有：采样错误类型（`error.rs`）、上游错误体的解析（`provider_error.rs`）、doom-loop 检查的线上类型（`doom_loop.rs`）、没有调用者的消息辅助函数，以及对话类型里没人用的转换与构造函数。
+- 剩下的都有调用者：`pi-acp-lib`、`pi-chat-state`、`pi-compaction-transcript` 与 `pi-shell`（pager 经 `pi_shell::sampling`）用这些对话项、请求类型与 reasoning-effort 元数据。
+- `pi-sampling-types` 不再依赖 `reqwest` 与 `pi-circuit-breaker`。这两个包还有别的使用者，所以 `graph.max_nodes` 不变（824）。残留门禁 `x.ai` 133 → 131。
+- `pi-sampling-types` 的测试 280 → 80（−200：测被删代码的测试），门禁的下限 270 → 70，距离不变。
+- 到这里，§6.4 的批次 1–5 都做完了。`pi-tools`（约 13,200 行）按用户的决定保留（2026-12-17："保持现状"）。
+
 ### 6.5 Phase 3 退出门禁
 
 路线图 §5.2 的门禁照旧（`pi-pager` 单测、RM-6 `Lagged` 单测、Linux `tui_pty`、macOS PTY 冒烟、Windows ConPTY 冒烟与手工清单、`ExternalAcpBackend` 对 `pi-python` 的回归）。另加：

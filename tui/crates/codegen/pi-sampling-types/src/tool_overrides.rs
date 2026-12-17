@@ -17,7 +17,7 @@ pub struct SearchDateBound {
 }
 
 impl SearchDateBound {
-    pub fn new(
+    pub(crate) fn new(
         from_date: Option<String>,
         to_date: Option<String>,
     ) -> Result<Self, SearchDateBoundError> {
@@ -25,23 +25,9 @@ impl SearchDateBound {
         Ok(Self { from_date, to_date })
     }
 
-    pub fn from_date(&self) -> Option<&str> {
-        self.from_date.as_deref()
-    }
 
-    pub fn to_date(&self) -> Option<&str> {
-        self.to_date.as_deref()
-    }
 
-    pub fn is_empty(&self) -> bool {
-        let SearchDateBound { from_date, to_date } = self;
-        from_date.is_none() && to_date.is_none()
-    }
 
-    /// Deserialize and validate (via `try_from`), returning the structured `serde_json::Error`.
-    pub fn parse(value: &serde_json::Value) -> Result<Self, serde_json::Error> {
-        Self::deserialize(value)
-    }
 }
 
 // Deserialize routes through `SearchDateBound::new` via `try_from`, so every ingress is validated.
@@ -63,7 +49,7 @@ impl TryFrom<SearchDateBoundWire> for SearchDateBound {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum SearchDateBoundError {
+pub(crate) enum SearchDateBoundError {
     #[error("{field} {value:?} is not a valid YYYY-MM-DD date")]
     InvalidDate { field: &'static str, value: String },
     #[error("{field} {value:?} is not zero-padded YYYY-MM-DD")]
@@ -123,36 +109,10 @@ pub struct XSearchOptions {
     pub date_bound: Option<SearchDateBound>,
 }
 
-impl XSearchOptions {
-    pub fn is_empty(&self) -> bool {
-        let XSearchOptions { date_bound } = self;
-        date_bound.as_ref().is_none_or(SearchDateBound::is_empty)
-    }
-
-    pub fn to_tool_entry(&self) -> serde_json::Value {
-        #[derive(Serialize)]
-        #[serde(rename_all = "snake_case")]
-        struct XSearchToolEntry<'a> {
-            r#type: &'static str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            from_date: Option<&'a str>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            to_date: Option<&'a str>,
-        }
-        // Destructure so a new field forces a compile error rather than a dropped wire field.
-        let XSearchOptions { date_bound } = self;
-        let bound = date_bound.as_ref();
-        serde_json::to_value(XSearchToolEntry {
-            r#type: "x_search",
-            from_date: bound.and_then(SearchDateBound::from_date),
-            to_date: bound.and_then(SearchDateBound::to_date),
-        })
-        .expect("XSearchToolEntry is always serializable")
-    }
-}
+impl XSearchOptions {}
 
 /// The public web-search API caps each domain list at 5 entries.
-pub const MAX_WEB_SEARCH_DOMAINS: usize = 5;
+pub(crate) const MAX_WEB_SEARCH_DOMAINS: usize = 5;
 
 /// `web_search` override: a domain allowlist and/or blocklist (empty or absent is unbounded).
 ///
@@ -171,18 +131,10 @@ pub struct WebSearchOptions {
 }
 
 impl WebSearchOptions {
-    pub fn is_empty(&self) -> bool {
-        let WebSearchOptions {
-            allowed_domains,
-            excluded_domains,
-        } = self;
-        allowed_domains.as_ref().is_none_or(|d| d.is_empty())
-            && excluded_domains.as_ref().is_none_or(|d| d.is_empty())
-    }
 
     /// Reject a config that violates the public web-search API's rules: the allow/block lists
     /// are mutually exclusive, and each is capped at [`MAX_WEB_SEARCH_DOMAINS`].
-    pub fn validate(&self) -> Result<(), WebSearchOptionsError> {
+    pub(crate) fn validate(&self) -> Result<(), WebSearchOptionsError> {
         let WebSearchOptions {
             allowed_domains,
             excluded_domains,
@@ -208,46 +160,11 @@ impl WebSearchOptions {
         Ok(())
     }
 
-    /// The raw `web_search` tool entry spliced into the Responses `tools` array. An empty
-    /// allowlist/blocklist is unbounded, so it emits no `filters` (matching a bare tool).
-    pub fn to_tool_entry(&self) -> serde_json::Value {
-        #[derive(Serialize)]
-        struct WebSearchToolFilters<'a> {
-            #[serde(skip_serializing_if = "Option::is_none")]
-            allowed_domains: Option<&'a [String]>,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            excluded_domains: Option<&'a [String]>,
-        }
-        #[derive(Serialize)]
-        #[serde(rename_all = "snake_case")]
-        struct WebSearchToolEntry<'a> {
-            r#type: &'static str,
-            #[serde(skip_serializing_if = "Option::is_none")]
-            filters: Option<WebSearchToolFilters<'a>>,
-        }
-        // Destructure so a new field forces a compile error rather than a dropped wire field.
-        let WebSearchOptions {
-            allowed_domains,
-            excluded_domains,
-        } = self;
-        let allowed = allowed_domains.as_deref().filter(|d| !d.is_empty());
-        let excluded = excluded_domains.as_deref().filter(|d| !d.is_empty());
-        let filters = (allowed.is_some() || excluded.is_some()).then_some(WebSearchToolFilters {
-            allowed_domains: allowed,
-            excluded_domains: excluded,
-        });
-        #[expect(clippy::expect_used)]
-        serde_json::to_value(WebSearchToolEntry {
-            r#type: "web_search",
-            filters,
-        })
-        .expect("WebSearchToolEntry holds only &str and String lists, so serialization cannot fail")
-    }
 }
 
 /// Validation error for [`WebSearchOptions`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum WebSearchOptionsError {
+pub(crate) enum WebSearchOptionsError {
     #[error("web_search cannot set both allowed_domains and excluded_domains")]
     BothAllowedAndExcluded,
     #[error(
@@ -281,92 +198,16 @@ impl TryFrom<WebSearchOptionsWire> for WebSearchOptions {
     }
 }
 
-/// The resolved per-tool overrides, and the shape echoed back for attestation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub struct ToolOverrides {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub x_search: Option<XSearchOptions>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub web_search: Option<WebSearchOptions>,
-}
 
-impl ToolOverrides {
-    pub fn parse(value: &serde_json::Value) -> Result<Self, serde_json::Error> {
-        Self::deserialize(value)
-    }
 
-    pub fn is_empty(&self) -> bool {
-        let ToolOverrides {
-            x_search,
-            web_search,
-        } = self;
-        x_search.as_ref().is_none_or(XSearchOptions::is_empty)
-            && web_search.as_ref().is_none_or(WebSearchOptions::is_empty)
-    }
-}
 
-/// A tri-state per-turn patch field: absent leaves, `null` clears, a value sets. Pair with
-/// [`crate::serde_helpers::double_option`].
-pub type ClearableField<T> = Option<Option<T>>;
 
-/// The ingress-only per-turn patch: each tool is a tri-state [`ClearableField`] applied by
-/// [`Self::apply`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[schemars(deny_unknown_fields)]
-pub struct ToolOverridesUpdate {
-    #[serde(default, deserialize_with = "crate::serde_helpers::double_option")]
-    pub x_search: ClearableField<XSearchOptions>,
-    #[serde(default, deserialize_with = "crate::serde_helpers::double_option")]
-    pub web_search: ClearableField<WebSearchOptions>,
-}
 
-impl ToolOverridesUpdate {
-    pub fn parse(value: &serde_json::Value) -> Result<Self, serde_json::Error> {
-        Self::deserialize(value)
-    }
 
-    /// Fold a per-turn update onto `base`: an object sets, `null` clears, absent or empty leaves.
-    pub fn apply(self, base: Option<ToolOverrides>) -> Option<ToolOverrides> {
-        let ToolOverridesUpdate {
-            x_search,
-            web_search,
-        } = self;
-        let base = base.unwrap_or_default();
-        let next = ToolOverrides {
-            x_search: merge_field(x_search, base.x_search, XSearchOptions::is_empty),
-            web_search: merge_field(web_search, base.web_search, WebSearchOptions::is_empty),
-        };
-        (!next.is_empty()).then_some(next)
-    }
-}
-
-/// Normalize an override option: empty carries no constraint, so it reads as absent. The one home
-/// for this rule, shared by `merge_field` and `apply_tool_overrides`.
-pub(crate) fn drop_empty<T>(opt: Option<T>, is_empty: impl Fn(&T) -> bool) -> Option<T> {
-    opt.filter(|value| !is_empty(value))
-}
-
-/// Fold one tri-state field onto its base: an object sets, `null` clears, absent or empty leaves.
-fn merge_field<T>(
-    update: ClearableField<T>,
-    base: Option<T>,
-    is_empty: impl Fn(&T) -> bool,
-) -> Option<T> {
-    match update {
-        // An object sets, but an empty one carries no instruction, so it falls back to the base.
-        Some(Some(value)) => drop_empty(Some(value), is_empty).or(base),
-        Some(None) => None,
-        None => base,
-    }
-}
 
 #[cfg(test)]
 mod web_search_options_tests {
     use super::*;
-    use serde_json::json;
 
     fn opts(allowed: Option<&[&str]>, excluded: Option<&[&str]>) -> WebSearchOptions {
         let to_vec = |s: &[&str]| s.iter().map(|d| d.to_string()).collect::<Vec<_>>();
@@ -376,13 +217,6 @@ mod web_search_options_tests {
         }
     }
 
-    #[test]
-    fn is_empty_covers_both_fields() {
-        assert!(WebSearchOptions::default().is_empty());
-        assert!(opts(Some(&[]), Some(&[])).is_empty());
-        assert!(!opts(Some(&["a.com"]), None).is_empty());
-        assert!(!opts(None, Some(&["b.com"])).is_empty());
-    }
 
     #[test]
     fn validate_rejects_both_non_empty() {
@@ -446,38 +280,6 @@ mod web_search_options_tests {
         assert!(parsed.allowed_domains.is_none());
     }
 
-    #[test]
-    fn to_tool_entry_no_filters_matches_bare_tool() {
-        assert_eq!(
-            WebSearchOptions::default().to_tool_entry(),
-            json!({ "type": "web_search" })
-        );
-        // An explicitly empty list is unbounded, so it also emits no filters.
-        assert_eq!(
-            opts(Some(&[]), None).to_tool_entry(),
-            json!({ "type": "web_search" })
-        );
-    }
 
-    #[test]
-    fn to_tool_entry_allowlist_only() {
-        assert_eq!(
-            opts(Some(&["docs.x.ai", "arxiv.org"]), None).to_tool_entry(),
-            json!({
-                "type": "web_search",
-                "filters": { "allowed_domains": ["docs.x.ai", "arxiv.org"] }
-            })
-        );
-    }
 
-    #[test]
-    fn to_tool_entry_blocklist_only() {
-        assert_eq!(
-            opts(None, Some(&["reddit.com"])).to_tool_entry(),
-            json!({
-                "type": "web_search",
-                "filters": { "excluded_domains": ["reddit.com"] }
-            })
-        );
-    }
 }

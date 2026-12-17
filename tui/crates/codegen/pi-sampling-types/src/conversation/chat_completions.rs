@@ -68,7 +68,7 @@ impl From<ChatRequestMessage> for ConversationItem {
 /// carries `reasoning_content` on the *following* assistant message, which a
 /// single item cannot see, so use [`conversation_to_chat_messages`] instead
 /// when reasoning must survive.
-pub fn conversation_item_to_chat_message(item: ConversationItem) -> ChatRequestMessage {
+pub(crate) fn conversation_item_to_chat_message(item: ConversationItem) -> ChatRequestMessage {
     match item {
         ConversationItem::System(s) => ChatRequestMessage::system(s.content.as_ref()),
         ConversationItem::User(u) => {
@@ -188,7 +188,7 @@ pub fn conversation_item_to_chat_message(item: ConversationItem) -> ChatRequestM
 /// `reasoning_content` of the following `Assistant`; a `BackendToolCall` in
 /// between does not break the fold, any other item clears it, and reasoning
 /// with no following assistant is dropped.
-pub fn conversation_to_chat_messages(items: Vec<ConversationItem>) -> Vec<ChatRequestMessage> {
+pub(crate) fn conversation_to_chat_messages(items: Vec<ConversationItem>) -> Vec<ChatRequestMessage> {
     let mut out: Vec<ChatRequestMessage> = Vec::with_capacity(items.len());
     let mut pending_reasoning: Vec<String> = Vec::new();
 

@@ -137,17 +137,6 @@ pub struct CodeInterpreterOutputImage {
     pub url: String,
 }
 
-/// The output items a legacy `raw_output` entry can lift into siblings.
-/// Any other item type (`message`, `function_call`, ...) fails to parse and
-/// the caller skips it.
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum OutputItem {
-    Reasoning(ReasoningItem),
-    WebSearchCall(WebSearchToolCall),
-    CustomToolCall(CustomToolCall),
-    CodeInterpreterCall(CodeInterpreterToolCall),
-}
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]

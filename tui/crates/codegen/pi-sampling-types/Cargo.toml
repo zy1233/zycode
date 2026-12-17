@@ -8,13 +8,11 @@ description = "Pure data types for the pi sampling / chat-completion API layer"
 [dependencies]
 chrono = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
-reqwest = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
-pi-circuit-breaker = { workspace = true }
 pi-compaction = { path = "../../common/pi-compaction" }
 pi-tools = { path = "../pi-tools" }
 
