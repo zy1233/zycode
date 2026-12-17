@@ -34,8 +34,6 @@ use crate::client_identity::{PAGER_CLIENT_TYPE, PAGER_CLIENT_VERSION};
 use agent_client_protocol as acp;
 use pi_acp_lib::{AcpAgentTx, AcpClientRx};
 use pi_shell::agent::auth_method::AuthMethodKind;
-use pi_shell::agent::config::Config as AgentConfig;
-use pi_shell::sampling::types::ReasoningEffort;
 
 pub use model_state::ModelState;
 
@@ -117,21 +115,6 @@ pub struct AcpConnection {
 /// CLI flags that affect agent configuration, threaded from PagerArgs.
 #[derive(Debug, Clone, Default)]
 pub struct ConnectFlags {
-    pub subagents: bool,
-    /// CLI memory override set by a legacy compatibility flag.
-    pub memory_enabled_override: Option<bool>,
-    pub disable_web_search: bool,
-    /// Session-scoped `--todo-gate` override. Forces
-    /// `ReminderPolicy.todo_gate.enabled = true` for this session.
-    pub todo_gate: bool,
-    /// Session-scoped `--laziness-debug-log <path>` override. When set,
-    /// the Layer-3 classifier fires after every turn regardless of the
-    /// per-model enable gate, and the full outcome is appended to the
-    /// given JSONL file. Observation-only (no nudges). Prototype/eval
-    /// use only; not persisted to config.toml.
-    pub laziness_debug_log: Option<std::path::PathBuf>,
-    /// Storage mode override.
-    pub storage_mode: Option<String>,
     /// Whether this client will draw a status row, advertised as
     /// `legacy ext RPC` so the agent can skip an unpainted payload.
     pub status_line: bool,
@@ -147,21 +130,10 @@ pub struct ConnectFlags {
     pub fs_write: bool,
     /// Installer field for config.toml.
     pub installer: Option<String>,
-    /// Remote settings from early prefetch (used for memory config resolution).
-    pub remote_settings: Option<pi_shell::util::config::RemoteSettings>,
     /// Override the entire system prompt.
     pub system_prompt_override: Option<String>,
     /// Extra rules appended to the system prompt (from `--rules`).
     pub rules: Option<String>,
-    /// Override reasoning effort for all models.
-    pub reasoning_effort_override: Option<ReasoningEffort>,
-    /// CLI permission rules from --allow / --deny flags.
-    pub permission_rules: Vec<pi_workspace::permission::types::PermissionRule>,
-    /// Seed agent sessions with always-approve (YOLO) permission mode.
-    pub default_yolo_mode: bool,
-    /// Seed agent sessions with auto (classifier) permission mode.
-    /// Ignored when `default_yolo_mode` is true.
-    pub default_auto_mode: bool,
 }
 
 /// Connect to an agent: spawn, initialize, authenticate.
@@ -169,36 +141,10 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
     startup::enter(StartupPhase::ConfigLoad);
     let raw_config = pi_shell::config::load_effective_config()
         .map_err(|e| anyhow::anyhow!("Failed to load config: {}", e))?;
-    let mut agent_config = AgentConfig::new_from_toml_cfg(&raw_config)
-        .map_err(|e| anyhow::anyhow!("Failed to create agent config: {}", e))?;
-
-    agent_config.resolve_runtime_fields(&pi_shell::agent::config::RuntimeResolutionContext {
-        raw_config: &raw_config,
-        remote_settings: flags.remote_settings.as_ref(),
-        is_headless: false,
-        cli_subagents: Some(flags.subagents),
-        cli_web_search_model: None,
-        cli_session_summary_model: None,
-        memory_enabled_override: flags.memory_enabled_override,
-        disable_web_search: flags.disable_web_search,
-        todo_gate: flags.todo_gate,
-        laziness_debug_log: flags.laziness_debug_log.as_deref(),
-        storage_mode: flags.storage_mode.as_deref(),
-    });
-
-    // Permission mode seeds for every session this agent creates (CLI / config).
-    agent_config.default_yolo_mode = flags.default_yolo_mode;
-    agent_config.default_auto_mode = flags.default_auto_mode && !flags.default_yolo_mode;
-
-    if let Some(effort) = flags.reasoning_effort_override {
-        agent_config.reasoning_effort_override = Some(effort);
-    }
-    // Agent connect intentionally leaves hub URL unset; provider hub is
-    // WorkspaceStartArgs only.
-
-    if !flags.permission_rules.is_empty() {
-        agent_config.cli_agent_overrides.permission_rules = flags.permission_rules.clone();
-    }
+    // The agent reads its own config. The pager keeps only the login settings that
+    // `AuthManager` takes (`[grok_com_config]` or `[auth]`).
+    let grok_com_config = pi_shell::auth::GrokComConfig::from_toml(&raw_config)
+        .map_err(|e| anyhow::anyhow!("Failed to read the auth config: {}", e))?;
 
     apply_config_writes(&flags);
 
@@ -210,7 +156,7 @@ pub async fn connect(cancel: &CancellationToken, flags: ConnectFlags) -> Result<
         interactivity: Interactivity::Interactive,
     });
 
-    let spawned = spawn::spawn_agent_process(agent_config, cancel).await?;
+    let spawned = spawn::spawn_agent_process(grok_com_config, cancel).await?;
     let auth_manager = spawned.auth_manager.clone();
     let (backend, tx, rx) = (spawned.backend, spawned.tx, spawned.rx);
 

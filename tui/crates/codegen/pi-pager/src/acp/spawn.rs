@@ -21,7 +21,8 @@ use pi_acp_lib::{
 use crate::backend::Backend;
 use crate::backend::in_process::{self, InProcessPiRustBackend};
 use pi_shell::{
-    agent::config::Config as AgentConfig, auth::AuthManager, util::grok_home::grok_home,
+    auth::{AuthManager, GrokComConfig},
+    util::grok_home::grok_home,
 };
 
 /// Upper bound for the agent process to be stopped and reaped after cancel:
@@ -261,13 +262,10 @@ async fn stop_child(child: &mut tokio::process::Child, grace: Duration) -> StopO
 /// fields that expect it (voice), but pi login is not performed — LLM
 /// credentials live in the agent's own environment.
 pub async fn spawn_agent_process(
-    agent_config: AgentConfig,
+    grok_com_config: GrokComConfig,
     cancel: &CancellationToken,
 ) -> Result<AgentProcess> {
-    let auth_manager = std::sync::Arc::new(AuthManager::new(
-        &grok_home(),
-        agent_config.grok_com_config.clone(),
-    ));
+    let auth_manager = std::sync::Arc::new(AuthManager::new(&grok_home(), grok_com_config));
 
     let agent_cancel = cancel.child_token();
     let (acp_client, acp_agent) = acp_channels();

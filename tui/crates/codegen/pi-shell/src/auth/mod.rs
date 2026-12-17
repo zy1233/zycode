@@ -18,7 +18,7 @@ pub use config::{
     PreferredAuthMethod, is_pi_oauth2_issuer, pi_oauth2_issuer,
 };
 pub(crate) use config::{
-    force_login_team_from_env, force_login_team_from_requirements, resolve_force_login_team,
+    expand_auth_alias, force_login_team_from_env, force_login_team_from_requirements, resolve_force_login_team,
 };
 pub(crate) use external_auth::refresh_with_command;
 mod meta;

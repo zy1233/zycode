@@ -562,42 +562,15 @@ pub async fn run(args: PagerArgs) -> anyhow::Result<()> {
         env_hunk_tracker_mode.as_deref(),
         config_hunk_tracker_mode,
     );
-    let remote_permission_mode = remote_settings
-        .as_ref()
-        .and_then(|s| s.permission_mode.as_deref());
-    let launch_yolo = pi_shell::util::config::effective_yolo_for_launch(
-        args.yolo,
-        args.permission_mode_flag.as_deref(),
-        remote_permission_mode,
-    );
-    let launch_auto = agent_modes::launch_auto(
-        args.yolo,
-        args.permission_mode_flag.as_deref(),
-        remote_permission_mode,
-    );
     let mut connect_flags = crate::acp::ConnectFlags {
-        subagents: !args.no_subagents,
-        memory_enabled_override: args.memory_enabled_override(),
-        disable_web_search: args.disable_web_search,
-        todo_gate: args.todo_gate,
-        laziness_debug_log: None,
-        storage_mode: args.storage_mode.clone(),
         client_identifier: args.client_identifier.clone(),
         hunk_tracker_mode,
         terminal: args.terminal,
         fs_read: args.fs_read,
         fs_write: args.fs_write,
         installer: args.installer.clone(),
-        remote_settings: remote_settings.clone(),
         system_prompt_override: args.system_prompt_override.clone(),
         rules: args.rules.clone(),
-        reasoning_effort_override: args
-            .reasoning_effort
-            .as_deref()
-            .and_then(pi_shell::sampling::types::parse_canonical_effort_token),
-        permission_rules: cli::parse_permission_rules_lenient(&args.allow_rules, &args.deny_rules),
-        default_yolo_mode: launch_yolo.yolo,
-        default_auto_mode: launch_auto && !launch_yolo.yolo,
         status_line: false,
     };
     let mut config_watcher = crate::appearance::ConfigWatcher::start().await?;
@@ -1602,13 +1575,13 @@ mod tests {
         PagerArgs::try_parse_from(args)
     }
     #[test]
-    fn cli_hidden_memory_compat_flags_parse_and_collapse() {
+    fn cli_hidden_memory_compat_flags_parse() {
         let enabled = try_parse_pager(&["grok-pager", "--experimental-memory"]).unwrap();
-        assert_eq!(enabled.memory_enabled_override(), Some(true));
+        assert!(enabled.experimental_memory && !enabled.no_memory);
         let disabled = try_parse_pager(&["grok-pager", "--no-memory"]).unwrap();
-        assert_eq!(disabled.memory_enabled_override(), Some(false));
+        assert!(disabled.no_memory && !disabled.experimental_memory);
         let deferred = try_parse_pager(&["grok-pager"]).unwrap();
-        assert_eq!(deferred.memory_enabled_override(), None);
+        assert!(!deferred.experimental_memory && !deferred.no_memory);
     }
     #[test]
     fn cli_hidden_memory_compat_flags_conflict() {

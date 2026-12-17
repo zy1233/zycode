@@ -377,6 +377,12 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 
 每个批次都要降低 `graph.max_nodes`，并保持 `tui_pty` 全绿。
 
+**批次 1 的做法（用户，2026-12-17："先删旧代码"）。** `zycode-core` 与 `zycode-protocol` 里没有 `pi-agent` 的对应部分（插件、子 agent 定义、skills 发现、AGENTS.md 读取、`RepoDirChain`），所以批次 1 不是"换成"，而是分几个 PR 删掉 `zypi` 不再调用的旧代码，再把剩下仍在用的几个函数移进 `pi-workspace`，最后删掉 `pi-agent` 与 `pi-subagent-resolution`。`pi-sampling-types` 是 `zypi` 自己的聊天消息模型，留到最后单独一批。
+
+1. `zypi` 启动时不再建旧 agent 的配置，只读登录设置；`pi-pager` 不再依赖 `pi-agent`。
+2. 删 `pi-shell` 里旧 agent 的配置（`agent::config::Config` 与只有它用的代码）。
+3. 把 `RepoDirChain` 与两个项目目录检查移进 `pi-workspace`，删 `pi-agent`、`pi-subagent-resolution`，降低 `graph.max_nodes`。
+
 ### 6.5 Phase 3 退出门禁
 
 路线图 §5.2 的门禁照旧（`pi-pager` 单测、RM-6 `Lagged` 单测、Linux `tui_pty`、macOS PTY 冒烟、Windows ConPTY 冒烟与手工清单、`ExternalAcpBackend` 对 `pi-python` 的回归）。另加：

@@ -88,6 +88,50 @@ pub struct GrokComConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preferred_method: Option<PreferredAuthMethod>,
 }
+impl GrokComConfig {
+    /// Reads `[grok_com_config]` from a merged `config.toml`. `[auth]` is a short alias for it
+    /// (`[grok_com_config]` wins key by key). Then `oidc` and `oauth2` come from the environment
+    /// when the file sets neither. The agent `Config` reads the table in the same way.
+    pub fn from_toml(raw_config: &toml::Value) -> Result<Self, String> {
+        let expanded = expand_auth_alias(raw_config);
+        let mut config = match expanded.get("grok_com_config") {
+            Some(table) => table.clone().try_into::<Self>().map_err(|e| e.to_string())?,
+            None => Self::default(),
+        };
+        config.apply_env_fallbacks();
+        Ok(config)
+    }
+    /// Fills `oidc`, and then `oauth2`, from the environment when the config sets neither.
+    pub(crate) fn apply_env_fallbacks(&mut self) {
+        if self.oidc.is_none() {
+            self.oidc = OidcAuthConfig::from_env();
+        }
+        if self.oidc.is_none() && self.oauth2.is_none() {
+            self.oauth2 = OAuth2ProviderConfig::from_env();
+        }
+    }
+}
+/// If the TOML contains `[auth]`, copy its contents under `[grok_com_config]`.
+/// `[grok_com_config]` takes precedence if both are present (explicit wins).
+///
+/// This lets customers write the shorter `[auth.oidc]` instead of `[grok_com_config.oidc]`.
+pub(crate) fn expand_auth_alias(raw_config: &toml::Value) -> toml::Value {
+    let mut config = raw_config.clone();
+    if let toml::Value::Table(ref mut table) = config
+        && let Some(auth) = table.remove("auth")
+    {
+        if let Some(gcc) = table.get_mut("grok_com_config") {
+            if let (toml::Value::Table(gcc_table), toml::Value::Table(auth_table)) = (gcc, &auth) {
+                for (k, v) in auth_table {
+                    gcc_table.entry(k.clone()).or_insert(v.clone());
+                }
+            }
+        } else {
+            table.insert("grok_com_config".to_owned(), auth);
+        }
+    }
+    config
+}
 /// Team login restriction. TOML string or array; an empty array fails closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]

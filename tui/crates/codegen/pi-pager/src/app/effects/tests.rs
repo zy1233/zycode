@@ -1249,83 +1249,6 @@ async fn fetch_session_list_ignores_kind_facet_filter() {
     let _ = tasks.join_next().await;
     assert_eq!(*captured.lock().unwrap(), 1);
 }
-/// Verify that every profile name produced by `SessionFlags::agent_profile()`
-/// is a valid `BuiltinAgentName` that the shell can resolve.
-#[test]
-fn agent_profile_names_are_valid_builtins() {
-    use std::str::FromStr;
-    use pi_agent::config::BuiltinAgentName;
-    let test_cases: &[(SessionFlags, &str)] = &[
-        (
-            SessionFlags {
-                plan_mode: true,
-                subagents: true,
-                ask_user: false,
-                ..Default::default()
-            },
-            "grok-build-plan",
-        ),
-        (
-            SessionFlags {
-                plan_mode: true,
-                subagents: false,
-                ask_user: false,
-                ..Default::default()
-            },
-            "grok-build-plan-no-subagents",
-        ),
-        (
-            SessionFlags {
-                plan_mode: true,
-                subagents: true,
-                ask_user: true,
-                ..Default::default()
-            },
-            "grok-build-plan",
-        ),
-        (
-            SessionFlags {
-                plan_mode: true,
-                subagents: false,
-                ask_user: true,
-                ..Default::default()
-            },
-            "grok-build-plan-no-subagents",
-        ),
-        (
-            SessionFlags {
-                plan_mode: false,
-                subagents: false,
-                ask_user: true,
-                ..Default::default()
-            },
-            "grok-build-ask-user",
-        ),
-        (
-            SessionFlags {
-                plan_mode: false,
-                subagents: true,
-                ask_user: true,
-                ..Default::default()
-            },
-            "grok-build-ask-user",
-        ),
-    ];
-    for (flags, expected_name) in test_cases {
-        let profile = flags.agent_profile();
-        assert_eq!(
-                profile,
-                Some(*expected_name),
-                "flags {flags:?} should produce profile {expected_name:?}"
-            );
-        let builtin = BuiltinAgentName::from_str(expected_name);
-        assert!(
-                builtin.is_ok(),
-                "profile name {expected_name:?} is not a valid BuiltinAgentName: {:?}",
-                builtin.err()
-            );
-    }
-}
 /// Default flags produce no agent profile (uses grok-build default).
 #[test]
 fn default_flags_produce_no_profile() {
@@ -1575,25 +1498,6 @@ fn to_meta_yolo_suppresses_auto_mode() {
             meta["autoMode"], false,
             "yolo wins; autoMode must be explicitly false (not omitted)"
         );
-}
-/// Verify that each resolved profile name produces a valid
-/// `AgentDefinition` whose name matches the expected kebab-case string.
-#[test]
-fn agent_profile_definitions_have_correct_names() {
-    use std::str::FromStr;
-    use pi_agent::config::BuiltinAgentName;
-    for name in [
-        "grok-build-plan",
-        "grok-build-plan-no-subagents",
-        "grok-build-ask-user",
-    ] {
-        let builtin = BuiltinAgentName::from_str(name).unwrap();
-        let def = builtin.definition();
-        assert_eq!(
-                def.name, name,
-                "definition name should match the kebab-case profile name"
-            );
-    }
 }
 #[test]
 fn session_picker_summary_strips_skill_xml() {

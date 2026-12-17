@@ -1006,12 +1006,11 @@ pub(crate) async fn run(
     if let Some(ref agent) = args.agent {
         match super::cli::resolve_agent_arg(agent) {
             super::cli::ResolvedAgent::FilePath(path) => {
-                match pi_shell::agent::config::AgentDefinition::from_file(&path) {
-                    Ok(def) => app.agent_override = Some(def.to_json_value()),
-                    Err(e) => {
-                        tracing::warn!("--agent: failed to load agent file: {e}");
-                    }
-                }
+                // Agent definition files were read by the in-TUI agent, which is gone.
+                tracing::warn!(
+                    "--agent: agent definition files are not supported; ignored {}",
+                    path.display()
+                );
             }
             super::cli::ResolvedAgent::Name(name) => {
                 app.agent_override = Some(serde_json::Value::String(name));

@@ -506,15 +506,6 @@ fn strip_cur_dir(path: PathBuf) -> PathBuf {
         .collect()
 }
 impl PagerArgs {
-    pub(crate) fn memory_enabled_override(&self) -> Option<bool> {
-        if self.experimental_memory {
-            Some(true)
-        } else if self.no_memory {
-            Some(false)
-        } else {
-            None
-        }
-    }
     /// Parse CLI arguments without applying side effects.
     pub fn parse_cli() -> Self {
         let bin_name = std::env::args()
@@ -576,6 +567,10 @@ impl PagerArgs {
             .filter(|s| !s.is_empty())
     }
 }
+/// Every permission mode name that some agent once accepted (the in-TUI agent took all of them).
+/// A value here that `agent_modes` does not accept gets its own error message.
+const KNOWN_PERMISSION_MODES: &[&str] =
+    &["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"];
 /// `--permission-mode` value parser: only the values the agent can act on
 /// (`agent_modes::permission_mode_flag_values`).
 ///
@@ -590,7 +585,7 @@ pub(crate) fn parse_permission_mode_flag(value: &str) -> Result<String, String> 
         return Ok(value.to_string());
     }
     let valid = accepted.join(", ");
-    if pi_shell::agent::config::PermissionMode::VALID_VALUES.contains(&value) {
+    if KNOWN_PERMISSION_MODES.contains(&value) {
         Err(format!(
             "the agent does not act on `{value}`, so the flag would change nothing \
              (valid values: {valid})"
@@ -757,7 +752,7 @@ mod tests {
     #[test]
     fn permission_mode_flag_parser_follows_agent_modes() {
         let accepted = crate::app::agent_modes::permission_mode_flag_values();
-        for value in pi_shell::agent::config::PermissionMode::VALID_VALUES {
+        for value in KNOWN_PERMISSION_MODES {
             assert_eq!(
                 parse_permission_mode_flag(value).is_ok(),
                 accepted.contains(value),

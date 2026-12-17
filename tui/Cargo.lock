@@ -7761,7 +7761,6 @@ dependencies = [
  "parking_lot",
  "pi-acp-lib",
  "pi-active-sessions",
- "pi-agent",
  "pi-announcements",
  "pi-config",
  "pi-crash-handler",
