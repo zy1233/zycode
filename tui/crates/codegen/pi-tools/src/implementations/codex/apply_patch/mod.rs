@@ -12,14 +12,6 @@
 //! - [`parser`] — `parse_patch()`, `Hunk`, `UpdateFileChunk`.
 //! - [`seek_sequence`] — 4-tier fuzzy line matcher.
 
-pub mod apply;
-pub mod errors;
-pub mod parser;
-pub mod seek_sequence;
-pub mod tool;
+pub(crate) mod tool;
 
 // Re-exports for convenience.
-pub use apply::derive_new_contents;
-pub use errors::{ApplyPatchError, ParseError};
-pub use parser::{Hunk, ParsedPatch, UpdateFileChunk, parse_patch};
-pub use tool::{ApplyPatchInput, ApplyPatchTool};

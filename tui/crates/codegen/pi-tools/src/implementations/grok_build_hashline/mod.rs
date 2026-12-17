@@ -9,16 +9,4 @@
 //! `hashline_grep`) build on the reusable core this module provides (also
 //! used by the benchmark harness).
 
-pub mod anchor;
-pub mod benchmark;
-pub mod config;
-pub mod edit;
-pub mod grep;
-pub mod mutate;
-pub mod read_file;
-pub mod scheme;
-
-pub use config::HashlineSchemeParams;
-pub use edit::HashlineEditTool;
-pub use grep::HashlineGrepTool;
-pub use read_file::HashlineReadTool;
+pub(crate) mod edit;

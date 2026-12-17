@@ -7,9 +7,6 @@
 //! This module provides:
 //! - `ToolNamespace`, `ToolKind` — classification enums
 //! - `Reminder` — post-execution system reminders (per-tool + cross-cutting)
-use crate::types::output::ToolOutput;
-use crate::types::requirements::{Expr, ToolRequirement};
-use crate::types::resources::SharedResources;
 /// The toolset a tool belongs to.
 ///
 /// Serializes to snake_case (`grok_build`, `mcp`, …) for the
@@ -105,36 +102,4 @@ pub enum ToolKind {
     #[serde(other)]
     Other,
 }
-impl ToolKind {
-    /// Total number of `ToolKind` variants (powered by `strum::EnumCount`).
-    ///
-    /// Used by downstream compile-time assertions (e.g. `ALL_TOOL_KINDS` in
-    /// `capability.rs`) to catch missing variants when the enum grows.
-    pub const VARIANT_COUNT: usize = <Self as strum::EnumCount>::COUNT;
-    /// Stable snake_case key for this kind (the `tools.by_kind.<key>` template key).
-    pub fn as_key(self) -> &'static str {
-        self.into()
-    }
-}
-/// System reminders that fire after a tool call completes.
-///
-/// Implemented by:
-/// - **Per-tool reminders** on tool structs (e.g., `ReadFileTool`: empty
-///   file, offset past end).
-/// - **Cross-cutting reminders** on standalone structs (e.g.,
-///   `SkillDiscoveryReminder`) that react to any tool call.
-#[async_trait::async_trait]
-pub trait Reminder {
-    /// Requirements for this reminder to be active.
-    fn requires_expr(&self) -> Expr<ToolRequirement> {
-        Expr::True
-    }
-    /// Collect reminders after a tool execution completes.
-    async fn collect_reminders(
-        &self,
-        _resources: SharedResources,
-        _tool_output: &ToolOutput,
-    ) -> Vec<String> {
-        vec![]
-    }
-}
+impl ToolKind {}

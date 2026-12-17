@@ -4,4 +4,3 @@
 //! - Current behavior remains in `list_dir/mod.rs` (BFS budget rendering
 //!   + structured error variants).
 
-pub(crate) mod legacy_0_4_10;

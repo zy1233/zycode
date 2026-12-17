@@ -42,7 +42,7 @@ use pi_tool_types::TaskToolInput;
 use pi_tool_types::WaitTasksToolInput;
 /// Raw input for an MCP (Model Context Protocol) tool call.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct MCPToolInput {
+pub(crate) struct MCPToolInput {
     pub tool_name: String,
     pub tool_input: serde_json::Value,
 }
@@ -57,7 +57,7 @@ pub struct MCPToolInput {
 /// variant or returns an error.
 #[derive(Debug, Clone, Serialize, Deserialize, derive_more::TryInto, derive_more::From)]
 #[serde(tag = "variant")]
-pub enum ToolInput {
+pub(crate) enum ToolInput {
     ReadFile(ReadFileInput),
     SearchReplace(SearchReplaceInput),
     Bash(BashToolInput),
@@ -99,19 +99,7 @@ pub enum ToolInput {
     /// Dynamic input for runtime-registered tools (MCP, etc.)
     Dynamic(serde_json::Value),
 }
-impl ToolInput {
-    /// The real target tool for *meta-dispatch* tools whose wire `function.name`
-    /// is only the wrapper (`use_tool`), or `None` for
-    /// ordinary tools (already named by `function.name`). Single source of truth
-    /// for hook matching / telemetry; callers fall back to `function.name` on
-    /// `None`. Add any new dispatcher here.
-    pub fn dispatch_target_name(&self) -> Option<String> {
-        match self {
-            ToolInput::UseTool(input) => Some(input.tool_name.clone()),
-            _ => None,
-        }
-    }
-}
+impl ToolInput {}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,21 +111,6 @@ mod tests {
         let result: Result<ListDirInput, _> = input.try_into();
         assert!(result.is_ok());
         assert_eq!(result.unwrap().target_directory, "/tmp");
-    }
-    #[test]
-    fn dispatch_target_name_resolves_meta_dispatch_tools() {
-        let use_tool = ToolInput::UseTool(UseToolInput {
-            tool_name: "linear__save_issue".to_string(),
-            tool_input: serde_json::json!({}),
-        });
-        assert_eq!(
-            use_tool.dispatch_target_name().as_deref(),
-            Some("linear__save_issue")
-        );
-        let ordinary = ToolInput::ListDir(ListDirInput {
-            target_directory: "/tmp".to_string(),
-        });
-        assert_eq!(ordinary.dispatch_target_name(), None);
     }
     #[test]
     fn try_into_input_fails_for_mismatched_variant() {

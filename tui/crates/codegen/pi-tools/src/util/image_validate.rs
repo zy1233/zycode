@@ -84,11 +84,6 @@ pub fn validate_image_bytes_with(
     Ok((w, h, mime))
 }
 
-/// Default full-decode validation; catches magic-byte forgeries and
-/// CRC-corrupt PNGs.
-pub fn validate_image_bytes(bytes: &[u8]) -> Result<(u32, u32, &'static str), ImageValidateError> {
-    validate_image_bytes_with(bytes, true)
-}
 
 /// Unrestricted dimension probe — accepts any format the `image` crate
 /// can identify (TGA, ICO, PNM, HDR, Farbfeld, etc.). Inference-bound
@@ -121,7 +116,7 @@ pub fn validate_image_bytes_unrestricted(
 /// Assumes Huffman byte-stuffing; arithmetic-coded entropy data (T.81
 /// Annex D, which none of our decoders or the inference API accept) may
 /// be false-rejected.
-pub fn jpeg_reaches_eoi(bytes: &[u8]) -> bool {
+pub(crate) fn jpeg_reaches_eoi(bytes: &[u8]) -> bool {
     let n = bytes.len();
     if n < 2 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
         return false;
@@ -193,159 +188,15 @@ fn skip_segment(bytes: &[u8], at: usize) -> Option<usize> {
     (end <= bytes.len()).then_some(end)
 }
 
-/// Walk PNG chunks to an `IEND` chunk, verifying each chunk's CRC along
-/// the way (no pixel decode). This is exactly the inference API's
-/// per-request `validate_png_chunk_crcs` gate, so a pass here means the
-/// server's PNG validation passes too — and a reject here is never a
-/// false drop, because the server would reject the same bytes.
-pub fn png_structurally_valid(bytes: &[u8]) -> bool {
-    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    let n = bytes.len();
-    if !bytes.starts_with(PNG_SIG) {
-        return false;
-    }
-    let mut i = PNG_SIG.len();
-    // Each chunk: 4-byte length, 4-byte type, data, 4-byte CRC (over
-    // type + data).
-    while let Some(header) = bytes.get(i..i + 8) {
-        let len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
-        let is_iend = &header[4..8] == b"IEND";
-        let data_start = i + 8;
-        let Some(data_end) = data_start.checked_add(len) else {
-            return false;
-        };
-        let Some(end) = data_end.checked_add(4) else {
-            return false;
-        };
-        if end > n {
-            return false;
-        }
-        let expected = u32::from_be_bytes([
-            bytes[data_end],
-            bytes[data_end + 1],
-            bytes[data_end + 2],
-            bytes[data_end + 3],
-        ]);
-        let mut hasher = crc32fast::Hasher::new();
-        hasher.update(&bytes[i + 4..data_end]);
-        if hasher.finalize() != expected {
-            return false;
-        }
-        if is_iend {
-            return true;
-        }
-        i = end;
-    }
-    false
-}
 
-/// WebP: the RIFF header declares the total payload size at bytes 4..8;
-/// truncation leaves the buffer shorter than declared. An optional pad
-/// byte (odd riff size) and trailing garbage are tolerated.
-pub fn webp_riff_complete(bytes: &[u8]) -> bool {
-    let Some(header) = bytes.get(..12) else {
-        return false;
-    };
-    if &header[..4] != b"RIFF" || &header[8..12] != b"WEBP" {
-        return false;
-    }
-    let riff_size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
-    riff_size
-        .checked_add(8)
-        .is_some_and(|end| end <= bytes.len())
-}
 
-/// Structural validity walk for a known `format`. Formats without a
-/// dedicated walk return `true` — their decoders already reject
-/// truncation strictly.
-pub fn format_structurally_complete(format: ImageFormat, bytes: &[u8]) -> bool {
-    match format {
-        ImageFormat::Jpeg => jpeg_reaches_eoi(bytes),
-        ImageFormat::Png => png_structurally_valid(bytes),
-        ImageFormat::WebP => webp_riff_complete(bytes),
-        _ => true,
-    }
-}
 
-/// [`format_structurally_complete`] on the sniffed format; unsniffable
-/// bytes fail — the inference API rejects them regardless.
-pub fn image_structurally_complete(bytes: &[u8]) -> bool {
-    match image::guess_format(bytes) {
-        Ok(format) => format_structurally_complete(format, bytes),
-        Err(_) => false,
-    }
-}
 
-/// Decode-bomb guard: reject oversized inputs before full pixel decode.
-const MAX_TRANSCODE_DECODE_PIXELS: u64 = 16_000_000;
 
-/// Upscale tiny inputs so the PNG clears the backend `MIN_IMAGE_PIXELS`
-/// (512) floor; a native PNG below it is rejected, not upscaled, server-side.
-/// Matches the backend's `ICO_MIN_UPSCALE_DIMENSION`.
-const TRANSCODE_MIN_UPSCALE_SIDE: u32 = 128;
 
-/// Formats we re-encode as PNG before send. Engines only sample JPEG/PNG/WebP;
-/// the backend rejects GIF/BMP/TIFF (it transcodes ICO server-side, not these).
-fn is_client_transcode_format(format: ImageFormat) -> bool {
-    matches!(
-        format,
-        ImageFormat::Ico | ImageFormat::Gif | ImageFormat::Bmp | ImageFormat::Tiff
-    )
-}
 
-/// Whether `bytes` needs client-side PNG conversion (GIF/BMP/TIFF/ICO).
-/// Engine-native JPG/PNG/WebP return `false`.
-pub fn needs_endpoint_transcode(bytes: &[u8]) -> bool {
-    matches!(
-        image::guess_format(bytes),
-        Ok(fmt) if is_client_transcode_format(fmt)
-    )
-}
 
-/// Transcode ICO/GIF/BMP/TIFF to PNG. Returns `None` for already-native
-/// (JPG/PNG/WebP) or unrecognised input (caller keeps the original bytes);
-/// `Some(Err)` on decode failure. Tiny inputs are upscaled (see
-/// [`TRANSCODE_MIN_UPSCALE_SIDE`]).
-pub fn transcode_to_endpoint_png(bytes: &[u8]) -> Option<Result<Vec<u8>, ImageValidateError>> {
-    let format = image::guess_format(bytes).ok()?;
-    if !is_client_transcode_format(format) {
-        return None;
-    }
-    Some(decode_to_png(bytes, format))
-}
 
-fn decode_to_png(bytes: &[u8], format: ImageFormat) -> Result<Vec<u8>, ImageValidateError> {
-    // Probe dimensions from the header before decoding the full bitmap.
-    let (w, h) = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| classify_io_kind(e.kind(), e.to_string()))?
-        .into_dimensions()
-        .map_err(classify_image_error)?;
-    if (w as u64) * (h as u64) > MAX_TRANSCODE_DECODE_PIXELS {
-        return Err(ImageValidateError::Decode(format!(
-            "{format:?} {w}x{h} exceeds {MAX_TRANSCODE_DECODE_PIXELS} px decode limit"
-        )));
-    }
-    let mut img = image::load_from_memory(bytes).map_err(classify_image_error)?;
-    // Upscale the shorter side to TRANSCODE_MIN_UPSCALE_SIDE (aspect preserved),
-    // but only if the post-resize pixel count still fits the decode budget: a
-    // thin ultra-wide frame can pass the header check yet blow it after scaling.
-    let shortest = img.width().min(img.height());
-    if shortest > 0 && shortest < TRANSCODE_MIN_UPSCALE_SIDE {
-        let scale = TRANSCODE_MIN_UPSCALE_SIDE as f32 / shortest as f32;
-        let new_w = ((img.width() as f32 * scale).round() as u32).max(TRANSCODE_MIN_UPSCALE_SIDE);
-        let new_h = ((img.height() as f32 * scale).round() as u32).max(TRANSCODE_MIN_UPSCALE_SIDE);
-        let post_pixels = (new_w as u64).saturating_mul(new_h as u64);
-        if post_pixels <= MAX_TRANSCODE_DECODE_PIXELS {
-            img = img.resize_exact(new_w, new_h, image::imageops::FilterType::Lanczos3);
-        }
-        // else: keep original size rather than allocate an unbounded bitmap.
-    }
-    let mut out = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)
-        .map_err(classify_image_error)?;
-    Ok(out)
-}
 
 fn classify_image_error(e: ImageError) -> ImageValidateError {
     match &e {
@@ -418,28 +269,8 @@ mod tests {
         buf
     }
 
-    #[test]
-    fn valid_png_round_trips() {
-        let bytes = png_bytes(8, 4);
-        let (w, h, mime) = validate_image_bytes(&bytes).unwrap();
-        assert_eq!((w, h), (8, 4));
-        assert_eq!(mime, "image/png");
-    }
 
-    #[test]
-    fn valid_jpeg() {
-        let bytes = jpeg_bytes(16, 12);
-        let (w, h, mime) = validate_image_bytes(&bytes).unwrap();
-        assert_eq!((w, h), (16, 12));
-        assert_eq!(mime, "image/jpeg");
-    }
 
-    #[test]
-    fn valid_bmp() {
-        let bytes = bmp_bytes(5, 5);
-        let (_, _, mime) = validate_image_bytes(&bytes).unwrap();
-        assert_eq!(mime, "image/bmp");
-    }
 
     #[test]
     fn valid_gif() {
@@ -623,135 +454,13 @@ mod tests {
         assert_eq!(fmt, image::ImageFormat::Png);
     }
 
-    /// Engine-native formats must not be flagged for client-side PNG conversion.
-    #[test]
-    fn needs_endpoint_transcode_false_for_png_jpeg_webp() {
-        assert!(!needs_endpoint_transcode(&png_bytes(4, 4)));
-        assert!(!needs_endpoint_transcode(&jpeg_bytes(8, 8)));
-        use image::{DynamicImage, ImageBuffer, Rgba};
-        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
-            ImageBuffer::from_pixel(4, 4, Rgba([1u8, 2, 3, 4]));
-        let mut webp = Vec::new();
-        DynamicImage::ImageRgba8(img)
-            .write_to(
-                &mut std::io::Cursor::new(&mut webp),
-                image::ImageFormat::WebP,
-            )
-            .unwrap();
-        assert!(!needs_endpoint_transcode(&webp));
-        assert!(!needs_endpoint_transcode(b"not an image"));
-    }
 
-    /// GIF/BMP/TIFF/ICO need client-side PNG conversion.
-    #[test]
-    fn needs_endpoint_transcode_true_for_gif_bmp_tiff_ico() {
-        assert!(needs_endpoint_transcode(&gif_bytes(4, 4)));
-        assert!(needs_endpoint_transcode(&bmp_bytes(4, 4)));
-        let mut tiff = Vec::new();
-        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
-            ImageBuffer::from_pixel(4, 4, Rgba([1u8, 2, 3, 4]));
-        img.write_to(
-            &mut std::io::Cursor::new(&mut tiff),
-            image::ImageFormat::Tiff,
-        )
-        .unwrap();
-        assert!(needs_endpoint_transcode(&tiff));
-        assert!(needs_endpoint_transcode(&ico_with_png_frame()));
-    }
 
-    /// GIF/BMP/TIFF survive as real PNG bytes after client transcode.
-    #[test]
-    fn transcode_to_endpoint_png_converts_gif_bmp_tiff() {
-        for bytes in [gif_bytes(6, 4), bmp_bytes(5, 5)] {
-            let png = transcode_to_endpoint_png(&bytes)
-                .expect("must need transcode")
-                .expect("transcode succeeds");
-            let (w, h, mime) = validate_image_bytes(&png).unwrap();
-            assert_eq!(mime, "image/png");
-            assert!(w > 0 && h > 0);
-        }
-        assert!(
-            transcode_to_endpoint_png(&png_bytes(4, 4)).is_none(),
-            "PNG is already engine-native"
-        );
-    }
 
-    /// Tiny GIF must upscale so it clears the inference backend's 512-pixel floor after we PNG.
-    #[test]
-    fn transcode_to_endpoint_png_upscales_tiny_gif() {
-        let png = transcode_to_endpoint_png(&gif_bytes(16, 16))
-            .expect("needs transcode")
-            .expect("decode ok");
-        let (w, h, mime) = validate_image_bytes(&png).unwrap();
-        assert_eq!(mime, "image/png");
-        assert_eq!(
-            (w, h),
-            (TRANSCODE_MIN_UPSCALE_SIDE, TRANSCODE_MIN_UPSCALE_SIDE)
-        );
-        assert!(
-            (w as u64) * (h as u64) >= 512,
-            "must clear IC MIN_IMAGE_PIXELS=512, got {w}x{h}"
-        );
-    }
 
-    /// Already-large inputs are not upscaled further.
-    #[test]
-    fn transcode_to_endpoint_png_leaves_large_gif_dimensions() {
-        let png = transcode_to_endpoint_png(&gif_bytes(200, 150))
-            .expect("needs transcode")
-            .expect("decode ok");
-        let (w, h, _) = validate_image_bytes(&png).unwrap();
-        assert_eq!((w, h), (200, 150));
-    }
 
-    /// Extreme aspect ratio: header under the pixel budget, but favicon-style
-    /// upscale would exceed MAX_TRANSCODE_DECODE_PIXELS — must not resize.
-    #[test]
-    fn transcode_to_endpoint_png_skips_upscale_when_post_resize_exceeds_budget() {
-        // 8000×2 = 16_000 px (under 16M). Short side 2 needs ×64 → 512_000×128 =
-        // 65_536_000 px (> 16M). Upscale must be skipped.
-        let png = transcode_to_endpoint_png(&bmp_bytes(8000, 2))
-            .expect("needs transcode")
-            .expect("decode ok");
-        let (w, h, mime) = validate_image_bytes(&png).unwrap();
-        assert_eq!(mime, "image/png");
-        assert_eq!(
-            (w, h),
-            (8000, 2),
-            "must keep original size when upscale would OOM"
-        );
-    }
 
-    /// ICO still transcodes to PNG through the general path.
-    #[test]
-    fn transcode_to_endpoint_png_handles_ico() {
-        let ico = ico_with_png_frame();
-        let png = transcode_to_endpoint_png(&ico)
-            .expect("needs transcode")
-            .expect("decode ok");
-        let (_, _, mime) = validate_image_bytes(&png).unwrap();
-        assert_eq!(mime, "image/png");
-    }
 
-    /// Corrupt GIF must surface as an error, not as `None` (caller would otherwise
-    /// pass the broken bytes through and trip the inference backend with a 400).
-    #[test]
-    fn transcode_to_endpoint_png_corrupt_gif_is_err_not_none() {
-        let mut gif = gif_bytes(8, 8);
-        // Truncate past the header so guess_format still says Gif but decode fails.
-        gif.truncate(20.min(gif.len()));
-        if !matches!(image::guess_format(&gif), Ok(ImageFormat::Gif)) {
-            // If truncation lost the magic, keep GIF89a so we still enter the GIF arm.
-            let mut with_magic = b"GIF89a".to_vec();
-            with_magic.extend_from_slice(&gif);
-            gif = with_magic;
-        }
-        let result = transcode_to_endpoint_png(&gif);
-        assert!(
-            matches!(result, Some(Err(_))),
-            "corrupt GIF must be Some(Err), got {result:?}"
-        );
-    }
 
     // ─── jpeg_reaches_eoi / png_structurally_valid structural walks ─────────
 
@@ -885,63 +594,8 @@ mod tests {
         assert!(!jpeg_reaches_eoi(&full[..cut]));
     }
 
-    #[test]
-    fn webp_riff_complete_valid_true_truncated_false() {
-        use image::{DynamicImage, ImageBuffer, Rgba};
-        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
-            ImageBuffer::from_pixel(16, 16, Rgba([5u8, 6, 7, 255]));
-        let mut webp = Vec::new();
-        DynamicImage::ImageRgba8(img)
-            .write_to(
-                &mut std::io::Cursor::new(&mut webp),
-                image::ImageFormat::WebP,
-            )
-            .unwrap();
-        assert!(webp_riff_complete(&webp));
-        // Trailing garbage after the declared size is tolerated.
-        let mut padded = webp.clone();
-        padded.extend_from_slice(b"trailer");
-        assert!(webp_riff_complete(&padded));
-        let mut t = webp.clone();
-        t.truncate(t.len() / 2);
-        assert!(!webp_riff_complete(&t));
-        assert!(!webp_riff_complete(b"RIFF"));
-        assert!(!webp_riff_complete(b"not a webp at all"));
-        assert!(format_structurally_complete(ImageFormat::WebP, &webp));
-        t.truncate(12);
-        assert!(!format_structurally_complete(ImageFormat::WebP, &t));
-    }
 
-    #[test]
-    fn png_structurally_valid_valid_true_truncated_false() {
-        let png = png_bytes(32, 32);
-        assert!(png_structurally_valid(&png));
-        let mut t = png.clone();
-        t.truncate(t.len() / 2);
-        assert!(!png_structurally_valid(&t));
-        // Cutting inside the IEND trailer itself.
-        let mut t2 = png.clone();
-        t2.truncate(png.len() - 2);
-        assert!(!png_structurally_valid(&t2));
-        assert!(!png_structurally_valid(&[]));
-    }
 
-    /// The server verifies every chunk CRC per request; a bit-flipped but
-    /// well-terminated PNG 400s there, so the walk must reject it too.
-    #[test]
-    fn png_structurally_valid_rejects_corrupt_crc() {
-        let png = png_bytes(32, 32);
-        // Flip one byte inside the IDAT payload (past sig + IHDR chunk and
-        // the IDAT header, before the trailing IEND + CRCs).
-        let mut corrupt = png.clone();
-        let idat = corrupt
-            .windows(4)
-            .position(|w| w == b"IDAT")
-            .expect("IDAT present");
-        corrupt[idat + 6] ^= 0xFF;
-        assert!(!png_structurally_valid(&corrupt));
-        assert!(png_structurally_valid(&png));
-    }
 
     /// Stray non-FF bytes between marker segments (broken EXIF/APPn
     /// writers): every decoder in the accept chain skips them, so the walk
@@ -982,33 +636,7 @@ mod tests {
         assert!(jpeg_reaches_eoi(&stuffed));
     }
 
-    #[test]
-    fn image_structurally_complete_dispatches_by_format() {
-        assert!(image_structurally_complete(&noisy_jpeg(16, 16)));
-        assert!(image_structurally_complete(&png_bytes(8, 8)));
-        let mut t = noisy_jpeg(64, 64);
-        t.truncate(t.len() / 2);
-        assert!(!image_structurally_complete(&t));
-        // Formats without a walk (strict decoders) pass through.
-        assert!(image_structurally_complete(&gif_bytes(4, 4)));
-        // Unsniffable bytes fail.
-        assert!(!image_structurally_complete(b"plain text"));
-    }
 
-    /// The seam the session pipeline relies on: full-decode validation must
-    /// reject a truncated JPEG even though the pixel decode succeeds.
-    #[test]
-    fn validate_image_bytes_rejects_truncated_jpeg() {
-        let mut t = noisy_jpeg(128, 96);
-        t.truncate(t.len() / 2);
-        let err = validate_image_bytes(&t).unwrap_err();
-        assert!(
-            matches!(err, ImageValidateError::Truncated),
-            "expected Truncated, got: {err:?}"
-        );
-        // Header-only probing stays permissive (used by non-inference paths).
-        assert!(validate_image_bytes_with(&t, false).is_ok());
-    }
 
     /// Pin every `Display` string so a future `#[error("...")]` typo is caught.
     #[test]

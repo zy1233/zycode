@@ -111,16 +111,6 @@ impl CompatCell {
         self.remote_key
     }
 
-    /// Whether Grok currently implements this compatibility surface.
-    ///
-    /// Codex non-session cells remain reserved in the registry so their config
-    /// shape is stable, but runtime discovery does not consume them.
-    pub const fn is_runtime_supported(self) -> bool {
-        match self.vendor {
-            CompatVendor::Cursor | CompatVendor::Claude => true,
-            CompatVendor::Codex => matches!(self.surface, CompatSurface::Sessions),
-        }
-    }
 }
 
 pub const COMPAT_CELLS: [CompatCell; 18] = [
@@ -357,252 +347,23 @@ impl CompatConfig {
         }
     }
 
-    /// Config directories that may contain `skills/` subdirectories, in
-    /// priority order. `.grok` and `.agents` are always included; `.claude`
-    /// and `.cursor` are gated on their respective `skills` cell.
-    ///
-    /// Replaces the hard-coded `[".grok", ".agents", ".claude", ".cursor"]`
-    /// in `collect_skill_config_dirs`. When all cells are on, the returned
-    /// list is identical to the historical constant.
-    pub fn skill_config_dirs(&self) -> Vec<&'static str> {
-        let mut dirs = vec![".grok", ".agents"];
-        if self.claude.skills {
-            dirs.push(".claude");
-        }
-        if self.cursor.skills {
-            dirs.push(".cursor");
-        }
-        dirs
-    }
 
-    /// Subdirectories scanned for `*.md` rules files. `.grok/rules` is always
-    /// included; `.claude/rules` and `.cursor/rules` are gated on their
-    /// respective `rules` cell.
-    ///
-    /// Replaces the hard-coded `RULES_DIRS` constant. When all cells are on,
-    /// the returned list is identical.
-    pub fn rules_dirs(&self) -> Vec<&'static str> {
-        let mut dirs = vec![".grok/rules"];
-        if self.claude.rules {
-            dirs.push(".claude/rules");
-        }
-        if self.cursor.rules {
-            dirs.push(".cursor/rules");
-        }
-        dirs
-    }
 
-    /// Filenames (and relative paths) recognized as project-instruction files.
-    /// The generic names are always included; the `.claude/`-prefixed entries
-    /// are gated on `claude.agents`.
-    ///
-    /// Replaces the hard-coded `AGENT_FILENAMES` constant. When `claude.agents`
-    /// is on, the returned list is identical (same order).
-    pub fn agent_filenames(&self) -> Vec<&'static str> {
-        let mut names = vec![
-            "Agents.md",
-            "Claude.md",
-            "CLAUDE.md",
-            "CLAUDE.local.md",
-            "AGENT.md",
-            "AGENTS.md",
-        ];
-        if self.claude.agents {
-            names.push(".claude/CLAUDE.md");
-            names.push(".claude/CLAUDE.local.md");
-        }
-        names
-    }
 
-    /// Home-level vendor directories scanned for AGENTS.md / rules files
-    /// (e.g. `~/.claude`, `~/.cursor`). `.claude` is gated on `claude.agents`
-    /// and `.cursor` on `cursor.agents`.
-    ///
-    /// Replaces the hard-coded `[".claude", ".cursor"]` home scan. When both
-    /// cells are on, the returned list is identical (same order).
-    pub fn agents_home_dirs(&self) -> Vec<&'static str> {
-        let mut dirs = Vec::new();
-        if self.claude.agents {
-            dirs.push(".claude");
-        }
-        if self.cursor.agents {
-            dirs.push(".cursor");
-        }
-        dirs
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn registry_and_defaults_cover_every_cell() {
-        use CompatRemoteKey::*;
 
-        assert_eq!(
-            COMPAT_CELLS.map(|cell| {
-                (
-                    cell.vendor().as_str(),
-                    cell.surface().as_str(),
-                    cell.remote_key(),
-                )
-            }),
-            [
-                ("cursor", "skills", Some(CursorSkills)),
-                ("cursor", "rules", Some(CursorRules)),
-                ("cursor", "agents", Some(CursorAgents)),
-                ("cursor", "mcps", Some(CursorMcps)),
-                ("cursor", "hooks", Some(CursorHooks)),
-                ("cursor", "sessions", Some(CursorSessions)),
-                ("claude", "skills", Some(ClaudeSkills)),
-                ("claude", "rules", Some(ClaudeRules)),
-                ("claude", "agents", Some(ClaudeAgents)),
-                ("claude", "mcps", Some(ClaudeMcps)),
-                ("claude", "hooks", Some(ClaudeHooks)),
-                ("claude", "sessions", Some(ClaudeSessions)),
-                ("codex", "skills", None),
-                ("codex", "rules", None),
-                ("codex", "agents", None),
-                ("codex", "mcps", None),
-                ("codex", "hooks", None),
-                ("codex", "sessions", Some(CodexSessions)),
-            ]
-        );
 
-        let defaults = CompatConfig::default();
-        for cell in COMPAT_CELLS {
-            assert!(
-                defaults.value(cell),
-                "{}.{}",
-                cell.vendor().as_str(),
-                cell.surface().as_str()
-            );
-        }
-        for vendor in [defaults.cursor, defaults.claude, defaults.codex] {
-            assert!(vendor.skills && vendor.rules && vendor.agents);
-            assert!(vendor.mcps && vendor.hooks);
-            assert!(vendor.sessions);
-        }
 
-        assert_eq!(
-            COMPAT_CELLS
-                .into_iter()
-                .filter(|cell| cell.is_runtime_supported())
-                .map(|cell| (cell.vendor().as_str(), cell.surface().as_str()))
-                .collect::<Vec<_>>(),
-            [
-                ("cursor", "skills"),
-                ("cursor", "rules"),
-                ("cursor", "agents"),
-                ("cursor", "mcps"),
-                ("cursor", "hooks"),
-                ("cursor", "sessions"),
-                ("claude", "skills"),
-                ("claude", "rules"),
-                ("claude", "agents"),
-                ("claude", "mcps"),
-                ("claude", "hooks"),
-                ("claude", "sessions"),
-                ("codex", "sessions"),
-            ]
-        );
-    }
 
-    #[test]
-    fn skill_config_dirs_all_on_matches_legacy_constant() {
-        // Historical constant was `[".grok", ".agents", ".claude", ".cursor"]`.
-        assert_eq!(
-            CompatConfig::default().skill_config_dirs(),
-            vec![".grok", ".agents", ".claude", ".cursor"]
-        );
-    }
 
-    #[test]
-    fn skill_config_dirs_gates_each_vendor() {
-        let mut c = CompatConfig::default();
-        c.cursor.skills = false;
-        assert_eq!(c.skill_config_dirs(), vec![".grok", ".agents", ".claude"]);
 
-        c.claude.skills = false;
-        assert_eq!(c.skill_config_dirs(), vec![".grok", ".agents"]);
 
-        // Only the `cursor` cell on (`claude` off): `cursor` still appended last.
-        let mut c2 = CompatConfig::default();
-        c2.claude.skills = false;
-        assert_eq!(c2.skill_config_dirs(), vec![".grok", ".agents", ".cursor"]);
-    }
 
-    #[test]
-    fn rules_dirs_all_on_matches_legacy_constant() {
-        // Historical `RULES_DIRS` was `[".grok/rules", ".claude/rules", ".cursor/rules"]`.
-        assert_eq!(
-            CompatConfig::default().rules_dirs(),
-            vec![".grok/rules", ".claude/rules", ".cursor/rules"]
-        );
-    }
-
-    #[test]
-    fn rules_dirs_gates_each_vendor() {
-        let mut c = CompatConfig::default();
-        c.cursor.rules = false;
-        assert_eq!(c.rules_dirs(), vec![".grok/rules", ".claude/rules"]);
-        c.claude.rules = false;
-        assert_eq!(c.rules_dirs(), vec![".grok/rules"]);
-    }
-
-    #[test]
-    fn agent_filenames_all_on_matches_legacy_constant() {
-        // Historical `AGENT_FILENAMES`.
-        assert_eq!(
-            CompatConfig::default().agent_filenames(),
-            vec![
-                "Agents.md",
-                "Claude.md",
-                "CLAUDE.md",
-                "CLAUDE.local.md",
-                "AGENT.md",
-                "AGENTS.md",
-                ".claude/CLAUDE.md",
-                ".claude/CLAUDE.local.md",
-            ]
-        );
-    }
-
-    #[test]
-    fn agent_filenames_drops_claude_subdir_when_off() {
-        let mut c = CompatConfig::default();
-        c.claude.agents = false;
-        assert_eq!(
-            c.agent_filenames(),
-            vec![
-                "Agents.md",
-                "Claude.md",
-                "CLAUDE.md",
-                "CLAUDE.local.md",
-                "AGENT.md",
-                "AGENTS.md",
-            ]
-        );
-    }
-
-    #[test]
-    fn agents_home_dirs_all_on_matches_legacy_constant() {
-        // Historical home scan was `[".claude", ".cursor"]`.
-        assert_eq!(
-            CompatConfig::default().agents_home_dirs(),
-            vec![".claude", ".cursor"]
-        );
-    }
-
-    #[test]
-    fn agents_home_dirs_gates_each_vendor() {
-        let mut c = CompatConfig::default();
-        c.claude.agents = false;
-        assert_eq!(c.agents_home_dirs(), vec![".cursor"]);
-        c.cursor.agents = false;
-        assert!(c.agents_home_dirs().is_empty());
-    }
 
     #[test]
     fn toml_struct_deserializes_partial_cells() {

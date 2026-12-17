@@ -11,12 +11,7 @@
 //! All three crates import these types from `pi-tools`.
 
 use std::collections::HashMap;
-
-use educe::Educe;
 use indexmap::IndexMap;
-use tokio::sync::{mpsc, oneshot};
-
-use super::Question;
 use crate::register_resource;
 
 // ── ACP wire-format types ────────────────────────────────────────────────
@@ -47,18 +42,6 @@ pub enum AskUserQuestionMode {
     Plan,
 }
 
-/// ACP `ext_method` request payload (shell coordinator sends to client/pager).
-///
-/// Serialized as `camelCase` for the ACP JSON-RPC wire format.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AskUserQuestionExtRequest {
-    pub session_id: String,
-    pub tool_call_id: String,
-    pub questions: Vec<Question>,
-    /// Controls whether the client shows plan-mode-only actions.
-    pub mode: AskUserQuestionMode,
-}
 
 /// Accepts both `"value"` (old wire format) and `["value"]` (new wire format)
 /// for each answer entry, normalizing strings into single-element vectors.
@@ -122,113 +105,18 @@ pub enum AskUserQuestionExtResponse {
 
 // ── In-process types (coordinator <-> tool) ──────────────────────────────
 
-/// In-process result: coordinator -> tool.
-///
-/// Uses `Result` so the tool can distinguish user actions from infrastructure
-/// failures:
-/// - `Ok(UserQuestionResponse)` for all 4 user paths (accepted, chat, skip, cancel).
-/// - `Err(UserQuestionError)` for transport failures or malformed responses.
-pub type UserQuestionResult = Result<UserQuestionResponse, UserQuestionError>;
 
-/// Successful user response (all 4 user paths).
-///
-/// Every variant here produces `Ok(UserAnswered { message })` at the tool
-/// level with `ToolCall` status `Completed`.
-#[derive(Debug, Clone)]
-pub enum UserQuestionResponse {
-    /// User accepted and submitted answers (Path A).
-    Accepted {
-        /// See `AskUserQuestionExtResponse::Accepted::answers`.
-        answers: IndexMap<String, Vec<String>>,
-        annotations: Option<HashMap<String, QuestionAnnotation>>,
-    },
-    /// User chose "Chat about this" (Path B, plan mode only).
-    /// Carries the original questions so the formatter can iterate all of them.
-    ChatAboutThis {
-        questions: Vec<Question>,
-        partial_answers: HashMap<String, String>,
-    },
-    /// User chose "Skip interview" (Path C, plan mode only).
-    /// Carries the original questions so the formatter can iterate all of them.
-    SkipInterview {
-        questions: Vec<Question>,
-        partial_answers: HashMap<String, String>,
-    },
-    /// User explicitly dismissed (Esc). NOT an error.
-    Cancelled,
-}
 
-/// Infrastructure failure (NOT a user action).
-///
-/// These produce `Err(ToolError::ExecutionError { .. })` at the tool level
-/// with `ToolCall` status `Failed`.
-#[derive(Debug, Clone)]
-pub enum UserQuestionError {
-    /// ACP `ext_method` call failed (client disconnect, timeout, etc.).
-    TransportError(String),
-    /// Client returned JSON that could not be deserialized into
-    /// `AskUserQuestionExtResponse`.
-    MalformedResponse(String),
-}
 
-/// In-process request: tool -> coordinator (carries oneshot for reply).
-///
-/// Sent over the `mpsc` channel. The coordinator receives this, performs the
-/// ACP `ext_method` round-trip, and sends the result back on `result_tx`.
-#[derive(Educe)]
-#[educe(Debug)]
-pub struct UserQuestionRequest {
-    pub tool_call_id: String,
-    pub questions: Vec<Question>,
-    #[educe(Debug(ignore))]
-    pub result_tx: oneshot::Sender<UserQuestionResult>,
-}
 
 // ── Resource type ────────────────────────────────────────────────────────
 
-/// Resource: `mpsc` sender injected into `SharedResources`.
-///
-/// Same injection pattern as `SubagentEventSender`. Cloned into each
-/// session so that any `AskUserQuestionTool` invocation can emit a
-/// `UserQuestionRequest` to the session's coordinator.
-#[derive(Clone, Educe)]
-#[educe(Debug)]
-pub struct UserQuestionSender(
-    #[educe(Debug(ignore))] pub mpsc::UnboundedSender<UserQuestionRequest>,
-);
 
 register_resource!("grok_build", "UserQuestionSender", UserQuestionSender);
 
 // ── Conversion helper ────────────────────────────────────────────────────
 
-impl AskUserQuestionExtResponse {
-    /// Convert the wire-format ACP response into the in-process response type.
-    ///
-    /// Called by the shell coordinator after deserializing the client's JSON.
-    /// The `questions` parameter carries the original question list so that
-    /// `ChatAboutThis` and `SkipInterview` responses can iterate all questions
-    /// (answered and unanswered) when formatting the tool result.
-    pub fn into_response(self, questions: Vec<Question>) -> UserQuestionResponse {
-        match self {
-            Self::Accepted {
-                answers,
-                annotations,
-            } => UserQuestionResponse::Accepted {
-                answers,
-                annotations,
-            },
-            Self::ChatAboutThis { partial_answers } => UserQuestionResponse::ChatAboutThis {
-                questions,
-                partial_answers,
-            },
-            Self::SkipInterview { partial_answers } => UserQuestionResponse::SkipInterview {
-                questions,
-                partial_answers,
-            },
-            Self::Cancelled => UserQuestionResponse::Cancelled,
-        }
-    }
-}
+impl AskUserQuestionExtResponse {}
 
 // ── Tests ────────────────────────────────────────────────────────────────
 
@@ -238,48 +126,6 @@ mod tests {
 
     // -- Helpers --
 
-    fn sample_questions() -> Vec<Question> {
-        vec![
-            Question {
-                question: "Which database?".to_string(),
-                options: vec![
-                    super::super::QuestionOption {
-                        label: "Redis".to_string(),
-                        description: "In-memory store".to_string(),
-                        preview: Some("<div>redis preview</div>".to_string()),
-                        id: None,
-                    },
-                    super::super::QuestionOption {
-                        label: "Postgres".to_string(),
-                        description: "Relational DB".to_string(),
-                        preview: None,
-                        id: None,
-                    },
-                ],
-                multi_select: None,
-                id: None,
-            },
-            Question {
-                question: "Which framework?".to_string(),
-                options: vec![
-                    super::super::QuestionOption {
-                        label: "React".to_string(),
-                        description: "UI library".to_string(),
-                        preview: None,
-                        id: None,
-                    },
-                    super::super::QuestionOption {
-                        label: "Vue".to_string(),
-                        description: "Progressive framework".to_string(),
-                        preview: None,
-                        id: None,
-                    },
-                ],
-                multi_select: None,
-                id: None,
-            },
-        ]
-    }
 
     // -- AskUserQuestionMode serde --
 
@@ -306,36 +152,7 @@ mod tests {
 
     // -- AskUserQuestionExtRequest serde --
 
-    #[test]
-    fn ext_request_serializes_camel_case() {
-        let req = AskUserQuestionExtRequest {
-            session_id: "sess-1".to_string(),
-            tool_call_id: "tc-1".to_string(),
-            questions: vec![],
-            mode: AskUserQuestionMode::Plan,
-        };
-        let json = serde_json::to_value(&req).unwrap();
-        // camelCase field names
-        assert!(json.get("sessionId").is_some());
-        assert!(json.get("toolCallId").is_some());
-        assert_eq!(json["mode"], "plan");
-    }
 
-    #[test]
-    fn ext_request_round_trips() {
-        let req = AskUserQuestionExtRequest {
-            session_id: "sess-1".to_string(),
-            tool_call_id: "tc-1".to_string(),
-            questions: sample_questions(),
-            mode: AskUserQuestionMode::Default,
-        };
-        let json = serde_json::to_string(&req).unwrap();
-        let back: AskUserQuestionExtRequest = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.session_id, "sess-1");
-        assert_eq!(back.tool_call_id, "tc-1");
-        assert_eq!(back.questions.len(), 2);
-        assert_eq!(back.mode, AskUserQuestionMode::Default);
-    }
 
     // -- AskUserQuestionExtResponse serde --
 
@@ -450,89 +267,9 @@ mod tests {
 
     // -- into_response conversion --
 
-    #[test]
-    fn into_response_accepted() {
-        let mut answers = IndexMap::new();
-        answers.insert("Which database?".to_string(), vec!["Redis".to_string()]);
 
-        let mut annotations = HashMap::new();
-        annotations.insert(
-            "Which database?".to_string(),
-            QuestionAnnotation {
-                preview: Some("preview".to_string()),
-                notes: Some("my notes".to_string()),
-            },
-        );
 
-        let ext = AskUserQuestionExtResponse::Accepted {
-            answers: answers.clone(),
-            annotations: Some(annotations),
-        };
-        let resp = ext.into_response(sample_questions());
 
-        match resp {
-            UserQuestionResponse::Accepted {
-                answers: a,
-                annotations: ann,
-            } => {
-                assert_eq!(a, answers);
-                assert!(ann.is_some());
-                let ann = ann.unwrap();
-                assert!(ann.contains_key("Which database?"));
-            }
-            other => panic!("Expected Accepted, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn into_response_chat_about_this_carries_questions() {
-        let mut partial = HashMap::new();
-        partial.insert("Which database?".to_string(), "Redis".to_string());
-
-        let questions = sample_questions();
-        let ext = AskUserQuestionExtResponse::ChatAboutThis {
-            partial_answers: partial.clone(),
-        };
-        let resp = ext.into_response(questions.clone());
-
-        match resp {
-            UserQuestionResponse::ChatAboutThis {
-                questions: q,
-                partial_answers: p,
-            } => {
-                assert_eq!(q.len(), questions.len());
-                assert_eq!(p, partial);
-            }
-            other => panic!("Expected ChatAboutThis, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn into_response_skip_interview_carries_questions() {
-        let questions = sample_questions();
-        let ext = AskUserQuestionExtResponse::SkipInterview {
-            partial_answers: HashMap::new(),
-        };
-        let resp = ext.into_response(questions.clone());
-
-        match resp {
-            UserQuestionResponse::SkipInterview {
-                questions: q,
-                partial_answers: p,
-            } => {
-                assert_eq!(q.len(), questions.len());
-                assert!(p.is_empty());
-            }
-            other => panic!("Expected SkipInterview, got {:?}", other),
-        }
-    }
-
-    #[test]
-    fn into_response_cancelled() {
-        let ext = AskUserQuestionExtResponse::Cancelled;
-        let resp = ext.into_response(sample_questions());
-        assert!(matches!(resp, UserQuestionResponse::Cancelled));
-    }
 
     // -- QuestionAnnotation serde --
 

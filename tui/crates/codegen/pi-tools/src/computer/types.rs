@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
-    sync::Arc,
+    path::PathBuf,
     time::Duration,
 };
 
@@ -25,17 +24,7 @@ impl ComputerError {
         Self::IOError(msg.into(), None)
     }
 
-    pub fn io_with_kind(msg: impl Into<String>, kind: std::io::ErrorKind) -> Self {
-        Self::IOError(msg.into(), Some(kind))
-    }
 
-    /// Returns the underlying `io::ErrorKind` or `None`
-    pub fn io_error_kind(&self) -> Option<std::io::ErrorKind> {
-        match self {
-            Self::IOError(_, kind) => *kind,
-            _ => None,
-        }
-    }
 }
 
 impl From<std::io::Error> for ComputerError {
@@ -48,30 +37,6 @@ impl From<std::io::Error> for ComputerError {
 // File system trait
 // ============================================================================
 
-#[async_trait::async_trait]
-pub trait AsyncFileSystem: Send + Sync {
-    async fn read_file(&self, path: &Path) -> Result<Vec<u8>, ComputerError>;
-
-    async fn write_file(&self, path: &Path, data: &[u8]) -> Result<(), ComputerError>;
-
-    async fn delete_file(&self, path: &Path) -> Result<(), ComputerError>;
-
-    /// Whether `path` exists as a readable regular file, without reading
-    /// its contents. `Ok(false)` means a definitive not-found; other probe
-    /// failures surface as `Err`.
-    ///
-    /// The default errs with `ErrorKind::Unsupported` — callers must treat
-    /// `Err` as "unknown" and fail closed. Backends opt in by overriding
-    /// with a cheap stat/lookup; a full-content read is never an acceptable
-    /// probe (the target may be arbitrarily large or remote).
-    async fn file_exists(&self, path: &Path) -> Result<bool, ComputerError> {
-        let _ = path;
-        Err(ComputerError::io_with_kind(
-            "file_exists is not supported by this backend",
-            std::io::ErrorKind::Unsupported,
-        ))
-    }
-}
 
 // ============================================================================
 // Terminal types
@@ -248,33 +213,9 @@ pub struct TaskSnapshot {
 }
 
 impl TaskSnapshot {
-    /// Calculate duration in seconds.
-    /// If task is still running, returns time since start.
-    pub fn duration_secs(&self) -> f64 {
-        let end = self.end_time.unwrap_or_else(std::time::SystemTime::now);
-        end.duration_since(self.start_time)
-            .map(|d| d.as_secs_f64())
-            .unwrap_or(0.0)
-    }
 
-    /// True iff the task has NOT yet completed — covers bash AND
-    /// monitor task kinds (the `kind` field doesn't change this
-    /// predicate; the runtime turn-end TodoGate counts both as
-    /// backing work).
-    pub fn is_outstanding(&self) -> bool {
-        !self.completed
-    }
 
-    /// The output on hand, and the size of the output it came from. Readers
-    /// take the size from here so the "not tracked" case is handled once.
-    pub fn output_view(&self) -> crate::util::truncate::PartialOutput<'_> {
-        crate::util::truncate::PartialOutput::part_of(&self.output, self.output_total_bytes)
-    }
 
-    /// Incomplete and backgrounded — tray/`tasks_snapshot` predicate (not FG in-flight).
-    pub fn is_outstanding_background(&self) -> bool {
-        !self.completed && self.is_backgrounded
-    }
 
     /// True when a TaskCompleted auto-wake would be redundant.
     pub fn is_auto_wake_suppressed(&self) -> bool {
@@ -394,8 +335,7 @@ pub trait TerminalBackend: Send + Sync {
         _new_owner_session_id: &str,
         _new_handle: crate::notification::types::ToolNotificationHandle,
         _backend_weak: std::sync::Weak<dyn TerminalBackend>,
-    ) {
-    }
+    ) {}
 
     /// Move a foreground command to background by tool_call_id.
     /// The process keeps running but the foreground waiter is unblocked.
@@ -441,89 +381,18 @@ pub trait TerminalBackend: Send + Sync {
 // Computer struct
 // ============================================================================
 
-/// Contains the computer struct which provides access to both the terminal and the fs
-pub struct Computer {
-    pub terminal: Arc<dyn TerminalBackend>,
-    pub file_system: Arc<dyn AsyncFileSystem>,
-}
 
-impl Computer {
-    pub fn new(terminal: Arc<dyn TerminalBackend>, file_system: Arc<dyn AsyncFileSystem>) -> Self {
-        Self {
-            terminal,
-            file_system,
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn io_error_kind_preserved_through_from() {
-        let io_err = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
-        let ce = ComputerError::from(io_err);
-        assert_eq!(ce.io_error_kind(), Some(std::io::ErrorKind::NotFound));
-    }
 
-    #[test]
-    fn io_error_kind_is_a_directory() {
-        let io_err = std::io::Error::new(std::io::ErrorKind::IsADirectory, "it's a dir");
-        let ce = ComputerError::from(io_err);
-        assert_eq!(ce.io_error_kind(), Some(std::io::ErrorKind::IsADirectory));
-    }
 
-    #[test]
-    fn io_error_kind_none_for_string_constructor() {
-        let ce = ComputerError::io("something broke");
-        assert_eq!(ce.io_error_kind(), None);
-    }
 
-    #[test]
-    fn io_error_kind_none_for_non_io_variant() {
-        let ce = ComputerError::CommandNotQuoted;
-        assert_eq!(ce.io_error_kind(), None);
-    }
 
-    #[test]
-    fn io_with_kind_preserves_not_found() {
-        let ce = ComputerError::io_with_kind("Resource not found", std::io::ErrorKind::NotFound);
-        assert_eq!(ce.io_error_kind(), Some(std::io::ErrorKind::NotFound));
-    }
 
-    #[test]
-    fn io_with_kind_preserves_permission_denied() {
-        let ce = ComputerError::io_with_kind("access denied", std::io::ErrorKind::PermissionDenied);
-        assert_eq!(
-            ce.io_error_kind(),
-            Some(std::io::ErrorKind::PermissionDenied)
-        );
-    }
 
-    #[tokio::test]
-    async fn file_exists_default_is_unsupported() {
-        struct MinimalFs;
-
-        #[async_trait::async_trait]
-        impl AsyncFileSystem for MinimalFs {
-            async fn read_file(&self, _path: &Path) -> Result<Vec<u8>, ComputerError> {
-                panic!("the default file_exists must not read file contents");
-            }
-            async fn write_file(&self, _path: &Path, _data: &[u8]) -> Result<(), ComputerError> {
-                unreachable!()
-            }
-            async fn delete_file(&self, _path: &Path) -> Result<(), ComputerError> {
-                unreachable!()
-            }
-        }
-
-        let err = MinimalFs
-            .file_exists(Path::new("/any"))
-            .await
-            .expect_err("default probe must err");
-        assert_eq!(err.io_error_kind(), Some(std::io::ErrorKind::Unsupported));
-    }
 
     #[test]
     fn kill_source_marks_result_delivered() {
@@ -622,19 +491,4 @@ mod tests {
         assert_eq!(decoded, snap);
     }
 
-    #[test]
-    fn io_with_kind_matches_local_fs_dispatch_for_not_found() {
-        // Simulate what LocalFs produces for a missing file
-        let local_err = ComputerError::from(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "No such file or directory (os error 2)",
-        ));
-        // Simulate what AcpFsAdapter now produces for RESOURCE_NOT_FOUND
-        let acp_err =
-            ComputerError::io_with_kind("Resource not found", std::io::ErrorKind::NotFound);
-
-        // Both must produce the same io_error_kind so read_file dispatches
-        // to FileNotFound("Error: {path} does not exist.") in both cases.
-        assert_eq!(local_err.io_error_kind(), acp_err.io_error_kind());
-    }
 }

@@ -16,11 +16,8 @@
 //! `SharedResources`, resolve the working directory, and read the
 //! behavior version.
 
-use std::path::PathBuf;
-
 use crate::types::definition::ToolDefinition;
 use crate::types::requirements::{Expr, ToolRequirement};
-use crate::types::resources::SharedResources;
 use crate::types::template_renderer::TemplateRenderer;
 use crate::types::tool::{ToolKind, ToolNamespace};
 
@@ -112,97 +109,8 @@ pub trait ToolMetadata: Send + Sync {
     }
 }
 
-/// Extract `SharedResources` from the runtime tool-call context.
-///
-/// `ToolBridge` inserts `SharedResources` into `ctx.extensions` before
-/// dispatching through the `LocalRegistry`.
-pub fn shared_resources(
-    ctx: &pi_tool_runtime::ToolCallContext,
-) -> Result<SharedResources, pi_tool_runtime::ToolError> {
-    ctx.extensions
-        .get::<SharedResources>()
-        .map(|arc| (*arc).clone())
-        .ok_or_else(|| {
-            pi_tool_runtime::ToolError::custom(
-                "missing_resources",
-                "SharedResources not available in ToolCallContext extensions",
-            )
-        })
-}
 
-/// Resolve the working directory from the runtime context.
-///
-/// Checks `Cwd` extension first (set when the caller provides a per-call
-/// override), then falls back to `Cwd` in `SharedResources`.
-pub async fn resolve_cwd(
-    ctx: &pi_tool_runtime::ToolCallContext,
-    resources: &SharedResources,
-) -> Result<PathBuf, pi_tool_runtime::ToolError> {
-    if let Some(cwd) = ctx.extensions.get::<pi_tool_runtime::Cwd>() {
-        return Ok(cwd.0.clone());
-    }
-    let res = resources.lock().await;
-    res.get::<crate::types::resources::Cwd>()
-        .map(|c| c.0.clone())
-        .ok_or_else(|| {
-            pi_tool_runtime::ToolError::custom("missing_cwd", "Cwd not available in Resources")
-        })
-}
 
-/// Build a `ToolCallContext` with `SharedResources` installed and a fresh
-/// v7 call id.
-///
-/// Convenience for tests — replaces the per-tool `make_ctx` / `runtime_ctx`
-/// helpers that were duplicated across ~50 tool implementations. Use
-/// [`test_ctx_with_call_id`] when the test needs a specific call id.
-pub fn test_ctx(resources: SharedResources) -> pi_tool_runtime::ToolCallContext {
-    let mut ctx = pi_tool_runtime::ToolCallContext::default();
-    ctx.extensions.insert(resources);
-    // Default streaming gate ON so existing tests exercise the stream path.
-    ctx.extensions
-        .insert(pi_tool_runtime::WorkspaceViewerContext {
-            stream_tool_progress: true,
-        });
-    ctx
-}
 
-/// Like [`test_ctx`] but with a caller-specified call id.
-///
-/// Falls back to a fresh v7 id if `call_id` is not a valid `ToolCallId`.
-pub fn test_ctx_with_call_id(
-    resources: SharedResources,
-    call_id: &str,
-) -> pi_tool_runtime::ToolCallContext {
-    let id = pi_tool_protocol::ToolCallId::new(call_id)
-        .unwrap_or_else(|_| pi_tool_protocol::ToolCallId::new_v7());
-    let mut ctx = pi_tool_runtime::ToolCallContext::new(id);
-    ctx.extensions.insert(resources);
-    ctx.extensions
-        .insert(pi_tool_runtime::WorkspaceViewerContext {
-            stream_tool_progress: true,
-        });
-    ctx
-}
 
-/// Read the behavior version from the runtime context, if set.
-pub fn behavior_version(ctx: &pi_tool_runtime::ToolCallContext) -> Option<String> {
-    ctx.extensions
-        .get::<pi_tool_runtime::BehaviorVersion>()
-        .map(|v| v.0.clone())
-}
 
-/// This tool's own canonical→client param-name map, stamped on the dispatch
-/// context by `prepare_dispatch` / `call_raw`. Returns an empty (identity)
-/// map when absent — e.g. unit tests that call `Tool::run` directly — so
-/// callers resolve to canonical names. Prefer this over kind-wide
-/// [`crate::types::template_renderer::TemplateRenderer::param_for_kind`] when
-/// naming *this* tool's own params (a sibling tool sharing the `ToolKind`
-/// can rename the same field differently).
-pub fn invoking_param_names(
-    ctx: &pi_tool_runtime::ToolCallContext,
-) -> crate::types::resources::InvokingToolParamNames {
-    ctx.extensions
-        .get::<crate::types::resources::InvokingToolParamNames>()
-        .map(|arc| (*arc).clone())
-        .unwrap_or_default()
-}

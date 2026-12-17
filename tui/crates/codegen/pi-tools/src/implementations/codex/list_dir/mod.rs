@@ -2,6 +2,4 @@
 //!
 //! Ported from `codex-rs/core/src/tools/handlers/list_dir.rs`.
 
-pub mod tool;
-
-pub use tool::{CodexListDirInput, CodexListDirTool};
+pub(crate) mod tool;

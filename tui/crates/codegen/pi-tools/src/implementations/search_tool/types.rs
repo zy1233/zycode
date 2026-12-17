@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// Input for the `search_tool` tool.
 #[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
-pub struct SearchToolInput {
+pub(crate) struct SearchToolInput {
     /// Keywords to match against tool names, server names, and descriptions.
     /// Include the server name and action for best results
     /// (e.g. "linear create issue", "slack read thread history").

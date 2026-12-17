@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::types::TaskSnapshot;
 
-pub use super::handle::{PerCallNotificationSink, ToolNotificationHandle};
+pub use super::handle::ToolNotificationHandle;
 
 /// Common fields for all bash execution notifications.
 /// Extracting these ensures consistent naming and makes refactoring easier.
@@ -40,16 +40,7 @@ pub struct BashNotificationBase {
     pub cwd: PathBuf,
 }
 
-impl BashNotificationBase {
-    /// Lossy UTF-8 conversion of the raw `output` bytes.
-    ///
-    /// Bytes that are not valid UTF-8 (e.g. a delta that begins or ends
-    /// mid–multi-byte sequence) are replaced with the Unicode replacement
-    /// character. Suitable for human-readable log display.
-    pub fn output_lossy(&self) -> String {
-        String::from_utf8_lossy(&self.output).into_owned()
-    }
-}
+impl BashNotificationBase {}
 
 /// A chunk of output streamed from a bash command execution.
 /// Sent periodically during execution when streaming is enabled.
@@ -78,12 +69,7 @@ pub struct BashExecutionComplete {
     pub signal: Option<String>,
 }
 
-impl BashExecutionComplete {
-    /// Returns true if the process was killed by a signal
-    pub fn was_signaled(&self) -> bool {
-        self.signal.is_some()
-    }
-}
+impl BashExecutionComplete {}
 
 /// Notification that a bash command execution timed out.
 /// Sent when the command exceeds the configured timeout and is killed.
@@ -169,18 +155,6 @@ pub struct BashExecutionFailed {
     pub error: String,
 }
 
-/// Notification that a tool read a file.
-/// Emitted by ReadFile after successfully reading a file.
-/// Consumers can use this for rewind tracking (capturing file state for accessed files).
-#[derive(Debug, Clone, PartialEq, Eq, schemars::JsonSchema)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct FileRead {
-    /// The tool call ID (correlates with the tool invocation)
-    pub tool_call_id: String,
-
-    /// Absolute path to the file that was read
-    pub absolute_path: PathBuf,
-}
 
 /// Notification that a tool wrote a file.
 /// Emitted by SearchReplace after write_file() so consumers can
@@ -357,21 +331,7 @@ pub struct ScheduledTaskRemoved {
     pub revision: u64,
 }
 
-impl ScheduledTaskRemoved {
-    pub fn new(
-        task_id: String,
-        reason: ScheduledTaskRemovedReason,
-        generation: String,
-        revision: u64,
-    ) -> Self {
-        Self {
-            task_id,
-            reason,
-            generation,
-            revision,
-        }
-    }
-}
+impl ScheduledTaskRemoved {}
 
 /// Notification that a scheduled task was created and should appear in the tasks pane.
 #[derive(Debug, Clone, PartialEq, Eq, schemars::JsonSchema)]
@@ -501,27 +461,7 @@ pub enum ToolNotification {
 /// (`_assert_all_variants_listed`) forces this list to stay in sync with the enum.
 macro_rules! notification_variants {
     ($($tag:ident => $payload:ty),+ $(,)?) => {
-        /// Every [`ToolNotification`] variant tag (its serde `type`
-        /// discriminator), in enum-declaration order.
-        pub const ALL_NOTIFICATION_TAGS: &[&str] = &[$(stringify!($tag)),+];
 
-        /// Build the shared notification-schema catalog: every
-        /// [`ToolNotification`] variant tag → the JSON Schema of its payload,
-        /// using the same draft07 settings as tool input schemas.
-        ///
-        /// Requires the `serde` feature for wire-faithful schemas: the
-        /// `serde(tag/flatten)` attributes that shape payloads are only read by
-        /// schemars when `serde` is on (the default for the generator and tests).
-        pub fn notification_schema_catalog()
-            -> std::collections::BTreeMap<String, serde_json::Value>
-        {
-            use crate::registry::types::generate_schema;
-            let mut catalog = std::collections::BTreeMap::new();
-            $(
-                catalog.insert(stringify!($tag).to_string(), generate_schema::<$payload>());
-            )+
-            catalog
-        }
 
         /// Compile-time guard only — the exhaustive `match` forces this macro
         /// invocation to list exactly the enum's variants.
@@ -558,35 +498,7 @@ notification_variants! {
 }
 
 #[cfg(test)]
-mod payload_tests {
-    use super::*;
-
-    #[test]
-    fn catalog_has_one_schema_per_variant() {
-        let catalog = notification_schema_catalog();
-        let mut keys: Vec<&str> = catalog.keys().map(String::as_str).collect();
-        keys.sort_unstable();
-        let mut tags: Vec<&str> = ALL_NOTIFICATION_TAGS.to_vec();
-        tags.sort_unstable();
-        assert_eq!(keys, tags, "catalog keys must equal ALL_NOTIFICATION_TAGS");
-        for (tag, schema) in &catalog {
-            assert!(schema.is_object(), "schema for {tag} is not an object");
-        }
-    }
-
-    #[test]
-    fn output_lossy_replaces_invalid_utf8() {
-        let base = BashNotificationBase {
-            tool_call_id: "tc".into(),
-            command: "c".into(),
-            output: vec![b'h', b'i', 0xff],
-            total_bytes: 3,
-            truncated: false,
-            cwd: PathBuf::from("/"),
-        };
-        assert_eq!(base.output_lossy(), "hi\u{fffd}");
-    }
-}
+mod payload_tests {}
 
 #[cfg(all(test, feature = "serde"))]
 mod tests {

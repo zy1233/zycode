@@ -13,10 +13,6 @@
 //! - [`indentation`] — indentation-mode reader (exact port of codex `indentation::*`).
 //! - [`tool`] — `CodexReadFileTool` implementation, input types, description.
 
-pub mod indentation;
-pub mod slice;
-pub(crate) mod text_utils;
-pub mod tool;
+pub(crate) mod tool;
 
 // Re-exports for convenience.
-pub use tool::{CodexReadFileInput, CodexReadFileTool};

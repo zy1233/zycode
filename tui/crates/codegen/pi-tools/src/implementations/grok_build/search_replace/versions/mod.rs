@@ -5,4 +5,3 @@
 //! - Current behavior remains in `search_replace/mod.rs` (structured errors,
 //!   gitignore enforcement, confusable diagnostics).
 
-pub(crate) mod legacy_0_4_10;

@@ -1,12 +1,10 @@
 //! Input/output types for the `hashline_edit` tool.
 
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 
 /// Input for the `hashline_edit` tool.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct HashlineEditInput {
+pub(crate) struct HashlineEditInput {
     /// Path to the file to edit.
     #[schemars(description = "The path of the file to edit.")]
     pub file_path: String,
@@ -47,7 +45,7 @@ where
 /// A single edit operation.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "op")]
-pub enum HashlineOp {
+pub(crate) enum HashlineOp {
     /// Replace one line (anchor) or a range (anchor + end_anchor) with new
     /// content. Empty content deletes the line(s).
     #[serde(rename = "replace")]
@@ -79,100 +77,9 @@ pub enum HashlineOp {
     },
 }
 
-/// Output of the `hashline_edit` tool.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(tag = "status")]
-pub enum HashlineEditOutput {
-    /// Edits applied successfully.
-    #[serde(rename = "ok")]
-    EditsApplied(HashlineEditsApplied),
 
-    /// One or more anchors failed validation.
-    #[serde(rename = "error")]
-    Error(HashlineEditError),
-}
 
-/// Successful edit result with fresh-anchor snippet.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct HashlineEditsApplied {
-    /// Number of operations applied.
-    pub applied: usize,
 
-    /// Scheme name used for validation/anchors.
-    pub scheme: String,
-
-    /// 1-based line number where the snippet starts.
-    pub snippet_start_line: usize,
-
-    /// Fresh-anchor snippet of the edited region (±context lines).
-    pub snippet: String,
-
-    /// Absolute path of the edited file.
-    pub absolute_path: PathBuf,
-
-    /// Warnings (e.g. near-stale anchors, large edits).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
-}
-
-/// Structured error for hashline edit failures.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct HashlineEditError {
-    /// Error category.
-    pub error: HashlineEditErrorKind,
-
-    /// Human-readable error message.
-    pub message: String,
-
-    /// The anchor that failed (if applicable).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_anchor: Option<String>,
-
-    /// Current content at the requested line with fresh anchor (if available).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub current: Option<String>,
-
-    /// Context snippet around the failure (with fresh anchors).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<String>,
-
-    /// 1-based line number where the context snippet starts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_start_line: Option<usize>,
-
-    /// If a shifted match was found, the new 1-based line number.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shifted_to: Option<usize>,
-
-    /// If a shifted match was found, the fresh anchor string the model can
-    /// retry with (e.g. `"25:abc:rst"`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shifted_anchor: Option<String>,
-
-    /// If recovery found multiple candidates, their 1-based line numbers.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ambiguous_candidates: Vec<usize>,
-}
-
-/// Classification of hashline edit errors.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum HashlineEditErrorKind {
-    /// Anchor no longer validates at the specified line.
-    AnchorStale,
-    /// Recovery found multiple plausible shifted targets.
-    AmbiguousAnchor,
-    /// Line number is out of range.
-    AnchorNotFound,
-    /// File does not exist.
-    FileNotFound,
-    /// Batch contains overlapping edit ranges.
-    OverlappingEdits,
-    /// Malformed anchor, invalid op, etc.
-    InvalidInput,
-    /// File I/O or permission error.
-    IoError,
-}
 
 #[cfg(test)]
 mod tests {

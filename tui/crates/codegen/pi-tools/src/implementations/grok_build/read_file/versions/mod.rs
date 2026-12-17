@@ -5,4 +5,3 @@
 //! - Current behavior remains in `read_file/mod.rs` (structured error
 //!   variants, gitignore enforcement, confusable reminders).
 
-pub(crate) mod legacy_0_4_10;

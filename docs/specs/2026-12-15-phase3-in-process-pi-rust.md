@@ -392,6 +392,13 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 
 `pi-tools` 还通过 `pi-config-types`（`pi-announcements`）和 `pi-mcp` 进入 `zypi` 的依赖图。第 2 步删掉 `pi-tools` 里 `zypi` 不链接的代码，第 3 步把剩下的小类型移出去，删掉 `pi-tools` 与 `pi-tools-api`。
 
+**批次 2 第 2 步的结果（2026-12-17）。** `zypi` 只链接 `pi-tools` 里的工具展示类型（工具输出、通知、提问、技能、会话模式）和几个工具函数（进程分组、`pager_env`、图片校验、`grok_home`）。工具的实现、搜索、网页抓取、LSP、旧的持久化、构建脚本和它们的测试都删掉：
+
+- `pi-tools` 的源码从约 138,700 行减到约 13,200 行。构建脚本删掉了，所以编译时不再下载 ripgrep、ugrep、bfs 和 fd。`pi-tools` 不再依赖 `pi-tools-api`、`pi-sandbox`、`pi-file-utils`、`reqwest` 等约 40 个包。
+- `graph.max_nodes` 从 949 降到 848。随之离开依赖图的有 `pi-tracing`、`pi-computer-hub-core`、`pi-computer-hub-sdk`、`pi-interjection-core`、`opentelemetry-otlp` 与它的整套依赖、`fastrace`、`pdf_oxide`、`scraper`、`async-lsp`。`pi-tools-api` 仍经 `pi-tool-runtime` 留在图里，第 3 步处理。
+- 残留门禁 `leader` 182 → 171，`x.ai` 198 → 155。
+- 剩下的 236 个测试全部通过；删掉的代码的测试一起删了。`pi-tools` 不在门禁的测试 suite 里。
+
 ### 6.5 Phase 3 退出门禁
 
 路线图 §5.2 的门禁照旧（`pi-pager` 单测、RM-6 `Lagged` 单测、Linux `tui_pty`、macOS PTY 冒烟、Windows ConPTY 冒烟与手工清单、`ExternalAcpBackend` 对 `pi-python` 的回归）。另加：

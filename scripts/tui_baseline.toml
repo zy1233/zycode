@@ -55,8 +55,8 @@ tracked_crates = [
 # removes lines.
 [gates.residue]
 "grok agent" = 0
-"leader" = 182
-"x.ai" = 198
+"leader" = 171
+"x.ai" = 155
 
 # ADR1 (plan section 10.16): the pager asks the agent which sessions exist (`session/list`) and
 # reads no session files itself. Production code in these crates (paths under tui/crates) must
@@ -150,8 +150,13 @@ package = "pi-pager-bin"
 # run on Linux). Then 949 (Phase 3 batch 2, step 1: the workspace server of `pi-workspace` left, with
 # `pi-workspace-daemon`, `pi-workspace-client`, `pi-codebase-graph`, `pi-hooks`, `pi-hunk-tracker`,
 # `pi-diag-server`, `pi-computer-hub-mcp-adapter` and the registry packages that only they used; one
-# local run on Linux).
-x86_64-unknown-linux-gnu = 949
+# local run on Linux). Then 848 (Phase 3 batch 2, step 2: `pi-tools` kept only the code that `zypi`
+# links, about 13,200 of about 138,700 lines. Its build script and the bundled search tools left,
+# and with them `pi-tracing`, `pi-computer-hub-core`, `pi-computer-hub-sdk`,
+# `pi-interjection-core`, `opentelemetry-otlp` and its stack, `fastrace`, `pdf_oxide`, `scraper`,
+# `html5ever`, `htmd`, `async-lsp`, `taffy` and the registry packages that only they used.
+# `pi-tools-api` stays, through `pi-tool-runtime`. One local run on Linux).
+x86_64-unknown-linux-gnu = 848
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).
