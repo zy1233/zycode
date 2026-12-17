@@ -20,7 +20,14 @@
 //! [`RESYNC_BEGIN`] notification (the pager clears the view and opens a replay window), the
 //! snapshot's history, its modes, config options, commands and steer queue, then [`RESYNC_END`]
 //! (with whether a prompt runs). Events of that session with a number up to the snapshot's are
-//! then dropped: the snapshot has them.
+//! then dropped: the snapshot has them. Extension events (a side question's text, for one) are
+//! not in a snapshot, so they always go on.
+//!
+//! While it rebuilds, the pump goes on reading the channel into a backlog (at most
+//! [`BACKLOG_LIMIT`] events), so the channel does not fill again while the pager takes in a long
+//! history; the backlog goes to the pager after the rebuild, before newer events. If events were
+//! lost during the rebuild all the same, the pump rebuilds again. A session is open for the
+//! rebuild from the moment the agent has it, before the pager has the answer that names it.
 //!
 //! A permission question waits in the pump until the events before it are with the pager, so the
 //! pager sees a tool call before the question about it, as on the ACP stdio stream.
@@ -39,7 +46,7 @@
 //! the service ([`catch`]) do the same. `zypi`'s panic hook asks [`in_agent_scope`], so a panic of
 //! the agent ends one call or one turn and a panic of the pager still ends the process.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -72,6 +79,10 @@ pub const EVENT_CAPACITY: usize = 4096;
 
 /// How many messages the pump lets wait for the pager's event loop.
 pub const IN_FLIGHT: usize = 256;
+
+/// How many events the pump keeps while it rebuilds the pager's sessions (a snapshot, then its
+/// history). Past this many, it drops them and rebuilds again.
+pub const BACKLOG_LIMIT: usize = 16 * EVENT_CAPACITY;
 
 /// The pager clears its view of a session and opens a replay window (`sessionId`).
 pub const RESYNC_BEGIN: &str = "zypi/session/resync_begin";
@@ -277,9 +288,11 @@ impl SessionBackend for InProcessPiRustBackend {
         request: acp::NewSessionRequest,
     ) -> AcpResult<acp::NewSessionResponse> {
         let response = self.service.new_session(request).await.map_err(acp_error);
-        let response = self.settled(response).await?;
-        self.opened(&response.session_id);
-        Ok(response)
+        // Open before the wait: a pager that falls behind now gets the new session rebuilt too.
+        if let Ok(response) = &response {
+            self.opened(&response.session_id);
+        }
+        self.settled(response).await
     }
 
     async fn load_session(
@@ -287,10 +300,14 @@ impl SessionBackend for InProcessPiRustBackend {
         request: acp::LoadSessionRequest,
     ) -> AcpResult<acp::LoadSessionResponse> {
         let id = request.session_id.clone();
+        // Open before the load sends the session's history: a pager that falls behind during the
+        // load gets the session rebuilt from a snapshot.
+        let was_open = !self.open.lock().unwrap().insert(id.0.to_string());
         let response = self.service.load_session(request).await.map_err(acp_error);
-        let response = self.settled(response).await?;
-        self.opened(&id);
-        Ok(response)
+        if response.is_err() && !was_open {
+            self.open.lock().unwrap().remove(id.0.as_ref());
+        }
+        self.settled(response).await
     }
 
     async fn list_sessions(
@@ -416,9 +433,14 @@ struct PagerClient {
 #[async_trait::async_trait]
 impl SessionClient for PagerClient {
     fn event(&self, event: Arc<BackendEvent>) {
-        self.last_seq.store(event.seq, Ordering::SeqCst);
-        // No receiver: the pump has stopped (the pager is going away).
-        let _ = self.events.send(event);
+        // The agent calls this in its scope and under its emitter's lock. This is pager code, so
+        // it runs outside the agent scope: a panic here ends the process (`zypi`'s panic hook),
+        // and is not taken for a panic of the agent.
+        panic_scope::outside(|| {
+            self.last_seq.store(event.seq, Ordering::SeqCst);
+            // No receiver: the pump has stopped (the pager is going away).
+            let _ = self.events.send(event);
+        })
     }
 
     async fn request_permission(
@@ -426,14 +448,16 @@ impl SessionClient for PagerClient {
         request: acp::RequestPermissionRequest,
     ) -> ServiceResult<acp::RequestPermissionResponse> {
         let (answer, answered) = oneshot::channel();
-        let question = Question {
-            after: self.last_seq.load(Ordering::SeqCst),
-            request,
-            answer,
-        };
-        self.questions
-            .send(question)
-            .map_err(|_| ServiceError::client_gone())?;
+        // Pager code, outside the agent scope (see `event`).
+        panic_scope::outside(|| {
+            let question = Question {
+                after: self.last_seq.load(Ordering::SeqCst),
+                request,
+                answer,
+            };
+            self.questions.send(question)
+        })
+        .map_err(|_| ServiceError::client_gone())?;
         answered
             .await
             .map_err(|_| ServiceError::client_gone())?
@@ -464,6 +488,13 @@ struct Pump {
     held: Vec<Barrier>,
     /// For each rebuilt session, the number of its snapshot: the events up to it are dropped.
     resynced: HashMap<String, u64>,
+    /// Events read from the channel while the pump rebuilds the pager's sessions; forwarded after
+    /// the rebuild, before newer events.
+    backlog: VecDeque<Arc<BackendEvent>>,
+    /// Whether the pump reads the channel into `backlog` while it waits (during a rebuild).
+    buffering: bool,
+    /// Events lost during a rebuild (the backlog overflowed, or the channel lagged).
+    lost_during_rebuild: u64,
 }
 
 impl Pump {
@@ -486,6 +517,9 @@ impl Pump {
             barriers: None,
             held: Vec::new(),
             resynced: HashMap::new(),
+            backlog: VecDeque::new(),
+            buffering: false,
+            lost_during_rebuild: 0,
         }
     }
 
@@ -507,6 +541,13 @@ impl Pump {
 
     async fn run(mut self) {
         loop {
+            // The events read during a rebuild go first, in their order.
+            if let Some(event) = self.backlog.pop_front() {
+                self.forward(&event).await;
+                self.ask_ready();
+                self.release_ready();
+                continue;
+            }
             tokio::select! {
                 received = self.events.recv() => match received {
                     Ok(event) => self.forward(&event).await,
@@ -560,9 +601,13 @@ impl Pump {
     }
 
     async fn forward(&mut self, event: &BackendEvent) {
-        let rebuilt = session_of(&event.kind)
-            .and_then(|id| self.resynced.get(id))
-            .is_some_and(|&seq| event.seq <= seq);
+        // A snapshot has the session's chat and state (session updates) and its steer queue, not
+        // its extension events (a side question's text, for one): those always go on.
+        let in_snapshot = matches!(event.kind, EventKind::Session(_) | EventKind::Queue(_));
+        let rebuilt = in_snapshot
+            && session_of(&event.kind)
+                .and_then(|id| self.resynced.get(id))
+                .is_some_and(|&seq| event.seq <= seq);
         if !rebuilt {
             match &event.kind {
                 EventKind::Session(notification) => self.send((**notification).clone()).await,
@@ -577,19 +622,19 @@ impl Pump {
         self.forwarded = self.forwarded.max(event.seq);
     }
 
-    async fn send_queue(&self, update: &QueueUpdate) {
+    async fn send_queue(&mut self, update: &QueueUpdate) {
         let params = serde_json::to_value(update).unwrap_or(Value::Null);
         self.send(ext_notification(steer::QUEUE_UPDATE_NOTIFICATION, &params))
             .await;
     }
 
     /// Send a notification to the pager. At most [`IN_FLIGHT`] wait for the event loop.
-    async fn send<T>(&self, notification: T)
+    async fn send<T>(&mut self, notification: T)
     where
         T: AcpRequest<Response = ()>,
         AcpClientMessage: From<AcpArgs<T>>,
     {
-        let Ok(permit) = self.in_flight.clone().acquire_owned().await else {
+        let Ok(permit) = self.buffered(self.in_flight.clone().acquire_owned()).await else {
             return;
         };
         let (handled, handled_rx) = oneshot::channel();
@@ -606,26 +651,72 @@ impl Pump {
         });
     }
 
-    /// The pager fell behind: rebuild its view of each open session from a snapshot.
+    /// Wait for `wait`. During a rebuild, read the agent's events into the backlog meanwhile, so
+    /// the channel does not fill while the pager takes in a snapshot.
+    async fn buffered<F: Future>(&mut self, wait: F) -> F::Output {
+        tokio::pin!(wait);
+        loop {
+            // The channel first: empty it before the wait goes on, so it has room for what the
+            // agent sends next.
+            tokio::select! {
+                biased;
+                received = self.events.recv(), if self.buffering => match received {
+                    Ok(event) if self.backlog.len() < BACKLOG_LIMIT => {
+                        self.backlog.push_back(event);
+                    }
+                    Ok(_) => {
+                        self.lost_during_rebuild += self.backlog.len() as u64 + 1;
+                        self.backlog.clear();
+                    }
+                    Err(RecvError::Lagged(missed)) => self.lost_during_rebuild += missed,
+                    // The run loop sees the end of the channel too.
+                    Err(RecvError::Closed) => self.buffering = false,
+                },
+                done = &mut wait => return done,
+            }
+        }
+    }
+
+    /// The pager fell behind: rebuild its view of each open session from a snapshot. The events
+    /// that come meanwhile wait in the backlog. If events were lost during the rebuild too, the
+    /// pump rebuilds again: each snapshot is newer than the events it replaces.
     async fn resync(&mut self, missed: u64) {
+        let mut missed = missed;
+        for round in 1u32.. {
+            self.buffering = true;
+            self.lost_during_rebuild = 0;
+            self.rebuild(missed, round).await;
+            self.buffering = false;
+            if self.lost_during_rebuild == 0 {
+                break;
+            }
+            missed = self.lost_during_rebuild;
+        }
+    }
+
+    async fn rebuild(&mut self, missed: u64, round: u32) {
         let ids: Vec<String> = self.open.lock().unwrap().iter().cloned().collect();
         tracing::warn!(
             missed,
+            round,
             sessions = ids.len(),
             "the pager fell behind pi-rust's events; its sessions are rebuilt from snapshots"
         );
+        // A session that is no longer open needs no number.
+        self.resynced.retain(|id, _| ids.contains(id));
         let mut covered: Option<u64> = None;
         for id in ids {
             let request = SnapshotRequest {
                 session_id: acp::SessionId::new(id.clone()),
             };
-            match (self.snapshot)(request).await {
+            match self.buffered((self.snapshot)(request)).await {
                 Ok(snapshot) => {
                     covered = Some(covered.map_or(snapshot.seq, |c| c.min(snapshot.seq)));
                     self.resynced.insert(id, snapshot.seq);
                     self.replay(snapshot).await;
                 }
                 Err(error) => {
+                    self.resynced.remove(&id);
                     tracing::warn!(session_id = %id, %error, "no snapshot of a session");
                 }
             }
@@ -635,7 +726,7 @@ impl Pump {
         }
     }
 
-    async fn replay(&self, snapshot: SessionSnapshot) {
+    async fn replay(&mut self, snapshot: SessionSnapshot) {
         let id = snapshot.session_id.clone();
         let sid = json!({"sessionId": id.0.as_ref()});
         self.send(ext_notification(RESYNC_BEGIN, &sid)).await;

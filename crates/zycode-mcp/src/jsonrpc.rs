@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -80,7 +81,7 @@ impl Core {
                 let _ = self.requests.send(message);
             }
             (false, Some(id)) => {
-                let waiter = self.pending.lock().unwrap().waiters.remove(&key(&id));
+                let waiter = self.pending.lock_ignore_poison().waiters.remove(&key(&id));
                 let Some(waiter) = waiter else {
                     return;
                 };
@@ -104,7 +105,7 @@ impl Core {
 
     /// End one request with `error` (its message failed, or its answer cannot come).
     pub fn fail(&self, id: &Value, error: RequestError) {
-        if let Some(waiter) = self.pending.lock().unwrap().waiters.remove(&key(id)) {
+        if let Some(waiter) = self.pending.lock_ignore_poison().waiters.remove(&key(id)) {
             let _ = waiter.send(Err(error));
         }
     }
@@ -113,7 +114,7 @@ impl Core {
     /// so they are lost). The first reason stays.
     pub fn end(&self, reason: &str) {
         let waiters = {
-            let mut pending = self.pending.lock().unwrap();
+            let mut pending = self.pending.lock_ignore_poison();
             if pending.end.is_none() {
                 pending.end = Some(reason.to_string());
             }
@@ -131,7 +132,7 @@ impl Core {
 
     /// Why the connection ended, once it has.
     pub fn end_reason(&self) -> Option<String> {
-        self.pending.lock().unwrap().end.clone()
+        self.pending.lock_ignore_poison().end.clone()
     }
 }
 
@@ -214,7 +215,7 @@ impl Peer {
         let id = json!(self.next_id.fetch_add(1, Ordering::SeqCst));
         let (tx, rx) = oneshot::channel();
         {
-            let mut pending = self.core.pending.lock().unwrap();
+            let mut pending = self.core.pending.lock_ignore_poison();
             if let Some(reason) = &pending.end {
                 return Err(RequestError::Unsent(reason.clone()));
             }
@@ -225,7 +226,11 @@ impl Peer {
             message["params"] = params;
         }
         if let Err(error) = self.transport.send(message).await {
-            self.core.pending.lock().unwrap().waiters.remove(&key(&id));
+            self.core
+                .pending
+                .lock_ignore_poison()
+                .waiters
+                .remove(&key(&id));
             return Err(error);
         }
         match rx.await {

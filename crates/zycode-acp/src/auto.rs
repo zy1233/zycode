@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use regex::Regex;
@@ -130,7 +131,7 @@ pub struct BashLimitRegistry {
 
 impl BashLimitRegistry {
     pub fn put(&self, tool_call_id: &str, limits: BashLimits) {
-        let mut held = self.held.lock().unwrap();
+        let mut held = self.held.lock_ignore_poison();
         held.retain(|(id, _)| id != tool_call_id);
         held.push_back((tool_call_id.to_string(), limits));
         while held.len() > MAX_LIMITS_HELD {
@@ -139,13 +140,13 @@ impl BashLimitRegistry {
     }
 
     pub fn take(&self, tool_call_id: &str) -> Option<BashLimits> {
-        let mut held = self.held.lock().unwrap();
+        let mut held = self.held.lock_ignore_poison();
         let at = held.iter().position(|(id, _)| id == tool_call_id)?;
         held.remove(at).map(|(_, limits)| limits)
     }
 
     pub fn clear(&self) {
-        self.held.lock().unwrap().clear();
+        self.held.lock_ignore_poison().clear();
     }
 }
 
@@ -608,7 +609,7 @@ impl AutoSession {
     /// fine). While there is one, every call that is not harmless asks.
     pub async fn enter(&self, inputs: &AutoInputs) -> Vec<String> {
         self.active.store(true, Ordering::SeqCst);
-        *self.start_problems.lock().unwrap() = None;
+        *self.start_problems.lock_ignore_poison() = None;
         self.ensure_checked(inputs).await;
         self.problems(&inputs.config)
     }
@@ -623,8 +624,7 @@ impl AutoSession {
     pub fn problems(&self, config: &AgentConfig) -> Vec<String> {
         let mut problems = self
             .start_problems
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .clone()
             .unwrap_or_default();
         problems.extend(live_problems(config));
@@ -633,7 +633,7 @@ impl AutoSession {
 
     /// The loop's events: which calls have started and not ended.
     pub fn on_event(&self, kind: &str, tool_call_id: Option<&str>) {
-        let mut open = self.open_calls.lock().unwrap();
+        let mut open = self.open_calls.lock_ignore_poison();
         match (kind, tool_call_id) {
             ("tool_execution_start", Some(id)) => *open.entry(id.to_string()).or_default() += 1,
             ("tool_execution_end", Some(id)) => {
@@ -653,8 +653,7 @@ impl AutoSession {
     /// another call too.
     fn other_calls_open(&self, call_id: &str) -> bool {
         self.open_calls
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .iter()
             .any(|(key, count)| *count > i64::from(key == call_id))
     }
@@ -662,7 +661,7 @@ impl AutoSession {
     /// A prompt of the user came in: its text is kept for the model step. Only what the user
     /// typed is passed here, never text of the assistant or of a tool.
     pub fn note_user_message(&self, text: &str) {
-        self.user_messages.lock().unwrap().add(text);
+        self.user_messages.lock_ignore_poison().add(text);
     }
 
     /// A session was opened again: take the user's messages from its entries (the role
@@ -670,8 +669,7 @@ impl AutoSession {
     pub fn load_history(&self, entries: &[&Map<String, Value>]) {
         let texts: Vec<String> = entries.iter().filter_map(|e| user_text_of(e)).collect();
         self.user_messages
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .load(texts.iter().map(String::as_str));
     }
 
@@ -682,24 +680,24 @@ impl AutoSession {
 
     /// The records of this turn that the session has not written yet.
     pub fn take_pending(&self) -> Vec<Value> {
-        std::mem::take(&mut *self.pending.lock().unwrap())
+        std::mem::take(&mut *self.pending.lock_ignore_poison())
     }
 
     /// The records that wait to be written (for `/auto-log` before the end of a turn).
     pub fn pending(&self) -> Vec<Value> {
-        self.pending.lock().unwrap().clone()
+        self.pending.lock_ignore_poison().clone()
     }
 
     async fn ensure_checked(&self, inputs: &AutoInputs) {
         let _one = self.check_lock.lock().await;
-        if self.start_problems.lock().unwrap().is_some() {
+        if self.start_problems.lock_ignore_poison().is_some() {
             return;
         }
         let context = make_context(inputs);
         let check = zycode_core::panic_scope::spawn_blocking(move || context_problems(&context));
         let found =
             tokio::time::timeout(Duration::from_secs_f64(DECISION_TIMEOUT_SECONDS), check).await;
-        *self.start_problems.lock().unwrap() = Some(match found {
+        *self.start_problems.lock_ignore_poison() = Some(match found {
             Ok(Ok(found)) => found,
             _ => {
                 tracing::warn!("the check of the Auto context failed");
@@ -765,8 +763,7 @@ impl AutoSession {
         self.ensure_checked(inputs).await;
         let start_failed = self
             .start_problems
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .as_ref()
             .is_some_and(|p| !p.is_empty());
         let config = inputs.config.clone();
@@ -821,7 +818,7 @@ impl AutoSession {
             tool: call.name.clone(),
             arguments: call.input.as_object().cloned().unwrap_or_default(),
             cwd: inputs.cwd.clone(),
-            user_messages: self.user_messages.lock().unwrap().all(),
+            user_messages: self.user_messages.lock_ignore_poison().all(),
         };
         let answer = self
             .classifier
@@ -843,7 +840,7 @@ impl AutoSession {
     }
 
     fn record(&self, tool_call_id: &str, tool: &str, verdict: &AutoVerdict) {
-        self.pending.lock().unwrap().push(json!({
+        self.pending.lock_ignore_poison().push(json!({
             "tool_call_id": tool_call_id,
             "tool": tool,
             "outcome": verdict.outcome.as_str(),

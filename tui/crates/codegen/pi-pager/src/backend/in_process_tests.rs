@@ -127,6 +127,100 @@ async fn a_pager_that_falls_behind_gets_a_snapshot_then_only_the_newer_events() 
     drop(events);
 }
 
+fn snapshot_of_s1(seq: u64) -> SessionSnapshot {
+    SessionSnapshot {
+        session_id: acp::SessionId::new("s1"),
+        seq,
+        history: vec![chunk("from the snapshot")],
+        running: true,
+        modes: None,
+        config_options: Vec::new(),
+        commands: Vec::new(),
+        steer_queue: Vec::new(),
+    }
+}
+
+const REBUILT: [&str; 4] = [
+    r#"ext zypi/session/resync_begin {"sessionId":"s1"}"#,
+    "text from the snapshot",
+    r#"ext pi/queue_update {"sessionId":"s1","steer":[],"clearedByAbort":false}"#,
+    r#"ext zypi/session/resync_end {"sessionId":"s1","running":true}"#,
+];
+
+/// The agent goes on while the pager takes in a snapshot: the pump reads those events into its
+/// backlog, so the small channel does not fill again, and the pager gets them after the rebuild,
+/// with one snapshot only (audit 2026-12-17, medium 2).
+#[tokio::test]
+async fn events_during_a_rebuild_wait_in_the_backlog_and_need_no_second_snapshot() {
+    let (events, events_rx) = broadcast::channel(4);
+    let (_questions, questions_rx) = mpsc::unbounded_channel();
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let open = Arc::new(Mutex::new(BTreeSet::from(["s1".to_owned()])));
+    let asked = Arc::new(Mutex::new(0usize));
+    let asked_by_pump = asked.clone();
+    let agent = events.clone();
+    let snapshot: SnapshotFn = Arc::new(move |_request: SnapshotRequest| {
+        *asked_by_pump.lock().unwrap() += 1;
+        let agent = agent.clone();
+        Box::pin(async move {
+            // 20 more events, 5 times what the channel holds, while the snapshot is taken.
+            for seq in 21..=40 {
+                agent.send(text_event(seq)).unwrap();
+                tokio::task::yield_now().await;
+            }
+            Ok(snapshot_of_s1(18))
+        })
+    });
+    for seq in 1..=20 {
+        events.send(text_event(seq)).unwrap();
+    }
+    tokio::spawn(Pump::new(events_rx, questions_rx, out, snapshot, open).run());
+
+    let got = take(&mut rx, 4 + 22).await;
+    let mut expected: Vec<String> = REBUILT.iter().map(|s| s.to_string()).collect();
+    expected.extend((19..=40).map(|seq| format!("text event {seq}")));
+    assert_eq!(got, expected);
+    assert_eq!(*asked.lock().unwrap(), 1, "the pump rebuilt more than once");
+    drop(events);
+}
+
+/// A snapshot has no extension events (a side question's text): the pump does not drop one
+/// because its number is in the snapshot.
+#[tokio::test]
+async fn an_extension_event_is_not_dropped_by_a_rebuild() {
+    let (events, events_rx) = broadcast::channel(4);
+    let (_questions, questions_rx) = mpsc::unbounded_channel();
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let open = Arc::new(Mutex::new(BTreeSet::from(["s1".to_owned()])));
+    let snapshot: SnapshotFn =
+        Arc::new(|_request: SnapshotRequest| Box::pin(async { Ok(snapshot_of_s1(18)) }));
+    for seq in 1..=20 {
+        let event = if seq == 17 {
+            Arc::new(BackendEvent {
+                seq,
+                kind: EventKind::Extension {
+                    method: "_pi/btw/delta".into(),
+                    params: json!({"sessionId": "s1", "text": "aside"}),
+                },
+            })
+        } else {
+            text_event(seq)
+        };
+        events.send(event).unwrap();
+    }
+    tokio::spawn(Pump::new(events_rx, questions_rx, out, snapshot, open).run());
+
+    let got = take(&mut rx, 7).await;
+    let mut expected: Vec<String> = REBUILT.iter().map(|s| s.to_string()).collect();
+    expected.extend([
+        r#"ext pi/btw/delta {"sessionId":"s1","text":"aside"}"#.to_string(),
+        "text event 19".to_string(),
+        "text event 20".to_string(),
+    ]);
+    assert_eq!(got, expected);
+    drop(events);
+}
+
 #[tokio::test]
 async fn a_permission_question_comes_after_the_events_before_it() {
     // The pump takes the event and the question in either order; run it a few times.

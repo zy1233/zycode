@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
+use zycode_core::sync::LockExt as _;
 
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -172,20 +173,20 @@ impl ServerConnection {
     }
 
     pub fn state(&self) -> State {
-        self.inner.lock().unwrap().state
+        self.inner.lock_ignore_poison().state
     }
 
     /// Why the server failed or stopped, for the user: short, one line, no secret.
     pub fn error(&self) -> Option<String> {
-        self.inner.lock().unwrap().error.clone()
+        self.inner.lock_ignore_poison().error.clone()
     }
 
     pub fn log_path(&self) -> Option<PathBuf> {
-        self.inner.lock().unwrap().log_path.clone()
+        self.inner.lock_ignore_poison().log_path.clone()
     }
 
     pub fn tool_count(&self) -> usize {
-        self.inner.lock().unwrap().tools.len()
+        self.inner.lock_ignore_poison().tools.len()
     }
 
     pub fn secrets(&self) -> &[String] {
@@ -193,16 +194,16 @@ impl ServerConnection {
     }
 
     pub(crate) fn barrier_spent(&self) -> bool {
-        self.inner.lock().unwrap().barrier_spent
+        self.inner.lock_ignore_poison().barrier_spent
     }
 
     pub(crate) fn spend_barrier(&self) {
-        self.inner.lock().unwrap().barrier_spent = true;
+        self.inner.lock_ignore_poison().barrier_spent = true;
     }
 
     /// Return when the server is ready, or when it failed (or was stopped).
     pub async fn wait_started(&self) {
-        let started = self.inner.lock().unwrap().started.clone();
+        let started = self.inner.lock_ignore_poison().started.clone();
         started.cancelled().await;
     }
 
@@ -210,7 +211,7 @@ impl ServerConnection {
 
     /// Begin to connect. This starts a task and returns: nothing is awaited here.
     pub fn start(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_ignore_poison();
         if inner.closing || matches!(inner.state, State::Starting | State::Ready) {
             return;
         }
@@ -244,7 +245,7 @@ impl ServerConnection {
         if self.server.transport == Transport::Stdio {
             let (file, path) = open_server_log(&self.home, &self.server.name);
             log = file;
-            self.inner.lock().unwrap().log_path = path;
+            self.inner.lock_ignore_poison().log_path = path;
         }
         let mut failure: Option<String> = None;
         let mut peer: Option<Arc<Peer>> = None;
@@ -278,7 +279,7 @@ impl ServerConnection {
                     }
                 }
                 let ready = {
-                    let mut inner = self.inner.lock().unwrap();
+                    let mut inner = self.inner.lock_ignore_poison();
                     if inner.generation == generation {
                         inner.tools = tools.iter().map(|t| (t.name.clone(), t.clone())).collect();
                         inner.peer = Some(peer.clone());
@@ -306,7 +307,7 @@ impl ServerConnection {
             peer.close().await;
         }
         let event = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock_ignore_poison();
             if inner.generation == generation {
                 // (a task that ended late must not overwrite the state of its successor)
                 inner.peer = None;
@@ -374,7 +375,7 @@ impl ServerConnection {
     /// Ask the task to end, give it `CLOSE_GRACE`, then stop it.
     async fn stop_task(&self) {
         let (task, stop) = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock_ignore_poison();
             (inner.task.take(), inner.stop.clone())
         };
         let Some(mut task) = task else {
@@ -392,9 +393,9 @@ impl ServerConnection {
 
     /// End the server for good (the session is over).
     pub async fn close(&self) {
-        self.inner.lock().unwrap().closing = true;
+        self.inner.lock_ignore_poison().closing = true;
         self.stop_task().await;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_ignore_poison();
         if inner.state != State::Failed {
             inner.state = State::Closed;
         }
@@ -407,11 +408,11 @@ impl ServerConnection {
     /// from zero again.
     pub async fn reconnect(&self) -> Result<(), String> {
         let _one = self.lock.lock().await;
-        if self.inner.lock().unwrap().closing {
+        if self.inner.lock_ignore_poison().closing {
             return Err(format!("MCP server \"{}\" is closed.", self.server.name));
         }
         self.restart().await;
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_ignore_poison();
         if inner.state == State::Ready {
             inner.auto_reconnects = 0;
         }
@@ -421,7 +422,7 @@ impl ServerConnection {
     async fn restart(&self) {
         self.stop_task().await;
         let started = {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock_ignore_poison();
             if inner.closing {
                 // the session ended while the old task was stopping
                 return;
@@ -434,7 +435,7 @@ impl ServerConnection {
 
     /// A call found the server gone. The next call connects it again.
     pub fn mark_dead(&self, reason: String) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_ignore_poison();
         if inner.state != State::Ready {
             return;
         }
@@ -448,7 +449,7 @@ impl ServerConnection {
     /// only slow (busy with a call) is left as it is.
     pub async fn probe(&self) {
         let peer = {
-            let inner = self.inner.lock().unwrap();
+            let inner = self.inner.lock_ignore_poison();
             if inner.state != State::Ready {
                 return;
             }
@@ -487,11 +488,11 @@ impl ServerConnection {
 
     async fn reconnect_by_call(&self) -> Result<(), String> {
         let name = self.server.name.clone();
-        let seen = self.inner.lock().unwrap().generation;
+        let seen = self.inner.lock_ignore_poison().generation;
         {
             let _one = self.lock.lock().await;
             let (closing, generation, count) = {
-                let inner = self.inner.lock().unwrap();
+                let inner = self.inner.lock_ignore_poison();
                 (inner.closing, inner.generation, inner.auto_reconnects)
             };
             if closing {
@@ -506,7 +507,7 @@ impl ServerConnection {
                     (self.on_event)(&name, "exhausted", text.clone());
                     return Err(text);
                 }
-                self.inner.lock().unwrap().auto_reconnects += 1;
+                self.inner.lock_ignore_poison().auto_reconnects += 1;
                 self.restart().await;
             }
         }
@@ -540,7 +541,7 @@ impl ServerConnection {
             }
             self.ensure_ready().await?;
             let (peer, info) = {
-                let inner = self.inner.lock().unwrap();
+                let inner = self.inner.lock_ignore_poison();
                 (inner.peer.clone(), inner.tools.get(tool).cloned())
             };
             let Some(info) = info else {
@@ -567,12 +568,12 @@ impl ServerConnection {
             match outcome {
                 Ok(result) => {
                     // it works again: the next stop is a new case
-                    self.inner.lock().unwrap().auto_reconnects = 0;
+                    self.inner.lock_ignore_poison().auto_reconnects = 0;
                     return Ok((result, info.has_output_schema));
                 }
                 Err(error) if !error.connection_lost() => {
                     // the server answered, with an error
-                    self.inner.lock().unwrap().auto_reconnects = 0;
+                    self.inner.lock_ignore_poison().auto_reconnects = 0;
                     return Err(error_text_for_model(error.message(), &self.secrets));
                 }
                 Err(error) => {

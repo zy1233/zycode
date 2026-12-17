@@ -2,6 +2,7 @@
 //! against a server on loopback.
 
 use std::sync::{Arc, Mutex};
+use zycode_core::sync::LockExt as _;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use zycode_core::messages::ContentBlock;
@@ -85,7 +86,7 @@ async fn serve(response: Vec<u8>) -> (String, Arc<Mutex<Vec<Seen>>>) {
                     }
                     buf.extend_from_slice(&chunk[..n]);
                 }
-                log.lock().unwrap().push(Seen {
+                log.lock_ignore_poison().push(Seen {
                     head,
                     body: buf[end..].to_vec(),
                 });
@@ -221,7 +222,7 @@ async fn brave_is_asked_with_its_key_and_its_answer_listed() {
         result.details,
         json!({"provider": "brave", "resultCount": 2})
     );
-    let head = seen.lock().unwrap()[0].head.to_lowercase();
+    let head = seen.lock_ignore_poison()[0].head.to_lowercase();
     assert!(
         head.starts_with("get /res/v1/web/search?q=a+b%26c&count=5 http/1.1\r\n"),
         "{head}"
@@ -249,7 +250,7 @@ async fn tavily_is_sent_its_key_in_the_body() {
         result.details,
         json!({"provider": "tavily", "resultCount": 1})
     );
-    let request = seen.lock().unwrap()[0].clone();
+    let request = seen.lock_ignore_poison()[0].clone();
     assert!(
         request.head.starts_with("POST /search HTTP/1.1\r\n"),
         "{}",
@@ -282,7 +283,7 @@ async fn searxng_is_asked_for_json_on_the_instance_given() {
         json!({"provider": "searxng", "resultCount": 2})
     );
     assert!(!text_of(&result).contains("S3"));
-    let head = seen.lock().unwrap()[0].head.clone();
+    let head = seen.lock_ignore_poison()[0].head.clone();
     assert!(
         head.starts_with("GET /sx/search?q=q&format=json&pageno=1 HTTP/1.1\r\n"),
         "{head}"
@@ -342,7 +343,7 @@ async fn a_redirect_is_not_followed() {
             "Search failed (tavily): Redirect response '302 Found' for url '{base}/search'\nRedirect location: 'http://127.0.0.1:9/x'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/302"
         )
     );
-    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(seen.lock_ignore_poison().len(), 1);
 }
 
 #[tokio::test]
@@ -362,7 +363,7 @@ async fn the_proxy_of_the_environment_is_used() {
         "{}",
         text_of(&result)
     );
-    let head = seen.lock().unwrap()[0].head.clone();
+    let head = seen.lock_ignore_poison()[0].head.clone();
     assert!(
         head.starts_with("GET http://searx.example/search?q=q&format=json&pageno=1 HTTP/1.1\r\n"),
         "{head}"
@@ -383,7 +384,11 @@ async fn a_host_in_no_proxy_is_reached_directly() {
     );
     let result = search(&tool, json!({"query": "q"})).await.unwrap();
     assert!(text_of(&result).contains("direct"), "{}", text_of(&result));
-    assert!(seen.lock().unwrap()[0].head.starts_with("GET /search?"));
+    assert!(
+        seen.lock_ignore_poison()[0]
+            .head
+            .starts_with("GET /search?")
+    );
 }
 
 // -- reading the answer ----------------------------------------------------------------------

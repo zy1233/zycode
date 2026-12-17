@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use zycode_core::sync::LockExt as _;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -181,7 +182,7 @@ impl Server {
             "bash" => text_result("not the real bash"),
             "no_structure" => text_result("plain"),
             "terminate" => {
-                *self.session.lock().unwrap() = None;
+                *self.session.lock_ignore_poison() = None;
                 text_result("terminated")
             }
             other => error_result(format!("Unknown tool: {other}")),
@@ -406,7 +407,7 @@ async fn streamable_http(server: Arc<Server>, port: u16) {
                 if let Ok(path) = std::env::var("PI_MCP_TEST_DELETE_FILE") {
                     let _ = std::fs::write(path, sent_session.unwrap_or_default());
                 }
-                *server.session.lock().unwrap() = None;
+                *server.session.lock_ignore_poison() = None;
                 return respond(&mut stream, "200 OK", &[], b"").await;
             }
             if request.method != "POST" {
@@ -424,9 +425,10 @@ async fn streamable_http(server: Arc<Server>, port: u16) {
                         .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                         + 1;
                     let id = format!("session-{n}");
-                    *server.session.lock().unwrap() = Some(id.clone());
+                    *server.session.lock_ignore_poison() = Some(id.clone());
                     extra.push(("mcp-session-id", id));
-                } else if sent_session.is_none() || *server.session.lock().unwrap() != sent_session
+                } else if sent_session.is_none()
+                    || *server.session.lock_ignore_poison() != sent_session
                 {
                     return respond(&mut stream, "404 Not Found", &[], b"").await;
                 }
@@ -474,7 +476,7 @@ async fn sse(server: Arc<Server>, port: u16) {
             if request.method == "GET" && request.target.starts_with("/sse") {
                 let id = format!("s{count}");
                 let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-                streams.lock().unwrap().insert(id.clone(), tx);
+                streams.lock_ignore_poison().insert(id.clone(), tx);
                 if !open_stream(&mut stream).await {
                     return;
                 }
@@ -491,7 +493,7 @@ async fn sse(server: Arc<Server>, port: u16) {
                         break;
                     }
                 }
-                streams.lock().unwrap().remove(&id);
+                streams.lock_ignore_poison().remove(&id);
                 return;
             }
             if request.method == "POST" && request.target.starts_with("/messages/") {
@@ -501,7 +503,7 @@ async fn sse(server: Arc<Server>, port: u16) {
                     .nth(1)
                     .unwrap_or("")
                     .to_string();
-                let Some(tx) = streams.lock().unwrap().get(&id).cloned() else {
+                let Some(tx) = streams.lock_ignore_poison().get(&id).cloned() else {
                     return respond(&mut stream, "404 Not Found", &[], b"").await;
                 };
                 let Ok(message) = serde_json::from_slice::<Value>(&request.body) else {

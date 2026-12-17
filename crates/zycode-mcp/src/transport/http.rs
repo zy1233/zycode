@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use futures::StreamExt as _;
@@ -133,12 +134,12 @@ impl StreamableHttp {
             HeaderValue::from_static("application/json, text/event-stream"),
         );
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(JSON));
-        if let Some(id) = self.session_id.lock().unwrap().as_deref()
+        if let Some(id) = self.session_id.lock_ignore_poison().as_deref()
             && let Ok(value) = HeaderValue::from_str(id)
         {
             headers.insert(MCP_SESSION_ID, value);
         }
-        if let Some(version) = self.protocol_version.lock().unwrap().as_deref()
+        if let Some(version) = self.protocol_version.lock_ignore_poison().as_deref()
             && let Ok(value) = HeaderValue::from_str(version)
         {
             headers.insert(MCP_PROTOCOL_VERSION, value);
@@ -152,7 +153,7 @@ impl StreamableHttp {
             .and_then(|r| r.get("protocolVersion"))
             .and_then(Value::as_str)
         {
-            *store.lock().unwrap() = Some(version.to_string());
+            *store.lock_ignore_poison() = Some(version.to_string());
         }
     }
 }
@@ -208,7 +209,7 @@ impl Transport for StreamableHttp {
                 .get(MCP_SESSION_ID)
                 .and_then(|v| v.to_str().ok())
         {
-            *self.session_id.lock().unwrap() = Some(id.to_string());
+            *self.session_id.lock_ignore_poison() = Some(id.to_string());
         }
         let Some(request_id) = request_id else {
             return Ok(());
@@ -296,7 +297,7 @@ impl Transport for StreamableHttp {
                     );
                 }
             });
-            self.streams.lock().unwrap().push(task.abort_handle());
+            self.streams.lock_ignore_poison().push(task.abort_handle());
             return Ok(());
         }
         self.core.fail(
@@ -308,10 +309,10 @@ impl Transport for StreamableHttp {
 
     /// Stop the answer streams, and end the session of the server (`DELETE`) when it has one.
     async fn close(&self) {
-        for stream in self.streams.lock().unwrap().drain(..) {
+        for stream in self.streams.lock_ignore_poison().drain(..) {
             stream.abort();
         }
-        if self.session_id.lock().unwrap().is_none() {
+        if self.session_id.lock_ignore_poison().is_none() {
             return;
         }
         let request = self.client.delete(&self.url).headers(self.headers()).send();

@@ -56,6 +56,21 @@ impl Drop for ScopeGuard {
     }
 }
 
+/// Run `f` outside every agent scope of this thread, then enter them again. For code of the
+/// client that the agent calls back (the events and questions of `zypi`'s pager): a panic there is
+/// a panic of the pager, and the panic hook ends the process for it, as for any other.
+pub fn outside<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(u32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let depth = self.0;
+            DEPTH.with(|d| d.set(depth));
+        }
+    }
+    let _restore = Restore(DEPTH.with(|d| d.replace(0)));
+    f()
+}
+
 /// Run `f` in an agent scope; a panic comes back as `Err` with its payload.
 pub fn catch<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -162,5 +177,22 @@ mod tests {
                 .unwrap_err()
                 .is_panic()
         );
+    }
+
+    #[test]
+    fn outside_leaves_every_scope_and_enters_them_again() {
+        let _one = enter();
+        let _two = enter();
+        assert!(!outside(in_agent_scope));
+        assert!(in_agent_scope());
+        let caught = catch(|| outside(|| panic!("in the client")));
+        assert!(caught.is_err());
+        assert!(
+            in_agent_scope(),
+            "a panic in `outside` gives the scopes back"
+        );
+        drop(_two);
+        drop(_one);
+        assert!(!in_agent_scope());
     }
 }

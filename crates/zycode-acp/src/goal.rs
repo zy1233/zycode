@@ -11,6 +11,7 @@
 //! those of `pi_goal_x`.
 
 use std::sync::{Arc, Mutex};
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
@@ -284,22 +285,22 @@ impl Goal {
     }
 
     pub fn state(&self) -> GoalState {
-        self.state.lock().unwrap().clone()
+        self.state.lock_ignore_poison().clone()
     }
 
     /// The saved states to write now, in order (`pending_session_writes`).
     pub fn take_pending(&self) -> Vec<Value> {
-        std::mem::take(&mut *self.pending.lock().unwrap())
+        std::mem::take(&mut *self.pending.lock_ignore_poison())
     }
 
     fn save(&self, state: &GoalState) {
-        self.pending.lock().unwrap().push(state.to_value());
+        self.pending.lock_ignore_poison().push(state.to_value());
     }
 
     /// `/goal <description>` (`_start_goal`): the answer of the command turn.
     pub fn command(&self, args: &str) -> String {
         let description = zycode_safety::pytext::strip(args);
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_ignore_poison();
         if description.is_empty() {
             return if state.active() {
                 format!("Current goal status:\n\n{}", state.format_status())
@@ -316,7 +317,7 @@ impl Goal {
 
     /// At the end of a turn (`_check_goal_progress`): the reminder to send, if one is due.
     pub fn turn_end(&self) -> Option<String> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_ignore_poison();
         if !state.all_done() {
             state.reminders_sent = 0;
             return None;
@@ -409,7 +410,7 @@ impl AgentTool for UpdateTool {
         _signal: CancellationToken,
         _on_update: UpdateSink,
     ) -> Result<ToolResult, String> {
-        let mut state = self.0.state.lock().unwrap();
+        let mut state = self.0.state.lock_ignore_poison();
         if !state.active() {
             return Ok(text(
                 "No active goal. Use /goal <description> to start one.",
@@ -475,7 +476,7 @@ impl AgentTool for CompleteTool {
         _signal: CancellationToken,
         _on_update: UpdateSink,
     ) -> Result<ToolResult, String> {
-        let mut state = self.0.state.lock().unwrap();
+        let mut state = self.0.state.lock_ignore_poison();
         if !state.active() {
             return Ok(text("No active goal to complete."));
         }

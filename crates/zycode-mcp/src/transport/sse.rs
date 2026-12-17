@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use futures::StreamExt as _;
@@ -194,7 +195,7 @@ impl Transport for Sse {
     }
 
     async fn close(&self) {
-        let reader = self.reader.lock().unwrap().take();
+        let reader = self.reader.lock_ignore_poison().take();
         if let Some(reader) = reader {
             reader.abort();
         }

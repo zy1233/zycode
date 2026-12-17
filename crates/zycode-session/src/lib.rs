@@ -16,7 +16,7 @@
 //! [`EventKind::Extension`].
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -208,11 +208,18 @@ impl Emitter {
         &self.client
     }
 
+    /// The emitter's state, also after a panic of a holder: the agent catches a panic of one
+    /// call or one turn and goes on (`zycode_core::panic_scope`), and a poisoned lock must not
+    /// fail every later event of every session. Each holder leaves the state whole.
+    fn state(&self) -> MutexGuard<'_, EmitState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Number the event and pass it on. Events go to the client in the order of their numbers
     /// (under the emitter's lock), so [`SessionClient::event`] must not wait or call back into the
     /// service.
     pub fn emit(&self, kind: EventKind) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state();
         state.seq += 1;
         let seq = state.seq;
         if let EventKind::Session(notification) = &kind {
@@ -237,7 +244,7 @@ impl Emitter {
 
     /// The session's file has a message now: drop the updates that showed it.
     pub fn commit(&self, session_id: &str, committed: Committed<'_>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state();
         let Some(live) = state.live.get_mut(session_id) else {
             return;
         };
@@ -259,13 +266,13 @@ impl Emitter {
 
     /// Drop what is kept of a session (it was closed, deleted or bound again).
     pub fn forget(&self, session_id: &str) {
-        self.state.lock().unwrap().live.remove(session_id);
+        self.state().live.remove(session_id);
     }
 
     /// The number of the last event, and the updates of the session that its file does not have
     /// yet. Both are read under one lock, so an event after the number is not in the updates.
     pub fn live(&self, session_id: &str) -> (u64, Vec<acp::SessionUpdate>) {
-        let state = self.state.lock().unwrap();
+        let state = self.state();
         (
             state.seq,
             state.live.get(session_id).cloned().unwrap_or_default(),
@@ -640,7 +647,10 @@ mod tests {
     #[async_trait::async_trait]
     impl SessionClient for Recorder {
         fn event(&self, event: Arc<BackendEvent>) {
-            self.0.lock().unwrap().push(event);
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(event);
         }
         async fn request_permission(
             &self,
@@ -750,7 +760,13 @@ mod tests {
             method: "_pi/x".into(),
             params: json!({}),
         });
-        let seqs: Vec<u64> = recorder.0.lock().unwrap().iter().map(|e| e.seq).collect();
+        let seqs: Vec<u64> = recorder
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|e| e.seq)
+            .collect();
         assert_eq!(seqs, [1, 2]);
     }
 
@@ -792,5 +808,59 @@ mod tests {
             json!({"sessionId": "s", "steerId": "a", "queued": false,
                    "reason": "waiting_for_barriers"})
         );
+    }
+
+    /// A client that panics on its first event, while the emitter holds its lock.
+    #[derive(Default)]
+    struct PanicsOnce {
+        seen: Mutex<Vec<u64>>,
+        panicked: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl SessionClient for PanicsOnce {
+        fn event(&self, event: Arc<BackendEvent>) {
+            if !self
+                .panicked
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                panic!("the client panics once");
+            }
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(event.seq);
+        }
+        async fn request_permission(
+            &self,
+            _request: acp::RequestPermissionRequest,
+        ) -> ServiceResult<acp::RequestPermissionResponse> {
+            Err(ServiceError::internal("no user"))
+        }
+    }
+
+    /// The agent catches a panic and goes on (`panic = "unwind"`): an emitter whose lock a panic
+    /// poisoned still numbers, keeps and passes on the events after it.
+    #[test]
+    fn an_emitter_works_after_a_panic_under_its_lock() {
+        let client = Arc::new(PanicsOnce::default());
+        let emitter = Emitter::new(client.clone());
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            emitter.session_update("s", text("agent", "lost"));
+        }));
+        assert!(caught.is_err(), "the client did not panic");
+        assert!(emitter.state.is_poisoned());
+
+        emitter.session_update("s", text("agent", "kept"));
+        emitter.commit("s", Committed::User);
+        let (seq, live) = emitter.live("s");
+        assert_eq!(seq, 2);
+        assert_eq!(
+            *client.seen.lock().unwrap_or_else(PoisonError::into_inner),
+            vec![2]
+        );
+        assert!(!live.is_empty());
+        emitter.forget("s");
+        assert!(emitter.live("s").1.is_empty());
     }
 }

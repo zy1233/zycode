@@ -775,6 +775,7 @@ impl StreamFn for OpenAiStream {
 mod tests {
     use super::*;
     use zycode_core::messages::{AssistantMessage, ToolCall, ToolResultMessage, UserMessage};
+    use zycode_core::sync::LockExt as _;
 
     #[test]
     fn effort_follows_the_python_table() {
@@ -875,7 +876,9 @@ mod tests {
         assert!(replays_reasoning(&official, high), "DeepSeek needs it");
         // A refusal is never remembered for DeepSeek's own API, but even one in the set
         // does not stop the replay there.
-        REPLAY_REFUSED.lock().unwrap().insert(replay_key(&official));
+        REPLAY_REFUSED
+            .lock_ignore_poison()
+            .insert(replay_key(&official));
         assert!(replays_reasoning(&official, high));
         assert!(!replays_reasoning(&official, Some(ThinkingLevel::Off)));
 
@@ -885,7 +888,9 @@ mod tests {
         assert!(!replays_reasoning(&gateway, high));
         gateway.replay_reasoning = true;
         assert!(replays_reasoning(&gateway, high));
-        REPLAY_REFUSED.lock().unwrap().insert(replay_key(&gateway));
+        REPLAY_REFUSED
+            .lock_ignore_poison()
+            .insert(replay_key(&gateway));
         assert!(!replays_reasoning(&gateway, high), "it refused before");
     }
 

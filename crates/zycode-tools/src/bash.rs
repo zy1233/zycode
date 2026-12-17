@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -467,7 +468,7 @@ fn spawn_pump(
             match reader.read(&mut buf).await {
                 Ok(0) | Err(_) => return,
                 Ok(n) => {
-                    output.lock().unwrap().append(&buf[..n]);
+                    output.lock_ignore_poison().append(&buf[..n]);
                     dirty.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
             }
@@ -489,7 +490,7 @@ fn spawn_pump(
             match reader.read(&mut buf) {
                 Ok(0) | Err(_) => return,
                 Ok(n) => {
-                    output.lock().unwrap().append(&buf[..n]);
+                    output.lock_ignore_poison().append(&buf[..n]);
                     dirty.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
             }
@@ -655,7 +656,7 @@ impl BashTool {
             if !dirty.swap(false, std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            let snap = output.lock().unwrap().snapshot(true);
+            let snap = output.lock_ignore_poison().snapshot(true);
             let details = if snap.truncation.truncated {
                 json!({
                     "truncation": snap.truncation.to_json(),
@@ -673,8 +674,9 @@ impl BashTool {
         };
 
         let deadline = timeout.map(|t| Instant::now() + Duration::from_secs_f64(t));
-        let over_limit =
-            || max_output.is_some_and(|limit| output.lock().unwrap().total_raw_bytes() > limit);
+        let over_limit = || {
+            max_output.is_some_and(|limit| output.lock_ignore_poison().total_raw_bytes() > limit)
+        };
         let mut ended_by_signal = None;
         let ending = loop {
             let tick = tokio::time::sleep(UPDATE_THROTTLE);
@@ -718,7 +720,7 @@ impl BashTool {
         let _ = tokio::time::timeout(DRAIN_GRACE, pump).await;
 
         let (snapshot, last_line) = {
-            let mut out = output.lock().unwrap();
+            let mut out = output.lock_ignore_poison();
             out.finish();
             let snap = out.snapshot(true);
             out.close_temp_file();

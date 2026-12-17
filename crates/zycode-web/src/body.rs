@@ -3,6 +3,7 @@
 
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
+use zycode_core::sync::LockExt as _;
 
 use bytes::Bytes;
 use flate2::write::{DeflateDecoder, GzDecoder, ZlibDecoder};
@@ -27,7 +28,7 @@ impl Write for Capped {
         if data.is_empty() {
             return Ok(0);
         }
-        let mut state = self.0.lock().expect("not poisoned");
+        let mut state = self.0.lock_ignore_poison();
         let room = state.cap - state.buf.len();
         if room == 0 {
             state.full = true;
@@ -123,7 +124,7 @@ pub async fn read_capped(
         full: false,
     }));
     let take = |state: &Arc<Mutex<State>>| {
-        let mut state = state.lock().expect("not poisoned");
+        let mut state = state.lock_ignore_poison();
         (std::mem::take(&mut state.buf), state.full)
     };
     let mut writer = decoders(content_encoding, Capped(state.clone()));

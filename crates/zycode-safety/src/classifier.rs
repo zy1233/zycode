@@ -23,6 +23,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
+use zycode_core::sync::LockExt as _;
 
 use futures::StreamExt as _;
 use serde_json::{Map, Value, json};
@@ -541,13 +542,13 @@ impl ModelClassifier {
     }
 
     pub fn stats(&self) -> ClassifierStats {
-        self.stats.lock().unwrap().clone()
+        self.stats.lock_ignore_poison().clone()
     }
 
     // ---- the circuit breaker
 
     pub fn breaker_open(&self) -> bool {
-        let open_until = self.breaker.lock().unwrap().open_until;
+        let open_until = self.breaker.lock_ignore_poison().open_until;
         open_until.is_some_and(|until| (self.clock)() < until)
     }
 
@@ -559,13 +560,13 @@ impl ModelClassifier {
     }
 
     fn succeeded(&self) {
-        *self.breaker.lock().unwrap() = Breaker::default();
+        *self.breaker.lock_ignore_poison() = Breaker::default();
     }
 
     fn failed(&self, why: &str) {
-        self.stats.lock().unwrap().failures += 1;
+        self.stats.lock_ignore_poison().failures += 1;
         let open = self.breaker_open();
-        let mut breaker = self.breaker.lock().unwrap();
+        let mut breaker = self.breaker.lock_ignore_poison();
         breaker.failures += 1;
         if breaker.failures < self.failures_to_open || open {
             return;
@@ -573,7 +574,7 @@ impl ModelClassifier {
         breaker.open_until = Some((self.clock)() + self.pause_seconds);
         let failures = breaker.failures;
         drop(breaker);
-        self.stats.lock().unwrap().breaker_opened += 1;
+        self.stats.lock_ignore_poison().breaker_opened += 1;
         if let Some(notify) = &self.notify {
             notify(format!(
                 "The model step of Auto failed {failures} times in a row ({why}). Auto will not \
@@ -590,7 +591,7 @@ impl ModelClassifier {
     /// `session/cancel`: end the requests that are in flight. Each answers with a cancelled
     /// ASK, and the call does not run.
     pub fn cancel(&self) {
-        for flight in self.flights.lock().unwrap().values() {
+        for flight in self.flights.lock_ignore_poison().values() {
             flight.cancel();
         }
     }
@@ -626,11 +627,11 @@ impl ModelClassifier {
         signal: &CancellationToken,
     ) -> ModelAnswer {
         if request.tool != "bash" {
-            self.stats.lock().unwrap().skipped += 1;
+            self.stats.lock_ignore_poison().skipped += 1;
             return ModelAnswer::ask(Reason::Unclear, "model.only_bash", "floor", false);
         }
         if self.breaker_open() {
-            self.stats.lock().unwrap().skipped += 1;
+            self.stats.lock_ignore_poison().skipped += 1;
             return ModelAnswer::ask(
                 Reason::CheckerUnavailable,
                 "model.breaker_open",
@@ -640,11 +641,11 @@ impl ModelClassifier {
         }
         let token = (self.token)();
         let Some(prompt) = build_prompt(request, &token) else {
-            self.stats.lock().unwrap().skipped += 1;
+            self.stats.lock_ignore_poison().skipped += 1;
             return ModelAnswer::ask(Reason::TooLarge, "model.too_long", "floor", false);
         };
         let Some(target) = target() else {
-            self.stats.lock().unwrap().skipped += 1;
+            self.stats.lock_ignore_poison().skipped += 1;
             self.failed("no model is set up for it");
             return ModelAnswer::ask(Reason::CheckerUnavailable, "model.no_model", "error", true);
         };
@@ -684,15 +685,16 @@ impl ModelClassifier {
     ) -> ModelAnswer {
         let flight = CancellationToken::new();
         let key = self.next_flight.fetch_add(1, Ordering::SeqCst);
-        self.flights.lock().unwrap().insert(key, flight.clone());
-        self.stats.lock().unwrap().calls += 1;
+        self.flights
+            .lock_ignore_poison()
+            .insert(key, flight.clone());
+        self.stats.lock_ignore_poison().calls += 1;
         let started = (self.clock)();
         let label = target.label.as_str();
         let model_key = Self::headroom_key(&target.model);
         let max_tokens = if self
             .thinking_headroom_models
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .contains(&model_key)
         {
             THINKING_RETRY_MAX_OUTPUT_TOKENS
@@ -709,7 +711,7 @@ impl ModelClassifier {
 
         let mut message = match run {
             Run::Timeout => {
-                self.flights.lock().unwrap().remove(&key);
+                self.flights.lock_ignore_poison().remove(&key);
                 flight.cancel();
                 self.failed("it did not answer in time");
                 return ModelAnswer::ask(
@@ -721,9 +723,9 @@ impl ModelClassifier {
                 .called(label, self.ms(started));
             }
             Run::Cancelled => {
-                self.flights.lock().unwrap().remove(&key);
+                self.flights.lock_ignore_poison().remove(&key);
                 flight.cancel();
-                self.stats.lock().unwrap().cancelled += 1;
+                self.stats.lock_ignore_poison().cancelled += 1;
                 let mut answer = ModelAnswer::ask(
                     Reason::CheckerUnavailable,
                     "model.cancelled",
@@ -735,7 +737,7 @@ impl ModelClassifier {
                 return answer;
             }
             Run::Failed | Run::Done(None) => {
-                self.flights.lock().unwrap().remove(&key);
+                self.flights.lock_ignore_poison().remove(&key);
                 flight.cancel();
                 tracing::warn!("the model step of Auto got an error");
                 self.failed("the request failed");
@@ -761,7 +763,7 @@ impl ModelClassifier {
         tokens_out += t_out;
         cost += c;
         {
-            let mut stats = self.stats.lock().unwrap();
+            let mut stats = self.stats.lock_ignore_poison();
             stats.tokens_in += t_in;
             stats.tokens_out += t_out;
             stats.cost_usd += c;
@@ -776,13 +778,12 @@ impl ModelClassifier {
 
         if max_tokens == MAX_OUTPUT_TOKENS && Self::hit_empty_length_cutoff(&message) {
             self.thinking_headroom_models
-                .lock()
-                .unwrap()
+                .lock_ignore_poison()
                 .insert(model_key);
             let elapsed = ((self.clock)() - started).max(0.0);
             let remaining = seconds - elapsed;
             if remaining > 0.2 && !flight.is_cancelled() && !signal.is_cancelled() {
-                self.stats.lock().unwrap().calls += 1;
+                self.stats.lock_ignore_poison().calls += 1;
                 match self
                     .run(
                         target,
@@ -795,7 +796,7 @@ impl ModelClassifier {
                     .await
                 {
                     Run::Timeout => {
-                        self.flights.lock().unwrap().remove(&key);
+                        self.flights.lock_ignore_poison().remove(&key);
                         flight.cancel();
                         self.failed("it did not answer in time");
                         return with_usage(
@@ -809,9 +810,9 @@ impl ModelClassifier {
                         );
                     }
                     Run::Cancelled => {
-                        self.flights.lock().unwrap().remove(&key);
+                        self.flights.lock_ignore_poison().remove(&key);
                         flight.cancel();
-                        self.stats.lock().unwrap().cancelled += 1;
+                        self.stats.lock_ignore_poison().cancelled += 1;
                         let mut answer = with_usage(
                             ModelAnswer::ask(
                                 Reason::CheckerUnavailable,
@@ -825,7 +826,7 @@ impl ModelClassifier {
                         return answer;
                     }
                     Run::Failed | Run::Done(None) => {
-                        self.flights.lock().unwrap().remove(&key);
+                        self.flights.lock_ignore_poison().remove(&key);
                         flight.cancel();
                         tracing::warn!("the model step of Auto got an error");
                         self.failed("the request failed");
@@ -853,7 +854,7 @@ impl ModelClassifier {
                         tokens_out += t_out2;
                         cost += c2;
                         {
-                            let mut stats = self.stats.lock().unwrap();
+                            let mut stats = self.stats.lock_ignore_poison();
                             stats.tokens_in += t_in2;
                             stats.tokens_out += t_out2;
                             stats.cost_usd += c2;
@@ -864,12 +865,12 @@ impl ModelClassifier {
             }
         }
 
-        self.flights.lock().unwrap().remove(&key);
+        self.flights.lock_ignore_poison().remove(&key);
         // The request ends here whatever happened: the stream sees its signal.
         flight.cancel();
         let latency = self.ms(started);
         {
-            let mut stats = self.stats.lock().unwrap();
+            let mut stats = self.stats.lock_ignore_poison();
             stats.latencies_ms.push(latency);
             let len = stats.latencies_ms.len();
             if len > 200 {
@@ -923,7 +924,7 @@ impl ModelClassifier {
         };
         self.succeeded();
         if parsed.allow {
-            self.stats.lock().unwrap().allowed += 1;
+            self.stats.lock_ignore_poison().allowed += 1;
             let mut answer = counted(ModelAnswer::ask(
                 Reason::ModelAllowed,
                 "model.allow",
@@ -933,7 +934,7 @@ impl ModelClassifier {
             answer.outcome = Outcome::Allow;
             return answer;
         }
-        self.stats.lock().unwrap().asked += 1;
+        self.stats.lock_ignore_poison().asked += 1;
         let code = parsed.code.unwrap_or_default().to_lowercase();
         counted(ModelAnswer::ask(
             parsed.reason,

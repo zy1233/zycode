@@ -4,6 +4,7 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -241,7 +242,7 @@ impl Transport for Stdio {
         {
             terminate_tree(&mut child, &self.killer).await;
         }
-        let reader = self.reader.lock().unwrap().take();
+        let reader = self.reader.lock_ignore_poison().take();
         if let Some(mut reader) = reader
             && tokio::time::timeout(Duration::from_millis(500), &mut reader)
                 .await

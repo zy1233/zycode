@@ -19,6 +19,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -288,7 +289,7 @@ impl TokenizerStore {
     /// The counter of the tokenizer `name`. It can wait up to the wait of the store for a
     /// download; a longer one goes on, and the note is `downloading`.
     pub async fn get(&self, name: &str) -> Loaded {
-        if let Some(counter) = self.loaded.lock().unwrap().get(name) {
+        if let Some(counter) = self.loaded.lock_ignore_poison().get(name) {
             return Loaded {
                 counter: Some(counter.clone()),
                 note: None,
@@ -327,8 +328,7 @@ impl TokenizerStore {
             Err(error) => return Loaded::none(NOTE_DOWNLOAD_FAILED, Some(error.to_string())),
         };
         self.loaded
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .insert(name.to_string(), counter.clone());
         Loaded {
             counter: Some(counter),
@@ -340,7 +340,7 @@ impl TokenizerStore {
     /// The download of `spec`: the one that runs, or a new one. A download that failed is
     /// started again.
     fn download_for(&self, spec: &TokenizerSpec, path: &Path) -> Download {
-        let mut downloads = self.downloads.lock().unwrap();
+        let mut downloads = self.downloads.lock_ignore_poison();
         if let Some(running) = downloads.get(&spec.name) {
             match running.peek() {
                 Some(Err(_)) => {}
@@ -512,11 +512,11 @@ impl AnthropicCounter {
         }
         let body = Value::Object(body);
         let key = hex::encode(Sha256::digest(body.to_string().as_bytes()));
-        if let Some(tokens) = self.cache.lock().unwrap().get(&key) {
+        if let Some(tokens) = self.cache.lock_ignore_poison().get(&key) {
             return Ok(tokens);
         }
         let tokens = self.call.count(&body).await?;
-        self.cache.lock().unwrap().put(key, tokens);
+        self.cache.lock_ignore_poison().put(key, tokens);
         Ok(tokens)
     }
 

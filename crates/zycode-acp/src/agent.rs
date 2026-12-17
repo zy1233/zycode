@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use zycode_core::sync::LockExt as _;
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
@@ -132,7 +133,7 @@ impl NoticeGate {
         if zycode_safety::pytext::strip(&text).is_empty() {
             return;
         }
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_ignore_poison();
         if inner.closed {
             return;
         }
@@ -145,7 +146,7 @@ impl NoticeGate {
     }
 
     fn open(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_ignore_poison();
         if inner.closed {
             return;
         }
@@ -156,7 +157,7 @@ impl NoticeGate {
     }
 
     fn close(&self) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_ignore_poison();
         inner.closed = true;
         inner.held.clear();
     }
@@ -242,13 +243,13 @@ impl SessionTrust {
     }
 
     fn set_why(&self, why: Option<NoticeReason>) {
-        *self.why.lock().unwrap() = why;
+        *self.why.lock_ignore_poison() = why;
     }
 
     /// `_drop_trust`: a question still open is withdrawn, and a prompt that waits for it is
     /// let go (it ends as cancelled: its turn token is cancelled with the session).
     fn end(&self) {
-        if let Some(task) = self.task.lock().unwrap().take() {
+        if let Some(task) = self.task.lock_ignore_poison().take() {
             task.abort();
         }
         self.settled.cancel();
@@ -280,11 +281,7 @@ impl Drop for Turn {
     fn drop(&mut self) {
         // Only this turn can be registered while its guard lives (`start_prompt`).
         *self.state.run.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.state
-            .steers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .phase = RunPhase::Idle;
+        self.state.steers.lock_ignore_poison().phase = RunPhase::Idle;
     }
 }
 
@@ -298,16 +295,16 @@ struct SessionInner {
 
 impl SessionState {
     fn mode(&self) -> PermissionMode {
-        *self.mode.lock().unwrap()
+        *self.mode.lock_ignore_poison()
     }
     fn model_id(&self) -> String {
-        self.model_id.lock().unwrap().clone()
+        self.model_id.lock_ignore_poison().clone()
     }
     fn skills(&self) -> Arc<Vec<Skill>> {
-        self.skills.lock().unwrap().clone()
+        self.skills.lock_ignore_poison().clone()
     }
     fn thinking(&self) -> ThinkingLevel {
-        *self.thinking.lock().unwrap()
+        *self.thinking.lock_ignore_poison()
     }
 }
 
@@ -538,8 +535,7 @@ fn trimmed_param(params: &Value, name: &str, snake: &str) -> Option<String> {
 fn queued_steers(state: &SessionState) -> Vec<QueuedSteer> {
     state
         .steers
-        .lock()
-        .unwrap()
+        .lock_ignore_poison()
         .queue
         .iter()
         .map(|steer| {
@@ -608,7 +604,7 @@ impl Agent {
     }
 
     fn config(&self) -> AgentConfig {
-        self.config.lock().unwrap().clone()
+        self.config.lock_ignore_poison().clone()
     }
 
     /// `Ok` when the session is open; its error is the one of an unknown session.
@@ -618,8 +614,7 @@ impl Agent {
 
     fn session(&self, id: &str) -> Result<Arc<SessionState>, RpcError> {
         self.sessions
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .get(id)
             .cloned()
             .ok_or_else(|| {
@@ -638,18 +633,22 @@ impl Agent {
     /// End the MCP servers of every open session (the client went away). A server that does
     /// not end in time is left to its process group's end with this process.
     pub async fn close_all_mcp(&self) {
-        let states: Vec<Arc<SessionState>> =
-            self.sessions.lock().unwrap().values().cloned().collect();
+        let states: Vec<Arc<SessionState>> = self
+            .sessions
+            .lock_ignore_poison()
+            .values()
+            .cloned()
+            .collect();
         futures::future::join_all(states.iter().map(|s| Self::end_mcp(s))).await;
     }
 
     pub fn cancel_all(&self) {
-        for state in self.sessions.lock().unwrap().values() {
-            if let Some(token) = state.run.lock().unwrap().as_ref() {
+        for state in self.sessions.lock_ignore_poison().values() {
+            if let Some(token) = state.run.lock_ignore_poison().as_ref() {
                 token.cancel();
             }
         }
-        for token in self.btw_runs.lock().unwrap().values() {
+        for token in self.btw_runs.lock_ignore_poison().values() {
             token.cancel();
         }
     }
@@ -750,7 +749,7 @@ impl Agent {
     pub fn cancel_session(&self, id: &str) {
         if let Ok(state) = self.session(id) {
             self.abort_steers(&state);
-            if let Some(token) = state.run.lock().unwrap().as_ref() {
+            if let Some(token) = state.run.lock_ignore_poison().as_ref() {
                 token.cancel();
             }
         }
@@ -953,7 +952,11 @@ impl Agent {
         let trust = SessionTrust::new(&trust);
         // Auto is made for every binding, with the user's messages of the session (the model
         // step reads them); it is ready before the session answers when it starts in Auto.
-        let previous = self.sessions.lock().unwrap().get(&id).map(|s| s.mode());
+        let previous = self
+            .sessions
+            .lock_ignore_poison()
+            .get(&id)
+            .map(|s| s.mode());
         let (mode, from_config) = self.start_mode(meta, previous);
         let auto = Arc::new(self.new_auto(&id));
         auto.load_history(&file.branch());
@@ -1005,11 +1008,11 @@ impl Agent {
             notices,
             goal,
         });
-        let old = self.sessions.lock().unwrap().insert(id, state.clone());
+        let old = self.sessions.lock_ignore_poison().insert(id, state.clone());
         if let Some(old) = old {
             // Binding again: a question still open is for the old one.
             old.trust.end();
-            if let Some(token) = old.run.lock().unwrap().as_ref() {
+            if let Some(token) = old.run.lock_ignore_poison().as_ref() {
                 token.cancel();
             }
             // `_end_replaced_harness`: what the old binding started (an MCP server is a child
@@ -1065,8 +1068,8 @@ impl Agent {
     }
 
     fn id_taken(&self, id: &str) -> bool {
-        self.sessions.lock().unwrap().contains_key(id)
-            || self.reserved.lock().unwrap().contains(id)
+        self.sessions.lock_ignore_poison().contains_key(id)
+            || self.reserved.lock_ignore_poison().contains(id)
             || self.repo.has_session(id)
     }
 
@@ -1102,7 +1105,7 @@ impl Agent {
             .repo
             .create(&id, &cwd, true)
             .map_err(|e| RpcError::internal(e.to_string()))?;
-        self.reserved.lock().unwrap().insert(id.clone());
+        self.reserved.lock_ignore_poison().insert(id.clone());
         let state = self
             .register(file, PathBuf::from(&cwd), (meta, mcp_servers), opened)
             .await;
@@ -1113,7 +1116,7 @@ impl Agent {
     /// Cancel the session's running turn and wait until it wrote its last entry, so that no
     /// second `Session` of the same file is opened while the first one still writes.
     async fn stop_run(&self, state: &SessionState) -> Result<(), RpcError> {
-        if let Some(token) = state.run.lock().unwrap().as_ref() {
+        if let Some(token) = state.run.lock_ignore_poison().as_ref() {
             token.cancel();
         }
         match tokio::time::timeout(STOP_WAIT, state.running.lock()).await {
@@ -1137,14 +1140,14 @@ impl Agent {
         replay: bool,
     ) -> RpcResult {
         let id = id.to_string();
-        let open = self.sessions.lock().unwrap().get(&id).cloned();
+        let open = self.sessions.lock_ignore_poison().get(&id).cloned();
         if let Some(open) = open {
             self.stop_run(&open).await?;
         }
         // A config fixed while the agent runs (an edit of `agent.toml`) counts from here.
         if self.config().default_choice().provider == MOCK_PROVIDER {
             let fresh = load_config(&self.config().home);
-            *self.config.lock().unwrap() = fresh;
+            *self.config.lock_ignore_poison() = fresh;
         }
         let state = match self.repo.find(&id) {
             Some(meta_file) => {
@@ -1178,7 +1181,7 @@ impl Agent {
                         data: Some(json!({"uri": id})),
                     });
                 }
-                let existing = self.sessions.lock().unwrap().get(&id).cloned();
+                let existing = self.sessions.lock_ignore_poison().get(&id).cloned();
                 match existing {
                     Some(state) => state,
                     None => {
@@ -1187,7 +1190,7 @@ impl Agent {
                             .repo
                             .create(&id, cwd, true)
                             .map_err(|e| RpcError::internal(e.to_string()))?;
-                        self.reserved.lock().unwrap().insert(id.clone());
+                        self.reserved.lock_ignore_poison().insert(id.clone());
                         self.events.forget(&id);
                         self.register(file, PathBuf::from(cwd), (meta, servers), opened)
                             .await
@@ -1202,8 +1205,8 @@ impl Agent {
     /// `session/close`: end an open session. An unknown one is accepted.
     pub async fn close_session(&self, id: &str) -> Result<(), RpcError> {
         self.cancel_session_btw(id);
-        let state = self.sessions.lock().unwrap().remove(id);
-        self.reserved.lock().unwrap().remove(id);
+        let state = self.sessions.lock_ignore_poison().remove(id);
+        self.reserved.lock_ignore_poison().remove(id);
         self.events.forget(id);
         if let Some(state) = state {
             state.trust.end();
@@ -1302,7 +1305,7 @@ impl Agent {
             session_id: id.to_string().into(),
             seq,
             history,
-            running: state.run.lock().unwrap().is_some(),
+            running: state.run.lock_ignore_poison().is_some(),
             modes: response.modes,
             config_options: response.config_options.unwrap_or_default(),
             commands,
@@ -1341,7 +1344,7 @@ impl Agent {
                     .file
                     .append_model_change(&choice.provider, &choice.id)
                     .map_err(|e| write_error(&id, &e))?;
-                *state.model_id.lock().unwrap() = choice.id.clone();
+                *state.model_id.lock_ignore_poison() = choice.id.clone();
                 *state.system_prompt.lock().await = None;
                 drop(inner);
                 // The count stays true, but it is now a part of another window. When the new
@@ -1360,7 +1363,7 @@ impl Agent {
                     .file
                     .append_thinking_level_change(level.as_str())
                     .map_err(|e| write_error(&id, &e))?;
-                *state.thinking.lock().unwrap() = level;
+                *state.thinking.lock_ignore_poison() = level;
                 *state.system_prompt.lock().await = None;
             }
             "mode" => {
@@ -1412,9 +1415,13 @@ impl Agent {
         let Some(mode) = PermissionMode::parse(raw) else {
             return;
         };
-        self.config.lock().unwrap().permission = mode;
-        let open: Vec<Arc<SessionState>> =
-            self.sessions.lock().unwrap().values().cloned().collect();
+        self.config.lock_ignore_poison().permission = mode;
+        let open: Vec<Arc<SessionState>> = self
+            .sessions
+            .lock_ignore_poison()
+            .values()
+            .cloned()
+            .collect();
         for state in open {
             if state.mode() != mode {
                 self.switch_mode(&state, mode).await;
@@ -1444,7 +1451,7 @@ impl Agent {
             if mode == PermissionMode::Auto {
                 state.auto.enter(&self.auto_inputs(state)).await;
             }
-            *state.mode.lock().unwrap() = mode;
+            *state.mode.lock_ignore_poison() = mode;
             if mode != PermissionMode::Auto {
                 state.auto.leave();
             }
@@ -1513,13 +1520,13 @@ impl Agent {
             notes: None,
             trust_notices: true,
         };
-        if self.noticed.lock().unwrap().insert(state.id.clone()) {
+        if self.noticed.lock_ignore_poison().insert(state.id.clone()) {
             let notes = self.config().notes;
             if !notes.is_empty() {
                 setup.notes = Some(config_notes_message(&notes));
             }
         }
-        self.setups.lock().unwrap().push(setup);
+        self.setups.lock_ignore_poison().push(setup);
     }
 
     /// Go on with the setups that wait for the response of `session/new`, `session/load` or
@@ -1528,7 +1535,7 @@ impl Agent {
     /// take long); the notices of any other session go out here, before the next request is
     /// read.
     pub fn send_notices(self: &Arc<Self>) {
-        let setups = std::mem::take(&mut *self.setups.lock().unwrap());
+        let setups = std::mem::take(&mut *self.setups.lock_ignore_poison());
         for mut setup in setups {
             let state = setup.state.clone();
             // Before the question about the project: that one can wait for the user for long.
@@ -1537,7 +1544,7 @@ impl Agent {
                 self.finish_setup(&setup);
                 continue;
             }
-            let mut task = state.trust.task.lock().unwrap();
+            let mut task = state.trust.task.lock_ignore_poison();
             if task.is_some() {
                 // A load of a session that is open, while its first setup still asks.
                 drop(task);
@@ -1587,13 +1594,13 @@ impl Agent {
         let config = self.config();
         let mut texts = Vec::new();
         let skipped = skipped_project_resources(&config, &state.cwd, state.trust.trusted());
-        let why = *state.trust.why.lock().unwrap();
+        let why = *state.trust.why.lock_ignore_poison();
         if let Some(text) =
             untrusted_project_notice(&skipped, &state.cwd, &config.agent_toml(), why)
         {
             texts.push(text);
         }
-        if let Some(error) = state.trust.save_error.lock().unwrap().as_deref() {
+        if let Some(error) = state.trust.save_error.lock_ignore_poison().as_deref() {
             texts.push(unsaved_trust_notice(
                 error,
                 &state.cwd,
@@ -1626,8 +1633,7 @@ impl Agent {
         // otherwise stack identical dialogs, and the later ones can then use the answer.
         let lock = self
             .project_locks
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .entry(project_key(&project))
             .or_default()
             .clone();
@@ -1683,14 +1689,14 @@ impl Agent {
             .and_then(|r| r);
             if let Err(error) = saved {
                 tracing::warn!(project = %project.display(), %error, "could not save the trust decision");
-                *state.trust.save_error.lock().unwrap() = Some(error.to_string());
+                *state.trust.save_error.lock_ignore_poison() = Some(error.to_string());
             }
         }
         state.trust.set_why(None);
         state.trust.trusted.store(true, Ordering::SeqCst);
         // `set_resources(load_session_resources(trusted=True))`: the project's skills too.
         let skills = self.session_skills(&state.cwd, true).await;
-        *state.skills.lock().unwrap() = Arc::new(skills);
+        *state.skills.lock_ignore_poison() = Arc::new(skills);
         *state.system_prompt.lock().await = None;
         Ok(())
     }
@@ -1712,7 +1718,7 @@ impl Agent {
     /// reported, so that none goes into a later prompt.
     fn clear_undelivered_steers(&self, state: &SessionState) {
         let cleared: Vec<String> = {
-            let mut steers = state.steers.lock().unwrap();
+            let mut steers = state.steers.lock_ignore_poison();
             steers.phase = RunPhase::Over;
             let mut gone = std::mem::take(&mut steers.taken);
             // A message with no steer id (a reminder of `pi-goal-x`) stays for the next run.
@@ -1732,7 +1738,7 @@ impl Agent {
     /// `abort()` on `session/cancel`: the queue is emptied at once (`queue_update`), and once
     /// the prompt has ended the dropped steers are reported (the `abort` event).
     fn abort_steers(&self, state: &Arc<SessionState>) {
-        let cleared = std::mem::take(&mut state.steers.lock().unwrap().queue);
+        let cleared = std::mem::take(&mut state.steers.lock_ignore_poison().queue);
         self.send_queue_update(state, None);
         if cleared.is_empty() {
             return;
@@ -1786,12 +1792,12 @@ impl Agent {
         if !state.trust.settled.is_cancelled() {
             return refused(SteerRefusal::WaitingForTrust);
         }
-        let token = state.run.lock().unwrap().clone();
+        let token = state.run.lock_ignore_poison().clone();
         if token.as_ref().is_some_and(CancellationToken::is_cancelled) {
             return refused(SteerRefusal::Aborting);
         }
         let queue_length = {
-            let mut steers = state.steers.lock().unwrap();
+            let mut steers = state.steers.lock_ignore_poison();
             match steers.phase {
                 RunPhase::Running => {}
                 // A prompt whose run has not started yet; after the run, the answer is near and
@@ -1846,7 +1852,7 @@ impl Agent {
             .collect();
         let token = CancellationToken::new();
         {
-            let mut runs = self.btw_runs.lock().unwrap();
+            let mut runs = self.btw_runs.lock_ignore_poison();
             let key = (id.clone(), btw_id.clone());
             if runs.contains_key(&key) {
                 return Err(invalid("btwId is already in flight"));
@@ -1871,8 +1877,7 @@ impl Agent {
     pub async fn run_btw(&self, run: BtwRun) -> Result<BtwResponse, RpcError> {
         let result = self.side_answer(&run).await;
         self.btw_runs
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .remove(&(run.state.id.clone(), run.btw_id.clone()));
         let result = result?;
         let kind = if result.stop_reason == "error" {
@@ -1999,8 +2004,7 @@ impl Agent {
         }
         if let Some(token) = self
             .btw_runs
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .get(&(id.clone(), btw_id.clone()))
         {
             token.cancel();
@@ -2066,7 +2070,7 @@ impl Agent {
             .collect();
         let messages = state.inner.lock().await.file.build_context().messages;
         let texts = context_texts(&system_prompt, &definitions, &messages);
-        let used = *state.context_used.lock().unwrap();
+        let used = *state.context_used.lock_ignore_poison();
         let model_id = state.model_id();
         let choice = self.config().choice(&model_id).cloned();
         let size = choice.as_ref().and_then(|c| c.context_window);
@@ -2121,7 +2125,7 @@ impl Agent {
 
     /// `_cancel_session_btw_tasks`: a closed or deleted session's side chats end.
     fn cancel_session_btw(&self, session_id: &str) {
-        let mut runs = self.btw_runs.lock().unwrap();
+        let mut runs = self.btw_runs.lock_ignore_poison();
         runs.retain(|(id, _), token| {
             if id == session_id {
                 token.cancel();
@@ -2136,7 +2140,7 @@ impl Agent {
     /// window. A model with no `context_window` in `agent.toml` gets none: the agent does not
     /// guess a size.
     fn send_context_use(&self, state: &SessionState) {
-        let used = *state.context_used.lock().unwrap();
+        let used = *state.context_used.lock_ignore_poison();
         let size = self
             .config()
             .choice(&state.model_id())
@@ -2230,7 +2234,7 @@ impl Agent {
         let state = self.session(&request.session_id.0)?;
         let (text, images) = typed_text_images(&request.prompt);
         let busy = || RpcError::invalid_params(json!({"reason": "busy"}));
-        let mut run = state.run.lock().unwrap();
+        let mut run = state.run.lock_ignore_poison();
         if run.is_some() {
             return Err(busy());
         }
@@ -2439,7 +2443,7 @@ impl Agent {
             },
             compacted,
         };
-        state.steers.lock().unwrap().phase = RunPhase::Running;
+        state.steers.lock_ignore_poison().phase = RunPhase::Running;
         let result = run_agent_loop(
             vec![Message::User(user)],
             &context,
@@ -2479,7 +2483,7 @@ impl Agent {
             );
             return (Err(error.clone()), sink.calls.into_inner().unwrap());
         }
-        let (stop, error) = sink.last_stop.lock().unwrap().clone();
+        let (stop, error) = sink.last_stop.lock_ignore_poison().clone();
         (
             Ok(stop_reason(stop, error.as_deref())),
             sink.calls.into_inner().unwrap(),
@@ -2553,7 +2557,7 @@ impl Agent {
             fields.insert("data".into(), data);
             if let Err(error) = inner.file.append("custom", fields) {
                 inner.write_error = Some(write_error(&state.id, &error));
-                if let Some(token) = state.run.lock().unwrap().as_ref() {
+                if let Some(token) = state.run.lock_ignore_poison().as_ref() {
                     token.cancel();
                 }
             }
@@ -2565,7 +2569,7 @@ impl Agent {
     /// (`send_message`), and a run that ends before the model saw it leaves it for the next one.
     fn goal_turn_end(&self, state: &SessionState) {
         if let Some(text) = state.goal.turn_end() {
-            state.steers.lock().unwrap().queue.push(Steer {
+            state.steers.lock_ignore_poison().queue.push(Steer {
                 id: String::new(),
                 message: user_message(text, Vec::new()),
             });
@@ -2584,7 +2588,7 @@ impl Agent {
             fields.insert("data".into(), data);
             if let Err(error) = inner.file.append("custom", fields) {
                 inner.write_error = Some(write_error(&state.id, &error));
-                if let Some(token) = state.run.lock().unwrap().as_ref() {
+                if let Some(token) = state.run.lock_ignore_poison().as_ref() {
                     token.cancel();
                 }
             }
@@ -2687,7 +2691,7 @@ impl Agent {
         tracing::info!(session = %state.id, tokens_before = result.tokens_before, "compacted the context (/compact)");
         // `_context_after_compaction`: only a session that has a count has one to correct.
         let corrected = {
-            let mut used = state.context_used.lock().unwrap();
+            let mut used = state.context_used.lock_ignore_poison();
             used.as_mut().map(|used| *used = estimate).is_some()
         };
         if corrected {
@@ -2857,14 +2861,14 @@ impl Agent {
             }
             Err(error) => {
                 inner.write_error = Some(write_error(&state.id, &error));
-                if let Some(token) = state.run.lock().unwrap().as_ref() {
+                if let Some(token) = state.run.lock_ignore_poison().as_ref() {
                     token.cancel();
                 }
                 return;
             }
         }
         if !inner.file.is_deferred() {
-            self.reserved.lock().unwrap().remove(&state.id);
+            self.reserved.lock_ignore_poison().remove(&state.id);
         }
     }
 
@@ -2954,7 +2958,7 @@ impl LoopHooks for TurnHooks {
     /// boundary; the client learns what is left in the queue.
     async fn get_steering_messages(&self) -> Vec<Message> {
         let message = {
-            let mut steers = self.state.steers.lock().unwrap();
+            let mut steers = self.state.steers.lock_ignore_poison();
             if steers.queue.is_empty() {
                 return Vec::new();
             }
@@ -3151,7 +3155,7 @@ impl TurnSink {
         tracing::info!(session = %self.state.id, tokens_before = result.tokens_before, "compacted the context");
         // `_context_after_compaction`: only a session that has a count has one to correct.
         let corrected = {
-            let mut used = self.state.context_used.lock().unwrap();
+            let mut used = self.state.context_used.lock_ignore_poison();
             used.as_mut().map(|used| *used = estimate).is_some()
         };
         if corrected {
@@ -3204,7 +3208,9 @@ impl EventSink for TurnSink {
         let updates = if stopped_by_write {
             Vec::new()
         } else {
-            self.projector.lock().unwrap().project(&event.kind, &cwd)
+            self.projector
+                .lock_ignore_poison()
+                .project(&event.kind, &cwd)
         };
         for update in updates {
             self.agent.update(&self.state.id, update);
@@ -3214,7 +3220,7 @@ impl EventSink for TurnSink {
             AgentEventKind::MessageStart {
                 message: Message::User(user),
             } => {
-                let mut steers = self.state.steers.lock().unwrap();
+                let mut steers = self.state.steers.lock_ignore_poison();
                 if let Some(at) = steers.taken.iter().position(|s| &s.message == user) {
                     let steer = steers.taken.remove(at);
                     steers.shown.push(steer);
@@ -3230,7 +3236,7 @@ impl EventSink for TurnSink {
                 message: Message::User(user),
             } => {
                 let shown = {
-                    let mut steers = self.state.steers.lock().unwrap();
+                    let mut steers = self.state.steers.lock_ignore_poison();
                     steers
                         .shown
                         .iter()
@@ -3262,11 +3268,11 @@ impl EventSink for TurnSink {
         {
             // `_report_context_use`: the provider counted the context at the end of the turn.
             if let Some(used) = turn_context_tokens(message, tool_results) {
-                *self.state.context_used.lock().unwrap() = Some(used);
+                *self.state.context_used.lock_ignore_poison() = Some(used);
                 self.agent.send_context_use(&self.state);
             }
             if let Message::Assistant(a) = message {
-                self.calls.lock().unwrap().push(a.clone());
+                self.calls.lock_ignore_poison().push(a.clone());
             }
             // The hooks of the turn end (`pi-goal-x`), then the pending writes: the decisions of
             // the turn (`pi.auto_decision`) and the goal states (`goal_state`).
@@ -3285,7 +3291,7 @@ impl EventSink for TurnSink {
         }
         if let AgentEventKind::MessageEnd { message } = &event.kind {
             if let Message::Assistant(a) = message {
-                *self.last_stop.lock().unwrap() = (a.stop_reason, a.error_message.clone());
+                *self.last_stop.lock_ignore_poison() = (a.stop_reason, a.error_message.clone());
             }
             let mut inner = self.state.inner.lock().await;
             self.agent.persist(&self.state, &mut inner, message);

@@ -11,6 +11,7 @@ pub mod model;
 pub mod panic_scope;
 pub mod stream;
 pub mod structured;
+pub mod sync;
 pub mod tool;
 
 pub use agent_loop::{

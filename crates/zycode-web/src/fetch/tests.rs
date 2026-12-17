@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use zycode_core::sync::LockExt as _;
 
 use bytes::Bytes;
 use futures::StreamExt;
@@ -64,11 +65,11 @@ impl FakeNet {
     }
 
     fn resolved(&self) -> Vec<(String, u16)> {
-        self.log.lock().unwrap().resolved.clone()
+        self.log.lock_ignore_poison().resolved.clone()
     }
 
     fn sent(&self) -> Vec<(Url, Route)> {
-        self.log.lock().unwrap().sent.clone()
+        self.log.lock_ignore_poison().sent.clone()
     }
 }
 
@@ -85,8 +86,7 @@ fn answer(
 impl Net for FakeNet {
     async fn resolve(&self, host: &str, port: u16) -> Result<Vec<IpAddr>, String> {
         self.log
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .resolved
             .push((host.to_string(), port));
         self.dns
@@ -107,8 +107,7 @@ impl Net for FakeNet {
 
     async fn send(&self, url: &Url, route: &Route) -> Result<Reply, NetError> {
         self.log
-            .lock()
-            .unwrap()
+            .lock_ignore_poison()
             .sent
             .push((url.clone(), route.clone()));
         (self.handler)(url, route).await
@@ -1337,8 +1336,7 @@ async fn serve(response: Option<&'static [u8]>) -> (u16, Arc<Mutex<Vec<String>>>
                     }
                     head.push(byte[0]);
                 }
-                seen.lock()
-                    .unwrap()
+                seen.lock_ignore_poison()
                     .push(String::from_utf8_lossy(&head).into_owned());
                 match response {
                     Some(response) => {
@@ -1381,7 +1379,7 @@ async fn the_real_client_does_not_follow_a_redirect() {
         .unwrap();
     assert_eq!(reply.status, 302);
     assert_eq!(reply.location.as_deref(), Some("http://127.0.0.1:9/never"));
-    assert_eq!(heads.lock().unwrap().len(), 1);
+    assert_eq!(heads.lock_ignore_poison().len(), 1);
 }
 
 #[tokio::test]
@@ -1395,7 +1393,7 @@ async fn a_proxy_is_sent_the_request_for_the_url() {
     };
     let reply = system(no_vars()).send(&url, &route).await.unwrap();
     assert_eq!(reply.status, 200);
-    let head = heads.lock().unwrap()[0].clone();
+    let head = heads.lock_ignore_poison()[0].clone();
     assert!(
         head.starts_with("GET http://example.com/x?y=1 HTTP/1.1\r\n"),
         "{head}"
@@ -1412,7 +1410,7 @@ async fn without_a_proxy_the_host_is_connected_to_and_asked_plainly() {
         .unwrap();
     let (body, cut) = read_capped(reply.body, None, 100).await.unwrap();
     assert_eq!((body.as_slice(), cut), (&b"hi"[..], false));
-    let head = heads.lock().unwrap()[0].to_lowercase();
+    let head = heads.lock_ignore_poison()[0].to_lowercase();
     assert!(head.starts_with("get /x http/1.1\r\n"), "{head}");
     assert!(head.contains(&format!("user-agent: {}", USER_AGENT.to_lowercase())));
     assert!(head.contains("accept-encoding: identity"));
@@ -1481,7 +1479,7 @@ async fn a_pinned_request_connects_to_the_address_and_names_the_host() {
         .await
         .unwrap();
     assert_eq!(reply.status, 200);
-    let head = heads.lock().unwrap()[0].to_lowercase();
+    let head = heads.lock_ignore_poison()[0].to_lowercase();
     assert!(head.starts_with("get /x http/1.1\r\n"), "{head}");
     assert!(
         head.contains(&format!("host: pinned.invalid:{port}\r\n")),
@@ -1528,8 +1526,7 @@ async fn a_pinned_tls_request_checks_the_certificate_for_the_name() {
                 let Ok(mut tls) = acceptor.accept(socket).await else {
                     return;
                 };
-                seen.lock()
-                    .unwrap()
+                seen.lock_ignore_poison()
                     .push(tls.get_ref().1.server_name().map(str::to_string));
                 let mut buf = [0u8; 4096];
                 let _ = tls.read(&mut buf).await;
@@ -1547,7 +1544,7 @@ async fn a_pinned_tls_request_checks_the_certificate_for_the_name() {
     let reply = net.send(&url, &direct("127.0.0.1", true)).await.unwrap();
     assert_eq!(reply.status, 200);
     assert_eq!(
-        names.lock().unwrap().as_slice(),
+        names.lock_ignore_poison().as_slice(),
         &[Some("localhost".to_string())]
     );
 

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI64, Ordering};
+use zycode_core::sync::LockExt as _;
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -48,10 +49,7 @@ impl Connection {
     pub async fn request(&self, method: &str, params: Value) -> Option<RpcResult> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, tx);
+        self.pending.lock_ignore_poison().insert(id, tx);
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
         rx.await.ok()
     }
@@ -61,12 +59,7 @@ impl Connection {
         let Some(id) = message.get("id").and_then(Value::as_i64) else {
             return;
         };
-        let Some(tx) = self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&id)
-        else {
+        let Some(tx) = self.pending.lock_ignore_poison().remove(&id) else {
             return;
         };
         let result = match message.get("error") {
@@ -86,9 +79,6 @@ impl Connection {
 
     /// Fail every request that still waits (the client went away).
     pub fn drop_pending(&self) {
-        self.pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        self.pending.lock_ignore_poison().clear();
     }
 }

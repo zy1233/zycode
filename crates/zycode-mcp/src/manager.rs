@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};
+use zycode_core::sync::LockExt as _;
 
 use zycode_core::ToolRef;
 
@@ -49,7 +50,7 @@ impl Shared {
 
 fn say(shared: &Mutex<Shared>, name: &str, kind: &str, text: String) {
     // the notice is sent outside the lock: it may take locks of its own
-    let notice = shared.lock().unwrap().say(name, kind, text);
+    let notice = shared.lock_ignore_poison().say(name, kind, text);
     if let Some((notify, text)) = notice {
         notify(text);
     }
@@ -132,7 +133,7 @@ impl Manager {
 
     /// The tools of the servers that have been ready, in the order they came.
     pub fn tools(&self) -> Vec<ToolRef> {
-        self.shared.lock().unwrap().tools.clone()
+        self.shared.lock_ignore_poison().tools.clone()
     }
 
     // -- life ---------------------------------------------------------------------------
@@ -140,7 +141,7 @@ impl Manager {
     /// Start every server. Each one runs in a task of its own; nothing is awaited.
     pub fn start(&self) {
         {
-            let mut started = self.started.lock().unwrap();
+            let mut started = self.started.lock_ignore_poison();
             if *started {
                 return;
             }
@@ -243,7 +244,7 @@ impl Manager {
 
 /// Register the tools of a server that is ready (new ones only, after a reconnect).
 fn register(shared: &Mutex<Shared>, connection: &Arc<ServerConnection>, tools: &[ToolInfo]) {
-    let mut shared = shared.lock().unwrap();
+    let mut shared = shared.lock_ignore_poison();
     for info in tools {
         let key = (connection.name().to_string(), info.name.clone());
         if shared.public.contains_key(&key) {
