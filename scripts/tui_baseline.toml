@@ -224,9 +224,10 @@ targets = ["--lib", "--test", "sandbox_requirements_pin", "--test", "test_config
 # distance of 17, so it goes down on purpose).
 # Then 423 (Phase 3 batch 1, "先删旧代码"): the settings of the old Grok agent left `pi-shell`, and
 # about 180 of their tests went with them: 603 - 180 = 423 (Linux CI, PR #212; the floor keeps the
-# distance of 17).
-reference_passed = 423
-min_passed = 406
+# distance of 17). Then 420 (Phase 3 batch 1, step 3): the 3 tests of the `[subagents]` settings left
+# with `pi-subagent-resolution` (one local run on Linux; the floor keeps the distance of 17).
+reference_passed = 420
+min_passed = 403
 
 [[test.suite]]
 package = "pi-pager"
