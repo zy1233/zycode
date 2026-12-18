@@ -14,6 +14,8 @@
 //! requests) still comes through the `AcpClientRx` of [`crate::acp::AcpConnection`]. W2 adds the
 //! event path of the in-process backend.
 
+pub mod daemon;
+pub mod daemon_map;
 pub mod in_process;
 
 use std::fmt;
@@ -32,6 +34,8 @@ pub enum BackendKind {
     ExternalAcp,
     /// pi-rust in this process, through its typed session service ([`in_process`]).
     InProcessPiRust,
+    /// A session in the local zycode-daemon, through `zycode-client` ([`daemon`]).
+    DaemonClient,
 }
 
 /// Delete a saved session (`pi/session/delete`).
@@ -135,6 +139,11 @@ pub struct Backend(Arc<dyn SessionBackend>);
 impl Backend {
     pub fn new(backend: impl SessionBackend + 'static) -> Self {
         Self(Arc::new(backend))
+    }
+
+    /// A backend that other owners hold too (a stop thread, for one).
+    pub fn shared(backend: Arc<dyn SessionBackend>) -> Self {
+        Self(backend)
     }
 }
 

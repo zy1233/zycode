@@ -72,6 +72,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "ahp"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "99645ab4be40f6ebdd4efe323322b75f309d6fd8dc30d3692241b8fc9c324b01"
+dependencies = [
+ "ahp-types",
+ "jiff",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "ahp-types"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "911f6e93f3e6cf2db84e52528c92d8cf9ba116d2efd843fc7a2acb9a54add5d6"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_repr",
+]
+
+[[package]]
 name = "aligned-vec"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6755,9 +6781,12 @@ dependencies = [
  "uuid",
  "walkdir",
  "windows-sys 0.59.0",
+ "zycode-client",
+ "zycode-daemon",
  "zycode-pi",
  "zycode-pi-core",
  "zycode-pi-llm",
+ "zycode-pi-protocol",
  "zycode-pi-session",
 ]
 
@@ -12158,6 +12187,55 @@ dependencies = [
  "serde",
  "syn 2.0.117",
  "winnow",
+]
+
+[[package]]
+name = "zycode-ahp"
+version = "1.7.0"
+dependencies = [
+ "ahp",
+ "ahp-types",
+ "serde",
+ "serde_json",
+ "zycode-pi-protocol",
+]
+
+[[package]]
+name = "zycode-client"
+version = "1.7.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tokio",
+ "windows-sys 0.61.2",
+ "zycode-pi-protocol",
+]
+
+[[package]]
+name = "zycode-daemon"
+version = "1.7.0"
+dependencies = [
+ "dunce",
+ "futures-util",
+ "getrandom 0.3.4",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "similar",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tokio-tungstenite 0.28.0",
+ "toml 0.8.23",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+ "zycode-ahp",
+ "zycode-pi-protocol",
 ]
 
 [[package]]

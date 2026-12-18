@@ -118,7 +118,14 @@ patterns = [
     '\buse\s+zycode_[a-z0-9_]+\b',
     '\bextern\s+crate\s+zycode_',
 ]
-allowed = ["codegen/pi-pager/src/backend/in_process.rs"]
+# Phase 4 (`zypi attach`): the backend of a session in the local `zycode-daemon` uses
+# `zycode-client` and the daemon's wire types (`zycode_protocol`) in its own two modules. It is a
+# `SessionBackend` too, so the rule above still holds for the rest of the pager.
+allowed = [
+    "codegen/pi-pager/src/backend/in_process.rs",
+    "codegen/pi-pager/src/backend/daemon.rs",
+    "codegen/pi-pager/src/backend/daemon_map.rs",
+]
 dependency_prefix = "zycode-"
 dependents = ["codegen/pi-pager"]
 
@@ -170,8 +177,11 @@ package = "pi-pager-bin"
 # two items that `zypi` used moved into `pi-workspace` and `pi-mcp`; one local run on Linux). Then 824
 # (Phase 3 batch 4: `pi-shell` dropped the code that `zypi` never calls, with the token refresher
 # that `zypi` never wires; `pi-bundle`, `pi-shell-terminal`, `pi-system-power`, `backon` and
-# `process-wrap` left; one local run on Linux).
-x86_64-unknown-linux-gnu = 824
+# `process-wrap` left; one local run on Linux). Then 825, raised on purpose (Phase 4, `zypi
+# attach`: `pi-pager` depends on `zycode-client` to reach the local `zycode-daemon`; its other
+# dependencies were in the graph already; one local run on Linux, 824 on the same base without
+# the change).
+x86_64-unknown-linux-gnu = 825
 
 [check]
 # Consumer build: everything that ships (`zypi`, the minimal pager).

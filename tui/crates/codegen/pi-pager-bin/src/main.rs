@@ -31,7 +31,11 @@ fn process_identity(command: Option<&Command>, is_interactive: bool) -> Option<P
     use pi_telemetry::process_info::LeaderMode::Standalone;
     let (entrypoint, interactivity) = match command {
         Some(
-            Command::Doctor(_) | Command::Wrap(_) | Command::Export(_) | Command::DiskUsage(_),
+            Command::Doctor(_)
+            | Command::Wrap(_)
+            | Command::Export(_)
+            | Command::DiskUsage(_)
+            | Command::Attach(_),
         )
         | Some(Command::Version { .. })
         | Some(Command::Completions { .. }) => (Entrypoint::Cli, Interactivity::Unattended),
@@ -507,7 +511,10 @@ fn main() {
         std::process::exit(code);
     }
     set_release_channel(ReleaseChannel::from_label(NO_CHANNEL_LABEL));
-    let args = PagerArgs::parse_cli();
+    let mut args = PagerArgs::parse_cli();
+    if args.take_attach() {
+        pi_pager::acp::spawn::use_daemon_attach();
+    }
     if dispatch_version_if_requested(&args) || dispatch_doctor_if_requested(&args) {
         return;
     }
@@ -672,6 +679,9 @@ async fn async_main(args: PagerArgs) -> Result<()> {
             Command::Completions { shell } => {
                 pi_pager::completions_cmd::run(shell);
                 return Ok(());
+            }
+            Command::Attach(_) => {
+                unreachable!("attach became an interactive session before runtime startup")
             }
         }
     }

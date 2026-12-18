@@ -34,6 +34,28 @@ The lookup stops after 30 seconds (the limit of `GROK_CONNECT_UI_TIMEOUT_SECS`).
 
 The agent writes the file of a session when you send the first message. A session in which you typed nothing has no file. It is not in the list, and `zypi -c` does not take it. Older versions of the agent wrote the file when the session started. A file of that kind is in the list with the title `(no messages)`.
 
+## Attach to a session in zycode-daemon
+
+`zypi attach` runs the session in `zycode-daemon`, the background program that the desktop app also uses. The daemon runs the agent, so the session continues when you quit `zypi`.
+
+| Task | How |
+| --- | --- |
+| Start a new session in the daemon, in the current directory | Run `zypi attach`. |
+| Attach to a session of the daemon again | Run `zypi attach <id>`. |
+
+A new session runs on the same engine as a plain `zypi`: `ZYCODE_ENGINE` or `[agent].engine` in `agent.toml`, and `pi-rust` when you set neither. If you set an agent command, the session runs on the default engine of the daemon.
+
+If the daemon does not run, `zypi` starts it. `zypi` looks for the program `zycode-daemon` in this order: the path in `ZYCODE_DAEMON_BIN`, the directory of `zypi`, then `PATH`. If it cannot find the program, `zypi` prints a message and stops.
+
+When you quit `zypi`, it detaches from the session. A turn that runs continues in the daemon. Other clients, for example the desktop app, can show the same session at the same time. A turn that another client starts shows in `zypi` while it runs. When it ends, `zypi` shows the session again from the daemon.
+
+If the connection to the daemon stops, `zypi` connects again for 60 seconds. If the daemon stopped, `zypi` starts it again and opens the session again. If `zypi` cannot connect, it writes a message in the chat. The session is still in the daemon: run `zypi attach <id>` again.
+
+Limits:
+
+- `zypi attach` connects only to the daemon on this computer. A connection to a daemon on another computer is not available yet.
+- If another client answers a permission question first, the question stays in `zypi` until you answer it or the turn ends. The daemon ignores the second answer.
+
 ## What a session keeps
 
 A session keeps the full history of the conversation. It also keeps the model that you picked with `F4` or `/model`. When you continue the session, the agent uses that model again. The agent restores the model only if the model is still in `agent.toml`.

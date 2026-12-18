@@ -75,6 +75,11 @@ zycode-acp = { path = "../crates/zycode-acp", package = "zycode-pi" }
 zycode-core = { path = "../crates/zycode-core", package = "zycode-pi-core" }
 zycode-llm = { path = "../crates/zycode-llm", package = "zycode-pi-llm" }
 zycode-session = { path = "../crates/zycode-session", package = "zycode-pi-session" }
+# `zypi attach` (Phase 4): the zycode-daemon client and its wire types. Only
+# `pi-pager/src/backend/daemon*.rs` uses them; the daemon itself is a dev-dependency for tests.
+zycode-client = { path = "../crates/zycode-client" }
+zycode-daemon = { path = "../crates/zycode-daemon" }
+zycode-protocol = { path = "../crates/zycode-protocol", package = "zycode-pi-protocol" }
 agent-client-protocol = { version = "0.10.4", features = ["unstable"] }
 ansi-to-tui = "7.0.0"
 ansi-width = "0.1"
