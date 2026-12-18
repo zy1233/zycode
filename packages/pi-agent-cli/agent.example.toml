@@ -114,8 +114,11 @@ api_key_env = "REAL_LLM_API_KEY" # key for `provider` only; other providers use 
 # api_key_env = "OPENAI_API_KEY"
 
 [skills]
-# Built-in skills bundled with the agent (e.g. `skill-creator`) load by default; configured
-# `paths` override a built-in skill of the same name. Set `false` to disable built-in skills.
+# Built-in skills bundled with the agent (`skill-creator`, and `correction-to-check`, which
+# turns a correction into a proposed lint rule or test and writes it only after you agree)
+# load by default; configured `paths` override a built-in skill of the same name. Set `false`
+# to disable built-in skills. pi-rust ships only `correction-to-check` and writes it to
+# `<home>/builtin-skills/`.
 # include_builtin = true
 # ".pi/skills" is relative to the project, so it loads only for a trusted project (see [extensions]).
 paths = ["~/.zycode/skills", ".pi/skills"]

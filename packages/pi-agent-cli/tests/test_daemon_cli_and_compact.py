@@ -121,7 +121,7 @@ async def test_config_disabled_skills_filters_loaded_and_builtin_skills(tmp_path
 
     resources = await load_session_resources(cwd=tmp_path, config=cfg, trusted=False)
     names = [s.name for s in (resources.skills or [])]
-    assert names == ["alpha-skill"]
+    assert names == ["alpha-skill", "correction-to-check"]
 
 
 # ---------------------------------------------------------------------------

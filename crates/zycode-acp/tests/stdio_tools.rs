@@ -1528,6 +1528,15 @@ fn usage_home(url: &str, window: Option<u64>) -> tempfile::TempDir {
     home
 }
 
+/// The description of the built-in skill `correction-to-check` (rule U2).
+fn correction_to_check_description() -> String {
+    let (_, text) = zycode_acp::system_prompt::BUILTIN_SKILLS[0];
+    text.lines()
+        .find_map(|line| line.strip_prefix("description: "))
+        .unwrap()
+        .to_string()
+}
+
 /// `usage_update` after each turn and after a load, `usage` in the prompt's response, the
 /// skills as commands, and a `/skill:` prompt that runs the skill and reads back as typed
 /// (`context_usage.py`, `_advertise_commands`, `_expand_skill_command`).
@@ -1571,6 +1580,8 @@ async fn usage_skills_and_commands_reach_the_client() {
                 {"name": "web_search", "description": "Search the web for real-time information",
                  "input": {"hint": "<args>"}},
                 {"name": "fetch_url", "description": "Fetch and read the contents of a URL",
+                 "input": {"hint": "<args>"}},
+                {"name": "skill:correction-to-check", "description": correction_to_check_description(),
                  "input": {"hint": "<args>"}},
                 {"name": "skill:demo", "description": "A demo skill", "input": {"hint": "<args>"}},
                 {"name": "compact", "description": "Summarize older conversation turns to free context space",
@@ -1676,7 +1687,8 @@ async fn the_context_breakdown_reaches_the_client() {
             .cloned()
             .unwrap()
     };
-    assert_eq!(part(result, "skills")["count"], json!(1));
+    // The demo skill and the built-in `correction-to-check`.
+    assert_eq!(part(result, "skills")["count"], json!(2));
     assert_eq!(part(result, "context_files")["count"], json!(1));
     assert!(part(result, "tool_definitions")["count"].as_u64().unwrap() >= 7);
     // Rule U3: the file with its size; 7 bytes is far below the default limit.
@@ -2348,6 +2360,7 @@ async fn a_side_question_is_answered_while_a_turn_runs_and_is_not_written() {
             "goal",
             "web_search",
             "fetch_url",
+            "skill:correction-to-check",
             "btw",
             "compact"
         ]

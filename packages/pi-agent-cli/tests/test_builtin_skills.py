@@ -1,4 +1,4 @@
-"""Tests for built-in skills (`skill-creator`), config toggling, and precedence."""
+"""Tests for built-in skills, config toggling, and precedence."""
 
 from __future__ import annotations
 
@@ -16,6 +16,13 @@ from pi_agent_core.coding_tools.read import ReadParams, create_read_tool
 from pi_agent_core.tests.mock_stream import mock_text_stream
 from pi_agent_harness import JsonlSessionRepo, LocalExecutionEnv
 from pi_agent_harness.skills import SKILL_NAME_RE, format_skills_for_system_prompt
+from pi_agent_harness.types import Skill
+
+BUILTIN_NAMES = ["correction-to-check", "skill-creator"]
+
+
+def _by_name(skills: list[Skill], name: str) -> Skill:
+    return next(skill for skill in skills if skill.name == name)
 
 
 @pytest.mark.asyncio
@@ -24,9 +31,9 @@ async def test_load_builtin_skills_loads_valid_skill_creator(tmp_path: Path):
     result = await load_builtin_skills(env)
 
     assert result.diagnostics == []
-    assert [skill.name for skill in result.skills] == ["skill-creator"]
+    assert sorted(skill.name for skill in result.skills) == BUILTIN_NAMES
 
-    skill = result.skills[0]
+    skill = _by_name(result.skills, "skill-creator")
     assert SKILL_NAME_RE.match(skill.name)
     assert len(skill.name) <= 64
     assert 1 <= len(skill.description) <= 1024
@@ -39,7 +46,7 @@ async def test_load_builtin_skills_loads_valid_skill_creator(tmp_path: Path):
 @pytest.mark.asyncio
 async def test_skill_creator_references_exist_and_are_readable(tmp_path: Path):
     result = await load_builtin_skills(LocalExecutionEnv(tmp_path))
-    skill = result.skills[0]
+    skill = _by_name(result.skills, "skill-creator")
     skill_dir = Path(skill.filePath).parent
 
     refs = sorted(set(re.findall(r"references/[a-z0-9._-]+\.md", skill.content)))
@@ -65,7 +72,7 @@ async def test_load_session_resources_includes_builtin_skills_by_default(tmp_pat
     resources = await load_session_resources(cwd=tmp_path, config=CliConfig(), trusted=False)
     skills = resources.skills or []
 
-    assert [skill.name for skill in skills] == ["skill-creator"]
+    assert [skill.name for skill in skills] == BUILTIN_NAMES
 
 
 def test_config_include_builtin_parsing_and_validation(tmp_path: Path):
@@ -121,19 +128,21 @@ async def test_configured_skills_override_builtin_skill_by_precedence(
         config=CliConfig(skills_dirs=("~/skills", ".pi/skills")),
         trusted=False,
     )
-    assert [s.name for s in user_only.skills or []] == ["skill-creator"]
-    assert user_only.skills[0].description == "User override"
-    assert user_only.skills[0].content == "User body"
-    assert str(builtin_skills_dir()) not in user_only.skills[0].filePath
+    assert [s.name for s in user_only.skills or []] == BUILTIN_NAMES
+    user_creator = _by_name(user_only.skills or [], "skill-creator")
+    assert user_creator.description == "User override"
+    assert user_creator.content == "User body"
+    assert str(builtin_skills_dir()) not in user_creator.filePath
 
     project_wins = await load_session_resources(
         cwd=project,
         config=CliConfig(skills_dirs=("~/skills", ".pi/skills")),
         trusted=True,
     )
-    assert [s.name for s in project_wins.skills or []] == ["skill-creator"]
-    assert project_wins.skills[0].description == "Project override"
-    assert project_wins.skills[0].content == "Project body"
+    assert [s.name for s in project_wins.skills or []] == BUILTIN_NAMES
+    project_creator = _by_name(project_wins.skills or [], "skill-creator")
+    assert project_creator.description == "Project override"
+    assert project_creator.content == "Project body"
 
 
 @pytest.mark.asyncio
@@ -151,9 +160,12 @@ async def test_user_override_with_disable_model_invocation_hides_builtin(tmp_pat
         config=CliConfig(skills_dirs=(str(user_skills),)),
         trusted=False,
     )
-    assert [s.name for s in resources.skills or []] == ["skill-creator"]
-    assert resources.skills[0].disableModelInvocation is True
-    assert format_skills_for_system_prompt(resources.skills or []) == ""
+    assert [s.name for s in resources.skills or []] == BUILTIN_NAMES
+    creator = _by_name(resources.skills or [], "skill-creator")
+    assert creator.disableModelInvocation is True
+    assert "<name>skill-creator</name>" not in format_skills_for_system_prompt(
+        resources.skills or []
+    )
 
 
 def test_builtin_skills_do_not_trigger_project_trust(tmp_path: Path):
@@ -198,3 +210,35 @@ async def test_default_session_harness_sends_skill_creator_in_system_prompt(
     assert seen
     assert "<available_skills>" in seen[-1]
     assert "<name>skill-creator</name>" in seen[-1]
+    assert "<name>correction-to-check</name>" in seen[-1]
+
+
+@pytest.mark.asyncio
+async def test_correction_to_check_proposes_a_check_and_waits_for_a_yes(tmp_path: Path):
+    result = await load_builtin_skills(LocalExecutionEnv(tmp_path))
+    skill = _by_name(result.skills, "correction-to-check")
+
+    assert SKILL_NAME_RE.match(skill.name)
+    assert 1 <= len(skill.description) <= 1024
+    assert skill.disableModelInvocation is False
+    assert skill.filePath.endswith("/correction-to-check/SKILL.md")
+    assert "corrects" in skill.description or "correction" in skill.description
+    # The skill asks before it writes anything, and never edits prompt files by itself.
+    assert "Should I add this check?" in skill.content
+    assert "Write it only after a yes" in skill.content
+    assert "Do not edit `AGENTS.md`" in skill.content
+
+
+def test_pi_rust_ships_the_same_correction_to_check_skill():
+    python_copy = builtin_skills_dir() / "correction-to-check" / "SKILL.md"
+    rust_copy = (
+        Path(__file__).resolve().parents[3]
+        / "crates"
+        / "zycode-acp"
+        / "builtin_skills"
+        / "correction-to-check"
+        / "SKILL.md"
+    )
+    if not rust_copy.is_file():
+        pytest.skip("pi-rust sources are not next to this package")
+    assert rust_copy.read_bytes() == python_copy.read_bytes()

@@ -231,6 +231,8 @@ def main() -> int:
         failures.append("no request came from the sub-agent")
     if not any("<name>skill-creator</name>" in prompt for prompt in FakeModel.system_prompts):
         failures.append("the built-in skill-creator skill was missing from the system prompt")
+    if not any("<name>correction-to-check</name>" in prompt for prompt in FakeModel.system_prompts):
+        failures.append("the built-in correction-to-check skill was missing from the system prompt")
     if sys.platform.startswith("linux"):
         if "git version" not in said:
             failures.append("the bash tool did not run git")
