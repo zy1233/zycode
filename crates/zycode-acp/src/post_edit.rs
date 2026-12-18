@@ -13,7 +13,7 @@
 //! (Invariant 9; the caller checks it). They run with the `bash` tool's shell, one at a time,
 //! each with a time limit; the output that is added is cut to `max_output_bytes`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::json;
@@ -82,9 +82,21 @@ pub fn cut_output(text: &str, limit: usize) -> String {
 
 /// `path` relative to `cwd` with `/`, or `None` when it is outside `cwd` (both with their
 /// links resolved, as Python's `Path.resolve()`).
+/// Resolve symlinks as far as the path exists, like Python's `Path.resolve()`: a file that
+/// does not exist yet keeps its name under its resolved folder.
+fn canonical(path: &Path) -> PathBuf {
+    if let Ok(resolved) = dunce::canonicalize(path) {
+        return resolved;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => canonical(parent).join(name),
+        _ => path.to_path_buf(),
+    }
+}
+
 fn relative_to(path: &Path, cwd: &Path) -> Option<String> {
-    let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let cwd = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let path = canonical(path);
+    let cwd = canonical(cwd);
     path.strip_prefix(&cwd).ok()?;
     Some(relative_slash(&path, &cwd))
 }
@@ -257,6 +269,28 @@ mod tests {
         .unwrap();
         assert!(text.to_lowercase().contains("timed out"), "{text}");
         assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    /// macOS keeps temporary folders behind a symlink (`/var` is `/private/var`). A file that
+    /// does not exist yet must still count as inside a project reached through a symlink.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_file_in_a_project_reached_through_a_symlink_is_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let config = enabled(vec![check("*.py", "echo checked {file}; exit 1")]);
+        let text = run_post_edit_checks(
+            &config,
+            &link,
+            &link.join("new.py").to_string_lossy(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(text.contains("checked new.py"), "{text}");
     }
 
     #[cfg(unix)]
