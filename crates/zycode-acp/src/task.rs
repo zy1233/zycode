@@ -832,6 +832,8 @@ mod tests {
             assert!(status.status.success(), "{args:?}: {status:?}");
         };
         run(&["init", "-q"]);
+        // Windows runners set core.autocrlf, which would turn LF into CRLF on checkout.
+        run(&["config", "core.autocrlf", "false"]);
         std::fs::write(source.join("a.txt"), "one\n").unwrap();
         run(&["add", "a.txt"]);
         run(&["commit", "-q", "-m", "first"]);
