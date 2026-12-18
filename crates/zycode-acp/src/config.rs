@@ -154,6 +154,9 @@ pub struct AgentConfig {
     pub btw: BtwConfig,
     /// `[auto]`: the Auto permission mode.
     pub auto: AutoConfig,
+    /// `[advisor]`: the `advisor` tool (multi-agent spec, phase M2). Off unless `model` names a
+    /// configured model.
+    pub advisor: AdvisorConfig,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
 }
@@ -452,6 +455,110 @@ fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
     config
 }
 
+/// `[advisor]` of `agent.toml` (`AdvisorConfig` of `pi-python`).
+///
+/// The `advisor` tool exists only when `model` names a model of `[model]` or `[[models]]`
+/// ([`AgentConfig::advisor_choice`]): it sends the whole conversation to that model. Empty (the
+/// default) means no tool. `max_calls_per_turn` counts the calls from a prompt of the user to
+/// the agent's answer. `thinking` is the advisor's own level; it reaches the provider only when
+/// the model can reason.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdvisorConfig {
+    pub model: String,
+    pub thinking: ThinkingLevel,
+    pub max_calls_per_turn: u32,
+    pub timeout_seconds: f64,
+}
+
+pub const DEFAULT_ADVISOR_MAX_CALLS_PER_TURN: u32 = 3;
+pub const MAX_ADVISOR_MAX_CALLS_PER_TURN: u32 = 20;
+pub const DEFAULT_ADVISOR_TIMEOUT_SECONDS: f64 = 120.0;
+
+impl Default for AdvisorConfig {
+    fn default() -> Self {
+        Self {
+            model: String::new(),
+            thinking: ThinkingLevel::Off,
+            max_calls_per_turn: DEFAULT_ADVISOR_MAX_CALLS_PER_TURN,
+            timeout_seconds: DEFAULT_ADVISOR_TIMEOUT_SECONDS,
+        }
+    }
+}
+
+/// `_advisor_config`: an entry that is not valid falls back to the default and leaves a note.
+fn read_advisor(value: Option<&Toml>, notes: &mut Vec<String>) -> AdvisorConfig {
+    let mut config = AdvisorConfig::default();
+    let table = match value {
+        None => return config,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("advisor in agent.toml is not a table, and it is ignored.".into());
+            return config;
+        }
+    };
+    for key in table.keys() {
+        if !["model", "thinking", "max_calls_per_turn", "timeout_seconds"].contains(&key.as_str()) {
+            notes.push(format!(
+                "The key \"{key}\" in [advisor] is not known, and it is ignored."
+            ));
+        }
+    }
+    match table.get("model") {
+        None => {}
+        Some(Toml::String(model)) => config.model = model.trim().to_string(),
+        Some(_) => {
+            notes.push("model in [advisor] must be a string. The advisor tool is off.".into())
+        }
+    }
+    if let Some(raw) = table.get("thinking") {
+        match raw
+            .as_str()
+            .and_then(|t| ThinkingLevel::parse(&t.trim().to_lowercase()))
+        {
+            Some(level) => config.thinking = level,
+            None => {
+                let levels: Vec<String> = ThinkingLevel::ALL_DESC
+                    .iter()
+                    .rev()
+                    .map(|l| format!("\"{}\"", l.as_str()))
+                    .collect();
+                notes.push(format!(
+                    "thinking in [advisor] must be one of {}. The advisor uses \"off\".",
+                    levels.join(", ")
+                ));
+            }
+        }
+    }
+    if let Some(raw) = table.get("max_calls_per_turn") {
+        match raw {
+            Toml::Integer(n) if (1..=i64::from(MAX_ADVISOR_MAX_CALLS_PER_TURN)).contains(n) => {
+                config.max_calls_per_turn = *n as u32
+            }
+            _ => notes.push(format!(
+                "max_calls_per_turn in [advisor] must be a whole number from 1 to {MAX_ADVISOR_MAX_CALLS_PER_TURN}. The agent uses {DEFAULT_ADVISOR_MAX_CALLS_PER_TURN}."
+            )),
+        }
+    }
+    if let Some(raw) = table.get("timeout_seconds") {
+        let seconds = match raw {
+            Toml::Integer(n) => Some(*n as f64),
+            Toml::Float(f) => Some(*f),
+            _ => None,
+        };
+        match seconds {
+            Some(s) if (MIN_BTW_TIMEOUT_SECONDS..=MAX_BTW_TIMEOUT_SECONDS).contains(&s) => {
+                config.timeout_seconds = s
+            }
+            _ => notes.push(format!(
+                "timeout_seconds in [advisor] must be a number from {} to {}. The agent uses {} seconds.",
+                MIN_BTW_TIMEOUT_SECONDS as i64, MAX_BTW_TIMEOUT_SECONDS as i64,
+                DEFAULT_ADVISOR_TIMEOUT_SECONDS as i64
+            )),
+        }
+    }
+    config
+}
+
 /// A session with `max_turns` of this many or more compacts by itself (`factory.py`).
 pub const AUTO_COMPACT_MIN_TURNS: u32 = 30;
 
@@ -526,6 +633,17 @@ impl AgentConfig {
 
     pub fn choice(&self, id: &str) -> Option<&ModelChoice> {
         self.models.iter().find(|m| m.id == id)
+    }
+
+    /// The model of the `advisor` tool, or `None` when there is no tool: no `[advisor] model`,
+    /// or one that no `[model]` or `[[models]]` entry has (rule R3 of the multi-agent spec: the
+    /// advisor uses only a provider that the user configured).
+    pub fn advisor_choice(&self) -> Option<&ModelChoice> {
+        let wanted = &self.advisor.model;
+        if wanted.is_empty() {
+            return None;
+        }
+        self.choice(wanted)
     }
 }
 
@@ -888,6 +1006,13 @@ pub fn load_config(home: &Path) -> AgentConfig {
         });
     let btw = read_btw(table.get("btw"), &mut notes);
     let auto = read_auto(table.get("auto"), &mut notes);
+    let advisor = read_advisor(table.get("advisor"), &mut notes);
+    if !advisor.model.is_empty() && !models.iter().any(|m| m.id == advisor.model) {
+        notes.push(format!(
+            "model in [advisor] is \"{}\", which is not the id of a model in [model] or [[models]]. The advisor tool is off.",
+            advisor.model
+        ));
+    }
     if !btw.model.is_empty() && !models.iter().any(|m| m.id == btw.model) {
         notes.push(format!(
             "model in [btw] is \"{}\", which is not the id of a model in [model] or [[models]]. /btw falls back to the session model.",
@@ -917,6 +1042,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         default_project_trust,
         btw,
         auto,
+        advisor,
         notes,
     }
 }
@@ -1308,6 +1434,48 @@ tokenizer = "llama"
                 "thinking in [btw] must be \"off\" or \"inherit\". The agent uses \"off\".",
                 "timeout_seconds in [btw] must be a number from 5 to 600. The agent uses 120 seconds.",
                 "model in [btw] is \"nope\", which is not the id of a model in [model] or [[models]]. /btw falls back to the session model.",
+            ]
+        );
+    }
+
+    /// `[advisor]` as `pi-python` reads it, with the same notes. The tool is off by default.
+    #[test]
+    fn the_advisor_table_is_read_with_notes() {
+        let config = config_of("[model]\nprovider = \"openai\"\nid = \"big\"\n");
+        assert_eq!(config.advisor, AdvisorConfig::default());
+        assert!(config.advisor_choice().is_none());
+        let config = config_of(
+            "[model]\nprovider = \"openai\"\nid = \"big\"\n[[models]]\nprovider = \"anthropic\"\nid = \"judge\"\n[advisor]\nmodel = \"judge\"\nthinking = \"high\"\nmax_calls_per_turn = 5\ntimeout_seconds = 30\n",
+        );
+        assert_eq!(
+            config.advisor,
+            AdvisorConfig {
+                model: "judge".into(),
+                thinking: ThinkingLevel::High,
+                max_calls_per_turn: 5,
+                timeout_seconds: 30.0
+            }
+        );
+        assert_eq!(
+            config.advisor_choice().map(|c| c.id.as_str()),
+            Some("judge")
+        );
+        assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let config = config_of(
+            "[model]\nprovider = \"openai\"\nid = \"big\"\n[advisor]\nmodel = \"nope\"\nthinking = \"huge\"\nmax_calls_per_turn = 21\ntimeout_seconds = 1\nextra = 1\n",
+        );
+        assert_eq!(config.advisor.thinking, ThinkingLevel::Off);
+        assert_eq!(config.advisor.max_calls_per_turn, 3);
+        assert_eq!(config.advisor.timeout_seconds, 120.0);
+        assert!(config.advisor_choice().is_none());
+        assert_eq!(
+            config.notes,
+            vec![
+                "The key \"extra\" in [advisor] is not known, and it is ignored.",
+                "thinking in [advisor] must be one of \"off\", \"minimal\", \"low\", \"medium\", \"high\", \"xhigh\", \"max\". The advisor uses \"off\".",
+                "max_calls_per_turn in [advisor] must be a whole number from 1 to 20. The agent uses 3.",
+                "timeout_seconds in [advisor] must be a number from 5 to 600. The agent uses 120 seconds.",
+                "model in [advisor] is \"nope\", which is not the id of a model in [model] or [[models]]. The advisor tool is off.",
             ]
         );
     }

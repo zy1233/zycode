@@ -22,8 +22,9 @@
 //! that they leave open reaches it. Auto guards what a call writes or runs, not what it reads or
 //! sends. It is not a sandbox.
 //!
-//! `pi-rust` has no workflow sub-agents and no codemode, so every call that Auto judges is a
-//! call of the session itself (`subagent` is always false in the record).
+//! `pi-rust` has no workflow sub-agents and no codemode. A call that Auto judges is a call of
+//! the session itself or of a `task` sub-agent (`subagent` in the record), whose working folder
+//! is the `origin_cwd` of the rules.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -548,6 +549,13 @@ pub struct AutoCall<'a> {
     pub annotations: Option<Value>,
     /// Whether the tool of that name is a built-in one (by identity, not by name).
     pub builtin: bool,
+    /// The working folder of a `task` sub-agent, for a call of that sub-agent
+    /// (`origin.kind = "subagent"` with its `cwd`); `None` for a call of the session itself.
+    /// Relative paths of the call go there, and it has to be inside the project roots
+    /// (`origin_cwd` of the rules). Such a call runs while the `task` call of the session is
+    /// open, so the guard against a parallel batch does not apply to it: the sub-agent runs its
+    /// calls one at a time.
+    pub subagent_cwd: Option<&'a str>,
 }
 
 /// Auto for one session. It is built for every session; [`AutoSession::enter`] turns it on.
@@ -693,7 +701,7 @@ impl AutoSession {
         if self.start_problems.lock_ignore_poison().is_some() {
             return;
         }
-        let context = make_context(inputs);
+        let context = make_context(inputs, None);
         let check = zycode_core::panic_scope::spawn_blocking(move || context_problems(&context));
         let found =
             tokio::time::timeout(Duration::from_secs_f64(DECISION_TIMEOUT_SECONDS), check).await;
@@ -745,7 +753,7 @@ impl AutoSession {
                 },
             );
         }
-        self.record(call.id, call.name, &verdict);
+        self.record(call.id, call.name, call.subagent_cwd.is_some(), &verdict);
         verdict
     }
 
@@ -774,7 +782,7 @@ impl AutoSession {
         if start_failed || live_failed {
             return AutoVerdict::ask(Reason::Unclear, "session.check_failed", "floor");
         }
-        if self.other_calls_open(call.id) {
+        if call.subagent_cwd.is_none() && self.other_calls_open(call.id) {
             // An earlier call of this message has not finished: the batch runs in parallel
             // (Auto was switched on while it was being prepared). This call would be judged on
             // files that the earlier one may still change.
@@ -786,7 +794,7 @@ impl AutoSession {
             annotations: call.annotations.clone(),
             builtin: call.builtin,
         };
-        let context = make_context(inputs);
+        let context = make_context(inputs, call.subagent_cwd);
         let model_step = inputs.config.auto.classifier == AutoClassifier::Model;
         let judged = tool_call.clone();
         let decision = zycode_core::panic_scope::spawn_blocking(move || {
@@ -801,7 +809,9 @@ impl AutoSession {
             return AutoVerdict::ask(Reason::InternalError, "session.error", "error");
         };
         if decision.outcome == Outcome::Judge {
-            return self.judge(&tool_call, inputs, target, signal).await;
+            return self
+                .judge(&tool_call, inputs, call.subagent_cwd, target, signal)
+                .await;
         }
         AutoVerdict::of(&decision)
     }
@@ -811,13 +821,14 @@ impl AutoSession {
         &self,
         call: &ToolCall,
         inputs: &AutoInputs,
+        subagent_cwd: Option<&str>,
         target: impl FnOnce() -> Option<ModelTarget>,
         signal: &CancellationToken,
     ) -> AutoVerdict {
         let request = ClassifierRequest {
             tool: call.name.clone(),
             arguments: call.input.as_object().cloned().unwrap_or_default(),
-            cwd: inputs.cwd.clone(),
+            cwd: subagent_cwd.unwrap_or(&inputs.cwd).to_string(),
             user_messages: self.user_messages.lock_ignore_poison().all(),
         };
         let answer = self
@@ -839,7 +850,7 @@ impl AutoSession {
         }
     }
 
-    fn record(&self, tool_call_id: &str, tool: &str, verdict: &AutoVerdict) {
+    fn record(&self, tool_call_id: &str, tool: &str, subagent: bool, verdict: &AutoVerdict) {
         self.pending.lock_ignore_poison().push(json!({
             "tool_call_id": tool_call_id,
             "tool": tool,
@@ -854,7 +865,7 @@ impl AutoSession {
             "cost_usd": verdict.cost_usd,
             "model": verdict.model,
             "policy": if verdict.classifier == "model" { policy_hash() } else { "" },
-            "subagent": false,
+            "subagent": subagent,
         }));
     }
 }
@@ -964,7 +975,8 @@ fn live_problems_of(config: &AgentConfig, path: Option<&str>, shell: Option<&Pat
 /// The context of the rules for the session now (`build_context`): the protected set is
 /// filled from what the project asks to be trusted for, so the list does not drift from the
 /// trust code.
-fn make_context(inputs: &AutoInputs) -> AutoContext {
+/// `origin_cwd` is the working folder of a `task` sub-agent, for its calls.
+fn make_context(inputs: &AutoInputs, origin_cwd: Option<&str>) -> AutoContext {
     let config = &inputs.config;
     let home_dir = zycode_safety::expanduser("~");
     let pi_home = config.home.to_string_lossy().into_owned();
@@ -979,6 +991,7 @@ fn make_context(inputs: &AutoInputs) -> AutoContext {
         .protected_globs
         .extend(config.auto.protected.iter().cloned());
     context.shell_mounts = shell_mounts(bash_shell().as_deref(), cfg!(windows));
+    context.origin_cwd = origin_cwd.map(str::to_string);
     context
 }
 
@@ -1037,6 +1050,7 @@ mod tests {
             input: &command,
             annotations: None,
             builtin: true,
+            subagent_cwd: None,
         };
         let mut session = AutoSession::new(None);
         session.budget = Some(0.3);
@@ -1103,6 +1117,7 @@ mod tests {
             input: &write,
             annotations: None,
             builtin: true,
+            subagent_cwd: None,
         };
         assert!(
             session
@@ -1126,6 +1141,44 @@ mod tests {
         );
     }
 
+    /// A call of a `task` sub-agent: its relative paths are in the sub-agent's folder, and the
+    /// parallel-batch guard is not for it (the session's own `task` call is still running).
+    #[tokio::test]
+    async fn a_sub_agent_call_is_judged_in_its_own_folder() {
+        let (tmp, inputs) = auto_world("[auto]\nclassifier = \"rules\"\n");
+        let session = AutoSession::new(None);
+        let signal = CancellationToken::new();
+        let write = json!({"path": "ok.txt", "content": "x"});
+        let inside = std::path::Path::new(&inputs.cwd).join("sub");
+        std::fs::create_dir(&inside).unwrap();
+        let outside = tmp.path().join("elsewhere");
+        std::fs::create_dir(&outside).unwrap();
+        let (inside, outside) = (
+            inside.to_string_lossy().into_owned(),
+            outside.to_string_lossy().into_owned(),
+        );
+        let call = |id, folder| AutoCall {
+            id,
+            name: "write",
+            input: &write,
+            annotations: None,
+            builtin: true,
+            subagent_cwd: Some(folder),
+        };
+        session.on_event("tool_execution_start", Some("task-call"));
+        assert!(
+            session
+                .decide(call("s1", &inside), &inputs, || None, &signal)
+                .await
+                .allows()
+        );
+        let verdict = session
+            .decide(call("s2", &outside), &inputs, || None, &signal)
+            .await;
+        assert_eq!(verdict.outcome, Outcome::Ask, "{verdict:?}");
+        assert_ne!(verdict.rule_id, "session.parallel_batch");
+    }
+
     /// The output limit of a `bash` call that Auto lets run: `[auto] bash_max_output_mb` in
     /// bytes; a value too large for this machine is the largest limit, not a smaller one.
     #[tokio::test]
@@ -1143,6 +1196,7 @@ mod tests {
                 input: &ls,
                 annotations: None,
                 builtin: true,
+                subagent_cwd: None,
             };
             assert!(
                 session

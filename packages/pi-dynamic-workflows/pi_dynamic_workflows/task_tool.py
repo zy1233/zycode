@@ -10,7 +10,7 @@ needs a trusted project.
 runs, the tool sends one short line for each of its tool calls as a partial result, which the
 ACP layer sends as standard ``tool_call_update`` content (section 5.5).
 
-Not done (see the spec): the ``pi-rust`` port (section 9).
+The ``pi-rust`` port is ``crates/zycode-acp/src/task.rs``: keep its texts and limits the same.
 """
 
 from __future__ import annotations

@@ -65,6 +65,9 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
             zycode_web::fetch::PROMPT_SNIPPET,
             &zycode_web::fetch::PROMPT_GUIDELINES,
         ),
+        // The multi-agent tools (`task_tool.py`, `advisor.py`).
+        crate::task::NAME => (crate::task::SNIPPET, &[crate::task::GUIDELINE]),
+        crate::advisor::NAME => (crate::advisor::SNIPPET, &[crate::advisor::GUIDELINE]),
         _ => return None,
     })
 }
@@ -167,6 +170,9 @@ pub struct PromptOptions {
     pub context_files: Vec<ContextFile>,
     pub skills: Vec<Skill>,
     pub git_status: Option<String>,
+    /// The list of sub-agent definitions, the second guideline of `task` (built from the
+    /// definitions of the session, so it is not in the static table).
+    pub agents_guideline: Option<String>,
 }
 
 /// `_load_prompt_file`: the project's file (only when `include_project`), else the one in
@@ -262,6 +268,7 @@ pub fn load_prompt_files(
         context_files,
         skills: Vec::new(),
         git_status: None,
+        agents_guideline: None,
     })
 }
 
@@ -380,6 +387,11 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
         if let Some((_, lines)) = tool_prompt(name) {
             for line in lines {
                 add(line);
+            }
+            if *name == crate::task::NAME
+                && let Some(agents) = options.agents_guideline.as_deref()
+            {
+                add(agents);
             }
         }
     }

@@ -2,11 +2,11 @@
 
 Date: 2026-12-18. Status: proposal. The user did not decide any item yet; section 11 lists the decisions.
 
-Built so far (2026-12-18), on one branch, not merged: M1 and M2 in `pi-python` only. They take the choices that change the least and are easy to change, and they do not decide D1, D2, D4 or D5.
+Built so far (2026-12-18), on one branch, not merged: M1 and M2 in `pi-python` and in `pi-rust`. They take the choices that change the least and are easy to change, and they do not decide D1, D2, D4 or D5.
 
 - M1: the `task` tool in `packages/pi-dynamic-workflows/pi_dynamic_workflows/task_tool.py`, with sub-agent definitions (5.3) in `agents.py` and progress lines (5.5). `task` is in `pi-dynamic-workflows` (the second option of D1; the executor did not move, and it got the parameters `tools`, `system_prompt` and `on_tool_start`), it declares no annotations (option (b) of D2), and it cuts the answer to the limits of `bash` output (the proposal of D5). A `model` in a definition may name only the session's provider (R3). The sub-agent executor now adds up the usage of all the assistant messages of a run; before, it reported only the last one, so the token budget of `workflow` counted too few tokens.
 - M2: the `advisor` tool in `packages/pi-agent-cli/pi_agent_cli/advisor.py`, off unless `[advisor] model` names a configured model. It is not an extension: the CLI builds it with the harness, which already has `snapshot_context_for_btw`, so the bridge and the extension API (6.3, step 1) did not change. It declares no annotations (not the proposal of D4). The snapshot is made tool-free as for `/btw` (tool results cut to 4,000 characters), so the advisor does not see the whole text of long results. The limit per turn counts from a prompt of the user to the answer. Not built: `/advisor <model>` and `/advisor off` (6.4), the measure of section 10.
-- Not built for either: the `pi-rust` port (section 9). `zypi` runs `pi-rust` by default, so it has neither tool unless the Python engine is chosen (`ZYCODE_ENGINE=python` or `[agent] engine = "python"`).
+- The `pi-rust` port (section 9): `crates/zycode-acp/src/task.rs`, `agents.rs` and `advisor.rs`, with the same parameters, texts, definitions, limits and `details` as the Python tools. They are in `zycode-acp`, next to the `/goal` tools, because there is no `zycode-extensions` crate yet. A call of a `task` sub-agent goes through the session's permission check, with the title note `workflow sub-agent in <folder>`; Auto judges its relative paths in the sub-agent's folder (`origin_cwd`) and does not apply the parallel-batch guard to it, as in Python. Both runtimes write the same session file, so a chat with these tools can move between them. Not built in `pi-rust` either: `/advisor <model>`, `/advisor off`, and the measure of section 10.
 
 ## 0. Summary
 
@@ -210,7 +210,7 @@ Conditions to start: M1 is in use, and users show tasks that `task` plus `workfl
 
 ## 9. `pi-rust`
 
-- M1 and M2 go into `zycode-extensions` with the same tool schemas and the same result shapes, so a chat can move between the two runtimes.
+- M1 and M2 go into `zycode-extensions` with the same tool schemas and the same result shapes, so a chat can move between the two runtimes. (Built in `zycode-acp` for now: see the top of this document.)
 - `workflow` stays in `pi-python` (RM-4). Item 3 of the `pi-rust` plan changes when `task` is ported.
 
 ## 10. How to know it works

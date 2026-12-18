@@ -101,6 +101,9 @@ struct SessionState {
     notices: Arc<NoticeGate>,
     /// `/goal` and its tools (`pi-goal-x`), taken back from the file when the session opens.
     goal: Arc<crate::goal::Goal>,
+    /// The sub-agent definitions of `task`, loaded at the first prompt (once the question
+    /// about the project is answered) and again when the project becomes trusted.
+    agents: Mutex<Option<Arc<crate::agents::AgentDefinitions>>>,
 }
 
 /// The lines that the MCP servers of a session send the user (`ExtensionAPI.notify`). A client
@@ -1007,6 +1010,7 @@ impl Agent {
             mcp,
             notices,
             goal,
+            agents: Mutex::new(None),
         });
         let old = self.sessions.lock_ignore_poison().insert(id, state.clone());
         if let Some(old) = old {
@@ -1697,6 +1701,8 @@ impl Agent {
         // `set_resources(load_session_resources(trusted=True))`: the project's skills too.
         let skills = self.session_skills(&state.cwd, true).await;
         *state.skills.lock_ignore_poison() = Arc::new(skills);
+        // The project's sub-agent definitions too, and the guideline that lists them.
+        *state.agents.lock_ignore_poison() = None;
         *state.system_prompt.lock().await = None;
         Ok(())
     }
@@ -1900,27 +1906,83 @@ impl Agent {
         })
     }
 
+    /// The sub-agent definitions of `task` (`_agent_definitions`): built-in, the user's, and
+    /// the project's only when it is trusted.
+    async fn agent_definitions(
+        &self,
+        state: &SessionState,
+    ) -> Arc<crate::agents::AgentDefinitions> {
+        if let Some(definitions) = state.agents.lock_ignore_poison().clone() {
+            return definitions;
+        }
+        let cwd = realpath(&state.cwd);
+        let home = self.config().home.clone();
+        let trusted = state.trust.trusted();
+        let definitions = zycode_core::panic_scope::spawn_blocking(move || {
+            crate::agents::load_agent_definitions(&cwd, &home, trusted)
+        })
+        .await
+        .unwrap_or_else(|_| {
+            tracing::warn!("sub-agent definitions could not be loaded; only the built-in ones");
+            crate::agents::builtin_agents()
+        });
+        let definitions = Arc::new(definitions);
+        *state.agents.lock_ignore_poison() = Some(definitions.clone());
+        definitions
+    }
+
+    /// The settings of the `advisor` tool (`_advisor_for`), or `None` when `[advisor]` names
+    /// no model of `agent.toml`.
+    fn advisor_settings(&self) -> Option<crate::advisor::AdvisorSettings> {
+        let config = self.config();
+        let choice = config.advisor_choice()?.clone();
+        let advisor = config.advisor.clone();
+        let (mut model, stream_fn) = self.model_and_stream(&config, &choice, advisor.thinking);
+        // `model_for_choice(reasoning=config.reasoning is not False and thinking != "off")`.
+        model.reasoning = config.default_choice().reasoning != Some(false)
+            && advisor.thinking != ThinkingLevel::Off;
+        Some(crate::advisor::AdvisorSettings {
+            model,
+            stream_fn,
+            api_key: choice.api_key(),
+            thinking_level: advisor.thinking,
+            max_calls_per_turn: advisor.max_calls_per_turn,
+            timeout_seconds: advisor.timeout_seconds,
+        })
+    }
+
+    /// `snapshot_context_for_btw`: the kept system prompt or a new one that is not kept, and
+    /// the context as the session file has it. It takes no lock of a turn and writes nothing,
+    /// so `/btw` and the `advisor` tool can read it while a turn runs.
+    async fn context_snapshot(
+        &self,
+        state: &SessionState,
+    ) -> Result<(String, Vec<Message>), String> {
+        let kept = state.system_prompt.lock().await.clone();
+        let system_prompt = match kept {
+            Some(prompt) => prompt,
+            None => {
+                let mut tools = zycode_tools::coding_tools(&state.cwd);
+                tools.extend(state.goal.tools());
+                tools.extend(zycode_web::web_tools());
+                tools.extend(self.extra_tools.iter().cloned());
+                let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
+                self.build_system_prompt(state, &tool_names).await?
+            }
+        };
+        let messages = convert_to_llm(&state.inner.lock().await.file.build_context().messages);
+        Ok((system_prompt, messages))
+    }
+
     /// The snapshot (`snapshot_context_for_btw`: the kept system prompt or a new one that is
     /// not kept, the context as the file has it) and the side answer. It does not wait for the
     /// question about the project, nor for a running turn.
     async fn side_answer(&self, run: &BtwRun) -> Result<BtwResult, RpcError> {
         let state = &run.state;
-        let mut tools = zycode_tools::coding_tools(&state.cwd);
-        tools.extend(state.goal.tools());
-        tools.extend(zycode_web::web_tools());
-        tools.extend(self.extra_tools.iter().cloned());
-        let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-        let kept = state.system_prompt.lock().await.clone();
-        let system_prompt = match kept {
-            Some(prompt) => prompt,
-            None => self
-                .build_system_prompt(state, &tool_names)
-                .await
-                .map_err(|e| {
-                    RpcError::internal(format!("could not build the system prompt: {e}"))
-                })?,
-        };
-        let messages = convert_to_llm(&state.inner.lock().await.file.build_context().messages);
+        let (system_prompt, messages) = self
+            .context_snapshot(state)
+            .await
+            .map_err(|e| RpcError::internal(format!("could not build the system prompt: {e}")))?;
         if run.token.is_cancelled() {
             return Ok(BtwResult {
                 stop_reason: "cancelled",
@@ -2345,8 +2407,23 @@ impl Agent {
         // have been ready, in the order they came (`_put_extension_tool`). While Auto is on, all
         // of them run one at a time.
         let mut tools = zycode_tools::coding_tools_with_limits(&state.cwd, Some(limits_for_call));
+        // The multi-agent tools: `advisor` only when `[advisor]` names a model of `agent.toml`
+        // (it sends the whole conversation to that model; a tool of the CLI's own list in
+        // Python), and `task` (an extension's tool, as `pi-dynamic-workflows` adds it).
+        let bridge = Arc::new(SessionBridge {
+            agent: self.clone(),
+            state: state.clone(),
+        });
+        if let Some(settings) = self.advisor_settings() {
+            tools.push(Arc::new(crate::advisor::AdvisorTool::new(
+                settings,
+                bridge.clone(),
+            )));
+        }
         tools.extend(state.goal.tools());
         tools.extend(zycode_web::web_tools());
+        let definitions = self.agent_definitions(&state).await;
+        tools.push(Arc::new(crate::task::TaskTool::new(bridge, definitions)));
         tools.extend(self.extra_tools.iter().cloned());
         tools.extend(state.mcp.tools());
         let tools = AutoOrdered::wrap(tools, &state.auto);
@@ -2776,6 +2853,11 @@ impl Agent {
             .map_err(|e| e.to_string())??
         };
         options.skills = state.skills().as_ref().clone();
+        options.agents_guideline = state
+            .agents
+            .lock_ignore_poison()
+            .as_deref()
+            .map(crate::agents::agents_guideline);
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,
@@ -2998,45 +3080,68 @@ impl LoopHooks for TurnHooks {
         ctx: BeforeToolCallContext<'_>,
         signal: &CancellationToken,
     ) -> Option<BeforeToolCallResult> {
-        if self.state.mode() == PermissionMode::AlwaysApprove {
-            return None;
-        }
-        // Invariant 8: ask unless the session's tool of that name declares itself harmless.
-        let annotations = ctx
-            .context
-            .tools
-            .iter()
-            .find(|t| t.name() == ctx.tool_call.name)
-            .and_then(|t| t.annotations());
-        if ToolAnnotations::declares_harmless(annotations.as_ref()) {
-            return None;
-        }
         let name = ctx.tool_call.name.as_str();
-        let mut title = name.to_string();
-        if self.state.mode() == PermissionMode::Auto {
-            // Every tool of a pi-rust session is one of its own: a tool of the turn with a
-            // built-in name is the built-in one (`builtin` by identity in Python).
-            let builtin = BUILTIN_TOOL_NAMES.contains(&name)
-                && ctx.context.tools.iter().any(|t| t.name() == name);
-            let call = AutoCall {
-                id: &ctx.tool_call.id,
+        let tool = ctx.context.tools.iter().find(|t| t.name() == name);
+        // Every tool of a pi-rust session is one of its own: a tool of the turn with a
+        // built-in name is the built-in one (`builtin` by identity in Python).
+        let call = GateCall {
+            id: &ctx.tool_call.id,
+            name,
+            args: ctx.args,
+            annotations: tool.and_then(|t| t.annotations()),
+            builtin: BUILTIN_TOOL_NAMES.contains(&name) && tool.is_some(),
+            subagent_cwd: None,
+        };
+        self.agent.gate_call(&self.state, call, signal).await
+    }
+}
+
+/// One tool call for the session's permission check: a call of the session, or of a `task`
+/// sub-agent (`subagent_cwd`).
+struct GateCall<'a> {
+    id: &'a str,
+    name: &'a str,
+    args: &'a Value,
+    annotations: Option<ToolAnnotations>,
+    builtin: bool,
+    subagent_cwd: Option<&'a str>,
+}
+
+impl Agent {
+    /// The permission check of one tool call (`_gate`): the mode, the annotations, Auto, then
+    /// the question to the user. The title tells why Auto asks, and where a sub-agent's call
+    /// runs (`_prompt_title`).
+    async fn gate_call(
+        &self,
+        state: &SessionState,
+        call: GateCall<'_>,
+        signal: &CancellationToken,
+    ) -> Option<BeforeToolCallResult> {
+        if state.mode() == PermissionMode::AlwaysApprove {
+            return None;
+        }
+        // Invariant 8: ask unless the tool of that name declares itself harmless.
+        if ToolAnnotations::declares_harmless(call.annotations.as_ref()) {
+            return None;
+        }
+        let name = call.name;
+        let mut notes: Vec<String> = Vec::new();
+        if state.mode() == PermissionMode::Auto {
+            let auto_call = AutoCall {
+                id: call.id,
                 name,
-                input: ctx.args,
-                annotations: annotations
+                input: call.args,
+                annotations: call
+                    .annotations
                     .as_ref()
                     .and_then(|a| serde_json::to_value(a).ok()),
-                builtin,
+                builtin: call.builtin,
+                subagent_cwd: call.subagent_cwd,
             };
-            let inputs = self.agent.auto_inputs(&self.state);
-            let verdict = self
-                .state
+            let inputs = self.auto_inputs(state);
+            let verdict = state
                 .auto
-                .decide(
-                    call,
-                    &inputs,
-                    || self.agent.auto_target(&self.state),
-                    signal,
-                )
+                .decide(auto_call, &inputs, || self.auto_target(state), signal)
                 .await;
             if verdict.allows() {
                 return None;
@@ -3049,18 +3154,76 @@ impl LoopHooks for TurnHooks {
                     reason: Some("Cancelled".into()),
                 });
             }
-            title = format!("{name} (Auto: {})", verdict.reason.sentence());
+            notes.push(format!("Auto: {}", verdict.reason.sentence()));
         }
-        self.agent
-            .ask_permission(
-                &self.state,
-                &ctx.tool_call.id,
-                name,
-                &title,
-                ctx.args,
-                signal,
-            )
+        if let Some(cwd) = call.subagent_cwd {
+            notes.push(format!("workflow sub-agent in {cwd}"));
+        }
+        let title = if notes.is_empty() {
+            name.to_string()
+        } else {
+            format!("{name} ({})", notes.join("; "))
+        };
+        self.ask_permission(state, call.id, name, &title, call.args, signal)
             .await
+    }
+}
+
+/// What a `task` call needs of its session (`SubagentHost`): its folder, trust, model and
+/// permission check.
+struct SessionBridge {
+    agent: Arc<Agent>,
+    state: Arc<SessionState>,
+}
+
+#[async_trait]
+impl crate::task::SubagentHost for SessionBridge {
+    fn cwd(&self) -> PathBuf {
+        realpath(&self.state.cwd)
+    }
+
+    fn trusted(&self) -> bool {
+        self.state.trust.trusted()
+    }
+
+    fn session_model(&self) -> (zycode_core::Model, Arc<dyn StreamFn>, Option<String>) {
+        let config = self.agent.config();
+        let choice = config
+            .choice(&self.state.model_id())
+            .cloned()
+            .unwrap_or_else(|| config.default_choice().clone());
+        let (model, stream_fn) = self
+            .agent
+            .model_and_stream(&config, &choice, ThinkingLevel::Off);
+        (model, stream_fn, choice.api_key())
+    }
+
+    fn limits_for_call(&self) -> zycode_tools::LimitsForCall {
+        let limits = self.state.auto.limits.clone();
+        Arc::new(move |id: &str| limits.take(id))
+    }
+
+    async fn gate(
+        &self,
+        call: crate::task::SubagentCall<'_>,
+        signal: &CancellationToken,
+    ) -> Option<BeforeToolCallResult> {
+        let gate = GateCall {
+            id: call.id,
+            name: call.name,
+            args: call.args,
+            annotations: call.annotations,
+            builtin: call.builtin,
+            subagent_cwd: Some(call.cwd),
+        };
+        self.agent.gate_call(&self.state, gate, signal).await
+    }
+}
+
+#[async_trait]
+impl crate::advisor::AdvisorHost for SessionBridge {
+    async fn snapshot(&self) -> Result<(String, Vec<Message>), String> {
+        self.agent.context_snapshot(&self.state).await
     }
 }
 

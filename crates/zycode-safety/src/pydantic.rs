@@ -69,6 +69,10 @@ pub struct Field {
     pub ge: Option<i64>,
     /// `Field(le=...)` of an `int`.
     pub le: Option<i64>,
+    /// `Field(min_length=...)` of a `str`, in characters.
+    pub min_length: Option<usize>,
+    /// `Field(max_length=...)` of a `str`, in characters.
+    pub max_length: Option<usize>,
 }
 
 impl Field {
@@ -81,6 +85,8 @@ impl Field {
             default: DefaultValue::Required,
             ge: None,
             le: None,
+            min_length: None,
+            max_length: None,
         }
     }
 
@@ -93,6 +99,8 @@ impl Field {
             default: DefaultValue::None,
             ge: None,
             le: None,
+            min_length: None,
+            max_length: None,
         }
     }
 
@@ -105,6 +113,8 @@ impl Field {
             default,
             ge: None,
             le: None,
+            min_length: None,
+            max_length: None,
         }
     }
 
@@ -113,6 +123,15 @@ impl Field {
         Field {
             ge: Some(ge),
             le: Some(le),
+            ..self
+        }
+    }
+
+    /// `Field(min_length=min, max_length=max)` of a `str`.
+    pub const fn length(self, min: Option<usize>, max: Option<usize>) -> Self {
+        Field {
+            min_length: min,
+            max_length: max,
             ..self
         }
     }
@@ -213,6 +232,30 @@ impl Field {
             return Some(Value::Null);
         }
         let converted = self.kind.convert(value, loc, errors)?;
+        if let Value::String(text) = &converted {
+            let count = text.chars().count();
+            let plural = |n: usize| if n == 1 { "" } else { "s" };
+            let problem = match (self.min_length, self.max_length) {
+                (Some(min), _) if count < min => Some((
+                    "string_too_short",
+                    format!("String should have at least {min} character{}", plural(min)),
+                )),
+                (_, Some(max)) if count > max => Some((
+                    "string_too_long",
+                    format!("String should have at most {max} character{}", plural(max)),
+                )),
+                _ => None,
+            };
+            if let Some((kind, message)) = problem {
+                errors.push(LineError {
+                    loc: loc.clone(),
+                    kind,
+                    message,
+                    input: value.clone(),
+                });
+                return None;
+            }
+        }
         if let Some(n) = int_of(&converted) {
             let problem = match (self.ge, self.le) {
                 (Some(ge), _) if n < i128::from(ge) => Some((
@@ -637,5 +680,32 @@ mod tests {
         assert_eq!(truncated(&"x".repeat(50)), "x".repeat(50));
         let cut = truncated(&format!("'a{}'", "中".repeat(20)));
         assert_eq!(cut, format!("'a{}...{}'", "中".repeat(7), "中".repeat(7)));
+    }
+    /// `Field(min_length=..., max_length=...)` of a `str`: pydantic 2.14 text (`TaskParams`
+    /// of `pi_dynamic_workflows/task_tool.py`).
+    #[test]
+    fn checks_the_length_of_a_string_as_pydantic_does() {
+        static TASK: Model = Model {
+            name: "TaskParams",
+            fields: &[
+                Field::required("description", Kind::Str).length(Some(1), Some(120)),
+                Field::required("prompt", Kind::Str).length(Some(1), None),
+            ],
+        };
+        assert_eq!(
+            TASK.validate(&json!({"description": "", "prompt": "x"}))
+                .unwrap_err(),
+            "1 validation error for TaskParams\ndescription\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+        );
+        assert_eq!(
+            TASK.validate(&json!({"description": "x".repeat(121), "prompt": "p"}))
+                .unwrap_err(),
+            "1 validation error for TaskParams\ndescription\n  String should have at most 120 characters [type=string_too_long, input_value='xxxxxxxxxxxxxxxxxxxxxxxx...xxxxxxxxxxxxxxxxxxxxxxx', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_long"
+        );
+        // Characters, not bytes.
+        assert!(
+            TASK.validate(&json!({"description": "é".repeat(120), "prompt": "p"}))
+                .is_ok()
+        );
     }
 }

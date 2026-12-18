@@ -97,7 +97,7 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
     // The built-in tools, then the goal tools (`pi-goal-x`), then the web tools
-    // (`pi-web-access`).
+    // (`pi-web-access`), then `task` (`advisor` is off: no `[advisor]` model).
     assert_eq!(
         tools,
         [
@@ -111,7 +111,8 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
             "goal_update",
             "goal_complete",
             "web_search",
-            "fetch_url"
+            "fetch_url",
+            "task"
         ]
     );
     let last_message = requests[1]["messages"]

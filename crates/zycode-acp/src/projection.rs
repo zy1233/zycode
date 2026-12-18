@@ -37,6 +37,12 @@ pub fn tool_title(name: &str, args: &Value) -> String {
             "ls {}",
             args.get("path").and_then(Value::as_str).unwrap_or(".")
         )),
+        "task" => args
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(|d| format!("task {d}")),
         _ => None,
     }
     .unwrap_or_else(|| name.to_string())
