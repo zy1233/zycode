@@ -21,6 +21,12 @@ PARALLEL_TOOL_CALLS_GUIDELINE = (
     "other's results), make all of them in the same response instead of one per turn"
 )
 
+# Zycode rule U4 (not in pi): a report says "verified" only for what was really run.
+VERIFIED_CLAIMS_GUIDELINE = (
+    "When you report your work, say that something is verified, tested or passing only if you "
+    "ran the command that shows it in this session, and name what you did not verify"
+)
+
 
 def _find_repo_root() -> Path:
     env_docs = os.getenv("PI_DOCS_DIR")
@@ -122,6 +128,7 @@ def build_system_prompt(options: BuildSystemPromptOptions) -> str:
         add_guideline(PARALLEL_TOOL_CALLS_GUIDELINE)
     add_guideline("Be concise in your responses")
     add_guideline("Show file paths clearly when working with files")
+    add_guideline(VERIFIED_CLAIMS_GUIDELINE)
 
     guidelines = "\n".join(f"- {item}" for item in guidelines_list)
     readme_path, docs_path, examples_path = _docs_paths()

@@ -19,6 +19,10 @@ use crate::trust::{
 /// calls that do not wait for each other go out in one response.
 const PARALLEL_TOOL_CALLS_GUIDELINE: &str = "You can call more than one tool in a response. When tool calls do not depend on each other (for example, reading several files, or searches and commands that do not need each other's results), make all of them in the same response instead of one per turn";
 
+/// Zycode rule U4, not in `pi` (`VERIFIED_CLAIMS_GUIDELINE` in `system_prompt.py`): a report
+/// says "verified" only for what was really run.
+const VERIFIED_CLAIMS_GUIDELINE: &str = "When you report your work, say that something is verified, tested or passing only if you ran the command that shows it in this session, and name what you did not verify";
+
 const CONTEXT_FILENAMES: [&str; 5] = [
     "AGENTS.override.md",
     "AGENTS.md",
@@ -400,6 +404,7 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
     }
     add("Be concise in your responses");
     add("Show file paths clearly when working with files");
+    add(VERIFIED_CLAIMS_GUIDELINE);
     let guidelines = guidelines
         .iter()
         .map(|g| format!("- {g}"))
@@ -671,5 +676,21 @@ mod tests {
         );
         let line = format!("- {PARALLEL_TOOL_CALLS_GUIDELINE}");
         assert!(python.lines().any(|l| l == line));
+        let line = format!("- {VERIFIED_CLAIMS_GUIDELINE}");
+        assert!(python.lines().any(|l| l == line));
+    }
+
+    /// Rule U4: the line comes last, with or without tools.
+    #[test]
+    fn prompt_asks_to_claim_verified_only_for_commands_that_ran() {
+        let cwd = Path::new("/work");
+        let line = format!(
+            "- Show file paths clearly when working with files\n- {VERIFIED_CLAIMS_GUIDELINE}\n"
+        );
+        for tools in [&["read", "bash"][..], &[][..]] {
+            let prompt = build_system_prompt(cwd, tools, &PromptOptions::default());
+            assert_eq!(prompt.matches(VERIFIED_CLAIMS_GUIDELINE).count(), 1);
+            assert!(prompt.contains(&line), "{prompt}");
+        }
     }
 }

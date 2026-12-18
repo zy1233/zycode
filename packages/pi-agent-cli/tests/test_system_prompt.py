@@ -70,6 +70,22 @@ def test_default_coding_tools_prompt_structure():
     assert f"Current working directory: {_CWD}" in prompt
 
 
+def test_the_prompt_asks_to_claim_verified_only_for_commands_that_ran():
+    """Zycode rule U4 (user's decision, 2026-12-18): the last guideline, with or without tools."""
+    from pi_agent_cli.system_prompt import VERIFIED_CLAIMS_GUIDELINE
+
+    tools = create_coding_tools(_CWD)
+    for active in ([tool.name for tool in tools], []):
+        prompt = build_coding_agent_harness_system_prompt(
+            cwd=_CWD, tools=tools, active_tool_names=active
+        )
+        assert prompt.count(VERIFIED_CLAIMS_GUIDELINE) == 1
+        assert (
+            f"- Show file paths clearly when working with files\n- {VERIFIED_CLAIMS_GUIDELINE}\n"
+            in prompt
+        )
+
+
 def test_the_prompt_asks_for_independent_tool_calls_in_one_response():
     """Fewer model calls (user's decision, 2026-12-08: as Claude Code asks of its model)."""
     from pi_agent_cli.system_prompt import PARALLEL_TOOL_CALLS_GUIDELINE
