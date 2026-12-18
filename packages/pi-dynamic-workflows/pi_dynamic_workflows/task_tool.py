@@ -1,0 +1,225 @@
+"""The ``task`` tool: give one job to one sub-agent and get one answer back.
+
+Phase M1 of ``docs/specs/2026-12-18-multi-agent-design.md``, first part. It uses the same
+sub-agent executor as ``workflow`` (``HarnessSubagentExecutor``), so the rules of that
+executor apply as they are: each tool call of the sub-agent goes through the session's gate
+with ``origin.kind = "subagent"``, tier routing uses only the user's providers, and
+``isolation`` needs a trusted project.
+
+Not in this part (see the spec): sub-agent definitions (``agent=``, section 5.3), progress
+lines in ``tool_call_update`` (5.5), the ``pi-rust`` port (section 9).
+"""
+
+from __future__ import annotations
+
+import contextlib
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from pi_agent_core.coding_tools.truncate import (
+    DEFAULT_MAX_BYTES,
+    DEFAULT_MAX_LINES,
+    format_size,
+    truncate_head,
+)
+from pi_agent_core.types import AgentToolResult
+from pi_dynamic_workflows.runtime import SubagentExecutor, UnavailableSubagentExecutor
+from pi_dynamic_workflows.workflow_tool import _abortable, _Aborted
+
+TASK_GUIDELINE = (
+    "The `task` tool gives one self-contained job to one sub-agent, which has its own "
+    "context and the coding tools, and returns only its final answer. Use it when the "
+    "job needs many reads or searches whose output you do not need to keep (for example "
+    "'find every place that writes the session file and list them'). The sub-agent does "
+    "not see this conversation: put every fact it needs in `prompt`, and say what its "
+    "answer must contain. Do not use it for one read or one search; do those yourself. "
+    "For many jobs in parallel or in stages, the user can ask for a `workflow`."
+)
+
+
+class TaskParams(BaseModel):
+    description: str = Field(
+        min_length=1,
+        max_length=120,
+        description="Three to eight words that say what the sub-agent does (shown to the user).",
+    )
+    prompt: str = Field(
+        min_length=1,
+        description=(
+            "The complete job for the sub-agent. It does not see this conversation, so give "
+            "every fact, path and constraint it needs, and say what its answer must contain."
+        ),
+    )
+    tier: Literal["small", "medium", "big"] | None = Field(
+        default=None,
+        description=(
+            "Cost tier of the sub-agent's model, as in `workflow`. Leave it out to use the "
+            "session's model."
+        ),
+    )
+    isolation: bool = Field(
+        default=False,
+        description=(
+            "Run the sub-agent in a temporary git worktree; its changes are applied back "
+            "when it finishes. Requires a git repository and a trusted project; in a project "
+            "that is not trusted the call is refused."
+        ),
+    )
+
+
+def _refusal(text: str, **details: Any) -> AgentToolResult:
+    return AgentToolResult(
+        content=[{"type": "text", "text": text}],
+        details={"refused": True, **details},
+    )
+
+
+def _isolation_refusal(executor: Any, project_trusted: bool) -> str | None:
+    """Why ``isolation=True`` cannot run, or ``None`` when it can (the rule of ``workflow``)."""
+    if project_trusted is not True:
+        return (
+            "The task was not run: `isolation` is refused because this project is not "
+            "trusted. Isolation makes a git worktree, and git runs the hooks and programs "
+            "that the repository names. Run the task without isolation, or ask the user to "
+            "trust the project."
+        )
+    if not hasattr(executor, "with_worktree_manager"):
+        return (
+            "The task was not run: this session's sub-agent executor cannot isolate a "
+            "sub-agent in a worktree. Run the task without isolation."
+        )
+    return None
+
+
+def _cut(text: str) -> tuple[str, dict[str, Any] | None]:
+    """The answer, cut to the limits of ``bash`` output (spec decision D5, proposal).
+
+    The start is kept: a sub-agent is told to give its answer, and an answer reads from
+    the top. The note says how much was left out.
+    """
+    cut = truncate_head(text, max_lines=DEFAULT_MAX_LINES, max_bytes=DEFAULT_MAX_BYTES)
+    if not cut.truncated:
+        return text, None
+    note = (
+        f"\n\n[The sub-agent's answer was cut: {cut.output_lines} of {cut.total_lines} "
+        f"lines ({format_size(cut.output_bytes)} of {format_size(cut.total_bytes)}) are "
+        "shown. Ask for a shorter answer if you need the rest.]"
+    )
+    return cut.content + note, {k: v for k, v in cut.to_dict().items() if k != "content"}
+
+
+def _make_task_execute(
+    executor: SubagentExecutor,
+    *,
+    cwd: str,
+    project_trusted: bool,
+) -> Any:
+    async def task_execute(
+        tool_call_id: str,
+        params: TaskParams,
+        signal: Any = None,
+        on_update: Any = None,
+    ) -> AgentToolResult:
+        if isinstance(executor, UnavailableSubagentExecutor):
+            return _refusal(
+                f"The task tool cannot run in this session: sub-agents are unavailable "
+                f"({executor.reason})."
+            )
+        # Rule R2 of the spec: with no gate, a sub-agent's writes and commands would run
+        # outside the session's permission policy. ``workflow`` only warns; ``task`` refuses.
+        if getattr(executor, "gated", False) is not True:
+            return _refusal(
+                "The task tool cannot run in this session: the session gives no permission "
+                "check for the sub-agent's tool calls, and a sub-agent does not run without one."
+            )
+
+        run_executor: Any = executor
+        worktrees = None
+        if params.isolation:
+            refusal = _isolation_refusal(executor, project_trusted)
+            if refusal is not None:
+                return _refusal(refusal)
+            from pi_dynamic_workflows.worktree import WorktreeManager
+
+            worktrees = WorktreeManager(cwd, project_trusted=True)
+            run_executor = executor.with_worktree_manager(worktrees)  # type: ignore[attr-defined]
+
+        if getattr(signal, "aborted", False):  # cancelled before it began: start nothing
+            return AgentToolResult(
+                content=[{"type": "text", "text": "The task was cancelled before it started."}],
+                details={"cancelled": True, "description": params.description},
+            )
+
+        try:
+            result = await _abortable(
+                lambda: run_executor.run_agent(
+                    params.prompt, tier=params.tier, label=params.description
+                ),
+                signal,
+            )
+        except _Aborted:
+            return AgentToolResult(
+                content=[
+                    {"type": "text", "text": "The task was cancelled; the sub-agent stopped."}
+                ],
+                details={"cancelled": True, "description": params.description},
+            )
+        finally:
+            if worktrees is not None:
+                # The executor removes the worktree of its run; this is the backstop.
+                with contextlib.suppress(Exception):
+                    await worktrees.cleanup_all()
+
+        details: dict[str, Any] = {
+            "description": params.description,
+            "tier": params.tier,
+            "model": result.model,
+            "usage": result.usage,
+            "tokensUsed": result.tokens_used,
+            "durationMs": round(result.duration_ms),
+            "error": result.error,
+        }
+        if result.error:
+            return AgentToolResult(
+                content=[{"type": "text", "text": f"The sub-agent failed: {result.error}"}],
+                details=details,
+            )
+        text, truncation = _cut(result.text or "")
+        if truncation is not None:
+            details["truncation"] = truncation
+        if not text:
+            text = "The sub-agent finished with no text in its answer."
+        return AgentToolResult(content=[{"type": "text", "text": text}], details=details)
+
+    return task_execute
+
+
+def create_task_tool(
+    executor: SubagentExecutor,
+    cwd: str = ".",
+    *,
+    project_trusted: bool = False,
+) -> Any:
+    """Return the ToolDefinition of ``task``.
+
+    ``project_trusted`` must be ``True`` for ``isolation``; any other value refuses it.
+    """
+    from pi_agent_core.extensions.types import ToolDefinition
+
+    return ToolDefinition(
+        name="task",
+        description=(
+            "Give one self-contained job to a sub-agent with its own context and the coding "
+            "tools. Returns the sub-agent's final answer."
+        ),
+        parameters=TaskParams,
+        execute=_make_task_execute(executor, cwd=cwd, project_trusted=project_trusted is True),
+        label="Task",
+        prompt_snippet="Give one self-contained job to a sub-agent and get its answer back",
+        prompt_guidelines=[TASK_GUIDELINE],
+        # No ``annotations`` (option (b) of spec decision D2, which the user has not made):
+        # the sub-agent can write files and run commands, so in ``ask`` mode the user is
+        # asked before each ``task`` call, and Auto asks too (an undeclared tool). Each
+        # tool call inside the sub-agent also goes through the gate.
+    )

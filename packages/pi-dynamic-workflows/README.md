@@ -16,6 +16,30 @@ The `workflow` tool lets the LLM write a Python orchestration script that
 fans work out across isolated subagents via `agent()`, `parallel()`,
 `pipeline()`, and `phase()`.
 
+## The `task` tool
+
+`task(description, prompt, tier?, isolation?)` gives one job to one sub-agent and returns
+its final answer. It is the first part of phase M1 of
+[`docs/specs/2026-12-18-multi-agent-design.md`](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-12-18-multi-agent-design.md).
+It uses the same sub-agent executor as `workflow`:
+
+- Each tool call of the sub-agent goes through the session's permission check, with
+  `origin.kind = "subagent"` and the `description` as the label. A session without that
+  check gets a refusal: `task` never runs a sub-agent without it (`workflow` only warns).
+- The sub-agent has the coding tools only, so it has no `task` and no `workflow` (depth one).
+  It does not see the chat: the `prompt` must hold the whole job.
+- `tier` resolves as in `workflow`. `isolation` needs a git repository and a trusted project.
+- A cancel of the turn stops the sub-agent.
+- The answer is cut to the limits of `bash` output (2,000 lines or 50 KB), from the start.
+  `details` has `model`, `usage` (the sum over all the sub-agent's assistant messages),
+  `tokensUsed`, `durationMs` and `error`. The usage is not added to the parent message.
+- `task` declares no annotations, as `workflow`: in `ask` mode, and in Auto, the user is
+  asked before each `task` call. This is option (b) of decision D2 of the spec, which is
+  not decided.
+
+Not built yet: sub-agent definitions (`agent=`), progress lines while the sub-agent runs,
+and `task` in `pi-rust` (so `zypi` with its default engine has no `task`).
+
 ## How a script runs
 
 A script does not run in the host's interpreter. Each `WorkflowRuntime.execute()` starts a

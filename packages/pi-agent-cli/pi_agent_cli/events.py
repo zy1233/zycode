@@ -141,6 +141,11 @@ def tool_title(name: str, args: Any = None) -> str:
                 unit = "line" if line_count == 1 else "lines"
                 return f"codemode ({line_count} {unit})"
             return "codemode"
+        elif name == "task":
+            description = args.get("description")
+            if isinstance(description, str) and description.strip():
+                return f"task {description.strip()}"
+            return "task"
         elif name == "tool_search":
             query = args.get("query")
             if query:

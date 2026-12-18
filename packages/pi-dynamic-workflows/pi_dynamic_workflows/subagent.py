@@ -64,6 +64,51 @@ def _extract_text(message: Any) -> str:
     return ""
 
 
+_USAGE_FIELDS = ("input", "output", "cacheRead", "cacheWrite", "totalTokens", "reasoningTokens")
+
+
+class _UsageTotal:
+    """The usage of one sub-agent run: the sum over its assistant messages.
+
+    The final assistant message alone (what ``harness.prompt()`` returns) holds only the
+    last turn. A run with tool calls has one assistant message per turn, and each one was
+    billed. Each message's own ``usage`` is already final (invariant 6 is per message), so
+    the messages are added up. A run that times out or fails keeps what its finished
+    messages used.
+    """
+
+    def __init__(self) -> None:
+        self.fields = dict.fromkeys(_USAGE_FIELDS, 0)
+        self.cost_total = 0.0
+        self.messages = 0
+
+    def listener(self, event: Any, _signal: Any = None) -> None:
+        if getattr(event, "type", None) != "message_end":
+            return
+        message = getattr(event, "message", None)
+        if getattr(message, "role", None) != "assistant":
+            return
+        usage = getattr(message, "usage", None)
+        if usage is None:
+            return
+        self.messages += 1
+        for name in _USAGE_FIELDS:
+            self.fields[name] += int(getattr(usage, name, 0) or 0)
+        cost = getattr(usage, "cost", None)
+        self.cost_total += float(getattr(cost, "total", 0) or 0)
+
+    @property
+    def tokens_used(self) -> int:
+        return self.fields["input"] + self.fields["output"]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {**self.fields, "costTotal": self.cost_total}
+
+
+def _model_name(model: Any) -> str:
+    return f"{getattr(model, 'provider', '')}/{getattr(model, 'model_id', '')}"
+
+
 class HarnessSubagentExecutor(SubagentExecutor):
     """Spawn real subagents backed by independent AgentHarness instances.
 
@@ -118,6 +163,11 @@ class HarnessSubagentExecutor(SubagentExecutor):
         derived = copy.copy(self)
         derived._worktree_manager = worktree_manager
         return derived
+
+    @property
+    def gated(self) -> bool:
+        """Whether each tool call of a sub-agent goes through the session's gate."""
+        return self._tool_call_gate is not None
 
     def _tool_call_hook(self, cwd: str, label: str | None, run_id: str) -> Any:
         """A ``tool_call`` hook that puts one sub-agent run's calls through the gate.
@@ -244,6 +294,9 @@ class HarnessSubagentExecutor(SubagentExecutor):
             env=env,
             tools=tools,
         )
+        total = _UsageTotal()
+        harness.subscribe(total.listener)
+        model_name = _model_name(effective_model)
         if self._tool_call_gate is not None:
             harness.on("tool_call", self._tool_call_hook(effective_cwd, label, run_id))
             # The gate judges a call by the files as they are when it is asked. In parallel
@@ -270,19 +323,27 @@ class HarnessSubagentExecutor(SubagentExecutor):
                     # it waits here must still get through.
                     await asyncio.gather(task, return_exceptions=True)
                     elapsed = (time.monotonic() - start) * 1000
-                    return AgentResult(error="timeout", duration_ms=elapsed)
+                    return AgentResult(
+                        error="timeout",
+                        duration_ms=elapsed,
+                        tokens_used=total.tokens_used,
+                        usage=total.as_dict(),
+                        model=model_name,
+                    )
                 assistant = task.result()
             else:
                 assistant = await harness.prompt(prompt_text)
         except Exception as exc:
             logger.warning("Subagent failed: %s", exc, exc_info=True)
-            return AgentResult(error=str(exc), duration_ms=(time.monotonic() - start) * 1000)
+            return AgentResult(
+                error=str(exc),
+                duration_ms=(time.monotonic() - start) * 1000,
+                tokens_used=total.tokens_used,
+                usage=total.as_dict(),
+                model=model_name,
+            )
 
         text = _extract_text(assistant)
-        usage = getattr(assistant, "usage", None)
-        tokens = 0
-        if usage:
-            tokens = (getattr(usage, "input", 0) or 0) + (getattr(usage, "output", 0) or 0)
 
         structured = None
         if schema and text:
@@ -302,8 +363,10 @@ class HarnessSubagentExecutor(SubagentExecutor):
         return AgentResult(
             text=text,
             structured=structured,
-            tokens_used=tokens,
+            tokens_used=total.tokens_used,
             duration_ms=(time.monotonic() - start) * 1000,
+            usage=total.as_dict(),
+            model=model_name,
         )
 
     async def _remove_worktree(self, wt_path: str) -> None:

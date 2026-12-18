@@ -1,6 +1,8 @@
 # Multi-agent work: research and design
 
-Date: 2026-12-18. Status: proposal. Nothing is built. The user did not decide any item yet; section 11 lists the decisions.
+Date: 2026-12-18. Status: proposal. The user did not decide any item yet; section 11 lists the decisions.
+
+Built so far (2026-12-18): the first part of M1, a `task` tool without sub-agent definitions (5.3) and without progress lines (5.5), in `packages/pi-dynamic-workflows/pi_dynamic_workflows/task_tool.py`. It takes the choices that change the least and are easy to change, and it does not decide D1, D2 or D5: `task` is in `pi-dynamic-workflows` (the second option of D1; the executor did not move), it declares no annotations (option (b) of D2), and it cuts the answer to the limits of `bash` output (the proposal of D5). The sub-agent executor now adds up the usage of all the assistant messages of a run; before, it reported only the last one, so the token budget of `workflow` counted too few tokens.
 
 ## 0. Summary
 

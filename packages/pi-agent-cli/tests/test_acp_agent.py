@@ -598,6 +598,10 @@ def test_tool_title_extraction():
     assert tool_title("grep", {"pattern": "foo"}) == "grep foo"
     assert tool_title("find", {"pattern": "*.py"}) == "find *.py"
     assert tool_title("ls", {"path": "src"}) == "ls src"
+    assert tool_title("task", {"description": " find the writers ", "prompt": "..."}) == (
+        "task find the writers"
+    )
+    assert tool_title("task", {"prompt": "..."}) == "task"
     assert tool_title("custom_tool", {"foo": "bar"}) == "custom_tool"
 
 

@@ -42,8 +42,13 @@ class AgentResult:
     text: str | None = None
     structured: Any = None
     error: str | None = None
+    # ``input + output`` over all the assistant messages of the run (not only the last one).
     tokens_used: int = 0
     duration_ms: float = 0
+    # The sum of the ``Usage`` fields over the same messages (``costTotal`` for the cost),
+    # and the model as ``"provider/model id"``. ``None`` when the executor does not know.
+    usage: dict[str, Any] | None = None
+    model: str | None = None
 
 
 @dataclass

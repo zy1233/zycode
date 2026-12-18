@@ -2,6 +2,7 @@
 
 Provides:
   - ``workflow`` tool for multi-agent orchestration via Python scripts
+  - ``task`` tool: one job for one sub-agent, one answer back
   - ``/workflows`` command for listing and managing runs
   - 5 built-in workflow patterns: deep-research, adversarial-review,
     code-review, multi-perspective, codebase-audit
@@ -24,6 +25,7 @@ from pi_dynamic_workflows.builtin_workflows import (
     resolve_builtin_workflow as resolve_builtin_workflow,
 )
 from pi_dynamic_workflows.runtime import UnavailableSubagentExecutor
+from pi_dynamic_workflows.task_tool import create_task_tool
 from pi_dynamic_workflows.workflow_tool import create_workflow_tool
 
 if TYPE_CHECKING:
@@ -202,15 +204,17 @@ def activate(pi: ExtensionAPI) -> None:
         # workflows against canned answers.
         executor = UnavailableSubagentExecutor(reason or "unknown reason")
 
+    trusted = _project_trusted(pi)
     pi.register_tool(
         create_workflow_tool(
             executor=executor,
             cwd=pi.cwd,
             manager=manager,
             home=pi.home,
-            project_trusted=_project_trusted(pi),
+            project_trusted=trusted,
         )
     )
+    pi.register_tool(create_task_tool(executor, cwd=pi.cwd, project_trusted=trusted))
 
     pi.register_command(
         "workflows",
