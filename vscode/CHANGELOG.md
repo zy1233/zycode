@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 1.24.0 (unreleased)
+
+Stable release. It follows 1.22.0 and bundles agent 1.7.0 and `zycode-daemon` 1.7.0 (1.22.0 had 1.6.0 of both). The workflow pins the agent of the release `v1.7.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.22.0 gets it as an update.
 
 ### New
 
 - **The detailed usage card (`/context`)**: the status line showed one number for the context. Now `/context`, or a click on the Context row, shows what the next model call carries, part by part: a grid of 100 cells (one cell is 1% of the window) colored by part, a row for each part with its tokens, share and count, the free tokens, the stable prefix, and a line that says how the parts were counted. `/context exact` asks for the provider's count. The command and the click are there only when the agent announces it (ACP X13, `pi/session/context`); an agent command named `context` wins. The same card is in `zypi`, in the desktop app and in the Agents window, where the daemon answers `/context` itself. **Not verified:** the webview tests did not run where the change was written (no Chrome); they run in CI.
+
+### Changed
+
+- **Bundles `zycode-agent` 1.7.0 and `zycode-daemon` 1.7.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.6.0 of both). The daemon answers `zycode/session/context`, which the usage card below needs. The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 
 ## 1.22.0 (2026-12-14)
 
