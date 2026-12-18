@@ -25,8 +25,11 @@ from test_context_usage import Script, Step, make_agent, make_config, say, settl
 from pi_agent_cli.context_usage import (
     CONTEXT_PARTS,
     PREFIX_PARTS,
+    add_context_files,
     context_breakdown,
     context_breakdown_result,
+    context_file_sizes,
+    context_files_hint,
     split_system_prompt,
     tool_definition_tokens,
 )
@@ -193,6 +196,38 @@ async def _breakdown(agent: Any, session_id: str) -> dict[str, Any]:
     return await agent.ext_method("pi/session/context", {"sessionId": session_id})
 
 
+def test_each_project_file_has_its_size_in_bytes():
+    """Rule U3: the UTF-8 size of the text that the model gets, in the order of the prompt."""
+    prompt = "base" + PROJECT.replace("be brief", "naïve") + _skills()
+    assert context_file_sizes(prompt) == [
+        {"path": "/r/AGENTS.md", "bytes": 7},
+        {"path": "/r/CLAUDE.md", "bytes": 6},
+    ]
+    escaped = '<project_context>\n<project_instructions path="/a/&quot;b&quot; &amp; c.md">\n\n'
+    assert context_file_sizes(escaped + "</project_instructions>\n</project_context>") == [
+        {"path": '/a/"b" & c.md', "bytes": 0}
+    ]
+    assert context_file_sizes("base" + _skills()) == []
+
+
+def test_the_hint_comes_only_above_the_limit():
+    assert context_files_hint(8192, 8192) is None
+    assert context_files_hint(9000, 0) is None
+    assert context_files_hint(8193, 8192) == (
+        "The project instruction files are 8193 bytes together, more than 8192. "
+        "Rules that a tool can check work better as a lint rule or a test."
+    )
+    result: dict[str, Any] = {}
+    assert add_context_files(result, "base") == {}
+    add_context_files(result, "base" + PROJECT, hint_bytes=10)
+    assert result["contextFiles"] == [
+        {"path": "/r/AGENTS.md", "bytes": 7},
+        {"path": "/r/CLAUDE.md", "bytes": 8},
+    ]
+    assert "15 bytes together, more than 10" in result["contextFilesHint"]
+    assert "contextFilesHint" not in add_context_files({}, "base" + PROJECT)
+
+
 @pytest.mark.asyncio
 async def test_the_agent_announces_the_capability(tmp_path):
     agent, _ = make_agent(tmp_path, Script())
@@ -217,6 +252,21 @@ async def test_a_new_session_has_a_prefix_and_no_messages(tmp_path):
     assert result["prefixTokens"] == result["estimatedTokens"]
     assert "used" not in result  # nothing counted yet
     assert result["size"] == 200_000
+    agents = [f for f in result["contextFiles"] if f["path"].endswith("AGENTS.md")]
+    assert agents == [{"path": str(tmp_path / "AGENTS.md"), "bytes": 400}]
+    assert "contextFilesHint" not in result
+
+
+@pytest.mark.asyncio
+async def test_large_project_files_bring_the_hint(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("x" * 300, encoding="utf-8")
+    agent, _ = make_agent(tmp_path, Script(), make_config(context_files_hint_bytes=200))
+    session_id = (await agent.new_session(cwd=str(tmp_path))).session_id
+    await settle(agent)
+
+    result = await _breakdown(agent, session_id)
+
+    assert "more than 200" in result["contextFilesHint"]
 
 
 @pytest.mark.asyncio

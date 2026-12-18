@@ -55,6 +55,10 @@ export interface ContextBreakdown {
   used?: number;
   size?: number;
   counter: ContextCounter;
+  /** The project instruction files with their sizes in bytes (rule U3). */
+  contextFiles: { path: string; bytes: number }[];
+  /** The agent's line when the files are large together. */
+  contextFilesHint?: string;
 }
 
 export interface ContextCardRow {
@@ -77,6 +81,11 @@ export interface ContextCardView {
   rows: ContextCardRow[];
   /** The stable prefix line. Absent when there are no tokens. */
   prefix?: string;
+  /** `/w/AGENTS.md (5230 bytes)`: one line for each project instruction file. Absent when
+   * the agent sends none. */
+  files?: string[];
+  /** The agent's hint when the project instruction files are large together. */
+  filesHint?: string;
   /** How the parts were counted. */
   counter: string;
   /** `local` or `provider`: what the client asked for. */
@@ -115,7 +124,18 @@ export function parseContextBreakdown(raw: unknown): ContextBreakdown | undefine
     estimatedTokens: count(raw.estimatedTokens) ?? sum,
     prefixTokens: count(raw.prefixTokens) ?? 0,
     counter: { method: "estimate" },
+    contextFiles: [],
   };
+  if (Array.isArray(raw.contextFiles)) {
+    for (const item of raw.contextFiles) {
+      if (!isRecord(item)) continue;
+      const path = text(item.path);
+      const bytes = count(item.bytes);
+      if (path !== undefined && bytes !== undefined) breakdown.contextFiles.push({ path, bytes });
+    }
+  }
+  const hint = text(raw.contextFilesHint);
+  if (hint !== undefined) breakdown.contextFilesHint = hint;
   const used = count(raw.used);
   if (used !== undefined) breakdown.used = used;
   const size = count(raw.size);
@@ -322,6 +342,10 @@ export function buildContextCard(
     counter: counterNote(b, exactCommand),
     count: countMode,
   };
+  if (b.contextFiles.length > 0) {
+    card.files = b.contextFiles.map((f) => `${f.path} (${f.bytes} bytes)`);
+    if (b.contextFilesHint !== undefined) card.filesHint = b.contextFilesHint;
+  }
   if (b.estimatedTokens > 0) {
     card.prefix = `Stable prefix: ${formatContextTokens(b.prefixTokens)} tokens (${formatShare(b.prefixTokens, b.estimatedTokens)} of the ${counted(b) ? "parts" : "estimate"}): system prompt, project files, skills, tools.`;
   }

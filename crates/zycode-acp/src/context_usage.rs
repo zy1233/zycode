@@ -209,6 +209,76 @@ pub fn split_system_prompt(system_prompt: &str) -> [(&'static str, String, u64);
     ]
 }
 
+/// `[prompt] context_files_hint_bytes` by default (`CONTEXT_FILES_HINT_BYTES` of
+/// `context_usage.py`): above this many bytes of project instruction files together,
+/// `/context` shows `contextFilesHint` (Zycode rule U3). `0` turns the hint off.
+pub const CONTEXT_FILES_HINT_BYTES: u64 = 8192;
+const INSTRUCTIONS_OPEN: &str = "<project_instructions path=\"";
+const INSTRUCTIONS_CLOSE: &str = "\n</project_instructions>";
+
+fn xml_unescape_attr(text: &str) -> String {
+    text.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// The project instruction files of the prompt, in order: `(path, bytes)` (`context_file_sizes`
+/// of `context_usage.py`). `bytes` is the UTF-8 size of the text that the model gets, from the
+/// `<project_instructions>` blocks of `<project_context>`.
+pub fn context_file_sizes(system_prompt: &str) -> Vec<(String, u64)> {
+    let (files, _) = cut_section(
+        system_prompt,
+        "<project_context>",
+        "</project_context>",
+        None,
+    );
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(start) = files[at..].find(INSTRUCTIONS_OPEN).map(|i| at + i) {
+        let Some(path_end) = files[start..].find("\">\n").map(|i| start + i) else {
+            break;
+        };
+        let body = path_end + 3;
+        let Some(end) = files[body..].find(INSTRUCTIONS_CLOSE).map(|i| body + i) else {
+            break;
+        };
+        let path = xml_unescape_attr(&files[start + INSTRUCTIONS_OPEN.len()..path_end]);
+        out.push((path, (end - body) as u64));
+        at = end + INSTRUCTIONS_CLOSE.len();
+    }
+    out
+}
+
+/// The line for project instructions over `limit` bytes, or `None` (rule U3).
+pub fn context_files_hint(total: u64, limit: u64) -> Option<String> {
+    (limit > 0 && total > limit).then(|| {
+        format!(
+            "The project instruction files are {total} bytes together, more than {limit}. \
+             Rules that a tool can check work better as a lint rule or a test."
+        )
+    })
+}
+
+/// Add `contextFiles` (and `contextFilesHint`) to a `pi/session/context` result. Both are left
+/// out when the prompt has no project instruction files.
+pub fn add_context_files(result: &mut Value, system_prompt: &str, hint_bytes: u64) {
+    let files = context_file_sizes(system_prompt);
+    if files.is_empty() {
+        return;
+    }
+    let total = files.iter().map(|(_, bytes)| bytes).sum::<u64>();
+    result["contextFiles"] = Value::Array(
+        files
+            .into_iter()
+            .map(|(path, bytes)| json!({"path": path, "bytes": bytes}))
+            .collect(),
+    );
+    if let Some(hint) = context_files_hint(total, hint_bytes) {
+        result["contextFilesHint"] = json!(hint);
+    }
+}
+
 /// The texts of one tool definition: its name, its description and its JSON schema (sorted
 /// keys, ASCII, as `json.dumps` of `pi-python`).
 fn tool_texts(name: &str, description: &str, parameters: &Value) -> [String; 3] {
@@ -647,6 +717,63 @@ mod tests {
         assert!(rest.starts_with(&base) && rest.contains("Git status here"));
         assert!(!rest.contains("be kind") && !rest.contains("<skill>"));
         assert_eq!(rest.len() + files.len() + skills.len(), prompt.len());
+    }
+
+    #[test]
+    fn each_project_file_has_its_size_in_bytes() {
+        // Rule U3, as `test_each_project_file_has_its_size_in_bytes` of `pi-python`.
+        let prompt = format!(
+            "base{}{}",
+            PROJECT.replace("be brief", "na\u{ef}ve"),
+            skills_block()
+        );
+        assert_eq!(
+            context_file_sizes(&prompt),
+            vec![
+                ("/r/AGENTS.md".to_string(), 7),
+                ("/r/CLAUDE.md".to_string(), 6)
+            ]
+        );
+        let escaped = "<project_context>\n<project_instructions path=\"/a/&quot;b&quot; &amp; c.md\">\n\n</project_instructions>\n</project_context>";
+        assert_eq!(
+            context_file_sizes(escaped),
+            vec![("/a/\"b\" & c.md".to_string(), 0)]
+        );
+        assert!(context_file_sizes(&format!("base{}", skills_block())).is_empty());
+    }
+
+    #[test]
+    fn the_hint_comes_only_above_the_limit() {
+        assert_eq!(context_files_hint(8192, 8192), None);
+        assert_eq!(context_files_hint(9000, 0), None);
+        assert_eq!(
+            context_files_hint(8193, 8192).as_deref(),
+            Some(
+                "The project instruction files are 8193 bytes together, more than 8192. \
+                 Rules that a tool can check work better as a lint rule or a test."
+            )
+        );
+        let mut result = json!({});
+        add_context_files(&mut result, "base", 10);
+        assert_eq!(result, json!({}));
+        add_context_files(&mut result, &format!("base{PROJECT}"), 10);
+        assert_eq!(
+            result["contextFiles"],
+            json!([{"path": "/r/AGENTS.md", "bytes": 7}, {"path": "/r/CLAUDE.md", "bytes": 8}])
+        );
+        assert!(
+            result["contextFilesHint"]
+                .as_str()
+                .unwrap()
+                .contains("15 bytes together, more than 10")
+        );
+        let mut result = json!({});
+        add_context_files(
+            &mut result,
+            &format!("base{PROJECT}"),
+            CONTEXT_FILES_HINT_BYTES,
+        );
+        assert!(result.get("contextFilesHint").is_none());
     }
 
     #[test]

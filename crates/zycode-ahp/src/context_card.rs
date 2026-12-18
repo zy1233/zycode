@@ -82,6 +82,9 @@ struct Breakdown {
     tokenizer: Option<String>,
     note: Option<String>,
     detail: Option<String>,
+    /// The project instruction files with their sizes in bytes (rule U3).
+    files: Vec<(String, u64)>,
+    files_hint: Option<String>,
 }
 
 fn count(value: Option<&Value>) -> Option<u64> {
@@ -126,6 +129,17 @@ fn parse(raw: &Value) -> Option<Breakdown> {
         tokenizer: counter.and_then(|c| text(c.get("tokenizer"))),
         note: counter.and_then(|c| text(c.get("note"))),
         detail: counter.and_then(|c| text(c.get("detail"))),
+        files: raw
+            .get("contextFiles")
+            .and_then(Value::as_array)
+            .map(|files| {
+                files
+                    .iter()
+                    .filter_map(|f| Some((text(f.get("path"))?, count(f.get("bytes"))?)))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        files_hint: text(raw.get("contextFilesHint")),
         parts,
     })
 }
@@ -410,6 +424,18 @@ pub fn render_context_card(raw: &Value, provider: bool) -> Option<String> {
     }
     md.push('\n');
 
+    // Rule U3: the size of each project instruction file, and the agent's hint.
+    if !b.files.is_empty() {
+        md.push_str("Project files:\n\n");
+        for (path, bytes) in &b.files {
+            md.push_str(&format!("- {} ({bytes} bytes)\n", escape(path)));
+        }
+        md.push('\n');
+        if let Some(hint) = &b.files_hint {
+            md.push_str(&format!("{}\n\n", escape(hint)));
+        }
+    }
+
     if b.estimated > 0 {
         md.push_str(&format!(
             "Stable prefix: {} tokens ({} of the {}): system prompt, project files, skills, tools.\n\n",
@@ -625,5 +651,21 @@ mod tests {
         assert_eq!(share(55, 100), "55%");
         assert_eq!(split_cells(&[1, 1, 1], 10), vec![4, 3, 3]);
         assert_eq!(split_cells(&[0, 0], 10), vec![0, 0]);
+    }
+
+    #[test]
+    fn the_card_lists_the_project_files_and_the_hint() {
+        let md = render_context_card(&sample("estimate", None, Some(100_000)), false).unwrap();
+        assert!(!md.contains("Project files:\n"));
+        let mut raw = sample("estimate", None, Some(100_000));
+        raw["contextFiles"] = json!([
+            {"path": "/w/AGENTS_x.md", "bytes": 9000},
+            {"path": "/w/CLAUDE.md", "bytes": 12},
+        ]);
+        raw["contextFilesHint"] = json!("Rules that a tool can check work better as a lint rule.");
+        let md = render_context_card(&raw, false).unwrap();
+        assert!(md.contains(
+            "Project files:\n\n- /w/AGENTS\\_x.md (9000 bytes)\n- /w/CLAUDE.md (12 bytes)\n\nRules that a tool can check work better as a lint rule.\n\nStable prefix"
+        ), "{md}");
     }
 }

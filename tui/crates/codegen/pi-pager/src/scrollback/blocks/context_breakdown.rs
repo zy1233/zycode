@@ -395,6 +395,31 @@ impl ContextBreakdownBlock {
         }
         lines.push(Line::from(""));
 
+        // Rule U3: the size of each project instruction file, and the agent's hint when they
+        // are large together.
+        if !s.context_files.is_empty() {
+            lines.push(Line::from(Span::styled("Project files:", label_style)));
+            let bytes_width = s
+                .context_files
+                .iter()
+                .map(|f| f.bytes.to_string().len())
+                .max()
+                .unwrap_or(0);
+            for file in &s.context_files {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("  {:>bytes_width$} bytes  ", file.bytes), muted),
+                    Span::styled(file.path.clone(), label_style),
+                ]));
+            }
+            if let Some(hint) = &s.context_files_hint {
+                lines.push(Line::from(Span::styled(
+                    hint.clone(),
+                    Style::default().fg(theme.warning),
+                )));
+            }
+            lines.push(Line::from(""));
+        }
+
         if s.estimated_tokens > 0 {
             lines.push(Line::from(Span::styled(
                 format!(
@@ -459,7 +484,7 @@ impl BlockContent for ContextBreakdownBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pi_acp_lib::extensions::context::{ContextCounter, ContextPart};
+    use pi_acp_lib::extensions::context::{ContextCounter, ContextFileSize, ContextPart};
 
     fn part(kind: &str, tokens: u64, count: Option<u64>) -> ContextPart {
         ContextPart {
@@ -492,6 +517,8 @@ mod tests {
             parts,
             used,
             size,
+            context_files: Vec::new(),
+            context_files_hint: None,
         }
     }
 
@@ -568,6 +595,39 @@ mod tests {
         // Five rows of twenty cells in the wide layout.
         let grid_rows = lines.iter().filter(|l| l.spans.len() == 39).count();
         assert_eq!(grid_rows, 5);
+    }
+
+    #[test]
+    fn the_project_files_show_with_their_sizes_and_the_hint() {
+        let mut snap = snapshot(Some(20_000), Some(200_000));
+        let all =
+            text(&ContextBreakdownBlock::new(snap.clone()).build_lines(&Theme::current(), 80));
+        assert!(
+            !all.contains("Project files:"),
+            "an agent with no list shows none"
+        );
+        snap.context_files = vec![
+            ContextFileSize {
+                path: "/w/AGENTS.md".into(),
+                bytes: 9_000,
+            },
+            ContextFileSize {
+                path: "/w/CLAUDE.md".into(),
+                bytes: 12,
+            },
+        ];
+        let all =
+            text(&ContextBreakdownBlock::new(snap.clone()).build_lines(&Theme::current(), 80));
+        assert!(
+            all.contains("Project files:\n  9000 bytes  /w/AGENTS.md\n    12 bytes  /w/CLAUDE.md")
+        );
+        assert!(!all.contains("lint rule"));
+        snap.context_files_hint =
+            Some("Rules that a tool can check work better as a lint rule.".into());
+        let all = text(&ContextBreakdownBlock::new(snap).build_lines(&Theme::current(), 80));
+        assert!(
+            all.contains("/w/CLAUDE.md\nRules that a tool can check work better as a lint rule.")
+        );
     }
 
     #[test]

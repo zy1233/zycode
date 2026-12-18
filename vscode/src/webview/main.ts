@@ -1530,6 +1530,11 @@ function addContextCard(id: string, card: ContextCardView): HTMLElement {
     grid,
     legend,
   );
+  if (card.files !== undefined && card.files.length > 0) {
+    node.append(el("div", { class: "context-note", text: "Project files:" }));
+    for (const line of card.files) node.append(el("div", { class: "context-note context-file", text: line }));
+    if (card.filesHint) node.append(el("div", { class: "context-note context-files-hint", text: card.filesHint }));
+  }
   if (card.prefix) node.append(el("div", { class: "context-note", text: card.prefix }));
   node.append(el("div", { class: "context-note", text: card.counter }));
   transcript.append(node);

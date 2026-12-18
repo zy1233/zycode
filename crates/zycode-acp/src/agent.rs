@@ -34,9 +34,9 @@ use crate::btw::{
 };
 use crate::config::{AgentConfig, MOCK_PROVIDER, PermissionMode, compaction_settings, load_config};
 use crate::context_usage::{
-    CONTEXT_BREAKDOWN_METHOD, CountOptions, context_breakdown_result, context_texts, count_context,
-    estimated_context_tokens, prompt_usage, stored_context_tokens, turn_context_tokens,
-    usage_update,
+    CONTEXT_BREAKDOWN_METHOD, CountOptions, add_context_files, context_breakdown_result,
+    context_texts, count_context, estimated_context_tokens, prompt_usage, stored_context_tokens,
+    turn_context_tokens, usage_update,
 };
 use crate::git_context::{budget, format_git_status, snapshot_git_context};
 use crate::projection::{Projector, project_replay, tool_kind};
@@ -2175,14 +2175,20 @@ impl Agent {
             },
         )
         .await;
-        Ok(context_breakdown_result(
+        let mut result = context_breakdown_result(
             &id,
             &counted.parts,
             used,
             size,
             Some(&counted.methods),
             Some(&counted.counter),
-        ))
+        );
+        add_context_files(
+            &mut result,
+            &system_prompt,
+            self.config().context_files_hint_bytes,
+        );
+        Ok(result)
     }
 
     /// `_cancel_session_btw_tasks`: a closed or deleted session's side chats end.

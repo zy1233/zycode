@@ -141,6 +141,9 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # custom_system_prompt_file = "~/.zycode/agent/SYSTEM.md"
 # append_system_prompt = "Always run tests after edits."
 # append_system_prompt_file = "~/.zycode/agent/APPEND_SYSTEM.md"
+# /context lists each project instruction file (AGENTS.md, CLAUDE.md) with its size. When they are
+# larger than this together, it suggests moving rules that a tool can check into checks (0 = never):
+# context_files_hint_bytes = 8192
 
 [git]
 # A `git status` snapshot (branch name and the paths of changed and untracked files) is added to

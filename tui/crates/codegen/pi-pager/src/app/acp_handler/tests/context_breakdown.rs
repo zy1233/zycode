@@ -55,6 +55,8 @@ fn the_slash_command_asks_the_agent_and_the_answer_lands_as_a_block() {
         prefix_tokens: 100,
         used: Some(120),
         size: Some(1000),
+        context_files: Vec::new(),
+        context_files_hint: None,
     };
     dispatch(
         Action::TaskComplete(TaskResult::ContextBreakdownFetched {

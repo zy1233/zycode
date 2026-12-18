@@ -106,6 +106,19 @@ function ContextCardBody(props: { card: ContextCardView }) {
           </View>
         ))}
       </View>
+      {card.files && card.files.length > 0 ? (
+        <View testID="context-card-files" class="gap-0.5">
+          <Text class="text-xs text-muted-foreground">Project files:</Text>
+          {card.files.map((line) => (
+            <Text class="pl-3 text-xs text-muted-foreground">{line}</Text>
+          ))}
+          {card.filesHint ? (
+            <Text testID="context-card-files-hint" class="text-xs text-foreground">
+              {card.filesHint}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       {card.prefix ? (
         <Text class="text-xs text-muted-foreground">
           {card.prefix}

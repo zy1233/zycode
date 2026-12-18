@@ -1127,6 +1127,8 @@ mark.match {
 }
 .context-title { font-weight: 600; }
 .context-header, .context-note { color: var(--vscode-descriptionForeground); }
+.context-note.context-file { padding-left: 1em; }
+.context-note.context-files-hint { color: var(--vscode-editorWarning-foreground, #d29922); }
 .context-grid { display: grid; grid-template-columns: repeat(20, 10px); gap: 3px; }
 .context-cell, .context-swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
 .context-cell.free, .context-swatch.free {

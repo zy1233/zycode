@@ -89,6 +89,7 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.context_usage import (
     CONTEXT_BREAKDOWN_METHOD,
+    add_context_files,
     anthropic_tools,
     context_breakdown_result,
     context_texts,
@@ -845,13 +846,16 @@ class PiAcpAgent(Agent):
             provider=provider,
             tools=tools,
         )
-        return context_breakdown_result(
+        result = context_breakdown_result(
             session_id,
             counted.parts,
             used=self._context_used.get(session_id),
             size=choice.context_window,
             methods=counted.methods,
             counter=counted.counter,
+        )
+        return add_context_files(
+            result, request.system_prompt, self._config.context_files_hint_bytes
         )
 
     def _cancel_session_btw_tasks(self, session_id: str) -> None:

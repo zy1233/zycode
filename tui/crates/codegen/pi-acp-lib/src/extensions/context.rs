@@ -87,6 +87,16 @@ impl Default for ContextCounter {
     }
 }
 
+/// One project instruction file (`AGENTS.md`, `CLAUDE.md`, ...) in the system prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextFileSize {
+    pub path: String,
+    /// The UTF-8 size of the text that the model gets.
+    #[serde(default)]
+    pub bytes: u64,
+}
+
 /// Response payload for `pi/session/context`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +124,14 @@ pub struct ContextBreakdownResponse {
     /// The declared context window. Absent when the model has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+    /// The project instruction files, in the order of the prompt, with their sizes. Empty when
+    /// there are none, and from an agent older than this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_files: Vec<ContextFileSize>,
+    /// A line for the user when the files together are over the agent's limit
+    /// (`[prompt] context_files_hint_bytes`): rules that a tool can check work better as checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_files_hint: Option<String>,
 }
 
 #[cfg(test)]
@@ -178,5 +196,26 @@ mod tests {
         assert_eq!(parsed.counter.tokenizer.as_deref(), Some("qwen3"));
         assert_eq!(parsed.counter.note.as_deref(), Some("provider_failed"));
         assert_eq!(parsed.counter.detail.as_deref(), Some("HTTP 429"));
+        assert!(parsed.context_files.is_empty());
+        assert_eq!(parsed.context_files_hint, None);
+    }
+
+    #[test]
+    fn response_reads_the_context_files_and_the_hint() {
+        let raw = json!({
+            "sessionId": "s1",
+            "parts": [],
+            "contextFiles": [{"path": "/w/AGENTS.md", "bytes": 9000}],
+            "contextFilesHint": "Rules that a tool can check work better as a lint rule or a test.",
+        });
+        let parsed: ContextBreakdownResponse = serde_json::from_value(raw).unwrap();
+        assert_eq!(
+            parsed.context_files,
+            vec![ContextFileSize {
+                path: "/w/AGENTS.md".into(),
+                bytes: 9000
+            }]
+        );
+        assert!(parsed.context_files_hint.unwrap().contains("lint rule"));
     }
 }

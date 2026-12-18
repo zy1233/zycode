@@ -407,6 +407,9 @@ class CliConfig:
     custom_system_prompt_file: str | None = None
     append_system_prompt: str | None = None
     append_system_prompt_file: str | None = None
+    # ``[prompt] context_files_hint_bytes``: ``/context`` suggests moving rules into checks when
+    # the project instruction files are larger than this together (rule U3); ``0``: no hint.
+    context_files_hint_bytes: int = 8192
     git_enabled: bool = True
     git_timeout_seconds: float = 2.0
     git_max_status_lines: int = 40
@@ -892,6 +895,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         custom_system_prompt_file=_optional_str(prompt.get("custom_system_prompt_file")),
         append_system_prompt=_optional_str(prompt.get("append_system_prompt")),
         append_system_prompt_file=_optional_str(prompt.get("append_system_prompt_file")),
+        context_files_hint_bytes=max(0, _as_int(prompt.get("context_files_hint_bytes"), 8192)),
         git_enabled=_as_bool(git.get("enabled"), True),
         git_timeout_seconds=_as_float(git.get("timeout_seconds"), 2.0),
         git_max_status_lines=_as_int(git.get("max_status_lines"), 40),

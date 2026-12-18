@@ -97,6 +97,20 @@ describe("context breakdown card", () => {
     expect(card.counter).toContain("provider's count");
   });
 
+  it("lists the project files with their sizes and the agent's hint (rule U3)", () => {
+    const raw = {
+      parts: [{ kind: "context_files", tokens: 2250, count: 2 }],
+      contextFiles: [{ path: "/w/AGENTS.md", bytes: 9000 }, { path: "/w/CLAUDE.md", bytes: 12 }, { path: 3 }],
+      contextFilesHint: "Rules that a tool can check work better as a lint rule or a test.",
+    };
+    const card = buildContextCard(parseContextBreakdown(raw)!);
+    expect(card.files).toEqual(["/w/AGENTS.md (9000 bytes)", "/w/CLAUDE.md (12 bytes)"]);
+    expect(card.filesHint).toContain("lint rule");
+    const none = buildContextCard(parseContextBreakdown({ parts: [], contextFilesHint: "x" })!);
+    expect(none.files).toBeUndefined();
+    expect(none.filesHint).toBeUndefined();
+  });
+
   it("shows an unknown kind under its raw name", () => {
     const b = snapshot(undefined, 100_000);
     b.parts.push({ kind: "images", tokens: 1_200, count: 1, method: "estimate" });
@@ -133,7 +147,7 @@ describe("context breakdown card", () => {
     expect(parseContextBreakdown(null)).toBeUndefined();
     expect(parseContextBreakdown({ parts: "x" })).toBeUndefined();
     const b = parseContextBreakdown({ parts: [{ kind: "skills", tokens: 5 }, { kind: 3 }, { tokens: 1 }], size: 0 });
-    expect(b).toEqual({ parts: [{ kind: "skills", tokens: 5, method: "estimate" }], estimatedTokens: 5, prefixTokens: 0, counter: { method: "estimate" } });
+    expect(b).toEqual({ parts: [{ kind: "skills", tokens: 5, method: "estimate" }], estimatedTokens: 5, prefixTokens: 0, counter: { method: "estimate" }, contextFiles: [] });
   });
 
   it("formats tokens as zypi does", () => {

@@ -983,6 +983,22 @@ describe("Detailed usage card (/context, ACP X13 through zycode/session/context)
     expect(parseContextArgument("")).toBe("local");
     expect(parseContextArgument("exact")).toBe("provider");
     expect(typeof parseContextArgument("now")).toBe("object");
+    expect(card.files).toBeUndefined();
+  });
+
+  test("the card lists the project files with their sizes and the agent's hint (rule U3)", () => {
+    const parsed = parseContextBreakdown({
+      sessionId: "s1",
+      parts: [{ kind: "context_files", tokens: 2250, count: 2 }],
+      contextFiles: [
+        { path: "/w/AGENTS.md", bytes: 9000 },
+        { path: "/w/CLAUDE.md", bytes: 12 },
+      ],
+      contextFilesHint: "Rules that a tool can check work better as a lint rule or a test.",
+    });
+    const card = buildContextCard(parsed!, "local");
+    expect(card.files).toEqual(["/w/AGENTS.md (9000 bytes)", "/w/CLAUDE.md (12 bytes)"]);
+    expect(card.filesHint).toContain("lint rule");
   });
 
   test(

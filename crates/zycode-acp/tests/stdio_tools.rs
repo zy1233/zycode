@@ -1679,6 +1679,12 @@ async fn the_context_breakdown_reaches_the_client() {
     assert_eq!(part(result, "skills")["count"], json!(1));
     assert_eq!(part(result, "context_files")["count"], json!(1));
     assert!(part(result, "tool_definitions")["count"].as_u64().unwrap() >= 7);
+    // Rule U3: the file with its size; 7 bytes is far below the default limit.
+    let files = result["contextFiles"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files[0]["path"].as_str().unwrap().ends_with("AGENTS.md"));
+    assert_eq!(files[0]["bytes"], json!(7));
+    assert!(result.get("contextFilesHint").is_none());
 
     prompt(&mut client, &session, "q").await;
     let after = client

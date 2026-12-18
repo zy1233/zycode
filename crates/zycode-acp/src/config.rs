@@ -142,6 +142,9 @@ pub struct AgentConfig {
     pub custom_system_prompt_file: Option<String>,
     pub append_system_prompt: Option<String>,
     pub append_system_prompt_file: Option<String>,
+    /// `[prompt] context_files_hint_bytes`: `/context` suggests moving rules into checks when
+    /// the project instruction files are larger than this together (rule U3); `0`: no hint.
+    pub context_files_hint_bytes: u64,
     /// `[git]`: the `<git_status>` block of the system prompt.
     pub git_enabled: bool,
     pub git_timeout_seconds: f64,
@@ -1034,6 +1037,11 @@ pub fn load_config(home: &Path) -> AgentConfig {
         custom_system_prompt_file: optional_str(prompt.get("custom_system_prompt_file")),
         append_system_prompt: optional_str(prompt.get("append_system_prompt")),
         append_system_prompt_file: optional_str(prompt.get("append_system_prompt_file")),
+        context_files_hint_bytes: u64::try_from(as_int(
+            prompt.get("context_files_hint_bytes"),
+            crate::context_usage::CONTEXT_FILES_HINT_BYTES as i64,
+        ))
+        .unwrap_or(0),
         git_enabled: as_bool(git.get("enabled"), true),
         git_timeout_seconds: as_float(git.get("timeout_seconds"), 2.0),
         git_max_status_lines: as_int(git.get("max_status_lines"), 40),
@@ -1168,6 +1176,21 @@ tokenizer = "llama"
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("agent.toml"), text).unwrap();
         load_config(dir.path())
+    }
+
+    #[test]
+    fn the_context_files_hint_limit_is_read_from_the_prompt_table() {
+        assert_eq!(config_of("").context_files_hint_bytes, 8192);
+        let set = config_of("[prompt]\ncontext_files_hint_bytes = 4096\n");
+        assert_eq!(set.context_files_hint_bytes, 4096);
+        assert_eq!(
+            config_of("[prompt]\ncontext_files_hint_bytes = 0\n").context_files_hint_bytes,
+            0
+        );
+        assert_eq!(
+            config_of("[prompt]\ncontext_files_hint_bytes = -5\n").context_files_hint_bytes,
+            0
+        );
     }
 
     #[test]

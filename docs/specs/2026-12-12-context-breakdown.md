@@ -23,6 +23,8 @@ Every client showed one number: `usage_update` gives `used` and `size`, and noth
 | `estimator` | `chars/4`: how an estimate is made. |
 | `method` (each part) | `estimate`, `tokenizer` or `provider`: how the agent counted that part (section 7). |
 | `counter` | What counted the parts: `{"method", "tokenizer"?, "note"?, "detail"?}` (section 7). |
+| `contextFiles` | The project instruction files (`AGENTS.md`, `CLAUDE.md`), each with the bytes of the text that the model gets. Absent when there are none. Added 2026-12-18 (rule U3). |
+| `contextFilesHint` | A line for the user when the files together are larger than `[prompt] context_files_hint_bytes` (8192 by default; `0`: never): rules that a tool can check work better as a lint rule or a test. Only a hint; nothing is blocked. |
 
 The request takes `count`: `"local"` (the default) or `"provider"` (section 7). Another value is the error `-32602`.
 

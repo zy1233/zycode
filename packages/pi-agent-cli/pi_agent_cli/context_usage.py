@@ -248,6 +248,68 @@ def split_system_prompt(system_prompt: str) -> dict[str, tuple[str, int]]:
     }
 
 
+#: ``[prompt] context_files_hint_bytes``: above this many bytes of project instruction files
+#: together, ``/context`` shows ``contextFilesHint`` (Zycode rule U3). ``0`` turns the hint off.
+CONTEXT_FILES_HINT_BYTES = 8192
+_INSTRUCTIONS_OPEN = '<project_instructions path="'
+_INSTRUCTIONS_CLOSE = "\n</project_instructions>"
+
+
+def _xml_unescape_attr(value: str) -> str:
+    return (
+        value.replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+    )
+
+
+def context_file_sizes(system_prompt: str) -> list[dict[str, Any]]:
+    """The project instruction files of the prompt, in order: ``[{"path", "bytes"}]``.
+
+    ``bytes`` is the UTF-8 size of the text that the model gets (the file as the agent read it,
+    ``\r\n`` as ``\n``), from the ``<project_instructions>`` blocks of ``<project_context>``.
+    """
+    files, _ = _cut_section(system_prompt, *_PROJECT_CONTEXT)
+    out: list[dict[str, Any]] = []
+    at = 0
+    while (start := files.find(_INSTRUCTIONS_OPEN, at)) >= 0:
+        path_end = files.find('">\n', start)
+        if path_end < 0:
+            break
+        body = path_end + 3
+        end = files.find(_INSTRUCTIONS_CLOSE, body)
+        if end < 0:
+            break
+        path = _xml_unescape_attr(files[start + len(_INSTRUCTIONS_OPEN) : path_end])
+        out.append({"path": path, "bytes": len(files[body:end].encode("utf-8"))})
+        at = end + len(_INSTRUCTIONS_CLOSE)
+    return out
+
+
+def context_files_hint(total: int, limit: int) -> str | None:
+    """The line for project instructions over ``limit`` bytes, or ``None`` (rule U3)."""
+    if limit <= 0 or total <= limit:
+        return None
+    return (
+        f"The project instruction files are {total} bytes together, more than {limit}. "
+        "Rules that a tool can check work better as a lint rule or a test."
+    )
+
+
+def add_context_files(
+    result: dict[str, Any], system_prompt: str, hint_bytes: int = CONTEXT_FILES_HINT_BYTES
+) -> dict[str, Any]:
+    """Add ``contextFiles`` (and ``contextFilesHint``) to a ``pi/session/context`` result.
+
+    Both are left out when the prompt has no project instruction files.
+    """
+    files = context_file_sizes(system_prompt)
+    if files:
+        result["contextFiles"] = files
+        hint = context_files_hint(sum(item["bytes"] for item in files), hint_bytes)
+        if hint is not None:
+            result["contextFilesHint"] = hint
+    return result
+
+
 def _tool_schema_text(tool: Any) -> str:
     """The JSON schema of a tool as the estimate reads it (sorted keys, ASCII)."""
     # Imported here: the module loads LangChain, and the agent defers it until a model call
