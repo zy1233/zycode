@@ -62,10 +62,27 @@ ACP items beyond standard ACP: `docs/specs/2026-11-05-acp-extension-registry.md`
 ## Commands
 
 - Install: the `pip install -e ...` line of the `test` job in `.github/workflows/ci.yml`, into `.venv` (`uv pip install --python .venv ...` works).
-- Test: `.venv/bin/python -m pytest` (Windows: `.venv\Scripts\python.exe`). Live-API tests: `-m real_llm`.
+- Test: `.venv/bin/python -m pytest` (Windows: `.venv\Scripts\python.exe`). Live-API tests: `-m real_llm`. A plain run also runs Ruff and mypy (`test_repo_policy.py`) and takes about 7 minutes. While you work, run the test files of the area you change. Run the full suite before you push.
+- Claude Code hooks (`.claude/settings.json`, `scripts/claude_hooks.py`): an edit of a contract test asks the user first. Before the agent stops, Ruff runs on the changed Python files and pytest on the changed test files. The hooks do not see shell edits; CI still decides.
 - Lint: `ruff check .`, `ruff format --check .`, `mypy`. `git config core.hooksPath .githooks` runs Ruff before a push.
 - Rust TUI (`tui/`): `python scripts/tui_baseline.py test`. Do not run its test binaries or `zypi` by hand while `ZYCODE_HOME`/`PI_HOME` is set: they write to the real home.
 - `vscode/`, `web/`: `npm run check` in that folder.
+
+## Tests
+
+A test is the check that tells an agent when its work is done. Write tests that an agent can trust.
+
+- **Fix a bug with a test first.** Write a test that shows the bug. Run it and see it fail. Then fix the code and see the test pass.
+- **A new test must fail once.** A test that never failed can check nothing. Run it against the old code, or break the code on purpose, and see it fail.
+- **Take the expected values from the specification, not from your code.** When you write the code and the test, both can have the same error. Use concrete input and output pairs from the TS reference, the design record, or the user. Example: "cumulative chunks with `output_tokens` 1, 2, 3 give 3, not 6", not "usage is right".
+- **When a test fails, find out which is wrong: the code or the test.** Do not change a test only to get a pass. If the test is wrong, say why in the commit.
+- **One step, a clear result.** A test needs no login, no running service, no network and no file of the developer's home. It passes or fails; nobody reads output to decide.
+- **Deterministic.** Do not wait with a fixed `sleep`. Wait for the condition, with a time limit. Give each test its own data (`tmp_path`, its own session). Do not depend on the order of tests or on the clock. A flaky test is a bug: fix it, and do not run it again until it passes.
+- **Useful failure messages.** An assertion shows the expected and the actual value. A policy test also says the rule and why it exists.
+- **Real parts before mocks.** Use real files, real subprocesses and a real `git` in a temporary folder. Fake only what you cannot control: the LLM (a fake `StreamFn` or mock model) and remote services.
+- **Property tests for functions with rules** (parsing, truncation, paths, ids, usage): use Hypothesis (`*_properties.py`). Pair a limit ("the output is small") with a property that says what the output is ("it is a prefix of the input"). Test the exact boundary too: random inputs seldom hit it. A plain run is deterministic; `HYPOTHESIS_PROFILE=explore` searches more. Put an input that failed into the test as `@example`.
+- **Turn unwritten knowledge into a test.** When you find something that you would check by hand ("date handling breaks billing"), write the test. An agent cannot know a rule that is not written.
+- **Tests do not judge everything.** They do not say if a feature is worth building, if the UI is right, if the code is easy to maintain, or if it is secure. Review those separately.
 
 ## Rules that no check catches
 

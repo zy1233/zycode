@@ -551,19 +551,9 @@ def test_plan_docs_hold_no_secret_or_internal_address():
 
 # --- the agent instructions themselves ----------------------------------------------------
 
-# The root instructions keep only what no check can catch. A limit keeps them that way.
-# The project overview stays in the root file (user's decision, 2026-12-04); rules go to checks.
-AGENTS_MAX_BYTES = 6144
-
-
-def test_root_agent_instructions_stay_short():
-    # Count LF line ends. With ``core.autocrlf`` a Windows checkout has CRLF (one more byte per
-    # line), and CI has LF. The limit is for the text, not for the checkout.
-    size = len((REPO / "AGENTS.md").read_bytes().replace(b"\r\n", b"\n"))
-    assert size <= AGENTS_MAX_BYTES, (
-        f"AGENTS.md is {size} bytes (limit {AGENTS_MAX_BYTES}). Turn the new rule into a test, "
-        "a lint or a type in this file instead of text."
-    )
+# The project overview stays in the root file (user's decision, 2026-12-04). The size limit of
+# the root AGENTS.md (6,144 bytes) is removed (user's decision, 2026-12-18), so that the testing
+# rules for agents can be written there. A rule that a check can hold still goes into a check.
 
 
 def _repository_files() -> list[Path]:
