@@ -1,6 +1,8 @@
 # Phase 3：`zypi` 在进程内直连 `pi-rust`（决策草稿）
 
-> **状态**（2026-12-15）：已定，开始 Phase 3（用户，2026-12-15）。4 个未定项都已定（用户，2026-12-15）：Q1 C2，Q2 A2，Q3 B3，Q4 D1（§0）。§6 是实施计划；§6.1 的 4 个前置步骤 P1–P4 已写好（§6.1.1），和本文在同一个 PR 里；其余步骤还没有开始。各节"方案（定之前写的）"保留定之前的方案与代价，供以后查。
+> **状态**（2026-12-18）：**Phase 3 结束**（用户，2026-12-18）。代码在 #199–#221 中合并，在 1.7.0 中发布。门禁的结果、与门禁不同的地方以及移出 Phase 3 的事项见 §6.5.2。
+>
+> 开始时的状态（2026-12-15）：已定，开始 Phase 3（用户，2026-12-15）。4 个未定项都已定（用户，2026-12-15）：Q1 C2，Q2 A2，Q3 B3，Q4 D1（§0）。§6 是实施计划；§6.1 的 4 个前置步骤 P1–P4 已写好（§6.1.1），和本文在同一个 PR 里；其余步骤还没有开始。各节"方案（定之前写的）"保留定之前的方案与代价，供以后查。
 >
 > 来源：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) §4.3、§5.2 Phase 3、§7（D6 与"D6 的后果与未定的部分"）；[剥离计划](../PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md) P1、P4、P5、ADR1、ADR8、D.4。代码的事实读自 `main` `d79c25b`。
 
@@ -266,9 +268,9 @@ P3 的大小与启动时间（`cargo build --release -p pi-pager-bin`，Linux x8
 | W2 | `InProcessPiRustBackend`：`tui/` 以 path 依赖 `crates/`；`Lagged` 时调 `snapshot_session()` 重建；P3 的 hook 接上 S5 的标记。**用户 2026-12-16 改了计划**：进程内直接成为 `pi-rust` 引擎的默认方式，替换 ACP 子进程；开关 `ZYCODE_AGENT_TRANSPORT=acp`（或 `agent.toml` 的 `[agent] transport = "acp"`）改回 ACP 子进程 | RM-6 `Lagged` 单测；agent panic 只结束一轮，TUI panic 照旧结束进程；`graph.max_nodes` 有意抬高并写明原因 |
 | W3 | 门禁（Q2）：`tui/crates` 里只有接线模块能引用 `zycode_*`；`no_callers` 保持；`session_disk_reads` 照旧；`zycode-*` 的 `tracing` 事件不进本地日志文件，或证明不含密钥与请求头。已做，见 §6.3.3 | 新门禁在 `tui-ci` 里跑 |
 | W4 | 平台验收（路线图 §5.2）：Linux 进程内模式全量 `scripts/tui_pty/`；macOS PTY 冒烟；Windows ConPTY 冒烟与手工清单。见 §6.3.4 | 三端通过 |
-| W5 | ~~进程内成为 `pi-rust` 引擎的默认方式。何时切换，由用户定~~ 已在 W2 做（用户 2026-12-16：“直接改成默认行为替换acp子进程，允许开关启用acp”）。剩下的：W4 三端验收后，决定 ACP 开关留多久 | 用户定 |
+| W5 | ~~进程内成为 `pi-rust` 引擎的默认方式。何时切换，由用户定~~ 已在 W2 做（用户 2026-12-16：“直接改成默认行为替换acp子进程，允许开关启用acp”）。剩下的：W4 三端验收后，决定 ACP 开关留多久 | 已定：保留，直到用户说删除（用户，2026-12-17） |
 
-`DaemonClientBackend`（`zypi attach`，路线图 Phase 3 交付第 3 项）现在代码里没有；排在 W4 之后，单独设计。
+`DaemonClientBackend`（`zypi attach`，路线图 Phase 3 交付第 3 项）现在代码里没有；排在 W4 之后，单独设计。Phase 3 结束时移到 Phase 4（§6.5.2）。
 
 #### 6.3.1 W1 的结果（2026-12-16）
 
@@ -480,3 +482,39 @@ macOS 与 Windows：新的 `scripts/tui_pty/portable_smoke.py`（驱动在 `any_
 - 进程内少一个进程，少 9 MiB 内存（一个 `pi-rust` 进程与它的 tokio 运行时）。
 - 这些数只来自一台 Linux 云 VM 与 mock 模型。真实模型的一轮由网络决定，两种方式一样。macOS 与 Windows 没有量（`cold_start.py` 用 `/proc`）。
 
+#### 6.5.2 Phase 3 的结束（2026-12-18）
+
+用户 2026-12-18 决定结束 Phase 3，并在 1.7.0 中发布（"收尾pr顺便要发布新版本"）。这是对一个建议的回答：Windows 粘贴记为已知限制，`zypi attach` 与 `/tree` 移出 Phase 3。
+
+**门禁的结果。**
+
+| 门禁 | 结果 |
+|---|---|
+| `pi-pager` 单测，RM-6 `Lagged` 单测 | 通过（W2）。#221 修了重建时的二次落后与扩展事件丢失（Phase 3 审计的两个中等问题） |
+| Linux：进程内全量 `scripts/tui_pty/` | 通过，但 `exit_matrix.py` 是 10/12：两个 `kill -9` 留下工具的进程（§6.3.4 的缺口）。用户决定不修（2026-12-16） |
+| macOS：PTY 冒烟 | 通过（`portable_smoke.py`，`tui-ci` 的 `macos` 任务） |
+| Windows：ConPTY 冒烟 | 通过（`portable_smoke.py`，`tui-ci` 的 `windows` 任务） |
+| Windows：手工清单 | 用户 2026-12-18 做了第一次（Windows 10，Windows Terminal，`7e454d0` 的构建）。13 项中 10 项通过；第 3 项部分通过，第 7 项不稳定，第 8 项 Ctrl+V 不通过。见[清单](2026-12-16-phase3-windows-manual-checklist.md)的"第一次的结果" |
+| `ExternalAcpBackend` 对 `pi-python` 的回归 | 通过（W4：`smoke.py` 23/23，`exit_matrix.py` 12/12） |
+| S4 的双适配器场景测试 | 通过 |
+| 依赖图里没有 `sentry` 与 `pi-mixpanel` | 通过（`deny_crates`） |
+| agent panic 与 TUI panic 的测试 | 通过（S5、W2）。#221 加了：被捕获的 panic 不再让锁中毒 |
+| §6.4 的批次 | 做完，但与门禁的写法不同，见下面 |
+| `release-dist` 的大小与冷启动 | 报告在 §6.5.1 |
+
+**与门禁不同的地方。**
+
+- 批次：`pi-agent`、`pi-subagent-resolution`、`pi-tools-api`、`pi-codebase-graph`、`pi-workspace-types` 与其他只有旧代码用的 crate 已删，都在 `deny_crates` 里。`pi-shell`（约 14,600 行）、`pi-workspace`（约 5,300 行）与 `pi-sampling-types`（约 4,700 行）只留下 `zypi` 调用的代码；`pi-tools`（约 13,100 行）按用户的决定保留（2026-12-17："保持现状"）。所以这 4 个 crate 还在 `tui/` 里。
+- Windows 手工清单没有全部通过。已知限制：(1) Ctrl+V 粘贴多行文字时，有时分成几次发送（第一次运行 10 次中 1 次）；粘贴约 2,500 行时，Ctrl+V 把文字作为消息发送。Alt+V 正确。原因（读代码得出，没有测试确认）：Windows 上没有 bracketed paste，`pi-pager` 按按键的时间间隔猜粘贴（`event_loop.rs` 的 2 ms 与 10 ms）。这段代码与 1.6.0 一样，不是 Phase 3 的改动。(2) `zypi` 画不透明的背景，所以用壁纸或亚克力的终端配置在界面周围有一圈边。
+
+**移出 Phase 3 的事项。**
+
+- `DaemonClientBackend`（`zypi attach`，路线图 Phase 3 交付第 3 项）：代码里没有。移到 Phase 4，因为它依赖 `zycode-daemon` 的远程连接。
+- `/tree` 分支导航（路线图 Phase 3 交付第 2 项的一部分）：没有做。它是新功能，放进待办，由用户决定何时做。
+- Windows 粘贴的修复：单独做，由用户决定。
+
+**留下的事项。**
+
+- ACP 开关（`ZYCODE_AGENT_TRANSPORT=acp`）保留，直到用户说删除（2026-12-17）。发布包因此仍带 `pi-rust`。
+- Phase 3 审计的 6 个低等问题：只在用户要求时修。
+- 手工清单没有做的部分：Windows 11、`cmd.exe`、PowerShell 7 的第 1–9 项、不透明的终端配置、真人输入。
