@@ -45,7 +45,7 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 
 | Component | Status | Distribution |
 |-----------|--------|--------------|
-| `zypi` (Rust TUI) | **Stable** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (Linux x86_64 and aarch64, macOS arm64; Windows x86_64 from 1.3.0: built and unit-tested in CI, not yet run in a real Windows terminal; from 1.6.0, an interactive session runs `pi-rust` by default, and `ZYCODE_ENGINE=python` runs the Python agent) |
+| `zypi` (Rust TUI) | **Stable** | [GitHub Releases](https://github.com/zy1233/zycode/releases) (Linux x86_64 and aarch64, macOS arm64; Windows x86_64 from 1.3.0: built and unit-tested in CI; for 1.7.0 the owner ran the [manual checklist](docs/specs/2026-12-16-phase3-windows-manual-checklist.md) on Windows 10, with two known issues; from 1.6.0, an interactive session runs `pi-rust` by default, and `ZYCODE_ENGINE=python` runs the Python agent; from 1.7.0, `pi-rust` runs inside the `zypi` process) |
 | `zycode.zycode` (VS Code extension) | **Stable** | [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=zycode.zycode) and [Open VSX](https://open-vsx.org/extension/zycode/zycode) (five platforms; the project owner tested the install of 1.0.0 and the update from 0.1.0 to 1.0.0 on Windows on 2026-11-12, and 1.4.0 with a real model on Windows on 2026-11-17 (the `max` level and the Context row); the rest of the Windows flow, macOS and Linux in a real VS Code are not verified) |
 | `pi-agent-cli-lc` | **Stable** | [PyPI](https://pypi.org/project/pi-agent-cli-lc/) |
 | `pi-agent-core-lc` | **Stable** | [PyPI](https://pypi.org/project/pi-agent-core-lc/) |
@@ -73,7 +73,7 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
 - **Full-screen Terminal UI (`zypi`)**
   - Interactive Rust TUI with session history, markdown rendering, Mermaid diagrams, and Shift+Tab permission-mode switching.
   - Standalone release bundles (`zycode-<target>-<version>.tar.gz`) ship `zypi` and `zycode-agent` together with zero Python dependencies required; from 1.6.0 they also ship `pi-rust`.
-  - Engine: from 1.6.0, an interactive session runs the Rust agent `pi-rust` by default (owner's decision, 2026-12-11). `ZYCODE_ENGINE=python`, or `engine = "python"` in `[agent]` of `agent.toml`, runs the Python agent; `pi-rust` has no `workflow`, no `codemode` and no Python extensions. `zypi -p` and `zypi --setup` always run the Python agent. See [Where the agent comes from](tui/crates/codegen/pi-pager/docs/user-guide/01-getting-started.md#where-the-agent-comes-from).
+  - Engine: from 1.6.0, an interactive session runs the Rust agent `pi-rust` by default (owner's decision, 2026-12-11). `ZYCODE_ENGINE=python`, or `engine = "python"` in `[agent]` of `agent.toml`, runs the Python agent; `pi-rust` has no `workflow`, no `codemode` and no Python extensions. `zypi -p` and `zypi --setup` always run the Python agent. From 1.7.0, `pi-rust` runs inside the `zypi` process; `ZYCODE_AGENT_TRANSPORT=acp`, or `transport = "acp"` in `[agent]`, starts the `pi-rust` program over ACP as in 1.6.0. See [Where the agent comes from](tui/crates/codegen/pi-pager/docs/user-guide/01-getting-started.md#where-the-agent-comes-from).
   - See [TUI & Code-Agent Guide](docs/TUI-AND-CODE-AGENT.md) for full setup and usage.
 - **VS Code extension (`zycode.zycode`)**
   - Chat view with tool approval cards, **Show diff** for `write`/`edit`, **Past chats** view, getting-started walkthrough, mode menu (**Ask**, **Auto**, **Always approve**), **Thinking** menu, and **Context** usage row (when `context_window` is set in `agent.toml`).
@@ -101,8 +101,8 @@ Download the standalone bundle (contains both `zypi` and `zycode-agent`; no Pyth
 
 ```bash
 # Option 1: Standalone bundle (zypi + zycode-agent; no Python required)
-# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.6.0.tar.gz, zycode-darwin-aarch64-1.6.0.tar.gz.
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.6.0/zycode-linux-x86_64-1.6.0.tar.gz
+# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.7.0.tar.gz, zycode-darwin-aarch64-1.7.0.tar.gz.
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.7.0/zycode-linux-x86_64-1.7.0.tar.gz
 sudo mkdir -p /usr/local/lib/zycode
 sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
 sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
@@ -112,7 +112,7 @@ zypi --setup
 zypi
 ```
 
-The bundle file name holds the version, so the URL names the tag (`v1.6.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first). From 1.6.0, the bundle also has `pi-rust`, which an interactive `zypi` runs by default; `zypi -p` and `zypi --setup` still run `zycode-agent`.
+The bundle file name holds the version, so the URL names the tag (`v1.7.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first). From 1.6.0, the bundle also has `pi-rust`, which an interactive `zypi` runs by default; from 1.7.0, `zypi` runs it in its own process and starts the `pi-rust` program only with `ZYCODE_AGENT_TRANSPORT=acp`. `zypi -p` and `zypi --setup` still run `zycode-agent`.
 
 ```bash
 # Option 2: zypi binary alone with the Python pip package
@@ -264,7 +264,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 
 ## Roadmap
 
-Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.6.0`, and the VS Code extension `1.22.0` (with agent and daemon `1.6.0`) is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
+Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.7.0`, and the VS Code extension `1.24.0` (with agent and daemon `1.7.0`) is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
 
 The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md) (in Chinese). No step has a date. The Python agent stays maintained until the Phase 2 comparison decides what comes next.
 
@@ -275,12 +275,12 @@ The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/spe
 | Phase 0 | The config directory `~/.zycode` with a fallback to `~/.pi-python` and the command `zycode migrate-home` (audit RM-7), and golden tests in `tests/conformance/` | **Released** in 1.3.0 |
 | Phase 0 | PyPI Trusted Publishing for the ten packages | Planned |
 | Phase 1 | A shared daemon and a desktop app that run the Python agent | **Alpha** released in 1.3.0 |
-| Phase 2 | A Rust engine (`pi-rust`) and a published comparison with the Python agent. The result decides if the Rust engine becomes the default | `pi-rust` v1 **alpha** released in 1.3.0; in 1.5.0 it has most of the Python agent and is on crates.io. **Decided** (2026-12-09): route B, the Python agent stays the default engine and `zycode-daemon` can run either engine. **Decided** (2026-12-11): `zypi` takes `pi-rust` as its default engine (still a separate ACP process), released in 1.6.0; the desktop app and the VS Code extension are not decided. A first, partial comparison is in [`docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md`](docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md); the full comparison is not done |
+| Phase 2 | A Rust engine (`pi-rust`) and a published comparison with the Python agent. The result decides if the Rust engine becomes the default | `pi-rust` v1 **alpha** released in 1.3.0; in 1.5.0 it has most of the Python agent and is on crates.io. **Decided** (2026-12-09): route B, the Python agent stays the default engine and `zycode-daemon` can run either engine. **Decided** (2026-12-11): `zypi` takes `pi-rust` as its default engine (a separate ACP process in 1.6.0; inside `zypi` from 1.7.0, see Phase 3), released in 1.6.0; the desktop app and the VS Code extension are not decided. A first, partial comparison is in [`docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md`](docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md); the full comparison is not done |
 | Phase 0 | A prebuilt `zypi` for Windows x86_64 (audit RM-15): it builds on native Windows, CI runs its unit tests there, and the Release workflow builds it | **Done** in the repository (2026-12-01); first shipped in 1.3.0 |
-| Phase 3 | `zypi` calls the Rust engine in its own process (no ACP child process) | **Decided** (2026-12-15): it starts. The four open design decisions are made (2026-12-15); the decisions and the plan are in [`docs/specs/2026-12-15-phase3-in-process-pi-rust.md`](docs/specs/2026-12-15-phase3-in-process-pi-rust.md) |
-| Phase 4 | A remote relay and a mobile app | Proposed |
+| Phase 3 | `zypi` calls the Rust engine in its own process (no ACP child process) | **Done** (2026-12-18), released in 1.7.0. The ACP child process stays as a switch (`ZYCODE_AGENT_TRANSPORT=acp`). `zypi attach` moved to Phase 4, and a native `/tree` is not done. Decisions, plan and gate results: [`docs/specs/2026-12-15-phase3-in-process-pi-rust.md`](docs/specs/2026-12-15-phase3-in-process-pi-rust.md) |
+| Phase 4 | A remote relay and a mobile app, and `zypi attach` (from Phase 3) | Proposed |
 
-**Planned** means that the scope is clear. **Proposed** means that the plan is written, but its design decisions are not made, and the [audit of the plan](docs/AUDIT/AUDIT-ROADMAP-2026-11-27.md) lists open design issues. There is no macOS `x86_64` build of `zypi` and none is planned, and there is no automatic update.
+**Planned** means that the scope is clear. **Proposed** means that the plan is written, but its design decisions are not made, and the [audit of the plan](docs/AUDIT/AUDIT-ROADMAP-2026-11-27.md) lists open design issues. There is no macOS `x86_64` build of `zypi` and none is planned, and `zypi` has no automatic update.
 
 ## License
 

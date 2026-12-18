@@ -1,6 +1,6 @@
 # TUI & Code-Agent Guide
 
-> **Status: Stable (1.6.0)** — The TUI (`zypi`) and coding agent (`pi_agent_cli` / `zycode-agent`) are production ready.
+> **Status: Stable (1.7.0)** — The TUI (`zypi`) and coding agent (`pi_agent_cli` / `zycode-agent`) are production ready.
 
 This document covers how to install, configure, and use the pi-python coding agent — both the headless Python CLI and the full-screen Rust TUI.
 
@@ -54,7 +54,7 @@ Download the complete bundle `zycode-<target>-<version>.tar.gz` from [GitHub Rel
 
 ```bash
 # Linux x86_64
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.6.0/zycode-linux-x86_64-1.6.0.tar.gz
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.7.0/zycode-linux-x86_64-1.7.0.tar.gz
 sudo mkdir -p /usr/local/lib/zycode
 sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
 sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
@@ -77,7 +77,7 @@ pip install -e ".[dev]" -e "./packages/pi-agent-harness" -e "./packages/pi-agent
 
 ### 3. TUI binary (`zypi`) alone
 
-`zypi` alone has no agent. From 1.6.0, an interactive session looks for `pi-rust` next to its own file (a symlink is followed), and then on `PATH` (`cargo binstall zycode-pi` installs it); `ZYCODE_ENGINE=python` or `[agent].engine = "python"` makes it look for `zycode-agent` the same way. `zypi -p` and `zypi --setup` always use the Python agent. Up to 1.5.0, `zypi` looks for `zycode-agent` only. The Python package (`pip install pi-agent-cli-lc`) has no `zycode-agent` command. If you use the Python package, tell `zypi` which Python has it:
+From 1.7.0, an interactive session runs `pi-rust` inside the `zypi` process, so `zypi` needs no other program for it. With `ZYCODE_AGENT_TRANSPORT=acp` (or `transport = "acp"` in `[agent]`), or up to 1.6.0, `zypi` starts an agent program: from 1.6.0, an interactive session looks for `pi-rust` next to its own file (a symlink is followed), and then on `PATH` (`cargo binstall zycode-pi` installs it); `ZYCODE_ENGINE=python` or `[agent].engine = "python"` makes it look for `zycode-agent` the same way. `zypi -p` and `zypi --setup` always use the Python agent. Up to 1.5.0, `zypi` looks for `zycode-agent` only. The Python package (`pip install pi-agent-cli-lc`) has no `zycode-agent` command. If you use the Python package, tell `zypi` which Python has it:
 
 ```bash
 export PI_PYTHON=python3   # a Python that has pi-agent-cli-lc installed
@@ -166,7 +166,8 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 
 [agent]
 # How the TUI spawns the ACP agent of an interactive session (optional).
-# By default (from 1.6.0), zypi runs `pi-rust` next to itself (or following symlinks) or on PATH.
+# By default (from 1.7.0), zypi runs `pi-rust` inside its own process.
+# transport = "acp"   # start the `pi-rust` program over ACP instead, as in 1.6.0 (next to zypi, or on PATH); ZYCODE_AGENT_TRANSPORT wins.
 # engine = "python"   # "rust" (default) or "python" (`zycode-agent`); ZYCODE_ENGINE wins.
 # A command wins over `engine` (PI_AGENT_COMMAND wins over both):
 # command = "zycode-agent"

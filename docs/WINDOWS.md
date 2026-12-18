@@ -60,7 +60,7 @@ Priority:
 1. `PI_AGENT_COMMAND` — full command string, e.g. `D:\work\pi-python\.venv\Scripts\python.exe -m pi_agent_cli`
 2. `[agent].command` in `agent.toml`
 3. The engine of an interactive session: `ZYCODE_ENGINE` (`rust` or `python`), else `[agent].engine` in `agent.toml`, else `python` when `PI_PYTHON` is set and not empty, else `rust` (from 1.6.0).
-   - `rust`: `ZYCODE_RUST_AGENT_BIN`, else `pi-rust.exe` next to the `zypi` file, then on `PATH`.
+   - `rust`: from 1.7.0, `pi-rust` runs inside the `zypi` process, and no program is started. With `ZYCODE_AGENT_TRANSPORT=acp` (or `transport = "acp"` in `[agent]`), and in 1.6.0: `ZYCODE_RUST_AGENT_BIN`, else `pi-rust.exe` next to the `zypi` file, then on `PATH`.
    - `python`: `PI_PYTHON` + default args `-m pi_agent_cli` (only when it is set and not empty), else `zycode-agent.exe` next to the `zypi` file, then on `PATH`. There is no fall-back to `python`.
 
 `zypi -p` and `zypi --setup` skip the engine choice and use the Python agent (steps 1 and 2, then the `python` rule).
