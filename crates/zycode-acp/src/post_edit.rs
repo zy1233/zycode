@@ -150,6 +150,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn enabled(commands: Vec<PostEditCheck>) -> PostEditChecksConfig {
         PostEditChecksConfig {
             enabled: true,
