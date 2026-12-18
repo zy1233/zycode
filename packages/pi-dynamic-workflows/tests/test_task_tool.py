@@ -475,7 +475,11 @@ async def test_each_tool_call_of_the_subagent_sends_one_progress_line(tmp_path: 
         "tc", TaskParams(description="write", prompt="write"), None, updates.append
     )
 
-    assert [_text(u) for u in updates] == [f"write {target}"]
+    from pi_dynamic_workflows.task_tool import progress_line
+
+    # The temporary path is long on macOS, so the line can be cut.
+    assert [_text(u) for u in updates] == [progress_line("write", {"path": str(target)})]
+    assert _text(updates[0]).startswith("write ")
     assert result.details["toolCalls"] == 1
 
 
