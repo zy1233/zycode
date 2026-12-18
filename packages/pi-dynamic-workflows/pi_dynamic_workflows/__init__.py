@@ -196,6 +196,18 @@ def _register_saved_workflows(pi: ExtensionAPI) -> None:
             )
 
 
+def _agent_definitions(pi: ExtensionAPI, trusted: bool) -> dict[str, Any]:
+    """The sub-agent definitions of ``task``: built-in, the user's, and (trusted only) the
+    project's. A failure leaves the built-in ones."""
+    from pi_dynamic_workflows.agents import BUILTIN_AGENTS, load_agent_definitions
+
+    try:
+        return dict(load_agent_definitions(pi.cwd, pi_home=pi.home, include_project=trusted))
+    except Exception:
+        logger.warning("Sub-agent definitions could not be loaded; only the built-in ones")
+        return dict(BUILTIN_AGENTS)
+
+
 def activate(pi: ExtensionAPI) -> None:
     """Extension entry point — called by the ExtensionLoader."""
     executor, manager, reason = _build_executor(pi)
@@ -214,7 +226,14 @@ def activate(pi: ExtensionAPI) -> None:
             project_trusted=trusted,
         )
     )
-    pi.register_tool(create_task_tool(executor, cwd=pi.cwd, project_trusted=trusted))
+    pi.register_tool(
+        create_task_tool(
+            executor,
+            cwd=pi.cwd,
+            project_trusted=trusted,
+            definitions=_agent_definitions(pi, trusted),
+        )
+    )
 
     pi.register_command(
         "workflows",

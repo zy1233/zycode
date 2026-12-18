@@ -52,10 +52,14 @@ class _SubagentLlm:
         self.write_path = write_path
         self.calls = 0
         self.tool_names: list[set[str]] = []
+        self.system_prompts: list[str] = []
+        self.models: list[str] = []
 
     async def __call__(self, model: Any, context: Any, options: Any = None) -> Any:
         self.calls += 1
         self.tool_names.append({t.name for t in (context.tools or [])})
+        self.system_prompts.append(context.system_prompt or "")
+        self.models.append(f"{model.provider}/{model.model_id}")
         done_tool = any(getattr(m, "role", None) == "toolResult" for m in context.messages)
         if self.write_path is not None and not done_tool:
             call = {
@@ -308,3 +312,201 @@ async def test_the_extension_registers_task_with_no_annotations(tmp_path: Path) 
 
     result = await task.execute("tc", TaskParams(description="d", prompt="p"))
     assert _text(result) == "The answer."
+
+
+# ---------------------------------------------------------------------------
+# Sub-agent definitions (spec section 5.3)
+# ---------------------------------------------------------------------------
+
+
+def _write_agent(directory: Path, name: str, text: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"{name}.md").write_text(text, encoding="utf-8")
+
+
+async def test_the_explore_agent_gets_only_the_read_tools_and_its_prompt(tmp_path: Path) -> None:
+    llm = _SubagentLlm(answer="Found it.")
+    tool = create_task_tool(_executor(llm, tmp_path, _Gate()), cwd=str(tmp_path))
+
+    result = await tool.execute(
+        "tc", TaskParams(description="find X", prompt="find X", agent="explore")
+    )
+
+    assert _text(result) == "Found it."
+    assert llm.tool_names == [{"read", "grep", "find", "ls"}]
+    assert "You can only read" in llm.system_prompts[0]
+    assert result.details["agent"] == "explore"
+
+
+async def test_without_agent_the_general_definition_keeps_every_coding_tool(
+    tmp_path: Path,
+) -> None:
+    llm = _SubagentLlm()
+    tool = create_task_tool(_executor(llm, tmp_path, _Gate()), cwd=str(tmp_path))
+
+    result = await tool.execute("tc", TaskParams(description="job", prompt="job"))
+
+    assert result.details["agent"] == "general"
+    assert {"read", "write", "edit", "bash"} <= llm.tool_names[0]
+
+
+async def test_an_unknown_agent_is_refused_and_nothing_runs(tmp_path: Path) -> None:
+    llm = _SubagentLlm()
+    tool = create_task_tool(_executor(llm, tmp_path, _Gate()), cwd=str(tmp_path))
+
+    result = await tool.execute(
+        "tc", TaskParams(description="job", prompt="job", agent="no-such-agent")
+    )
+
+    assert result.details["refused"] is True
+    assert "explore" in _text(result) and "general" in _text(result)
+    assert llm.calls == 0
+
+
+def test_project_definitions_load_only_for_a_trusted_project(tmp_path: Path) -> None:
+    """R4: a repository's definitions are its own text; they need the user's trust."""
+    from pi_dynamic_workflows.agents import load_agent_definitions
+
+    home = tmp_path / "home"
+    project = tmp_path / "project"
+    _write_agent(home / "agents", "reviewer", "---\ndescription: user one\n---\nUser prompt.")
+    _write_agent(
+        project / ".pi-python" / "agents",
+        "reviewer",
+        "---\ndescription: project one\ntools: [read]\n---\nProject prompt.",
+    )
+    _write_agent(project / ".pi-python" / "agents", "planner", "---\ndescription: p\n---\nPlan.")
+
+    untrusted = load_agent_definitions(str(project), pi_home=home, include_project=False)
+    assert untrusted["reviewer"].description == "user one"
+    assert untrusted["reviewer"].source == "user"
+    assert "planner" not in untrusted
+    assert {"general", "explore"} <= set(untrusted)
+
+    trusted = load_agent_definitions(str(project), pi_home=home, include_project=True)
+    assert trusted["reviewer"].source == "project"
+    assert trusted["reviewer"].tools == ("read",)
+    assert trusted["reviewer"].system_prompt == "Project prompt."
+    assert "planner" in trusted
+
+
+def test_a_bad_definition_is_skipped_and_bad_fields_are_dropped(tmp_path: Path) -> None:
+    from pi_dynamic_workflows.agents import load_agent_definitions
+
+    home = tmp_path / "home"
+    _write_agent(home / "agents", "Bad Name", "---\nname: Bad Name\n---\nx")
+    _write_agent(home / "agents", "broken", "---\nname: [unclosed\n---\nx")
+    _write_agent(home / "agents", "odd", "---\ntier: huge\nmodel: 3\n---\nOdd.")
+
+    found = load_agent_definitions(str(tmp_path), pi_home=home)
+
+    assert "Bad Name" not in found and "broken" not in found
+    assert found["odd"].tier is None and found["odd"].model is None
+    assert found["odd"].notes
+
+
+async def test_a_tools_list_can_only_remove_tools(tmp_path: Path) -> None:
+    """A definition cannot give a sub-agent `task` or `workflow` (depth one), or a new tool."""
+    from pi_dynamic_workflows.agents import load_agent_definitions
+
+    home = tmp_path / "home"
+    _write_agent(
+        home / "agents", "runner", "---\ntools: [bash, task, workflow, web_fetch]\n---\nRun."
+    )
+    definitions = load_agent_definitions(str(tmp_path), pi_home=home)
+    llm = _SubagentLlm()
+    tool = create_task_tool(
+        _executor(llm, tmp_path, _Gate()), cwd=str(tmp_path), definitions=definitions
+    )
+
+    await tool.execute("tc", TaskParams(description="run", prompt="run", agent="runner"))
+
+    assert llm.tool_names == [{"bash"}]
+    assert llm.system_prompts[0].startswith("Run.")
+
+
+async def test_a_definition_model_of_another_provider_is_refused(tmp_path: Path) -> None:
+    """R3: no provider that the user did not configure for the session."""
+    from pi_dynamic_workflows.agents import AgentDefinition
+
+    definitions = {
+        "elsewhere": AgentDefinition(
+            name="elsewhere", description="", source="user", model="other/big-model"
+        ),
+        "same": AgentDefinition(name="same", description="", source="user", model="m2"),
+    }
+    llm = _SubagentLlm()
+    tool = create_task_tool(
+        _executor(llm, tmp_path, _Gate()), cwd=str(tmp_path), definitions=definitions
+    )
+
+    refused = await tool.execute(
+        "tc", TaskParams(description="job", prompt="job", agent="elsewhere")
+    )
+    assert refused.details["refused"] is True
+    assert "provider" in _text(refused)
+    assert llm.calls == 0
+
+    await tool.execute("tc", TaskParams(description="job", prompt="job", agent="same"))
+    assert llm.models == ["mock/m2"]
+
+
+def test_the_guidelines_list_the_definitions(tmp_path: Path) -> None:
+    tool = create_task_tool(_executor(_SubagentLlm(), tmp_path, _Gate()), cwd=str(tmp_path))
+
+    text = "\n".join(tool.prompt_guidelines)
+
+    assert "- explore: Only read" in text
+    assert "- general: All the coding tools" in text
+
+
+# ---------------------------------------------------------------------------
+# Progress (spec section 5.5)
+# ---------------------------------------------------------------------------
+
+
+async def test_each_tool_call_of_the_subagent_sends_one_progress_line(tmp_path: Path) -> None:
+    target = tmp_path / "out.txt"
+    llm = _SubagentLlm(write_path=str(target))
+    tool = create_task_tool(_executor(llm, tmp_path, _Gate()), cwd=str(tmp_path))
+    updates: list[Any] = []
+
+    result = await tool.execute(
+        "tc", TaskParams(description="write", prompt="write"), None, updates.append
+    )
+
+    assert [_text(u) for u in updates] == [f"write {target}"]
+    assert result.details["toolCalls"] == 1
+
+
+def test_a_progress_line_is_short_and_on_one_line() -> None:
+    from pi_dynamic_workflows.task_tool import progress_line
+
+    assert progress_line("bash", {"command": "ls\n  -la"}) == "bash ls -la"
+    long = progress_line("grep", {"pattern": "x" * 200})
+    assert len(long) == len("grep ") + 80 and long.endswith("...")
+    assert progress_line("ls", {}) == "ls {}"
+
+
+async def test_two_tasks_run_at_the_same_time(tmp_path: Path) -> None:
+    """Invariant 2: two `task` calls of one message are independent; neither waits."""
+    started: list[str] = []
+    release = asyncio.Event()
+
+    class _SlowLlm(_SubagentLlm):
+        async def __call__(self, model: Any, context: Any, options: Any = None) -> Any:
+            started.append(context.messages[0].content[0]["text"])
+            if len(started) == 2:
+                release.set()
+            await asyncio.wait_for(release.wait(), timeout=5)
+            return await super().__call__(model, context, options)
+
+    tool = create_task_tool(_executor(_SlowLlm(), tmp_path, _Gate()), cwd=str(tmp_path))
+
+    first, second = await asyncio.gather(
+        tool.execute("a", TaskParams(description="one", prompt="job one")),
+        tool.execute("b", TaskParams(description="two", prompt="job two")),
+    )
+
+    assert sorted(started) == ["job one", "job two"]
+    assert first.details["error"] is None and second.details["error"] is None

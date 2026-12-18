@@ -18,8 +18,8 @@ fans work out across isolated subagents via `agent()`, `parallel()`,
 
 ## The `task` tool
 
-`task(description, prompt, tier?, isolation?)` gives one job to one sub-agent and returns
-its final answer. It is the first part of phase M1 of
+`task(description, prompt, agent?, tier?, isolation?)` gives one job to one sub-agent and
+returns its final answer. It is phase M1 of
 [`docs/specs/2026-12-18-multi-agent-design.md`](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-12-18-multi-agent-design.md).
 It uses the same sub-agent executor as `workflow`:
 
@@ -28,17 +28,48 @@ It uses the same sub-agent executor as `workflow`:
   check gets a refusal: `task` never runs a sub-agent without it (`workflow` only warns).
 - The sub-agent has the coding tools only, so it has no `task` and no `workflow` (depth one).
   It does not see the chat: the `prompt` must hold the whole job.
-- `tier` resolves as in `workflow`. `isolation` needs a git repository and a trusted project.
+- `agent` names a sub-agent definition (below). Without it, `general`.
+- `tier` resolves as in `workflow`, and it wins over the definition's `tier` or `model`.
+  `isolation` needs a git repository and a trusted project.
+- While the sub-agent runs, each of its tool calls gives one line (the tool and its main
+  argument; the last 20 lines) as a partial result, which ACP clients get as standard
+  `tool_call_update` content.
 - A cancel of the turn stops the sub-agent.
 - The answer is cut to the limits of `bash` output (2,000 lines or 50 KB), from the start.
   `details` has `model`, `usage` (the sum over all the sub-agent's assistant messages),
-  `tokensUsed`, `durationMs` and `error`. The usage is not added to the parent message.
+  `tokensUsed`, `durationMs`, `toolCalls`, `agent` and `error`. The usage is not added to
+  the parent message.
 - `task` declares no annotations, as `workflow`: in `ask` mode, and in Auto, the user is
   asked before each `task` call. This is option (b) of decision D2 of the spec, which is
   not decided.
 
-Not built yet: sub-agent definitions (`agent=`), progress lines while the sub-agent runs,
-and `task` in `pi-rust` (so `zypi` with its default engine has no `task`).
+### Sub-agent definitions
+
+A definition is a Markdown file: frontmatter, then the system prompt of the sub-agent.
+
+```markdown
+---
+name: reviewer
+description: Reads a change and lists the bugs it finds.
+tools: [read, grep, find, ls]
+tier: medium        # or model: "<model id>" of the session's provider
+---
+You review code. List each bug with its file and line. Change nothing.
+```
+
+- Built-in: `general` (all the coding tools, the default prompt) and `explore` (only `read`,
+  `grep`, `find`, `ls`, and a prompt that says it can only read).
+- The user's own: `<pi home>/agents/*.md`. They always load.
+- The project's: `.pi-python/agents/*.md`. They load only for a trusted project.
+- On the same name, the project's replaces the user's, which replaces a built-in one.
+- `tools` can only remove tools: a name that is not a coding tool is ignored, so a
+  definition cannot give `task` or `workflow`.
+- `model` may name only the session's provider (`provider/id` or a bare id); another
+  provider is refused, so that a file cannot send the session's key to another vendor.
+- Definitions load when the session starts. A file that cannot be read, or a field of the
+  wrong type, is skipped with a warning in the log.
+
+Not built yet: `task` in `pi-rust` (so `zypi` with its default engine has no `task`).
 
 ## How a script runs
 

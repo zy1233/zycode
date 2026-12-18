@@ -337,6 +337,45 @@ def _build_tools(
     return list(tools_dict.values())
 
 
+def _advisor_for(
+    config: CliConfig,
+    stream_fn: StreamFn,
+    harness_holder: dict[str, AgentHarness | None],
+) -> Any:
+    """The session's ``AdvisorTool``, or ``None`` when ``[advisor]`` names no configured model.
+
+    The advisor is off unless the user configures it: it sends the whole conversation to
+    another model (``pi_agent_cli.advisor``).
+    """
+    choice = config.advisor_choice()
+    if choice is None:
+        return None
+    from pi_agent_cli.advisor import AdvisorSettings, AdvisorTool
+
+    settings = config.advisor
+    model = model_for_choice(
+        choice, reasoning=config.reasoning is not False and settings.thinking != "off"
+    )
+
+    async def snapshot() -> Any:
+        harness = harness_holder.get("harness")
+        if harness is None:
+            raise RuntimeError("the session is not ready")
+        return await harness.snapshot_context_for_btw()
+
+    return AdvisorTool(
+        AdvisorSettings(
+            model=model,
+            get_api_key=api_key_for_choice(choice),
+            thinking_level=settings.thinking,
+            max_calls_per_turn=settings.max_calls_per_turn,
+            timeout_seconds=settings.timeout_seconds,
+        ),
+        stream_fn=stream_fn,
+        snapshot=snapshot,
+    )
+
+
 def _merge_tools_by_name(*groups: Iterable[Any]) -> list[Any]:
     """Union of tool groups keyed by name; a later group wins on a name collision."""
     merged: dict[str, Any] = {}
@@ -404,6 +443,11 @@ async def create_session_harness(
             bash_limits=bash_limits,
         )
     )
+    advisor = _advisor_for(config, stream_fn, harness_holder)
+    if advisor is not None:
+        from pi_agent_cli.advisor import create_advisor_tool
+
+        tools_list = [*tools_list, create_advisor_tool(advisor)]
     resolved_resources = resources or AgentHarnessResources()
     choice = model_choice or config.default_choice()
     level: ThinkingLevel = thinking_level or config.thinking_level
@@ -465,6 +509,8 @@ async def create_session_harness(
         extensions=extensions or [],
     )
     harness_holder["harness"] = harness
+    if advisor is not None:
+        harness.subscribe(advisor.listener)
     harness.bash_limits_for_call = bash_limits
     harness.set_extension_settings("pi-codemode", config.codemode.to_dict())
     harness.set_extension_settings(

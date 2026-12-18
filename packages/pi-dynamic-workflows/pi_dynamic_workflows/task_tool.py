@@ -1,18 +1,23 @@
 """The ``task`` tool: give one job to one sub-agent and get one answer back.
 
-Phase M1 of ``docs/specs/2026-12-18-multi-agent-design.md``, first part. It uses the same
-sub-agent executor as ``workflow`` (``HarnessSubagentExecutor``), so the rules of that
-executor apply as they are: each tool call of the sub-agent goes through the session's gate
-with ``origin.kind = "subagent"``, tier routing uses only the user's providers, and
-``isolation`` needs a trusted project.
+Phase M1 of ``docs/specs/2026-12-18-multi-agent-design.md``. It uses the same sub-agent
+executor as ``workflow`` (``HarnessSubagentExecutor``), so the rules of that executor apply as
+they are: each tool call of the sub-agent goes through the session's gate with
+``origin.kind = "subagent"``, tier routing uses only the user's providers, and ``isolation``
+needs a trusted project.
 
-Not in this part (see the spec): sub-agent definitions (``agent=``, section 5.3), progress
-lines in ``tool_call_update`` (5.5), the ``pi-rust`` port (section 9).
+``agent`` names a sub-agent definition (``agents.py``, spec section 5.3). While the sub-agent
+runs, the tool sends one short line for each of its tool calls as a partial result, which the
+ACP layer sends as standard ``tool_call_update`` content (section 5.5).
+
+Not done (see the spec): the ``pi-rust`` port (section 9).
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -24,6 +29,7 @@ from pi_agent_core.coding_tools.truncate import (
     truncate_head,
 )
 from pi_agent_core.types import AgentToolResult
+from pi_dynamic_workflows.agents import BUILTIN_AGENTS, AgentDefinition
 from pi_dynamic_workflows.runtime import SubagentExecutor, UnavailableSubagentExecutor
 from pi_dynamic_workflows.workflow_tool import _abortable, _Aborted
 
@@ -51,11 +57,18 @@ class TaskParams(BaseModel):
             "every fact, path and constraint it needs, and say what its answer must contain."
         ),
     )
+    agent: str | None = Field(
+        default=None,
+        description=(
+            "The name of a sub-agent definition (see the list in the guidelines). Leave it out "
+            "for `general`, which has all the coding tools."
+        ),
+    )
     tier: Literal["small", "medium", "big"] | None = Field(
         default=None,
         description=(
             "Cost tier of the sub-agent's model, as in `workflow`. Leave it out to use the "
-            "session's model."
+            "tier or model of the definition, or else the session's model."
         ),
     )
     isolation: bool = Field(
@@ -109,11 +122,65 @@ def _cut(text: str) -> tuple[str, dict[str, Any] | None]:
     return cut.content + note, {k: v for k, v in cut.to_dict().items() if k != "content"}
 
 
+# The partial result shows the last lines only: a long run would otherwise send a long list
+# again for each new call.
+MAX_PROGRESS_LINES = 20
+_PROGRESS_ARG_KEYS = ("command", "path", "pattern", "file_path", "query", "url")
+_MAX_PROGRESS_ARG_CHARS = 80
+
+
+def progress_line(tool_name: str, args: Any) -> str:
+    """One short line for one tool call of a sub-agent: its name and its main argument."""
+    summary = ""
+    if isinstance(args, Mapping):
+        for key in _PROGRESS_ARG_KEYS:
+            value = args.get(key)
+            if isinstance(value, str) and value.strip():
+                summary = value.strip()
+                break
+        else:
+            with contextlib.suppress(TypeError, ValueError):
+                summary = json.dumps(dict(args), ensure_ascii=False, default=str)
+    summary = " ".join(summary.split())
+    if len(summary) > _MAX_PROGRESS_ARG_CHARS:
+        summary = summary[: _MAX_PROGRESS_ARG_CHARS - 3] + "..."
+    return f"{tool_name} {summary}".rstrip()
+
+
+def _model_refusal(model: str, executor: Any) -> str | None:
+    """Rule R3: a definition's ``model`` may name only the session's provider (or no provider).
+
+    Tiers are resolved with the rules of ``workflow``. A ``model`` in a definition file is text
+    that the user or a project wrote, and the executor would send another provider the
+    session's credentials, so a provider other than the session's is refused.
+    """
+    provider, sep, _ = model.partition("/")
+    if not sep:
+        return None
+    parent = getattr(executor, "parent_provider", None)
+    if isinstance(parent, str) and provider.casefold() == parent.casefold():
+        return None
+    return (
+        f"The task was not run: the sub-agent definition names the model {model!r}, whose "
+        f"provider is not the session's provider ({parent or 'unknown'}). A sub-agent uses only "
+        "the session's provider; give a model id without a provider, or a tier."
+    )
+
+
+def _agents_guideline(definitions: Mapping[str, AgentDefinition]) -> str:
+    lines = ["Sub-agent definitions for the `agent` parameter of `task`:"]
+    for definition in sorted(definitions.values(), key=lambda d: d.name):
+        description = " ".join(definition.description.split())[:200]
+        lines.append(f"- {definition.name}: {description}".rstrip(": "))
+    return "\n".join(lines)
+
+
 def _make_task_execute(
     executor: SubagentExecutor,
     *,
     cwd: str,
     project_trusted: bool,
+    definitions: Mapping[str, AgentDefinition],
 ) -> Any:
     async def task_execute(
         tool_call_id: str,
@@ -134,6 +201,48 @@ def _make_task_execute(
                 "check for the sub-agent's tool calls, and a sub-agent does not run without one."
             )
 
+        agent_name = params.agent or "general"
+        definition = definitions.get(agent_name)
+        if definition is None:
+            names = ", ".join(sorted(definitions))
+            return _refusal(
+                f"The task was not run: there is no sub-agent definition {agent_name!r}. "
+                f"The definitions are: {names}.",
+                agent=agent_name,
+            )
+        tier = params.tier or (None if definition.model else definition.tier)
+        model = None if params.tier else definition.model
+        if model is not None:
+            refusal = _model_refusal(model, executor)
+            if refusal is not None:
+                return _refusal(refusal, agent=agent_name)
+
+        run_options: dict[str, Any] = {"tier": tier, "label": params.description}
+        if model is not None:
+            run_options["model"] = model
+        if definition.tools is not None:
+            run_options["tools"] = definition.tools
+        if definition.system_prompt is not None:
+            run_options["system_prompt"] = definition.system_prompt
+        progress: list[str] = []
+        if on_update is not None:
+
+            def on_tool_start(tool_name: str, args: Any) -> None:
+                progress.append(progress_line(tool_name, args))
+                shown = progress[-MAX_PROGRESS_LINES:]
+                hidden = len(progress) - len(shown)
+                text = "\n".join(shown)
+                if hidden:
+                    text = f"[{hidden} earlier tool calls]\n{text}"
+                on_update(
+                    AgentToolResult(
+                        content=[{"type": "text", "text": text}],
+                        details={"description": params.description, "toolCalls": len(progress)},
+                    )
+                )
+
+            run_options["on_tool_start"] = on_tool_start
+
         run_executor: Any = executor
         worktrees = None
         if params.isolation:
@@ -153,9 +262,7 @@ def _make_task_execute(
 
         try:
             result = await _abortable(
-                lambda: run_executor.run_agent(
-                    params.prompt, tier=params.tier, label=params.description
-                ),
+                lambda: run_executor.run_agent(params.prompt, **run_options),
                 signal,
             )
         except _Aborted:
@@ -173,8 +280,10 @@ def _make_task_execute(
 
         details: dict[str, Any] = {
             "description": params.description,
-            "tier": params.tier,
+            "agent": agent_name,
+            "tier": tier,
             "model": result.model,
+            "toolCalls": len(progress) if on_update is not None else None,
             "usage": result.usage,
             "tokensUsed": result.tokens_used,
             "durationMs": round(result.duration_ms),
@@ -200,12 +309,17 @@ def create_task_tool(
     cwd: str = ".",
     *,
     project_trusted: bool = False,
+    definitions: Mapping[str, AgentDefinition] | None = None,
 ) -> Any:
     """Return the ToolDefinition of ``task``.
 
     ``project_trusted`` must be ``True`` for ``isolation``; any other value refuses it.
+    *definitions* are the sub-agent definitions (``agents.load_agent_definitions``); without
+    them, only the built-in ones.
     """
     from pi_agent_core.extensions.types import ToolDefinition
+
+    agents = dict(definitions) if definitions is not None else dict(BUILTIN_AGENTS)
 
     return ToolDefinition(
         name="task",
@@ -214,10 +328,12 @@ def create_task_tool(
             "tools. Returns the sub-agent's final answer."
         ),
         parameters=TaskParams,
-        execute=_make_task_execute(executor, cwd=cwd, project_trusted=project_trusted is True),
+        execute=_make_task_execute(
+            executor, cwd=cwd, project_trusted=project_trusted is True, definitions=agents
+        ),
         label="Task",
         prompt_snippet="Give one self-contained job to a sub-agent and get its answer back",
-        prompt_guidelines=[TASK_GUIDELINE],
+        prompt_guidelines=[TASK_GUIDELINE, _agents_guideline(agents)],
         # No ``annotations`` (option (b) of spec decision D2, which the user has not made):
         # the sub-agent can write files and run commands, so in ``ask`` mode the user is
         # asked before each ``task`` call, and Auto asks too (an undeclared tool). Each

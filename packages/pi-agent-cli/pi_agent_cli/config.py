@@ -278,6 +278,29 @@ class BtwConfig:
     notes: tuple[str, ...] = ()
 
 
+DEFAULT_ADVISOR_MAX_CALLS_PER_TURN = 3
+MAX_ADVISOR_MAX_CALLS_PER_TURN = 20
+DEFAULT_ADVISOR_TIMEOUT_SECONDS = 120.0
+
+
+@dataclass(frozen=True)
+class AdvisorConfig:
+    """The ``[advisor]`` table of ``agent.toml``: the ``advisor`` tool.
+
+    The tool exists only when ``model`` names a model of ``[model]`` or ``[[models]]``: it
+    sends the whole conversation to that model. Empty (the default) means no tool.
+    ``max_calls_per_turn`` counts the calls from a prompt of the user to the agent's answer.
+    ``thinking`` is the advisor's own thinking level; it reaches the provider only when the
+    model can reason (``reasoning``).
+    """
+
+    model: str = ""
+    thinking: ThinkingLevel = "off"
+    max_calls_per_turn: int = DEFAULT_ADVISOR_MAX_CALLS_PER_TURN
+    timeout_seconds: float = DEFAULT_ADVISOR_TIMEOUT_SECONDS
+    notes: tuple[str, ...] = ()
+
+
 ComputerUsePermissionMode = Literal["standard", "bounded"]
 ComputerUseExposure = Literal["curated", "deferred", "all"]
 _VALID_COMPUTER_USE_PERMISSION_MODES: set[str] = {"standard", "bounded"}
@@ -399,6 +422,7 @@ class CliConfig:
     auto: AutoConfig = field(default_factory=AutoConfig)
     codemode: CodemodeConfig = field(default_factory=CodemodeConfig)
     btw: BtwConfig = field(default_factory=BtwConfig)
+    advisor: AdvisorConfig = field(default_factory=AdvisorConfig)
     computer_use: ComputerUseConfig = field(default_factory=ComputerUseConfig)
 
     @property
@@ -468,6 +492,18 @@ class CliConfig:
         step has no model to ask, and every call that needs a judge asks (``model.no_model``)."""
         wanted = self.auto.model
         return bool(wanted) and all(choice.id != wanted for choice in self.model_choices())
+
+    def advisor_choice(self) -> ModelChoice | None:
+        """The model of the ``advisor`` tool, or ``None`` when there is no tool: no
+        ``[advisor] model``, or one that no ``[model]`` or ``[[models]]`` entry has (rule R3 of
+        the multi-agent spec: the advisor uses only a provider that the user configured)."""
+        wanted = self.advisor.model
+        if not wanted:
+            return None
+        for choice in self.model_choices():
+            if choice.id == wanted:
+                return choice
+        return None
 
     def btw_model_is_unknown(self) -> bool:
         """``[btw] model`` names an id that no ``[model]`` or ``[[models]]`` entry has. Empty
@@ -823,6 +859,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     btw = _btw_config(data.get("btw"))
     if btw.notes:
         auto = replace(auto, notes=(*auto.notes, *btw.notes))
+    advisor = _advisor_config(data.get("advisor"))
+    if advisor.notes:
+        auto = replace(auto, notes=(*auto.notes, *advisor.notes))
     computer_use = _computer_use_config(data.get("computer_use"))
     if computer_use.notes:
         auto = replace(auto, notes=(*auto.notes, *computer_use.notes))
@@ -863,6 +902,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         auto=auto,
         codemode=codemode,
         btw=btw,
+        advisor=advisor,
         computer_use=computer_use,
     )
     if config.auto_model_is_unknown():
@@ -872,6 +912,16 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
             "rules cannot prove."
         )
         config = replace(config, auto=replace(config.auto, notes=(*config.auto.notes, note)))
+    if config.advisor.model and config.advisor_choice() is None:
+        note = (
+            f'model in [advisor] is "{advisor.model}", which is not the id of a model in '
+            "[model] or [[models]]. The advisor tool is off."
+        )
+        config = replace(
+            config,
+            advisor=replace(config.advisor, notes=(*config.advisor.notes, note)),
+            auto=replace(config.auto, notes=(*config.auto.notes, note)),
+        )
     if config.btw_model_is_unknown():
         note = (
             f'model in [btw] is "{btw.model}", which is not the id of a model in [model] or '
@@ -1179,6 +1229,82 @@ def _btw_config(value: object) -> BtwConfig:
     return BtwConfig(
         model=model,
         thinking=thinking,
+        timeout_seconds=timeout_seconds,
+        notes=tuple(notes),
+    )
+
+
+_ADVISOR_KEYS = frozenset({"model", "thinking", "max_calls_per_turn", "timeout_seconds"})
+
+
+def _advisor_config(value: object) -> AdvisorConfig:
+    """The ``[advisor]`` table. Invalid entries fall back to defaults and record ``notes``."""
+    if value is None:
+        return AdvisorConfig()
+    if not isinstance(value, dict):
+        return AdvisorConfig(notes=("advisor in agent.toml is not a table, and it is ignored.",))
+    notes: list[str] = []
+    for key in value:
+        if key not in _ADVISOR_KEYS:
+            notes.append(f'The key "{key}" in [advisor] is not known, and it is ignored.')
+
+    model = ""
+    raw_model = value.get("model")
+    if raw_model is not None:
+        if isinstance(raw_model, str):
+            model = raw_model.strip()
+        else:
+            notes.append("model in [advisor] must be a string. The advisor tool is off.")
+
+    thinking: ThinkingLevel = "off"
+    raw_thinking = value.get("thinking")
+    if raw_thinking is not None:
+        normalized = raw_thinking.strip().lower() if isinstance(raw_thinking, str) else ""
+        if normalized in _VALID_THINKING:
+            thinking = normalized  # type: ignore[assignment]
+        else:
+            notes.append(
+                "thinking in [advisor] must be one of "
+                + ", ".join(f'"{level}"' for level in _THINKING_LEVELS)
+                + '. The advisor uses "off".'
+            )
+
+    max_calls = DEFAULT_ADVISOR_MAX_CALLS_PER_TURN
+    raw_max = value.get("max_calls_per_turn")
+    if raw_max is not None:
+        if (
+            isinstance(raw_max, int)
+            and not isinstance(raw_max, bool)
+            and 1 <= raw_max <= MAX_ADVISOR_MAX_CALLS_PER_TURN
+        ):
+            max_calls = raw_max
+        else:
+            notes.append(
+                f"max_calls_per_turn in [advisor] must be a whole number from 1 to "
+                f"{MAX_ADVISOR_MAX_CALLS_PER_TURN}. The agent uses "
+                f"{DEFAULT_ADVISOR_MAX_CALLS_PER_TURN}."
+            )
+
+    timeout_seconds = DEFAULT_ADVISOR_TIMEOUT_SECONDS
+    raw_timeout = value.get("timeout_seconds")
+    if raw_timeout is not None:
+        if (
+            isinstance(raw_timeout, (int, float))
+            and not isinstance(raw_timeout, bool)
+            and MIN_BTW_TIMEOUT_SECONDS <= float(raw_timeout) <= MAX_BTW_TIMEOUT_SECONDS
+        ):
+            timeout_seconds = float(raw_timeout)
+        else:
+            notes.append(
+                f"timeout_seconds in [advisor] must be a number from "
+                f"{int(MIN_BTW_TIMEOUT_SECONDS)} to {int(MAX_BTW_TIMEOUT_SECONDS)}. "
+                f"The agent uses {DEFAULT_ADVISOR_TIMEOUT_SECONDS:g} seconds."
+            )
+
+    return AdvisorConfig(
+        model=model,
+        thinking=thinking,
+        max_calls_per_turn=max_calls,
         timeout_seconds=timeout_seconds,
         notes=tuple(notes),
     )

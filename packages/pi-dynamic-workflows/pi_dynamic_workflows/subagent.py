@@ -9,6 +9,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from pi_dynamic_workflows.model_routing import resolve_tier
@@ -105,6 +106,18 @@ class _UsageTotal:
         return {**self.fields, "costTotal": self.cost_total}
 
 
+def _tool_start_listener(callback: Callable[[str, Any], None]) -> Callable[..., None]:
+    def listener(event: Any, _signal: Any = None) -> None:
+        if getattr(event, "type", None) != "tool_execution_start":
+            return
+        try:
+            callback(str(getattr(event, "tool_name", "")), getattr(event, "args", None))
+        except Exception:
+            logger.warning("on_tool_start callback failed", exc_info=True)
+
+    return listener
+
+
 def _model_name(model: Any) -> str:
     return f"{getattr(model, 'provider', '')}/{getattr(model, 'model_id', '')}"
 
@@ -165,6 +178,12 @@ class HarnessSubagentExecutor(SubagentExecutor):
         return derived
 
     @property
+    def parent_provider(self) -> str | None:
+        """The provider of the session's model, which a sub-agent's model may share."""
+        provider = getattr(self._parent_model, "provider", None)
+        return str(provider) if provider is not None else None
+
+    @property
     def gated(self) -> bool:
         """Whether each tool call of a sub-agent goes through the session's gate."""
         return self._tool_call_gate is not None
@@ -212,7 +231,18 @@ class HarnessSubagentExecutor(SubagentExecutor):
         timeout_ms: float | None = None,
         schema: dict[str, Any] | None = None,
         cwd: str | None = None,
+        tools: Sequence[str] | None = None,
+        system_prompt: str | None = None,
+        on_tool_start: Callable[[str, Any], None] | None = None,
     ) -> AgentResult:
+        """Run one sub-agent to the end of its prompt.
+
+        *tools* keeps only the coding tools of these names (a name that is not one of them is
+        ignored: the list can only remove tools). *system_prompt* replaces the default system
+        prompt of the sub-agent's harness. *on_tool_start* is called with the name and the
+        arguments of each tool call of the sub-agent, as it starts; an error in it is logged
+        and does not stop the run.
+        """
         start = time.monotonic()
         effective_model = self._resolve_model(tier, model)
         # Whoever calls this (the runtime does its own check first), the directory a
@@ -245,6 +275,9 @@ class HarnessSubagentExecutor(SubagentExecutor):
                 timeout_ms=timeout_ms,
                 schema=schema,
                 start=start,
+                tools=tools,
+                system_prompt=system_prompt,
+                on_tool_start=on_tool_start,
             )
         finally:
             # The worktree this call created goes with the call, whatever ended it: an
@@ -264,6 +297,9 @@ class HarnessSubagentExecutor(SubagentExecutor):
         timeout_ms: float | None,
         schema: dict[str, Any] | None,
         start: float,
+        tools: Sequence[str] | None = None,
+        system_prompt: str | None = None,
+        on_tool_start: Callable[[str, Any], None] | None = None,
     ) -> AgentResult:
         """One sub-agent run in *effective_cwd* (the worktree, when *wt_path* is set)."""
         from pi_agent_core.coding_tools import create_all_tools, create_bash_tool
@@ -284,7 +320,9 @@ class HarnessSubagentExecutor(SubagentExecutor):
                 return limits_for_call(f"{run_id}:{tool_call_id}")
 
             tools_by_name["bash"] = create_bash_tool(effective_cwd, limits_for_call=limits_for_run)
-        tools = list(tools_by_name.values())
+        if tools is not None:
+            allowed = set(tools)
+            tools_by_name = {name: t for name, t in tools_by_name.items() if name in allowed}
 
         harness = AgentHarness(
             session=session,
@@ -292,10 +330,13 @@ class HarnessSubagentExecutor(SubagentExecutor):
             stream_fn=self._stream_fn,
             get_api_key=self._get_api_key,
             env=env,
-            tools=tools,
+            tools=list(tools_by_name.values()),
+            system_prompt=system_prompt,
         )
         total = _UsageTotal()
         harness.subscribe(total.listener)
+        if on_tool_start is not None:
+            harness.subscribe(_tool_start_listener(on_tool_start))
         model_name = _model_name(effective_model)
         if self._tool_call_gate is not None:
             harness.on("tool_call", self._tool_call_hook(effective_cwd, label, run_id))
