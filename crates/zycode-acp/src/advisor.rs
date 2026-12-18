@@ -197,12 +197,24 @@ impl AgentTool for AdvisorTool {
         let model_name = advisor_model_name(&settings.model);
         let limit = settings.max_calls_per_turn;
         // Counted before the first await, so parallel calls cannot pass the limit.
-        let counted = self
-            .calls_this_turn
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < limit).then_some(n + 1)
-            });
-        let Ok(previous) = counted else {
+        // A plain compare-exchange loop: `fetch_update` is deprecated on new
+        // toolchains and `try_update` is missing on older ones.
+        let mut seen = self.calls_this_turn.load(Ordering::SeqCst);
+        let counted = loop {
+            if seen >= limit {
+                break None;
+            }
+            match self.calls_this_turn.compare_exchange_weak(
+                seen,
+                seen + 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
+                Ok(previous) => break Some(previous),
+                Err(now) => seen = now,
+            }
+        };
+        let Some(previous) = counted else {
             return Ok(ToolResult::text(format!(
                 "The advisor was not asked: this turn already has {limit} advisor calls, the limit of [advisor] max_calls_per_turn. Go on without it."
             ))
