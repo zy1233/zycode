@@ -3100,6 +3100,39 @@ impl LoopHooks for TurnHooks {
         };
         self.agent.gate_call(&self.state, call, signal).await
     }
+
+    /// Post-edit checks (rule U1, `make_post_edit_hook` of `pi-python`): after a successful
+    /// `edit` or `write`, the commands of `[post_edit_checks]` whose glob matches the file run
+    /// in the project, only when it is trusted (Invariant 9); a failure is added to the result.
+    async fn after_tool_call(
+        &self,
+        ctx: zycode_core::agent_loop::AfterToolCallContext<'_>,
+        signal: &CancellationToken,
+    ) -> Result<Option<zycode_core::agent_loop::AfterToolCallResult>, String> {
+        if ctx.is_error || !crate::post_edit::EDIT_TOOLS.contains(&ctx.tool_call.name.as_str()) {
+            return Ok(None);
+        }
+        let Some(path) = ctx.args.get("path").and_then(Value::as_str) else {
+            return Ok(None);
+        };
+        let checks = self.agent.config().post_edit_checks;
+        if path.is_empty() || !checks.active() || !self.state.trust.trusted() {
+            return Ok(None);
+        }
+        let Some(text) =
+            crate::post_edit::run_post_edit_checks(&checks, &self.state.cwd, path, signal).await
+        else {
+            return Ok(None);
+        };
+        let mut content = ctx.result.content.clone();
+        content.push(zycode_core::messages::ContentBlock::text(format!(
+            "\n\n{text}"
+        )));
+        Ok(Some(zycode_core::agent_loop::AfterToolCallResult {
+            content: Some(content),
+            ..Default::default()
+        }))
+    }
 }
 
 /// One tool call for the session's permission check: a call of the session, or of a `task`

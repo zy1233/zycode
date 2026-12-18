@@ -230,6 +230,23 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # thinking = "off"           # "off" (default, fastest) | "inherit" (match session thinking_level)
 # timeout_seconds = 120      # per-question timeout in seconds (5 to 600)
 
+[post_edit_checks]
+# Commands that run after a successful `edit` or `write` of a file that their glob matches
+# (both engines). A failing command adds its output to the tool result, so the model sees it at
+# once; a passing command adds nothing. `{file}` is the file's path, relative to the project
+# folder and quoted for the shell. The commands run with the `bash` tool's shell in the project
+# folder, so they run only in a trusted project (`trusted_projects`, a saved "yes", or
+# `default_project_trust = "always"` in [extensions]). Off by default.
+# enabled = false
+# timeout_seconds = 60       # per command (1 to 600); a command that takes longer is stopped
+# max_output_bytes = 4096    # the start of a failing command's output that is kept (256 to 65536)
+# [[post_edit_checks.commands]]
+# files = "*.py"             # a glob as in the `find` tool: without `/` it matches the file name
+# command = "ruff check {file}"
+# [[post_edit_checks.commands]]
+# files = "*.rs"
+# command = "rustfmt --check {file}"
+
 [computer_use]
 # Background desktop automation via `cua-driver` (`pi-computer-use-py`).
 # Read from this home file only, never from a config inside the project.

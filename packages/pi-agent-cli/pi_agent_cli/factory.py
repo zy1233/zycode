@@ -26,6 +26,7 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.create_harness import build_coding_agent_harness_system_prompt
 from pi_agent_cli.extension_trust import ProjectTrust, project_extensions_trusted
+from pi_agent_cli.post_edit_checks import make_post_edit_hook
 from pi_agent_cli.prompt_options import load_system_prompt_options
 from pi_agent_core.coding_tools import create_all_tools
 from pi_agent_core.coding_tools.bash import BashLimits, create_bash_tool
@@ -528,4 +529,16 @@ async def create_session_harness(
         harness.on("tool_call", on_tool_call)
     if on_tool_result is not None:
         harness.on("tool_result", on_tool_result)
+    if config.post_edit_checks.active:
+        # Registered last, so its result is the one that the harness keeps (``_emit_hook``).
+        # The checks run commands in the project: only in a trusted project (Invariant 9).
+        def checks_trusted() -> bool:
+            if trust is not None:
+                return trust.trusted
+            return project_extensions_trusted(config, cwd_s)
+
+        harness.on(
+            "tool_result",
+            make_post_edit_hook(config.post_edit_checks, cwd_s, checks_trusted),
+        )
     return harness

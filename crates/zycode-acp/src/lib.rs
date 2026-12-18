@@ -9,6 +9,7 @@ pub mod config;
 pub mod context_usage;
 pub mod git_context;
 pub mod goal;
+pub mod post_edit;
 pub mod projection;
 pub mod rpc;
 pub mod service;

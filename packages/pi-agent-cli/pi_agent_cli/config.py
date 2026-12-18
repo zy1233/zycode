@@ -15,6 +15,16 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, get_args
 
+from pi_agent_cli.post_edit_checks import (
+    DEFAULT_POST_EDIT_MAX_OUTPUT_BYTES,
+    DEFAULT_POST_EDIT_TIMEOUT_SECONDS,
+    MAX_POST_EDIT_MAX_OUTPUT_BYTES,
+    MAX_POST_EDIT_TIMEOUT_SECONDS,
+    MIN_POST_EDIT_MAX_OUTPUT_BYTES,
+    MIN_POST_EDIT_TIMEOUT_SECONDS,
+    PostEditCheck,
+    PostEditChecksConfig,
+)
 from pi_agent_core.coding_tools.bash import MAX_TIMEOUT_SECONDS
 from pi_agent_core.home import pi_home
 from pi_agent_core.types import ThinkingFormat, ThinkingLevel
@@ -426,6 +436,8 @@ class CliConfig:
     codemode: CodemodeConfig = field(default_factory=CodemodeConfig)
     btw: BtwConfig = field(default_factory=BtwConfig)
     advisor: AdvisorConfig = field(default_factory=AdvisorConfig)
+    # ``[post_edit_checks]``: commands that run after ``edit`` and ``write`` (rule U1; off).
+    post_edit_checks: PostEditChecksConfig = field(default_factory=PostEditChecksConfig)
     computer_use: ComputerUseConfig = field(default_factory=ComputerUseConfig)
 
     @property
@@ -865,6 +877,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     advisor = _advisor_config(data.get("advisor"))
     if advisor.notes:
         auto = replace(auto, notes=(*auto.notes, *advisor.notes))
+    post_edit_checks = _post_edit_checks_config(data.get("post_edit_checks"))
+    if post_edit_checks.notes:
+        auto = replace(auto, notes=(*auto.notes, *post_edit_checks.notes))
     computer_use = _computer_use_config(data.get("computer_use"))
     if computer_use.notes:
         auto = replace(auto, notes=(*auto.notes, *computer_use.notes))
@@ -907,6 +922,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         codemode=codemode,
         btw=btw,
         advisor=advisor,
+        post_edit_checks=post_edit_checks,
         computer_use=computer_use,
     )
     if config.auto_model_is_unknown():
@@ -1310,6 +1326,97 @@ def _advisor_config(value: object) -> AdvisorConfig:
         thinking=thinking,
         max_calls_per_turn=max_calls,
         timeout_seconds=timeout_seconds,
+        notes=tuple(notes),
+    )
+
+
+_POST_EDIT_CHECKS_KEYS = frozenset({"enabled", "commands", "timeout_seconds", "max_output_bytes"})
+
+
+def _post_edit_checks_config(value: object) -> PostEditChecksConfig:
+    """The ``[post_edit_checks]`` table. Invalid entries fall back to defaults and record
+    ``notes``; ``pi-rust`` reads it with the same notes (``read_post_edit_checks``)."""
+    if value is None:
+        return PostEditChecksConfig()
+    if not isinstance(value, dict):
+        return PostEditChecksConfig(
+            notes=("post_edit_checks in agent.toml is not a table, and it is ignored.",)
+        )
+    notes: list[str] = []
+    for key in value:
+        if key not in _POST_EDIT_CHECKS_KEYS:
+            notes.append(f'The key "{key}" in [post_edit_checks] is not known, and it is ignored.')
+
+    enabled = False
+    raw_enabled = value.get("enabled")
+    if raw_enabled is not None:
+        if isinstance(raw_enabled, bool):
+            enabled = raw_enabled
+        else:
+            notes.append("enabled in [post_edit_checks] must be true or false. The checks are off.")
+
+    commands: list[PostEditCheck] = []
+    raw_commands = value.get("commands")
+    if raw_commands is not None:
+        if not isinstance(raw_commands, list):
+            notes.append(
+                "commands in [post_edit_checks] must be a list of tables "
+                "([[post_edit_checks.commands]]), and it is ignored."
+            )
+            raw_commands = []
+        for number, entry in enumerate(raw_commands, start=1):
+            files = entry.get("files") if isinstance(entry, dict) else None
+            command = entry.get("command") if isinstance(entry, dict) else None
+            if (
+                isinstance(files, str)
+                and files.strip()
+                and isinstance(command, str)
+                and command.strip()
+            ):
+                commands.append(PostEditCheck(files=files.strip(), command=command.strip()))
+            else:
+                notes.append(
+                    f"Entry {number} of [[post_edit_checks.commands]] needs the strings files "
+                    "and command, and it is ignored."
+                )
+
+    timeout_seconds = DEFAULT_POST_EDIT_TIMEOUT_SECONDS
+    raw_timeout = value.get("timeout_seconds")
+    if raw_timeout is not None:
+        if (
+            isinstance(raw_timeout, (int, float))
+            and not isinstance(raw_timeout, bool)
+            and MIN_POST_EDIT_TIMEOUT_SECONDS <= float(raw_timeout) <= MAX_POST_EDIT_TIMEOUT_SECONDS
+        ):
+            timeout_seconds = float(raw_timeout)
+        else:
+            notes.append(
+                f"timeout_seconds in [post_edit_checks] must be a number from "
+                f"{int(MIN_POST_EDIT_TIMEOUT_SECONDS)} to {int(MAX_POST_EDIT_TIMEOUT_SECONDS)}. "
+                f"The agent uses {DEFAULT_POST_EDIT_TIMEOUT_SECONDS:g} seconds."
+            )
+
+    max_output_bytes = DEFAULT_POST_EDIT_MAX_OUTPUT_BYTES
+    raw_max = value.get("max_output_bytes")
+    if raw_max is not None:
+        if (
+            isinstance(raw_max, int)
+            and not isinstance(raw_max, bool)
+            and MIN_POST_EDIT_MAX_OUTPUT_BYTES <= raw_max <= MAX_POST_EDIT_MAX_OUTPUT_BYTES
+        ):
+            max_output_bytes = raw_max
+        else:
+            notes.append(
+                f"max_output_bytes in [post_edit_checks] must be a whole number from "
+                f"{MIN_POST_EDIT_MAX_OUTPUT_BYTES} to {MAX_POST_EDIT_MAX_OUTPUT_BYTES}. "
+                f"The agent uses {DEFAULT_POST_EDIT_MAX_OUTPUT_BYTES}."
+            )
+
+    return PostEditChecksConfig(
+        enabled=enabled,
+        commands=tuple(commands),
+        timeout_seconds=timeout_seconds,
+        max_output_bytes=max_output_bytes,
         notes=tuple(notes),
     )
 

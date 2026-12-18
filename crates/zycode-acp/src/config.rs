@@ -160,6 +160,9 @@ pub struct AgentConfig {
     /// `[advisor]`: the `advisor` tool (multi-agent spec, phase M2). Off unless `model` names a
     /// configured model.
     pub advisor: AdvisorConfig,
+    /// `[post_edit_checks]`: commands that run after `edit` and `write` (rule U1). Off by
+    /// default.
+    pub post_edit_checks: PostEditChecksConfig,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
 }
@@ -556,6 +559,136 @@ fn read_advisor(value: Option<&Toml>, notes: &mut Vec<String>) -> AdvisorConfig 
                 "timeout_seconds in [advisor] must be a number from {} to {}. The agent uses {} seconds.",
                 MIN_BTW_TIMEOUT_SECONDS as i64, MAX_BTW_TIMEOUT_SECONDS as i64,
                 DEFAULT_ADVISOR_TIMEOUT_SECONDS as i64
+            )),
+        }
+    }
+    config
+}
+
+/// One entry of `[[post_edit_checks.commands]]`: a file glob and a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostEditCheck {
+    pub files: String,
+    pub command: String,
+}
+
+/// `[post_edit_checks]` of `agent.toml` (`PostEditChecksConfig` of `pi-python`; rule U1).
+/// Off by default; see [`crate::post_edit`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PostEditChecksConfig {
+    pub enabled: bool,
+    pub commands: Vec<PostEditCheck>,
+    pub timeout_seconds: f64,
+    pub max_output_bytes: usize,
+}
+
+pub const DEFAULT_POST_EDIT_TIMEOUT_SECONDS: f64 = 60.0;
+pub const MIN_POST_EDIT_TIMEOUT_SECONDS: f64 = 1.0;
+pub const MAX_POST_EDIT_TIMEOUT_SECONDS: f64 = 600.0;
+pub const DEFAULT_POST_EDIT_MAX_OUTPUT_BYTES: usize = 4096;
+pub const MIN_POST_EDIT_MAX_OUTPUT_BYTES: usize = 256;
+pub const MAX_POST_EDIT_MAX_OUTPUT_BYTES: usize = 65536;
+
+impl Default for PostEditChecksConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            commands: Vec::new(),
+            timeout_seconds: DEFAULT_POST_EDIT_TIMEOUT_SECONDS,
+            max_output_bytes: DEFAULT_POST_EDIT_MAX_OUTPUT_BYTES,
+        }
+    }
+}
+
+impl PostEditChecksConfig {
+    /// On, with at least one command.
+    pub fn active(&self) -> bool {
+        self.enabled && !self.commands.is_empty()
+    }
+}
+
+/// `_post_edit_checks_config`: an entry that is not valid falls back to the default and
+/// leaves a note.
+fn read_post_edit_checks(value: Option<&Toml>, notes: &mut Vec<String>) -> PostEditChecksConfig {
+    let mut config = PostEditChecksConfig::default();
+    let table = match value {
+        None => return config,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("post_edit_checks in agent.toml is not a table, and it is ignored.".into());
+            return config;
+        }
+    };
+    for key in table.keys() {
+        if !["enabled", "commands", "timeout_seconds", "max_output_bytes"].contains(&key.as_str()) {
+            notes.push(format!(
+                "The key \"{key}\" in [post_edit_checks] is not known, and it is ignored."
+            ));
+        }
+    }
+    match table.get("enabled") {
+        None => {}
+        Some(Toml::Boolean(b)) => config.enabled = *b,
+        Some(_) => notes.push(
+            "enabled in [post_edit_checks] must be true or false. The checks are off.".into(),
+        ),
+    }
+    match table.get("commands") {
+        None => {}
+        Some(Toml::Array(entries)) => {
+            for (number, entry) in entries.iter().enumerate() {
+                let field = |name: &str| {
+                    entry
+                        .get(name)
+                        .and_then(Toml::as_str)
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                };
+                match (field("files"), field("command")) {
+                    (Some(files), Some(command)) => config.commands.push(PostEditCheck {
+                        files: files.to_string(),
+                        command: command.to_string(),
+                    }),
+                    _ => notes.push(format!(
+                        "Entry {} of [[post_edit_checks.commands]] needs the strings files and command, and it is ignored.",
+                        number + 1
+                    )),
+                }
+            }
+        }
+        Some(_) => notes.push(
+            "commands in [post_edit_checks] must be a list of tables ([[post_edit_checks.commands]]), and it is ignored."
+                .into(),
+        ),
+    }
+    if let Some(raw) = table.get("timeout_seconds") {
+        let seconds = match raw {
+            Toml::Integer(n) => Some(*n as f64),
+            Toml::Float(f) => Some(*f),
+            _ => None,
+        };
+        match seconds {
+            Some(s) if (MIN_POST_EDIT_TIMEOUT_SECONDS..=MAX_POST_EDIT_TIMEOUT_SECONDS).contains(&s) => {
+                config.timeout_seconds = s
+            }
+            _ => notes.push(format!(
+                "timeout_seconds in [post_edit_checks] must be a number from {} to {}. The agent uses {} seconds.",
+                MIN_POST_EDIT_TIMEOUT_SECONDS as i64,
+                MAX_POST_EDIT_TIMEOUT_SECONDS as i64,
+                DEFAULT_POST_EDIT_TIMEOUT_SECONDS as i64
+            )),
+        }
+    }
+    if let Some(raw) = table.get("max_output_bytes") {
+        match raw {
+            Toml::Integer(n)
+                if (MIN_POST_EDIT_MAX_OUTPUT_BYTES as i64..=MAX_POST_EDIT_MAX_OUTPUT_BYTES as i64)
+                    .contains(n) =>
+            {
+                config.max_output_bytes = *n as usize
+            }
+            _ => notes.push(format!(
+                "max_output_bytes in [post_edit_checks] must be a whole number from {MIN_POST_EDIT_MAX_OUTPUT_BYTES} to {MAX_POST_EDIT_MAX_OUTPUT_BYTES}. The agent uses {DEFAULT_POST_EDIT_MAX_OUTPUT_BYTES}."
             )),
         }
     }
@@ -1010,6 +1143,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let btw = read_btw(table.get("btw"), &mut notes);
     let auto = read_auto(table.get("auto"), &mut notes);
     let advisor = read_advisor(table.get("advisor"), &mut notes);
+    let post_edit_checks = read_post_edit_checks(table.get("post_edit_checks"), &mut notes);
     if !advisor.model.is_empty() && !models.iter().any(|m| m.id == advisor.model) {
         notes.push(format!(
             "model in [advisor] is \"{}\", which is not the id of a model in [model] or [[models]]. The advisor tool is off.",
@@ -1051,6 +1185,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         btw,
         auto,
         advisor,
+        post_edit_checks,
         notes,
     }
 }
@@ -1202,7 +1337,14 @@ tokenizer = "llama"
         let ids: Vec<_> = config.models.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
         assert_eq!(config.default_choice().provider, "openai");
-        assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let ours = |notes: &[String]| -> Vec<String> {
+            notes
+                .iter()
+                .filter(|n| n.contains("post_edit_checks"))
+                .cloned()
+                .collect()
+        };
+        assert!(ours(&config.notes).is_empty(), "{:?}", config.notes);
     }
 
     #[test]
@@ -1256,7 +1398,14 @@ tokenizer = "llama"
         );
         let config = config_of("permission = \"auto\"\n");
         assert_eq!(config.permission, PermissionMode::Auto);
-        assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let ours = |notes: &[String]| -> Vec<String> {
+            notes
+                .iter()
+                .filter(|n| n.contains("post_edit_checks"))
+                .cloned()
+                .collect()
+        };
+        assert!(ours(&config.notes).is_empty(), "{:?}", config.notes);
         let config = config_of("permission = [\n");
         assert_eq!(config.notes.len(), 1);
         assert!(
@@ -1444,7 +1593,14 @@ tokenizer = "llama"
                 timeout_seconds: 45.0
             }
         );
-        assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let ours = |notes: &[String]| -> Vec<String> {
+            notes
+                .iter()
+                .filter(|n| n.contains("post_edit_checks"))
+                .cloned()
+                .collect()
+        };
+        assert!(ours(&config.notes).is_empty(), "{:?}", config.notes);
         let config = config_of(
             "[model]\nprovider = \"openai\"\nid = \"big\"\n[btw]\nthinking = \"max\"\ntimeout_seconds = 1\nunknown_key = true\nmodel = \"nope\"\n",
         );
@@ -1457,6 +1613,62 @@ tokenizer = "llama"
                 "thinking in [btw] must be \"off\" or \"inherit\". The agent uses \"off\".",
                 "timeout_seconds in [btw] must be a number from 5 to 600. The agent uses 120 seconds.",
                 "model in [btw] is \"nope\", which is not the id of a model in [model] or [[models]]. /btw falls back to the session model.",
+            ]
+        );
+    }
+
+    /// `[post_edit_checks]` as `pi-python` reads it, with the same notes (rule U1). Off by
+    /// default.
+    #[test]
+    fn the_post_edit_checks_table_is_read_with_notes() {
+        let config = config_of("");
+        assert_eq!(config.post_edit_checks, PostEditChecksConfig::default());
+        assert!(!config.post_edit_checks.active());
+        let config = config_of(
+            "[post_edit_checks]\nenabled = true\ntimeout_seconds = 30\nmax_output_bytes = 1000\n[[post_edit_checks.commands]]\nfiles = \"*.py\"\ncommand = \"ruff check {file}\"\n",
+        );
+        assert_eq!(
+            config.post_edit_checks,
+            PostEditChecksConfig {
+                enabled: true,
+                commands: vec![PostEditCheck {
+                    files: "*.py".into(),
+                    command: "ruff check {file}".into()
+                }],
+                timeout_seconds: 30.0,
+                max_output_bytes: 1000,
+            }
+        );
+        let ours = |notes: &[String]| -> Vec<String> {
+            notes
+                .iter()
+                .filter(|n| n.contains("post_edit_checks"))
+                .cloned()
+                .collect()
+        };
+        assert!(ours(&config.notes).is_empty(), "{:?}", config.notes);
+        let config = config_of(
+            "[post_edit_checks]\nenabled = \"yes\"\ntimeout_seconds = 0\nmax_output_bytes = 10\nother = 1\n[[post_edit_checks.commands]]\nfiles = \"*.py\"\n[[post_edit_checks.commands]]\nfiles = \"*.rs\"\ncommand = \"cargo check\"\n",
+        );
+        assert_eq!(
+            config.post_edit_checks,
+            PostEditChecksConfig {
+                commands: vec![PostEditCheck {
+                    files: "*.rs".into(),
+                    command: "cargo check".into()
+                }],
+                ..PostEditChecksConfig::default()
+            }
+        );
+        // The same notes as pi-python (`test_the_table_is_read_with_notes`), in its order.
+        assert_eq!(
+            ours(&config.notes),
+            [
+                "The key \"other\" in [post_edit_checks] is not known, and it is ignored.",
+                "enabled in [post_edit_checks] must be true or false. The checks are off.",
+                "Entry 1 of [[post_edit_checks.commands]] needs the strings files and command, and it is ignored.",
+                "timeout_seconds in [post_edit_checks] must be a number from 1 to 600. The agent uses 60 seconds.",
+                "max_output_bytes in [post_edit_checks] must be a whole number from 256 to 65536. The agent uses 4096.",
             ]
         );
     }
@@ -1483,7 +1695,14 @@ tokenizer = "llama"
             config.advisor_choice().map(|c| c.id.as_str()),
             Some("judge")
         );
-        assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let ours = |notes: &[String]| -> Vec<String> {
+            notes
+                .iter()
+                .filter(|n| n.contains("post_edit_checks"))
+                .cloned()
+                .collect()
+        };
+        assert!(ours(&config.notes).is_empty(), "{:?}", config.notes);
         let config = config_of(
             "[model]\nprovider = \"openai\"\nid = \"big\"\n[advisor]\nmodel = \"nope\"\nthinking = \"huge\"\nmax_calls_per_turn = 21\ntimeout_seconds = 1\nextra = 1\n",
         );
