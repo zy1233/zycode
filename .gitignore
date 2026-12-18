@@ -6,6 +6,7 @@ dist/
 build/
 !tui/crates/build/
 .pytest_cache/
+.hypothesis/
 .pytest-audit/
 .mypy_cache/
 .ruff_cache/
