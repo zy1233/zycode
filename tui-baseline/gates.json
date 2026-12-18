@@ -1,0 +1,176 @@
+{
+  "checks": [
+    {
+      "name": "toolchain pin",
+      "status": "pass",
+      "detail": "tui/rust-toolchain.toml=1.96.0, manifest=1.96.0"
+    },
+    {
+      "name": "deny crate pi-sampler",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate async-openai",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate sentry",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-mixpanel",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-agent",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-subagent-resolution",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-workspace-daemon",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-workspace-client",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-codebase-graph",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-hooks",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-hunk-tracker",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-diag-server",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-computer-hub-mcp-adapter",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-tools-api",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-proto-build",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-tracing",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-computer-hub-core",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-computer-hub-sdk",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny crate pi-workspace-types",
+      "status": "pass",
+      "detail": "absent from Cargo.lock and the graph"
+    },
+    {
+      "name": "deny words (MvpAgent, acp_session_impl, SamplerActor, spawn_permission_manager)",
+      "status": "pass",
+      "detail": "no occurrences under tui/crates"
+    },
+    {
+      "name": "residue ceilings (grok agent, leader, x.ai)",
+      "status": "pass",
+      "detail": "grok agent 0/0, leader 157/157, x.ai 131/131"
+    },
+    {
+      "name": "no session file reads in pi-pager, pi-pager-bin, pi-pager-render, pi-shared",
+      "status": "pass",
+      "detail": "no production code reads or locates session files"
+    },
+    {
+      "name": "the pi-rust crates (zycode_*) only in in_process.rs, daemon.rs, daemon_map.rs",
+      "status": "pass",
+      "detail": "no other code names them, and only pi-pager depends on them"
+    },
+    {
+      "name": "no secret in the tracing calls of crates/",
+      "status": "pass",
+      "detail": "no call names a header, key, token, password, cookie or request body"
+    },
+    {
+      "name": "graph nodes x86_64-unknown-linux-gnu",
+      "status": "pass",
+      "detail": "825 packages (ceiling 825)"
+    }
+  ],
+  "graph": {
+    "x86_64-unknown-linux-gnu": 825
+  },
+  "tracked": {
+    "pi-sampling-types": [
+      "pi-acp-lib",
+      "pi-chat-state",
+      "pi-compaction-transcript",
+      "pi-shell"
+    ],
+    "pi-tools": [
+      "pi-acp-lib",
+      "pi-announcements",
+      "pi-mcp",
+      "pi-pager",
+      "pi-pager-diff",
+      "pi-pager-render",
+      "pi-sampling-types",
+      "pi-shared",
+      "pi-shell"
+    ],
+    "pi-workspace": [
+      "pi-http",
+      "pi-pager",
+      "pi-pager-bin",
+      "pi-pager-render",
+      "pi-shell"
+    ],
+    "pi-mcp": [
+      "pi-config-types",
+      "pi-workspace"
+    ]
+  },
+  "residue": {
+    "grok agent": 0,
+    "leader": 157,
+    "x.ai": 131
+  },
+  "session_disk_reads": 0,
+  "agent_crates": 0,
+  "agent_log_fields": 0,
+  "ok": true
+}

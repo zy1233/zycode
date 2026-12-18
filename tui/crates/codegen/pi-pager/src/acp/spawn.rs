@@ -19,6 +19,7 @@ use pi_acp_lib::{
 };
 
 use crate::backend::Backend;
+use crate::backend::daemon::{self, DaemonClientBackend, IpcDaemon};
 use crate::backend::in_process::{self, InProcessPiRustBackend};
 use pi_shell::{
     auth::{AuthManager, GrokComConfig},
@@ -281,6 +282,22 @@ pub async fn spawn_agent_process(
             );
             let thread = backend.stop_thread(agent_cancel.clone())?;
             (thread, Backend::new(backend), None)
+        }
+        AgentLaunch::Daemon { engine } => {
+            let api = IpcDaemon::connect(daemon::ipc_connect())
+                .await
+                .map_err(|error| {
+                    anyhow::anyhow!(
+                        "zypi attach: cannot reach zycode-daemon ({error}). Install \
+                         zycode-daemon next to zypi or on PATH, or set ZYCODE_DAEMON_BIN."
+                    )
+                })?;
+            let backend = std::sync::Arc::new(
+                DaemonClientBackend::new(std::sync::Arc::new(api), acp_agent.tx)
+                    .with_engine(engine.map(|engine| engine.as_str().to_owned())),
+            );
+            let thread = backend.stop_thread(agent_cancel.clone())?;
+            (thread, Backend::shared(backend), None)
         }
         AgentLaunch::Command(command) => {
             let thread =
@@ -642,6 +659,19 @@ pub enum AgentLaunch {
     InProcess,
     /// A child process over ACP.
     Command(AgentCommand),
+    /// A session in the local `zycode-daemon` (`zypi attach`, [`crate::backend::daemon`]). A new
+    /// session runs on `engine`, the engine that `zypi` would run (none for a configured agent
+    /// command: the daemon's default).
+    Daemon { engine: Option<AgentEngine> },
+}
+
+/// Set by `zypi attach`: the interactive session goes to the local `zycode-daemon`.
+static DAEMON_ATTACH: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+/// Make the interactive session of this process a session in the local `zycode-daemon`
+/// (`zypi attach`). Call it before the pager starts.
+pub fn use_daemon_attach() {
+    let _ = DAEMON_ATTACH.set(());
 }
 
 /// How an interactive session runs its agent: a configured command and the Python engine run as
@@ -649,6 +679,11 @@ pub enum AgentLaunch {
 /// ([`agent_transport`]).
 pub fn interactive_agent_launch() -> Result<AgentLaunch, String> {
     let command = interactive_agent_command()?;
+    if DAEMON_ATTACH.get().is_some() {
+        return Ok(AgentLaunch::Daemon {
+            engine: command.engine,
+        });
+    }
     if command.engine != Some(AgentEngine::Rust) {
         return Ok(AgentLaunch::Command(command));
     }

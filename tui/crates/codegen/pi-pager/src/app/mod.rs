@@ -52,7 +52,7 @@ mod status_line_policy;
 mod turn_completion;
 mod xt_filter;
 pub(crate) use crate::terminal::{kitty_flags_pushed, kitty_releases_reported};
-pub use cli::{Command, OutputFormat, PagerArgs, WrapArgs};
+pub use cli::{AttachArgs, Command, OutputFormat, PagerArgs, WrapArgs};
 use crossterm::cursor::{self, SetCursorStyle};
 use crossterm::event;
 use crossterm::execute;

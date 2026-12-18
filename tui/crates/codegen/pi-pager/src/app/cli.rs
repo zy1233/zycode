@@ -73,6 +73,25 @@ Examples:
     /// Show what the zypi home (~/.pi-python) uses on disk
     #[command(name = "du", visible_alias = "disk-usage")]
     DiskUsage(crate::disk_usage_cmd::DiskUsageArgs),
+    /// Attach to a session in the local zycode-daemon (starts the daemon if it is not running)
+    #[command(long_about = "\
+Attach to a session in the local zycode-daemon.
+
+The daemon runs the agent, so the session goes on when zypi quits; run
+`zypi attach <SESSION_ID>` to attach to it again, from this terminal or another.
+With no session ID, zypi starts a new session in the daemon, in the current
+directory. The daemon starts when it is not running: zypi looks for
+`zycode-daemon` in ZYCODE_DAEMON_BIN, next to zypi, then on PATH.
+")]
+    Attach(AttachArgs),
+}
+
+/// Arguments for the `attach` subcommand.
+#[derive(Debug, Clone, clap::Args)]
+pub struct AttachArgs {
+    /// The daemon session to attach to. None: a new session in the current directory.
+    #[arg(value_name = "SESSION_ID")]
+    pub session_id: Option<String>,
 }
 /// Arguments for the `wrap` subcommand: the command to run, then its args.
 #[derive(Debug, clap::Args, Clone)]
@@ -518,6 +537,19 @@ impl PagerArgs {
     pub fn chat(&self) -> bool {
         false
     }
+    /// `zypi attach [SESSION_ID]` is an interactive session in the local zycode-daemon: take the
+    /// subcommand off and load its session (none: a new session). `true` when it was `attach`.
+    pub fn take_attach(&mut self) -> bool {
+        let Some(Command::Attach(attach)) = self
+            .command
+            .take_if(|command| matches!(command, Command::Attach(_)))
+        else {
+            return false;
+        };
+        self.load_session = attach.session_id;
+        true
+    }
+
     /// Get the session ID to resume, from either --resume or --load (hidden alias).
     ///
     /// Returns `None` when `--resume` was used without a value (the empty-string
@@ -881,5 +913,21 @@ mod tests {
         let err_prompt = PagerArgs::try_parse_from(["zypi", "--setup", "positional prompt"])
             .expect_err("--setup + positional PROMPT must conflict");
         assert_eq!(err_prompt.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+    #[test]
+    fn attach_becomes_an_interactive_session_that_loads_its_session() {
+        let mut with_id = PagerArgs::try_parse_from(["zypi", "attach", "s-42"]).expect("parses");
+        assert!(with_id.take_attach());
+        assert!(with_id.command.is_none());
+        assert_eq!(with_id.session_to_resume(), Some("s-42"));
+
+        let mut new = PagerArgs::try_parse_from(["zypi", "attach"]).expect("parses");
+        assert!(new.take_attach());
+        assert!(new.command.is_none());
+        assert_eq!(new.session_to_resume(), None);
+
+        let mut other = PagerArgs::try_parse_from(["zypi", "doctor"]).expect("parses");
+        assert!(!other.take_attach());
+        assert!(other.command.is_some());
     }
 }
