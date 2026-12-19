@@ -133,8 +133,9 @@ describe("Sidebar layout and history grouping", () => {
     // Searching auto-expands matching collapsed group without clearing saved collapsed state.
     await app.type("id:sidebar-search-input", "Alpha Worktree");
     await app.waitUntil(() => app.shows("id:history-item-h-alpha-wt"), { timeout: 5000 });
-    // A press during a search does not change the saved collapse state.
-    await app.press(`id:history-group-toggle-${alphaSlug}`);
+    // A press during a search does not change the saved collapse state. The search shows only the
+    // alpha group, so its "repo" label is unique and its slug has no hash.
+    await app.press("id:history-group-toggle-repo");
     expect(app.shows("id:history-item-h-alpha-wt")).toBe(true);
     expect(JSON.parse(app.storage()["zycode.historyCollapsedGroups"]!)).toContain("/work/alpha/repo");
     await app.clear("id:sidebar-search-input");
