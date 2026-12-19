@@ -65,6 +65,23 @@ def _extract_text(message: Any) -> str:
     return ""
 
 
+def _failure_of(message: Any) -> str | None:
+    """Why the last model call of a run failed, or ``None`` when it gave an answer.
+
+    A ``StreamFn`` reports a provider error (a timeout, a 4xx or 5xx answer, a broken
+    connection) in its stream and does not raise (invariant 4). The harness then ends the run
+    with an assistant message whose ``stopReason`` is ``"error"`` (or ``"aborted"``) and whose
+    ``errorMessage`` says why. ``harness.prompt()`` returns that message as it returns an
+    answer, so a run that only looks at its text takes the failure for an empty answer.
+    """
+    reason = getattr(message, "stopReason", None)
+    if reason == "error":
+        return getattr(message, "errorMessage", None) or "the model call failed"
+    if reason == "aborted":
+        return getattr(message, "errorMessage", None) or "the model call was aborted"
+    return None
+
+
 _USAGE_FIELDS = ("input", "output", "cacheRead", "cacheWrite", "totalTokens", "reasoningTokens")
 
 
@@ -385,6 +402,20 @@ class HarnessSubagentExecutor(SubagentExecutor):
             )
 
         text = _extract_text(assistant)
+
+        failure = _failure_of(assistant)
+        if failure is not None:
+            # Not an answer: the caller gets the error, and a worktree's changes are not
+            # applied (the worktree is removed by ``run_agent``).
+            logger.warning("Subagent model call failed: %s", failure)
+            return AgentResult(
+                text=text or None,
+                error=failure,
+                duration_ms=(time.monotonic() - start) * 1000,
+                tokens_used=total.tokens_used,
+                usage=total.as_dict(),
+                model=model_name,
+            )
 
         structured = None
         if schema and text:

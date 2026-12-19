@@ -21,7 +21,7 @@ from pi_dynamic_workflows.task_tool import TaskParams, create_task_tool
 from pi_agent_core.event_stream import AssistantMessageEventStream
 from pi_agent_core.messages import Usage
 from pi_agent_core.tests.mock_stream import _base_partial
-from pi_agent_core.types import DoneEvent, Model, StartEvent
+from pi_agent_core.types import DoneEvent, ErrorEvent, Model, StartEvent
 
 # ---------------------------------------------------------------------------
 # A sub-agent LLM: first a tool call (optional), then a text answer
@@ -514,3 +514,146 @@ async def test_two_tasks_run_at_the_same_time(tmp_path: Path) -> None:
 
     assert sorted(started) == ["job one", "job two"]
     assert first.details["error"] is None and second.details["error"] is None
+
+
+# ---------------------------------------------------------------------------
+# A failed model call is an error, not an empty answer (StreamFn invariant 4)
+# ---------------------------------------------------------------------------
+
+
+def _error_stream(model: Any, message: str | None, *, reason: str = "error") -> Any:
+    """What a ``StreamFn`` gives for a provider failure: an error event, no exception."""
+    partial = _base_partial(model)
+    partial.stopReason = reason
+    partial.errorMessage = message
+    events = AssistantMessageEventStream()
+    events.push(StartEvent(partial=partial.model_copy(deep=True)))
+    events.push(
+        ErrorEvent(partial=partial.model_copy(deep=True), reason=reason, error_message=message)
+    )
+    events.set_final_message(partial)
+    events.end()
+    return events
+
+
+class _FailingLlm(_SubagentLlm):
+    """Like ``_SubagentLlm``, but the model call after the tool call (or the first one,
+    without *write_path*) fails with *message*."""
+
+    def __init__(
+        self, message: str | None, *, reason: str = "error", write_path: str | None = None
+    ) -> None:
+        super().__init__(write_path=write_path)
+        self.message = message
+        self.reason = reason
+
+    async def __call__(self, model: Any, context: Any, options: Any = None) -> Any:
+        done_tool = any(getattr(m, "role", None) == "toolResult" for m in context.messages)
+        if self.write_path is not None and not done_tool:
+            return await super().__call__(model, context, options)
+        self.calls += 1
+        return _error_stream(model, self.message, reason=self.reason)
+
+
+async def test_a_provider_error_is_the_error_of_the_run(tmp_path: Path) -> None:
+    llm = _FailingLlm("provider timeout after 120 s")
+    result = await _executor(llm, tmp_path, _Gate()).run_agent("job")
+
+    assert result.error == "provider timeout after 120 s"
+    assert not result.text
+    assert result.model == "mock/m1"
+
+
+async def test_a_provider_error_with_no_message_still_is_an_error(tmp_path: Path) -> None:
+    result = await _executor(_FailingLlm(None), tmp_path, _Gate()).run_agent("job")
+
+    assert result.error == "the model call failed"
+
+
+async def test_an_aborted_model_call_is_an_error(tmp_path: Path) -> None:
+    llm = _FailingLlm(None, reason="aborted")
+    result = await _executor(llm, tmp_path, _Gate()).run_agent("job")
+
+    assert result.error == "the model call was aborted"
+
+
+async def test_a_stream_fn_that_raises_is_an_error(tmp_path: Path) -> None:
+    """The harness turns the exception into an error message; the run reports it."""
+
+    async def exploding(model: Any, context: Any, options: Any = None) -> Any:
+        raise RuntimeError("connection reset")
+
+    result = await _executor(exploding, tmp_path, _Gate()).run_agent("job")
+
+    assert result.error is not None
+    assert "connection reset" in result.error
+
+
+async def test_an_error_after_a_tool_call_keeps_the_usage_of_the_finished_turn(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "out.txt"
+    llm = _FailingLlm("rate limited", write_path=str(target))
+    result = await _executor(llm, tmp_path, _Gate()).run_agent("job")
+
+    assert result.error == "rate limited"
+    assert result.usage is not None
+    assert (result.usage["input"], result.usage["output"]) == (10, 5)
+    assert target.read_text(encoding="utf-8") == "written\n"
+
+
+async def test_the_task_tool_reports_a_provider_error(tmp_path: Path) -> None:
+    """The real-model test saw "finished with no text" with ``error: null`` here."""
+    tool = create_task_tool(
+        _executor(_FailingLlm("provider timeout"), tmp_path, _Gate()), cwd=str(tmp_path)
+    )
+
+    result = await tool.execute("tc", TaskParams(description="d", prompt="p"))
+
+    assert _text(result) == "The sub-agent failed: provider timeout"
+    assert result.details["error"] == "provider timeout"
+
+
+class _RecordingWorktrees:
+    """A worktree manager that records what the executor asks of it."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.applied: list[str] = []
+        self.removed: list[str] = []
+
+    async def create(self) -> str:
+        self.path.mkdir()
+        return str(self.path)
+
+    async def apply_changes(self, wt_path: str) -> None:
+        self.applied.append(wt_path)
+
+    async def cleanup(self, wt_path: str) -> None:
+        self.removed.append(wt_path)
+
+
+async def test_the_changes_of_a_failed_run_are_not_applied(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    worktrees = _RecordingWorktrees(tmp_path / "wt")
+    llm = _FailingLlm("provider timeout", write_path=str(worktrees.path / "out.txt"))
+    executor = _executor(llm, project, _Gate()).with_worktree_manager(worktrees)
+
+    result = await executor.run_agent("job")
+
+    assert result.error == "provider timeout"
+    assert worktrees.applied == []
+    assert worktrees.removed == [str(worktrees.path)]
+
+
+async def test_the_changes_of_an_answer_are_applied(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    worktrees = _RecordingWorktrees(tmp_path / "wt")
+    executor = _executor(_SubagentLlm(), project, _Gate()).with_worktree_manager(worktrees)
+
+    result = await executor.run_agent("job")
+
+    assert result.error is None
+    assert worktrees.applied == [str(worktrees.path)]
