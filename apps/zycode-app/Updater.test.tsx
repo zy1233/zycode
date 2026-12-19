@@ -1,7 +1,7 @@
 // App updates (src/ade/updater.ts, src/ade/UpdatePanel.tsx): the banner and Settings' card over
 // a stand-in `nsh/updater`, and the stop of zycode-daemon before the files are replaced.
 import { describe, expect, open, test } from "nsh/test";
-import type { DaemonStopOutcome } from "./src/ade/updater";
+import { createUpdater, type DaemonStopOutcome } from "./src/ade/updater";
 
 const HARNESS = "./src/ade/UpdaterHarness.tsx";
 const SIZE = { width: 1100, height: 700, platform: "linux" as const };
@@ -159,5 +159,38 @@ describe("App updates", () => {
       storage: { "zycode.autoCheckUpdates": "false" },
     });
     await app.waitUntil(() => textIncludes(app, "Check automatically: off"), { timeout: 5000 });
+  });
+
+  test("a manual check during a failing background check surfaces the error", async () => {
+    let calls = 0;
+    const deferred: { reject?: (err: Error) => void } = {};
+    const updater = createUpdater({
+      backend: {
+        installedVersion: () => "1.6.0",
+        check: () => {
+          calls += 1;
+          return new Promise((_resolve, reject) => {
+            deferred.reject = reject;
+          });
+        },
+        download: async () => {},
+        installAndRestart: async () => {},
+        openDownloadPage: async () => {},
+      },
+      stopDaemon: async () => stopped(),
+    });
+
+    const bg = updater.checkInBackground();
+    expect(calls).toBe(1);
+    expect(updater.phase()).toBe("checking");
+
+    // Promote the in-flight background check to a manual check without starting a duplicate request.
+    await updater.checkNow();
+    expect(calls).toBe(1);
+
+    deferred.reject?.(new Error("HTTP 403 Forbidden"));
+    await bg;
+    expect(updater.phase()).toBe("error");
+    expect(updater.error()).toBe("HTTP 403 Forbidden");
   });
 });

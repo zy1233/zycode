@@ -1,6 +1,7 @@
 import { List, Scroll, signal, Text, View } from "nsh";
 import { Button, Collapsible, Input, TextView } from "nsh/base";
 import type { ContextCardView } from "./contextBreakdown";
+import { currentLocaleTag, t } from "./i18n";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
 import type {
@@ -16,13 +17,46 @@ function firstLinePreview(markdown: string, maxLen = 78): string {
     .split(/\r?\n/)
     .map((line) => line.replace(/^[#>*\-\s`]+/, "").trim())
     .find((line) => line.length > 0);
-  if (!first) return "System notice";
+  if (!first) return t("chat.noticeFallback");
   return first.length > maxLen ? `${first.slice(0, maxLen - 1)}…` : first;
 }
 
 function extractFirstFencedCode(markdown: string): string | null {
   const match = /```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)```/.exec(markdown);
   return match && match[1].trim() ? match[1].replace(/\n$/, "") : null;
+}
+
+/** Wraps content in a fence longer than any backtick run inside `content`. */
+export function fencedCodeMarkdown(lang: string, content: string): string {
+  const matches = content.match(/`+/g);
+  const maxRun = matches ? matches.reduce((max, s) => Math.max(max, s.length), 0) : 0;
+  const fence = "`".repeat(Math.max(3, maxRun + 1));
+  return `${fence}${lang}\n${content}\n${fence}`;
+}
+
+function formatToolInputDetail(
+  tc: ToolCallRecord,
+  fullLabel: string,
+): { lang: string; content: string } | null {
+  if (tc.raw_input !== undefined && tc.raw_input !== null) {
+    if (
+      typeof tc.raw_input === "object" &&
+      !Array.isArray(tc.raw_input) &&
+      typeof (tc.raw_input as Record<string, unknown>).command === "string"
+    ) {
+      const cmd = (tc.raw_input as Record<string, unknown>).command as string;
+      return { lang: "sh", content: cmd };
+    }
+    try {
+      return { lang: "json", content: JSON.stringify(tc.raw_input, null, 2) };
+    } catch {
+      return { lang: "text", content: String(tc.raw_input) };
+    }
+  }
+  if (fullLabel.includes("\n") || fullLabel.length > 120) {
+    return { lang: "text", content: fullLabel };
+  }
+  return null;
 }
 
 function formatFileDiffPatch(d: FileDiff): string {
@@ -77,7 +111,7 @@ function ContextCardBody(props: { card: ContextCardView }) {
   const rows: (string | null)[][] = [];
   for (let r = 0; r < 10; r++) rows.push(card.cells.slice(r * 10, r * 10 + 10));
   return (
-    <View class="gap-2">
+    <View class="gap-2 min-w-0">
       <Text testID="context-card-header" class="text-xs font-medium text-foreground">
         {card.header}
       </Text>
@@ -90,27 +124,31 @@ function ContextCardBody(props: { card: ContextCardView }) {
           </View>
         ))}
       </View>
-      <View testID="context-card-legend" class="gap-1">
+      <View testID="context-card-legend" class="gap-1 min-w-0">
         {card.rows.map((row) => (
-          <View class="flex-row items-center gap-2">
+          <View class="flex-row items-center gap-2 min-w-0">
             <View
-              class={`h-2.5 w-2.5 rounded-sm ${contextCellClass(row.kind === "free" ? null : row.kind)}`}
+              class={`shrink-0 h-2.5 w-2.5 rounded-sm ${contextCellClass(row.kind === "free" ? null : row.kind)}`}
             />
-            <Text class="flex-1 text-xs text-foreground">
+            <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-foreground">
               {row.detail ? `${row.label} (${row.detail})` : row.label}
             </Text>
-            <Text class="text-xs text-foreground">{`${row.tokens} tokens`}</Text>
-            <Text class="w-12 text-right text-xs text-muted-foreground">
+            <Text class="shrink-0 text-xs text-foreground">
+              {t("context.tokensCount", { tokens: row.tokens })}
+            </Text>
+            <Text class="shrink-0 w-12 text-right text-xs text-muted-foreground">
               {row.share ? `(${row.share})` : ""}
             </Text>
           </View>
         ))}
       </View>
       {card.files && card.files.length > 0 ? (
-        <View testID="context-card-files" class="gap-0.5">
-          <Text class="text-xs text-muted-foreground">Project files:</Text>
+        <View testID="context-card-files" class="gap-0.5 min-w-0">
+          <Text class="text-xs text-muted-foreground">{t("context.projectFiles")}</Text>
           {card.files.map((line) => (
-            <Text class="pl-3 text-xs text-muted-foreground">{line}</Text>
+            <Text class="pl-3 w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">
+              {line}
+            </Text>
           ))}
           {card.filesHint ? (
             <Text testID="context-card-files-hint" class="text-xs text-foreground">
@@ -120,9 +158,7 @@ function ContextCardBody(props: { card: ContextCardView }) {
         </View>
       ) : null}
       {card.prefix ? (
-        <Text class="text-xs text-muted-foreground">
-          {card.prefix}
-        </Text>
+        <Text class="text-xs text-muted-foreground">{card.prefix}</Text>
       ) : null}
       <Text testID="context-card-counter" class="text-xs text-muted-foreground">
         {card.counter}
@@ -136,23 +172,23 @@ function ContextCardPanel(props: { state: ContextCardState; onClose: () => void 
   return (
     <View
       testID="context-card"
-      class="mx-5 mt-3 w-full max-w-3xl self-center gap-2 rounded-lg border border-border bg-card px-4 py-3"
+      class="mx-5 mt-3 w-full max-w-3xl self-center gap-2 rounded-lg border border-border bg-card px-4 py-3 min-w-0 overflow-hidden"
     >
       <View class="flex-row items-center justify-between gap-2">
         <Text role="header" accessibilityLevel={2} class="text-sm font-semibold text-foreground">
-          {st.count === "provider" ? "Context (the provider's count)" : "Context"}
+          {st.count === "provider" ? t("context.titleProvider") : t("context.title")}
         </Text>
         <Button
           testID="context-card-close-btn"
-          accessibilityLabel="Close the context card"
+          accessibilityLabel={t("context.closeA11y")}
           onPress={props.onClose}
-          class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          class="shrink-0 min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Text class="text-xs font-medium text-foreground">Close</Text>
+          <Text class="text-xs font-medium text-foreground">{t("common.close")}</Text>
         </Button>
       </View>
       {st.loading ? (
-        <Text class="text-xs text-muted-foreground">Reading the context…</Text>
+        <Text class="text-xs text-muted-foreground">{t("context.loading")}</Text>
       ) : st.card ? (
         <ContextCardBody card={st.card} />
       ) : (
@@ -169,33 +205,39 @@ function NoticeCard(props: { text: () => string; testID: string }) {
   return (
     <View
       testID={props.testID}
-      class="w-full max-w-3xl self-center rounded-lg border border-border bg-muted/60 px-3 py-2"
+      class="w-full max-w-3xl self-center rounded-lg border border-border bg-muted/60 px-3 py-2 min-w-0 overflow-hidden"
     >
       <Collapsible
         open={open()}
         reveal
         class="gap-2"
         content={
-          <View class="border-t border-border/70 pt-2">
-            <TextView markdown={props.text()} selectable class="text-xs text-muted-foreground" />
+          <View class="border-t border-border/70 pt-2 min-w-0 overflow-hidden">
+            <TextView
+              markdown={props.text()}
+              selectable
+              class="w-full min-w-0 text-xs text-muted-foreground"
+            />
           </View>
         }
       >
         <View
           role="button"
-          accessibilityLabel="Toggle system notice details"
+          accessibilityLabel={t("chat.toggleNoticeA11y")}
           accessibilityState={{ expanded: open() }}
           onPress={() => open.update((v) => !v)}
-          class="flex-row items-center justify-between gap-2 rounded bg-transparent py-0.5 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
+          class="flex-row items-center justify-between gap-2 rounded bg-transparent py-0.5 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring min-w-0"
         >
-          <View class="flex-1 flex-row items-center gap-2">
-            <Text class="text-xs font-semibold text-muted-foreground">ⓘ Notice</Text>
-            <Text class="flex-1 line-clamp-1 text-xs text-muted-foreground">
+          <View class="flex-1 min-w-0 flex-row items-center gap-2">
+            <Text class="shrink-0 text-xs font-semibold text-muted-foreground">
+              {t("chat.noticeHeading")}
+            </Text>
+            <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-muted-foreground">
               {firstLinePreview(props.text())}
             </Text>
           </View>
-          <Text class="text-xs font-medium text-muted-foreground">
-            {open() ? "Hide ▴" : "Details ▾"}
+          <Text class="shrink-0 text-xs font-medium text-muted-foreground">
+            {open() ? t("chat.noticeHide") : t("chat.noticeDetails")}
           </Text>
         </View>
       </Collapsible>
@@ -206,133 +248,185 @@ function NoticeCard(props: { text: () => string; testID: string }) {
 function ThinkingDisclosure(props: { text: () => string }) {
   const open = signal(false);
   return (
-    <View class="rounded-lg border border-border/80 bg-muted/50 px-2.5 py-1.5">
+    <View class="rounded-lg border border-border/80 bg-muted/50 px-2.5 py-1.5 min-w-0 overflow-hidden">
       <Collapsible
         open={open()}
         reveal
         class="gap-1.5"
         content={
-          <View class="border-t border-border/60 pt-1.5">
-            <Text class="text-xs text-muted-foreground">{props.text()}</Text>
+          <View class="border-t border-border/60 pt-1.5 min-w-0 overflow-hidden">
+            <Text class="w-full min-w-0 text-xs text-muted-foreground">{props.text()}</Text>
           </View>
         }
       >
         <View
           role="button"
-          accessibilityLabel="Toggle assistant reasoning"
+          accessibilityLabel={t("chat.toggleReasoningA11y")}
           accessibilityState={{ expanded: open() }}
           onPress={() => open.update((v) => !v)}
-          class="flex-row items-center justify-between gap-2 rounded bg-transparent py-0.5 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
+          class="flex-row items-center justify-between gap-2 rounded bg-transparent py-0.5 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring min-w-0"
         >
-          <Text class="text-xs font-medium text-muted-foreground">
-            {`${open() ? "▾" : "▸"} Reasoning (${props.text().length} chars)`}
+          <Text class="flex-1 min-w-0 line-clamp-1 text-xs font-medium text-muted-foreground">
+            {t("chat.reasoningHeader", {
+              chevron: open() ? "▾" : "▸",
+              count: props.text().length,
+            })}
           </Text>
-          <Text class="text-xs text-muted-foreground">{open() ? "Hide" : "Show"}</Text>
+          <Text class="shrink-0 text-xs text-muted-foreground">
+            {open() ? t("common.hide") : t("common.show")}
+          </Text>
         </View>
       </Collapsible>
     </View>
   );
 }
 
-function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean }) {
+export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean }) {
   const expanded = signal(false);
   const { tc } = props;
-  const label = tc.tool_name ? `${tc.tool_name}: ${tc.title}` : tc.title;
+  const fullLabel = tc.tool_name ? `${tc.tool_name}: ${tc.title}` : tc.title;
+  const singleLineLabel = fullLabel.replace(/\s+/g, " ").trim();
   const isDone = tc.status === "completed";
   const isFailed = tc.status === "failed";
   const icon = isDone ? "✓" : isFailed ? "✕" : "◌";
+  const inputDetail = formatToolInputDetail(tc, fullLabel);
   const hasDetails =
+    Boolean(inputDetail) ||
     Boolean(tc.output?.trim()) ||
-    Boolean(tc.diffs && tc.diffs.length > 0) ||
-    tc.raw_input !== undefined;
+    Boolean(tc.diffs && tc.diffs.length > 0);
+  const cardId = props.persisted
+    ? `persisted-tool-${tc.tool_call_id}`
+    : `chat-tool-${tc.tool_call_id}`;
+  const titleId = props.persisted
+    ? `persisted-tool-title-${tc.tool_call_id}`
+    : `chat-tool-title-${tc.tool_call_id}`;
+  const toggleId = props.persisted
+    ? `persisted-tool-toggle-${tc.tool_call_id}`
+    : `chat-tool-toggle-${tc.tool_call_id}`;
 
   return (
     <View
-      testID={props.persisted ? `persisted-tool-${tc.tool_call_id}` : `chat-tool-${tc.tool_call_id}`}
+      testID={cardId}
       class={
         isFailed
-          ? "rounded-lg border border-destructive/40 bg-background/70 px-3 py-2 gap-1.5"
+          ? "w-full min-w-0 overflow-hidden rounded-lg border border-destructive/40 bg-background/70 px-3 py-2 gap-1.5"
           : isDone
-            ? "rounded-lg border border-ok/30 bg-background/70 px-3 py-2 gap-1.5"
-            : "rounded-lg border border-border bg-card px-3.5 py-2.5 gap-1.5"
+            ? "w-full min-w-0 overflow-hidden rounded-lg border border-ok/30 bg-background/70 px-3 py-2 gap-1.5"
+            : "w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card px-3.5 py-2.5 gap-1.5"
       }
     >
-      <View class="flex-row flex-wrap items-center justify-between gap-2">
-        <View class="flex-1 flex-row items-center gap-2">
+      <View class="w-full min-w-0 flex-row items-start justify-between gap-2">
+        <View class="flex-1 min-w-0 flex-row items-start gap-2">
           <Text
             class={
               isFailed
-                ? "text-xs font-semibold text-destructive"
+                ? "shrink-0 text-xs font-semibold text-destructive"
                 : isDone
-                  ? "text-xs font-semibold text-ok"
-                  : "text-xs font-semibold text-warn"
+                  ? "shrink-0 text-xs font-semibold text-ok"
+                  : "shrink-0 text-xs font-semibold text-warn"
             }
           >
             {icon}
           </Text>
-          <Text class="text-xs font-semibold text-foreground">{`Tool: ${label}`}</Text>
-          <Text class="text-xs text-muted-foreground">{`(${tc.status})`}</Text>
-          {typeof tc.exit_code === "number" ? (
+          <View class="flex-1 min-w-0 gap-0.5">
             <Text
+              testID={titleId}
               class={
-                tc.exit_code === 0
-                  ? "text-xs text-ok"
-                  : "text-xs font-semibold text-destructive"
+                expanded()
+                  ? "w-full min-w-0 text-xs font-semibold text-foreground"
+                  : "w-full min-w-0 line-clamp-2 text-xs font-semibold text-foreground"
               }
             >
-              {`exit=${tc.exit_code}`}
+              {t("chat.toolLabel", { label: singleLineLabel })}
             </Text>
-          ) : null}
+            <View class="flex-row flex-wrap items-center gap-2">
+              <Text class="shrink-0 text-xs text-muted-foreground">{`(${tc.status})`}</Text>
+              {typeof tc.exit_code === "number" ? (
+                <Text
+                  class={
+                    tc.exit_code === 0
+                      ? "shrink-0 text-xs text-ok"
+                      : "shrink-0 text-xs font-semibold text-destructive"
+                  }
+                >
+                  {t("chat.toolExit", { code: tc.exit_code })}
+                </Text>
+              ) : null}
+            </View>
+          </View>
         </View>
         {hasDetails ? (
           <Button
+            testID={toggleId}
             onPress={() => expanded.update((v) => !v)}
-            class="min-h-6 justify-center rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            class="shrink-0 min-h-6 justify-center rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Text class="text-xs text-muted-foreground">
-              {expanded() ? "Hide output" : "Inspect"}
+              {expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
             </Text>
           </Button>
         ) : null}
       </View>
 
       {tc.progress_lines && tc.progress_lines.length > 0 ? (
-        <View class="pl-4 gap-0.5">
+        <View class="w-full min-w-0 pl-4 gap-0.5 overflow-hidden">
           {tc.progress_lines.slice(-4).map((line) => (
-            <Text class="text-xs text-muted-foreground">{line}</Text>
+            <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">{line}</Text>
           ))}
         </View>
       ) : null}
 
       {expanded() ? (
-        <View class="gap-2 border-t border-border/60 pt-1.5">
+        <View class="w-full min-w-0 overflow-hidden gap-2 border-t border-border/60 pt-1.5">
+          {inputDetail ? (
+            <View class="w-full min-w-0 gap-1 overflow-hidden">
+              <Text class="text-xs font-medium text-muted-foreground">
+                {t("chat.toolInputLabel")}
+              </Text>
+              <TextView
+                markdown={fencedCodeMarkdown(inputDetail.lang, inputDetail.content)}
+                selectable
+                class="w-full min-w-0 text-xs text-foreground"
+              />
+            </View>
+          ) : null}
           {tc.output?.trim() ? (
-            <TextView
-              markdown={`\`\`\`text\n${tc.output}\n\`\`\``}
-              selectable
-              class="text-xs text-foreground"
-            />
+            <View class="w-full min-w-0 gap-1 overflow-hidden">
+              {inputDetail ? (
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {t("chat.toolOutputLabel")}
+                </Text>
+              ) : null}
+              <TextView
+                markdown={fencedCodeMarkdown("text", tc.output)}
+                selectable
+                class="w-full min-w-0 text-xs text-foreground"
+              />
+            </View>
           ) : null}
           {(tc.diffs ?? []).map((d) => (
-            <TextView
-              markdown={`\`\`\`diff\n${formatFileDiffPatch(d)}\n\`\`\``}
-              selectable
-              class="text-xs text-foreground"
-            />
+            <View class="w-full min-w-0 gap-1 overflow-hidden">
+              {inputDetail ? (
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {t("chat.toolDiffLabel")}
+                </Text>
+              ) : null}
+              <TextView
+                markdown={fencedCodeMarkdown("diff", formatFileDiffPatch(d))}
+                selectable
+                class="w-full min-w-0 text-xs text-foreground"
+              />
+            </View>
           ))}
         </View>
-      ) : !expanded() && !tc.progress_lines?.length && tc.output?.trim() ? (
-        <Text class="line-clamp-2 pl-4 text-xs text-muted-foreground">{tc.output.trim()}</Text>
+      ) : !tc.progress_lines?.length && tc.output?.trim() ? (
+        <Text class="w-full min-w-0 line-clamp-2 pl-4 text-xs text-muted-foreground">
+          {tc.output.trim()}
+        </Text>
       ) : null}
     </View>
   );
 }
-
-const STARTER_PROMPTS = [
-  "Summarize the structure of this workspace",
-  "Review my current unstaged changes",
-  "/btw What tools do you have available?",
-];
 
 export function ChatWorkspace(props: { store: AdeStore }) {
   const { store } = props;
@@ -357,14 +451,20 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
 
+  const starterPrompts = () => [
+    t("chat.starter1"),
+    t("chat.starter2"),
+    t("chat.starter3"),
+  ];
+
   const sessionHeading = () => {
     const cur = snap();
-    if (!cur) return "Agent Chat";
+    if (!cur) return t("chat.defaultHeading");
     const firstUser = committed().find((m) => m.role === "user")?.text.trim();
     if (firstUser) {
       return firstUser.length > 52 ? `${firstUser.slice(0, 51)}…` : firstUser;
     }
-    return `Session ${cur.session_meta.session_id.slice(0, 14)}`;
+    return t("chat.sessionHeading", { id: cur.session_meta.session_id.slice(0, 14) });
   };
 
   const slashSuggestions = () => {
@@ -374,9 +474,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     const q = m[1].toLowerCase();
     const base = [
       ...(snap()?.session_meta.commands ?? []),
-      { name: "compact", description: "Summarize older turns to free context space" },
-      { name: "context", description: "Show the context, part by part (/context exact: the provider's count)" },
-      { name: "btw", description: "Ask a read-only side question" },
+      { name: "compact", description: t("chat.slashCompactDesc") },
+      { name: "context", description: t("chat.slashContextDesc") },
+      { name: "btw", description: t("chat.slashBtwDesc") },
     ];
     const seen = new Set<string>();
     return base
@@ -468,34 +568,39 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   };
 
   const contextMeterText = () => {
+    const loc = currentLocaleTag();
     const ctx = snap()?.session_meta.context_usage;
     if (ctx && ctx.size > 0) {
       const pct = Math.round((ctx.used / ctx.size) * 100);
-      return `Context ${ctx.used.toLocaleString()}/${ctx.size.toLocaleString()} (${pct}%)`;
+      return t("chat.contextMeter", {
+        used: ctx.used.toLocaleString(loc),
+        size: ctx.size.toLocaleString(loc),
+        pct,
+      });
     }
     const u = snap()?.session_meta.last_usage;
     if (u && u.total_tokens > 0) {
-      return `Last turn ${u.total_tokens.toLocaleString()} tok`;
+      return t("chat.lastTurnTokens", { tokens: u.total_tokens.toLocaleString(loc) });
     }
-    return "Context: —";
+    return t("chat.contextEmpty");
   };
 
   return (
-    <View class="flex-1 flex-row bg-background">
+    <View class="flex-1 flex-row bg-background min-w-0">
       {/* Main Conversation Column */}
-      <View class="flex-1 flex-col">
+      <View class="flex-1 min-w-0 flex-col overflow-hidden">
         {/* Single Contextual Session Header */}
-        <View class="border-b border-border bg-card px-5 py-2.5 gap-2">
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <View class="flex-1 gap-0.5">
-              <View class="flex-row items-center gap-2">
+        <View class="border-b border-border bg-card px-5 py-2.5 gap-2 min-w-0 overflow-hidden">
+          <View class="flex-row flex-wrap items-center justify-between gap-2 min-w-0">
+            <View class="flex-1 min-w-0 gap-0.5">
+              <View class="flex-row items-center gap-2 min-w-0">
                 <Text
                   class={
                     isBusy()
-                      ? "text-xs font-semibold text-primary"
+                      ? "shrink-0 text-xs font-semibold text-primary"
                       : snap()
-                        ? "text-xs text-ok"
-                        : "text-xs text-muted-foreground"
+                        ? "shrink-0 text-xs text-ok"
+                        : "shrink-0 text-xs text-muted-foreground"
                   }
                 >
                   {isBusy() ? "●" : snap() ? "○" : "◌"}
@@ -504,32 +609,42 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   testID="chat-session-title"
                   role="header"
                   accessibilityLevel={1}
-                  class="text-sm font-semibold text-foreground"
+                  class="flex-1 min-w-0 line-clamp-1 text-sm font-semibold text-foreground"
                 >
                   {sessionHeading()}
                 </Text>
                 {snap()?.session_meta.last_stop_reason === "cancelled" && !isBusy() ? (
                   <View
                     testID="chat-cancelled-chip"
-                    class="rounded-md border border-border bg-muted px-2 py-0.5"
+                    class="shrink-0 rounded-md border border-border bg-muted px-2 py-0.5"
                   >
-                    <Text class="text-xs font-medium text-muted-foreground">Cancelled</Text>
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("chat.cancelled")}
+                    </Text>
                   </View>
                 ) : null}
               </View>
-              <Text testID="chat-session-status" class="pl-4 text-xs text-muted-foreground">
+              <Text
+                testID="chat-session-status"
+                class="w-full min-w-0 line-clamp-1 pl-4 text-xs text-muted-foreground"
+              >
                 {snap()
-                  ? `status=${status()} | seq=${snap()!.snapshot_seq} | engine=${snap()!.session_meta.engine} | mode=${snap()!.session_meta.permission_mode}`
-                  : "Connect to zycode-daemon or start a new session to begin."}
+                  ? t("chat.statusLine", {
+                      status: status(),
+                      seq: snap()!.snapshot_seq,
+                      engine: snap()!.session_meta.engine,
+                      mode: snap()!.session_meta.permission_mode,
+                    })
+                  : t("chat.statusDisconnected")}
               </Text>
             </View>
 
-            <View class="flex-row flex-wrap items-center gap-2">
+            <View class="shrink-0 flex-row flex-wrap items-center gap-2">
               {snap() ? (
                 <View
                   testID="chat-context-btn"
                   role="button"
-                  accessibilityLabel="Show the context, part by part"
+                  accessibilityLabel={t("chat.contextBtnA11y")}
                   onPress={() => void store.showContext("local")}
                   class="rounded px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -541,27 +656,29 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               {snap() && !isBusy() ? (
                 <Button
                   testID="chat-compact-btn"
-                  accessibilityLabel="Compact session context"
+                  accessibilityLabel={t("chat.compactA11y")}
                   onPress={() => void store.compactActiveSession()}
                   class="min-h-8 justify-center rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Text class="text-xs font-medium text-foreground">Compact</Text>
+                  <Text class="text-xs font-medium text-foreground">{t("chat.compact")}</Text>
                 </Button>
               ) : null}
               {isBusy() ? (
                 <Button
                   testID="chat-cancel-btn"
-                  accessibilityLabel="Cancel active turn"
+                  accessibilityLabel={t("chat.cancelA11y")}
                   onPress={() => void store.cancelActiveTurn()}
                   class="min-h-8 justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Text class="text-xs font-medium text-destructive-foreground">Cancel</Text>
+                  <Text class="text-xs font-medium text-destructive-foreground">
+                    {t("chat.cancel")}
+                  </Text>
                 </Button>
               ) : null}
               <Button
                 testID="btw-toggle-btn"
                 selected={store.btwOpen()}
-                accessibilityLabel="Toggle ephemeral side chat drawer"
+                accessibilityLabel={t("chat.btwA11y")}
                 onPress={() => store.btwOpen.update((v) => !v)}
                 class={
                   store.btwOpen()
@@ -570,7 +687,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 }
               >
                 <Text class="text-xs font-medium text-foreground">
-                  {store.btwOpen() ? "Close /btw" : "/btw Side Chat"}
+                  {store.btwOpen() ? t("chat.btwClose") : t("chat.btwOpen")}
                 </Text>
               </Button>
             </View>
@@ -581,7 +698,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             <View class="flex-row flex-wrap items-center gap-3 pl-4">
               {snap()!.session_meta.models && snap()!.session_meta.models!.length > 0 ? (
                 <View class="flex-row flex-wrap items-center gap-1">
-                  <Text class="text-xs text-muted-foreground">Model:</Text>
+                  <Text class="text-xs text-muted-foreground">{t("chat.modelLabel")}</Text>
                   {snap()!.session_meta.models!.map((m) => {
                     const active = snap()!.session_meta.model === m.id;
                     return (
@@ -613,7 +730,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               {snap()!.session_meta.thinking_levels &&
               snap()!.session_meta.thinking_levels!.length > 0 ? (
                 <View class="flex-row flex-wrap items-center gap-1">
-                  <Text class="text-xs text-muted-foreground">Think:</Text>
+                  <Text class="text-xs text-muted-foreground">{t("chat.thinkLabel")}</Text>
                   {snap()!.session_meta.thinking_levels!.map((lvl) => {
                     const active = snap()!.session_meta.thinking_level === lvl;
                     return (
@@ -647,18 +764,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           <View
             testID="chat-protocol-mismatch-banner"
             role="alert"
-            class="flex-row flex-wrap items-center justify-between gap-2 border-b border-warn/50 bg-card px-5 py-2"
+            class="flex-row flex-wrap items-center justify-between gap-2 border-b border-warn/50 bg-card px-5 py-2 overflow-hidden"
           >
-            <Text class="flex-1 text-xs font-medium text-warn">
-              {`⚠ Daemon protocol mismatch: ${store.protocolMismatch()}`}
+            <Text class="flex-1 min-w-0 text-xs font-medium text-warn">
+              {t("chat.protocolMismatch", { message: store.protocolMismatch() ?? "" })}
             </Text>
             <Button
               testID="chat-force-drain-reconnect-btn"
               onPress={() => void store.forceDrainAndReconnect()}
-              class="min-h-7 justify-center rounded-md bg-destructive px-3 py-1 hover:opacity-90"
+              class="shrink-0 min-h-7 justify-center rounded-md bg-destructive px-3 py-1 hover:opacity-90"
             >
               <Text class="text-xs font-medium text-destructive-foreground">
-                Force Drain & Restart Daemon
+                {t("chat.forceDrainRestart")}
               </Text>
             </Button>
           </View>
@@ -673,17 +790,17 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             testID="chat-session-error"
             role="alert"
             accessibilityLiveRegion="assertive"
-            class="flex-row items-center justify-between gap-3 border-b border-destructive/30 bg-card px-5 py-2"
+            class="flex-row items-center justify-between gap-3 border-b border-destructive/30 bg-card px-5 py-2 overflow-hidden"
           >
-            <Text class="flex-1 text-xs font-medium text-destructive">
+            <Text class="flex-1 min-w-0 text-xs font-medium text-destructive">
               {`⚠ ${store.sessionError()}`}
             </Text>
             <Button
-              accessibilityLabel="Dismiss session error"
+              accessibilityLabel={t("chat.dismissErrorA11y")}
               onPress={() => store.sessionError.set(null)}
-              class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Text class="text-xs text-foreground">Dismiss</Text>
+              <Text class="text-xs text-foreground">{t("common.dismiss")}</Text>
             </Button>
           </View>
         ) : null}
@@ -694,15 +811,19 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             testID="chat-approval-banner"
             role="alert"
             accessibilityLiveRegion="assertive"
-            class="border-b border-primary/40 bg-card px-5 py-2.5 gap-2"
+            class="border-b border-primary/40 bg-card px-5 py-2.5 gap-2 overflow-hidden"
           >
             {(() => {
               const ap = pendingApprovals()[0];
               const isTrust = isProjectTrustApproval(ap);
               return (
-                <View class="w-full max-w-3xl self-center gap-2">
-                  <Text class="text-xs font-semibold text-foreground">
-                    {`⚠ Pending Approval (${pendingApprovals().length}): ${ap.tool_name} — ${ap.summary}`}
+                <View class="w-full max-w-3xl self-center gap-2 min-w-0 overflow-hidden">
+                  <Text class="w-full min-w-0 line-clamp-3 text-xs font-semibold text-foreground">
+                    {t("chat.pendingApproval", {
+                      count: pendingApprovals().length,
+                      tool: ap.tool_name,
+                      summary: ap.summary,
+                    })}
                   </Text>
                   <View class="flex-row flex-wrap gap-2">
                     {isTrust ? (
@@ -719,7 +840,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         class="min-h-7 justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <Text class="text-xs font-medium text-primary-foreground">
-                          Trust and remember
+                          {t("chat.trustRemember")}
                         </Text>
                       </Button>
                     ) : (
@@ -735,7 +856,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         }
                         class="min-h-7 justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <Text class="text-xs font-medium text-primary-foreground">Allow Once</Text>
+                        <Text class="text-xs font-medium text-primary-foreground">
+                          {t("chat.allowOnce")}
+                        </Text>
                       </Button>
                     )}
                     <Button
@@ -751,7 +874,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       class="min-h-7 justify-center rounded-md bg-destructive px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <Text class="text-xs font-medium text-destructive-foreground">
-                        {isTrust ? "Don't trust" : "Reject"}
+                        {isTrust ? t("chat.dontTrust") : t("chat.reject")}
                       </Text>
                     </Button>
                     <Button
@@ -759,7 +882,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       onPress={() => store.activeTab.set("approvals")}
                       class="min-h-7 justify-center rounded-md border border-border bg-background px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <Text class="text-xs font-medium text-foreground">Inspect Payload</Text>
+                      <Text class="text-xs font-medium text-foreground">
+                        {t("chat.inspectPayload")}
+                      </Text>
                     </Button>
                   </View>
                 </View>
@@ -774,7 +899,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           each={committed()}
           keyExtractor={(m) => m.id}
           initialScrollAtEnd
-          class="flex-1 bg-background"
+          class="flex-1 min-w-0 bg-background"
           contentClass="px-5 py-5 gap-3.5"
           header={
             store.activeHasMoreHistory() ? (
@@ -786,7 +911,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   class="min-h-8 justify-center rounded-lg border border-border bg-card px-4 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Text class="text-xs font-medium text-foreground">
-                    {store.loadingEarlier() ? "Loading history..." : "Load earlier messages"}
+                    {store.loadingEarlier() ? t("chat.loadingHistory") : t("chat.loadEarlier")}
                   </Text>
                 </Button>
               </View>
@@ -796,20 +921,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             <View class="w-full max-w-xl self-center my-8 rounded-xl border border-border bg-card p-6 gap-4">
               <View class="gap-1.5">
                 <View class="flex-row items-center gap-2">
-                  <View class="h-2.5 w-2.5 rounded-full bg-primary" />
+                  <View class="shrink-0 h-2.5 w-2.5 rounded-full bg-primary" />
                   <Text class="text-base font-semibold text-foreground">
-                    Ready to build with zycode.
+                    {t("chat.emptyTitle")}
                   </Text>
                 </View>
-                <Text class="text-xs text-muted-foreground">
-                  Send a message below. Use / for commands, @ for workspace files, or /btw for a read-only side question.
-                </Text>
+                <Text class="text-xs text-muted-foreground">{t("chat.emptyBody")}</Text>
               </View>
 
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-muted-foreground">Try asking</Text>
+                <Text class="text-xs font-medium text-muted-foreground">{t("chat.tryAsking")}</Text>
                 <View class="flex-row flex-wrap gap-2">
-                  {STARTER_PROMPTS.map((sample) => (
+                  {starterPrompts().map((sample) => (
                     <Button
                       onPress={() => handleDraftChange(sample)}
                       class="rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
@@ -822,22 +945,24 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             </View>
           }
           footer={
-            <View class="w-full max-w-3xl self-center gap-3 pt-1">
+            <View class="w-full max-w-3xl self-center gap-3 pt-1 min-w-0">
               {/* Live in-flight streaming assistant output */}
               {inFlight() ? (
                 <View
                   testID="chat-inflight-card"
-                  class="rounded-xl border border-primary/60 bg-card px-4 py-3.5 gap-2"
+                  class="w-full min-w-0 overflow-hidden rounded-xl border border-primary/60 bg-card px-4 py-3.5 gap-2"
                 >
                   <View class="flex-row items-center gap-2">
-                    <Text class="text-xs font-semibold text-primary">●</Text>
-                    <Text class="text-xs font-semibold text-foreground">zycode</Text>
-                    <Text class="text-xs text-muted-foreground">Streaming…</Text>
+                    <Text class="shrink-0 text-xs font-semibold text-primary">●</Text>
+                    <Text class="shrink-0 text-xs font-semibold text-foreground">
+                      {t("chat.assistant")}
+                    </Text>
+                    <Text class="text-xs text-muted-foreground">{t("chat.streaming")}</Text>
                   </View>
                   {inFlight()!.thinking ? (
-                    <View class="rounded-lg border border-border/70 bg-muted/50 px-2.5 py-2">
-                      <Text class="text-xs text-muted-foreground">
-                        {`Reasoning: ${inFlight()!.thinking}`}
+                    <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border/70 bg-muted/50 px-2.5 py-2">
+                      <Text class="w-full min-w-0 text-xs text-muted-foreground">
+                        {t("chat.reasoningInline", { text: inFlight()!.thinking })}
                       </Text>
                     </View>
                   ) : null}
@@ -846,7 +971,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     selectable
                     options={{ streaming: true }}
                     streamingCaret={<View class="ml-1 h-4 w-2 rounded-sm bg-primary" />}
-                    class="text-sm text-foreground"
+                    class="w-full min-w-0 text-sm text-foreground"
                   />
                 </View>
               ) : null}
@@ -857,17 +982,21 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 : runningTools().map((tool) => (
                     <View
                       testID={`chat-tool-${tool.tool_call_id}`}
-                      class="rounded-lg border border-border bg-card px-3.5 py-2.5 gap-1.5"
+                      class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card px-3.5 py-2.5 gap-1.5"
                     >
-                      <View class="flex-row items-center gap-2">
-                        <Text class="text-xs font-semibold text-warn">◌</Text>
-                        <Text class="text-xs font-semibold text-foreground">
-                          {`Tool: ${tool.name}`}
+                      <View class="w-full min-w-0 flex-row items-start gap-2">
+                        <Text class="shrink-0 text-xs font-semibold text-warn">◌</Text>
+                        <Text class="flex-1 min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
+                          {t("chat.toolLabel", { label: tool.name.replace(/\s+/g, " ").trim() })}
                         </Text>
-                        <Text class="text-xs text-muted-foreground">{`(${tool.status})`}</Text>
+                        <Text class="shrink-0 text-xs text-muted-foreground">
+                          {`(${tool.status})`}
+                        </Text>
                       </View>
                       {tool.output_tail ? (
-                        <Text class="text-xs text-muted-foreground">{tool.output_tail}</Text>
+                        <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">
+                          {tool.output_tail}
+                        </Text>
                       ) : null}
                     </View>
                   ))}
@@ -876,13 +1005,13 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               {pendingSteers().length > 0 ? (
                 <View
                   testID="chat-steer-queue"
-                  class="rounded-lg border border-primary/40 bg-card px-3.5 py-2.5 gap-1"
+                  class="w-full min-w-0 overflow-hidden rounded-lg border border-primary/40 bg-card px-3.5 py-2.5 gap-1"
                 >
                   <Text class="text-xs font-semibold text-primary">
-                    {`Queued Steers (${pendingSteers().length})`}
+                    {t("chat.queuedSteers", { count: pendingSteers().length })}
                   </Text>
                   {pendingSteers().map((st) => (
-                    <Text class="text-xs text-muted-foreground">
+                    <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">
                       {`• ${st.preview} (${st.steer_id})`}
                     </Text>
                   ))}
@@ -894,7 +1023,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           {(item) => {
             const firstCode = () => extractFirstFencedCode(item().text);
             return (
-              <View class="w-full">
+              <View class="w-full min-w-0">
                 {item().role === "system" ? (
                   <NoticeCard testID={`chat-msg-${item().id}`} text={() => item().text} />
                 ) : (
@@ -902,21 +1031,23 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     testID={`chat-msg-${item().id}`}
                     class={
                       item().role === "user"
-                        ? "w-full max-w-3xl self-center rounded-xl border border-border bg-secondary/80 px-4 py-3 gap-1.5"
-                        : "w-full max-w-3xl self-center rounded-xl border border-border bg-card px-4 py-3.5 gap-2"
+                        ? "w-full max-w-3xl self-center min-w-0 overflow-hidden rounded-xl border border-border bg-secondary/80 px-4 py-3 gap-1.5"
+                        : "w-full max-w-3xl self-center min-w-0 overflow-hidden rounded-xl border border-border bg-card px-4 py-3.5 gap-2"
                     }
                   >
-                    <View class="flex-row items-center justify-between gap-2">
-                      <View class="flex-row items-center gap-1.5">
+                    <View class="flex-row items-center justify-between gap-2 min-w-0">
+                      <View class="flex-row items-center gap-1.5 min-w-0">
                         {item().role === "assistant" ? (
-                          <View class="h-2 w-2 rounded-full bg-primary" />
+                          <View class="shrink-0 h-2 w-2 rounded-full bg-primary" />
                         ) : null}
                         <Text class="text-xs font-semibold text-muted-foreground">
-                          {item().role === "user" ? "You" : "zycode"}
+                          {item().role === "user" ? t("chat.you") : t("chat.assistant")}
                         </Text>
                         {item().steered ? (
-                          <View class="rounded bg-primary/15 px-1.5 py-0.5">
-                            <Text class="text-xs font-medium text-primary">Steered</Text>
+                          <View class="shrink-0 rounded bg-primary/15 px-1.5 py-0.5">
+                            <Text class="text-xs font-medium text-primary">
+                              {t("chat.steered")}
+                            </Text>
                           </View>
                         ) : null}
                       </View>
@@ -924,10 +1055,10 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         <Button
                           testID={`chat-copy-code-${item().id}`}
                           onPress={() => void copyCode(item().id, firstCode()!)}
-                          class="min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                          class="shrink-0 min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <Text class="text-xs text-muted-foreground">
-                            {copiedMsgId() === item().id ? "✓ Copied code" : "Copy code"}
+                            {copiedMsgId() === item().id ? t("chat.copiedCode") : t("chat.copyCode")}
                           </Text>
                         </Button>
                       ) : null}
@@ -938,7 +1069,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     {(item().attachments ?? []).length > 0 ? (
                       <View
                         testID={`chat-msg-attachments-${item().id}`}
-                        class="flex-row flex-wrap gap-1.5"
+                        class="flex-row flex-wrap gap-1.5 min-w-0"
                       >
                         {(item().attachments ?? []).map((att) => {
                           const kb =
@@ -946,8 +1077,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                               ? ` (${Math.max(1, Math.round(att.size_bytes / 1024))} KB)`
                               : "";
                           return (
-                            <View class="flex-row items-center rounded-md border border-border bg-background/80 px-2 py-0.5">
-                              <Text class="text-xs text-muted-foreground">
+                            <View class="max-w-full flex-row items-center rounded-md border border-border bg-background/80 px-2 py-0.5 overflow-hidden">
+                              <Text class="min-w-0 line-clamp-1 text-xs text-muted-foreground">
                                 {`🖼 ${att.name ?? att.mime_type}${kb}`}
                               </Text>
                             </View>
@@ -958,7 +1089,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     {(item().tool_calls ?? []).map((tc) => (
                       <ToolCallCard tc={tc} persisted />
                     ))}
-                    <TextView markdown={item().text} selectable class="text-sm text-foreground" />
+                    <TextView
+                      markdown={item().text}
+                      selectable
+                      class="w-full min-w-0 text-sm text-foreground"
+                    />
                   </View>
                 )}
               </View>
@@ -967,29 +1102,34 @@ export function ChatWorkspace(props: { store: AdeStore }) {
         </List>
 
         {/* Elevated IME-Safe Composer Card */}
-        <View class="border-t border-border bg-background px-5 py-3 gap-2">
+        <View class="border-t border-border bg-background px-5 py-3 gap-2 min-w-0">
           {/* Slash Command Autocomplete Palette */}
           {slashSuggestions().length > 0 ? (
             <View
               testID="chat-slash-palette"
-              class="w-full max-w-3xl self-center rounded-lg border border-border bg-card p-2 gap-1"
+              class="w-full max-w-3xl self-center min-w-0 overflow-hidden rounded-lg border border-border bg-card p-2 gap-1"
             >
               <Text class="px-1 text-xs font-semibold text-muted-foreground">
-                Slash Commands
+                {t("chat.slashCommands")}
               </Text>
-              <View class="flex-row flex-wrap gap-1.5">
+              <Scroll class="max-h-48 w-full min-w-0" contentClass="gap-1">
                 {slashSuggestions().map((cmd) => (
                   <Button
                     testID={`chat-slash-item-${cmd.name}`}
                     onPress={() => applySlashCommand(cmd.name)}
-                    class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                    class="w-full min-w-0 overflow-hidden min-h-7 flex-row items-center gap-2 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
                   >
-                    <Text class="text-xs text-foreground">
-                      {`/${cmd.name}${cmd.description ? ` — ${cmd.description}` : ""}`}
+                    <Text class="shrink-0 text-xs font-medium text-foreground">
+                      {`/${cmd.name}`}
                     </Text>
+                    {cmd.description ? (
+                      <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-muted-foreground">
+                        {`— ${cmd.description}`}
+                      </Text>
+                    ) : null}
                   </Button>
                 ))}
-              </View>
+              </Scroll>
             </View>
           ) : null}
 
@@ -997,42 +1137,42 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           {fileSuggestions().length > 0 ? (
             <View
               testID="chat-file-palette"
-              class="w-full max-w-3xl self-center rounded-lg border border-border bg-card p-2 gap-1"
+              class="w-full max-w-3xl self-center min-w-0 overflow-hidden rounded-lg border border-border bg-card p-2 gap-1"
             >
               <Text class="px-1 text-xs font-semibold text-muted-foreground">
-                Workspace Files
+                {t("chat.workspaceFiles")}
               </Text>
-              <View class="flex-row flex-wrap gap-1.5">
+              <Scroll class="max-h-48 w-full min-w-0" contentClass="gap-1">
                 {fileSuggestions().map((f) => (
                   <Button
                     testID={`chat-file-item-${f}`}
                     onPress={() => applyFileSuggestion(f)}
-                    class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                    class="w-full min-w-0 overflow-hidden min-h-7 flex-row items-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
                   >
-                    <Text class="text-xs text-foreground">{`@${f}`}</Text>
+                    <Text class="w-full min-w-0 line-clamp-1 text-xs text-foreground">{`@${f}`}</Text>
                   </Button>
                 ))}
-              </View>
+              </Scroll>
             </View>
           ) : null}
 
-          <View class="w-full max-w-3xl self-center rounded-xl border border-input bg-card p-2.5 gap-2 focus-within:border-ring">
+          <View class="w-full max-w-3xl self-center min-w-0 rounded-xl border border-input bg-card p-2.5 gap-2 focus-within:border-ring">
             {/* Attached Images Strip */}
             {attachments().length > 0 ? (
-              <View class="flex-row flex-wrap gap-1.5">
+              <View class="flex-row flex-wrap gap-1.5 min-w-0">
                 {attachments().map((att, idx) => (
                   <View
                     testID={`chat-attach-chip-${idx}`}
-                    class="flex-row items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1"
+                    class="max-w-full flex-row items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 overflow-hidden"
                   >
-                    <Text class="text-xs text-foreground">
+                    <Text class="min-w-0 line-clamp-1 text-xs text-foreground">
                       {`🖼 ${att.name ?? att.mime_type}`}
                     </Text>
                     <Button
                       onPress={() =>
                         attachments.update((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      class="px-1"
+                      class="shrink-0 px-1"
                     >
                       <Text class="text-xs text-muted-foreground">×</Text>
                     </Button>
@@ -1046,19 +1186,21 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               <View class="flex-row flex-wrap items-center gap-2 rounded-lg border border-border bg-background p-2">
                 <Input
                   testID="chat-attach-path-input"
-                  accessibilityLabel="Image file path"
+                  accessibilityLabel={t("chat.attachPathA11y")}
                   value={attachPath()}
-                  placeholder="/path/to/image.png"
+                  placeholder={t("chat.attachPathPlaceholder")}
                   onChange={({ value }) => attachPath.set(value)}
                   onSubmit={() => handleAttachImage()}
-                  class="flex-1 rounded border border-input bg-card px-2 py-1 text-xs text-foreground"
+                  class="flex-1 min-w-0 rounded border border-input bg-card px-2 py-1 text-xs text-foreground"
                 />
                 <Button
                   testID="chat-attach-add-btn"
                   onPress={handleAttachImage}
-                  class="min-h-7 justify-center rounded bg-primary px-2.5 py-1"
+                  class="shrink-0 min-h-7 justify-center rounded bg-primary px-2.5 py-1"
                 >
-                  <Text class="text-xs font-medium text-primary-foreground">Attach</Text>
+                  <Text class="text-xs font-medium text-primary-foreground">
+                    {t("chat.attachBtn")}
+                  </Text>
                 </Button>
               </View>
             ) : null}
@@ -1071,24 +1213,24 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
             <Input
               testID="chat-composer"
-              accessibilityLabel="Message composer"
+              accessibilityLabel={t("chat.composerA11y")}
               multiline
               submitBehavior="submit"
               value={draft()}
               placeholder={
                 store.creatingSession()
-                  ? "Starting agent session..."
+                  ? t("chat.composerStarting")
                   : isBusy()
-                    ? "Agent is working — type to steer the current turn..."
-                    : "Message zycode... (/ for commands, @ for files, /btw for side chat)"
+                    ? t("chat.composerBusy")
+                    : t("chat.composerIdle")
               }
               onChange={({ value }) => handleDraftChange(value)}
               onCompositionChange={({ composing: c }) => composing.set(c)}
               onSubmit={({ text }) => handleComposerSubmit(text)}
               class="h-20 rounded-lg bg-transparent px-2 py-1.5 text-sm text-foreground"
             />
-            <View class="flex-row items-center justify-between gap-2 border-t border-border/60 pt-2">
-              <View class="flex-row items-center gap-1.5">
+            <View class="flex-row items-center justify-between gap-2 border-t border-border/60 pt-2 min-w-0">
+              <View class="shrink-0 flex-row items-center gap-1.5">
                 <Button
                   testID="chat-attach-toggle-btn"
                   onPress={() => {
@@ -1109,34 +1251,39 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   }}
                   class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 hover:bg-accent"
                 >
-                  <Text class="text-xs text-foreground">+ Image</Text>
+                  <Text class="text-xs text-foreground">{t("chat.addImageBtn")}</Text>
                 </Button>
                 <Button
                   testID="chat-attach-path-toggle-btn"
-                  accessibilityLabel="Toggle manual image path input"
+                  accessibilityLabel={t("chat.pathToggleA11y")}
                   onPress={() => attachOpen.update((v) => !v)}
                   class="min-h-7 justify-center rounded border border-border bg-background px-2 py-1 hover:bg-accent"
                 >
-                  <Text class="text-xs text-muted-foreground">Path</Text>
+                  <Text class="text-xs text-muted-foreground">{t("chat.pathBtn")}</Text>
                 </Button>
               </View>
-              <Text testID="chat-composer-hint" class="flex-1 text-xs text-muted-foreground">
+              <Text
+                testID="chat-composer-hint"
+                class="flex-1 min-w-0 line-clamp-1 text-xs text-muted-foreground"
+              >
                 {store.creatingSession()
-                  ? "Starting agent session..."
+                  ? t("chat.composerStarting")
                   : (store.lastSteerStatus() ??
-                    (isBusy()
-                      ? "Turn active · Enter queues a mid-turn steer without cancelling."
-                      : "Enter to send · Shift+Enter for newline · /btw for side Q&A"))}
+                    (isBusy() ? t("chat.hintBusy") : t("chat.hintIdle")))}
               </Text>
               <Button
                 testID="chat-send-btn"
                 busy={store.creatingSession()}
-                accessibilityLabel={isBusy() ? "Send mid-turn steer" : "Send message"}
+                accessibilityLabel={isBusy() ? t("chat.sendSteerA11y") : t("chat.sendA11y")}
                 onPress={() => handleComposerSubmit(draft())}
-                class="min-h-8 justify-center rounded-lg bg-primary px-4 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+                class="shrink-0 min-h-8 justify-center rounded-lg bg-primary px-4 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Text class="text-xs font-semibold text-primary-foreground">
-                  {store.creatingSession() ? "Starting..." : isBusy() ? "Steer" : "Send"}
+                  {store.creatingSession()
+                    ? t("chat.sendStarting")
+                    : isBusy()
+                      ? t("chat.sendSteer")
+                      : t("chat.send")}
                 </Text>
               </Button>
             </View>
@@ -1146,50 +1293,55 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
       {/* Ephemeral /btw Side Drawer */}
       {store.btwOpen() ? (
-        <View testID="btw-drawer" class="w-80 border-l border-border bg-sidebar flex-col">
-          <View class="flex-row items-center justify-between border-b border-sidebar-border px-3.5 py-2.5">
-            <View class="gap-0.5">
-              <Text class="text-sm font-semibold text-sidebar-foreground">Side Chat (/btw)</Text>
-              <Text class="text-xs text-muted-foreground">
-                Ephemeral · never alters main history
+        <View
+          testID="btw-drawer"
+          class="w-80 shrink-0 border-l border-border bg-sidebar flex-col min-w-0 overflow-hidden"
+        >
+          <View class="flex-row items-center justify-between gap-2 border-b border-sidebar-border px-3.5 py-2.5">
+            <View class="flex-1 min-w-0 gap-0.5">
+              <Text class="text-sm font-semibold text-sidebar-foreground">
+                {t("chat.btw.title")}
               </Text>
+              <Text class="text-xs text-muted-foreground">{t("chat.btw.subtitle")}</Text>
             </View>
             <Button
               testID="btw-close-btn"
-              accessibilityLabel="Close side chat drawer"
+              accessibilityLabel={t("chat.btw.closeA11y")}
               onPress={() => {
                 btwComposing.set(false);
                 store.btwComposing.set(false);
                 store.btwOpen.set(false);
               }}
-              class="min-h-7 justify-center rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-7 justify-center rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Text class="text-xs text-foreground">Close</Text>
+              <Text class="text-xs text-foreground">{t("common.close")}</Text>
             </Button>
           </View>
 
-          <Scroll testID="btw-turns" class="flex-1" contentClass="p-3 gap-2.5">
+          <Scroll testID="btw-turns" class="flex-1 min-w-0" contentClass="p-3 gap-2.5">
             {store.btwTurns().length === 0 ? (
               <View class="rounded-lg border border-sidebar-border bg-card p-3">
-                <Text class="text-xs text-muted-foreground">
-                  Ask a quick side question against the current conversation snapshot without interrupting the main turn.
-                </Text>
+                <Text class="text-xs text-muted-foreground">{t("chat.btw.empty")}</Text>
               </View>
             ) : (
               store.btwTurns().map((turn) => (
                 <View
                   testID={`btw-turn-${turn.id}`}
-                  class="rounded-lg border border-sidebar-border bg-card p-3 gap-1.5"
+                  class="w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card p-3 gap-1.5"
                 >
-                  <Text class="text-xs font-semibold text-foreground">{`Q: ${turn.question}`}</Text>
+                  <Text class="w-full min-w-0 text-xs font-semibold text-foreground">
+                    {t("chat.btw.questionPrefix", { question: turn.question })}
+                  </Text>
                   <TextView
-                    markdown={turn.answer || (turn.status === "streaming" ? "Thinking..." : "")}
+                    markdown={
+                      turn.answer || (turn.status === "streaming" ? t("chat.btw.thinking") : "")
+                    }
                     selectable
                     options={{ streaming: turn.status === "streaming" }}
-                    class="text-xs text-foreground"
+                    class="w-full min-w-0 text-xs text-foreground"
                   />
                   {turn.error ? (
-                    <Text class="text-xs text-destructive">{`⚠ ${turn.error}`}</Text>
+                    <Text class="w-full min-w-0 text-xs text-destructive">{`⚠ ${turn.error}`}</Text>
                   ) : null}
                 </View>
               ))
@@ -1199,9 +1351,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           <View class="border-t border-sidebar-border p-3 gap-2">
             <Input
               testID="btw-input"
-              accessibilityLabel="Side chat question"
+              accessibilityLabel={t("chat.btw.inputA11y")}
               value={btwDraft()}
-              placeholder="Ask a /btw side question..."
+              placeholder={t("chat.btw.placeholder")}
               onChange={({ value }) => btwDraft.set(value)}
               onCompositionChange={({ composing: c }) => {
                 btwComposing.set(c);
@@ -1218,16 +1370,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 class="flex-1 min-h-8 items-center justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Text class="text-xs font-semibold text-primary-foreground">
-                  {store.btwBusy() ? "Asking..." : "Ask /btw"}
+                  {store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")}
                 </Text>
               </Button>
               {store.btwBusy() ? (
                 <Button
                   testID="btw-cancel-btn"
                   onPress={() => void store.cancelBtw()}
-                  class="min-h-8 items-center justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90"
+                  class="shrink-0 min-h-8 items-center justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90"
                 >
-                  <Text class="text-xs font-semibold text-destructive-foreground">Cancel</Text>
+                  <Text class="text-xs font-semibold text-destructive-foreground">
+                    {t("chat.cancel")}
+                  </Text>
                 </Button>
               ) : null}
             </View>

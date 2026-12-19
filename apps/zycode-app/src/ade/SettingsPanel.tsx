@@ -1,5 +1,6 @@
 import { colorScheme, effect, Scroll, signal, Text, View } from "nsh";
 import { Button, Collapsible, Input } from "nsh/base";
+import { type LocalePref, resolvedLocaleName, t } from "./i18n";
 import type { AdeStore, ColorSchemePref } from "./store";
 import type { Updater } from "./updater";
 import { UpdateSettingsCard } from "./UpdatePanel";
@@ -20,7 +21,7 @@ function parseOptionalTimeoutSeconds(
   if (!Number.isFinite(n) || n < 0 || n > 86_400) {
     return {
       ok: false,
-      error: "Stream chunk timeout must be a number between 0 and 86400 seconds (or blank for default).",
+      error: t("settings.models.timeoutErr"),
     };
   }
   return { ok: true, value: n };
@@ -51,13 +52,13 @@ function isAbsoluteOrTildePath(raw: string): boolean {
 
 type SettingsCategory = "all" | "models" | "mcp" | "skills" | "computer_use" | "daemon";
 
-const CATEGORIES: { id: SettingsCategory; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "models", label: "Models & Keys" },
-  { id: "mcp", label: "MCP" },
-  { id: "skills", label: "Skills" },
-  { id: "computer_use", label: "Computer Use" },
-  { id: "daemon", label: "Daemon & Trust" },
+const CATEGORY_IDS: { id: SettingsCategory; key: string }[] = [
+  { id: "all", key: "settings.categories.all" },
+  { id: "models", key: "settings.categories.models" },
+  { id: "mcp", key: "settings.categories.mcp" },
+  { id: "skills", key: "settings.categories.skills" },
+  { id: "computer_use", key: "settings.categories.computerUse" },
+  { id: "daemon", key: "settings.categories.daemon" },
 ];
 
 export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
@@ -348,7 +349,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
     const raw = daemonIdleDraft().trim();
     const parsed = Number(raw);
     if (!/^\d+$/.test(raw) || !Number.isFinite(parsed)) {
-      store.configActionError.set("Idle timeout must be a non-negative integer (0 = never).");
+      store.configActionError.set(t("settings.daemon.idleTimeoutErr"));
       return;
     }
     await store.updateAgentConfig({ daemon_idle_timeout_secs: parsed });
@@ -362,26 +363,20 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
     const socket = cuSocket().trim();
     const manifest = cuManifest().trim();
     if (socket && cuDirect()) {
-      cuValidationError.set(
-        "socket and direct cannot both be enabled (--socket and --direct are mutually exclusive).",
-      );
+      cuValidationError.set(t("settings.cu.errSocketDirect"));
       return;
     }
     if (manifest && !isAbsoluteOrTildePath(manifest)) {
-      cuValidationError.set("capability_manifest must be an absolute or ~/ path.");
+      cuValidationError.set(t("settings.cu.errManifestPath"));
       return;
     }
     if (cuPermissionMode() === "bounded") {
       if (socket) {
-        cuValidationError.set(
-          "permission_mode = 'bounded' cannot be enforced with socket (--socket connects to an external daemon that ignores child env vars).",
-        );
+        cuValidationError.set(t("settings.cu.errBoundedSocket"));
         return;
       }
       if (!manifest || !cuApproveManifest()) {
-        cuValidationError.set(
-          "permission_mode = 'bounded' requires both an approved capability_manifest path and Approve Capability Manifest enabled.",
-        );
+        cuValidationError.set(t("settings.cu.errBoundedManifest"));
         return;
       }
     }
@@ -393,7 +388,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
       startupTimeout < 1 ||
       startupTimeout > 300
     ) {
-      cuValidationError.set("Startup timeout must be a number between 1 and 300 seconds.");
+      cuValidationError.set(t("settings.cu.errStartupTimeout"));
       return;
     }
     const callTimeout = Number(cuCallTimeout().trim());
@@ -403,13 +398,13 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
       callTimeout < 1 ||
       callTimeout > 600
     ) {
-      cuValidationError.set("Call timeout must be a number between 1 and 600 seconds.");
+      cuValidationError.set(t("settings.cu.errCallTimeout"));
       return;
     }
     const shotsRaw = cuMaxScreenshots().trim();
     const maxShots = Number(shotsRaw);
     if (!/^\d+$/.test(shotsRaw) || !Number.isInteger(maxShots) || maxShots < 0 || maxShots > 50) {
-      cuValidationError.set("Screenshots in context must be an integer from 0 to 50.");
+      cuValidationError.set(t("settings.cu.errMaxShots"));
       return;
     }
 
@@ -445,20 +440,31 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
   const show = (cat: SettingsCategory) => activeCat() === "all" || activeCat() === cat;
 
   const appearanceOptions = (): { id: ColorSchemePref; label: string }[] => {
-    const resolved = colorScheme() === "dark" ? "Dark" : "Light";
+    const resolved =
+      colorScheme() === "dark" ? t("settings.appearance.dark") : t("settings.appearance.light");
     return [
-      { id: "system", label: `System (${resolved})` },
-      { id: "light", label: "Light" },
-      { id: "dark", label: "Dark" },
+      { id: "system", label: t("settings.appearance.system", { resolved }) },
+      { id: "light", label: t("settings.appearance.light") },
+      { id: "dark", label: t("settings.appearance.dark") },
     ];
   };
 
+  const languageOptions = (): { id: LocalePref; testId: string; label: string }[] => [
+    {
+      id: "system",
+      testId: "system",
+      label: t("settings.language.system", { resolved: resolvedLocaleName() }),
+    },
+    { id: "en", testId: "en", label: t("settings.language.en") },
+    { id: "zh-CN", testId: "zh", label: t("settings.language.zh") },
+  ];
+
   return (
     <Scroll class="flex-1 bg-background" contentClass="p-5 gap-4">
-      <View class="w-full max-w-3xl self-center gap-4">
+      <View class="w-full max-w-3xl self-center gap-4 min-w-0">
         {/* Category Switcher (defaults to All so every control is immediately accessible) */}
         <View class="flex-row flex-wrap items-center gap-1.5 rounded-xl border border-border bg-card p-2">
-          {CATEGORIES.map((c) => {
+          {CATEGORY_IDS.map((c) => {
             const active = () => activeCat() === c.id;
             return (
               <Button
@@ -473,10 +479,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               >
                 <Text
                   class={
-                    active() ? "text-xs font-medium text-primary-foreground" : "text-xs text-foreground"
+                    active()
+                      ? "text-xs font-medium text-primary-foreground"
+                      : "text-xs text-foreground"
                   }
                 >
-                  {c.label}
+                  {t(c.key)}
                 </Text>
               </Button>
             );
@@ -489,7 +497,11 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
           </Text>
         ) : null}
         {store.configActionError() ? (
-          <Text testID="settings-action-err" role="alert" class="text-xs font-medium text-destructive">
+          <Text
+            testID="settings-action-err"
+            role="alert"
+            class="text-xs font-medium text-destructive"
+          >
             {`⚠ ${store.configActionError()}`}
           </Text>
         ) : null}
@@ -504,14 +516,16 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
             class="rounded-xl border border-border bg-card p-4 gap-3"
           >
             <View class="gap-0.5">
-              <Text class="text-sm font-semibold text-foreground">Appearance</Text>
+              <Text class="text-sm font-semibold text-foreground">
+                {t("settings.appearance.title")}
+              </Text>
               <Text class="text-xs text-muted-foreground">
-                Follows your OS light or dark preference by default using zycode's Paper & Ink palette.
+                {t("settings.appearance.description")}
               </Text>
             </View>
             <View
               role="radiogroup"
-              class="self-start flex-row gap-1 rounded-lg border border-border bg-background p-1"
+              class="self-start flex-row flex-wrap gap-1 rounded-lg border border-border bg-background p-1"
             >
               {appearanceOptions().map((opt) => {
                 const active = () => store.colorSchemePref() === opt.id;
@@ -520,8 +534,57 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     testID={`settings-theme-${opt.id}`}
                     role="radio"
                     selected={active()}
-                    accessibilityLabel={`Appearance: ${opt.label}`}
+                    accessibilityLabel={t("settings.appearance.ariaLabel", { label: opt.label })}
                     onPress={() => store.setAppearance(opt.id)}
+                    class={
+                      active()
+                        ? "min-h-7 items-center justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        : "min-h-7 items-center justify-center rounded-md bg-transparent px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    }
+                  >
+                    <Text
+                      class={
+                        active()
+                          ? "text-xs font-medium text-primary-foreground"
+                          : "text-xs text-foreground"
+                      }
+                    >
+                      {opt.label}
+                    </Text>
+                  </Button>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
+        {/* Language (Follow System / English / Simplified Chinese) */}
+        {show("models") ? (
+          <View
+            testID="settings-language-card"
+            class="rounded-xl border border-border bg-card p-4 gap-3"
+          >
+            <View class="gap-0.5">
+              <Text class="text-sm font-semibold text-foreground">
+                {t("settings.language.title")}
+              </Text>
+              <Text class="text-xs text-muted-foreground">
+                {t("settings.language.description")}
+              </Text>
+            </View>
+            <View
+              role="radiogroup"
+              class="self-start flex-row flex-wrap gap-1 rounded-lg border border-border bg-background p-1"
+            >
+              {languageOptions().map((opt) => {
+                const active = () => store.localePref() === opt.id;
+                return (
+                  <Button
+                    testID={`settings-lang-${opt.testId}`}
+                    role="radio"
+                    selected={active()}
+                    accessibilityLabel={t("settings.language.ariaLabel", { label: opt.label })}
+                    onPress={() => store.setAppLocale(opt.id)}
                     class={
                       active()
                         ? "min-h-7 items-center justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
@@ -550,7 +613,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
             <View class="rounded-xl border border-border bg-card p-4 gap-2.5">
               <View class="flex-row flex-wrap items-center justify-between gap-2">
                 <Text class="text-sm font-semibold text-foreground">
-                  Model Configuration & Skills
+                  {t("settings.summary.title")}
                 </Text>
                 <Button
                   testID="settings-open-setup-btn"
@@ -562,14 +625,28 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   class="min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Text class="text-xs font-medium text-primary-foreground">
-                    {cfg()?.has_model ? "Edit Model Setup" : "Open Setup Wizard"}
+                    {cfg()?.has_model
+                      ? t("settings.summary.editSetup")
+                      : t("settings.summary.openSetup")}
                   </Text>
                 </Button>
               </View>
               <Text class="text-xs text-muted-foreground">
                 {cfg()
-                  ? `agent.toml=${cfg()!.config_exists ? "present" : "missing"} | model=${cfg()!.has_model ? `${cfg()!.provider}/${cfg()!.model_id}` : "not set"} | api_key=${cfg()!.has_api_key ? "configured" : "missing"} | trusted_projects=${cfg()!.trusted_project_count} | skills=${cfg()!.skills_count}`
-                  : "No config summary loaded."}
+                  ? t("settings.summary.line", {
+                      config: cfg()!.config_exists
+                        ? t("settings.summary.present")
+                        : t("settings.summary.missing"),
+                      model: cfg()!.has_model
+                        ? `${cfg()!.provider}/${cfg()!.model_id}`
+                        : t("settings.summary.notSet"),
+                      apiKey: cfg()!.has_api_key
+                        ? t("settings.summary.configured")
+                        : t("settings.summary.missing"),
+                      trusted: cfg()!.trusted_project_count,
+                      skills: cfg()!.skills_count,
+                    })
+                  : t("settings.summary.empty")}
               </Text>
               {cfg() && cfg()!.settings.length > 0 ? (
                 <Collapsible
@@ -586,13 +663,16 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 >
                   <View
                     role="button"
-                    accessibilityLabel="Toggle agent.toml entries"
+                    accessibilityLabel={t("settings.summary.entriesA11y")}
                     accessibilityState={{ expanded: rawConfigOpen() }}
                     onPress={() => rawConfigOpen.update((v) => !v)}
                     class="self-start rounded-md bg-transparent px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <Text class="text-xs font-medium text-muted-foreground">
-                      {`${rawConfigOpen() ? "▾" : "▸"} agent.toml entries (${cfg()!.settings.length})`}
+                      {t("settings.summary.entriesToggle", {
+                        chevron: rawConfigOpen() ? "▾" : "▸",
+                        count: cfg()!.settings.length,
+                      })}
                     </Text>
                   </View>
                 </Collapsible>
@@ -605,7 +685,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
             >
               <View class="flex-row flex-wrap items-center justify-between gap-2">
                 <Text class="text-sm font-semibold text-foreground">
-                  Models & Credentials (OS Keychain / 0600 local.env)
+                  {t("settings.models.title")}
                 </Text>
                 <Button
                   testID="settings-reload-config-btn"
@@ -618,26 +698,30 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   }}
                   class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent disabled:opacity-50"
                 >
-                  <Text class="text-xs text-foreground">Reload from agent.toml</Text>
+                  <Text class="text-xs text-foreground">{t("settings.models.reload")}</Text>
                 </Button>
               </View>
               <View class="flex-row flex-wrap gap-3">
                 <View class="flex-1 min-w-52 gap-1">
-                  <Text class="text-xs font-medium text-muted-foreground">Provider</Text>
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {t("settings.models.provider")}
+                  </Text>
                   <Input
                     testID="settings-primary-provider-input"
                     value={primaryProvider()}
-                    placeholder="openai / deepseek / anthropic / gemini"
+                    placeholder={t("settings.models.providerPlaceholder")}
                     onChange={({ value }) => primaryProvider.set(value)}
                     class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
                   />
                 </View>
                 <View class="flex-1 min-w-52 gap-1">
-                  <Text class="text-xs font-medium text-muted-foreground">Primary Model ID</Text>
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {t("settings.models.primaryModelId")}
+                  </Text>
                   <Input
                     testID="settings-primary-model-input"
                     value={primaryModelId()}
-                    placeholder="model id (e.g. gpt-4.1)"
+                    placeholder={t("settings.models.primaryModelPlaceholder")}
                     onChange={({ value }) => primaryModelId.set(value)}
                     class="w-full rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
                   />
@@ -645,7 +729,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               </View>
               <View class="flex-row flex-wrap gap-3">
                 <View class="flex-1 min-w-52 gap-1">
-                  <Text class="text-xs font-medium text-muted-foreground">API Key Env Var</Text>
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {t("settings.models.apiKeyEnvVar")}
+                  </Text>
                   <Input
                     testID="settings-primary-env-input"
                     value={primaryKeyEnv()}
@@ -655,7 +741,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   />
                 </View>
                 <View class="flex-1 min-w-36 gap-1">
-                  <Text class="text-xs font-medium text-muted-foreground">Context Window</Text>
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {t("settings.models.contextWindow")}
+                  </Text>
                   <Input
                     testID="settings-primary-window-input"
                     value={primaryWindow()}
@@ -666,12 +754,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 </View>
                 <View class="flex-1 min-w-36 gap-1">
                   <Text class="text-xs font-medium text-muted-foreground">
-                    Stream Chunk Timeout (s)
+                    {t("settings.models.streamTimeout")}
                   </Text>
                   <Input
                     testID="settings-primary-timeout-input"
                     value={primaryTimeout()}
-                    placeholder="e.g. 600 (0=none)"
+                    placeholder={t("settings.models.streamTimeoutPlaceholder")}
                     onChange={({ value }) => {
                       primaryTimeout.set(value);
                       primaryTimeoutError.set(null);
@@ -681,12 +769,14 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 </View>
               </View>
               <View class="gap-1">
-                <Text class="text-xs font-medium text-muted-foreground">Base URL (optional)</Text>
+                <Text class="text-xs font-medium text-muted-foreground">
+                  {t("settings.models.baseUrl")}
+                </Text>
                 <View class="flex-row flex-wrap items-center gap-2">
                   <Input
                     testID="settings-primary-baseurl-input"
                     value={primaryBaseUrl()}
-                    placeholder="https://.../v1 (optional)"
+                    placeholder={t("settings.models.baseUrlPlaceholder")}
                     onChange={({ value }) => primaryBaseUrl.set(value)}
                     class="flex-1 min-w-56 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground"
                   />
@@ -697,7 +787,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     class="min-h-8 justify-center rounded-lg bg-primary px-3 py-1 disabled:opacity-50"
                   >
                     <Text class="text-xs font-medium text-primary-foreground">
-                      Save Primary Model
+                      {t("settings.models.savePrimary")}
                     </Text>
                   </Button>
                 </View>
@@ -712,52 +802,60 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <View class="gap-2 border-t border-border pt-2.5">
                 <View class="gap-0.5">
                   <Text class="text-xs font-semibold text-foreground">
-                    {`Extra Model Picker Entries (${(store.fullConfig()?.models ?? []).length})`}
+                    {t("settings.models.extraTitle", {
+                      count: (store.fullConfig()?.models ?? []).length,
+                    })}
                   </Text>
                   <Text class="text-xs text-muted-foreground">
-                    Model picker changes take effect in new sessions; existing sessions keep the model list loaded at start.
+                    {t("settings.models.extraHint")}
                   </Text>
                 </View>
                 {(store.fullConfig()?.models ?? []).map((m, idx) => (
                   <View class="flex-row items-center justify-between gap-2 rounded bg-background px-2.5 py-1.5">
-                    <Text class="flex-1 text-xs text-foreground">
-                      {`${m.provider ?? "inherit"}/${m.id}${m.api_key_env ? ` (${m.api_key_env})` : ""}${m.base_url ? ` · ${m.base_url}` : ""}${m.stream_chunk_timeout_seconds !== undefined && m.stream_chunk_timeout_seconds !== null ? ` · timeout=${m.stream_chunk_timeout_seconds}s` : ""}`}
+                    <Text class="flex-1 min-w-0 text-xs text-foreground">
+                      {`${m.provider ?? t("settings.models.inherit")}/${m.id}${m.api_key_env ? ` (${m.api_key_env})` : ""}${m.base_url ? ` · ${m.base_url}` : ""}${m.stream_chunk_timeout_seconds !== undefined && m.stream_chunk_timeout_seconds !== null ? ` · timeout=${m.stream_chunk_timeout_seconds}s` : ""}`}
                     </Text>
                     <Button
                       onPress={() => void handleRemoveExtraModel(idx)}
-                      class="rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                      class="shrink-0 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
                     >
-                      <Text class="text-xs text-destructive">Remove</Text>
+                      <Text class="text-xs text-destructive">{t("common.remove")}</Text>
                     </Button>
                   </View>
                 ))}
                 <View class="flex-row flex-wrap gap-3">
                   <View class="flex-1 min-w-52 gap-1">
-                    <Text class="text-xs font-medium text-muted-foreground">Extra Model ID</Text>
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("settings.models.extraModelId")}
+                    </Text>
                     <Input
                       testID="settings-extra-model-id-input"
                       value={extraModelId()}
-                      placeholder="Extra model id..."
+                      placeholder={t("settings.models.extraModelPlaceholder")}
                       onChange={({ value }) => extraModelId.set(value)}
                       class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                     />
                   </View>
                   <View class="flex-1 min-w-40 gap-1">
-                    <Text class="text-xs font-medium text-muted-foreground">Provider</Text>
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("settings.models.provider")}
+                    </Text>
                     <Input
                       testID="settings-extra-model-provider-input"
                       value={extraModelProvider()}
-                      placeholder="provider (optional)"
+                      placeholder={t("settings.models.extraProviderPlaceholder")}
                       onChange={({ value }) => extraModelProvider.set(value)}
                       class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                     />
                   </View>
                   <View class="flex-1 min-w-44 gap-1">
-                    <Text class="text-xs font-medium text-muted-foreground">API Key Env Var</Text>
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("settings.models.apiKeyEnvVar")}
+                    </Text>
                     <Input
                       testID="settings-extra-model-env-input"
                       value={extraModelKeyEnv()}
-                      placeholder="api_key_env (optional)"
+                      placeholder={t("settings.models.extraEnvPlaceholder")}
                       onChange={({ value }) => extraModelKeyEnv.set(value)}
                       class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                     />
@@ -766,24 +864,24 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <View class="flex-row flex-wrap items-end gap-3">
                   <View class="flex-1 min-w-52 gap-1">
                     <Text class="text-xs font-medium text-muted-foreground">
-                      Base URL (optional)
+                      {t("settings.models.baseUrl")}
                     </Text>
                     <Input
                       testID="settings-extra-model-baseurl-input"
                       value={extraModelBaseUrl()}
-                      placeholder="https://.../v1 (optional)"
+                      placeholder={t("settings.models.baseUrlPlaceholder")}
                       onChange={({ value }) => extraModelBaseUrl.set(value)}
                       class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                     />
                   </View>
                   <View class="w-40 gap-1">
                     <Text class="text-xs font-medium text-muted-foreground">
-                      Chunk Timeout (s)
+                      {t("settings.models.chunkTimeout")}
                     </Text>
                     <Input
                       testID="settings-extra-model-timeout-input"
                       value={extraModelTimeout()}
-                      placeholder="optional (s)"
+                      placeholder={t("settings.models.chunkTimeoutPlaceholder")}
                       onChange={({ value }) => {
                         extraModelTimeout.set(value);
                         extraTimeoutError.set(null);
@@ -797,7 +895,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     onPress={() => void handleAddExtraModel()}
                     class="min-h-7 justify-center rounded bg-secondary px-3 py-1 disabled:opacity-50"
                   >
-                    <Text class="text-xs font-medium text-secondary-foreground">+ Add Model</Text>
+                    <Text class="text-xs font-medium text-secondary-foreground">
+                      {t("settings.models.addModel")}
+                    </Text>
                   </Button>
                 </View>
                 {extraTimeoutError() ? (
@@ -809,41 +909,52 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
 
               {/* Secrets (write-only; values are never displayed or returned over RPC) */}
               <View class="gap-2 border-t border-border pt-2.5">
-                <Text class="text-xs font-semibold text-foreground">API Keys & Secrets</Text>
+                <Text class="text-xs font-semibold text-foreground">
+                  {t("settings.models.secretsTitle")}
+                </Text>
                 {store.secretStatuses().map((s) => (
                   <View class="flex-row items-center justify-between gap-2 rounded bg-background px-2.5 py-1.5">
-                    <Text class="text-xs text-foreground">
-                      {`${s.env_name}: ${s.configured ? `configured (${s.backend})` : "missing"}`}
+                    <Text class="flex-1 min-w-0 text-xs text-foreground">
+                      {s.configured
+                        ? t("settings.models.secretConfigured", {
+                            env: s.env_name,
+                            backend: s.backend,
+                          })
+                        : t("settings.models.secretMissing", { env: s.env_name })}
                     </Text>
                     {s.configured ? (
                       <Button
                         testID={`settings-secret-delete-${s.env_name}`}
                         onPress={() => void store.deleteSecret(s.env_name)}
-                        class="rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                        class="shrink-0 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
                       >
-                        <Text class="text-xs text-destructive">Delete</Text>
+                        <Text class="text-xs text-destructive">{t("common.delete")}</Text>
                       </Button>
                     ) : null}
                   </View>
                 ))}
                 <View class="flex-row flex-wrap items-end gap-3">
                   <View class="flex-1 min-w-52 gap-1">
-                    <Text class="text-xs font-medium text-muted-foreground">Env Variable Name</Text>
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("settings.models.envVarName")}
+                    </Text>
                     <Input
                       testID="settings-secret-env-input"
                       value={secretEnvName()}
-                      placeholder="ENV_VAR_NAME (e.g. OPENAI_API_KEY)"
+                      placeholder={t("settings.models.envVarPlaceholder")}
                       onChange={({ value }) => secretEnvName.set(value)}
                       class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                     />
                   </View>
                   <View class="flex-1 min-w-52 gap-1">
-                    <Text class="text-xs font-medium text-muted-foreground">Secret Value</Text>
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("settings.models.secretValue")}
+                    </Text>
                     <Input
                       testID="settings-secret-val-input"
                       value={secretEnvValue()}
                       masked
-                      placeholder="Secret value (never shown)"
+                      placeholder={t("settings.models.secretValuePlaceholder")}
                       onChange={({ value }) => secretEnvValue.set(value)}
                       class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                     />
@@ -854,7 +965,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     onPress={() => void handleSaveSecret()}
                     class="min-h-7 justify-center rounded bg-primary px-3 py-1 disabled:opacity-50"
                   >
-                    <Text class="text-xs font-medium text-primary-foreground">Save Secret</Text>
+                    <Text class="text-xs font-medium text-primary-foreground">
+                      {t("settings.models.saveSecret")}
+                    </Text>
                   </Button>
                 </View>
               </View>
@@ -870,10 +983,10 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
           >
             <View class="gap-0.5">
               <Text class="text-sm font-semibold text-foreground">
-                {`MCP Servers (${store.mcpServers().length})`}
+                {t("settings.mcp.title", { count: store.mcpServers().length })}
               </Text>
               <Text class="text-xs text-muted-foreground">
-                Saved in private 0600 mcp.json. Reference secrets via {"${ENV_VAR}"} placeholders in env/headers; resolved only when spawning workers.
+                {t("settings.mcp.description", { placeholder: "${ENV_VAR}" })}
               </Text>
             </View>
 
@@ -882,7 +995,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 testID={`settings-mcp-item-${srv.name}`}
                 class="flex-row flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2"
               >
-                <View class="flex-1 gap-0.5">
+                <View class="flex-1 min-w-0 gap-0.5">
                   <Text class="text-xs font-semibold text-foreground">
                     {`${srv.name} (${srv.transport})`}
                   </Text>
@@ -892,20 +1005,20 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       : srv.url ?? ""}
                   </Text>
                 </View>
-                <View class="flex-row gap-1.5">
+                <View class="shrink-0 flex-row gap-1.5">
                   <Button
                     onPress={() => void handleToggleMcp(srv.name)}
                     class="min-h-7 justify-center rounded border border-border bg-card px-2 py-0.5"
                   >
                     <Text class="text-xs text-foreground">
-                      {srv.enabled ? "Enabled" : "Disabled"}
+                      {srv.enabled ? t("common.enabled") : t("common.disabled")}
                     </Text>
                   </Button>
                   <Button
                     onPress={() => void handleRemoveMcp(srv.name)}
                     class="min-h-7 justify-center rounded border border-border bg-card px-2 py-0.5"
                   >
-                    <Text class="text-xs text-destructive">Remove</Text>
+                    <Text class="text-xs text-destructive">{t("common.remove")}</Text>
                   </Button>
                 </View>
               </View>
@@ -914,17 +1027,21 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
             <View class="gap-2.5 border-t border-border pt-2.5">
               <View class="flex-row flex-wrap items-end gap-3">
                 <View class="flex-1 min-w-52 gap-1">
-                  <Text class="text-xs font-medium text-muted-foreground">Server Name</Text>
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {t("settings.mcp.serverName")}
+                  </Text>
                   <Input
                     testID="settings-mcp-name-input"
                     value={mcpName()}
-                    placeholder="Server name (e.g. filesystem)"
+                    placeholder={t("settings.mcp.serverNamePlaceholder")}
                     onChange={({ value }) => mcpName.set(value)}
                     class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                   />
                 </View>
                 <View class="gap-1">
-                  <Text class="text-xs font-medium text-muted-foreground">Transport</Text>
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {t("settings.mcp.transport")}
+                  </Text>
                   <View class="flex-row gap-1.5">
                     {(["stdio", "http"] as const).map((tr) => (
                       <Button
@@ -952,12 +1069,18 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 </View>
                 <View class="flex-1 min-w-56 gap-1">
                   <Text class="text-xs font-medium text-muted-foreground">
-                    {mcpTransport() === "stdio" ? "Command" : "Endpoint URL"}
+                    {mcpTransport() === "stdio"
+                      ? t("settings.mcp.command")
+                      : t("settings.mcp.endpointUrl")}
                   </Text>
                   <Input
                     testID="settings-mcp-target-input"
                     value={mcpTarget()}
-                    placeholder={mcpTransport() === "stdio" ? "command (e.g. npx)" : "https://..."}
+                    placeholder={
+                      mcpTransport() === "stdio"
+                        ? t("settings.mcp.commandPlaceholder")
+                        : "https://..."
+                    }
                     onChange={({ value }) => mcpTarget.set(value)}
                     class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                   />
@@ -966,11 +1089,13 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <View class="flex-row flex-wrap items-end gap-3">
                 {mcpTransport() === "stdio" ? (
                   <View class="flex-1 min-w-56 gap-1">
-                    <Text class="text-xs font-medium text-muted-foreground">Arguments</Text>
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("settings.mcp.args")}
+                    </Text>
                     <Input
                       testID="settings-mcp-args-input"
                       value={mcpArgs()}
-                      placeholder="args (space separated, e.g. -y @modelcontextprotocol/server-filesystem .)"
+                      placeholder={t("settings.mcp.argsPlaceholder")}
                       onChange={({ value }) => mcpArgs.set(value)}
                       class="w-full rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
                     />
@@ -983,7 +1108,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   class="min-h-7 justify-center rounded bg-primary px-3 py-1 disabled:opacity-50"
                 >
                   <Text class="text-xs font-medium text-primary-foreground">
-                    + Add & Save MCP Server
+                    {t("settings.mcp.addBtn")}
                   </Text>
                 </Button>
               </View>
@@ -998,24 +1123,24 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
             class="rounded-xl border border-border bg-card p-4 gap-3"
           >
             <View class="flex-row flex-wrap items-center justify-between gap-2">
-              <View class="gap-0.5">
+              <View class="flex-1 min-w-0 gap-0.5">
                 <Text class="text-sm font-semibold text-foreground">
-                  {`Skills (${store.skillsList().length})`}
+                  {t("settings.skills.title", { count: store.skillsList().length })}
                 </Text>
                 <Text class="text-xs text-muted-foreground">
-                  Project skills (.pi/skills) only appear when the active workspace is explicitly trusted.
+                  {t("settings.skills.description")}
                 </Text>
               </View>
               <Button
                 testID="settings-skills-builtin-btn"
                 disabled={!store.connected()}
                 onPress={() => void handleToggleBuiltinSkills()}
-                class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 disabled:opacity-50"
+                class="shrink-0 min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 disabled:opacity-50"
               >
                 <Text class="text-xs text-foreground">
                   {store.skillsConfig().include_builtin
-                    ? "Built-in Skills: On"
-                    : "Built-in Skills: Off"}
+                    ? t("settings.skills.builtinOn")
+                    : t("settings.skills.builtinOff")}
                 </Text>
               </Button>
             </View>
@@ -1024,17 +1149,19 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <Input
                 testID="settings-skills-paths-input"
                 value={skillsPathsDraft()}
-                placeholder="Comma-separated skill paths (~/.zycode/skills, .pi/skills)"
+                placeholder={t("settings.skills.pathsPlaceholder")}
                 onChange={({ value }) => skillsPathsDraft.set(value)}
-                class="flex-1 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
+                class="flex-1 min-w-0 rounded border border-input bg-background px-2.5 py-1 text-xs text-foreground"
               />
               <Button
                 testID="settings-skills-save-btn"
                 disabled={!store.connected()}
                 onPress={() => void handleSaveSkillsPaths()}
-                class="min-h-7 justify-center rounded bg-secondary px-3 py-1 disabled:opacity-50"
+                class="shrink-0 min-h-7 justify-center rounded bg-secondary px-3 py-1 disabled:opacity-50"
               >
-                <Text class="text-xs font-medium text-secondary-foreground">Save Paths</Text>
+                <Text class="text-xs font-medium text-secondary-foreground">
+                  {t("settings.skills.savePaths")}
+                </Text>
               </Button>
             </View>
 
@@ -1043,7 +1170,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 testID={`settings-skill-item-${sk.name}`}
                 class="flex-row items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2"
               >
-                <View class="flex-1 gap-0.5">
+                <View class="flex-1 min-w-0 gap-0.5">
                   <Text class="text-xs font-semibold text-foreground">
                     {`${sk.name} [${sk.source}]`}
                   </Text>
@@ -1056,12 +1183,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   onPress={() => void handleToggleSkillEnabled(sk.name)}
                   class={
                     sk.enabled
-                      ? "min-h-7 justify-center rounded bg-secondary px-2.5 py-0.5"
-                      : "min-h-7 justify-center rounded border border-border bg-card px-2.5 py-0.5"
+                      ? "shrink-0 min-h-7 justify-center rounded bg-secondary px-2.5 py-0.5"
+                      : "shrink-0 min-h-7 justify-center rounded border border-border bg-card px-2.5 py-0.5"
                   }
                 >
                   <Text class="text-xs text-foreground">
-                    {sk.enabled ? "Enabled" : "Disabled"}
+                    {sk.enabled ? t("common.enabled") : t("common.disabled")}
                   </Text>
                 </Button>
               </View>
@@ -1076,13 +1203,13 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
             class="rounded-xl border border-border bg-card p-4 gap-3"
           >
             <View class="flex-row flex-wrap items-start justify-between gap-2">
-              <View class="flex-1 gap-0.5">
-                <Text class="text-sm font-semibold text-foreground">Computer Use (cua-driver)</Text>
+              <View class="flex-1 min-w-0 gap-0.5">
+                <Text class="text-sm font-semibold text-foreground">{t("settings.cu.title")}</Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.cu.description")}</Text>
                 <Text class="text-xs text-muted-foreground">
-                  Background desktop automation via cua-driver (pi-computer-use-py). Stored in home agent.toml only and disabled by default. Observation tools send screenshots to your model provider without prompting in ask mode; session JSONL and ACP updates replace screenshots with placeholders.
-                </Text>
-                <Text class="text-xs text-muted-foreground">
-                  {`cua-driver: ${cfg()?.cua_driver_binary ?? "not found on PATH"}`}
+                  {t("settings.cu.binary", {
+                    path: cfg()?.cua_driver_binary ?? t("settings.cu.notFound"),
+                  })}
                 </Text>
               </View>
               <Button
@@ -1091,8 +1218,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 onPress={() => cuEnabled.update((v) => !v)}
                 class={
                   cuEnabled()
-                    ? "min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    ? "shrink-0 min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "shrink-0 min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
                 <Text
@@ -1102,14 +1229,16 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       : "text-xs font-medium text-foreground"
                   }
                 >
-                  {cuEnabled() ? "Enabled (requires agent session restart to apply)" : "Disabled (default)"}
+                  {cuEnabled() ? t("settings.cu.enabled") : t("settings.cu.disabled")}
                 </Text>
               </Button>
             </View>
 
             <View class="flex-row flex-wrap gap-6">
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-foreground">Permission Mode</Text>
+                <Text class="text-xs font-medium text-foreground">
+                  {t("settings.cu.permissionMode")}
+                </Text>
                 <View class="flex-row gap-1.5">
                   {(["standard", "bounded"] as const).map((mode) => (
                     <Button
@@ -1137,7 +1266,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               </View>
 
               <View class="gap-1.5">
-                <Text class="text-xs font-medium text-foreground">Tool Exposure</Text>
+                <Text class="text-xs font-medium text-foreground">
+                  {t("settings.cu.toolExposure")}
+                </Text>
                 <View class="flex-row gap-1.5">
                   {(["curated", "deferred", "all"] as const).map((exp) => (
                     <Button
@@ -1167,10 +1298,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
 
             <View class="flex-row flex-wrap items-end gap-4">
               <View class="gap-1">
-                <Text class="text-xs font-medium text-foreground">Screenshots in Context (0–50)</Text>
+                <Text class="text-xs font-medium text-foreground">
+                  {t("settings.cu.maxShots")}
+                </Text>
                 <Input
                   testID="settings-cu-max-shots-input"
-                  accessibilityLabel="Screenshots in context"
+                  accessibilityLabel={t("settings.cu.maxShotsA11y")}
                   value={cuMaxScreenshots()}
                   placeholder="4"
                   onChange={({ value }) => cuMaxScreenshots.set(value)}
@@ -1189,25 +1322,21 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 }
               >
                 <Text class="text-xs font-medium text-foreground">
-                  {cuSaveScreenshots()
-                    ? "✓ Save PNG Copies to Cache (0600)"
-                    : "Save PNG Copies to Cache: Off"}
+                  {cuSaveScreenshots() ? t("settings.cu.saveShotsOn") : t("settings.cu.saveShotsOff")}
                 </Text>
               </Button>
             </View>
 
             {cuPermissionMode() === "bounded" ? (
               <View class="rounded-lg border border-border bg-background p-3 gap-2">
-                <Text class="text-xs text-muted-foreground">
-                  Bounded mode only takes effect when cua-driver mcp owns its runtime (cannot be used with Daemon Socket). On macOS, enable macOS Direct (--direct) under Advanced; direct mode requires Accessibility and Screen Recording permissions on the host process instead of CuaDriver.app.
-                </Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.cu.boundedHint")}</Text>
                 <View class="gap-1">
                   <Text class="text-xs font-medium text-foreground">
-                    Capability Manifest Path (required for bounded mode)
+                    {t("settings.cu.manifestPath")}
                   </Text>
                   <Input
                     testID="settings-cu-manifest-input"
-                    accessibilityLabel="Capability manifest path"
+                    accessibilityLabel={t("settings.cu.manifestA11y")}
                     value={cuManifest()}
                     placeholder="~/.zycode/cua-manifest.yaml"
                     onChange={({ value }) => cuManifest.set(value)}
@@ -1232,8 +1361,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     }
                   >
                     {cuApproveManifest()
-                      ? "✓ Capability Manifest Approved"
-                      : "Approve Capability Manifest"}
+                      ? t("settings.cu.manifestApproved")
+                      : t("settings.cu.manifestApprove")}
                   </Text>
                 </Button>
               </View>
@@ -1247,13 +1376,13 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <View class="rounded-lg border border-border bg-background p-3 gap-3">
                   <View class="gap-1">
                     <Text class="text-xs font-medium text-foreground">
-                      Explicit cua-driver Executable Path (optional)
+                      {t("settings.cu.commandPath")}
                     </Text>
                     <Input
                       testID="settings-cu-command-input"
-                      accessibilityLabel="cua-driver command path"
+                      accessibilityLabel={t("settings.cu.commandPathA11y")}
                       value={cuCommand()}
-                      placeholder="Leave empty for PATH / bundled lookup"
+                      placeholder={t("settings.cu.commandPathPlaceholder")}
                       onChange={({ value }) => cuCommand.set(value)}
                       class="rounded-lg border border-input bg-background px-3 py-1.5 text-xs text-foreground focus:border-ring"
                     />
@@ -1261,13 +1390,13 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
 
                   <View class="gap-1">
                     <Text class="text-xs font-medium text-foreground">
-                      Existing Daemon Socket (cannot combine with bounded or Direct)
+                      {t("settings.cu.socket")}
                     </Text>
                     <Input
                       testID="settings-cu-socket-input"
-                      accessibilityLabel="cua-driver daemon socket"
+                      accessibilityLabel={t("settings.cu.socketA11y")}
                       value={cuSocket()}
-                      placeholder="Leave empty for managed runtime"
+                      placeholder={t("settings.cu.socketPlaceholder")}
                       onChange={({ value }) => cuSocket.set(value)}
                       class="rounded-lg border border-input bg-background px-3 py-1.5 text-xs text-foreground focus:border-ring"
                     />
@@ -1283,10 +1412,10 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     >
                       <Text class="text-xs text-foreground">
                         {cuTextOnly() === null
-                          ? "Text Only: Auto"
+                          ? t("settings.cu.textOnlyAuto")
                           : cuTextOnly()
-                            ? "Text Only: Forced On"
-                            : "Text Only: Forced Off"}
+                            ? t("settings.cu.textOnlyOn")
+                            : t("settings.cu.textOnlyOff")}
                       </Text>
                     </Button>
                     <Button
@@ -1298,10 +1427,10 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     >
                       <Text class="text-xs text-foreground">
                         {cuOverlay() === null
-                          ? "Overlay: Auto"
+                          ? t("settings.cu.overlayAuto")
                           : cuOverlay()
-                            ? "Overlay: On"
-                            : "Overlay: Off"}
+                            ? t("settings.cu.overlayOn")
+                            : t("settings.cu.overlayOff")}
                       </Text>
                     </Button>
                     <Button
@@ -1310,7 +1439,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       class="min-h-7 justify-center rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent"
                     >
                       <Text class="text-xs text-foreground">
-                        {cuDirect() ? "macOS Direct (--direct): On" : "macOS Direct: Off"}
+                        {cuDirect() ? t("settings.cu.directOn") : t("settings.cu.directOff")}
                       </Text>
                     </Button>
                     <Button
@@ -1319,7 +1448,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       class="min-h-7 justify-center rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent"
                     >
                       <Text class="text-xs text-foreground">
-                        {cuNativeWayland() ? "Native Wayland: On" : "Native Wayland: Off"}
+                        {cuNativeWayland()
+                          ? t("settings.cu.waylandOn")
+                          : t("settings.cu.waylandOff")}
                       </Text>
                     </Button>
                     <Button
@@ -1328,7 +1459,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       class="min-h-7 justify-center rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent"
                     >
                       <Text class="text-xs text-foreground">
-                        {cuTelemetry() ? "Driver Telemetry: On" : "Driver Telemetry: Off"}
+                        {cuTelemetry()
+                          ? t("settings.cu.telemetryOn")
+                          : t("settings.cu.telemetryOff")}
                       </Text>
                     </Button>
                   </View>
@@ -1336,11 +1469,11 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   <View class="flex-row flex-wrap gap-3">
                     <View class="gap-1">
                       <Text class="text-xs font-medium text-foreground">
-                        Startup Timeout (1–300s)
+                        {t("settings.cu.startupTimeout")}
                       </Text>
                       <Input
                         testID="settings-cu-startup-timeout-input"
-                        accessibilityLabel="Startup timeout in seconds"
+                        accessibilityLabel={t("settings.cu.startupTimeoutA11y")}
                         value={cuStartupTimeout()}
                         placeholder="30"
                         onChange={({ value }) => cuStartupTimeout.set(value)}
@@ -1348,10 +1481,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       />
                     </View>
                     <View class="gap-1">
-                      <Text class="text-xs font-medium text-foreground">Call Timeout (1–600s)</Text>
+                      <Text class="text-xs font-medium text-foreground">
+                        {t("settings.cu.callTimeout")}
+                      </Text>
                       <Input
                         testID="settings-cu-call-timeout-input"
-                        accessibilityLabel="Call timeout in seconds"
+                        accessibilityLabel={t("settings.cu.callTimeoutA11y")}
                         value={cuCallTimeout()}
                         placeholder="60"
                         onChange={({ value }) => cuCallTimeout.set(value)}
@@ -1365,13 +1500,13 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <View
                 testID="settings-cu-advanced-toggle"
                 role="button"
-                accessibilityLabel="Toggle Computer Use advanced options"
+                accessibilityLabel={t("settings.cu.advancedA11y")}
                 accessibilityState={{ expanded: cuAdvancedOpen() }}
                 onPress={() => cuAdvancedOpen.update((v) => !v)}
                 class="self-start rounded-md bg-transparent px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Text class="text-xs font-medium text-muted-foreground">
-                  {`${cuAdvancedOpen() ? "▾" : "▸"} Advanced driver & platform options`}
+                  {t("settings.cu.advancedToggle", { chevron: cuAdvancedOpen() ? "▾" : "▸" })}
                 </Text>
               </View>
             </Collapsible>
@@ -1382,7 +1517,11 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               </Text>
             ) : null}
             {cuErr() ? (
-              <Text testID="settings-cu-err" role="alert" class="text-xs font-medium text-destructive">
+              <Text
+                testID="settings-cu-err"
+                role="alert"
+                class="text-xs font-medium text-destructive"
+              >
                 {`⚠ ${cuErr()}`}
               </Text>
             ) : null}
@@ -1396,7 +1535,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Text class="text-xs font-medium text-primary-foreground">
-                  {cuSaving() ? "Saving..." : "Save Computer Use Settings"}
+                  {cuSaving() ? t("common.saving") : t("settings.cu.saveBtn")}
                 </Text>
               </Button>
               <Button
@@ -1404,7 +1543,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 onPress={() => syncComputerUseForm(DEFAULT_COMPUTER_USE_CONFIG)}
                 class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Text class="text-xs font-medium text-foreground">Reset Defaults</Text>
+                <Text class="text-xs font-medium text-foreground">
+                  {t("settings.cu.resetBtn")}
+                </Text>
               </Button>
             </View>
           </View>
@@ -1415,22 +1556,22 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
           <>
             <View class="rounded-xl border border-border bg-card p-4 gap-2.5">
               <View class="gap-0.5">
-                <Text class="text-sm font-semibold text-foreground">Project Trust Management</Text>
+                <Text class="text-sm font-semibold text-foreground">
+                  {t("settings.trust.title")}
+                </Text>
                 <Text class="text-xs text-muted-foreground">
-                  Untrusted repositories stay fail-closed with zero git subprocesses until explicitly trusted.
+                  {t("settings.trust.description")}
                 </Text>
               </View>
               {store.workspaces().length === 0 ? (
-                <Text class="text-xs text-muted-foreground">
-                  Register a workspace in the sidebar to manage its trust policy.
-                </Text>
+                <Text class="text-xs text-muted-foreground">{t("settings.trust.empty")}</Text>
               ) : (
                 store.workspaces().map((ws) => (
                   <View class="flex-row items-center justify-between gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
-                    <View class="flex-1 gap-0.5">
+                    <View class="flex-1 min-w-0 gap-0.5">
                       <Text class="text-xs font-medium text-foreground">{ws.path}</Text>
                       <Text class={ws.trusted ? "text-xs text-ok" : "text-xs text-warn"}>
-                        {ws.trusted ? "✓ Trusted (git/worktree allowed)" : "⚠ Untrusted (fail-closed)"}
+                        {ws.trusted ? t("settings.trust.trusted") : t("settings.trust.untrusted")}
                       </Text>
                     </View>
                     <Button
@@ -1438,8 +1579,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       onPress={() => void store.setWorkspaceTrust(ws.path, !ws.trusted)}
                       class={
                         ws.trusted
-                          ? "min-h-8 justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                          : "min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          ? "shrink-0 min-h-8 justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          : "shrink-0 min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                       }
                     >
                       <Text
@@ -1449,7 +1590,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                             : "text-xs font-medium text-primary-foreground"
                         }
                       >
-                        {ws.trusted ? "Revoke Trust" : "Grant Trust"}
+                        {ws.trusted ? t("settings.trust.revoke") : t("settings.trust.grant")}
                       </Text>
                     </Button>
                   </View>
@@ -1459,15 +1600,23 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
 
             <View class="rounded-xl border border-border bg-card p-4 gap-3">
               <View class="gap-0.5">
-                <Text class="text-sm font-semibold text-foreground">Daemon & Window Lifecycle</Text>
+                <Text class="text-sm font-semibold text-foreground">
+                  {t("settings.daemon.title")}
+                </Text>
                 <Text testID="settings-daemon-status" class="text-xs text-muted-foreground">
                   {status()
-                    ? `pid=${status()!.pid} | clients=${status()!.attached_clients} | sessions=${status()!.session_count} | active_turns=${status()!.active_turns} | pending_approvals=${status()!.pending_approvals}`
-                    : "Daemon disconnected."}
+                    ? t("settings.daemon.statusLine", {
+                        pid: status()!.pid,
+                        clients: status()!.attached_clients,
+                        sessions: status()!.session_count,
+                        turns: status()!.active_turns,
+                        approvals: status()!.pending_approvals,
+                      })
+                    : t("settings.daemon.disconnected")}
                 </Text>
               </View>
               <View class="flex-row flex-wrap items-center gap-2">
-                <Text class="text-xs text-foreground">Idle timeout (sec, 0 = always on):</Text>
+                <Text class="text-xs text-foreground">{t("settings.daemon.idleTimeout")}</Text>
                 <Input
                   testID="settings-daemon-idle-input"
                   value={daemonIdleDraft()}
@@ -1481,19 +1630,21 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   onPress={() => void handleSaveDaemonIdle()}
                   class="min-h-7 justify-center rounded bg-secondary px-2.5 py-1 disabled:opacity-50"
                 >
-                  <Text class="text-xs font-medium text-secondary-foreground">Save Timeout</Text>
+                  <Text class="text-xs font-medium text-secondary-foreground">
+                    {t("settings.daemon.saveTimeout")}
+                  </Text>
                 </Button>
               </View>
-              <Text class="text-xs text-muted-foreground">
-                Background OS service CLI: zycode daemon install-service | status | stop
-              </Text>
+              <Text class="text-xs text-muted-foreground">{t("settings.daemon.serviceHint")}</Text>
               <View class="flex-row flex-wrap gap-2">
                 <Button
                   testID="settings-refresh-status-btn"
                   onPress={() => void store.refreshDaemonStatus()}
                   class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Text class="text-xs font-medium text-foreground">Refresh Status</Text>
+                  <Text class="text-xs font-medium text-foreground">
+                    {t("settings.daemon.refreshStatus")}
+                  </Text>
                 </Button>
                 <Button
                   testID="settings-drain-btn"
@@ -1501,7 +1652,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   class="min-h-8 justify-center rounded-lg bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Text class="text-xs font-medium text-secondary-foreground">
-                    Drain & Stop (Safe)
+                    {t("settings.daemon.drainSafe")}
                   </Text>
                 </Button>
                 <Button
@@ -1509,7 +1660,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   onPress={() => void store.drainAndRestartDaemon(true)}
                   class="min-h-8 justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Text class="text-xs font-medium text-destructive-foreground">Force Drain</Text>
+                  <Text class="text-xs font-medium text-destructive-foreground">
+                    {t("settings.daemon.forceDrain")}
+                  </Text>
                 </Button>
                 <Button
                   testID="settings-tray-toggle-btn"
@@ -1523,8 +1676,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 >
                   <Text class="text-xs font-medium text-foreground">
                     {store.minimizeToTray()
-                      ? "Window Close: Hide to Tray"
-                      : "Window Close: Quit & Stop Daemon"}
+                      ? t("settings.daemon.trayHide")
+                      : t("settings.daemon.trayQuit")}
                   </Text>
                 </Button>
               </View>
@@ -1534,32 +1687,46 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               testID="settings-home-card"
               class="rounded-xl border border-border bg-card p-4 gap-2"
             >
-              <Text class="text-sm font-semibold text-foreground">Configuration Home</Text>
+              <Text class="text-sm font-semibold text-foreground">{t("settings.home.title")}</Text>
               <Text testID="settings-home-path" class="text-xs font-medium text-foreground">
                 {home()
-                  ? `home=${home()!.read_path} (source=${home()!.source})`
-                  : "Unresolved"}
+                  ? t("settings.home.pathLine", {
+                      path: home()!.read_path,
+                      source: home()!.source,
+                    })
+                  : t("settings.home.unresolved")}
               </Text>
               {home() ? (
                 <View class="gap-1">
                   <Text class="text-xs text-muted-foreground">
-                    {`IPC endpoint: ${home()!.daemon_endpoint}`}
+                    {t("settings.home.ipcEndpoint", { endpoint: home()!.daemon_endpoint })}
                   </Text>
                   <Text class="text-xs text-muted-foreground">
-                    {`Trust store: ${home()!.trust_store_path}`}
+                    {t("settings.home.trustStore", { path: home()!.trust_store_path })}
                   </Text>
                   <Text class="text-xs text-muted-foreground">
-                    {`Daemon binary: ${home()!.daemon_binary ?? "not found on PATH / bundle"}`}
+                    {t("settings.home.daemonBinary", {
+                      path: home()!.daemon_binary ?? t("settings.home.daemonBinaryMissing"),
+                    })}
                   </Text>
                   <Text class="text-xs text-muted-foreground">
-                    {`Agent binary: ${home()!.agent_binary ?? "fallback: python -m pi_agent_cli"}`}
+                    {t("settings.home.agentBinary", {
+                      path: home()!.agent_binary ?? t("settings.home.agentBinaryFallback"),
+                    })}
                   </Text>
                   {home()!.legacy_exists ? (
                     <View class="gap-2 pt-2">
                       <Text class="text-xs text-warn">
                         {home()!.dual_home_notice
-                          ? `⚠ Dual-home notice: both ~/.zycode and ${home()!.legacy_path} exist.`
-                          : `⚠ Legacy home detected at ${home()!.legacy_path} (${home()!.legacy_config_exists ? "has agent.toml" : "no agent.toml"}).`}
+                          ? t("settings.home.dualHomeNotice", {
+                              path: home()!.legacy_path ?? "~/.pi-python",
+                            })
+                          : t("settings.home.legacyHomeNotice", {
+                              path: home()!.legacy_path ?? "~/.pi-python",
+                              status: home()!.legacy_config_exists
+                                ? t("settings.home.hasAgentToml")
+                                : t("settings.home.noAgentToml"),
+                            })}
                       </Text>
                       <View class="flex-row flex-wrap gap-2">
                         <Button
@@ -1568,7 +1735,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                           class="min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <Text class="text-xs font-medium text-primary-foreground">
-                            Migrate ~/.pi-python → ~/.zycode
+                            {t("setup.migrateBtn")}
                           </Text>
                         </Button>
                       </View>
@@ -1580,7 +1747,11 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     </Text>
                   ) : null}
                   {store.setupError() ? (
-                    <Text testID="settings-setup-err" class="text-xs font-medium text-destructive">
+                    <Text
+                      testID="settings-setup-err"
+                      role="alert"
+                      class="text-xs font-medium text-destructive"
+                    >
                       {`⚠ ${store.setupError()}`}
                     </Text>
                   ) : null}
@@ -1589,7 +1760,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
             </View>
 
             <View class="rounded-xl border border-border bg-card p-4 gap-2.5">
-              <Text class="text-sm font-semibold text-foreground">External IDE & Terminal Handoff</Text>
+              <Text class="text-sm font-semibold text-foreground">
+                {t("settings.handoff.title")}
+              </Text>
               <View class="flex-row flex-wrap gap-2">
                 {(["code", "cursor", "zed"] as const).map((ide) => (
                   <Button
@@ -1618,7 +1791,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   class="min-h-8 justify-center rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <Text class="text-xs font-medium text-secondary-foreground">
-                    Open Active Workspace
+                    {t("settings.handoff.openWorkspace")}
                   </Text>
                 </Button>
                 <Button
@@ -1626,7 +1799,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   onPress={() => void store.openActiveWorkspaceTerminal()}
                   class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Text class="text-xs font-medium text-foreground">Open External Terminal</Text>
+                  <Text class="text-xs font-medium text-foreground">
+                    {t("settings.handoff.openTerminal")}
+                  </Text>
                 </Button>
               </View>
               {store.handoffMessage() ? (
@@ -1652,16 +1827,19 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 >
                   <View
                     role="button"
-                    accessibilityLabel="Toggle recent daemon activity log"
+                    accessibilityLabel={t("settings.activity.ariaLabel")}
                     accessibilityState={{ expanded: activityOpen() }}
                     onPress={() => activityOpen.update((v) => !v)}
                     class="flex-row items-center justify-between rounded bg-transparent px-1 py-0.5 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <Text class="text-xs font-semibold text-foreground">
-                      {`${activityOpen() ? "▾" : "▸"} Recent Activity (${store.activityLog().length})`}
+                      {t("settings.activity.toggle", {
+                        chevron: activityOpen() ? "▾" : "▸",
+                        count: store.activityLog().length,
+                      })}
                     </Text>
                     <Text class="text-xs text-muted-foreground">
-                      {activityOpen() ? "Hide" : "Show"}
+                      {activityOpen() ? t("common.hide") : t("common.show")}
                     </Text>
                   </View>
                 </Collapsible>
