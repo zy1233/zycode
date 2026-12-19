@@ -13,6 +13,8 @@
  * Keep the two copies in step.
  */
 
+import { t } from "./i18n";
+
 /** Cells in the grid. Each one is 1% of the window. */
 export const CONTEXT_CELLS = 100;
 
@@ -157,27 +159,26 @@ export function parseContextBreakdown(raw: unknown): ContextBreakdown | undefine
 export function partLabel(kind: string): { label: string; one: string; many: string } {
   switch (kind) {
     case "system_prompt":
-      return { label: "System prompt", one: "", many: "" };
     case "context_files":
-      return { label: "Project files", one: "file", many: "files" };
     case "skills":
-      return { label: "Skills", one: "skill", many: "skills" };
     case "tool_definitions":
-      return { label: "Tool definitions", one: "tool", many: "tools" };
     case "user_messages":
-      return { label: "Your messages", one: "message", many: "messages" };
     case "assistant_text":
-      return { label: "Replies", one: "", many: "" };
     case "reasoning":
-      return { label: "Reasoning", one: "", many: "" };
     case "tool_calls":
-      return { label: "Tool calls", one: "call", many: "calls" };
     case "tool_results":
-      return { label: "Tool results", one: "result", many: "results" };
     case "summaries":
-      return { label: "Summaries", one: "summary", many: "summaries" };
+      return {
+        label: t(`context.parts.${kind}.label`),
+        one: t(`context.parts.${kind}.one`),
+        many: t(`context.parts.${kind}.many`),
+      };
     default:
-      return { label: kind, one: "item", many: "items" };
+      return {
+        label: kind,
+        one: t("context.parts.itemOne"),
+        many: t("context.parts.itemMany"),
+      };
   }
 }
 
@@ -239,64 +240,74 @@ function header(b: ContextBreakdown): string {
   const pct = (n: number, size: number) => ((n / size) * 100).toFixed(2);
   if (b.size !== undefined && b.size > 0) {
     if (b.used !== undefined) {
-      return `${formatContextTokens(b.used)} / ${formatContextTokens(b.size)} tokens (${pct(b.used, b.size)}%)`;
+      return t("context.headerUsed", {
+        used: formatContextTokens(b.used),
+        size: formatContextTokens(b.size),
+        pct: pct(b.used, b.size),
+      });
     }
-    return `~${formatContextTokens(b.estimatedTokens)} / ${formatContextTokens(b.size)} tokens (${pct(b.estimatedTokens, b.size)}%, estimated before the first reply)`;
+    return t("context.headerEstimated", {
+      used: formatContextTokens(b.estimatedTokens),
+      size: formatContextTokens(b.size),
+      pct: pct(b.estimatedTokens, b.size),
+    });
   }
-  if (b.used !== undefined) return `${formatContextTokens(b.used)} tokens (the model declares no context window)`;
-  return `~${formatContextTokens(b.estimatedTokens)} tokens (the model declares no context window)`;
+  if (b.used !== undefined) {
+    return t("context.headerUsedNoWindow", { used: formatContextTokens(b.used) });
+  }
+  return t("context.headerEstimatedNoWindow", { used: formatContextTokens(b.estimatedTokens) });
 }
 
 /**
  * How the parts were counted, why a count is less exact than it could be, and whether the total is
- * the provider's. `slash` is how the user asks for the exact count in this client.
+ * the provider's. `exactCommand` is how the user asks for the exact count in this client.
  */
 export function counterNote(b: ContextBreakdown, exactCommand = "/context exact"): string {
   const c = b.counter;
-  const name = c.tokenizer ?? "of the model";
+  const name = c.tokenizer ?? t("context.defaultModelTokenizer");
   const detail = c.detail !== undefined ? `: ${c.detail}` : "";
   let out: string;
   switch (c.method) {
     case "tokenizer":
-      out = `Part sizes: tokenizer ${name} (text only; the provider adds a few tokens per message).`;
+      out = t("context.counterTokenizer", { name });
       break;
     case "provider":
-      out = "Part sizes: the provider's count, part by part.";
+      out = t("context.counterProvider");
       break;
     default:
-      out = "Part sizes are estimates (4 characters ≈ 1 token).";
+      out = t("context.counterEstimate");
   }
   if (counted(b) && b.parts.some((p) => p.method === "estimate" && p.tokens > 0)) {
-    out += " Parts with ~ are estimates (images).";
+    out += t("context.counterApproxImages");
   }
   switch (c.note) {
     case undefined:
       break;
     case "no_tokenizer":
-      out += ` No tokenizer is known for this model; ${exactCommand} asks the provider where it can count.`;
+      out += t("context.counterNoTokenizer", { command: exactCommand });
       break;
     case "downloading":
-      out += ` The tokenizer ${name} is downloading; ask again soon.`;
+      out += t("context.counterDownloading", { name });
       break;
     case "download_off":
-      out += " Tokenizer downloads are off (ZYCODE_TOKENIZER_DOWNLOAD=0).";
+      out += t("context.counterDownloadOff");
       break;
     case "download_failed":
-      out += ` The tokenizer ${name} could not be downloaded${detail}.`;
+      out += t("context.counterDownloadFailed", { name, detail });
       break;
     case "library_missing":
-      out += " The agent lacks the tokenizers library (pi-agent-cli-lc[tokens]).";
+      out += t("context.counterLibraryMissing");
       break;
     case "provider_unsupported":
-      out += " The provider of this model cannot count tokens.";
+      out += t("context.counterProviderUnsupported");
       break;
     case "provider_failed":
-      out += ` The provider's count failed${detail}.`;
+      out += t("context.counterProviderFailed", { detail });
       break;
     default:
       out += ` (${c.note}${detail})`;
   }
-  if (b.used !== undefined) out += " The total is the provider's count.";
+  if (b.used !== undefined) out += t("context.counterTotalProvider");
   return out;
 }
 
@@ -328,11 +339,17 @@ export function buildContextCard(
         tokens: `${mark}${formatContextTokens(p.tokens)}`,
         share: formatShare(p.tokens, b.estimatedTokens),
       };
-      if (p.count !== undefined && one !== "") row.detail = `${p.count} ${p.count === 1 ? one : many}`;
+      if (p.count !== undefined && one !== "") {
+        row.detail = `${p.count} ${p.count === 1 ? one : many}`;
+      }
       return row;
     });
   if (b.size !== undefined && b.size > 0) {
-    rows.push({ kind: "free", label: "Free", tokens: formatContextTokens(Math.max(0, b.size - shownTokens(b))) });
+    rows.push({
+      kind: "free",
+      label: t("context.parts.free.label"),
+      tokens: formatContextTokens(Math.max(0, b.size - shownTokens(b))),
+    });
   }
 
   const card: ContextCardView = {
@@ -343,11 +360,17 @@ export function buildContextCard(
     count: countMode,
   };
   if (b.contextFiles.length > 0) {
-    card.files = b.contextFiles.map((f) => `${f.path} (${f.bytes} bytes)`);
+    card.files = b.contextFiles.map((f) =>
+      t("context.fileBytes", { path: f.path, bytes: f.bytes }),
+    );
     if (b.contextFilesHint !== undefined) card.filesHint = b.contextFilesHint;
   }
   if (b.estimatedTokens > 0) {
-    card.prefix = `Stable prefix: ${formatContextTokens(b.prefixTokens)} tokens (${formatShare(b.prefixTokens, b.estimatedTokens)} of the ${counted(b) ? "parts" : "estimate"}): system prompt, project files, skills, tools.`;
+    card.prefix = t("context.prefix", {
+      tokens: formatContextTokens(b.prefixTokens),
+      share: formatShare(b.prefixTokens, b.estimatedTokens),
+      basis: counted(b) ? t("context.prefixBasisParts") : t("context.prefixBasisEstimate"),
+    });
   }
   return card;
 }
@@ -357,7 +380,7 @@ export function parseContextArgument(arg: string): CountMode | { error: string }
   const a = arg.trim().toLowerCase();
   if (a === "") return "local";
   if (a === "exact") return "provider";
-  return { error: "Usage: /context, or /context exact for the provider's count." };
+  return { error: t("context.usageError") };
 }
 
 /** The line for an agent that does not announce `pi/capabilities.contextBreakdown`. */

@@ -6,12 +6,18 @@ import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
 import {
   buildContextCard,
-  CONTEXT_UNSUPPORTED,
   type ContextCardView,
   type CountMode,
   parseContextArgument,
   parseContextBreakdown,
 } from "./contextBreakdown";
+import {
+  applyLocalePref,
+  isLocalePref,
+  LOCALE_STORAGE_KEY,
+  type LocalePref,
+  t,
+} from "./i18n";
 import type {
   AdeTab,
   AgentConfigDocument,
@@ -175,6 +181,7 @@ export function createAdeStore() {
   const computerUseError = signal<string | null>(null);
   const minimizeToTray = signal(false);
   const colorSchemePref = signal<ColorSchemePref>("system");
+  const localePref = signal<LocalePref>("system");
 
   const pushLog = (line: string) => {
     activityLog.update((prev) => [...prev.slice(-24), line]);
@@ -502,7 +509,7 @@ export function createAdeStore() {
           gitDiff.set("");
           worktrees.set([]);
           diffError.set(
-            "RM-3 Guard: Project is untrusted (0 git subprocesses spawned). Grant Project Trust to inspect Git status, diffs, and worktrees.",
+            t("store.untrustedGitGuard"),
           );
         });
       } else {
@@ -715,7 +722,7 @@ export function createAdeStore() {
     diffActionMessage.set(null);
     try {
       await native.workspaceStage(root, JSON.stringify(paths));
-      diffActionMessage.set(`Staged ${paths.length === 0 ? "all changes" : paths.join(", ")}`);
+      diffActionMessage.set(t("store.stagedMsg", { scope: paths.length === 0 ? t("store.stagedAll") : paths.join(", ") }));
       await refreshGitState(root);
     } catch (err) {
       diffError.set(errorMessage(err));
@@ -728,7 +735,7 @@ export function createAdeStore() {
     diffActionMessage.set(null);
     try {
       await native.workspaceUnstage(root, JSON.stringify(paths));
-      diffActionMessage.set(`Unstaged ${paths.length === 0 ? "all staged files" : paths.join(", ")}`);
+      diffActionMessage.set(t("store.unstagedMsg", { scope: paths.length === 0 ? t("store.unstagedAll") : paths.join(", ") }));
       await refreshGitState(root);
     } catch (err) {
       diffError.set(errorMessage(err));
@@ -739,13 +746,16 @@ export function createAdeStore() {
     const root = activeWorkspacePath();
     if (!connected() || !root) return false;
     const scopeDesc =
-      files.length > 0 ? files.join(", ") : "all modified files in the active workspace";
+      files.length > 0 ? files.join(", ") : t("dialogs.revert.allFiles");
     const confirm = await AlertDialog.show({
-      title: "Revert Workspace Changes?",
-      description: `This will discard uncommitted changes for ${scopeDesc}${includeUntracked ? " (including untracked files)" : ""}. This cannot be undone.`,
+      title: t("dialogs.revert.title"),
+      description: t("dialogs.revert.description", {
+        scope: scopeDesc,
+        untracked: includeUntracked ? t("dialogs.revert.inclUntracked") : "",
+      }),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "revert", label: "Discard Changes", role: "destructive" },
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "revert", label: t("dialogs.revert.confirm"), role: "destructive" },
       ],
       closeOnEscape: true,
       closeOnBackdropPress: false,
@@ -754,7 +764,7 @@ export function createAdeStore() {
     diffActionMessage.set(null);
     try {
       await native.workspaceRevert(root, JSON.stringify(files), includeUntracked);
-      diffActionMessage.set(`Reverted ${scopeDesc}`);
+      diffActionMessage.set(t("store.revertedMsg", { scope: scopeDesc }));
       await refreshGitState(root);
       return true;
     } catch (err) {
@@ -770,7 +780,7 @@ export function createAdeStore() {
     diffActionMessage.set(null);
     try {
       const out = await native.workspaceCommit(root, trimmed);
-      diffActionMessage.set(out.trim() || "Committed staged changes.");
+      diffActionMessage.set(out.trim() || t("store.committedFallback"));
       await refreshGitState(root);
       return out;
     } catch (err) {
@@ -785,7 +795,7 @@ export function createAdeStore() {
     diffActionMessage.set(null);
     try {
       const out = await native.workspacePush(root, remote ?? null, branch ?? null);
-      diffActionMessage.set(out.trim() || "Pushed commits to remote.");
+      diffActionMessage.set(out.trim() || t("store.pushedFallback"));
       await refreshGitState(root);
       return out;
     } catch (err) {
@@ -816,7 +826,7 @@ export function createAdeStore() {
       const resp = JSON.parse(raw) as WorkspaceCreatePrResponse;
       diffPrResult.set(resp);
       diffActionMessage.set(
-        resp.url ? `Created PR: ${resp.url}` : resp.output || "Pull request created.",
+        resp.url ? t("store.createdPrUrl", { url: resp.url }) : resp.output || t("store.createdPrFallback"),
       );
       return resp;
     } catch (err) {
@@ -846,7 +856,7 @@ export function createAdeStore() {
     if (!connected() || !root || !branch.trim()) return null;
     try {
       const out = await native.workspaceWorktreeMerge(root, branch.trim());
-      diffActionMessage.set(out.trim() || `Merged branch ${branch}`);
+      diffActionMessage.set(out.trim() || t("store.mergedBranch", { branch }));
       await refreshGitState(root);
       return out;
     } catch (err) {
@@ -862,14 +872,18 @@ export function createAdeStore() {
       (w) => normalizePathForCompare(w.path) === normalizePathForCompare(worktreePath),
     );
     const branchNote = wt?.branch
-      ? ` Branch "${wt.branch}" will be kept.`
-      : " The Git branch will be kept.";
+      ? t("dialogs.removeWorktree.branchKept", { branch: wt.branch })
+      : t("dialogs.removeWorktree.branchKeptGeneric");
     const confirm = await AlertDialog.show({
-      title: "Remove Git Worktree?",
-      description: `Remove worktree directory "${worktreePath}"${force ? " (uncommitted changes inside it will be discarded)" : ""}?${branchNote}`,
+      title: t("dialogs.removeWorktree.title"),
+      description: t("dialogs.removeWorktree.description", {
+        path: worktreePath,
+        force: force ? t("dialogs.removeWorktree.forceNote") : "",
+        branchNote,
+      }),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "remove", label: "Remove Worktree", role: "destructive" },
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "remove", label: t("dialogs.removeWorktree.confirm"), role: "destructive" },
       ],
       closeOnEscape: true,
       closeOnBackdropPress: false,
@@ -901,7 +915,7 @@ export function createAdeStore() {
     options?: { workspaceRoot?: string; worktreePath?: string },
   ) => {
     if (!connected()) {
-      sessionError.set("Connect to zycode-daemon before creating a session.");
+      sessionError.set(t("store.connectBeforeSession"));
       return null;
     }
     if (pendingCreateSession) {
@@ -1002,11 +1016,11 @@ export function createAdeStore() {
   const deleteSession = async (sessionId: string) => {
     if (!connected() || !sessionId) return false;
     const confirm = await AlertDialog.show({
-      title: "Delete Saved Session?",
-      description: `Permanently delete session ${sessionId.slice(0, 12)} from disk? This cannot be undone.`,
+      title: t("dialogs.deleteSession.title"),
+      description: t("dialogs.deleteSession.description", { id: sessionId.slice(0, 12) }),
       actions: [
-        { id: "cancel", label: "Cancel", role: "cancel" },
-        { id: "delete", label: "Delete Session", role: "destructive" },
+        { id: "cancel", label: t("common.cancel"), role: "cancel" },
+        { id: "delete", label: t("dialogs.deleteSession.confirm"), role: "destructive" },
       ],
       closeOnEscape: true,
       closeOnBackdropPress: false,
@@ -1040,7 +1054,7 @@ export function createAdeStore() {
 
   const openHistorySession = async (item: PersistedSessionSummary) => {
     if (!connected()) {
-      sessionError.set("Connect to zycode-daemon before opening a saved session.");
+      sessionError.set(t("store.connectBeforeHistory"));
       return null;
     }
     if (loadingSessionId() === item.session_id) {
@@ -1157,7 +1171,7 @@ export function createAdeStore() {
             sessionId: sid,
             count,
             loading: false,
-            notice: "The agent sent a context report that zycode cannot read.",
+            notice: t("context.unreadable"),
           };
     } catch (err) {
       const msg = errorMessage(err);
@@ -1166,8 +1180,8 @@ export function createAdeStore() {
         count,
         loading: false,
         notice: msg.includes("[code=-32601 ")
-          ? CONTEXT_UNSUPPORTED
-          : `Could not read the context: ${msg}`,
+          ? t("context.unsupported")
+          : t("context.readFailed", { error: msg }),
       };
     }
     // A later request, or a close, wins.
@@ -1282,19 +1296,19 @@ export function createAdeStore() {
             : await native.steer(sid, steerId, trimmed);
         const resp = JSON.parse(raw) as SteerResponse;
         if (resp.queued) {
-          lastSteerStatus.set(`steer queued (${resp.steer_id})`);
+          lastSteerStatus.set(t("store.steerQueued", { id: resp.steer_id }));
           pushLog(`steer ${steerId}: queued=true`);
           return;
         }
         if (resp.reason === "idle") {
           pushLog(`steer ${steerId}: session became idle; submitting as prompt`);
         } else {
-          lastSteerStatus.set(`steer rejected (${resp.reason ?? "unknown"})`);
+          lastSteerStatus.set(t("store.steerRejected", { reason: resp.reason ?? "unknown" }));
           pushLog(`steer ${steerId}: queued=false reason=${resp.reason ?? "none"}`);
           return;
         }
       } catch (err) {
-        lastSteerStatus.set(`steer error: ${errorMessage(err)}`);
+        lastSteerStatus.set(t("store.steerError", { error: errorMessage(err) }));
         return;
       }
     }
@@ -1373,7 +1387,7 @@ export function createAdeStore() {
       void (async () => {
         try {
           await native.handoffOpen(target, "ide", ide ?? "code", file ?? null, line ?? null);
-          const msg = `opened ${file ?? target} in ${ide ?? "IDE"}`;
+          const msg = t("store.handoffOpened", { target: file ?? target, ide: ide ?? "IDE" });
           handoffMessage.set(msg);
           pushLog(`handoff: ${msg}`);
         } catch (err) {
@@ -1396,13 +1410,13 @@ export function createAdeStore() {
   const openActiveWorkspaceTerminal = async () => {
     const target = activeWorkspacePath() || ZycodeEnv.currentDir();
     if (!connected()) {
-      handoffMessage.set("Connect to zycode-daemon to open an external terminal.");
+      handoffMessage.set(t("store.connectBeforeTerminal"));
       return false;
     }
     try {
       const opened = await native.handoffOpen(target, "terminal", null, null, null);
       handoffMessage.set(
-        opened ? `Opened terminal in ${target}` : `Could not find a system terminal for ${target}`,
+        opened ? t("store.terminalOpened", { target }) : t("store.terminalMissing", { target }),
       );
       return opened;
     } catch (err) {
@@ -1579,7 +1593,12 @@ export function createAdeStore() {
       const report = JSON.parse(raw) as HomeMigrationReport;
       homeOverride.set("");
       refreshEnvInfo("");
-      const summary = `Migrated ${report.copied.length} file(s) from ${report.source} to ${report.target} (skipped ${report.skipped_existing.length}).`;
+      const summary = t("store.migratedSummary", {
+        copied: report.copied.length,
+        source: report.source,
+        target: report.target,
+        skipped: report.skipped_existing.length,
+      });
       setupMessage.set(summary);
       pushLog(summary);
       if (configSummary()?.has_model) {
@@ -1619,7 +1638,10 @@ export function createAdeStore() {
       if (connected()) {
         await refreshFullConfig();
       }
-      const summary = `Saved ${saved.config_path}${saved.wrote_api_key || storedViaDaemon ? " and updated credentials" : ""}.`;
+      const summary = t("store.savedInitialConfig", {
+        path: saved.config_path,
+        creds: saved.wrote_api_key || storedViaDaemon ? t("store.savedInitialCreds") : "",
+      });
       setupMessage.set(summary);
       setupWizardOpen.set(false);
       setupWizardDismissed.set(false);
@@ -1647,7 +1669,7 @@ export function createAdeStore() {
       skillsConfig.set(updated.skills);
       refreshEnvInfo();
       await refreshFullConfig();
-      configActionMessage.set(`Updated ${updated.config_path}`);
+      configActionMessage.set(t("store.updatedConfig", { path: updated.config_path }));
       return updated;
     } catch (err) {
       configActionError.set(errorMessage(err));
@@ -1664,7 +1686,7 @@ export function createAdeStore() {
       const parsed = JSON.parse(raw) as { env_name: string; backend: string };
       refreshEnvInfo();
       await refreshFullConfig();
-      configActionMessage.set(`Stored ${parsed.env_name} in ${parsed.backend}.`);
+      configActionMessage.set(t("store.storedSecret", { env: parsed.env_name, backend: parsed.backend }));
       return true;
     } catch (err) {
       configActionError.set(errorMessage(err));
@@ -1680,7 +1702,7 @@ export function createAdeStore() {
       await native.configSecretDelete(envName);
       refreshEnvInfo();
       await refreshFullConfig();
-      configActionMessage.set(`Deleted secret ${envName}.`);
+      configActionMessage.set(t("store.deletedSecret", { env: envName }));
       return true;
     } catch (err) {
       configActionError.set(errorMessage(err));
@@ -1697,7 +1719,7 @@ export function createAdeStore() {
       const saved = JSON.parse(raw) as McpServerConfig[];
       mcpServers.set(saved);
       await refreshFullConfig();
-      configActionMessage.set(`Saved ${saved.length} MCP server(s) to mcp.json.`);
+      configActionMessage.set(t("store.savedMcp", { count: saved.length }));
       return saved;
     } catch (err) {
       configActionError.set(errorMessage(err));
@@ -1715,7 +1737,7 @@ export function createAdeStore() {
       skillsConfig.set(saved);
       refreshEnvInfo();
       await Promise.all([refreshFullConfig(), refreshSkills()]);
-      configActionMessage.set("Saved [skills] configuration (restart sessions to reload skills).");
+      configActionMessage.set(t("store.savedSkills"));
       return saved;
     } catch (err) {
       configActionError.set(errorMessage(err));
@@ -1730,7 +1752,7 @@ export function createAdeStore() {
       const raw = ZycodeEnv.saveComputerUseConfig(JSON.stringify(req), homeOverride() || null);
       const saved = JSON.parse(raw) as ComputerUseConfigResult;
       refreshEnvInfo();
-      const summary = `Saved Computer Use settings to ${saved.config_path} (restart active sessions to apply).`;
+      const summary = t("store.savedComputerUse", { path: saved.config_path });
       computerUseMessage.set(summary);
       pushLog(summary);
       return saved;
@@ -1748,19 +1770,17 @@ export function createAdeStore() {
     if (activeSnapshot()?.session_meta.permission_mode === mode) return;
     if (mode === "always-approve") {
       if (!activeSessionWorkspaceTrusted()) {
-        const msg =
-          "Cannot enable always-approve in an untrusted workspace. Grant Project Trust first.";
+        const msg = t("store.alwaysApproveUntrusted");
         sessionError.set(msg);
         pushLog(`set_permission_mode blocked: ${msg}`);
         return;
       }
       const confirm = await AlertDialog.show({
-        title: "Enable Always-Approve Mode?",
-        description:
-          "In always-approve mode, shell commands, file writes, and file edits execute automatically without asking for confirmation in this session. Only enable this in a trusted workspace.",
+        title: t("dialogs.enableAlwaysApprove.title"),
+        description: t("dialogs.enableAlwaysApprove.description"),
         actions: [
-          { id: "cancel", label: "Cancel", role: "cancel" },
-          { id: "enable", label: "Enable Always-Approve", role: "destructive" },
+          { id: "cancel", label: t("common.cancel"), role: "cancel" },
+          { id: "enable", label: t("dialogs.enableAlwaysApprove.confirm"), role: "destructive" },
         ],
         closeOnEscape: true,
         closeOnBackdropPress: false,
@@ -1861,6 +1881,23 @@ export function createAdeStore() {
     })
     .catch(() => {});
 
+  const setAppLocale = (pref: LocalePref) => {
+    localePref.set(pref);
+    applyLocalePref(pref);
+    void Storage.setItem(LOCALE_STORAGE_KEY, pref).catch(() => {});
+  };
+
+  void Storage.getItem(LOCALE_STORAGE_KEY)
+    .then((saved) => {
+      if (isLocalePref(saved)) {
+        localePref.set(saved);
+        if (saved !== "system") {
+          applyLocalePref(saved);
+        }
+      }
+    })
+    .catch(() => {});
+
   refreshEnvInfo();
 
   return {
@@ -1934,6 +1971,8 @@ export function createAdeStore() {
     minimizeToTray,
     colorSchemePref,
     setAppearance,
+    localePref,
+    setAppLocale,
     refreshEnvInfo,
     refreshFullConfig,
     updateAgentConfig,

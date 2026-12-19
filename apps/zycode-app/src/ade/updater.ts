@@ -17,6 +17,7 @@ import {
   shellInfo,
   type UpdateProgress,
 } from "nsh/updater";
+import { currentLocaleTag, t } from "./i18n";
 
 /** What `stopDaemonForUpdate` of `zycode-nshm` reports (Rust `zycode_client::StopOutcome`). */
 export interface DaemonStopOutcome {
@@ -40,7 +41,7 @@ export interface UpdaterBackend {
 
 export const nshUpdaterBackend: UpdaterBackend = {
   installedVersion: () => shellInfo().version ?? null,
-  check: () => checkForUpdate(),
+  check: () => checkForUpdate({ locale: currentLocaleTag() }),
   download: (onProgress) => downloadUpdate(onProgress),
   installAndRestart: () => installAndRestart(),
   openDownloadPage: async (url) => {
@@ -95,6 +96,9 @@ export function createUpdater(options: UpdaterOptions) {
   const dismissedVersion = signal<string | null>(null);
 
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // Promote an in-flight automatic check to manual when the user clicks "Check now" so errors or
+  // previously dismissed updates are not silently swallowed.
+  let manualCheckRequested = false;
 
   const canUpdate = () => installedVersion !== null;
   const working = () => {
@@ -103,26 +107,36 @@ export function createUpdater(options: UpdaterOptions) {
   };
 
   const check = async (manual: boolean) => {
-    if (!canUpdate() || working()) return;
+    if (!canUpdate()) return;
+    if (phase() === "checking") {
+      if (manual) manualCheckRequested = true;
+      return;
+    }
+    if (working()) return;
     // A downloaded update stays ready; a new check would only find it again.
     if (phase() === "ready") return;
+    manualCheckRequested = manual;
     batch(() => {
       phase.set("checking");
       error.set(null);
     });
     try {
       const found = await backend.check();
+      const reportAsManual = manualCheckRequested;
+      manualCheckRequested = false;
       batch(() => {
         lastChecked.set(Date.now());
         update.set(found);
-        if (manual) dismissedVersion.set(null);
+        if (reportAsManual) dismissedVersion.set(null);
         phase.set(found ? "available" : "upToDate");
       });
     } catch (err) {
+      const reportAsManual = manualCheckRequested;
+      manualCheckRequested = false;
       batch(() => {
         lastChecked.set(Date.now());
         // A check the user did not ask for fails quietly: the next one tries again.
-        if (manual) {
+        if (reportAsManual) {
           error.set(message(err));
           phase.set("error");
         } else {
@@ -199,7 +213,7 @@ export function createUpdater(options: UpdaterOptions) {
       outcome = await options.stopDaemon(force);
     } catch (err) {
       batch(() => {
-        error.set(`Could not stop zycode-daemon: ${message(err)}`);
+        error.set(t("updates.errStopDaemon", { error: message(err) }));
         phase.set("error");
       });
       return;
@@ -213,7 +227,7 @@ export function createUpdater(options: UpdaterOptions) {
     }
     if (outcome.drained && !outcome.exited) {
       batch(() => {
-        error.set("zycode-daemon did not exit in time. Try again in a moment.");
+        error.set(t("updates.errDaemonTimeout"));
         phase.set("error");
       });
       return;
@@ -222,10 +236,10 @@ export function createUpdater(options: UpdaterOptions) {
     try {
       await backend.installAndRestart();
       // It resolved without restarting: treat it as a failure.
-      throw new Error("the app was not restarted");
+      throw new Error(t("updates.errNotRestarted"));
     } catch (err) {
       batch(() => {
-        error.set(`The update was not installed: ${message(err)}`);
+        error.set(t("updates.errNotInstalled", { error: message(err) }));
         phase.set("error");
       });
     }

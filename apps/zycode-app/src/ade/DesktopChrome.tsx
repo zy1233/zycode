@@ -13,6 +13,8 @@ import {
   isAvailable as desktopAvailable,
   type MenuItem,
 } from "nsh/desktop";
+import { pathTail } from "./historyGroups";
+import { type LocalePref, t } from "./i18n";
 import type { AdeStore } from "./store";
 
 export interface DesktopActions {
@@ -27,6 +29,9 @@ export interface DesktopActions {
 type MenuItemEntry = MenuItem | null | undefined | false;
 type ActionMenuItem = Exclude<MenuItem, { type: "separator" }>;
 
+const MENU_SECTION_IDS = ["file", "session", "workspace", "daemon", "view"] as const;
+type MenuSectionId = (typeof MENU_SECTION_IDS)[number];
+
 function isSeparator(item: MenuItem): item is { type: "separator" } {
   return "type" in item && item.type === "separator";
 }
@@ -40,16 +45,10 @@ function formatShortcut(shortcut?: string): string | null {
   }
 }
 
-function pathTail(p: string): string {
-  const clean = p.replace(/[\\/]+$/, "");
-  const parts = clean.split(/[\\/]/);
-  return parts[parts.length - 1] || p;
-}
-
 export function buildMenuSections(
   store: AdeStore,
   actions: DesktopActions,
-): { label: string; items: MenuItemEntry[] }[] {
+): { id: MenuSectionId; label: string; items: MenuItemEntry[] }[] {
   const isDev = appInfo().development;
   const activeSnap = store.activeSnapshot();
   const activeSessionTrusted = store.activeSessionWorkspaceTrusted();
@@ -59,12 +58,19 @@ export function buildMenuSections(
     activeSnap?.session_meta.thinking_level ?? store.configSummary()?.thinking_level ?? "off";
   const home = store.homeInfo();
 
+  const languageOptions: { id: LocalePref; label: string }[] = [
+    { id: "system", label: t("menu.view.languageSystem") },
+    { id: "en", label: t("menu.view.languageEn") },
+    { id: "zh-CN", label: t("menu.view.languageZh") },
+  ];
+
   return [
     {
-      label: "File",
+      id: "file",
+      label: t("menu.sections.file"),
       items: [
         {
-          label: "New Session",
+          label: t("menu.file.newSession"),
           shortcut: "mod+n",
           disabled: !store.connected(),
           onSelect: () => {
@@ -74,7 +80,7 @@ export function buildMenuSections(
         },
         { type: "separator" },
         {
-          label: "Setup Wizard / Configure Model...",
+          label: t("menu.file.setupWizard"),
           onSelect: () => {
             store.setupWizardDismissed.set(false);
             store.setupWizardOpen.set(true);
@@ -82,11 +88,11 @@ export function buildMenuSections(
           },
         },
         Boolean(home?.legacy_exists) && {
-          label: "Migrate ~/.pi-python → ~/.zycode",
+          label: t("menu.file.migrateLegacy"),
           onSelect: () => void store.migrateLegacyHome(false),
         },
         {
-          label: "Settings & Project Trust",
+          label: t("menu.file.settingsAndTrust"),
           shortcut: "mod+,",
           onSelect: () => {
             store.setupWizardOpen.set(false);
@@ -96,26 +102,27 @@ export function buildMenuSections(
         // macOS has it in the app menu.
         platform.os !== "macos" &&
           actions.checkForUpdates && {
-            label: "Check for Updates...",
+            label: t("menu.file.checkForUpdates"),
             onSelect: () => actions.checkForUpdates?.(),
           },
         { type: "separator" },
         {
-          label: "Hide to System Tray",
+          label: t("menu.file.hideToTray"),
           onSelect: () => actions.hideMainWindow(),
         },
         {
-          label: "Quit zycode",
+          label: t("menu.file.quit"),
           shortcut: "mod+q",
           onSelect: () => actions.quitApp(),
         },
       ],
     },
     {
-      label: "Session",
+      id: "session",
+      label: t("menu.sections.session"),
       items: [
         {
-          label: "Agent Chat",
+          label: t("menu.session.agentChat"),
           shortcut: "mod+1",
           checked: store.activeTab() === "chat",
           onSelect: () => {
@@ -124,7 +131,7 @@ export function buildMenuSections(
           },
         },
         {
-          label: "Toggle /btw Side Chat",
+          label: t("menu.session.toggleBtw"),
           checked: store.btwOpen(),
           onSelect: () => {
             store.activeTab.set("chat");
@@ -132,18 +139,18 @@ export function buildMenuSections(
           },
         },
         {
-          label: "Cancel Active Turn",
+          label: t("menu.session.cancelTurn"),
           disabled: activeSnap?.session_meta.status !== "busy",
           onSelect: () => void store.cancelActiveTurn(),
         },
         { type: "separator" },
         {
-          label: "Permission Mode",
+          label: t("menu.session.permissionMode"),
           disabled: !activeSnap,
           submenu: (["ask", "auto", "always-approve"] as const).map((mode) => ({
             label:
               mode === "always-approve" && !activeSessionTrusted
-                ? "always-approve (trust required)"
+                ? t("menu.session.alwaysApproveTrustRequired")
                 : mode,
             checked: activeMode === mode,
             disabled: mode === "always-approve" && !activeSessionTrusted,
@@ -152,7 +159,7 @@ export function buildMenuSections(
           })),
         },
         {
-          label: "Thinking Level",
+          label: t("menu.session.thinkingLevel"),
           disabled: !activeSnap,
           submenu: (["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const).map(
             (lvl) => ({
@@ -165,10 +172,11 @@ export function buildMenuSections(
       ],
     },
     {
-      label: "Workspace",
+      id: "workspace",
+      label: t("menu.sections.workspace"),
       items: [
         {
-          label: "Diff Reviewer",
+          label: t("menu.workspace.diffReviewer"),
           shortcut: "mod+2",
           checked: store.activeTab() === "diff",
           onSelect: () => {
@@ -177,7 +185,7 @@ export function buildMenuSections(
           },
         },
         {
-          label: `HITL Approvals (${store.allPendingApprovals().length})`,
+          label: t("menu.workspace.approvals", { count: store.allPendingApprovals().length }),
           shortcut: "mod+3",
           checked: store.activeTab() === "approvals",
           onSelect: () => {
@@ -187,75 +195,77 @@ export function buildMenuSections(
         },
         { type: "separator" },
         {
-          label: "Open in VS Code",
+          label: t("menu.workspace.openVscode"),
           onSelect: () => store.openActiveWorkspaceInIde("code"),
         },
         {
-          label: "Open in Cursor",
+          label: t("menu.workspace.openCursor"),
           onSelect: () => store.openActiveWorkspaceInIde("cursor"),
         },
         {
-          label: "Open in Zed",
+          label: t("menu.workspace.openZed"),
           onSelect: () => store.openActiveWorkspaceInIde("zed"),
         },
         {
-          label: "Open External Terminal",
+          label: t("menu.workspace.openTerminal"),
           onSelect: () => void store.openActiveWorkspaceTerminal(),
         },
       ],
     },
     {
-      label: "Daemon",
+      id: "daemon",
+      label: t("menu.sections.daemon"),
       items: [
         {
-          label: store.connected() ? "Reconnect Daemon" : "Connect Daemon",
+          label: store.connected() ? t("menu.daemon.reconnect") : t("menu.daemon.connect"),
           onSelect: () => void store.connectDaemon(),
         },
         {
-          label: "Refresh Status",
+          label: t("menu.daemon.refreshStatus"),
           disabled: !store.connected(),
           onSelect: () => void store.refreshDaemonStatus(),
         },
         { type: "separator" },
         {
-          label: "Drain & Stop Daemon (Safe)",
+          label: t("menu.daemon.drainSafe"),
           disabled: !store.connected(),
           onSelect: () => void store.drainAndRestartDaemon(false),
         },
         {
-          label: "Force Stop Daemon",
+          label: t("menu.daemon.forceStop"),
           disabled: !store.connected(),
           destructive: true,
           onSelect: () => void store.drainAndRestartDaemon(true),
         },
         { type: "separator" },
         {
-          label: "Keep in System Tray on Window Close",
+          label: t("menu.daemon.keepInTray"),
           checked: store.minimizeToTray(),
           onSelect: () => store.minimizeToTray.update((v) => !v),
         },
       ],
     },
     {
-      label: "View",
+      id: "view",
+      label: t("menu.sections.view"),
       items: [
         {
-          label: "Command Palette...",
+          label: t("menu.view.commandPalette"),
           shortcut: "mod+k",
           onSelect: () => store.commandPaletteOpen.update((v) => !v),
         },
         {
-          label: "Toggle Sidebar",
+          label: t("menu.view.toggleSidebar"),
           shortcut: "mod+b",
           onSelect: () => actions.toggleSidebar(),
         },
         {
-          label: "Appearance",
+          label: t("menu.view.appearance"),
           submenu: (
             [
-              { id: "system", label: "System (Follow OS)" },
-              { id: "light", label: "Light (Paper)" },
-              { id: "dark", label: "Dark (Ink)" },
+              { id: "system", label: t("menu.view.appearanceSystem") },
+              { id: "light", label: t("menu.view.appearanceLight") },
+              { id: "dark", label: t("menu.view.appearanceDark") },
             ] as const
           ).map((opt) => ({
             label: opt.label,
@@ -263,9 +273,17 @@ export function buildMenuSections(
             onSelect: () => store.setAppearance(opt.id),
           })),
         },
+        {
+          label: t("menu.view.language"),
+          submenu: languageOptions.map((opt) => ({
+            label: opt.label,
+            checked: store.localePref() === opt.id,
+            onSelect: () => store.setAppLocale(opt.id),
+          })),
+        },
         { type: "separator" },
         {
-          label: "Settings & Trust",
+          label: t("menu.view.settingsAndTrust"),
           shortcut: "mod+4",
           checked: store.activeTab() === "settings",
           onSelect: () => {
@@ -274,7 +292,7 @@ export function buildMenuSections(
           },
         },
         isDev && {
-          label: "Spike Lab",
+          label: t("menu.view.spikeLab"),
           checked: store.activeTab() === "spike",
           onSelect: () => {
             store.setupWizardOpen.set(false);
@@ -292,7 +310,7 @@ export function buildApplicationMenu(
 ): MenuItemEntry[] {
   const sections = buildMenuSections(store, actions);
   const editMenu: MenuItem = {
-    label: "Edit",
+    label: t("menu.sections.edit"),
     submenu: [
       { role: "undo" },
       { role: "redo" },
@@ -307,16 +325,16 @@ export function buildApplicationMenu(
   if (platform.os === "macos") {
     return [
       {
-        label: "zycode",
+        label: t("app.brand"),
         submenu: [
           { role: "about" },
           actions.checkForUpdates && {
-            label: "Check for Updates...",
+            label: t("menu.file.checkForUpdates"),
             onSelect: () => actions.checkForUpdates?.(),
           },
           { type: "separator" },
           {
-            label: "Settings...",
+            label: t("menu.app.settings"),
             shortcut: "mod+,",
             onSelect: () => {
               store.setupWizardOpen.set(false);
@@ -329,7 +347,7 @@ export function buildApplicationMenu(
           { role: "showAll" },
           { type: "separator" },
           {
-            label: "Quit zycode",
+            label: t("menu.file.quit"),
             shortcut: "mod+q",
             onSelect: () => actions.quitApp(),
           },
@@ -354,16 +372,16 @@ export function buildTrayMenu(
 ): MenuItemEntry[] {
   const status = store.daemonStatus();
   const statusLabel = store.connected()
-    ? `Daemon Online · PID ${status?.pid ?? "?"} (${store.sessions().length} session(s))`
-    : "Daemon Offline";
+    ? t("tray.statusOnline", { pid: status?.pid ?? "?", count: store.sessions().length })
+    : t("tray.statusOffline");
 
   return [
     {
-      label: "Show zycode",
+      label: t("tray.show"),
       onSelect: () => actions.showMainWindow(),
     },
     {
-      label: "New Session",
+      label: t("tray.newSession"),
       disabled: !store.connected(),
       onSelect: () => {
         actions.showMainWindow();
@@ -372,7 +390,7 @@ export function buildTrayMenu(
       },
     },
     {
-      label: "Setup Wizard...",
+      label: t("tray.setupWizard"),
       onSelect: () => {
         actions.showMainWindow();
         store.setupWizardDismissed.set(false);
@@ -387,21 +405,21 @@ export function buildTrayMenu(
     },
     store.connected()
       ? {
-          label: "Stop Daemon (Safe)",
+          label: t("tray.stopDaemonSafe"),
           onSelect: () => void store.drainAndRestartDaemon(false),
         }
       : {
-          label: "Connect Daemon",
+          label: t("tray.connectDaemon"),
           onSelect: () => void store.connectDaemon(),
         },
     {
-      label: "Keep in Tray on Window Close",
+      label: t("tray.keepInTray"),
       checked: store.minimizeToTray(),
       onSelect: () => store.minimizeToTray.update((v) => !v),
     },
     { type: "separator" },
     {
-      label: "Quit zycode",
+      label: t("tray.quit"),
       onSelect: () => actions.quitApp(),
     },
   ];
@@ -485,25 +503,16 @@ function renderStyledMenuItems(rawItems: readonly MenuItemEntry[]): JSX.Element 
 
 /**
  * Unified custom-drawn title bar & Paper & Ink styled menu bar shared across Windows, macOS, and Linux.
- * - Uses NSH's hidden title bar (`titleBar={{ style: "hidden", height: 38 }}`) so native window
- *   behaviors stay intact on every OS: macOS traffic lights & full-screen/tile menu, Windows 11
- *   caption buttons & Snap Layouts, GTK window buttons, edge resize, Aero Snap, and drag/double-click.
- * - On Windows and Linux, renders Paper & Ink styled `nsh/base` dropdown menus (with hover-to-switch,
- *   keyboard navigation, cascading submenus, checkmarks, and formatted shortcuts) right in the title bar.
- * - On macOS, keeps the native top-of-screen system menu bar via `Menu.setApplicationMenu` while
- *   drawing the same unified 38pt Paper & Ink title bar beside the traffic lights.
  */
-const MENU_SECTION_LABELS = ["File", "Session", "Workspace", "Daemon", "View"] as const;
-
 export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopActions }) {
   const { store, actions } = props;
   const win = desktopAvailable ? currentWindow() : null;
   const isMac = platform.os === "macos";
-  let hoverSwitchedLabel: string | null = null;
+  let hoverSwitchedId: MenuSectionId | null = null;
   let hoverSwitchedAt = 0;
 
-  const sectionItems = (label: (typeof MENU_SECTION_LABELS)[number]): MenuItemEntry[] =>
-    buildMenuSections(store, actions).find((s) => s.label === label)?.items ?? [];
+  const sectionItems = (id: MenuSectionId): MenuItemEntry[] =>
+    buildMenuSections(store, actions).find((s) => s.id === id)?.items ?? [];
   const wsName = () => {
     const p = store.activeWorkspacePath();
     return p ? pathTail(p) : null;
@@ -525,11 +534,11 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
       }}
       class="flex-row items-center justify-between border-b border-sidebar-border bg-sidebar"
     >
-      {/* Left: Brand emblem + styled dropdown menubar (Windows/Linux) or sidebar toggle (macOS) */}
+      {/* Left: Brand emblem + styled dropdown menubar (Windows/Linux) */}
       <View class="flex-row items-center gap-2">
         <View class="flex-row items-center gap-1.5 pr-0.5">
           <View class="h-2.5 w-2.5 rounded-full bg-primary" />
-          <Text class="text-xs font-semibold text-sidebar-foreground">zycode</Text>
+          <Text class="text-xs font-semibold text-sidebar-foreground">{t("app.brand")}</Text>
         </View>
 
         {!isMac ? (
@@ -540,8 +549,9 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
               desktop={{ windowDrag: false }}
               class="flex-row items-center gap-0.5"
             >
-              {MENU_SECTION_LABELS.map((label) => {
-                const isOpen = () => store.activeMenu() === label;
+              {MENU_SECTION_IDS.map((id) => {
+                const isOpen = () => store.activeMenu() === id;
+                const label = () => t(`menu.sections.${id}`);
                 return (
                   <BaseMenu
                     open={isOpen()}
@@ -554,34 +564,34 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
                     popupEndingClass={MENU_POPUP_ENDING}
                     onOpenChange={({ open, reason }) => {
                       if (open) {
-                        store.activeMenu.set(label);
-                      } else if (store.activeMenu() === label) {
+                        store.activeMenu.set(id);
+                      } else if (store.activeMenu() === id) {
                         if (
                           reason === "triggerPress" &&
-                          hoverSwitchedLabel === label &&
+                          hoverSwitchedId === id &&
                           Date.now() - hoverSwitchedAt < 300
                         ) {
-                          hoverSwitchedLabel = null;
+                          hoverSwitchedId = null;
                           return;
                         }
                         store.activeMenu.set(null);
                       }
                     }}
                     onClose={() => {
-                      if (store.activeMenu() === label) {
+                      if (store.activeMenu() === id) {
                         store.activeMenu.set(null);
                       }
                     }}
                     trigger={
                       <View
-                        testID={`menubar-${label.toLowerCase()}`}
+                        testID={`menubar-${id}`}
                         role="menuitem"
-                        accessibilityLabel={`${label} menu`}
+                        accessibilityLabel={t("menu.ariaLabel", { label: label() })}
                         onMouseEnter={() => {
-                          if (store.activeMenu() !== null && store.activeMenu() !== label) {
-                            hoverSwitchedLabel = label;
+                          if (store.activeMenu() !== null && store.activeMenu() !== id) {
+                            hoverSwitchedId = id;
                             hoverSwitchedAt = Date.now();
-                            store.activeMenu.set(label);
+                            store.activeMenu.set(id);
                           }
                         }}
                         class={
@@ -597,12 +607,12 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
                               : "text-xs font-medium text-sidebar-foreground"
                           }
                         >
-                          {label}
+                          {label()}
                         </Text>
                       </View>
                     }
                   >
-                    {renderStyledMenuItems(sectionItems(label))}
+                    {renderStyledMenuItems(sectionItems(id))}
                   </BaseMenu>
                 );
               })}
@@ -611,25 +621,27 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
         ) : null}
       </View>
 
-      {/* Center: Draggable window title & workspace context (double-click to maximize) */}
+      {/* Center: Draggable window title & workspace context */}
       <View
         desktop={{ windowDrag: true }}
-        class="flex-1 flex-row items-center justify-center px-3"
+        class="flex-1 min-w-0 flex-row items-center justify-center px-3"
       >
         <Text class="line-clamp-1 text-xs text-muted-foreground">
-          {wsName() ? wsName()! : isMac ? "Agent Development Environment" : ""}
+          {wsName() ? wsName()! : isMac ? t("app.subtitle") : ""}
         </Text>
       </View>
 
-      {/* Right: Contextual setup pills & sidebar toggle (padded clear of native window controls) */}
-      <View desktop={{ windowDrag: false }} class="flex-row items-center gap-1.5">
+      {/* Right: Contextual setup pills & sidebar toggle */}
+      <View desktop={{ windowDrag: false }} class="shrink-0 flex-row items-center gap-1.5">
         {store.homeInfo()?.needs_migration ? (
           <Button
             testID="menubar-migrate-btn"
             onPress={() => void store.migrateLegacyHome(false)}
             class="min-h-6 justify-center rounded-md bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Text class="text-xs font-medium text-primary-foreground">Migrate ~/.pi-python</Text>
+            <Text class="text-xs font-medium text-primary-foreground">
+              {t("titlebar.migrateBtn")}
+            </Text>
           </Button>
         ) : null}
         {store.configSummary() && !store.configSummary()!.has_model ? (
@@ -642,20 +654,20 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
             }}
             class="min-h-6 justify-center rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Text class="text-xs font-medium text-foreground">Setup Model</Text>
+            <Text class="text-xs font-medium text-foreground">{t("titlebar.setupModelBtn")}</Text>
           </Button>
         ) : null}
         <Button
           testID="titlebar-cmd-palette-btn"
-          accessibilityLabel="Open Command Palette"
+          accessibilityLabel={t("titlebar.openCommandPalette")}
           onPress={() => store.commandPaletteOpen.update((v) => !v)}
           class="min-h-6 justify-center rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Text class="text-xs text-muted-foreground">⌘K Commands</Text>
+          <Text class="text-xs text-muted-foreground">{t("titlebar.commandsBtn")}</Text>
         </Button>
         <Button
           testID="titlebar-sidebar-btn"
-          accessibilityLabel="Toggle sidebar"
+          accessibilityLabel={t("titlebar.toggleSidebar")}
           onPress={() => actions.toggleSidebar()}
           class="min-h-6 min-w-7 items-center justify-center rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -682,10 +694,10 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
 
   const homeLabel = () => {
     const h = home();
-    if (!h) return "home: unresolved";
-    if (h.source === "legacy_pi_python") return "~/.pi-python (legacy)";
-    if (h.dual_home_notice) return "~/.zycode (dual-home)";
-    return "~/.zycode";
+    if (!h) return t("statusbar.homeUnresolved");
+    if (h.source === "legacy_pi_python") return t("statusbar.homeLegacy");
+    if (h.dual_home_notice) return t("statusbar.homeDual");
+    return t("statusbar.homeDefault");
   };
 
   const modelLabel = () => {
@@ -693,13 +705,13 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
     if (m) return m;
     const c = cfg();
     if (c?.has_model) return `${c.provider}/${c.model_id}`;
-    return "No model configured";
+    return t("statusbar.noModel");
   };
 
   const modeLabel = () => {
     const m = snap()?.session_meta.permission_mode ?? cfg()?.permission ?? "ask";
-    const t = snap()?.session_meta.thinking_level ?? cfg()?.thinking_level ?? "off";
-    return `${m} · think:${t}`;
+    const th = snap()?.session_meta.thinking_level ?? cfg()?.thinking_level ?? "off";
+    return t("statusbar.modeLabel", { mode: m, thinking: th });
   };
 
   return (
@@ -710,7 +722,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
       <View class="flex-row flex-wrap items-center gap-2">
         <Button
           testID="statusbar-daemon-btn"
-          accessibilityLabel="Daemon connection status"
+          accessibilityLabel={t("statusbar.daemonStatusA11y")}
           onPress={() => {
             if (!store.connected()) {
               void store.connectDaemon();
@@ -734,10 +746,10 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
           </Text>
           <Text class="text-xs font-medium text-sidebar-foreground">
             {store.connected()
-              ? `Daemon Online (PID ${status()?.pid ?? "?"})`
+              ? t("statusbar.daemonOnline", { pid: status()?.pid ?? "?" })
               : store.connecting()
-                ? "Connecting Daemon..."
-                : "Daemon Offline"}
+                ? t("statusbar.daemonConnecting")
+                : t("statusbar.daemonOffline")}
           </Text>
         </Button>
 
@@ -745,7 +757,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
 
         <Button
           testID="statusbar-home-btn"
-          accessibilityLabel="Active configuration directory"
+          accessibilityLabel={t("statusbar.homeA11y")}
           onPress={() => {
             if (!cfg()?.has_model || home()?.needs_migration) {
               store.setupWizardDismissed.set(false);
@@ -766,7 +778,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
             <Text class="text-xs text-muted-foreground">·</Text>
             <Button
               testID="statusbar-trust-btn"
-              accessibilityLabel="Workspace trust status"
+              accessibilityLabel={t("statusbar.trustA11y")}
               onPress={() => {
                 store.setupWizardOpen.set(false);
                 store.activeTab.set("diff");
@@ -778,7 +790,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
                   ws()!.trusted ? "text-xs font-medium text-ok" : "text-xs font-medium text-warn"
                 }
               >
-                {ws()!.trusted ? "✓ Trusted" : "⚠ Untrusted"}
+                {ws()!.trusted ? t("statusbar.trusted") : t("statusbar.untrusted")}
               </Text>
             </Button>
           </>
@@ -788,7 +800,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
       <View class="flex-row flex-wrap items-center gap-2.5">
         <Button
           testID="statusbar-model-btn"
-          accessibilityLabel="Configure active model"
+          accessibilityLabel={t("statusbar.modelA11y")}
           onPress={() => {
             store.setupWizardDismissed.set(false);
             store.setupWizardOpen.set(true);
@@ -803,13 +815,19 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
 
         {snap()?.session_meta.context_usage && snap()!.session_meta.context_usage!.size > 0 ? (
           <Text testID="statusbar-context" class="text-xs text-muted-foreground">
-            {`Ctx ${Math.round((snap()!.session_meta.context_usage!.used / snap()!.session_meta.context_usage!.size) * 100)}%`}
+            {t("statusbar.ctxLabel", {
+              pct: Math.round(
+                (snap()!.session_meta.context_usage!.used /
+                  snap()!.session_meta.context_usage!.size) *
+                  100,
+              ),
+            })}
           </Text>
         ) : null}
 
         <Button
           testID="statusbar-approvals-btn"
-          accessibilityLabel="Pending tool approvals"
+          accessibilityLabel={t("statusbar.approvalsA11y")}
           onPress={() => {
             store.setupWizardOpen.set(false);
             store.activeTab.set("approvals");
@@ -827,7 +845,9 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
                 : "text-xs text-muted-foreground"
             }
           >
-            {pending() > 0 ? `⚠ Approvals: ${pending()}` : "Approvals: 0"}
+            {pending() > 0
+              ? t("statusbar.approvalsPending", { count: pending() })
+              : t("statusbar.approvalsZero")}
           </Text>
         </Button>
 
@@ -866,8 +886,8 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
     const base: PaletteItem[] = [
       {
         id: "nav-chat",
-        label: "Go to Agent Chat",
-        section: "Navigation",
+        label: t("palette.items.navChat"),
+        section: t("palette.sections.navigation"),
         shortcut: "mod+1",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -876,8 +896,8 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "nav-diff",
-        label: "Go to Diff Reviewer",
-        section: "Navigation",
+        label: t("palette.items.navDiff"),
+        section: t("palette.sections.navigation"),
         shortcut: "mod+2",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -886,8 +906,8 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "nav-approvals",
-        label: `Go to HITL Approvals (${store.allPendingApprovals().length})`,
-        section: "Navigation",
+        label: t("palette.items.navApprovals", { count: store.allPendingApprovals().length }),
+        section: t("palette.sections.navigation"),
         shortcut: "mod+3",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -896,8 +916,8 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "nav-settings",
-        label: "Go to Settings & Configuration",
-        section: "Navigation",
+        label: t("palette.items.navSettings"),
+        section: t("palette.sections.navigation"),
         shortcut: "mod+4",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -906,8 +926,8 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "session-new",
-        label: "Create New Session",
-        section: "Session",
+        label: t("palette.items.sessionNew"),
+        section: t("palette.sections.session"),
         shortcut: "mod+n",
         run: () => {
           store.setupWizardOpen.set(false);
@@ -917,8 +937,8 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "session-compact",
-        label: "Compact Active Session Context",
-        section: "Session",
+        label: t("palette.items.sessionCompact"),
+        section: t("palette.sections.session"),
         run: () => {
           store.activeTab.set("chat");
           void store.compactActiveSession();
@@ -926,8 +946,8 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "session-btw",
-        label: "Toggle /btw Side Chat",
-        section: "Session",
+        label: t("palette.items.sessionBtw"),
+        section: t("palette.sections.session"),
         shortcut: "mod+/",
         run: () => {
           store.activeTab.set("chat");
@@ -936,58 +956,79 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       },
       {
         id: "session-cancel",
-        label: "Cancel Active Turn",
-        section: "Session",
+        label: t("palette.items.sessionCancel"),
+        section: t("palette.sections.session"),
         shortcut: "mod+.",
         run: () => void store.cancelActiveTurn(),
       },
       {
         id: "workspace-terminal",
-        label: "Open External Terminal in Active Workspace",
-        section: "Workspace",
+        label: t("palette.items.wsTerminal"),
+        section: t("palette.sections.workspace"),
         run: () => void store.openActiveWorkspaceTerminal(),
       },
       {
         id: "workspace-ide",
-        label: "Open Active Workspace in VS Code",
-        section: "Workspace",
+        label: t("palette.items.wsIde"),
+        section: t("palette.sections.workspace"),
         run: () => store.openActiveWorkspaceInIde("code"),
       },
       {
         id: "view-sidebar",
-        label: "Toggle Sidebar",
-        section: "View",
+        label: t("palette.items.viewSidebar"),
+        section: t("palette.sections.view"),
         shortcut: "mod+b",
         run: () => actions.toggleSidebar(),
       },
       {
         id: "appearance-light",
-        label: "Theme: Light (Paper)",
-        section: "Appearance",
+        label: t("palette.items.themeLight"),
+        section: t("palette.sections.appearance"),
         run: () => store.setAppearance("light"),
       },
       {
         id: "appearance-dark",
-        label: "Theme: Dark (Ink)",
-        section: "Appearance",
+        label: t("palette.items.themeDark"),
+        section: t("palette.sections.appearance"),
         run: () => store.setAppearance("dark"),
       },
       {
         id: "appearance-system",
-        label: "Theme: Follow OS System",
-        section: "Appearance",
+        label: t("palette.items.themeSystem"),
+        section: t("palette.sections.appearance"),
         run: () => store.setAppearance("system"),
       },
       {
+        id: "lang-system",
+        label: t("palette.items.langSystem"),
+        section: t("palette.sections.language"),
+        run: () => store.setAppLocale("system"),
+      },
+      {
+        id: "lang-en",
+        label: t("palette.items.langEn"),
+        section: t("palette.sections.language"),
+        run: () => store.setAppLocale("en"),
+      },
+      {
+        id: "lang-zh",
+        label: t("palette.items.langZh"),
+        section: t("palette.sections.language"),
+        run: () => store.setAppLocale("zh-CN"),
+      },
+      {
         id: "daemon-refresh",
-        label: "Refresh Daemon Status",
-        section: "Daemon",
+        label: t("palette.items.daemonRefresh"),
+        section: t("palette.sections.daemon"),
         run: () => void store.refreshDaemonStatus(),
       },
       ...store.sessions().map((s) => ({
         id: `switch-session-${s.session_id}`,
-        label: `Switch to session ${s.session_id.slice(0, 12)} (${s.status})`,
-        section: "Sessions",
+        label: t("palette.items.switchSession", {
+          id: s.session_id.slice(0, 12),
+          status: s.status,
+        }),
+        section: t("palette.sections.sessions"),
         run: () => {
           void store.selectSession(s.session_id);
           store.activeTab.set("chat");
@@ -1014,7 +1055,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
     <Dialog
       testID="command-palette"
       open={store.commandPaletteOpen()}
-      accessibilityLabel="Command Palette"
+      accessibilityLabel={t("palette.title")}
       closeOnEscape
       closeOnBackdropPress
       backdropClass="bg-background/70"
@@ -1024,24 +1065,24 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
       onCancel={close}
       class="self-center w-full max-w-lg rounded-xl border border-border bg-card p-4 gap-3"
     >
-      <View class="gap-2.5">
+      <View class="gap-2.5 min-w-0">
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-xs font-semibold text-foreground">Command Palette</Text>
+          <Text class="text-xs font-semibold text-foreground">{t("palette.title")}</Text>
           <Button
             testID="command-palette-close-btn"
             onPress={close}
             class="min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
           >
-            <Text class="text-xs text-muted-foreground">Esc</Text>
+            <Text class="text-xs text-muted-foreground">{t("palette.esc")}</Text>
           </Button>
         </View>
 
         <Input
           testID="command-palette-input"
-          accessibilityLabel="Search commands"
+          accessibilityLabel={t("palette.searchA11y")}
           autoFocus
           value={query()}
-          placeholder="Search commands, views, sessions, or actions..."
+          placeholder={t("palette.placeholder")}
           onChange={({ value }) => query.set(value)}
           onCompositionChange={({ composing }) => store.commandPaletteComposing.set(composing)}
           onSubmit={() => {
@@ -1053,7 +1094,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
 
         <Scroll class="max-h-72" contentClass="gap-1">
           {items().length === 0 ? (
-            <Text class="px-2 py-3 text-xs text-muted-foreground">No matching commands.</Text>
+            <Text class="px-2 py-3 text-xs text-muted-foreground">{t("palette.empty")}</Text>
           ) : (
             items().map((item) => (
               <Button
@@ -1061,11 +1102,11 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
                 onPress={() => execute(item)}
                 class="flex-row items-center justify-between gap-2 rounded-lg border border-transparent bg-background/70 px-3 py-2 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Text class="text-xs font-medium text-foreground">
+                <Text class="flex-1 min-w-0 line-clamp-1 text-xs font-medium text-foreground">
                   {`${item.section}: ${item.label}`}
                 </Text>
                 {item.shortcut ? (
-                  <Text class="text-xs text-muted-foreground">
+                  <Text class="shrink-0 text-xs text-muted-foreground">
                     {formatShortcut(item.shortcut) ?? item.shortcut}
                   </Text>
                 ) : null}

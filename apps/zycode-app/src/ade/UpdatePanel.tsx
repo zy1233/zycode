@@ -3,6 +3,7 @@
 
 import { signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
+import { currentLocaleTag, t } from "./i18n";
 import type { Updater } from "./updater";
 
 const PRIMARY_BTN =
@@ -40,46 +41,50 @@ function percent(received: number, total?: number | null): string {
   return ` ${Math.min(100, Math.floor((received / total) * 100))}%`;
 }
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? "" : "s"}`;
-}
-
 /** One line that says where the update is. */
 export function updateStatusText(updater: Updater): string {
   const found = updater.update();
   const version = found?.version ?? "";
   switch (updater.phase()) {
     case "unavailable":
-      return "This build cannot update itself. Download new versions from zycode.dev.";
+      return t("updates.unavailable");
     case "idle":
-      return "No check yet.";
+      return t("updates.idle");
     case "checking":
-      return "Checking for updates…";
+      return t("updates.checking");
     case "upToDate":
-      return "zycode is up to date.";
+      return t("updates.upToDate");
     case "available":
       return found?.canInstall === false
-        ? `zycode ${version} is available. This copy cannot replace itself: download it from the download page.`
-        : `zycode ${version} is available.`;
+        ? t("updates.availableManual", { version })
+        : t("updates.available", { version });
     case "downloading": {
       const p = updater.progress();
-      return `Downloading zycode ${version}…${p ? percent(p.received, p.total) : ""}`;
+      return t("updates.downloading", {
+        version,
+        pct: p ? percent(p.received, p.total) : "",
+      });
     }
     case "ready":
-      return `zycode ${version} is ready. Restart zycode to update.`;
+      return t("updates.ready", { version });
     case "stopping":
-      return "Stopping zycode-daemon before the update…";
+      return t("updates.stopping");
     case "busy": {
       const counts = updater.busyCounts();
-      const detail = counts
-        ? ` (${plural(counts.turns, "running turn")}, ${plural(counts.approvals, "pending approval")})`
-        : "";
-      return `An agent task is running or waits for approval${detail}. Update when it ends, or stop it now.`;
+      if (!counts) return t("updates.busyNoCounts");
+      const turns = t(counts.turns === 1 ? "updates.turnOne" : "updates.turnOther", {
+        count: counts.turns,
+      });
+      const approvals = t(
+        counts.approvals === 1 ? "updates.approvalOne" : "updates.approvalOther",
+        { count: counts.approvals },
+      );
+      return t("updates.busy", { turns, approvals });
     }
     case "installing":
-      return `Installing zycode ${version}. zycode restarts.`;
+      return t("updates.installing", { version });
     case "error":
-      return `The update failed: ${updater.error() ?? "unknown error"}`;
+      return t("updates.error", { error: updater.error() ?? t("updates.unknownError") });
   }
 }
 
@@ -95,7 +100,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
       {updater.phase() === "available" && found()?.canInstall !== false ? (
         <ActionButton
           testID={id("download-btn")}
-          label="Download"
+          label={t("updates.download")}
           primary
           onPress={() => void updater.download()}
         />
@@ -103,7 +108,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
       {updater.phase() === "available" && found()?.canInstall === false ? (
         <ActionButton
           testID={id("open-page-btn")}
-          label="Open download page"
+          label={t("updates.openPage")}
           primary
           onPress={() => void updater.openDownloadPage()}
         />
@@ -111,7 +116,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
       {updater.phase() === "ready" ? (
         <ActionButton
           testID={id("install-btn")}
-          label="Restart and update"
+          label={t("updates.installRestart")}
           primary
           onPress={() => void updater.install(false)}
         />
@@ -120,7 +125,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
         <>
           <ActionButton
             testID={id("retry-btn")}
-            label="Try again"
+            label={t("common.tryAgain")}
             primary
             onPress={() => {
               confirmForce.set(false);
@@ -129,7 +134,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
           />
           <ActionButton
             testID={id("force-btn")}
-            label={confirmForce() ? "Press again to stop the tasks" : "Stop tasks and update"}
+            label={confirmForce() ? t("updates.forceConfirm") : t("updates.forceStop")}
             onPress={() => {
               if (!confirmForce()) {
                 confirmForce.set(true);
@@ -145,13 +150,13 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
         <>
           <ActionButton
             testID={id("check-again-btn")}
-            label="Try again"
+            label={t("common.tryAgain")}
             primary
             onPress={() => void updater.checkNow()}
           />
           <ActionButton
             testID={id("open-page-btn")}
-            label="Open download page"
+            label={t("updates.openPage")}
             onPress={() => void updater.openDownloadPage()}
           />
         </>
@@ -161,7 +166,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
         updater.phase() === "ready" ||
         updater.phase() === "busy" ||
         updater.phase() === "error") ? (
-        <ActionButton testID={id("later-btn")} label="Later" onPress={() => updater.later()} />
+        <ActionButton testID={id("later-btn")} label={t("common.later")} onPress={() => updater.later()} />
       ) : null}
     </View>
   );
@@ -177,10 +182,10 @@ export function UpdateBanner(props: { updater: Updater }) {
         <View
           testID="update-banner"
           role="region"
-          accessibilityLabel="App update"
+          accessibilityLabel={t("updates.bannerA11y")}
           class="flex-row flex-wrap items-center justify-between gap-2 border-b border-border bg-secondary px-5 py-2"
         >
-          <View class="flex-1 gap-0.5">
+          <View class="flex-1 min-w-0 gap-0.5">
             <Text testID="update-banner-text" class="text-xs font-medium text-foreground">
               {updateStatusText(updater)}
             </Text>
@@ -200,16 +205,18 @@ export function UpdateSettingsCard(props: { updater: Updater }) {
   const { updater } = props;
   const lastChecked = () => {
     const at = updater.lastChecked();
-    return at ? `Last check: ${new Date(at).toLocaleString()}` : "";
+    return at
+      ? t("updates.lastCheck", { time: new Date(at).toLocaleString(currentLocaleTag()) })
+      : "";
   };
   return (
     <View testID="settings-updates-card" class="rounded-xl border border-border bg-card p-4 gap-3">
       <View class="gap-0.5">
-        <Text class="text-sm font-semibold text-foreground">Updates</Text>
+        <Text class="text-sm font-semibold text-foreground">{t("updates.title")}</Text>
         <Text class="text-xs text-muted-foreground">
           {updater.installedVersion
-            ? `Installed version: ${updater.installedVersion}. A check sends one HTTPS request to dl.zycode.dev. An update installs only when you press "Restart and update".`
-            : "Automatic updates are not available in this build."}
+            ? t("updates.installedLine", { version: updater.installedVersion })
+            : t("updates.notAvailableShort")}
         </Text>
       </View>
       {updater.canUpdate() ? (
@@ -218,7 +225,7 @@ export function UpdateSettingsCard(props: { updater: Updater }) {
             testID="settings-updates-auto-btn"
             role="switch"
             selected={updater.autoCheck()}
-            accessibilityLabel="Check for updates automatically"
+            accessibilityLabel={t("updates.autoA11y")}
             onPress={() => updater.setAutoCheck(!updater.autoCheck())}
             class={
               updater.autoCheck()
@@ -227,14 +234,12 @@ export function UpdateSettingsCard(props: { updater: Updater }) {
             }
           >
             <Text class="text-xs font-medium text-foreground">
-              {updater.autoCheck()
-                ? "Check automatically: on"
-                : "Check automatically: off"}
+              {updater.autoCheck() ? t("updates.autoOn") : t("updates.autoOff")}
             </Text>
           </Button>
           <ActionButton
             testID="settings-updates-check-btn"
-            label={updater.phase() === "checking" ? "Checking…" : "Check now"}
+            label={updater.phase() === "checking" ? t("updates.checking") : t("updates.checkNow")}
             onPress={() => void updater.checkNow()}
           />
         </View>

@@ -1,45 +1,38 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input } from "nsh/base";
+import { t } from "./i18n";
 import type { AdeStore } from "./store";
 
 type ProviderId = "openai" | "deepseek" | "anthropic" | "gemini";
 
 const PROVIDER_DEFAULTS: Record<
   ProviderId,
-  { label: string; apiKeyEnv: string; modelId: string; baseUrl: string; hint: string }
+  { apiKeyEnv: string; modelId: string; baseUrl: string }
 > = {
   openai: {
-    label: "OpenAI / Compatible",
     apiKeyEnv: "OPENAI_API_KEY",
     modelId: "gpt-4.1",
     baseUrl: "https://api.openai.com/v1",
-    hint: "Works out-of-the-box with bundled zycode-agent (OpenAI, DeepSeek/OpenRouter/local gateways).",
   },
   deepseek: {
-    label: "DeepSeek",
     apiKeyEnv: "DEEPSEEK_API_KEY",
     modelId: "deepseek-chat",
     baseUrl: "https://api.deepseek.com/v1",
-    hint: "DeepSeek native provider (uses langchain-deepseek when Python agent is installed; or pick OpenAI / Compatible with DeepSeek base_url for the bundled agent).",
   },
   anthropic: {
-    label: "Anthropic",
     apiKeyEnv: "ANTHROPIC_API_KEY",
     modelId: "claude-sonnet-4-5",
     baseUrl: "",
-    hint: "Anthropic native provider (requires Python agent with langchain-anthropic).",
   },
   gemini: {
-    label: "Google Gemini",
     apiKeyEnv: "GEMINI_API_KEY",
     modelId: "gemini-2.5-pro",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/",
-    hint: "Google Gemini via OpenAI-compatible gateway or native langchain-google-genai.",
   },
 };
 
 function validateModelId(value: string): string | null {
-  if (!value.trim()) return "Enter a model ID (for example: gpt-4.1).";
+  if (!value.trim()) return t("setup.modelIdErr");
   return null;
 }
 
@@ -47,16 +40,16 @@ function validateBaseUrl(value: string): string | null {
   const v = value.trim();
   if (!v) return null;
   if (!/^https?:\/\/[^/\s]+(\/\S*)?$/i.test(v)) {
-    return "Base URL must start with http:// or https:// followed by a host.";
+    return t("setup.baseUrlErr");
   }
   return null;
 }
 
 function validateEnvVar(value: string): string | null {
   const v = value.trim();
-  if (!v) return "Enter the environment variable name holding your API key.";
+  if (!v) return t("setup.keyEnvEmptyErr");
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v)) {
-    return "Use letters, numbers, and underscores only (for example: OPENAI_API_KEY).";
+    return t("setup.keyEnvFormatErr");
   }
   return null;
 }
@@ -78,13 +71,13 @@ export function OnboardingBanner(props: { store: AdeStore }) {
       testID="onboarding-banner"
       class="border-b border-border bg-card px-5 py-2 gap-1.5"
     >
-      <View class="w-full max-w-3xl self-center gap-1.5">
+      <View class="w-full max-w-3xl self-center gap-1.5 min-w-0">
         {needsMigration() && home() ? (
           <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text class="flex-1 text-xs text-foreground">
+            <Text class="flex-1 min-w-0 text-xs text-foreground">
               {home()!.dual_home_notice
-                ? `⚠ Detected legacy ~/.pi-python alongside ${home()!.read_path} — migrate to copy config and sessions.`
-                : `⚠ Using legacy home ${home()!.read_path} — migrate to ~/.zycode (original kept as backup).`}
+                ? t("setup.dualHomeBanner", { path: home()!.read_path })
+                : t("setup.legacyHomeBanner", { path: home()!.read_path })}
             </Text>
             <View class="flex-row items-center gap-1.5">
               <Button
@@ -93,16 +86,16 @@ export function OnboardingBanner(props: { store: AdeStore }) {
                 class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Text class="text-xs font-medium text-primary-foreground">
-                  Migrate ~/.pi-python → ~/.zycode
+                  {t("setup.migrateBtn")}
                 </Text>
               </Button>
               <Button
                 testID="banner-dismiss-btn"
-                accessibilityLabel="Dismiss onboarding banner"
+                accessibilityLabel={t("setup.dismissOnboardingA11y")}
                 onPress={() => store.bannerDismissed.set(true)}
                 class="min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Text class="text-xs text-muted-foreground">Dismiss</Text>
+                <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
               </Button>
             </View>
           </View>
@@ -110,8 +103,10 @@ export function OnboardingBanner(props: { store: AdeStore }) {
 
         {needsModel() ? (
           <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text class="flex-1 text-xs text-foreground">
-              {`⚠ No default model configured yet (${home()?.config_path ?? "~/.zycode/agent.toml"}).`}
+            <Text class="flex-1 min-w-0 text-xs text-foreground">
+              {t("setup.noModelBanner", {
+                path: home()?.config_path ?? "~/.zycode/agent.toml",
+              })}
             </Text>
             <View class="flex-row items-center gap-1.5">
               <Button
@@ -119,16 +114,18 @@ export function OnboardingBanner(props: { store: AdeStore }) {
                 onPress={() => store.setupWizardOpen.set(true)}
                 class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Text class="text-xs font-medium text-primary-foreground">Open Setup Wizard</Text>
+                <Text class="text-xs font-medium text-primary-foreground">
+                  {t("setup.openSetupWizard")}
+                </Text>
               </Button>
               {!needsMigration() ? (
                 <Button
                   testID="banner-dismiss-btn"
-                  accessibilityLabel="Dismiss setup banner"
+                  accessibilityLabel={t("setup.dismissSetupA11y")}
                   onPress={() => store.bannerDismissed.set(true)}
                   class="min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Text class="text-xs text-muted-foreground">Dismiss</Text>
+                  <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
                 </Button>
               ) : null}
             </View>
@@ -221,12 +218,11 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
     // is written to agent.toml (the menu asks for each session in the same words).
     if (permission() === "always-approve" && initialPermission !== "always-approve") {
       const confirm = await AlertDialog.show({
-        title: "Make Always-Approve the default?",
-        description:
-          "New sessions in a trusted workspace start in always-approve: shell commands, file writes, and file edits run without asking. Sessions in a workspace without Project Trust start in ask.",
+        title: t("dialogs.defaultAlwaysApprove.title"),
+        description: t("dialogs.defaultAlwaysApprove.description"),
         actions: [
-          { id: "cancel", label: "Cancel", role: "cancel" },
-          { id: "enable", label: "Make Always-Approve the Default", role: "destructive" },
+          { id: "cancel", label: t("common.cancel"), role: "cancel" },
+          { id: "enable", label: t("dialogs.defaultAlwaysApprove.confirm"), role: "destructive" },
         ],
         closeOnEscape: true,
         closeOnBackdropPress: false,
@@ -264,25 +260,28 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
         class="w-full max-w-2xl self-center rounded-xl border border-border bg-card p-6 gap-5"
       >
         <View class="flex-row items-start justify-between gap-3">
-          <View class="flex-1 gap-1">
+          <View class="flex-1 min-w-0 gap-1">
             <Text role="header" accessibilityLevel={2} class="text-base font-semibold text-foreground">
-              Configure zycode
+              {t("setup.title")}
             </Text>
             <Text class="text-xs text-muted-foreground">
-              {`Active home: ${home()?.read_path ?? "~/.zycode"} (${home()?.source ?? "default"})`}
+              {t("setup.activeHome", {
+                path: home()?.read_path ?? "~/.zycode",
+                source: home()?.source ?? "default",
+              })}
             </Text>
           </View>
           <Button
             testID="setup-close-btn"
-            accessibilityLabel="Skip initial setup"
+            accessibilityLabel={t("setup.skipA11y")}
             onPress={() => {
               store.setupWizardDismissed.set(true);
               store.setupWizardOpen.set(false);
               props.onClose?.();
             }}
-            class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="shrink-0 min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <Text class="text-xs font-medium text-foreground">Skip / Close</Text>
+            <Text class="text-xs font-medium text-foreground">{t("setup.skipBtn")}</Text>
           </Button>
         </View>
 
@@ -292,11 +291,14 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             testID="setup-migration-section"
             class="rounded-lg border border-warn/40 bg-background p-4 gap-2.5"
           >
-            <Text class="text-sm font-semibold text-foreground">
-              Existing ~/.pi-python Directory Detected
-            </Text>
+            <Text class="text-sm font-semibold text-foreground">{t("setup.legacyTitle")}</Text>
             <Text class="text-xs text-muted-foreground">
-              {`Found ${home()!.legacy_path} (${home()!.legacy_config_exists ? "contains agent.toml" : "no agent.toml"}). Migrating copies your config, local.env, sessions, skills, and project trust into ~/.zycode without modifying ~/.pi-python.`}
+              {t("setup.legacyBody", {
+                path: home()!.legacy_path ?? "~/.pi-python",
+                status: home()!.legacy_config_exists
+                  ? t("setup.hasAgentToml")
+                  : t("setup.noAgentToml"),
+              })}
             </Text>
             <View class="flex-row flex-wrap gap-2">
               <Button
@@ -305,7 +307,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
                 class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Text class="text-xs font-medium text-primary-foreground">
-                  Migrate ~/.pi-python → ~/.zycode
+                  {t("setup.migrateBtn")}
                 </Text>
               </Button>
             </View>
@@ -315,14 +317,14 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
         {/* Step B: Model & API key setup */}
         <View class="gap-4">
           <View class="gap-0.5">
-            <Text class="text-sm font-semibold text-foreground">Default Model</Text>
-            <Text class="text-xs text-muted-foreground">
-              Writes settings to agent.toml and keeps your API key in private local.env.
+            <Text class="text-sm font-semibold text-foreground">
+              {t("setup.defaultModelTitle")}
             </Text>
+            <Text class="text-xs text-muted-foreground">{t("setup.defaultModelHint")}</Text>
           </View>
 
           <View class="gap-1.5">
-            <Text class="text-xs font-medium text-foreground">Provider</Text>
+            <Text class="text-xs font-medium text-foreground">{t("setup.providerLabel")}</Text>
             <View class="flex-row flex-wrap gap-2">
               {(["openai", "deepseek", "anthropic", "gemini"] as const).map((p) => (
                 <Button
@@ -342,22 +344,22 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
                         : "text-xs text-foreground"
                     }
                   >
-                    {PROVIDER_DEFAULTS[p].label}
+                    {t(`setup.providers.${p}.label`)}
                   </Text>
                 </Button>
               ))}
             </View>
-            <Text class="text-xs text-muted-foreground">{PROVIDER_DEFAULTS[provider()].hint}</Text>
+            <Text class="text-xs text-muted-foreground">
+              {t(`setup.providers.${provider()}.hint`)}
+            </Text>
           </View>
 
           <View class="gap-1">
-            <Text class="text-xs font-medium text-foreground">Model ID</Text>
-            <Text class="text-xs text-muted-foreground">
-              Exact identifier sent to your provider (for example: gpt-4.1, deepseek-chat).
-            </Text>
+            <Text class="text-xs font-medium text-foreground">{t("setup.modelIdLabel")}</Text>
+            <Text class="text-xs text-muted-foreground">{t("setup.modelIdHint")}</Text>
             <Input
               testID="setup-model-id-input"
-              accessibilityLabel="Model ID"
+              accessibilityLabel={t("setup.modelIdLabel")}
               value={modelId()}
               placeholder="gpt-4.1"
               onChange={({ value }) => modelId.set(value)}
@@ -369,20 +371,22 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               }
             />
             {modelError() ? (
-              <Text testID="setup-model-id-err" role="alert" class="text-xs font-medium text-destructive">
+              <Text
+                testID="setup-model-id-err"
+                role="alert"
+                class="text-xs font-medium text-destructive"
+              >
                 {`⚠ ${modelError()}`}
               </Text>
             ) : null}
           </View>
 
           <View class="gap-1">
-            <Text class="text-xs font-medium text-foreground">Base URL (optional)</Text>
-            <Text class="text-xs text-muted-foreground">
-              Include https:// when using a gateway, proxy, or OpenAI-compatible server.
-            </Text>
+            <Text class="text-xs font-medium text-foreground">{t("setup.baseUrlLabel")}</Text>
+            <Text class="text-xs text-muted-foreground">{t("setup.baseUrlHint")}</Text>
             <Input
               testID="setup-base-url-input"
-              accessibilityLabel="Base URL"
+              accessibilityLabel={t("setup.baseUrlLabel")}
               value={baseUrl()}
               placeholder="https://api.openai.com/v1"
               onChange={({ value }) => baseUrl.set(value)}
@@ -394,21 +398,23 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               }
             />
             {baseUrlError() ? (
-              <Text testID="setup-base-url-err" role="alert" class="text-xs font-medium text-destructive">
+              <Text
+                testID="setup-base-url-err"
+                role="alert"
+                class="text-xs font-medium text-destructive"
+              >
                 {`⚠ ${baseUrlError()}`}
               </Text>
             ) : null}
           </View>
 
           <View class="flex-row gap-3">
-            <View class="flex-1 gap-1">
-              <Text class="text-xs font-medium text-foreground">API Key Env Variable</Text>
-              <Text class="text-xs text-muted-foreground">
-                Env var name (e.g. OPENAI_API_KEY).
-              </Text>
+            <View class="flex-1 min-w-0 gap-1">
+              <Text class="text-xs font-medium text-foreground">{t("setup.keyEnvLabel")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("setup.keyEnvHint")}</Text>
               <Input
                 testID="setup-key-env-input"
-                accessibilityLabel="API key environment variable name"
+                accessibilityLabel={t("setup.keyEnvA11y")}
                 value={apiKeyEnv()}
                 placeholder="OPENAI_API_KEY"
                 onChange={({ value }) => apiKeyEnv.set(value)}
@@ -420,23 +426,25 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
                 }
               />
               {keyEnvError() ? (
-                <Text testID="setup-key-env-err" role="alert" class="text-xs font-medium text-destructive">
+                <Text
+                  testID="setup-key-env-err"
+                  role="alert"
+                  class="text-xs font-medium text-destructive"
+                >
                   {`⚠ ${keyEnvError()}`}
                 </Text>
               ) : null}
             </View>
-            <View class="flex-1 gap-1">
-              <Text class="text-xs font-medium text-foreground">API Key</Text>
-              <Text class="text-xs text-muted-foreground">
-                Saved to OS Keychain or 0600 local.env; leave blank if set in env.
-              </Text>
+            <View class="flex-1 min-w-0 gap-1">
+              <Text class="text-xs font-medium text-foreground">{t("setup.apiKeyLabel")}</Text>
+              <Text class="text-xs text-muted-foreground">{t("setup.apiKeyHint")}</Text>
               <Input
                 testID="setup-api-key-input"
-                accessibilityLabel="API key"
+                accessibilityLabel={t("setup.apiKeyLabel")}
                 value={apiKey()}
                 masked
                 placeholder={
-                  existingCfg?.has_api_key ? "Already configured (leave blank to keep)" : "sk-..."
+                  existingCfg?.has_api_key ? t("setup.apiKeyPlaceholderSet") : "sk-..."
                 }
                 onChange={({ value }) => apiKey.set(value)}
                 class="rounded-lg border border-input bg-background px-3 py-2 text-xs text-foreground focus:border-ring"
@@ -446,7 +454,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
 
           <View class="flex-row flex-wrap gap-6 pt-1">
             <View class="gap-1.5">
-              <Text class="text-xs font-medium text-foreground">Default Permission Mode</Text>
+              <Text class="text-xs font-medium text-foreground">{t("setup.defaultPermLabel")}</Text>
               <View class="flex-row gap-1.5">
                 {(["ask", "auto", "always-approve"] as const).map((m) => (
                   <Button
@@ -472,15 +480,17 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
                 ))}
               </View>
               {permission() === "always-approve" ? (
-                <Text testID="setup-perm-always-approve-note" class="max-w-xs text-xs text-destructive">
-                  Every tool call runs with no question, bash too. Only in a workspace with Project
-                  Trust; other sessions start in ask.
+                <Text
+                  testID="setup-perm-always-approve-note"
+                  class="max-w-xs text-xs text-destructive"
+                >
+                  {t("setup.alwaysApproveNote")}
                 </Text>
               ) : null}
             </View>
 
             <View class="gap-1.5">
-              <Text class="text-xs font-medium text-foreground">Thinking Level</Text>
+              <Text class="text-xs font-medium text-foreground">{t("setup.thinkingLabel")}</Text>
               <View class="flex-row flex-wrap gap-1.5">
                 {(["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const).map(
                   (lvl) => (
@@ -519,7 +529,11 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             </Text>
           ) : null}
           {store.setupError() ? (
-            <Text testID="setup-wizard-err" role="alert" class="text-xs font-medium text-destructive">
+            <Text
+              testID="setup-wizard-err"
+              role="alert"
+              class="text-xs font-medium text-destructive"
+            >
               {`⚠ ${store.setupError()}`}
             </Text>
           ) : null}
@@ -533,7 +547,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               class="min-h-9 justify-center rounded-lg bg-primary px-4 py-2 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Text class="text-xs font-semibold text-primary-foreground">
-                {saving() ? "Saving..." : "Save Configuration & Connect"}
+                {saving() ? t("common.saving") : t("setup.saveBtn")}
               </Text>
             </Button>
           </View>

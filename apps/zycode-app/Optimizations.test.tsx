@@ -1,0 +1,240 @@
+// Automated tests for the five desktop ADE optimizations:
+// 1. Workspaces appear above History Sessions in the sidebar.
+// 2. History Sessions are grouped by workspace, collapsible, persisted, and auto-expand on search.
+// 3. Long commands, tool call cards, and palettes stay within conversation display bounds.
+// 4. i18n follows OS locale by default, switches live, and persists user preference.
+import { describe, expect, open, test } from "nsh/test";
+import { fencedCodeMarkdown } from "./src/ade/ChatWorkspace";
+import { groupHistoryByWorkspace, relativeSubpath } from "./src/ade/historyGroups";
+
+const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
+const HARNESS = "./src/ade/OptimizationsHarness.tsx";
+const normUnix = (p: string) => p.replace(/[\\/]+$/, "");
+
+describe("Sidebar layout and history grouping", () => {
+  test("places Workspaces section above History Sessions in the sidebar", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:workspaces-section");
+    await app.waitFor("id:history-sessions-section");
+
+    const wsLayout = app.layout("id:workspaces-section");
+    const histLayout = app.layout("id:history-sessions-section");
+    expect(wsLayout).not.toBeNull();
+    expect(histLayout).not.toBeNull();
+    expect(wsLayout!.y).toBeLessThan(histLayout!.y);
+  });
+
+  test("groups history by deepest registered workspace, disambiguates tails, and sorts active first", () => {
+    const workspaces = [
+      { path: "/work/alpha/repo", trusted: true, registered_at_ms: 1 },
+      { path: "/work/alpha/repo/nested", trusted: true, registered_at_ms: 2 },
+      { path: "/work/beta/repo", trusted: false, registered_at_ms: 3 },
+    ];
+    const items = [
+      { session_id: "s1", cwd: "/work/alpha/repo/nested/sub", title: "Nested", created_at: "", updated_at_ms: 5000 },
+      { session_id: "s2", cwd: "/work/alpha/repo/wt", title: "Alpha WT", created_at: "", updated_at_ms: 2000 },
+      { session_id: "s3", cwd: "/work/beta/repo", title: "Beta", created_at: "", updated_at_ms: 1000 },
+      { session_id: "s4", cwd: "/tmp/unregistered", title: "Unreg", created_at: "", updated_at_ms: 9000 },
+      { session_id: "s5", cwd: "", title: "Empty CWD", created_at: "", updated_at_ms: 100 },
+    ];
+
+    const groups = groupHistoryByWorkspace(items, workspaces, normUnix, "/work/beta/repo", "Other");
+    // Active workspace first, then newestAtMs descending.
+    expect(groups.map((g) => g.key)).toEqual([
+      "/work/beta/repo",
+      "/tmp/unregistered",
+      "/work/alpha/repo/nested",
+      "/work/alpha/repo",
+      "__unknown__",
+    ]);
+    // Duplicate folder tail ("repo") gets parent subtitle and unique hashed slugs.
+    const beta = groups[0]!;
+    const alpha = groups[3]!;
+    expect(beta.subtitle).toBe("beta");
+    expect(alpha.subtitle).toBe("alpha");
+    expect(beta.slug).not.toBe(alpha.slug);
+    expect(groups[4]!.label).toBe("Other");
+
+    expect(relativeSubpath("/work/alpha/repo/nested/sub", "/work/alpha/repo/nested", normUnix)).toBe("sub");
+    expect(relativeSubpath("/work/beta/repo", "/work/beta/repo", normUnix)).toBeNull();
+    expect(relativeSubpath("/other/place", "/work/beta/repo", normUnix)).toBe("place");
+  });
+
+  test("groups Windows paths with either separator and any letter case", () => {
+    // The same rule as store.normalizePathForCompare on Windows.
+    const normWin = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+    const workspaces = [
+      { path: "C:\\Work\\Repo", trusted: true, registered_at_ms: 1 },
+      { path: "D:\\Other\\Repo\\", trusted: true, registered_at_ms: 2 },
+    ];
+    const items = [
+      { session_id: "w1", cwd: "c:/work/repo/src/app", title: "Forward slashes", created_at: "", updated_at_ms: 3000 },
+      { session_id: "w2", cwd: "C:\\WORK\\REPO", title: "Upper case", created_at: "", updated_at_ms: 2000 },
+      { session_id: "w3", cwd: "D:\\Other\\Repo\\pkg", title: "Trailing slash root", created_at: "", updated_at_ms: 1000 },
+      { session_id: "w4", cwd: "C:\\Work\\RepoTwo", title: "Sibling prefix", created_at: "", updated_at_ms: 500 },
+    ];
+
+    const groups = groupHistoryByWorkspace(items, workspaces, normWin, "c:/work/repo/", "Other");
+    expect(groups.map((g) => g.key)).toEqual(["c:\\work\\repo", "d:\\other\\repo", "c:\\work\\repotwo"]);
+    expect(groups[0]!.isActiveWorkspace).toBe(true);
+    expect(groups[0]!.items.map((i) => i.session_id)).toEqual(["w1", "w2"]);
+    expect(groups[1]!.items.map((i) => i.session_id)).toEqual(["w3"]);
+    // Both "Repo" groups show their parent folder, and their slugs differ.
+    expect(groups[0]!.subtitle).toBe("Work");
+    expect(groups[1]!.subtitle).toBe("Other");
+    expect(groups[0]!.slug).not.toBe(groups[1]!.slug);
+
+    expect(relativeSubpath("c:/work/repo/src/app", "C:\\Work\\Repo", normWin)).toBe("src/app");
+    expect(relativeSubpath("D:\\Other\\Repo\\pkg", "D:\\Other\\Repo\\", normWin)).toBe("pkg");
+    expect(relativeSubpath("C:\\WORK\\REPO", "C:\\Work\\Repo", normWin)).toBeNull();
+    expect(relativeSubpath("C:\\Work\\RepoTwo", "C:\\Work\\Repo", normWin)).toBe("RepoTwo");
+  });
+
+  test("collapses workspace history groups, persists state, and auto-expands during search", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "sidebar" } },
+    });
+    const groups = groupHistoryByWorkspace(
+      [
+        { session_id: "h-beta-1", cwd: "/work/beta/repo", title: "Beta Main Session", created_at: "", updated_at_ms: 1000 },
+        { session_id: "h-alpha-1", cwd: "/work/alpha/repo", title: "Alpha Main Session", created_at: "", updated_at_ms: 3000 },
+      ],
+      [
+        { path: "/work/alpha/repo", trusted: true, registered_at_ms: 1 },
+        { path: "/work/beta/repo", trusted: false, registered_at_ms: 2 },
+      ],
+      normUnix,
+      "/work/beta/repo",
+      "Other",
+    );
+    const alphaSlug = groups.find((g) => g.key === "/work/alpha/repo")!.slug;
+    const betaSlug = groups.find((g) => g.key === "/work/beta/repo")!.slug;
+
+    await app.waitFor(`id:history-group-${betaSlug}`);
+    await app.waitFor(`id:history-group-${alphaSlug}`);
+    await app.waitFor("id:history-group-scratch");
+    expect(app.shows("id:history-item-h-alpha-1")).toBe(true);
+    expect(app.shows("id:history-item-h-alpha-wt")).toBe(true);
+    // Relative subpath shown for worktree session under registered workspace.
+    expect(app.texts().some((t) => t.includes("wt-feat · h-alpha-"))).toBe(true);
+
+    // Collapse the alpha group and verify persistence.
+    await app.press(`id:history-group-toggle-${alphaSlug}`);
+    await app.waitUntil(() => !app.shows("id:history-item-h-alpha-1"), { timeout: 5000 });
+    await app.waitUntil(
+      () => {
+        const raw = app.storage()["zycode.historyCollapsedGroups"];
+        return Boolean(raw && JSON.parse(raw).includes("/work/alpha/repo"));
+      },
+      { timeout: 5000 },
+    );
+
+    // Searching auto-expands matching collapsed group without clearing saved collapsed state.
+    await app.type("id:sidebar-search-input", "Alpha Worktree");
+    await app.waitUntil(() => app.shows("id:history-item-h-alpha-wt"), { timeout: 5000 });
+    // A press during a search does not change the saved collapse state. The search shows only the
+    // alpha group, so its "repo" label is unique and its slug has no hash.
+    await app.press("id:history-group-toggle-repo");
+    expect(app.shows("id:history-item-h-alpha-wt")).toBe(true);
+    expect(JSON.parse(app.storage()["zycode.historyCollapsedGroups"]!)).toContain("/work/alpha/repo");
+    await app.clear("id:sidebar-search-input");
+    await app.waitUntil(() => !app.shows("id:history-item-h-alpha-wt"), { timeout: 5000 });
+
+    // Expanding again restores items and removes key from storage.
+    await app.press(`id:history-group-toggle-${alphaSlug}`);
+    await app.waitUntil(() => app.shows("id:history-item-h-alpha-1"), { timeout: 5000 });
+    await app.waitUntil(
+      () => {
+        const raw = app.storage()["zycode.historyCollapsedGroups"];
+        return Boolean(raw && !JSON.parse(raw).includes("/work/alpha/repo"));
+      },
+      { timeout: 5000 },
+    );
+  });
+});
+
+describe("Command and palette overflow protection", () => {
+  test("fencedCodeMarkdown chooses a fence longer than any backtick run in content", () => {
+    const md = fencedCodeMarkdown("sh", "echo ```hello``` && ````world````");
+    expect(md.startsWith("`````sh\n")).toBe(true);
+    expect(md.endsWith("\n`````")).toBe(true);
+  });
+
+  test("keeps long single-token tool commands and controls within narrow viewport bounds", async () => {
+    const narrow = { width: 520, height: 700, platform: "linux" as const };
+    const app = await open(HARNESS, {
+      ...narrow,
+      host: { params: { mode: "tool-overflow" } },
+    });
+    await app.waitFor("id:chat-tool-tc-long");
+
+    const card = app.layout("id:chat-tool-tc-long")!;
+    const title = app.layout("id:chat-tool-title-tc-long")!;
+    const toggle = app.layout("id:chat-tool-toggle-tc-long")!;
+    expect(card.x + card.width).toBeLessThanOrEqual(narrow.width + 1);
+    expect(title.x + title.width).toBeLessThanOrEqual(card.x + card.width + 1);
+    expect(toggle.x + toggle.width).toBeLessThanOrEqual(card.x + card.width + 1);
+
+    await app.press("id:chat-tool-toggle-tc-long");
+    await app.waitUntil(() => app.texts().some((t) => t === "Input"), { timeout: 5000 });
+    expect(app.texts().some((t) => t.includes("inside-backticks"))).toBe(true);
+    const expandedCard = app.layout("id:chat-tool-tc-long")!;
+    expect(expandedCard.x + expandedCard.width).toBeLessThanOrEqual(narrow.width + 1);
+  });
+
+  test("keeps slash command palette within narrow viewport bounds", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.setViewport(900, 620);
+    await app.type("id:chat-composer", "/");
+    await app.waitFor("id:chat-slash-palette");
+
+    const winWidth = app.window("main")!.state()!.contentBounds.size.width;
+    const timeline = app.layout("id:chat-timeline")!;
+    const palette = app.layout("id:chat-slash-palette")!;
+    expect(palette.x).toBeGreaterThanOrEqual(timeline.x - 1);
+    expect(palette.x + palette.width).toBeLessThanOrEqual(timeline.x + timeline.width + 1);
+    expect(palette.x + palette.width).toBeLessThanOrEqual(winWidth + 1);
+  });
+});
+
+describe("Internationalization (nsh/i18n)", () => {
+  test("starts in Simplified Chinese when OS locale is zh-CN", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, locale: "zh-CN" });
+    await app.waitUntil(
+      () =>
+        app.texts().some((t) => t === "工作区") &&
+        app.texts().some((t) => t.includes("历史会话")) &&
+        app.texts().some((t) => t === "设置") &&
+        app.texts().some((t) => t === "视图"),
+      { timeout: 5000 },
+    );
+  });
+
+  test("switches language live from Settings and persists choice", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.press("id:nav-ade-settings");
+    await app.waitFor("id:settings-language-card");
+
+    await app.press("id:settings-lang-zh");
+    await app.waitUntil(
+      () =>
+        app.texts().some((t) => t === "工作区") &&
+        app.texts().some((t) => t === "语言") &&
+        app.storage()["zycode.locale"] === "zh-CN",
+      { timeout: 5000 },
+    );
+
+    await app.press("id:settings-lang-en");
+    await app.waitUntil(
+      () =>
+        app.texts().some((t) => t === "WORKSPACES") &&
+        app.texts().some((t) => t === "Language") &&
+        app.storage()["zycode.locale"] === "en",
+      { timeout: 5000 },
+    );
+
+    await app.press("id:settings-lang-system");
+    await app.waitUntil(() => app.storage()["zycode.locale"] === "system", { timeout: 5000 });
+  });
+});

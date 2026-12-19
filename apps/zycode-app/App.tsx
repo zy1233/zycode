@@ -39,6 +39,7 @@ import {
 } from "./src/ade/DesktopChrome";
 import { DiffWorkbench } from "./src/ade/DiffWorkbench";
 import { APP_FONT_FAMILIES } from "./src/ade/fonts";
+import { t } from "./src/ade/i18n";
 import { SettingsPanel } from "./src/ade/SettingsPanel";
 import { SetupWizard } from "./src/ade/SetupWizard";
 import { Sidebar } from "./src/ade/Sidebar";
@@ -47,29 +48,6 @@ import { createAdeStore } from "./src/ade/store";
 import type { AdeTab } from "./src/ade/types";
 import { createUpdater } from "./src/ade/updater";
 import { UpdateBanner } from "./src/ade/UpdatePanel";
-
-const TAB_TITLES: Record<AdeTab, { title: string; subtitle: string }> = {
-  chat: {
-    title: "Agent Chat",
-    subtitle: "Conversation & Side Chat",
-  },
-  diff: {
-    title: "Diff Reviewer",
-    subtitle: "Workspace Git changes & worktrees",
-  },
-  approvals: {
-    title: "Approvals",
-    subtitle: "Inspect full tool payloads before execution",
-  },
-  settings: {
-    title: "Settings",
-    subtitle: "Appearance, model, computer use, project trust & daemon",
-  },
-  spike: {
-    title: "Spike Lab",
-    subtitle: "Rendering & bridge verification benchmarks",
-  },
-};
 
 const sidebarNav = createNavStack(["sidebar"]);
 const detailNav = createNavStack(["detail"]);
@@ -249,8 +227,8 @@ function ZycodeAdeRoot() {
     effect(() => {
       const status = store.daemonStatus();
       const tooltip = store.connected()
-        ? `zycode — Daemon Online (PID ${status?.pid ?? "?"})`
-        : "zycode — Daemon Offline";
+        ? t("app.trayOnline", { pid: status?.pid ?? "?" })
+        : t("app.trayOffline");
       Tray.set({
         icon: platform.os === "macos" ? trayIconSvg : trayIconPng,
         tooltip,
@@ -300,11 +278,15 @@ function ZycodeAdeRoot() {
   const tabMeta = () => {
     if (showingWizard()) {
       return {
-        title: "Initial Setup",
-        subtitle: "Configure your default model or migrate ~/.pi-python",
+        title: t("tabs.wizard.title"),
+        subtitle: t("tabs.wizard.subtitle"),
       };
     }
-    return TAB_TITLES[store.activeTab()];
+    const tab = store.activeTab();
+    return {
+      title: t(`tabs.${tab}.title`),
+      subtitle: t(`tabs.${tab}.subtitle`),
+    };
   };
 
   const showDetailHeader = () => showingWizard() || store.activeTab() !== "chat";
@@ -312,7 +294,7 @@ function ZycodeAdeRoot() {
   return (
     <Window
       id="main"
-      title="zycode — Agent Development Environment"
+      title={t("app.windowTitle")}
       titleBar={{ style: "hidden", height: 38 }}
       defaultSize={{ width: 1280, height: 820 }}
       minSize={{ width: 900, height: 600 }}
@@ -336,7 +318,7 @@ function ZycodeAdeRoot() {
             sidebar={
               <NavStack state={sidebarNav} class="flex-1">
                 {() => (
-                  <NavPage title="zycode">
+                  <NavPage title={t("app.brand")}>
                     <Sidebar store={store} onNavigate={handleNavigate} />
                   </NavPage>
                 )}
