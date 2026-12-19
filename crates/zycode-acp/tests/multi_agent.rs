@@ -69,6 +69,16 @@ fn questions(client: &Client) -> Vec<Value> {
         .collect()
 }
 
+/// Every string in `value`, in order.
+fn collect_strings(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(text) => out.push(text.clone()),
+        Value::Array(items) => items.iter().for_each(|v| collect_strings(v, out)),
+        Value::Object(map) => map.values().for_each(|v| collect_strings(v, out)),
+        _ => {}
+    }
+}
+
 fn tool_names(request: &Value) -> Vec<String> {
     request["tools"]
         .as_array()
@@ -218,6 +228,14 @@ async fn the_advisor_sees_the_conversation_as_text_and_the_turn_limit_holds() {
         .unwrap()
         .to_string();
     assert!(question.contains("<advisor_question>"), "{question}");
+    // The advisor call that runs is not in its own context; the other call of the same
+    // message has no result yet, so it stays, marked "running" (not "ok").
+    let mut strings = Vec::new();
+    collect_strings(&advisor["messages"], &mut strings);
+    let text = strings.join("\n");
+    assert_eq!(text.matches("[Tool call: advisor(").count(), 1, "{text}");
+    assert!(text.contains("[Tool result: advisor (running)]"), "{text}");
+    assert!(!text.contains("(ok)]"), "{text}");
     // The tool results of the session: the answer, and the refusal.
     let results: Vec<String> = requests[2]["messages"]
         .as_array()

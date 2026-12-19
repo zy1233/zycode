@@ -354,8 +354,16 @@ def flatten_tool_history_for_btw(
             is_err = bool(
                 msg.get("isError") if isinstance(msg, dict) else getattr(msg, "isError", False)
             )
-            status = "error" if is_err else "ok"
-            body = _truncate_text(_extract_text_from_blocks(content), _MAX_TOOL_RESULT_CHARS)
+            raw_body = _extract_text_from_blocks(content)
+            # A placeholder of ``repair_dangling_tool_calls`` is no result: say "running", not
+            # "ok", so the model does not read it as a finished call.
+            if is_err:
+                status = "error"
+            elif raw_body == _IN_FLIGHT_TOOL_PLACEHOLDER:
+                status = "running"
+            else:
+                status = "ok"
+            body = _truncate_text(raw_body, _MAX_TOOL_RESULT_CHARS)
             note = (
                 f"[Tool result: {tc_name} ({status})]\n{body}"
                 if body

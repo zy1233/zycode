@@ -161,7 +161,10 @@ async def test_the_advisor_call_has_no_tools_and_sends_the_work_and_the_question
     assert "<agent_system_prompt>" in context.system_prompt
     text = json.dumps([m.model_dump() for m in context.messages], default=str)
     assert "Fix the parser bug." in text
-    assert "[Tool call: advisor(" in text  # the session's own call, as text
+    # The advisor call that runs now is not in its own context: with it, the advisor model
+    # saw a call "still running" and told the agent to wait (real test, 2026-12-19).
+    assert "[Tool call: advisor(" not in text
+    assert "still running" not in text
     assert "<advisor_question>\\nWhich approach is safer?" in text
     assert options.reasoning is None  # thinking "off" by default
 
@@ -284,3 +287,95 @@ def test_the_context_converts_tool_history_to_text() -> None:
     assert '"toolCall"' not in blocks
     assert "[Tool call: read(" in blocks
     assert context.tools == []
+
+
+def _assistant(model: Model, content: list[Any]) -> AssistantMessage:
+    return AssistantMessage(
+        content=content,
+        api=model.api,
+        provider="mock",
+        model="main",
+        usage=Usage(),
+        stopReason="toolUse",
+    )
+
+
+def _context_text(context: Any) -> str:
+    return "\n".join(
+        block.get("text", "")
+        for message in context.messages
+        for block in (message.content if isinstance(message.content, list) else [])
+        if isinstance(block, dict)
+    )
+
+
+def test_the_running_advisor_call_is_left_out_and_other_running_calls_stay() -> None:
+    """The snapshot of a running advisor call holds that call with no result. The context
+    leaves out that call; a parallel call that still runs stays, marked "running"."""
+    model = Model(provider="mock", model_id="wise")
+    snapshot = _snapshot()
+    snapshot.messages.append(
+        _assistant(
+            model,
+            [
+                {"type": "text", "text": "I will check the file and ask."},
+                {"type": "toolCall", "id": "c1", "name": "read", "arguments": {"path": "a"}},
+                {
+                    "type": "toolCall",
+                    "id": "c2",
+                    "name": "advisor",
+                    "arguments": {"question": "Is it right?"},
+                },
+            ],
+        )
+    )
+    before = snapshot.messages[-1].model_dump()
+
+    context = build_advisor_context(snapshot, "Is it right?", model=model, tool_call_id="c2")
+
+    text = _context_text(context)
+    assert "I will check the file and ask." in text
+    assert '[Tool call: read({"path":"a"})]' in text
+    assert "[Tool result: read (running)]" in text
+    assert "[Tool call: advisor(" not in text
+    assert "[Tool result: advisor" not in text
+    assert text.endswith("<advisor_question>\nIs it right?\n</advisor_question>")
+    assert snapshot.messages[-1].model_dump() == before  # the snapshot is not changed
+
+
+def test_a_message_with_only_the_advisor_call_is_left_out() -> None:
+    model = Model(provider="mock", model_id="wise")
+    snapshot = _snapshot()
+    call = {"type": "toolCall", "id": "c9", "name": "advisor", "arguments": {"question": "q"}}
+    snapshot.messages.append(_assistant(model, [call]))
+
+    context = build_advisor_context(snapshot, "q", model=model, tool_call_id="c9")
+
+    # The user's message, then the question: no assistant message is left of that call.
+    assert [m.role for m in context.messages] == ["user", "user"]
+    assert _context_text(context) == "Hello\n<advisor_question>\nq\n</advisor_question>"
+
+
+async def test_execute_leaves_out_its_own_call() -> None:
+    """``execute`` gives its ``tool_call_id`` to the context, so its own call is left out."""
+    llm = _Llm()
+    model = Model(provider="mock", model_id="main")
+
+    async def snapshot() -> BtwContextSnapshot:
+        snap = _snapshot()
+        call = {"type": "toolCall", "id": "own", "name": "advisor", "arguments": {"question": "q"}}
+        snap.messages.append(_assistant(model, [{"type": "text", "text": "Asking."}, call]))
+        return snap
+
+    tool = AdvisorTool(
+        AdvisorSettings(model=Model(provider="mock", model_id="wise"), get_api_key=None),
+        stream_fn=llm,
+        snapshot=snapshot,
+    )
+
+    await tool.execute("own", AdvisorParams(question="q"))
+
+    text = _context_text(llm.calls[0][1])
+    assert "Asking." in text
+    assert "advisor(" not in text
+    assert "still running" not in text

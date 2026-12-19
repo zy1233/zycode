@@ -308,8 +308,17 @@ pub fn flatten_tool_history_for_btw(messages: Vec<Message>, model: &Model) -> Ve
                 } else {
                     &result.tool_name
                 };
-                let status = if result.is_error { "error" } else { "ok" };
-                let body = truncate_text(&blocks_text(&result.content), MAX_TOOL_RESULT_CHARS);
+                let raw_body = blocks_text(&result.content);
+                // A placeholder of `repair_dangling_tool_calls` is no result: say "running",
+                // not "ok", so the model does not read it as a finished call.
+                let status = if result.is_error {
+                    "error"
+                } else if raw_body == IN_FLIGHT_TOOL_PLACEHOLDER {
+                    "running"
+                } else {
+                    "ok"
+                };
+                let body = truncate_text(&raw_body, MAX_TOOL_RESULT_CHARS);
                 let note = if body.is_empty() {
                     format!("[Tool result: {name} ({status})]")
                 } else {
@@ -599,7 +608,7 @@ mod tests {
                 ),
                 (
                     "user".into(),
-                    format!("[Tool result: bash (ok)]\n{IN_FLIGHT_TOOL_PLACEHOLDER}")
+                    format!("[Tool result: bash (running)]\n{IN_FLIGHT_TOOL_PLACEHOLDER}")
                 ),
             ]
         );
@@ -630,7 +639,7 @@ mod tests {
         assert_eq!(
             all[4].1,
             format!(
-                "[Tool result: bash (ok)]\n{IN_FLIGHT_TOOL_PLACEHOLDER}\n\n[Side question]\nq1"
+                "[Tool result: bash (running)]\n{IN_FLIGHT_TOOL_PLACEHOLDER}\n\n[Side question]\nq1"
             )
         );
         assert_eq!(all[5], ("assistant".into(), "a1".into()));

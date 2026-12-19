@@ -759,6 +759,9 @@ def test_repair_dangling_tool_calls_and_flatten_history():
     )
     assert "pytest -v" in joined
     assert "still running in the main session" in joined
+    # A call with no result yet is "running", not "ok": it has not finished.
+    assert "[Tool result: bash (running)]" in joined
+    assert "(ok)]\n[Tool is still running" not in joined
 
 
 def test_parse_btw_history_bounds():

@@ -8,7 +8,10 @@ another provider, so it is never on by default.
 How a call runs:
 
 1. It takes a read-only snapshot of the session's context (``snapshot_context_for_btw``: no
-   lock, no write to the session).
+   lock, no write to the session). The snapshot holds this advisor call too, because the
+   session runs it now; that call and its result are removed (``without_tool_call``).
+   Otherwise the advisor model sees a call that is "still running" and often tells the agent
+   to wait for it, instead of an answer to the question.
 2. The snapshot is made tool-free as for ``/btw``: each tool call and tool result becomes a
    line of text (a result is cut to 4,000 characters), and the thinking of earlier messages
    is left out. Then ``transform_messages`` converts it for the advisor model.
@@ -29,7 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -41,6 +44,7 @@ from pi_agent_core.messages import UserMessage
 from pi_agent_core.transform import transform_messages
 from pi_agent_core.types import (
     AgentContext,
+    AgentMessage,
     AgentToolResult,
     Model,
     StreamFn,
@@ -56,7 +60,8 @@ ADVISOR_INSTRUCTION = (
     "tool results written as text (a long result is cut). At the end the agent asks you a "
     "question. Give a short, direct answer: say what you would do and why, name the risk or "
     "the mistake if you see one, and say so when the conversation does not hold enough to "
-    "answer. Do not repeat the conversation."
+    "answer. Do not repeat the conversation. Answer now: a tool call that is still running "
+    "has no result yet, so do not tell the agent to wait for it."
 )
 
 ADVISOR_GUIDELINE = (
@@ -94,11 +99,56 @@ def advisor_model_name(model: Model) -> str:
     return f"{model.provider}/{model.model_id}"
 
 
+def _field(item: Any, key: str) -> Any:
+    if isinstance(item, dict):
+        return item.get(key)
+    return getattr(item, key, None)
+
+
+def without_tool_call(messages: Sequence[AgentMessage], tool_call_id: str) -> list[AgentMessage]:
+    """*messages* without the tool call *tool_call_id* and its tool result.
+
+    The messages of the snapshot are not changed: an assistant message that held the call is
+    copied without it. An assistant message that holds nothing else is left out.
+    """
+    out: list[AgentMessage] = []
+    for message in messages:
+        role = _field(message, "role")
+        if role == "toolResult" and _field(message, "toolCallId") == tool_call_id:
+            continue
+        content = _field(message, "content")
+        if role == "assistant" and isinstance(content, list):
+            kept = [
+                block
+                for block in content
+                if not (_field(block, "type") == "toolCall" and _field(block, "id") == tool_call_id)
+            ]
+            if len(kept) != len(content):
+                if not kept:
+                    continue
+                if isinstance(message, dict):
+                    message = {**message, "content": kept}
+                else:
+                    message = message.model_copy(update={"content": kept})
+        out.append(message)
+    return out
+
+
 def build_advisor_context(
-    snapshot: BtwContextSnapshot, question: str, *, model: Model
+    snapshot: BtwContextSnapshot,
+    question: str,
+    *,
+    model: Model,
+    tool_call_id: str | None = None,
 ) -> AgentContext:
-    """The tool-free context of one advisor call: the session's work, then the question."""
-    messages = flatten_tool_history_for_btw(snapshot.messages, model=model)
+    """The tool-free context of one advisor call: the session's work, then the question.
+
+    *tool_call_id* is the id of this advisor call: it is removed from the work.
+    """
+    work = snapshot.messages
+    if tool_call_id:
+        work = without_tool_call(work, tool_call_id)
+    messages = flatten_tool_history_for_btw(work, model=model)
     messages.append(
         UserMessage(
             content=[
@@ -224,7 +274,9 @@ class AdvisorTool:
 
         try:
             snapshot = await self._snapshot()
-            context = build_advisor_context(snapshot, params.question, model=settings.model)
+            context = build_advisor_context(
+                snapshot, params.question, model=settings.model, tool_call_id=tool_call_id
+            )
             options = StreamOptions(
                 api_key=await self._api_key(),
                 reasoning=self._reasoning(),

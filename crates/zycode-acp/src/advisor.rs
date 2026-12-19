@@ -8,7 +8,10 @@
 //! How a call runs:
 //!
 //! 1. It takes a read-only snapshot of the session's context, as `/btw` does (no write to the
-//!    session).
+//!    session). The snapshot holds this advisor call too, because the session runs it now;
+//!    that call and its result are removed (`without_tool_call`). Otherwise the advisor model
+//!    sees a call that is "still running" and often tells the agent to wait for it, instead
+//!    of an answer to the question.
 //! 2. The snapshot is made tool-free as for `/btw`: each tool call and tool result becomes a
 //!    line of text, and the thinking of earlier messages is left out. The provider's stream
 //!    converts it for the advisor model.
@@ -45,7 +48,7 @@ use crate::btw::flatten_tool_history_for_btw;
 pub const NAME: &str = "advisor";
 pub const SNIPPET: &str = "Ask a second model for an opinion on the work so far";
 
-pub const ADVISOR_INSTRUCTION: &str = "You are the advisor of a coding agent. The agent works for a user, with tools that read and change files and run commands. You have no tools: you cannot read files or run anything. The conversation below is the agent's work so far, with its tool calls and tool results written as text (a long result is cut). At the end the agent asks you a question. Give a short, direct answer: say what you would do and why, name the risk or the mistake if you see one, and say so when the conversation does not hold enough to answer. Do not repeat the conversation.";
+pub const ADVISOR_INSTRUCTION: &str = "You are the advisor of a coding agent. The agent works for a user, with tools that read and change files and run commands. You have no tools: you cannot read files or run anything. The conversation below is the agent's work so far, with its tool calls and tool results written as text (a long result is cut). At the end the agent asks you a question. Give a short, direct answer: say what you would do and why, name the risk or the mistake if you see one, and say so when the conversation does not hold enough to answer. Do not repeat the conversation. Answer now: a tool call that is still running has no result yet, so do not tell the agent to wait for it.";
 
 pub const GUIDELINE: &str = "The `advisor` tool asks a second model, which the user chose, for an opinion; it sees this whole conversation and has no tools. Call it before you start an approach that is hard to undo, when the same error comes back after a fix, and before you say that a task is complete. Call it also when the user says 'ask the advisor'. Put one precise question in `question`. Each call sends the whole conversation again, and the number of calls in one turn is limited.";
 
@@ -78,13 +81,42 @@ pub fn advisor_model_name(model: &Model) -> String {
     format!("{}/{}", model.provider, model.model_id)
 }
 
+/// `messages` without the tool call `tool_call_id` and its tool result. An assistant message
+/// that holds nothing else is left out.
+pub fn without_tool_call(messages: Vec<Message>, tool_call_id: &str) -> Vec<Message> {
+    messages
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::ToolResult(result) if result.tool_call_id == tool_call_id => None,
+            Message::Assistant(mut assistant) => {
+                let before = assistant.content.len();
+                assistant.content.retain(
+                    |block| !matches!(block, ContentBlock::ToolCall(call) if call.id == tool_call_id),
+                );
+                if assistant.content.len() != before && assistant.content.is_empty() {
+                    None
+                } else {
+                    Some(Message::Assistant(assistant))
+                }
+            }
+            other => Some(other),
+        })
+        .collect()
+}
+
 /// The tool-free context of one advisor call: the session's work, then the question.
+/// `tool_call_id` is the id of this advisor call: it is removed from the work.
 pub fn build_advisor_context(
     system_prompt: &str,
     messages: Vec<Message>,
     question: &str,
     model: &Model,
+    tool_call_id: Option<&str>,
 ) -> LlmContext {
+    let messages = match tool_call_id {
+        Some(id) if !id.is_empty() => without_tool_call(messages, id),
+        _ => messages,
+    };
     let mut messages = flatten_tool_history_for_btw(messages, model);
     messages.push(Message::User(UserMessage {
         content: UserContent::Blocks(vec![ContentBlock::text(format!(
@@ -188,7 +220,7 @@ impl AgentTool for AdvisorTool {
     }
     async fn execute(
         &self,
-        _tool_call_id: &str,
+        tool_call_id: &str,
         args: Value,
         signal: CancellationToken,
         _on_update: UpdateSink,
@@ -253,7 +285,13 @@ impl AgentTool for AdvisorTool {
                 Some("cancelled".into()),
             );
         }
-        let context = build_advisor_context(&system_prompt, messages, question, &settings.model);
+        let context = build_advisor_context(
+            &system_prompt,
+            messages,
+            question,
+            &settings.model,
+            Some(tool_call_id),
+        );
         let options = StreamOptions {
             api_key: settings.api_key.clone(),
             signal: signal.clone(),
@@ -366,6 +404,7 @@ mod tests {
             vec![Message::User(UserMessage::text("fix the test"))],
             "Is the fix right?",
             &model,
+            None,
         );
         assert!(context.tools.is_empty());
         let prompt = context.system_prompt.unwrap();
@@ -384,10 +423,118 @@ mod tests {
         assert_eq!(context.messages.len(), 2);
     }
 
+    fn texts(context: &LlmContext) -> String {
+        context
+            .messages
+            .iter()
+            .flat_map(|message| match message {
+                Message::User(user) => match &user.content {
+                    UserContent::Text(text) => vec![text.clone()],
+                    UserContent::Blocks(blocks) => blocks
+                        .iter()
+                        .filter_map(|b| match b {
+                            ContentBlock::Text { text } => Some(text.clone()),
+                            _ => None,
+                        })
+                        .collect(),
+                },
+                Message::Assistant(a) => vec![a.text()],
+                Message::ToolResult(_) => vec!["<tool result>".into()],
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn call(id: &str, name: &str, arguments: Value) -> ContentBlock {
+        ContentBlock::ToolCall(zycode_core::messages::ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments,
+            thought_signature: None,
+        })
+    }
+
+    /// The snapshot of a running advisor call holds that call with no result. The context
+    /// leaves out that call; a parallel call that still runs stays, marked "running".
+    #[test]
+    fn the_running_advisor_call_is_left_out_and_other_running_calls_stay() {
+        let model = Model::new("anthropic", "claude-x");
+        let mut running = zycode_core::AssistantMessage::empty("a", "p", "m");
+        running
+            .content
+            .push(ContentBlock::text("I will check the file and ask."));
+        running
+            .content
+            .push(call("c1", "read", json!({"path": "a"})));
+        running
+            .content
+            .push(call("c2", "advisor", json!({"question": "Is it right?"})));
+        let messages = vec![
+            Message::User(UserMessage::text("fix the test")),
+            Message::Assistant(running),
+        ];
+        let context = build_advisor_context("", messages, "Is it right?", &model, Some("c2"));
+        let text = texts(&context);
+        assert!(text.contains("I will check the file and ask."), "{text}");
+        assert!(
+            text.contains("[Tool call: read({\"path\":\"a\"})]"),
+            "{text}"
+        );
+        assert!(text.contains("[Tool result: read (running)]"), "{text}");
+        assert!(!text.contains("[Tool call: advisor("), "{text}");
+        assert!(!text.contains("[Tool result: advisor"), "{text}");
+        assert!(text.ends_with("<advisor_question>\nIs it right?\n</advisor_question>"));
+    }
+
+    #[test]
+    fn a_message_with_only_the_advisor_call_is_left_out() {
+        let model = Model::new("anthropic", "claude-x");
+        let mut running = zycode_core::AssistantMessage::empty("a", "p", "m");
+        running
+            .content
+            .push(call("c9", "advisor", json!({"question": "q"})));
+        let messages = vec![
+            Message::User(UserMessage::text("Hello")),
+            Message::Assistant(running),
+        ];
+        let context = build_advisor_context("", messages, "q", &model, Some("c9"));
+        assert!(
+            context
+                .messages
+                .iter()
+                .all(|m| matches!(m, Message::User(_)))
+        );
+        assert_eq!(
+            texts(&context),
+            "Hello\n<advisor_question>\nq\n</advisor_question>"
+        );
+    }
+
+    #[test]
+    fn a_finished_result_of_the_call_is_left_out_too() {
+        let mut asked = zycode_core::AssistantMessage::empty("a", "p", "m");
+        asked.content.push(call("c3", "advisor", json!({})));
+        let messages = vec![
+            Message::Assistant(asked),
+            Message::ToolResult(zycode_core::ToolResultMessage {
+                tool_call_id: "c3".into(),
+                tool_name: "advisor".into(),
+                content: vec![ContentBlock::text("old")],
+                details: Value::Null,
+                is_error: false,
+                timestamp: 1,
+            }),
+            Message::User(UserMessage::text("next")),
+        ];
+        let kept = without_tool_call(messages, "c3");
+        assert_eq!(kept.len(), 1);
+        assert!(matches!(&kept[0], Message::User(_)));
+    }
+
     #[test]
     fn no_system_prompt_of_the_session_leaves_only_the_instruction() {
         let model = Model::new("anthropic", "claude-x");
-        let context = build_advisor_context("", Vec::new(), "q", &model);
+        let context = build_advisor_context("", Vec::new(), "q", &model, None);
         assert_eq!(context.system_prompt.as_deref(), Some(ADVISOR_INSTRUCTION));
     }
 
