@@ -714,7 +714,12 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                         count: group.items.length,
                       })}
                       accessibilityState={{ expanded: isExpanded() }}
-                      onPress={() => toggleHistoryGroup(group.key)}
+                      onPress={() => {
+                        // A search shows every matching group open. A press then would change
+                        // the saved collapse state, but the user would see no change.
+                        if (hasSearch) return;
+                        toggleHistoryGroup(group.key);
+                      }}
                       class="min-h-7 flex-row items-center justify-between gap-1.5 rounded-md px-2 py-1 hover:bg-sidebar-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <View class="flex-1 min-w-0 flex-row items-center gap-1.5">

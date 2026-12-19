@@ -60,6 +60,36 @@ describe("Sidebar layout and history grouping", () => {
     expect(relativeSubpath("/other/place", "/work/beta/repo", normUnix)).toBe("place");
   });
 
+  test("groups Windows paths with either separator and any letter case", () => {
+    // The same rule as store.normalizePathForCompare on Windows.
+    const normWin = (p: string) => p.replace(/[\\/]+$/, "").replace(/\//g, "\\").toLowerCase();
+    const workspaces = [
+      { path: "C:\\Work\\Repo", trusted: true, registered_at_ms: 1 },
+      { path: "D:\\Other\\Repo\\", trusted: true, registered_at_ms: 2 },
+    ];
+    const items = [
+      { session_id: "w1", cwd: "c:/work/repo/src/app", title: "Forward slashes", created_at: "", updated_at_ms: 3000 },
+      { session_id: "w2", cwd: "C:\\WORK\\REPO", title: "Upper case", created_at: "", updated_at_ms: 2000 },
+      { session_id: "w3", cwd: "D:\\Other\\Repo\\pkg", title: "Trailing slash root", created_at: "", updated_at_ms: 1000 },
+      { session_id: "w4", cwd: "C:\\Work\\RepoTwo", title: "Sibling prefix", created_at: "", updated_at_ms: 500 },
+    ];
+
+    const groups = groupHistoryByWorkspace(items, workspaces, normWin, "c:/work/repo/", "Other");
+    expect(groups.map((g) => g.key)).toEqual(["c:\\work\\repo", "d:\\other\\repo", "c:\\work\\repotwo"]);
+    expect(groups[0]!.isActiveWorkspace).toBe(true);
+    expect(groups[0]!.items.map((i) => i.session_id)).toEqual(["w1", "w2"]);
+    expect(groups[1]!.items.map((i) => i.session_id)).toEqual(["w3"]);
+    // Both "Repo" groups show their parent folder, and their slugs differ.
+    expect(groups[0]!.subtitle).toBe("Work");
+    expect(groups[1]!.subtitle).toBe("Other");
+    expect(groups[0]!.slug).not.toBe(groups[1]!.slug);
+
+    expect(relativeSubpath("c:/work/repo/src/app", "C:\\Work\\Repo", normWin)).toBe("src/app");
+    expect(relativeSubpath("D:\\Other\\Repo\\pkg", "D:\\Other\\Repo\\", normWin)).toBe("pkg");
+    expect(relativeSubpath("C:\\WORK\\REPO", "C:\\Work\\Repo", normWin)).toBeNull();
+    expect(relativeSubpath("C:\\Work\\RepoTwo", "C:\\Work\\Repo", normWin)).toBe("RepoTwo");
+  });
+
   test("collapses workspace history groups, persists state, and auto-expands during search", async () => {
     const app = await open(HARNESS, {
       ...DESKTOP,
@@ -103,6 +133,10 @@ describe("Sidebar layout and history grouping", () => {
     // Searching auto-expands matching collapsed group without clearing saved collapsed state.
     await app.type("id:sidebar-search-input", "Alpha Worktree");
     await app.waitUntil(() => app.shows("id:history-item-h-alpha-wt"), { timeout: 5000 });
+    // A press during a search does not change the saved collapse state.
+    await app.press(`id:history-group-toggle-${alphaSlug}`);
+    expect(app.shows("id:history-item-h-alpha-wt")).toBe(true);
+    expect(JSON.parse(app.storage()["zycode.historyCollapsedGroups"]!)).toContain("/work/alpha/repo");
     await app.clear("id:sidebar-search-input");
     await app.waitUntil(() => !app.shows("id:history-item-h-alpha-wt"), { timeout: 5000 });
 
