@@ -5,7 +5,11 @@
 // 4. i18n follows OS locale by default, switches live, and persists user preference.
 import { describe, expect, open, test } from "nsh/test";
 import { fencedCodeMarkdown } from "./src/ade/ChatWorkspace";
-import { groupHistoryByWorkspace, relativeSubpath } from "./src/ade/historyGroups";
+import {
+  groupHistoryByWorkspace,
+  normalizePathForPlatform,
+  relativeSubpath,
+} from "./src/ade/historyGroups";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
@@ -88,6 +92,35 @@ describe("Sidebar layout and history grouping", () => {
     expect(relativeSubpath("D:\\Other\\Repo\\pkg", "D:\\Other\\Repo\\", normWin)).toBe("pkg");
     expect(relativeSubpath("C:\\WORK\\REPO", "C:\\Work\\Repo", normWin)).toBeNull();
     expect(relativeSubpath("C:\\Work\\RepoTwo", "C:\\Work\\Repo", normWin)).toBe("RepoTwo");
+  });
+
+  test("groups macOS /tmp, /var, and /etc paths with /private canonical roots and computes relative subpaths", () => {
+    const normMac = (p: string) => normalizePathForPlatform(p, "macos");
+    const workspaces = [
+      { path: "/private/tmp/zy-ws-a", trusted: true, registered_at_ms: 1 },
+      { path: "/private/var/folders/demo/repo", trusted: false, registered_at_ms: 2 },
+    ];
+    const items = [
+      { session_id: "m1", cwd: "/tmp/zy-ws-a", title: "Symlink root", created_at: "", updated_at_ms: 4000 },
+      { session_id: "m2", cwd: "/tmp/zy-ws-a/wt-feat", title: "Symlink worktree", created_at: "", updated_at_ms: 3000 },
+      { session_id: "m3", cwd: "/private/tmp/zy-ws-a", title: "Canonical root", created_at: "", updated_at_ms: 2000 },
+      { session_id: "m4", cwd: "/var/folders/demo/repo/pkg", title: "Var symlink", created_at: "", updated_at_ms: 1000 },
+      { session_id: "m5", cwd: "/tmp2/sibling", title: "Prefix sibling", created_at: "", updated_at_ms: 500 },
+    ];
+
+    const groups = groupHistoryByWorkspace(items, workspaces, normMac, "/private/tmp/zy-ws-a", "Other");
+    expect(groups.map((g) => g.key)).toEqual([
+      "/private/tmp/zy-ws-a",
+      "/private/var/folders/demo/repo",
+      "/tmp2/sibling",
+    ]);
+    expect(groups[0]!.items.map((i) => i.session_id)).toEqual(["m1", "m2", "m3"]);
+    expect(groups[1]!.items.map((i) => i.session_id)).toEqual(["m4"]);
+    expect(relativeSubpath("/tmp/zy-ws-a/wt-feat", "/private/tmp/zy-ws-a", normMac)).toBe("wt-feat");
+    expect(relativeSubpath("/tmp/zy-ws-a", "/private/tmp/zy-ws-a", normMac)).toBeNull();
+    expect(relativeSubpath("/var/folders/demo/repo/pkg", "/private/var/folders/demo/repo", normMac)).toBe("pkg");
+    expect(normalizePathForPlatform("/tmp/zy-ws-a", "linux")).toBe("/tmp/zy-ws-a");
+    expect(normalizePathForPlatform("/etc/zy", "macos")).toBe("/private/etc/zy");
   });
 
   test("collapses workspace history groups, persists state, and auto-expands during search", async () => {
@@ -236,5 +269,43 @@ describe("Internationalization (nsh/i18n)", () => {
 
     await app.press("id:settings-lang-system");
     await app.waitUntil(() => app.storage()["zycode.locale"] === "system", { timeout: 5000 });
+  });
+
+  test("keeps the System option showing the OS locale after switching to an explicit language", async () => {
+    const zhApp = await open("./App.tsx", { ...DESKTOP, locale: "zh-CN" });
+    await zhApp.press("id:nav-ade-settings");
+    await zhApp.waitFor("id:settings-language-card");
+    expect(zhApp.texts().some((t) => t === "跟随系统（简体中文）")).toBe(true);
+
+    await zhApp.press("id:settings-lang-en");
+    await zhApp.waitUntil(() => zhApp.texts().some((t) => t === "Language"), { timeout: 5000 });
+    expect(zhApp.texts().some((t) => t === "System (简体中文)")).toBe(true);
+    expect(zhApp.texts().some((t) => t === "System (English)")).toBe(false);
+
+    const enApp = await open("./App.tsx", { ...DESKTOP, locale: "en-US" });
+    await enApp.press("id:nav-ade-settings");
+    await enApp.waitFor("id:settings-language-card");
+    expect(enApp.texts().some((t) => t === "System (English)")).toBe(true);
+
+    await enApp.press("id:settings-lang-zh");
+    await enApp.waitUntil(() => enApp.texts().some((t) => t === "语言"), { timeout: 5000 });
+    expect(enApp.texts().some((t) => t === "跟随系统（English）")).toBe(true);
+    expect(enApp.texts().some((t) => t === "跟随系统（简体中文）")).toBe(false);
+  });
+});
+
+describe("OnboardingBanner reactivity", () => {
+  test("OnboardingBanner reacts when configSummary changes after mount and hides on dismiss", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "onboarding-reactive" } },
+    });
+    expect(app.shows("id:onboarding-banner")).toBe(false);
+
+    await app.press("id:toggle-model-missing");
+    await app.waitUntil(() => app.shows("id:onboarding-banner"), { timeout: 5000 });
+
+    await app.press("id:banner-dismiss-btn");
+    await app.waitUntil(() => !app.shows("id:onboarding-banner"), { timeout: 5000 });
   });
 });

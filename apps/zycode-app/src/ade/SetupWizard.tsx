@@ -61,89 +61,90 @@ export function OnboardingBanner(props: { store: AdeStore }) {
 
   const needsMigration = () => Boolean(home()?.needs_migration);
   const needsModel = () => Boolean(cfg() && !cfg()!.has_model);
-
-  if (store.bannerDismissed() || (!needsMigration() && !needsModel())) {
-    return null;
-  }
+  const visible = () => !store.bannerDismissed() && (needsMigration() || needsModel());
 
   return (
-    <View
-      testID="onboarding-banner"
-      class="border-b border-border bg-card px-5 py-2 gap-1.5"
-    >
-      <View class="w-full max-w-3xl self-center gap-1.5 min-w-0">
-        {needsMigration() && home() ? (
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text class="flex-1 min-w-0 text-xs text-foreground">
-              {home()!.dual_home_notice
-                ? t("setup.dualHomeBanner", { path: home()!.read_path })
-                : t("setup.legacyHomeBanner", { path: home()!.read_path })}
-            </Text>
-            <View class="flex-row items-center gap-1.5">
-              <Button
-                testID="banner-migrate-home-btn"
-                onPress={() => void store.migrateLegacyHome(false)}
-                class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Text class="text-xs font-medium text-primary-foreground">
-                  {t("setup.migrateBtn")}
+    <>
+      {visible() ? (
+        <View
+          testID="onboarding-banner"
+          class="border-b border-border bg-card px-5 py-2 gap-1.5"
+        >
+          <View class="w-full max-w-3xl self-center gap-1.5 min-w-0">
+            {needsMigration() && home() ? (
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="flex-1 min-w-0 text-xs text-foreground">
+                  {home()!.dual_home_notice
+                    ? t("setup.dualHomeBanner", { path: home()!.read_path })
+                    : t("setup.legacyHomeBanner", { path: home()!.read_path })}
                 </Text>
-              </Button>
-              <Button
-                testID="banner-dismiss-btn"
-                accessibilityLabel={t("setup.dismissOnboardingA11y")}
-                onPress={() => store.bannerDismissed.set(true)}
-                class="min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
-              </Button>
-            </View>
-          </View>
-        ) : null}
+                <View class="flex-row items-center gap-1.5">
+                  <Button
+                    testID="banner-migrate-home-btn"
+                    onPress={() => void store.migrateLegacyHome(false)}
+                    class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="text-xs font-medium text-primary-foreground">
+                      {t("setup.migrateBtn")}
+                    </Text>
+                  </Button>
+                  <Button
+                    testID="banner-dismiss-btn"
+                    accessibilityLabel={t("setup.dismissOnboardingA11y")}
+                    onPress={() => store.bannerDismissed.set(true)}
+                    class="min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
+                  </Button>
+                </View>
+              </View>
+            ) : null}
 
-        {needsModel() ? (
-          <View class="flex-row flex-wrap items-center justify-between gap-2">
-            <Text class="flex-1 min-w-0 text-xs text-foreground">
-              {t("setup.noModelBanner", {
-                path: home()?.config_path ?? "~/.zycode/agent.toml",
-              })}
-            </Text>
-            <View class="flex-row items-center gap-1.5">
-              <Button
-                testID="banner-open-setup-btn"
-                onPress={() => store.setupWizardOpen.set(true)}
-                class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Text class="text-xs font-medium text-primary-foreground">
-                  {t("setup.openSetupWizard")}
+            {needsModel() ? (
+              <View class="flex-row flex-wrap items-center justify-between gap-2">
+                <Text class="flex-1 min-w-0 text-xs text-foreground">
+                  {t("setup.noModelBanner", {
+                    path: home()?.config_path ?? "~/.zycode/agent.toml",
+                  })}
                 </Text>
-              </Button>
-              {!needsMigration() ? (
-                <Button
-                  testID="banner-dismiss-btn"
-                  accessibilityLabel={t("setup.dismissSetupA11y")}
-                  onPress={() => store.bannerDismissed.set(true)}
-                  class="min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
-                </Button>
-              ) : null}
-            </View>
-          </View>
-        ) : null}
+                <View class="flex-row items-center gap-1.5">
+                  <Button
+                    testID="banner-open-setup-btn"
+                    onPress={() => store.setupWizardOpen.set(true)}
+                    class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Text class="text-xs font-medium text-primary-foreground">
+                      {t("setup.openSetupWizard")}
+                    </Text>
+                  </Button>
+                  {!needsMigration() ? (
+                    <Button
+                      testID="banner-dismiss-btn"
+                      accessibilityLabel={t("setup.dismissSetupA11y")}
+                      onPress={() => store.bannerDismissed.set(true)}
+                      class="min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
+                    </Button>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
 
-        {store.setupMessage() ? (
-          <Text testID="onboarding-setup-msg" class="text-xs font-medium text-ok">
-            {`✓ ${store.setupMessage()}`}
-          </Text>
-        ) : null}
-        {store.setupError() ? (
-          <Text testID="onboarding-setup-err" class="text-xs font-medium text-destructive">
-            {`⚠ ${store.setupError()}`}
-          </Text>
-        ) : null}
-      </View>
-    </View>
+            {store.setupMessage() ? (
+              <Text testID="onboarding-setup-msg" class="text-xs font-medium text-ok">
+                {`✓ ${store.setupMessage()}`}
+              </Text>
+            ) : null}
+            {store.setupError() ? (
+              <Text testID="onboarding-setup-err" class="text-xs font-medium text-destructive">
+                {`⚠ ${store.setupError()}`}
+              </Text>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
+    </>
   );
 }
 

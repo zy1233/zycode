@@ -2,6 +2,17 @@
 
 import type { PersistedSessionSummary, WorkspaceRecord } from "./types";
 
+export function normalizePathForPlatform(p: string, os: string): string {
+  const trimmed = p.replace(/[\\/]+$/, "");
+  if (os === "windows") {
+    return trimmed.replace(/\//g, "\\").toLowerCase();
+  }
+  if (os === "macos") {
+    return trimmed.replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1");
+  }
+  return trimmed;
+}
+
 export function pathTail(p: string): string {
   const clean = p.replace(/[\\/]+$/, "");
   const parts = clean.split(/[\\/]/);
@@ -164,8 +175,12 @@ export function relativeSubpath(
     normItem.startsWith(`${normGroup}/`) ||
     normItem.startsWith(`${normGroup}\\`)
   ) {
-    const rest = cleanItem.slice(cleanGroup.length).replace(/^[\\/]+/, "");
-    return rest || null;
+    const normRest = normItem.slice(normGroup.length).replace(/^[\\/]+/, "");
+    if (!normRest) return null;
+    if (normRest.length <= cleanItem.length) {
+      return cleanItem.slice(cleanItem.length - normRest.length);
+    }
+    return normRest;
   }
   return pathTail(itemCwd);
 }

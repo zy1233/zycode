@@ -11,6 +11,7 @@ import {
   parseContextArgument,
   parseContextBreakdown,
 } from "./contextBreakdown";
+import { normalizePathForPlatform } from "./historyGroups";
 import {
   applyLocalePref,
   isLocalePref,
@@ -1537,13 +1538,8 @@ export function createAdeStore() {
     return Boolean(snap.has_more_history);
   };
 
-  const normalizePathForCompare = (p: string): string => {
-    const trimmed = p.replace(/[\\/]+$/, "");
-    if (platform.os === "windows") {
-      return trimmed.replace(/\//g, "\\").toLowerCase();
-    }
-    return trimmed;
-  };
+  const normalizePathForCompare = (p: string): string =>
+    normalizePathForPlatform(p, platform.os);
 
   const workspaceTrustedAt = (cwd: string): boolean => {
     if (!cwd) return false;

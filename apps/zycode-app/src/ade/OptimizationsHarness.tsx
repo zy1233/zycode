@@ -1,14 +1,96 @@
 // Standalone test harness for Optimizations.test.tsx covering real Sidebar history grouping and
 // ToolCallCard narrow-viewport overflow behavior without launching zycode-daemon.
 
-import { host, mount, View } from "nsh";
+import { host, mount, Text, View } from "nsh";
+import { Button } from "nsh/base";
 import { ToolCallCard } from "./ChatWorkspace";
+import { OnboardingBanner } from "./SetupWizard";
 import { Sidebar } from "./Sidebar";
 import { createAdeStore } from "./store";
-import type { ToolCallRecord } from "./types";
+import type { ConfigSummary, ToolCallRecord } from "./types";
+
+function makeConfigSummary(hasModel: boolean): ConfigSummary {
+  return {
+    config_path: "/tmp/test/agent.toml",
+    config_exists: hasModel,
+    has_model: hasModel,
+    provider: hasModel ? "openai" : null,
+    model_id: hasModel ? "gpt-4.1" : null,
+    base_url: null,
+    api_key_env: hasModel ? "OPENAI_API_KEY" : null,
+    permission: "ask",
+    thinking_level: "off",
+    has_api_key: hasModel,
+    trust_store_path: "/tmp/test/trust.json",
+    trusted_project_count: 0,
+    skills_dir: "/tmp/test/skills",
+    skills_count: 0,
+    computer_use: {
+      enabled: false,
+      command: "",
+      socket: "",
+      direct: false,
+      permission_mode: "standard",
+      capability_manifest: "",
+      approve_capability_manifest: false,
+      text_only: null,
+      overlay: null,
+      native_wayland: false,
+      telemetry: false,
+      exposure: "curated",
+      startup_timeout_seconds: 30,
+      call_timeout_seconds: 60,
+      max_screenshots_in_context: 5,
+      save_screenshots: false,
+    },
+    cua_driver_binary: null,
+    settings: [],
+  };
+}
 
 function Harness() {
-  const params = host.params as { mode?: "sidebar" | "tool-overflow" };
+  const params = host.params as { mode?: "sidebar" | "tool-overflow" | "onboarding-reactive" };
+  if (params.mode === "onboarding-reactive") {
+    const store = createAdeStore();
+    store.homeInfo.set({
+      read_path: "/tmp/test",
+      write_path: "/tmp/test",
+      source: "override",
+      dual_home_notice: false,
+      legacy_path: null,
+      legacy_exists: false,
+      legacy_config_exists: false,
+      needs_migration: false,
+      daemon_endpoint: "/tmp/test/daemon.sock",
+      daemon_discovery_path: "/tmp/test/daemon.json",
+      trust_store_path: "/tmp/test/trust.json",
+      config_path: "/tmp/test/agent.toml",
+      config_exists: true,
+      has_model: true,
+      daemon_binary: null,
+      agent_binary: null,
+    });
+    store.configSummary.set(makeConfigSummary(true));
+    return (
+      <View class="flex-1 bg-background gap-2 p-4">
+        <OnboardingBanner store={store} />
+        <View class="flex-row gap-2">
+          <Button
+            testID="toggle-model-missing"
+            onPress={() => store.configSummary.set(makeConfigSummary(false))}
+          >
+            <Text>Set Missing</Text>
+          </Button>
+          <Button
+            testID="toggle-model-present"
+            onPress={() => store.configSummary.set(makeConfigSummary(true))}
+          >
+            <Text>Set Present</Text>
+          </Button>
+        </View>
+      </View>
+    );
+  }
   if (params.mode === "tool-overflow") {
     const longToken = "a".repeat(240);
     const tc: ToolCallRecord = {
