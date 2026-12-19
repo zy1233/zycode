@@ -817,9 +817,12 @@ mod tests {
     async fn the_limits_of_a_call_bound_its_time_and_its_output() {
         let dir = tempfile::tempdir().unwrap();
         let mut t = tool(dir.path());
+        // Only call "1" gets the short timeout. The output limit is counted at each tick
+        // (`UPDATE_THROTTLE`), and a busy machine can start the shell late, so a 0.3 s
+        // timeout on the output calls could end them first ("Command timed out").
         t.limits_for_call = Some(Arc::new(|id: &str| {
             (id != "free").then_some(BashLimits {
-                timeout_seconds: Some(0.3),
+                timeout_seconds: Some(if id == "1" { 0.3 } else { 30.0 }),
                 max_output_bytes: Some(1000),
             })
         }));

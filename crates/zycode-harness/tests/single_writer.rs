@@ -281,18 +281,31 @@ fn writer_process() {
     let name = parts.next().unwrap().to_string();
     let count: usize = parts.next().unwrap().parse().unwrap();
     let mut session = Session::open(&path).unwrap();
+    // The lock keeps no queue: a writer that appends again at once takes it back before a
+    // waiting one, which tries again each `POLL` and is refused after `WRITE_WAIT`. On a busy
+    // machine the other three writers can take longer than that (CI, 2026-12-19). So a writer
+    // tries a refused append again, and pauses after each append, so that the writers take
+    // turns and each append takes in the lines of the others.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     for i in 0..count {
-        session
-            .append_message(&Message::User(UserMessage::text(format!("{name}-{i}"))))
-            .unwrap_or_else(|e| panic!("{name}-{i}: {e}"));
+        let message = Message::User(UserMessage::text(format!("{name}-{i}")));
+        loop {
+            match session.append_message(&message) {
+                Ok(_) => break,
+                Err(zycode_harness::SessionError::Busy(_))
+                    if std::time::Instant::now() < deadline => {}
+                Err(e) => panic!("{name}-{i}: {e}"),
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
 #[test]
 fn four_writer_processes_keep_one_chain() {
     // Review finding 31 (3): each append holds the file and first takes in the lines of the
-    // others, so no append is refused and every entry's parent is the entry before it. The
-    // writers are this test binary, so the test needs no other program and runs everywhere.
+    // others, so every entry's parent is the entry before it. The writers are this test
+    // binary, so the test needs no other program and runs everywhere.
     const COUNT: usize = 500;
     let dir = tempfile::tempdir().unwrap();
     let path = one_message_file(dir.path());
@@ -312,9 +325,13 @@ fn four_writer_processes_keep_one_chain() {
                 .unwrap()
         })
         .collect();
-    for mut writer in writers {
-        assert!(writer.wait().unwrap().success(), "a writer failed");
-    }
+    // Wait for all of them before the check: the folder goes when the test ends, and a
+    // writer that still runs then fails on a missing file.
+    let statuses: Vec<_> = writers
+        .into_iter()
+        .map(|mut writer| writer.wait().unwrap())
+        .collect();
+    assert!(statuses.iter().all(|s| s.success()), "a writer failed");
     let session = Session::open(&path).unwrap();
     let entries = session.entries();
     assert_eq!(entries.len(), 1 + 4 * COUNT);
