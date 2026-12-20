@@ -101,8 +101,8 @@ Download the standalone bundle (contains both `zypi` and `zycode-agent`; no Pyth
 
 ```bash
 # Option 1: Standalone bundle (zypi + zycode-agent; no Python required)
-# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.7.0.tar.gz, zycode-darwin-aarch64-1.7.0.tar.gz.
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.7.0/zycode-linux-x86_64-1.7.0.tar.gz
+# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.8.0.tar.gz, zycode-darwin-aarch64-1.8.0.tar.gz.
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.8.0/zycode-linux-x86_64-1.8.0.tar.gz
 sudo mkdir -p /usr/local/lib/zycode
 sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
 sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
@@ -112,7 +112,7 @@ zypi --setup
 zypi
 ```
 
-The bundle file name holds the version, so the URL names the tag (`v1.7.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first). From 1.6.0, the bundle also has `pi-rust`, which an interactive `zypi` runs by default; from 1.7.0, `zypi` runs it in its own process and starts the `pi-rust` program only with `ZYCODE_AGENT_TRANSPORT=acp`. `zypi -p` and `zypi --setup` still run `zycode-agent`.
+The bundle file name holds the version, so the URL names the tag (`v1.8.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first). From 1.6.0, the bundle also has `pi-rust`, which an interactive `zypi` runs by default; from 1.7.0, `zypi` runs it in its own process and starts the `pi-rust` program only with `ZYCODE_AGENT_TRANSPORT=acp`. `zypi -p` and `zypi --setup` still run `zycode-agent`.
 
 ```bash
 # Option 2: zypi binary alone with the Python pip package
@@ -264,7 +264,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 
 ## Roadmap
 
-Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.7.0`, and the VS Code extension `1.24.0` (with agent and daemon `1.7.0`) is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
+Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.8.0`, and the VS Code extension `1.26.0` (with agent and daemon `1.8.0`) is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
 
 The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md) (in Chinese). No step has a date. The Python agent stays maintained until the Phase 2 comparison decides what comes next.
 
@@ -278,7 +278,7 @@ The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/spe
 | Phase 2 | A Rust engine (`pi-rust`) and a published comparison with the Python agent. The result decides if the Rust engine becomes the default | `pi-rust` v1 **alpha** released in 1.3.0; in 1.5.0 it has most of the Python agent and is on crates.io. **Decided** (2026-12-09): route B, the Python agent stays the default engine and `zycode-daemon` can run either engine. **Decided** (2026-12-11): `zypi` takes `pi-rust` as its default engine (a separate ACP process in 1.6.0; inside `zypi` from 1.7.0, see Phase 3), released in 1.6.0; the desktop app and the VS Code extension are not decided. A first, partial comparison is in [`docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md`](docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md); the full comparison is not done |
 | Phase 0 | A prebuilt `zypi` for Windows x86_64 (audit RM-15): it builds on native Windows, CI runs its unit tests there, and the Release workflow builds it | **Done** in the repository (2026-12-01); first shipped in 1.3.0 |
 | Phase 3 | `zypi` calls the Rust engine in its own process (no ACP child process) | **Done** (2026-12-18), released in 1.7.0. The ACP child process stays as a switch (`ZYCODE_AGENT_TRANSPORT=acp`). `zypi attach` moved to Phase 4, and a native `/tree` is not done. Decisions, plan and gate results: [`docs/specs/2026-12-15-phase3-in-process-pi-rust.md`](docs/specs/2026-12-15-phase3-in-process-pi-rust.md) |
-| Phase 4 | A remote relay and a mobile app, and `zypi attach` (from Phase 3) | Proposed |
+| Phase 4 | A remote relay and a mobile app, and `zypi attach` (from Phase 3) | `zypi attach` released in 1.8.0; the remote relay and the mobile app are proposed |
 
 **Planned** means that the scope is clear. **Proposed** means that the plan is written, but its design decisions are not made, and the [audit of the plan](docs/AUDIT/AUDIT-ROADMAP-2026-11-27.md) lists open design issues. There is no macOS `x86_64` build of `zypi` and none is planned, and `zypi` has no automatic update.
 

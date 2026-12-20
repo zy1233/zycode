@@ -1,6 +1,18 @@
 # Changelog
 
-## 1.24.0 (unreleased)
+## 1.26.0 (unreleased)
+
+Stable release. It follows 1.24.0 and bundles agent 1.8.0 and `zycode-daemon` 1.8.0 (1.24.0 had 1.7.0 of both). The workflow pins the agent of the release `v1.8.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.24.0 gets it as an update.
+
+### New
+
+- **The usage card lists the project instruction files (`/context`)**: under the parts, the card shows each project instruction file (such as `AGENTS.md`) with its size in bytes, and the agent's hint when the files are large together (Zycode rule U3). The list is there only when the agent sends it (agent 1.8.0).
+
+### Changed
+
+- **Bundles `zycode-agent` 1.8.0 and `zycode-daemon` 1.8.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.7.0 of both). The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
+
+## 1.24.0 (2026-12-18)
 
 Stable release. It follows 1.22.0 and bundles agent 1.7.0 and `zycode-daemon` 1.7.0 (1.22.0 had 1.6.0 of both). The workflow pins the agent of the release `v1.7.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.22.0 gets it as an update.
 
