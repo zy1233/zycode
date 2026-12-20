@@ -1,6 +1,6 @@
 # zycode App (`apps/zycode-app`)
 
-Cross-platform desktop & mobile Agent Development Environment (ADE) built with [`longbridge/nsh`](https://github.com/longbridge/nsh) (`v0.7.2`, TSX UI + thin Rust `ext/zycode-nshm` bridge over zero-UI `crates/zycode-client` and `crates/zycode-protocol`).
+Cross-platform desktop & mobile Agent Development Environment (ADE) built with [`longbridge/nsh`](https://github.com/longbridge/nsh) (`v0.9.0`, TSX UI + thin Rust `ext/zycode-nshm` bridge over zero-UI `crates/zycode-client` and `crates/zycode-protocol`).
 
 ## Architecture & Phase 1 Desktop ADE Views
 
@@ -19,7 +19,7 @@ Cross-platform desktop & mobile Agent Development Environment (ADE) built with [
 
 ## Commands
 
-Requires `nsh 0.7.2`, Rust, and platform SDKs (on Ubuntu 24.04+: `libgtk-4-dev clang`).
+Requires `nsh 0.9.0`, Rust, and platform SDKs (on Ubuntu 24.04+: `libgtk-4-dev clang`).
 
 ```bash
 # Build standalone zycode-daemon first (required for live ADE E2E tests and desktop connection)

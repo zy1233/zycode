@@ -41,6 +41,8 @@
 
 本节的事实来自 `nsh-updater` 0.7.2 的源码（crates.io）和 NSH v0.7.2。项目锁定 NSH v0.7.2，不需要升级。§9 说明哪些行为已经在 Linux 上运行过。
 
+> 2026-12-20 更新：项目改为锁定 NSH v0.9.0。`nsh-updater` 0.9.0 的清单结构（`latest.json`）与 0.7.2 相同；新增的只有 `nsh.json` 的可选项（`source`、`allowHttp`）和安装时暂存目录的命名。所以已安装的 1.7.0（用 0.7.2）可以读 NSH 0.9.0 写的清单。这一点只比对了源码，没有实际运行。
+
 | 项 | NSH v0.7.2 的行为 |
 |---|---|
 | 配置 | `nsh.json` 的 `"updater"`：`url`（自己的主机）与 `publicKey`。`url` 必须有 `publicKey`。`nsh package` 把它写进应用的 `nsh/assets/nsh-updater.json` |

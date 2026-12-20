@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Desktop app on NSH 0.9.0 (`apps/zycode-app`, CI)**: the desktop app now builds with NSH v0.9.0 instead of v0.7.2. `desktop-app.yml` installs NSH v0.9.0 (the four SHA-256 values are the ones NSH publishes with the release), and `ext/zycode-nshm` uses `nsh-core` 0.9.0. NSH 0.9 types the keys and parameters of `t()` from `locales/`, so two calls were fixed: the settings categories use `TranslationKey`, and the approval line passes `claimed` as a string. The update manifest (`latest.json`) has the same format in `nsh-updater` 0.7.2 and 0.9.0, so an installed 1.7.0 can still read a manifest that NSH 0.9.0 writes. **Not verified:** the app on real machines (GUI, CJK input), packaged builds on macOS and Windows, and a real update from 1.7.0.
+
 - **The system prompt asks for honest reports (`pi-agent-cli`, `pi-rust`; Zycode rule U4)**: both engines add one guideline after "Show file paths clearly when working with files": "When you report your work, say that something is verified, tested or passing only if you ran the command that shows it in this session, and name what you did not verify". It is always on, with or without tools. The CLI prompt now differs from the prompt of upstream `pi`; `pi_agent_core` does not change. The user decided this rule on 2026-12-18 (rules from "Lauren Tan", product side). **Tests:** `test_the_prompt_asks_to_claim_verified_only_for_commands_that_ran` and the golden prompt `tests/snapshots/default_coding_tools_prompt.txt` (Python); `prompt_asks_to_claim_verified_only_for_commands_that_ran` and `the_guideline_is_the_one_pi_python_sends` (`pi-rust`). **Not verified:** whether a real model follows it.
 
 ### Fixed

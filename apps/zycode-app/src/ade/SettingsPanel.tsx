@@ -1,5 +1,6 @@
 import { colorScheme, effect, Scroll, signal, Text, View } from "nsh";
 import { Button, Collapsible, Input } from "nsh/base";
+import type { TranslationKey } from "nsh/i18n";
 import { type LocalePref, resolvedLocaleName, t } from "./i18n";
 import type { AdeStore, ColorSchemePref } from "./store";
 import type { Updater } from "./updater";
@@ -52,7 +53,7 @@ function isAbsoluteOrTildePath(raw: string): boolean {
 
 type SettingsCategory = "all" | "models" | "mcp" | "skills" | "computer_use" | "daemon";
 
-const CATEGORY_IDS: { id: SettingsCategory; key: string }[] = [
+const CATEGORY_IDS: { id: SettingsCategory; key: TranslationKey }[] = [
   { id: "all", key: "settings.categories.all" },
   { id: "models", key: "settings.categories.models" },
   { id: "mcp", key: "settings.categories.mcp" },

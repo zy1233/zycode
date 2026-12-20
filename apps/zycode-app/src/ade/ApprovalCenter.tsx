@@ -270,7 +270,7 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                   id: item.request_id,
                   tool: item.tool_name,
                   decision: item.decision,
-                  claimed: item.claimed,
+                  claimed: String(item.claimed),
                 })}
               </Text>
             ))}
