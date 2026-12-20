@@ -567,6 +567,8 @@ Do not edit files.
 
 ### P0：零代码试用（约半天，不改 zycode 代码）
 
+本机试用的逐步手册与记录表见 [2026-12-20-pdd-kit-trial-guide.md](2026-12-20-pdd-kit-trial-guide.md)（按 PDD Kit 0.0.14 与 zycode 1.8.0 核对）。
+
 1. 按 §3.5 步骤 A、B 配置。
 2. 先在 `zypi` + pi-rust 上做 §9.5 的端到端试验。
 3. 再在 VS Code 上配置 `zycode.mcpServers`，重复试验，看 `ast_grep` 是否被调用。
