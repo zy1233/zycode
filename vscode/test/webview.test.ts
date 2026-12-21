@@ -1814,12 +1814,11 @@ describe.skipIf(!chrome || !built)("webview: P0 state restore, streaming tools, 
       host({ type: "toolCall", toolCall: { id: "s2", title: "read a", kind: "read", status: "completed", text: "x" } });
       window.__result = { first, cards: document.querySelectorAll(".tool-progress").length };`,
     );
+    // `run` puts the fields of `window.__result` beside `ok`.
     expect(out).toMatchObject({
       ok: true,
-      result: {
-        first: { afterHead: true, lines: ["1/2 done · 1 doing", "✓ t1 read [w1]", "▸ t2 fix [w2]"] },
-        cards: 1,
-      },
+      first: { afterHead: true, lines: ["1/2 done · 1 doing", "✓ t1 read [w1]", "▸ t2 fix [w2]"] },
+      cards: 1,
     });
   });
 
