@@ -100,10 +100,12 @@ class ToolDefinition:
     ``codemode``, but omitted from initial ``active_tool_names`` until promoted via
     ``activate_tools`` / ``tool_search``."""
     command_only: bool = False
-    """When True, the tool is registered but never in ``active_tool_names``, and it is not
-    deferred: the model cannot see or call it (``invoke_tool`` refuses it too). Only a turn
-    that a command starts with ``CommandPrompt(tools=...)`` naming it has it, for that turn.
-    For a tool that the user must ask for, such as ``swarm`` (``/swarm <job>``)."""
+    """When True, the tool is registered but not active, and it is not deferred: the model
+    cannot see or call it (``invoke_tool`` refuses it too), and ``activate_tools`` or
+    ``tool_search`` cannot turn it on. A turn that a command starts with
+    ``CommandPrompt(tools=...)`` naming it has it for that turn, and the extension can turn it
+    on for the session with ``activate_tools(..., command_only=True)``. For a tool that the
+    user must ask for, such as ``swarm`` (``/swarm``)."""
 
 
 # ---------------------------------------------------------------------------

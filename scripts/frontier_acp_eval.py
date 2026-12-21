@@ -48,9 +48,10 @@ with ``pi-rust:``): the same model and tools, and only the lines of ``MODES`` ad
 ``--agent-toml`` (``single``: no ``task`` tool; ``task``: as installed; ``swarm``: no ``task``,
 and ``swarm`` in every turn, for the model to call by itself). A fourth mode, ``swarm-forced``,
 has no ``task`` and sends the task as ``/swarm <task text>`` (``MODE_COMMAND``), as a user asks
-for a swarm: the engine gives the model the ``swarm`` tool for that job and one sentence before
-the task text that asks for it. The tokens of a trial are the parent's messages plus
-``details.usage`` of the results of ``task``, ``swarm`` and ``advisor``; the summary gives both.
+for a swarm: the engine turns swarm mode on (the ``swarm`` tool and its mode line) and puts one
+sentence before the task text that asks for the tool. The tokens of a trial are the parent's
+messages plus ``details.usage`` of the results of ``task``, ``swarm`` and ``advisor``; the
+summary gives both.
 ``workflow`` results carry no usage, so a ``workflow`` call's sub-agents are not counted (the
 summary lists the calls in ``tool_calls``). The turn cap counts the parent's turns only.
 
@@ -164,8 +165,8 @@ MODES = {
 # The command that a mode puts before the task text. Only ``swarm-forced`` has one. In the pilots
 # of 2026-12-21 two models did not call ``swarm`` on a hard task (design record section 6.2), so
 # ``swarm`` measured one agent. This mode asks for a swarm as the user does (``/swarm <job>``):
-# the engine sends the model ``SWARM_COMMAND_SENTENCE``, a blank line and the task text, with the
-# ``swarm`` tool in that turn. The other modes get the task text as it is.
+# the engine turns swarm mode on and sends the model ``SWARM_COMMAND_SENTENCE``, a blank line and
+# the task text. The other modes get the task text as it is.
 MODE_COMMAND = {"swarm-forced": "/swarm"}
 # What ``/swarm`` puts before the job (``COMMAND_INSTRUCTION`` of ``pi-dynamic-workflows`` and of
 # ``crates/zycode-acp/src/swarm.rs``), for ``run-<time>.json``.

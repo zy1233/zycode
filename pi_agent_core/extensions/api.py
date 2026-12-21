@@ -155,12 +155,18 @@ class ExtensionAPI:
         """Change the active tool set."""
         self._require_bridge().set_active_tool_names(names)
 
-    def activate_tools(self, names: Iterable[str], *, undefer: bool = False) -> list[str]:
+    def activate_tools(
+        self, names: Iterable[str], *, undefer: bool = False, command_only: bool = False
+    ) -> list[str]:
         """Enable registered (including deferred) tools in ``active_tool_names``.
 
-        When *undefer* is True, also clears the deferred mark on the activated names.
+        When *undefer* is True, also clears the deferred mark on the activated names. A
+        ``command_only`` tool is enabled only with *command_only* True: for the extension that
+        registered it, when the user asks for it (``/swarm`` of ``pi-dynamic-workflows``).
         """
         bridge = self._require_bridge()
+        if command_only:
+            return bridge.activate_tools(list(names), undefer=undefer, command_only=True)
         if undefer:
             return bridge.activate_tools(list(names), undefer=True)
         return bridge.activate_tools(list(names))

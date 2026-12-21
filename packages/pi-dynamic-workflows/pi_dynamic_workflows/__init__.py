@@ -210,11 +210,13 @@ def _agent_definitions(pi: ExtensionAPI, trusted: bool) -> dict[str, Any]:
 
 
 def _register_swarm(pi: ExtensionAPI, executor: Any, value: object) -> None:
-    """The ``swarm`` tool and ``/swarm <job>``.
+    """The ``swarm`` tool and ``/swarm`` (decision S4 of the swarm design).
 
     With ``[swarm] enabled = true`` the model has the tool in every turn. Otherwise the tool is
-    ``command_only``: the user asks for a swarm for one job with ``/swarm <job>``, and the model
-    has the tool in that turn only. The first ``/swarm`` of a session says what a swarm costs.
+    ``command_only``: the user turns swarm mode on for the session with ``/swarm <job>`` (and
+    the job runs at once) or ``/swarm on``, and off with ``/swarm off``. While the mode is on,
+    the tool is active and its guidelines say that the user asked for swarms. The mode lives in
+    this process: a session that is opened again starts with it off.
     """
     from pi_agent_core.extensions.types import CommandPrompt
     from pi_dynamic_workflows import swarm
@@ -222,19 +224,47 @@ def _register_swarm(pi: ExtensionAPI, executor: Any, value: object) -> None:
     mapping = value if isinstance(value, dict) else None
     enabled = mapping is not None and mapping.get("enabled") is True
     settings = swarm.SwarmSettings.from_mapping(mapping)
-    pi.register_tool(swarm.create_swarm_tool(executor, settings, command_only=not enabled))
-    noticed = False
+
+    def register(mode: bool) -> None:
+        pi.register_tool(
+            swarm.create_swarm_tool(executor, settings, command_only=not enabled, mode=mode)
+        )
+
+    register(False)
+    on = False
+
+    def turn_on() -> None:
+        nonlocal on
+        on = True
+        register(True)
+        pi.activate_tools([swarm.NAME], command_only=True)
 
     def handler(args: object) -> CommandPrompt | None:
-        nonlocal noticed
-        job = args.strip() if isinstance(args, str) else ""
-        if not job:
-            pi.send_message(swarm.COMMAND_USAGE.format(workers=settings.workers))
+        nonlocal on
+        text = args.strip() if isinstance(args, str) else ""
+        word = text.lower()
+        if not text:
+            pi.send_message(
+                swarm.COMMAND_USAGE.format(workers=settings.workers, state="on" if on else "off")
+            )
             return None
-        if not noticed:
-            noticed = True
-            pi.notify(swarm.COMMAND_NOTICE.format(workers=settings.workers))
-        return CommandPrompt(text=swarm.command_prompt(job), tools=(swarm.NAME,))
+        if word == "off":
+            if on:
+                on = False
+                register(False)
+                if not enabled:
+                    pi.deactivate_tools([swarm.NAME])
+            pi.send_message(swarm.COMMAND_OFF)
+            return None
+        if word == "on":
+            if not on:
+                turn_on()
+            pi.send_message(swarm.COMMAND_ON.format(workers=settings.workers))
+            return None
+        if not on:
+            turn_on()
+            pi.notify(swarm.COMMAND_ON.format(workers=settings.workers))
+        return CommandPrompt(text=swarm.command_prompt(text), tools=(swarm.NAME,))
 
     pi.register_command(swarm.COMMAND, description=swarm.COMMAND_DESCRIPTION, handler=handler)
 

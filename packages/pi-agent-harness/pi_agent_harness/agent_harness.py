@@ -592,11 +592,11 @@ class AgentHarness:
         self._extension_tool_names.add(tool.name)
         self._tools[tool.name] = tool
         if definition.command_only:
-            # Neither active nor deferred: the model has it only in a command's turn.
+            # Not deferred, and not made active here: only a command's turn has it, or the
+            # extension that turns it on (``activate_tools(..., command_only=True)``). A tool
+            # registered again keeps the state it had.
             self._command_only_tool_names.add(tool.name)
             self._deferred_tool_names.discard(tool.name)
-            if tool.name in self.active_tool_names:
-                self.active_tool_names.remove(tool.name)
             return
         self._command_only_tool_names.discard(tool.name)
         if definition.deferred:
@@ -606,12 +606,15 @@ class AgentHarness:
             if tool.name not in self.active_tool_names:
                 self.active_tool_names.append(tool.name)
 
-    def _set_active_tools_sync(self, names: list[str]) -> None:
+    def _set_active_tools_sync(self, names: list[str], *, allow_command_only: bool = False) -> None:
         unknown = [n for n in names if n not in self._tools]
         if unknown:
             raise ValueError(f"Unknown tool(s): {unknown}")
-        # A ``command_only`` tool is never active (``ToolDefinition.command_only``).
-        names = [n for n in names if n not in self._command_only_tool_names]
+        if not allow_command_only:
+            # A ``command_only`` tool that is off stays off (``ToolDefinition.command_only``);
+            # one that its extension turned on stays on.
+            current = set(self.active_tool_names)
+            names = [n for n in names if n not in self._command_only_tool_names or n in current]
         previous_active = list(self.active_tool_names)
         self.active_tool_names = list(names)
         self.invalidate_system_prompt_cache()
@@ -637,11 +640,15 @@ class AgentHarness:
         except RuntimeError:
             pass
 
-    def activate_tools(self, names: Iterable[str], *, undefer: bool = False) -> list[str]:
+    def activate_tools(
+        self, names: Iterable[str], *, undefer: bool = False, command_only: bool = False
+    ) -> list[str]:
         """Add registered tools to ``active_tool_names`` (returning newly activated names).
 
         When *undefer* is True, also clears any deferred mark on *names* so re-deactivating
-        them later leaves them disabled rather than deferred.
+        them later leaves them disabled rather than deferred. A ``command_only`` tool is
+        activated only with *command_only* True (its extension turns it on, when the user
+        asks); otherwise it is left out.
         """
         requested = list(names)
         unknown = [n for n in requested if n not in self._tools]
@@ -655,11 +662,14 @@ class AgentHarness:
         current = set(self.active_tool_names)
         added: list[str] = []
         for n in requested:
-            if n not in current and n not in self._command_only_tool_names:
-                current.add(n)
-                added.append(n)
+            if n in current or (n in self._command_only_tool_names and not command_only):
+                continue
+            current.add(n)
+            added.append(n)
         if added:
-            self._set_active_tools_sync([*self.active_tool_names, *added])
+            self._set_active_tools_sync(
+                [*self.active_tool_names, *added], allow_command_only=command_only
+            )
         return added
 
     def deactivate_tools(self, names: Iterable[str], *, defer: bool = False) -> list[str]:
@@ -822,8 +832,10 @@ class AgentHarness:
             def set_active_tool_names(self, names: list[str]) -> None:
                 harness._set_active_tools_sync(names)
 
-            def activate_tools(self, names: Iterable[str], *, undefer: bool = False) -> list[str]:
-                return harness.activate_tools(names, undefer=undefer)
+            def activate_tools(
+                self, names: Iterable[str], *, undefer: bool = False, command_only: bool = False
+            ) -> list[str]:
+                return harness.activate_tools(names, undefer=undefer, command_only=command_only)
 
             def deactivate_tools(self, names: Iterable[str], *, defer: bool = False) -> list[str]:
                 return harness.deactivate_tools(names, defer=defer)

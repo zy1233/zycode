@@ -325,8 +325,8 @@ class SwarmConfig:
     Off unless ``enabled``. ``workers`` is the default number of workers at the same time,
     ``rounds`` the verifier's fix rounds, ``timeout_seconds`` the limit of one worker or
     verifier run. ``enabled`` makes the tool available in every turn; without it, the tool is
-    there only for a job that the user gives with ``/swarm <job>``. The other keys apply to
-    both. ``pi-rust`` reads the same table.
+    there only while the user has swarm mode on (``/swarm <job>`` or ``/swarm on``). The other
+    keys apply to both. ``pi-rust`` reads the same table.
     """
 
     enabled: bool = False
@@ -1336,8 +1336,8 @@ def _swarm_config(value: object) -> SwarmConfig:
     for key in value:
         if key == "prefer":
             notes.append(
-                'The key "prefer" in [swarm] was removed, and it is ignored. To run one job as '
-                "a swarm, type /swarm <job>."
+                'The key "prefer" in [swarm] was removed, and it is ignored. To turn on swarm '
+                "mode, type /swarm on or /swarm <job>."
             )
         elif key not in _SWARM_KEYS:
             notes.append(f'The key "{key}" in [swarm] is not known, and it is ignored.')

@@ -21,8 +21,10 @@ from pi_dynamic_workflows.subagent import HarnessSubagentExecutor
 from pi_dynamic_workflows.swarm import (
     COMMAND_DESCRIPTION,
     COMMAND_INSTRUCTION,
-    COMMAND_NOTICE,
+    COMMAND_OFF,
+    COMMAND_ON,
     COMMAND_USAGE,
+    MODE_GUIDELINE,
     SWARM_DESCRIPTION,
     SWARM_GUIDELINE,
     SwarmParams,
@@ -486,6 +488,7 @@ class _Pi:
         self.commands: dict[str, Any] = {}
         self.sent: list[str] = []
         self.notices: list[str] = []
+        self.active: set[str] = set()
 
     def _require_bridge(self) -> Any:
         return self._bridge
@@ -505,10 +508,20 @@ class _Pi:
     def notify(self, text: str) -> None:
         self.notices.append(text)
 
+    def activate_tools(self, names: Any, *, command_only: bool = False) -> list[str]:
+        assert command_only is True
+        self.active.update(names)
+        return list(names)
+
+    def deactivate_tools(self, names: Any) -> list[str]:
+        self.active.difference_update(names)
+        return list(names)
+
 
 def _swarm_tool(pi: _Pi) -> Any:
-    (swarm,) = [tool for tool in pi.tools if tool.name == "swarm"]
-    return swarm
+    """The last registration of ``swarm`` (the extension registers it again when the mode
+    changes)."""
+    return [tool for tool in pi.tools if tool.name == "swarm"][-1]
 
 
 def _names(pi: _Pi) -> set[str]:
@@ -542,13 +555,16 @@ def test_the_command_without_a_job_shows_the_usage_and_the_cost(tmp_path: Path) 
     handler, kwargs = pi.commands["swarm"]
     assert kwargs["description"] == COMMAND_DESCRIPTION
     assert handler("   ") is None
-    assert pi.sent == [COMMAND_USAGE.format(workers=4)]
+    assert pi.sent == [COMMAND_USAGE.format(workers=4, state="off")]
     assert "up to 4 workers" in pi.sent[0]
     assert "more tokens and more time" in pi.sent[0]
-    assert pi.notices == []
+    assert pi.sent[0].endswith("Swarm mode is off.")
+    assert pi.notices == [] and pi.active == set()
 
 
-def test_the_command_with_a_job_asks_for_a_swarm_turn(tmp_path: Path) -> None:
+def test_a_job_turns_swarm_mode_on_for_the_session(tmp_path: Path) -> None:
+    """Decision S4: ``/swarm <job>`` turns the mode on and runs the job; later turns keep the
+    tool, and its guidelines say that the user asked for swarms."""
     from pi_agent_core.extensions.types import CommandPrompt
 
     pi = _Pi(tmp_path, None)
@@ -559,11 +575,48 @@ def test_the_command_with_a_job_asks_for_a_swarm_turn(tmp_path: Path) -> None:
         text=f"{COMMAND_INSTRUCTION}\n\nAdd a CLI and its tests.\nKeep the API.",
         tools=("swarm",),
     )
-    # The cost is said once in a session, at the first job.
-    assert pi.notices == [COMMAND_NOTICE.format(workers=3)]
+    assert pi.active == {"swarm"}
+    tool = _swarm_tool(pi)
+    assert tool.command_only is True
+    assert tool.prompt_guidelines == [SWARM_GUIDELINE, MODE_GUIDELINE]
+    # The cost is said when the mode turns on, not at each job.
+    assert pi.notices == [COMMAND_ON.format(workers=3)]
     handler("Another job")
     assert len(pi.notices) == 1
     assert pi.sent == []
+
+
+def test_on_and_off(tmp_path: Path) -> None:
+    pi = _Pi(tmp_path, None)
+    activate(pi)  # type: ignore[arg-type]
+    handler, _ = pi.commands["swarm"]
+    assert handler("ON") is None
+    assert pi.active == {"swarm"}
+    assert pi.sent == [COMMAND_ON.format(workers=3)]
+    assert handler("") is None
+    assert pi.sent[-1].endswith("Swarm mode is on.")
+    assert handler("off") is None
+    assert pi.active == set()
+    assert pi.sent[-1] == COMMAND_OFF
+    assert _swarm_tool(pi).prompt_guidelines == [SWARM_GUIDELINE]
+    # Off again: nothing changes, and the user is told that it is off.
+    assert handler("off") is None
+    assert pi.sent[-1] == COMMAND_OFF
+    assert pi.notices == []
+
+
+def test_off_keeps_the_tool_when_enabled(tmp_path: Path) -> None:
+    pi = _Pi(tmp_path, {"swarm": {"enabled": True}})
+    activate(pi)  # type: ignore[arg-type]
+    handler, _ = pi.commands["swarm"]
+    handler("on")
+    assert _swarm_tool(pi).prompt_guidelines == [SWARM_GUIDELINE, MODE_GUIDELINE]
+    pi.active.add("swarm")
+    handler("off")
+    # `[swarm] enabled` keeps the tool in every turn; only the mode line goes.
+    assert "swarm" in pi.active
+    assert _swarm_tool(pi).command_only is False
+    assert _swarm_tool(pi).prompt_guidelines == [SWARM_GUIDELINE]
 
 
 def test_the_pi_rust_port_has_the_same_texts() -> None:
@@ -579,8 +632,10 @@ def test_the_pi_rust_port_has_the_same_texts() -> None:
         SWARM_DESCRIPTION,
         COMMAND_DESCRIPTION,
         COMMAND_INSTRUCTION,
-        COMMAND_NOTICE,
+        COMMAND_ON,
+        COMMAND_OFF,
         COMMAND_USAGE,
+        MODE_GUIDELINE,
     ):
         assert shared.replace("\n", "\\n") in text, shared
 

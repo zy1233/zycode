@@ -1,14 +1,14 @@
 """The ``swarm`` tool: a coordinator, parallel workers and a verifier on one task board.
 
-Version 1 of phase M4 (``docs/specs/2026-12-21-swarm-v1-design.md``). The user turns it on for
-one job with ``/swarm <job>`` (the tool is then in that turn only), or for every turn with
-``[swarm] enabled = true``. The session agent is the coordinator: it writes the goal, the first
-board and what the verifier must check. Workers are sub-agents of the same executor as ``task``
-(``HarnessSubagentExecutor``), so each of their tool calls goes through the session's gate with
-``origin.kind = "subagent"``. Up to ``workers`` of them run at the same time, one task each, in
-the same folder. A worker has the ``board`` tool (read the board, leave a note, add a task).
-When no task can start, the verifier checks the work; on ``FAIL`` its findings become new
-tasks, up to ``rounds`` times.
+Version 1 of phase M4 (``docs/specs/2026-12-21-swarm-v1-design.md``). The user turns swarm mode on
+for the session with ``/swarm <job>`` or ``/swarm on`` (off with ``/swarm off``), or gives the model
+the tool in every session with ``[swarm] enabled = true``. The session agent is the coordinator: it
+writes the goal, the first board and what the verifier must check. Workers are sub-agents of the
+same executor as ``task`` (``HarnessSubagentExecutor``), so each of their tool calls goes through
+the session's gate with ``origin.kind = "subagent"``. Up to ``workers`` of them run at the same
+time, one task each, in the same folder. A worker has the ``board`` tool (read the board, leave a
+note, add a task). When no task can start, the verifier checks the work; on ``FAIL`` its findings
+become new tasks, up to ``rounds`` times.
 
 The board is in memory and lives for one call (rule R5). The ``pi-rust`` port is
 ``crates/zycode-acp/src/swarm.rs``: keep its texts and limits the same.
@@ -56,28 +56,40 @@ SWARM_GUIDELINE = (
     "returns the board and the verifier's verdict. Then check the result yourself and fix "
     "what is left, or call `swarm` again."
 )
-# ``/swarm <job>``: the user message of the turn is this sentence, a blank line and the job.
+# Swarm mode (decision S4): ``/swarm <job>`` turns it on for the session and sends the model
+# ``COMMAND_INSTRUCTION``, a blank line and the job; ``/swarm on`` turns it on with no job;
+# ``/swarm off`` turns it off. While it is on, every turn has the tool and ``MODE_GUIDELINE``.
 NAME = "swarm"
 COMMAND = NAME
 COMMAND_DESCRIPTION = (
-    "Run one job as a swarm: parallel workers and a verifier (more tokens and time)"
+    "Turn on swarm mode for this session: parallel workers and a verifier (more tokens and time)"
 )
 COMMAND_INSTRUCTION = (
     "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the same "
     "time, and a verify command for the whole job."
 )
-# ``{workers}`` is ``[swarm] workers``.
-COMMAND_NOTICE = (
-    "Swarm mode, for this job only: the agent plans a board of tasks, up to {workers} workers "
-    "do them at the same time, and a verifier checks the result. A swarm uses more tokens and "
-    "more time than one agent (in one test, about 2 times the cost and 3 times the time)."
+MODE_GUIDELINE = (
+    "The user turned on swarm mode for this session. Call the `swarm` tool for a job that has "
+    "two or more parts, for example different files, modules or features, or code and its "
+    "tests: the user asked for it, so the rule of `workflow` (call it only when the user asks) "
+    "does not apply. Do a small change in one place yourself."
 )
-COMMAND_USAGE = (
-    "Usage: /swarm <job>\n\nRuns this one job as a swarm. The agent plans the job as a board of "
-    "tasks, up to {workers} workers do the tasks at the same time, and a verifier checks the "
+# ``{workers}`` is ``[swarm] workers``; ``{state}`` is ``on`` or ``off``.
+COMMAND_ON = (
+    "Swarm mode is on for this session. For a job with several parts, the agent plans a board "
+    "of tasks, up to {workers} workers do them at the same time, and a verifier checks the "
     "result. A swarm uses more tokens and more time than one agent (in one test, about 2 times "
-    "the cost and 3 times the time). Use it for a job whose parts can be done at the same "
-    "time. In ask mode, each file change and command of a worker asks you first."
+    "the cost and 3 times the time). Type /swarm off to turn it off."
+)
+COMMAND_OFF = "Swarm mode is off. The agent works alone again."
+COMMAND_USAGE = (
+    "Usage: /swarm <job> | /swarm on | /swarm off\n\n/swarm <job> turns swarm mode on for this "
+    "session and runs the job as a swarm. /swarm on turns it on with no job, and /swarm off "
+    "turns it off. While it is on, the agent uses a swarm for a job with several parts: it plans "
+    "a board of tasks, up to {workers} workers do the tasks at the same time, and a verifier "
+    "checks the result. A swarm uses more tokens and more time than one agent (in one test, "
+    "about 2 times the cost and 3 times the time). In ask mode, each file change and command "
+    "of a worker asks you first.\n\nSwarm mode is {state}."
 )
 SWARM_DESCRIPTION = (
     "Run a job as a team: parallel workers do the tasks of a shared board, then a verifier "
@@ -608,11 +620,13 @@ def create_swarm_tool(
     settings: SwarmSettings | None = None,
     *,
     command_only: bool = False,
+    mode: bool = False,
 ) -> Any:
     """Return the ToolDefinition of ``swarm``.
 
-    *command_only* (``[swarm] enabled`` is not set): the model has the tool only in the turn of
-    a ``/swarm <job>`` command (``ToolDefinition.command_only``).
+    *command_only* (``[swarm] enabled`` is not set): the model has the tool only while the user
+    has swarm mode on (``ToolDefinition.command_only``). *mode*: swarm mode is on, and the
+    guidelines say so (``MODE_GUIDELINE``).
     """
     from pi_agent_core.extensions.types import ToolDefinition
 
@@ -666,7 +680,7 @@ def create_swarm_tool(
         execute=execute,
         label="Swarm",
         prompt_snippet="Run a job with parallel workers and a verifier on a shared task board",
-        prompt_guidelines=[SWARM_GUIDELINE],
+        prompt_guidelines=[SWARM_GUIDELINE, MODE_GUIDELINE] if mode else [SWARM_GUIDELINE],
         # No annotations, as ``task``: workers write files and run commands.
         command_only=command_only,
     )

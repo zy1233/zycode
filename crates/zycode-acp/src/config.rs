@@ -467,7 +467,7 @@ fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
 }
 
 /// `[swarm]` of `agent.toml` (`SwarmConfig` of `pi-python`): `enabled` puts the `swarm` tool in
-/// every turn; without it, the tool is there only in the turn of `/swarm <job>`. `workers` is
+/// every turn; without it, the tool is there only while the user has swarm mode on (`/swarm`). `workers` is
 /// the default number of workers at the same time, `rounds` the verifier's fix rounds, and
 /// `timeout_seconds` the limit of one worker or verifier run.
 #[derive(Debug, Clone, PartialEq)]
@@ -525,7 +525,7 @@ fn read_swarm(value: Option<&Toml>, notes: &mut Vec<String>) -> SwarmConfig {
     for key in table.keys() {
         if key == "prefer" {
             notes.push(
-                "The key \"prefer\" in [swarm] was removed, and it is ignored. To run one job as a swarm, type /swarm <job>.".into(),
+                "The key \"prefer\" in [swarm] was removed, and it is ignored. To turn on swarm mode, type /swarm on or /swarm <job>.".into(),
             );
         } else if !["enabled", "workers", "rounds", "timeout_seconds"].contains(&key.as_str()) {
             notes.push(format!(
@@ -1506,13 +1506,13 @@ tokenizer = "llama"
 
     #[test]
     fn prefer_was_removed() {
-        // `test_prefer_was_removed` of `pi-python`: the user asks with `/swarm <job>`.
+        // `test_prefer_was_removed` of `pi-python`: the user turns swarm mode on with `/swarm`.
         let config = config_of("[swarm]\nprefer = true\n");
         assert_eq!(config.swarm, SwarmConfig::default());
         assert_eq!(
             config.notes,
             [
-                "The key \"prefer\" in [swarm] was removed, and it is ignored. To run one job as a swarm, type /swarm <job>."
+                "The key \"prefer\" in [swarm] was removed, and it is ignored. To turn on swarm mode, type /swarm on or /swarm <job>."
             ]
         );
     }

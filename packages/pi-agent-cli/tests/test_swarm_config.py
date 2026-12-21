@@ -109,25 +109,27 @@ async def test_the_swarm_row_of_the_comparison(
 
 def test_prefer_was_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``prefer`` asked the model to call ``swarm`` by itself; two models did not (design
-    record section 6.2). The user now asks for a swarm with ``/swarm <job>``."""
+    record section 6.2). The user now turns swarm mode on with ``/swarm``."""
     config = _load(tmp_path, monkeypatch, "\n[swarm]\nprefer = true\n")
     assert "prefer" not in config.swarm.to_dict()
     assert len(config.swarm.notes) == 1
-    assert "/swarm <job>" in config.swarm.notes[0]
+    assert "/swarm on or /swarm <job>" in config.swarm.notes[0]
 
 
-async def test_slash_swarm_offers_the_tool_for_that_job_only(
+async def test_slash_swarm_turns_swarm_mode_on_for_the_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With no ``[swarm]`` table, ``/swarm <job>`` gives the model the tool and the sentence that
-    asks for it, in that turn only."""
-    from pi_dynamic_workflows.swarm import COMMAND_INSTRUCTION
+    asks for it; later turns keep the tool and the mode line until ``/swarm off``."""
+    from pi_dynamic_workflows.swarm import COMMAND_INSTRUCTION, MODE_GUIDELINE
 
     offered: list[set[str]] = []
     users: list[str] = []
+    systems: list[str] = []
 
     async def stream(model, context, options=None):
         offered.append({tool.name for tool in context.tools})
+        systems.append(context.system_prompt or "")
         last = [m for m in context.messages if getattr(m, "role", None) == "user"][-1]
         content = last.content
         users.append(content if isinstance(content, str) else content[0]["text"])
@@ -138,7 +140,12 @@ async def test_slash_swarm_offers_the_tool_for_that_job_only(
     harness = await create_session_harness(
         session=session, cwd=tmp_path, config=config, stream_fn=stream, home=tmp_path / "home"
     )
+    await harness.prompt("Hello")
     await harness.prompt("/swarm Add a CLI and its tests.")
+    await harness.prompt("Now rename the CLI.")
+    await harness.prompt("/swarm off")
     await harness.prompt("What changed?")
-    assert ["swarm" in names for names in offered] == [True, False]
-    assert users[0] == f"{COMMAND_INSTRUCTION}\n\nAdd a CLI and its tests."
+    assert ["swarm" in names for names in offered] == [False, True, True, False]
+    assert [MODE_GUIDELINE in system for system in systems] == [False, True, True, False]
+    assert users[1] == f"{COMMAND_INSTRUCTION}\n\nAdd a CLI and its tests."
+    assert users[2] == "Now rename the CLI."

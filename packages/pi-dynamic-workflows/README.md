@@ -72,15 +72,18 @@ You review code. List each bug with its file and line. Change nothing.
 `pi-rust` has the same `task` tool (`crates/zycode-acp/src/task.rs`). `[task] enabled = false`
 in `agent.toml` removes it in both engines.
 
-## The `swarm` tool and `/swarm <job>`
+## The `swarm` tool and swarm mode (`/swarm`)
 
 `swarm(goal, tasks, verify, workers?)` runs a job as a team: version 1 of phase M4,
 [`docs/specs/2026-12-21-swarm-v1-design.md`](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-12-21-swarm-v1-design.md).
-The user turns it on for one job with `/swarm <job>`: the model gets the tool in that turn only,
-and the job with one sentence before it that asks for the tool. The first `/swarm <job>` of a
-session says, in one line to the user, that a swarm uses more tokens and more time than one
-agent. `/swarm` alone shows the usage. With `[swarm] enabled = true` in `agent.toml` the tool is
-in every turn, for the model to call by itself. `pi-rust` has the same tool and command
+The user turns swarm mode on for the session with `/swarm <job>` (the job runs at once, with one
+sentence before it that asks for the tool) or `/swarm on`, and off with `/swarm off`. While it
+is on, every turn has the tool and a guideline that says the user asked for swarms (use one for
+a job with several parts, do a small change alone). When the mode turns on, one line tells the
+user that a swarm uses more tokens and more time than one agent. `/swarm` alone shows the usage
+and whether the mode is on. The mode lives in the agent process: a session that is opened again
+has it off. With `[swarm] enabled = true` in `agent.toml` the tool is in every turn, for the
+model to call by itself. `pi-rust` has the same tool and command
 (`crates/zycode-acp/src/swarm.rs`).
 
 - The session agent is the coordinator: it gives the goal, a first board of 1 to 12 tasks
@@ -103,7 +106,7 @@ in every turn, for the model to call by itself. `pi-rust` has the same tool and 
   added to the parent message).
 - No annotations, as `task`: `ask` mode and Auto ask before each call.
 - `[swarm] timeout_seconds` (900) limits one worker or verifier run. `[swarm] prefer` was
-  removed: use `/swarm <job>`.
+  removed: use swarm mode (`/swarm <job>` or `/swarm on`).
 
 ## How a script runs
 

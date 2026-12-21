@@ -4,8 +4,10 @@ uses (``docs/specs/2026-12-21-swarm-v1-design.md`` section 5).
 
 Expected: the model gets the command's text, not the ``/command`` line; the tools that the
 command names are offered in that turn only, and the system prompt of that turn lists them;
-the next turn has neither; a ``command_only`` tool is never active, cannot be activated and
-cannot be invoked outside such a turn; the session's active tools do not change.
+the next turn has neither; a ``command_only`` tool is not active, and the model's side
+(``activate_tools``, ``invoke_tool``) cannot turn it on or call it; its extension can turn it on
+for the session (``activate_tools(..., command_only=True)``), and it then stays on until the
+extension turns it off.
 """
 
 from __future__ import annotations
@@ -134,3 +136,21 @@ async def test_a_command_only_tool_cannot_be_activated_or_invoked() -> None:
     assert "team" not in harness.deferred_tool_names
     with pytest.raises(PermissionError, match="disabled"):
         await harness.invoke_tool("t-1", "team", {"goal": "x"})
+
+
+@pytest.mark.asyncio
+async def test_the_extension_can_turn_a_command_only_tool_on_for_the_session() -> None:
+    recorder = _Recorder()
+    harness = await _harness(recorder)
+    assert harness.activate_tools(["team"], command_only=True) == ["team"]
+    await harness.prompt("one")
+    await harness.prompt("two")
+    assert ["team" in names for names in recorder.tools] == [True, True]
+    # An extension that sets the whole list keeps it on; it can turn it off.
+    harness._set_active_tools_sync(list(harness.active_tool_names))
+    assert "team" in harness.active_tool_names
+    result = await harness.invoke_tool("t-1", "team", {"goal": "x"})
+    assert result.content[0]["text"] == "x"
+    assert harness.deactivate_tools(["team"]) == ["team"]
+    await harness.prompt("three")
+    assert "team" not in recorder.tools[-1]
