@@ -758,3 +758,94 @@ async def test_a_failed_branch_summary_neither_writes_nor_moves(stop_reason, mes
     assert await session.get_leaf_id() == branch_b
     assert len(await session.get_entries()) == count
     assert harness.phase == "idle"
+
+
+def _key_recording_stream(seen: list[str | None]):
+    """A summary stream that records the ``api_key`` of each request."""
+    inner = _summary_stream("SUMMARY")
+
+    async def stream(model: Model, context, options: StreamOptions | None = None):
+        seen.append(getattr(options, "api_key", None))
+        return await inner(model, context, options)
+
+    return stream
+
+
+async def _session_with_history() -> Session:
+    session = await _memory_session()
+    await session.append_message(UserMessage(content="old request", timestamp=1))
+    await session.append_message(UserMessage(content="kept request", timestamp=2))
+    await session.append_message(
+        AssistantMessage(content=[{"type": "text", "text": "kept answer"}], timestamp=3)
+    )
+    return session
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sync_getter", [True, False])
+async def test_a_summary_request_carries_the_api_key_of_the_session(sync_getter):
+    """The turn loop asks ``get_api_key(provider)`` for each request. The key can come from
+    ``api_key_env`` of ``agent.toml``, so a summary request that left it out failed with "Missing
+    credentials" (it fell back to ``OPENAI_API_KEY``) and the context was never compacted."""
+    asked: list[str] = []
+
+    if sync_getter:
+
+        def get_api_key(provider: str) -> str:
+            asked.append(provider)
+            return "key-for-" + provider
+
+    else:
+
+        async def get_api_key(provider: str) -> str:
+            asked.append(provider)
+            return "key-for-" + provider
+
+    seen: list[str | None] = []
+    harness = AgentHarness(
+        session=await _session_with_history(),
+        model=_model(),
+        stream_fn=_key_recording_stream(seen),
+        get_api_key=get_api_key,
+        compaction=CompactionSettings(keep_recent_tokens=5),
+    )
+
+    await harness.compact()
+
+    assert seen == ["key-for-mock"]
+    assert asked == ["mock"]
+
+
+@pytest.mark.asyncio
+async def test_a_branch_summary_request_carries_the_api_key_of_the_session():
+    session = await _memory_session()
+    root_id = await session.append_message(UserMessage(content="root", timestamp=1))
+    branch_a = await session.append_message(UserMessage(content="branch a", timestamp=2))
+    await session.move_to(root_id)
+    await session.append_message(UserMessage(content="branch b", timestamp=3))
+    seen: list[str | None] = []
+    harness = AgentHarness(
+        session=session,
+        model=_model(),
+        stream_fn=_key_recording_stream(seen),
+        get_api_key=lambda provider: "key-for-" + provider,
+    )
+
+    await harness.navigate_tree(branch_a, {"summarize": True})
+
+    assert seen == ["key-for-mock"]
+
+
+@pytest.mark.asyncio
+async def test_a_summary_request_without_a_key_getter_sends_no_key():
+    seen: list[str | None] = []
+    harness = AgentHarness(
+        session=await _session_with_history(),
+        model=_model(),
+        stream_fn=_key_recording_stream(seen),
+        compaction=CompactionSettings(keep_recent_tokens=5),
+    )
+
+    await harness.compact()
+
+    assert seen == [None]
