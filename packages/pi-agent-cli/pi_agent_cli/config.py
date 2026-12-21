@@ -326,7 +326,7 @@ class SwarmConfig:
     ``rounds`` the verifier's fix rounds, ``timeout_seconds`` the limit of one worker or
     verifier run. ``prefer`` adds a line to the system prompt that asks the model to use
     ``swarm`` for any job of more than one step (for the comparison of
-    ``docs/specs/2026-12-21-swarm-v1-design.md``). ``pi-python`` only.
+    ``docs/specs/2026-12-21-swarm-v1-design.md``). ``pi-rust`` reads the same table.
     """
 
     enabled: bool = False
@@ -350,8 +350,8 @@ class SwarmConfig:
 class TaskToolConfig:
     """The ``[task]`` table of ``agent.toml``: ``enabled = false`` removes the ``task`` tool.
 
-    On by default. ``pi-python`` only (version 1 of the swarm comparison needs a run with no
-    sub-agent tool).
+    On by default (the swarm comparison needs a run with no sub-agent tool). ``pi-rust`` reads
+    the same table.
     """
 
     enabled: bool = True

@@ -9,7 +9,8 @@ the same folder. A worker has the ``board`` tool (read the board, leave a note, 
 When no task can start, the verifier checks the work; on ``FAIL`` its findings become new
 tasks, up to ``rounds`` times.
 
-The board is in memory and lives for one call (rule R5). Version 1 is Python only.
+The board is in memory and lives for one call (rule R5). The ``pi-rust`` port is
+``crates/zycode-acp/src/swarm.rs``: keep its texts and limits the same.
 """
 
 from __future__ import annotations

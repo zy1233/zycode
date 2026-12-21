@@ -13,6 +13,7 @@ pub mod post_edit;
 pub mod projection;
 pub mod rpc;
 pub mod service;
+pub mod swarm;
 pub mod system_prompt;
 pub mod task;
 pub mod token_count;

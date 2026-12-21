@@ -95,6 +95,7 @@ def test_each_mode_adds_valid_toml_and_only_its_lines(mod) -> None:
 def test_mode_names_make_folders_and_container_names_without_a_colon(mod) -> None:
     assert mod.agent_dir("pi-python:swarm") == "pi-python-swarm"
     assert mod.agent_dir("pi-rust") == "pi-rust"
+    assert "pi-rust:swarm" in mod.AGENTS and "pi-python:single" in mod.AGENTS
 
 
 def test_summary_pairs_the_three_modes(mod, tmp_path: Path) -> None:

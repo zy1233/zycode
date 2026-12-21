@@ -19,7 +19,7 @@ This spec proposes four phases, in this order:
 | M1 | A `task` tool: the model gives one job to one sub-agent and gets one answer back | The most frequent kind of delegation. Today it needs a script and a `workflow` call | Python first, then `pi-rust` |
 | M2 | An `advisor` tool: the session model asks a stronger model for advice, with the same context | Good results for a low cost, with any provider | Python first, then `pi-rust` |
 | M3 | Planner and executor models: a different model for some turns | Only if M2 data shows a need | Python |
-| M4 | Teams (peers with a shared task board) | Version 1 (the swarm) for a comparison: `docs/specs/2026-12-21-swarm-v1-design.md` (user, 2026-12-21) | Python |
+| M4 | Teams (peers with a shared task board) | Version 1 (the swarm) for a comparison: `docs/specs/2026-12-21-swarm-v1-design.md` (user, 2026-12-21) | Python, then `pi-rust` |
 
 The core loop (`agent_loop.py`) does not change in M1 and M2. The new tools are extensions.
 

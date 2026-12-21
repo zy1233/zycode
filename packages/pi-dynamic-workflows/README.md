@@ -70,13 +70,14 @@ You review code. List each bug with its file and line. Change nothing.
   wrong type, is skipped with a warning in the log.
 
 `pi-rust` has the same `task` tool (`crates/zycode-acp/src/task.rs`). `[task] enabled = false`
-in `agent.toml` removes it in `pi-python` only.
+in `agent.toml` removes it in both engines.
 
 ## The `swarm` tool (off by default)
 
 `swarm(goal, tasks, verify, workers?)` runs a job as a team: version 1 of phase M4,
 [`docs/specs/2026-12-21-swarm-v1-design.md`](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-12-21-swarm-v1-design.md).
-It exists only with `[swarm] enabled = true` in `agent.toml`, and only in `pi-python`.
+It exists only with `[swarm] enabled = true` in `agent.toml`. `pi-rust` has the same tool
+(`crates/zycode-acp/src/swarm.rs`).
 
 - The session agent is the coordinator: it gives the goal, a first board of 1 to 12 tasks
   (`id`, `title`, `prompt`, `depends_on`) and what the verifier must check.

@@ -516,3 +516,16 @@ def test_prefer_is_off_unless_set(tmp_path: Path) -> None:
     activate(pi)  # type: ignore[arg-type]
     (swarm,) = [tool for tool in pi.tools if tool.name == "swarm"]
     assert PREFER_GUIDELINE not in swarm.prompt_guidelines
+
+
+def test_the_pi_rust_port_has_the_same_guidelines() -> None:
+    """``crates/zycode-acp/src/swarm.rs`` keeps the texts of this tool (a chat can move between
+    the two engines, and the comparison should not depend on the engine's wording)."""
+    from pi_dynamic_workflows.swarm import SWARM_GUIDELINE
+
+    rust = Path(__file__).resolve().parents[3] / "crates" / "zycode-acp" / "src" / "swarm.rs"
+    if not rust.is_file():
+        pytest.skip("no crates folder next to this package")
+    text = rust.read_text(encoding="utf-8")
+    assert SWARM_GUIDELINE in text
+    assert PREFER_GUIDELINE in text

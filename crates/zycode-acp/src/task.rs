@@ -23,7 +23,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -103,6 +103,10 @@ pub trait SubagentHost: Send + Sync {
     ) -> Option<BeforeToolCallResult>;
 }
 
+/// Called with the name and the arguments of each tool call of a sub-agent as it starts (the
+/// `on_tool_start` of `HarnessSubagentExecutor.run_agent`).
+pub(crate) type ToolStartHook = Arc<dyn Fn(&str, &Value) + Send + Sync>;
+
 /// One short line for one tool call of a sub-agent: its name and its main argument.
 pub fn progress_line(tool_name: &str, args: &Value) -> String {
     let mut summary = String::new();
@@ -142,7 +146,7 @@ fn progress_text(lines: &[String]) -> String {
 
 /// The answer, cut to the limits of `bash` output (decision D5, proposal). The start is kept,
 /// with a note on how much was left out.
-fn cut(text: &str) -> (String, Option<Value>) {
+pub(crate) fn cut(text: &str) -> (String, Option<Value>) {
     let cut = truncate_head(text, DEFAULT_MAX_LINES, DEFAULT_MAX_BYTES);
     if !cut.truncated {
         return (text.to_string(), None);
@@ -384,6 +388,9 @@ impl AgentTool for TaskTool {
             definition,
             description: description.clone(),
             on_update,
+            on_tool: None,
+            local_tools: Vec::new(),
+            timeout: None,
         };
         let outcome = run.run(&prompt, isolation, &signal).await;
         if signal.is_cancelled() {
@@ -420,28 +427,42 @@ impl AgentTool for TaskTool {
 }
 
 /// What one sub-agent run came to.
-struct RunOutcome {
-    text: String,
-    error: Option<String>,
-    model: Option<String>,
-    usage: Value,
-    tokens_used: u64,
-    tool_calls: usize,
-    duration_ms: u64,
+pub(crate) struct RunOutcome {
+    pub(crate) text: String,
+    pub(crate) error: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) usage: Value,
+    pub(crate) tokens_used: u64,
+    pub(crate) tool_calls: usize,
+    pub(crate) duration_ms: u64,
 }
 
-struct SubagentRun {
-    host: Arc<dyn SubagentHost>,
-    model: Model,
-    stream_fn: Arc<dyn StreamFn>,
-    api_key: Option<String>,
-    definition: AgentDefinition,
-    description: String,
-    on_update: UpdateSink,
+/// One sub-agent run (`HarnessSubagentExecutor.run_agent`), for `task` and `swarm`.
+pub(crate) struct SubagentRun {
+    pub(crate) host: Arc<dyn SubagentHost>,
+    pub(crate) model: Model,
+    pub(crate) stream_fn: Arc<dyn StreamFn>,
+    pub(crate) api_key: Option<String>,
+    pub(crate) definition: AgentDefinition,
+    pub(crate) description: String,
+    pub(crate) on_update: UpdateSink,
+    /// When set, called for each tool call in place of the progress lines of `task`.
+    pub(crate) on_tool: Option<ToolStartHook>,
+    /// More tools that touch no file, no command and no network (the `board` of `swarm`):
+    /// their calls do not go through the gate, because there is nothing on the machine for it
+    /// to judge. A name of another tool is refused (the run ends with an error).
+    pub(crate) local_tools: Vec<ToolRef>,
+    /// The limit of the run (`timeout_ms`): past it the run ends with the error `timeout`.
+    pub(crate) timeout: Option<Duration>,
 }
 
 impl SubagentRun {
-    async fn run(self, prompt: &str, isolation: bool, signal: &CancellationToken) -> RunOutcome {
+    pub(crate) async fn run(
+        self,
+        prompt: &str,
+        isolation: bool,
+        signal: &CancellationToken,
+    ) -> RunOutcome {
         let start = Instant::now();
         let elapsed =
             |start: Instant| u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -499,8 +520,26 @@ impl SubagentRun {
         let limits: LimitsForCall =
             Arc::new(move |id: &str| parent_limits(&format!("{prefix}:{id}")));
         let mut tools: Vec<ToolRef> = zycode_tools::coding_tools_with_limits(cwd, Some(limits));
+        let coding: Vec<String> = tools.iter().map(|t| t.name().to_string()).collect();
         if let Some(allowed) = &self.definition.tools {
             tools.retain(|t| allowed.iter().any(|a| a == t.name()));
+        }
+        let mut local_names: Vec<String> = Vec::new();
+        for tool in &self.local_tools {
+            let name = tool.name().to_string();
+            if coding.contains(&name) || local_names.contains(&name) {
+                return RunOutcome {
+                    text: String::new(),
+                    error: Some(format!("local tool '{name}' has the name of another tool")),
+                    model: None,
+                    usage: Value::Null,
+                    tokens_used: 0,
+                    tool_calls: 0,
+                    duration_ms: 0,
+                };
+            }
+            local_names.push(name);
+            tools.push(tool.clone());
         }
         let cwd_text = cwd.to_string_lossy().into_owned();
         let context = AgentContext {
@@ -522,21 +561,35 @@ impl SubagentRun {
             host: self.host.clone(),
             run_id,
             cwd: cwd_text,
+            local_names,
         });
         let sink = SubagentSink {
             progress: Mutex::new(Vec::new()),
             totals: Mutex::new(Totals::default()),
             last: Mutex::new(None),
             on_update: self.on_update.clone(),
+            on_tool: self.on_tool.clone(),
             description: self.description.clone(),
         };
         let user = Message::User(UserMessage::text(prompt));
-        let result = run_agent_loop(vec![user], &context, &config, &sink, signal.clone()).await;
+        let run = run_agent_loop(vec![user], &context, &config, &sink, signal.clone());
+        let mut timed_out = false;
+        let result = match self.timeout {
+            None => run.await,
+            Some(limit) => match tokio::time::timeout(limit, run).await {
+                Ok(result) => result,
+                Err(_) => {
+                    timed_out = true;
+                    Ok(Vec::new())
+                }
+            },
+        };
         let model_name = format!("{}/{}", self.model.provider, self.model.model_id);
         let totals = sink.totals.lock_ignore_poison().clone();
         let tool_calls = sink.progress.lock_ignore_poison().len();
         let last = sink.last.lock_ignore_poison().take();
         let error = match (&result, &last) {
+            _ if timed_out => Some("timeout".to_string()),
             (Err(error), _) => Some(error.to_string()),
             (Ok(_), Some(message)) if message.stop_reason == StopReason::Error => Some(
                 message
@@ -592,6 +645,7 @@ struct SubagentSink {
     totals: Mutex<Totals>,
     last: Mutex<Option<AssistantMessage>>,
     on_update: UpdateSink,
+    on_tool: Option<ToolStartHook>,
     description: String,
 }
 
@@ -618,6 +672,13 @@ impl EventSink for SubagentSink {
             AgentEventKind::ToolExecutionStart {
                 tool_name, args, ..
             } => {
+                if let Some(hook) = &self.on_tool {
+                    self.progress
+                        .lock_ignore_poison()
+                        .push(progress_line(&tool_name, &args));
+                    hook(&tool_name, &args);
+                    return;
+                }
                 let (text, count) = {
                     let mut progress = self.progress.lock_ignore_poison();
                     progress.push(progress_line(&tool_name, &args));
@@ -638,6 +699,8 @@ struct GateHooks {
     host: Arc<dyn SubagentHost>,
     run_id: String,
     cwd: String,
+    /// The run's local tools (`SubagentRun::local_tools`): not judged.
+    local_names: Vec<String>,
 }
 
 #[async_trait]
@@ -648,6 +711,9 @@ impl LoopHooks for GateHooks {
         signal: &CancellationToken,
     ) -> Option<BeforeToolCallResult> {
         let name = ctx.tool_call.name.as_str();
+        if self.local_names.iter().any(|n| n == name) {
+            return None;
+        }
         let tool = ctx.context.tools.iter().find(|t| t.name() == name);
         let id = format!("{}:{}", self.run_id, ctx.tool_call.id);
         self.host

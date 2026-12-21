@@ -42,14 +42,14 @@ Each trial records two scans of the agent's tool calls (see the report's validit
 ``tests_access`` (the root ``/tests``, where only the verifier's files go) and ``upstream_fetch``
 (a ``bash`` command naming GitHub or the benchmark's own repositories).
 
-The multi-agent comparison (``docs/specs/2026-12-21-swarm-v1-design.md`` section 6) runs
-``pi-python`` three times with ``--agents pi-python:single,pi-python:task,pi-python:swarm``:
-the same model and tools, and only the lines of ``MODES`` added to ``--agent-toml`` (``single``:
-no ``task`` tool; ``task``: as installed; ``swarm``: no ``task``, ``swarm`` on with
-``prefer``). The tokens of a trial are the parent's messages plus ``details.usage`` of the
-results of ``task``, ``swarm`` and ``advisor``; the summary gives both. ``workflow`` results
-carry no usage, so a ``workflow`` call's sub-agents are not counted (the summary lists the
-calls in ``tool_calls``). The turn cap counts the parent's turns only.
+The multi-agent comparison (``docs/specs/2026-12-21-swarm-v1-design.md`` section 6) runs one
+engine three times, ``--agents pi-python:single,pi-python:task,pi-python:swarm`` (or the same
+with ``pi-rust:``): the same model and tools, and only the lines of ``MODES`` added to
+``--agent-toml`` (``single``: no ``task`` tool; ``task``: as installed; ``swarm``: no ``task``,
+``swarm`` on with ``prefer``). The tokens of a trial are the parent's messages plus
+``details.usage`` of the results of ``task``, ``swarm`` and ``advisor``; the summary gives both.
+``workflow`` results carry no usage, so a ``workflow`` call's sub-agents are not counted (the
+summary lists the calls in ``tool_calls``). The turn cap counts the parent's turns only.
 
 Usage (from the repository root, as root, with Docker running)::
 
@@ -149,15 +149,16 @@ ACTION_TOOLS = ("write", "edit", "bash", "task", "swarm")
 # advisor): the session file keeps them out of the parent's messages (rule R6 of the
 # multi-agent spec), so a trial's whole cost is the parent's tokens plus these.
 SUBAGENT_TOOLS = ("task", "swarm", "advisor")
-# The multi-agent modes of ``pi-python`` (``docs/specs/2026-12-21-swarm-v1-design.md``
+# The multi-agent modes of each engine (``docs/specs/2026-12-21-swarm-v1-design.md``
 # section 6): the lines each mode adds to ``--agent-toml``. The agent name is
-# ``pi-python:<mode>``; nothing else differs between the modes.
+# ``<engine>:<mode>``; nothing else differs between the modes.
 MODES = {
     "single": "[task]\nenabled = false\n",
     "task": "",
     "swarm": "[task]\nenabled = false\n\n[swarm]\nenabled = true\nprefer = true\n",
 }
-AGENTS = ("pi-python", "pi-rust", *(f"pi-python:{mode}" for mode in MODES))
+ENGINES = ("pi-python", "pi-rust")
+AGENTS = (*ENGINES, *(f"{engine}:{mode}" for engine in ENGINES for mode in MODES))
 
 
 def agent_dir(agent: str) -> str:
@@ -421,15 +422,16 @@ class Run:
         self.argv = {"pi-python": python, "pi-rust": [str(args.rust.absolute())]}
         self.templates = {"pi-python": self.template, "pi-rust": self.template}
         tables = set(tomllib.loads(self.template))
-        for mode, lines in MODES.items():
-            if f"pi-python:{mode}" not in args.agents:
+        for agent in args.agents:
+            engine, _, mode = agent.partition(":")
+            if not mode:
                 continue
             if {"task", "swarm"} & tables:
                 raise SystemExit(
-                    "with pi-python:<mode>, --agent-toml must not have [task] or [swarm]"
+                    "with <engine>:<mode>, --agent-toml must not have [task] or [swarm]"
                 )
-            self.argv[f"pi-python:{mode}"] = python
-            self.templates[f"pi-python:{mode}"] = f"{self.template.rstrip()}\n\n{lines}"
+            self.argv[agent] = self.argv[engine]
+            self.templates[agent] = f"{self.template.rstrip()}\n\n{MODES[mode]}"
         self.stop = asyncio.Event()
         self.env = {
             **os.environ,
@@ -609,7 +611,7 @@ class Run:
         if len(tool_sets) > 1:
             print(
                 "warning: the agents offer the model different tools (see run-<time>.json; "
-                "expected for pi-python:<mode>, whose modes differ in task and swarm)",
+                "expected for <engine>:<mode>, whose modes differ in task and swarm)",
                 flush=True,
             )
         stamp = described["started"].replace(":", "").replace("-", "")
@@ -699,7 +701,9 @@ class Run:
         return {
             "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "commit": commit,
-            "pi_rust_sha256": sha(self.args.rust) if "pi-rust" in self.args.agents else None,
+            "pi_rust_sha256": sha(self.args.rust)
+            if any(a.partition(":")[0] == "pi-rust" for a in self.args.agents)
+            else None,
             "agents": self.args.agents,
             "runs": self.args.runs,
             "tasks": [t.id for t in tasks],

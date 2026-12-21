@@ -1,6 +1,6 @@
 # Swarm (M4) version 1: design
 
-Date: 2026-12-21. Status: version 1 built in `pi-python` (`packages/pi-dynamic-workflows/pi_dynamic_workflows/swarm.py`); the comparison of section 6 has not run (no model key in the environment where it was built).
+Date: 2026-12-21. Status: version 1 built in `pi-python` (`packages/pi-dynamic-workflows/pi_dynamic_workflows/swarm.py`, PR #240) and in `pi-rust` (`crates/zycode-acp/src/swarm.rs`); the comparison of section 6 has not run (no model key in the environment where it was built).
 
 ## 0. Why now
 
@@ -134,13 +134,14 @@ sudo -E .venv-swarm/bin/python scripts/frontier_acp_eval.py --agent-toml /path/a
 
 The results are `summary.md` and `summary.json` in `--out`. `--summarize-only` writes them again. The swarm mode uses more tokens than the others: check the pilot's "mean cost USD (all)" before the full run.
 
+For `pi-rust`, build it (`cargo build --release -p zycode-pi --bin pi-rust` in `crates/`) and use `--agents pi-rust:single,pi-rust:task,pi-rust:swarm` (with `--rust` if the binary is not at `crates/target/release/pi-rust`). `pi-rust` has another tool set than this Python install (it has web and `goal` tools, and no `workflow` or `codemode`), so compare the modes within one engine.
+
 ## 7. Not in version 1
 
 - Worktree isolation for workers.
 - Other models or tiers for workers or the verifier.
 - A board that lives longer than one tool call, or that the ACP client shows.
 - Workers that talk to each other directly (only through the board).
-- `pi-rust`, if the user picks Python first (S1).
 
 ## 8. Risks
 
@@ -152,6 +153,6 @@ The results are `summary.md` and `summary.json` in `--out`. `--summarize-only` w
 
 | # | Question | Answer |
 |---|---|---|
-| S1 | Python first, or Python and `pi-rust` together | **Python first** (the user, 2026-12-21). Port to `pi-rust` if the data is good |
+| S1 | Python first, or Python and `pi-rust` together | **Python first** (the user, 2026-12-21). After the merge of PR #240 the user asked for the `pi-rust` version too (2026-12-21) |
 
 Choices that the author made and the user did not (easy to change): the defaults (3 workers, 2 rounds, 900 s per run, 12 tasks in the first board, 20 on the board, 6 findings per round), the verifier's tools, and that `board` calls skip the permission check.
