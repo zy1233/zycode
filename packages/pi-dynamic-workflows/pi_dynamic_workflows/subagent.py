@@ -205,7 +205,9 @@ class HarnessSubagentExecutor(SubagentExecutor):
         """Whether each tool call of a sub-agent goes through the session's gate."""
         return self._tool_call_gate is not None
 
-    def _tool_call_hook(self, cwd: str, label: str | None, run_id: str) -> Any:
+    def _tool_call_hook(
+        self, cwd: str, label: str | None, run_id: str, local_names: frozenset[str] = frozenset()
+    ) -> Any:
         """A ``tool_call`` hook that puts one sub-agent run's calls through the gate.
 
         Tool call ids come from the model (``call_1``, ...) and repeat across sub-agents
@@ -219,6 +221,8 @@ class HarnessSubagentExecutor(SubagentExecutor):
             origin["label"] = label
 
         async def authorize(event: Any) -> Any:
+            if event.toolName in local_names:
+                return None  # a local tool (``run_agent``): nothing on the machine to judge
             return await gate(
                 f"{run_id}:{event.toolCallId}",
                 event.toolName,
@@ -251,6 +255,7 @@ class HarnessSubagentExecutor(SubagentExecutor):
         tools: Sequence[str] | None = None,
         system_prompt: str | None = None,
         on_tool_start: Callable[[str, Any], None] | None = None,
+        local_tools: Sequence[Any] | None = None,
     ) -> AgentResult:
         """Run one sub-agent to the end of its prompt.
 
@@ -259,6 +264,12 @@ class HarnessSubagentExecutor(SubagentExecutor):
         prompt of the sub-agent's harness. *on_tool_start* is called with the name and the
         arguments of each tool call of the sub-agent, as it starts; an error in it is logged
         and does not stop the run.
+
+        *local_tools* are more tools for the sub-agent (``AgentTool`` objects) that only read
+        or change state in this process: no files, no commands, no network (the ``board``
+        tool of ``swarm``). Their calls do not go through the session's gate, because there
+        is nothing on the machine for the gate to judge. A local tool with the name of a coding
+        tool is refused: it would take that tool's place outside the gate.
         """
         start = time.monotonic()
         effective_model = self._resolve_model(tier, model)
@@ -295,6 +306,7 @@ class HarnessSubagentExecutor(SubagentExecutor):
                 tools=tools,
                 system_prompt=system_prompt,
                 on_tool_start=on_tool_start,
+                local_tools=local_tools,
             )
         finally:
             # The worktree this call created goes with the call, whatever ended it: an
@@ -317,6 +329,7 @@ class HarnessSubagentExecutor(SubagentExecutor):
         tools: Sequence[str] | None = None,
         system_prompt: str | None = None,
         on_tool_start: Callable[[str, Any], None] | None = None,
+        local_tools: Sequence[Any] | None = None,
     ) -> AgentResult:
         """One sub-agent run in *effective_cwd* (the worktree, when *wt_path* is set)."""
         from pi_agent_core.coding_tools import create_all_tools, create_bash_tool
@@ -340,6 +353,14 @@ class HarnessSubagentExecutor(SubagentExecutor):
         if tools is not None:
             allowed = set(tools)
             tools_by_name = {name: t for name, t in tools_by_name.items() if name in allowed}
+        local_names: frozenset[str] = frozenset()
+        if local_tools:
+            coding_names = set(create_all_tools(effective_cwd))
+            for tool in local_tools:
+                if tool.name in coding_names or tool.name in local_names:
+                    raise ValueError(f"local tool {tool.name!r} has the name of another tool")
+                local_names = local_names | {tool.name}
+                tools_by_name[tool.name] = tool
 
         harness = AgentHarness(
             session=session,
@@ -356,7 +377,7 @@ class HarnessSubagentExecutor(SubagentExecutor):
             harness.subscribe(_tool_start_listener(on_tool_start))
         model_name = _model_name(effective_model)
         if self._tool_call_gate is not None:
-            harness.on("tool_call", self._tool_call_hook(effective_cwd, label, run_id))
+            harness.on("tool_call", self._tool_call_hook(effective_cwd, label, run_id, local_names))
             # The gate judges a call by the files as they are when it is asked. In parallel
             # mode it is asked about every call of one assistant message before any of them
             # runs, so a later call is judged on files that an earlier call is about to change.
@@ -374,7 +395,14 @@ class HarnessSubagentExecutor(SubagentExecutor):
         try:
             if timeout_ms:
                 task = asyncio.ensure_future(harness.prompt(prompt_text))
-                done, _ = await asyncio.wait([task], timeout=timeout_ms / 1000)
+                try:
+                    done, _ = await asyncio.wait([task], timeout=timeout_ms / 1000)
+                except asyncio.CancelledError:
+                    # ``asyncio.wait`` does not cancel what it waits for: without this, a
+                    # cancel of this call (a cancelled turn) left the sub-agent running.
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                    raise
                 if not done:
                     task.cancel()
                     # gather, not ``suppress(CancelledError)``: a cancel of *this* call while

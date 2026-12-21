@@ -402,17 +402,61 @@
     "readFailed": "No se pudo leer el contexto: %{error}",
     "defaultModelTokenizer": "del modelo",
     "parts": {
-      "system_prompt": { "label": "Prompt del sistema", "one": "", "many": "" },
-      "context_files": { "label": "Archivos del proyecto", "one": "archivo", "many": "archivos" },
-      "skills": { "label": "Habilidades", "one": "habilidad", "many": "habilidades" },
-      "tool_definitions": { "label": "Definiciones de herramientas", "one": "herramienta", "many": "herramientas" },
-      "user_messages": { "label": "Tus mensajes", "one": "mensaje", "many": "mensajes" },
-      "assistant_text": { "label": "Respuestas", "one": "", "many": "" },
-      "reasoning": { "label": "Razonamiento", "one": "", "many": "" },
-      "tool_calls": { "label": "Llamadas a herramientas", "one": "llamada", "many": "llamadas" },
-      "tool_results": { "label": "Resultados de herramientas", "one": "resultado", "many": "resultados" },
-      "summaries": { "label": "Resúmenes", "one": "resumen", "many": "resúmenes" },
-      "free": { "label": "Libre", "one": "", "many": "" },
+      "system_prompt": {
+        "label": "Prompt del sistema",
+        "one": "",
+        "many": ""
+      },
+      "context_files": {
+        "label": "Archivos del proyecto",
+        "one": "archivo",
+        "many": "archivos"
+      },
+      "skills": {
+        "label": "Habilidades",
+        "one": "habilidad",
+        "many": "habilidades"
+      },
+      "tool_definitions": {
+        "label": "Definiciones de herramientas",
+        "one": "herramienta",
+        "many": "herramientas"
+      },
+      "user_messages": {
+        "label": "Tus mensajes",
+        "one": "mensaje",
+        "many": "mensajes"
+      },
+      "assistant_text": {
+        "label": "Respuestas",
+        "one": "",
+        "many": ""
+      },
+      "reasoning": {
+        "label": "Razonamiento",
+        "one": "",
+        "many": ""
+      },
+      "tool_calls": {
+        "label": "Llamadas a herramientas",
+        "one": "llamada",
+        "many": "llamadas"
+      },
+      "tool_results": {
+        "label": "Resultados de herramientas",
+        "one": "resultado",
+        "many": "resultados"
+      },
+      "summaries": {
+        "label": "Resúmenes",
+        "one": "resumen",
+        "many": "resúmenes"
+      },
+      "free": {
+        "label": "Libre",
+        "one": "",
+        "many": ""
+      },
       "itemOne": "elemento",
       "itemMany": "elementos"
     }
@@ -833,6 +877,25 @@
       "title": "¿Activar el modo Always-Approve?",
       "description": "En modo always-approve, los comandos shell, escrituras y ediciones se ejecutan automáticamente sin pedir confirmación en esta sesión. Actívalo solo en un espacio de confianza.",
       "confirm": "Activar Always-Approve"
+    }
+  },
+  "states": {
+    "session": {
+      "idle": "inactivo",
+      "busy": "ocupado",
+      "aborting": "cancelando"
+    },
+    "tool": {
+      "pending": "pendiente",
+      "in_progress": "en curso",
+      "running": "en ejecución",
+      "completed": "completado",
+      "failed": "fallido"
+    },
+    "mode": {
+      "ask": "preguntar",
+      "auto": "auto",
+      "always-approve": "aprobar siempre"
     }
   }
 }

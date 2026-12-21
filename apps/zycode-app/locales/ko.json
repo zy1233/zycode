@@ -402,17 +402,61 @@
     "readFailed": "컨텍스트를 읽지 못했습니다: %{error}",
     "defaultModelTokenizer": "모델 기본",
     "parts": {
-      "system_prompt": { "label": "시스템 프롬프트", "one": "", "many": "" },
-      "context_files": { "label": "프로젝트 파일", "one": "파일", "many": "파일" },
-      "skills": { "label": "스킬", "one": "스킬", "many": "스킬" },
-      "tool_definitions": { "label": "도구 정의", "one": "도구", "many": "도구" },
-      "user_messages": { "label": "내 메시지", "one": "개", "many": "개" },
-      "assistant_text": { "label": "응답", "one": "", "many": "" },
-      "reasoning": { "label": "추론", "one": "", "many": "" },
-      "tool_calls": { "label": "도구 호출", "one": "회", "many": "회" },
-      "tool_results": { "label": "도구 결과", "one": "개", "many": "개" },
-      "summaries": { "label": "요약", "one": "개", "many": "개" },
-      "free": { "label": "여유", "one": "", "many": "" },
+      "system_prompt": {
+        "label": "시스템 프롬프트",
+        "one": "",
+        "many": ""
+      },
+      "context_files": {
+        "label": "프로젝트 파일",
+        "one": "파일",
+        "many": "파일"
+      },
+      "skills": {
+        "label": "스킬",
+        "one": "스킬",
+        "many": "스킬"
+      },
+      "tool_definitions": {
+        "label": "도구 정의",
+        "one": "도구",
+        "many": "도구"
+      },
+      "user_messages": {
+        "label": "내 메시지",
+        "one": "개",
+        "many": "개"
+      },
+      "assistant_text": {
+        "label": "응답",
+        "one": "",
+        "many": ""
+      },
+      "reasoning": {
+        "label": "추론",
+        "one": "",
+        "many": ""
+      },
+      "tool_calls": {
+        "label": "도구 호출",
+        "one": "회",
+        "many": "회"
+      },
+      "tool_results": {
+        "label": "도구 결과",
+        "one": "개",
+        "many": "개"
+      },
+      "summaries": {
+        "label": "요약",
+        "one": "개",
+        "many": "개"
+      },
+      "free": {
+        "label": "여유",
+        "one": "",
+        "many": ""
+      },
       "itemOne": "개",
       "itemMany": "개"
     }
@@ -833,6 +877,25 @@
       "title": "Always-Approve 모드를 활성화하시겠습니까?",
       "description": "always-approve 모드에서는 이 세션의 셸 명령, 파일 쓰기 및 편집이 확인 없이 자동으로 실행됩니다. 신뢰할 수 있는 워크스페이스에서만 활성화하세요.",
       "confirm": "Always-Approve 활성화"
+    }
+  },
+  "states": {
+    "session": {
+      "idle": "대기 중",
+      "busy": "작업 중",
+      "aborting": "중단 중"
+    },
+    "tool": {
+      "pending": "대기 중",
+      "in_progress": "진행 중",
+      "running": "실행 중",
+      "completed": "완료",
+      "failed": "실패"
+    },
+    "mode": {
+      "ask": "매번 확인",
+      "auto": "자동",
+      "always-approve": "항상 승인"
     }
   }
 }

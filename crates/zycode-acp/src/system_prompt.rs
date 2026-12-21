@@ -72,6 +72,7 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         // The multi-agent tools (`task_tool.py`, `advisor.py`).
         crate::task::NAME => (crate::task::SNIPPET, &[crate::task::GUIDELINE]),
         crate::advisor::NAME => (crate::advisor::SNIPPET, &[crate::advisor::GUIDELINE]),
+        crate::swarm::NAME => (crate::swarm::SNIPPET, &[crate::swarm::GUIDELINE]),
         _ => return None,
     })
 }
@@ -177,6 +178,8 @@ pub struct PromptOptions {
     /// The list of sub-agent definitions, the second guideline of `task` (built from the
     /// definitions of the session, so it is not in the static table).
     pub agents_guideline: Option<String>,
+    /// `[swarm] prefer`: the second guideline of `swarm` (`PREFER_GUIDELINE`).
+    pub swarm_prefer: bool,
 }
 
 /// `_load_prompt_file`: the project's file (only when `include_project`), else the one in
@@ -273,6 +276,7 @@ pub fn load_prompt_files(
         skills: Vec::new(),
         git_status: None,
         agents_guideline: None,
+        swarm_prefer: false,
     })
 }
 
@@ -439,6 +443,9 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
                 && let Some(agents) = options.agents_guideline.as_deref()
             {
                 add(agents);
+            }
+            if *name == crate::swarm::NAME && options.swarm_prefer {
+                add(crate::swarm::PREFER_GUIDELINE);
             }
         }
     }

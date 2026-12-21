@@ -402,17 +402,61 @@
     "readFailed": "Impossible de lire le contexte : %{error}",
     "defaultModelTokenizer": "du modèle",
     "parts": {
-      "system_prompt": { "label": "Prompt système", "one": "", "many": "" },
-      "context_files": { "label": "Fichiers du projet", "one": "fichier", "many": "fichiers" },
-      "skills": { "label": "Compétences", "one": "compétence", "many": "compétences" },
-      "tool_definitions": { "label": "Définitions d'outils", "one": "outil", "many": "outils" },
-      "user_messages": { "label": "Vos messages", "one": "message", "many": "messages" },
-      "assistant_text": { "label": "Réponses", "one": "", "many": "" },
-      "reasoning": { "label": "Réflexion", "one": "", "many": "" },
-      "tool_calls": { "label": "Appels d'outils", "one": "appel", "many": "appels" },
-      "tool_results": { "label": "Résultats d'outils", "one": "résultat", "many": "résultats" },
-      "summaries": { "label": "Résumés", "one": "résumé", "many": "résumés" },
-      "free": { "label": "Libre", "one": "", "many": "" },
+      "system_prompt": {
+        "label": "Prompt système",
+        "one": "",
+        "many": ""
+      },
+      "context_files": {
+        "label": "Fichiers du projet",
+        "one": "fichier",
+        "many": "fichiers"
+      },
+      "skills": {
+        "label": "Compétences",
+        "one": "compétence",
+        "many": "compétences"
+      },
+      "tool_definitions": {
+        "label": "Définitions d'outils",
+        "one": "outil",
+        "many": "outils"
+      },
+      "user_messages": {
+        "label": "Vos messages",
+        "one": "message",
+        "many": "messages"
+      },
+      "assistant_text": {
+        "label": "Réponses",
+        "one": "",
+        "many": ""
+      },
+      "reasoning": {
+        "label": "Réflexion",
+        "one": "",
+        "many": ""
+      },
+      "tool_calls": {
+        "label": "Appels d'outils",
+        "one": "appel",
+        "many": "appels"
+      },
+      "tool_results": {
+        "label": "Résultats d'outils",
+        "one": "résultat",
+        "many": "résultats"
+      },
+      "summaries": {
+        "label": "Résumés",
+        "one": "résumé",
+        "many": "résumés"
+      },
+      "free": {
+        "label": "Libre",
+        "one": "",
+        "many": ""
+      },
       "itemOne": "élément",
       "itemMany": "éléments"
     }
@@ -833,6 +877,25 @@
       "title": "Activer le mode Always-Approve ?",
       "description": "En mode always-approve, les commandes shell, écritures et éditions s'exécutent automatiquement sans confirmation dans cette session. N'activez ce mode que dans un espace de confiance.",
       "confirm": "Activer Always-Approve"
+    }
+  },
+  "states": {
+    "session": {
+      "idle": "inactif",
+      "busy": "occupé",
+      "aborting": "annulation"
+    },
+    "tool": {
+      "pending": "en attente",
+      "in_progress": "en cours",
+      "running": "en cours",
+      "completed": "terminé",
+      "failed": "échec"
+    },
+    "mode": {
+      "ask": "demander",
+      "auto": "auto",
+      "always-approve": "toujours approuver"
     }
   }
 }

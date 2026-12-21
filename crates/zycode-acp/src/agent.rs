@@ -2428,8 +2428,22 @@ impl Agent {
         }
         tools.extend(state.goal.tools());
         tools.extend(zycode_web::web_tools());
-        let definitions = self.agent_definitions(&state).await;
-        tools.push(Arc::new(crate::task::TaskTool::new(bridge, definitions)));
+        // `[task] enabled = false` and `[swarm] enabled = true` (the rows of the swarm
+        // comparison), in the order `pi-dynamic-workflows` registers them.
+        let config = self.config();
+        if config.task.enabled {
+            let definitions = self.agent_definitions(&state).await;
+            tools.push(Arc::new(crate::task::TaskTool::new(
+                bridge.clone(),
+                definitions,
+            )));
+        }
+        if config.swarm.enabled {
+            tools.push(Arc::new(crate::swarm::SwarmTool::new(
+                bridge,
+                config.swarm.settings(),
+            )));
+        }
         tools.extend(self.extra_tools.iter().cloned());
         tools.extend(state.mcp.tools());
         let tools = AutoOrdered::wrap(tools, &state.auto);
@@ -2864,6 +2878,7 @@ impl Agent {
             .lock_ignore_poison()
             .as_deref()
             .map(crate::agents::agents_guideline);
+        options.swarm_prefer = config.swarm.enabled && config.swarm.prefer;
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,

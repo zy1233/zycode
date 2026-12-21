@@ -208,6 +208,22 @@ def _agent_definitions(pi: ExtensionAPI, trusted: bool) -> dict[str, Any]:
         return dict(BUILTIN_AGENTS)
 
 
+def _settings(pi: ExtensionAPI) -> dict[str, Any]:
+    """The host's settings for this extension (``[task]`` and ``[swarm]`` of ``agent.toml``).
+
+    ``task`` is on unless ``{"task": {"enabled": False}}``; ``swarm`` is off unless
+    ``{"swarm": {"enabled": True, ...}}``. A host that gives no settings gets those defaults.
+    """
+    getter = getattr(pi, "get_settings", None)
+    if not callable(getter):
+        return {}
+    try:
+        return dict(getter() or {})
+    except Exception:
+        logger.warning("Extension settings could not be read; task on, swarm off")
+        return {}
+
+
 def activate(pi: ExtensionAPI) -> None:
     """Extension entry point — called by the ExtensionLoader."""
     executor, manager, reason = _build_executor(pi)
@@ -226,14 +242,22 @@ def activate(pi: ExtensionAPI) -> None:
             project_trusted=trusted,
         )
     )
-    pi.register_tool(
-        create_task_tool(
-            executor,
-            cwd=pi.cwd,
-            project_trusted=trusted,
-            definitions=_agent_definitions(pi, trusted),
+    settings = _settings(pi)
+    task_settings = settings.get("task")
+    if not (isinstance(task_settings, dict) and task_settings.get("enabled") is False):
+        pi.register_tool(
+            create_task_tool(
+                executor,
+                cwd=pi.cwd,
+                project_trusted=trusted,
+                definitions=_agent_definitions(pi, trusted),
+            )
         )
-    )
+    swarm_settings = settings.get("swarm")
+    if isinstance(swarm_settings, dict) and swarm_settings.get("enabled") is True:
+        from pi_dynamic_workflows.swarm import SwarmSettings, create_swarm_tool
+
+        pi.register_tool(create_swarm_tool(executor, SwarmSettings.from_mapping(swarm_settings)))
 
     pi.register_command(
         "workflows",

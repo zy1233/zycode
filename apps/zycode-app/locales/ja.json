@@ -402,17 +402,61 @@
     "readFailed": "コンテキストを読み取れませんでした：%{error}",
     "defaultModelTokenizer": "モデル標準",
     "parts": {
-      "system_prompt": { "label": "システムプロンプト", "one": "", "many": "" },
-      "context_files": { "label": "プロジェクトファイル", "one": "ファイル", "many": "ファイル" },
-      "skills": { "label": "スキル", "one": "スキル", "many": "スキル" },
-      "tool_definitions": { "label": "ツール定義", "one": "ツール", "many": "ツール" },
-      "user_messages": { "label": "あなたのメッセージ", "one": "件", "many": "件" },
-      "assistant_text": { "label": "応答", "one": "", "many": "" },
-      "reasoning": { "label": "推論", "one": "", "many": "" },
-      "tool_calls": { "label": "ツール呼び出し", "one": "回", "many": "回" },
-      "tool_results": { "label": "ツール結果", "one": "件", "many": "件" },
-      "summaries": { "label": "要約", "one": "件", "many": "件" },
-      "free": { "label": "空き", "one": "", "many": "" },
+      "system_prompt": {
+        "label": "システムプロンプト",
+        "one": "",
+        "many": ""
+      },
+      "context_files": {
+        "label": "プロジェクトファイル",
+        "one": "ファイル",
+        "many": "ファイル"
+      },
+      "skills": {
+        "label": "スキル",
+        "one": "スキル",
+        "many": "スキル"
+      },
+      "tool_definitions": {
+        "label": "ツール定義",
+        "one": "ツール",
+        "many": "ツール"
+      },
+      "user_messages": {
+        "label": "あなたのメッセージ",
+        "one": "件",
+        "many": "件"
+      },
+      "assistant_text": {
+        "label": "応答",
+        "one": "",
+        "many": ""
+      },
+      "reasoning": {
+        "label": "推論",
+        "one": "",
+        "many": ""
+      },
+      "tool_calls": {
+        "label": "ツール呼び出し",
+        "one": "回",
+        "many": "回"
+      },
+      "tool_results": {
+        "label": "ツール結果",
+        "one": "件",
+        "many": "件"
+      },
+      "summaries": {
+        "label": "要約",
+        "one": "件",
+        "many": "件"
+      },
+      "free": {
+        "label": "空き",
+        "one": "",
+        "many": ""
+      },
       "itemOne": "件",
       "itemMany": "件"
     }
@@ -833,6 +877,25 @@
       "title": "Always-Approve モードを有効にしますか？",
       "description": "always-approve モードでは、このセッション内のシェルコマンド、ファイル書き込み・編集が確認なしで自動実行されます。信頼できるワークスペースでのみ有効にしてください。",
       "confirm": "Always-Approve を有効にする"
+    }
+  },
+  "states": {
+    "session": {
+      "idle": "待機中",
+      "busy": "実行中",
+      "aborting": "中断中"
+    },
+    "tool": {
+      "pending": "待機中",
+      "in_progress": "進行中",
+      "running": "実行中",
+      "completed": "完了",
+      "failed": "失敗"
+    },
+    "mode": {
+      "ask": "毎回確認",
+      "auto": "自動",
+      "always-approve": "常に許可"
     }
   }
 }

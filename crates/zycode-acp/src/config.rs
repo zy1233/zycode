@@ -160,6 +160,11 @@ pub struct AgentConfig {
     /// `[advisor]`: the `advisor` tool (multi-agent spec, phase M2). Off unless `model` names a
     /// configured model.
     pub advisor: AdvisorConfig,
+    /// `[swarm]`: the `swarm` tool (multi-agent M4, version 1). Off by default.
+    pub swarm: SwarmConfig,
+    /// `[task]`: `enabled = false` removes the `task` tool (for the single-agent row of the
+    /// swarm comparison).
+    pub task: TaskToolConfig,
     /// `[post_edit_checks]`: commands that run after `edit` and `write` (rule U1). Off by
     /// default.
     pub post_edit_checks: PostEditChecksConfig,
@@ -456,6 +461,159 @@ fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
                 MIN_BTW_TIMEOUT_SECONDS as i64, MAX_BTW_TIMEOUT_SECONDS as i64,
                 DEFAULT_BTW_TIMEOUT_SECONDS as i64
             )),
+        }
+    }
+    config
+}
+
+/// `[swarm]` of `agent.toml` (`SwarmConfig` of `pi-python`): the `swarm` tool, off unless
+/// `enabled`. `workers` is the default number of workers at the same time, `rounds` the
+/// verifier's fix rounds, `timeout_seconds` the limit of one worker or verifier run, and
+/// `prefer` adds a line to the system prompt that asks the model to use `swarm` for any job of
+/// more than one step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SwarmConfig {
+    pub enabled: bool,
+    pub workers: u32,
+    pub rounds: u32,
+    pub timeout_seconds: f64,
+    pub prefer: bool,
+}
+
+impl Default for SwarmConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            workers: crate::swarm::DEFAULT_WORKERS,
+            rounds: crate::swarm::DEFAULT_ROUNDS,
+            timeout_seconds: crate::swarm::DEFAULT_TIMEOUT_SECONDS,
+            prefer: false,
+        }
+    }
+}
+
+impl SwarmConfig {
+    pub fn settings(&self) -> crate::swarm::SwarmSettings {
+        crate::swarm::SwarmSettings {
+            workers: self.workers,
+            rounds: self.rounds,
+            timeout_seconds: self.timeout_seconds,
+            prefer: self.prefer,
+        }
+    }
+}
+
+/// `[task]` of `agent.toml` (`TaskToolConfig` of `pi-python`): on by default.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskToolConfig {
+    pub enabled: bool,
+}
+
+impl Default for TaskToolConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
+/// `_swarm_config`: an entry that is not valid falls back to the default and leaves a note.
+fn read_swarm(value: Option<&Toml>, notes: &mut Vec<String>) -> SwarmConfig {
+    let mut config = SwarmConfig::default();
+    let table = match value {
+        None => return config,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("swarm in agent.toml is not a table, and it is ignored.".into());
+            return config;
+        }
+    };
+    for key in table.keys() {
+        if !["enabled", "workers", "rounds", "timeout_seconds", "prefer"].contains(&key.as_str()) {
+            notes.push(format!(
+                "The key \"{key}\" in [swarm] is not known, and it is ignored."
+            ));
+        }
+    }
+    for key in ["enabled", "prefer"] {
+        let value = match table.get(key) {
+            None => false,
+            Some(Toml::Boolean(b)) => *b,
+            Some(_) => {
+                notes.push(format!(
+                    "{key} in [swarm] must be true or false. The swarm uses false."
+                ));
+                false
+            }
+        };
+        if key == "enabled" {
+            config.enabled = value;
+        } else {
+            config.prefer = value;
+        }
+    }
+    let mut whole = |key: &str, default: u32, low: u32, high: u32| -> u32 {
+        match table.get(key) {
+            None => default,
+            Some(Toml::Integer(n)) if (i64::from(low)..=i64::from(high)).contains(n) => *n as u32,
+            Some(_) => {
+                notes.push(format!(
+                    "{key} in [swarm] must be a whole number from {low} to {high}. The swarm uses {default}."
+                ));
+                default
+            }
+        }
+    };
+    config.workers = whole(
+        "workers",
+        crate::swarm::DEFAULT_WORKERS,
+        1,
+        crate::swarm::MAX_WORKERS,
+    );
+    config.rounds = whole(
+        "rounds",
+        crate::swarm::DEFAULT_ROUNDS,
+        0,
+        crate::swarm::MAX_ROUNDS,
+    );
+    if let Some(raw) = table.get("timeout_seconds") {
+        let seconds = match raw {
+            Toml::Integer(n) => Some(*n as f64),
+            Toml::Float(f) => Some(*f),
+            _ => None,
+        };
+        match seconds {
+            Some(s) if s > 0.0 => config.timeout_seconds = s,
+            _ => notes.push(format!(
+                "timeout_seconds in [swarm] must be a number above 0. The swarm uses {}.",
+                format_g(crate::swarm::DEFAULT_TIMEOUT_SECONDS)
+            )),
+        }
+    }
+    config
+}
+
+/// `_task_tool_config`: only `enabled`.
+fn read_task(value: Option<&Toml>, notes: &mut Vec<String>) -> TaskToolConfig {
+    let mut config = TaskToolConfig::default();
+    let table = match value {
+        None => return config,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("task in agent.toml is not a table, and it is ignored.".into());
+            return config;
+        }
+    };
+    for key in table.keys() {
+        if key != "enabled" {
+            notes.push(format!(
+                "The key \"{key}\" in [task] is not known, and it is ignored."
+            ));
+        }
+    }
+    match table.get("enabled") {
+        None => {}
+        Some(Toml::Boolean(b)) => config.enabled = *b,
+        Some(_) => {
+            notes.push("enabled in [task] must be true or false. The task tool stays on.".into())
         }
     }
     config
@@ -1143,6 +1301,8 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let btw = read_btw(table.get("btw"), &mut notes);
     let auto = read_auto(table.get("auto"), &mut notes);
     let advisor = read_advisor(table.get("advisor"), &mut notes);
+    let swarm = read_swarm(table.get("swarm"), &mut notes);
+    let task = read_task(table.get("task"), &mut notes);
     let post_edit_checks = read_post_edit_checks(table.get("post_edit_checks"), &mut notes);
     if !advisor.model.is_empty() && !models.iter().any(|m| m.id == advisor.model) {
         notes.push(format!(
@@ -1185,6 +1345,8 @@ pub fn load_config(home: &Path) -> AgentConfig {
         btw,
         auto,
         advisor,
+        swarm,
+        task,
         post_edit_checks,
         notes,
     }
@@ -1311,6 +1473,45 @@ tokenizer = "llama"
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("agent.toml"), text).unwrap();
         load_config(dir.path())
+    }
+
+    #[test]
+    fn the_swarm_and_task_tables_read_as_in_python() {
+        let config = config_of("");
+        assert_eq!(config.swarm, SwarmConfig::default());
+        assert!(!config.swarm.enabled && config.task.enabled);
+        let set = config_of(
+            "[swarm]\nenabled = true\nworkers = 5\nrounds = 0\ntimeout_seconds = 60\nprefer = true\n[task]\nenabled = false\n",
+        );
+        assert_eq!(
+            set.swarm,
+            SwarmConfig {
+                enabled: true,
+                workers: 5,
+                rounds: 0,
+                timeout_seconds: 60.0,
+                prefer: true,
+            }
+        );
+        assert!(!set.task.enabled);
+        assert!(set.notes.is_empty(), "{:?}", set.notes);
+        let bad = config_of(
+            "[swarm]\nenabled = \"yes\"\nworkers = 9\nrounds = true\ntimeout_seconds = -1\ncolor = \"red\"\n[task]\nenabled = 1\nmode = \"x\"\n",
+        );
+        assert_eq!(bad.swarm, SwarmConfig::default());
+        assert!(bad.task.enabled);
+        assert_eq!(
+            bad.notes,
+            [
+                "The key \"color\" in [swarm] is not known, and it is ignored.",
+                "enabled in [swarm] must be true or false. The swarm uses false.",
+                "workers in [swarm] must be a whole number from 1 to 6. The swarm uses 3.",
+                "rounds in [swarm] must be a whole number from 0 to 3. The swarm uses 2.",
+                "timeout_seconds in [swarm] must be a number above 0. The swarm uses 900.",
+                "The key \"mode\" in [task] is not known, and it is ignored.",
+                "enabled in [task] must be true or false. The task tool stays on.",
+            ]
+        );
     }
 
     #[test]

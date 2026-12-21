@@ -1,0 +1,1196 @@
+//! The `swarm` tool: a coordinator, parallel workers and a verifier on one task board
+//! (`pi_dynamic_workflows/swarm.py`, version 1 of phase M4,
+//! `docs/specs/2026-12-21-swarm-v1-design.md`).
+//!
+//! Off unless `[swarm] enabled = true`. The session agent is the coordinator: it writes the
+//! goal, the first board and what the verifier must check. Workers are sub-agents of the
+//! `task` tool's runner ([`crate::task::SubagentRun`]), so each of their tool calls goes through
+//! the session's gate. Up to `workers` of them run at the same time, one task each, in the same
+//! folder. A worker has the `board` tool (read the board, leave a note, add a task); its calls
+//! do not go through the gate, because it changes only the board in memory. When no task can
+//! start, the verifier checks the work; on `FAIL` its findings become new tasks, up to `rounds`
+//! times. The board lives for one call (rule R5).
+//!
+//! Keep the texts, limits and `details` the same as the Python tool.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+use zycode_core::sync::LockExt as _;
+use zycode_core::tool::UpdateSink;
+use zycode_core::{AgentTool, ToolRef, ToolResult};
+use zycode_safety::pydantic::{Field, Kind, Model as Params};
+
+use crate::agents::{AgentDefinition, AgentSource};
+use crate::task::{MAX_PROGRESS_LINES, RunOutcome, SubagentHost, SubagentRun, progress_line};
+
+pub const NAME: &str = "swarm";
+pub const SNIPPET: &str = "Run a job with parallel workers and a verifier on a shared task board";
+pub const GUIDELINE: &str = "The `swarm` tool runs a job as a team, and you are its coordinator. Give the goal with every fact the workers need, a board of tasks that workers can do at the same time, and what the verifier must check (for example the test command). Split the tasks by file, so that two workers do not edit the same file, and use `depends_on` for order. Workers run in parallel in the same folder, each with its own context and the coding tools; they do not see this conversation. The tool returns the board and the verifier's verdict. Then check the result yourself and fix what is left, or call `swarm` again.";
+pub const PREFER_GUIDELINE: &str = "Use the `swarm` tool for any job that needs more than one step. First read only what you need to write a good plan, then give the job to `swarm`.";
+
+pub const MAX_PLAN_TASKS: usize = 12;
+pub const MAX_BOARD_TASKS: usize = 20;
+pub const MAX_WORKERS: u32 = 6;
+pub const MAX_ROUNDS: u32 = 3;
+pub const MAX_NOTES: usize = 50;
+pub const MAX_NOTE_CHARS: usize = 500;
+pub const MAX_FINDINGS_PER_ROUND: usize = 6;
+pub const DEFAULT_WORKERS: u32 = 3;
+pub const DEFAULT_ROUNDS: u32 = 2;
+pub const DEFAULT_TIMEOUT_SECONDS: f64 = 900.0;
+const RESULT_LINE_CHARS: usize = 160;
+const VERIFIER_TOOLS: [&str; 5] = ["read", "grep", "find", "ls", "bash"];
+
+static ID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$").expect("valid regex"));
+static FINDING_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[-*]|\d+[.)])\s+(.*)$").expect("valid regex"));
+
+static TASK_SPEC: Params = Params {
+    name: "SwarmTaskSpec",
+    fields: &[
+        Field::required("id", Kind::Str).length(Some(1), Some(40)),
+        Field::required("title", Kind::Str).length(Some(1), Some(120)),
+        Field::required("prompt", Kind::Str).length(Some(1), None),
+        Field::optional("depends_on", Kind::List(&Kind::Str)),
+    ],
+};
+
+/// `SwarmParams` of `swarm.py` (the id pattern and the list lengths are checked in `execute`).
+pub static SWARM_PARAMS: Params = Params {
+    name: "SwarmParams",
+    fields: &[
+        Field::required("goal", Kind::Str).length(Some(1), None),
+        Field::required("tasks", Kind::List(&Kind::Model(&TASK_SPEC))),
+        Field::required("verify", Kind::Str).length(Some(1), None),
+        Field::optional("workers", Kind::Int).range(1, MAX_WORKERS as i64),
+    ],
+};
+
+const BOARD_ACTIONS: &[&str] = &["read", "note", "add"];
+
+static BOARD_PARAMS: Params = Params {
+    name: "BoardParams",
+    fields: &[
+        Field::required("action", Kind::Literal(BOARD_ACTIONS)),
+        Field::optional("text", Kind::Str),
+        Field::optional("title", Kind::Str),
+        Field::optional("prompt", Kind::Str),
+        Field::optional("depends_on", Kind::List(&Kind::Str)),
+    ],
+};
+
+/// `[swarm]` of `agent.toml`, as the tool uses it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SwarmSettings {
+    pub workers: u32,
+    pub rounds: u32,
+    pub timeout_seconds: f64,
+    pub prefer: bool,
+}
+
+impl Default for SwarmSettings {
+    fn default() -> Self {
+        Self {
+            workers: DEFAULT_WORKERS,
+            rounds: DEFAULT_ROUNDS,
+            timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
+            prefer: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Todo,
+    Doing,
+    Done,
+    Failed,
+    Skipped,
+}
+
+impl Status {
+    fn as_str(self) -> &'static str {
+        match self {
+            Status::Todo => "todo",
+            Status::Doing => "doing",
+            Status::Done => "done",
+            Status::Failed => "failed",
+            Status::Skipped => "skipped",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct BoardTask {
+    id: String,
+    title: String,
+    prompt: String,
+    depends_on: Vec<String>,
+    origin: String,
+    status: Status,
+    worker: Option<String>,
+    result: Option<String>,
+    error: Option<String>,
+    duration_ms: u64,
+    usage: Value,
+}
+
+/// The shared board of one `swarm` call, in insertion order.
+#[derive(Debug, Default)]
+struct Board {
+    goal: String,
+    tasks: Vec<BoardTask>,
+    notes: Vec<(String, String)>,
+    next_added: usize,
+}
+
+fn first_line(text: Option<&str>) -> String {
+    for line in text.unwrap_or_default().lines() {
+        let line = line.trim();
+        if !line.is_empty() {
+            if line.chars().count() <= RESULT_LINE_CHARS {
+                return line.to_string();
+            }
+            let kept: String = line.chars().take(RESULT_LINE_CHARS - 3).collect();
+            return format!("{kept}...");
+        }
+    }
+    String::new()
+}
+
+impl Board {
+    fn get(&self, id: &str) -> Option<&BoardTask> {
+        self.tasks.iter().find(|t| t.id == id)
+    }
+
+    fn get_mut(&mut self, id: &str) -> Option<&mut BoardTask> {
+        self.tasks.iter_mut().find(|t| t.id == id)
+    }
+
+    /// Add a task; return its id, or a refusal text.
+    fn add(
+        &mut self,
+        title: &str,
+        prompt: &str,
+        depends_on: Vec<String>,
+        origin: &str,
+        task_id: Option<String>,
+    ) -> Result<String, String> {
+        if self.tasks.len() >= MAX_BOARD_TASKS {
+            return Err(format!(
+                "The board is full ({MAX_BOARD_TASKS} tasks); the task was not added."
+            ));
+        }
+        let unknown: Vec<&str> = depends_on
+            .iter()
+            .filter(|dep| self.get(dep).is_none())
+            .map(String::as_str)
+            .collect();
+        if !unknown.is_empty() {
+            return Err(format!(
+                "The task was not added: no task has the id {}.",
+                unknown.join(", ")
+            ));
+        }
+        let id = match task_id {
+            Some(id) => id,
+            None => loop {
+                self.next_added += 1;
+                let id = format!("a{}", self.next_added);
+                if self.get(&id).is_none() {
+                    break id;
+                }
+            },
+        };
+        self.tasks.push(BoardTask {
+            id: id.clone(),
+            title: title.to_string(),
+            prompt: prompt.to_string(),
+            depends_on,
+            origin: origin.to_string(),
+            status: Status::Todo,
+            worker: None,
+            result: None,
+            error: None,
+            duration_ms: 0,
+            usage: Value::Null,
+        });
+        Ok(id)
+    }
+
+    fn note(&mut self, author: &str, text: &str) -> Option<String> {
+        if self.notes.len() >= MAX_NOTES {
+            return Some(format!(
+                "The board has {MAX_NOTES} notes, the limit; the note was not added."
+            ));
+        }
+        let text: String = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(MAX_NOTE_CHARS)
+            .collect();
+        self.notes.push((author.to_string(), text));
+        None
+    }
+
+    /// A task whose dependency failed or was skipped cannot run: mark it `skipped`.
+    fn skip_blocked(&mut self) {
+        loop {
+            let blocked: Vec<String> = self
+                .tasks
+                .iter()
+                .filter(|t| t.status == Status::Todo)
+                .filter(|t| {
+                    t.depends_on.iter().any(|dep| {
+                        self.get(dep)
+                            .is_some_and(|d| matches!(d.status, Status::Failed | Status::Skipped))
+                    })
+                })
+                .map(|t| t.id.clone())
+                .collect();
+            if blocked.is_empty() {
+                return;
+            }
+            for id in blocked {
+                if let Some(task) = self.get_mut(&id) {
+                    task.status = Status::Skipped;
+                    task.error = Some("a task it depends on did not finish".into());
+                }
+            }
+        }
+    }
+
+    fn ready(&self) -> Vec<String> {
+        self.tasks
+            .iter()
+            .filter(|t| t.status == Status::Todo)
+            .filter(|t| {
+                t.depends_on
+                    .iter()
+                    .all(|dep| self.get(dep).is_some_and(|d| d.status == Status::Done))
+            })
+            .map(|t| t.id.clone())
+            .collect()
+    }
+
+    fn render(&self) -> String {
+        let mut lines = Vec::new();
+        for task in &self.tasks {
+            let mut line = format!("- [{}] {}: {}", task.status.as_str(), task.id, task.title);
+            if !task.depends_on.is_empty() {
+                line.push_str(&format!(" (after {})", task.depends_on.join(", ")));
+            }
+            if let Some(worker) = &task.worker {
+                line.push_str(&format!(" [{worker}]"));
+            }
+            let summary = if task.status == Status::Done {
+                first_line(task.result.as_deref())
+            } else {
+                task.error.clone().unwrap_or_default()
+            };
+            if !summary.is_empty() {
+                line.push_str(&format!(" -> {summary}"));
+            }
+            lines.push(line);
+        }
+        if !self.notes.is_empty() {
+            lines.push("Notes:".into());
+            for (author, text) in &self.notes {
+                lines.push(format!("- {author}: {text}"));
+            }
+        }
+        lines.join("\n")
+    }
+}
+
+/// One task of the first board, as the model gave it.
+#[derive(Debug, Clone)]
+pub struct TaskSpec {
+    pub id: String,
+    pub title: String,
+    pub prompt: String,
+    pub depends_on: Vec<String>,
+}
+
+fn specs_of(value: &Value) -> Vec<TaskSpec> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|item| TaskSpec {
+                    id: item["id"].as_str().unwrap_or_default().to_string(),
+                    title: item["title"].as_str().unwrap_or_default().to_string(),
+                    prompt: item["prompt"].as_str().unwrap_or_default().to_string(),
+                    depends_on: strings(&item["depends_on"]),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Why the first board cannot run (repeated ids, unknown or circular dependencies).
+pub fn plan_refusal(tasks: &[TaskSpec]) -> Option<String> {
+    let ids: Vec<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
+    let mut repeated: Vec<&str> = ids
+        .iter()
+        .copied()
+        .filter(|id| ids.iter().filter(|other| *other == id).count() > 1)
+        .collect();
+    repeated.sort_unstable();
+    repeated.dedup();
+    if !repeated.is_empty() {
+        return Some(format!(
+            "The swarm was not run: these task ids are used more than once: {}.",
+            repeated.join(", ")
+        ));
+    }
+    for task in tasks {
+        let unknown: Vec<&str> = task
+            .depends_on
+            .iter()
+            .filter(|dep| !ids.contains(&dep.as_str()))
+            .map(String::as_str)
+            .collect();
+        if !unknown.is_empty() {
+            return Some(format!(
+                "The swarm was not run: task {} depends on {}, which is not on the board.",
+                task.id,
+                unknown.join(", ")
+            ));
+        }
+    }
+    let mut left: Vec<&TaskSpec> = tasks.iter().collect();
+    let mut done: Vec<&str> = Vec::new();
+    while !left.is_empty() {
+        let free: Vec<&str> = left
+            .iter()
+            .filter(|t| t.depends_on.iter().all(|d| done.contains(&d.as_str())))
+            .map(|t| t.id.as_str())
+            .collect();
+        if free.is_empty() {
+            let mut names: Vec<&str> = left.iter().map(|t| t.id.as_str()).collect();
+            names.sort_unstable();
+            return Some(format!(
+                "The swarm was not run: the dependencies of these tasks make a circle: {}.",
+                names.join(", ")
+            ));
+        }
+        done.extend(free.iter().copied());
+        left.retain(|t| !free.contains(&t.id.as_str()));
+    }
+    None
+}
+
+/// The verifier's verdict (`PASS`, `FAIL` or `UNCLEAR`) and its findings.
+pub fn parse_verdict(text: &str) -> (&'static str, Vec<String>) {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let Some(first) = lines.first() else {
+        return ("UNCLEAR", Vec::new());
+    };
+    let head = first
+        .trim_start_matches(['#', '*', '`', ' '])
+        .to_uppercase();
+    if head.starts_with("PASS") {
+        return ("PASS", Vec::new());
+    }
+    if !head.starts_with("FAIL") {
+        return ("UNCLEAR", Vec::new());
+    }
+    let findings = lines[1..]
+        .iter()
+        .filter_map(|line| FINDING_RE.captures(line))
+        .filter_map(|c| c.get(1).map(|m| m.as_str().trim().to_string()))
+        .filter(|f| !f.is_empty())
+        .collect();
+    ("FAIL", findings)
+}
+
+const USAGE_KEYS: [&str; 6] = [
+    "input",
+    "output",
+    "cacheRead",
+    "cacheWrite",
+    "totalTokens",
+    "reasoningTokens",
+];
+
+fn add_usage(total: &mut Map<String, Value>, usage: &Value) {
+    let Some(usage) = usage.as_object() else {
+        return;
+    };
+    for key in USAGE_KEYS {
+        let sum = total.get(key).and_then(Value::as_u64).unwrap_or(0)
+            + usage.get(key).and_then(Value::as_u64).unwrap_or(0);
+        total.insert(key.into(), json!(sum));
+    }
+    let cost = total
+        .get("costTotal")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0)
+        + usage
+            .get("costTotal")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+    total.insert("costTotal".into(), json!(cost));
+}
+
+fn worker_prompt(board: &Board, task: &BoardTask, worker: &str) -> String {
+    format!(
+        "You are worker {worker} in a swarm. Several workers work at the same time, in the same folder, on one goal. Do only your task.\n\nGoal:\n{}\n\nYour task ({}): {}\n{}\n\nThe board now:\n{}\n\nUse the `board` tool to read the board again, to leave a short note for the other workers (for example which files you changed or own), or to add a follow-up task that is outside your task. Do not edit a file that a note says another worker owns. End with a short answer: the first line says what you did; then the files you changed and anything left undone.",
+        board.goal,
+        task.id,
+        task.title,
+        task.prompt,
+        board.render()
+    )
+}
+
+fn verifier_prompt(board: &Board, verify: &str) -> String {
+    format!(
+        "You are the verifier of a swarm. Workers did the tasks on the board below for one goal. Check the work; do not fix it and do not change files.\n\nGoal:\n{}\n\nThe board:\n{}\n\nWhat to check:\n{verify}\n\nAnswer in this format. The first line is only PASS or FAIL. For FAIL, then one line for each problem, starting with '- ', each written as a complete job that a worker who does not see this check can do (file, what is wrong, what is expected).",
+        board.goal,
+        board.render()
+    )
+}
+
+/// What a swarm call shares between the scheduler, the workers' `board` tools and the
+/// result: the board, the progress lines, the usage and the verdicts.
+struct Shared {
+    board: Mutex<Board>,
+    progress: Mutex<Vec<String>>,
+    usage: Mutex<Map<String, Value>>,
+    verdicts: Mutex<Vec<Value>>,
+    dropped: Mutex<Vec<String>>,
+    model: Mutex<Option<String>>,
+    on_update: UpdateSink,
+}
+
+impl Shared {
+    fn log(&self, line: String) {
+        let text = {
+            let mut progress = self.progress.lock_ignore_poison();
+            progress.push(line);
+            let start = progress.len().saturating_sub(MAX_PROGRESS_LINES);
+            let shown = progress[start..].join("\n");
+            if start > 0 {
+                format!("[{start} earlier lines]\n{shown}")
+            } else {
+                shown
+            }
+        };
+        let mut counts = Map::new();
+        for task in &self.board.lock_ignore_poison().tasks {
+            let key = task.status.as_str();
+            let n = counts.get(key).and_then(Value::as_u64).unwrap_or(0) + 1;
+            counts.insert(key.into(), json!(n));
+        }
+        (self.on_update)(ToolResult::text(text).with_details(json!({"board": counts})));
+    }
+
+    fn record(&self, outcome: &RunOutcome) {
+        add_usage(&mut self.usage.lock_ignore_poison(), &outcome.usage);
+        let mut model = self.model.lock_ignore_poison();
+        if model.is_none() {
+            model.clone_from(&outcome.model);
+        }
+    }
+}
+
+/// The `board` tool of one worker. It changes only the board in memory.
+struct BoardTool {
+    shared: Arc<Shared>,
+    worker: String,
+}
+
+#[async_trait]
+impl AgentTool for BoardTool {
+    fn name(&self) -> &str {
+        "board"
+    }
+    fn label(&self) -> &str {
+        "Board"
+    }
+    fn description(&self) -> &str {
+        "The swarm's shared task board: read it, leave a short note for the other workers, or add a follow-up task."
+    }
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": BOARD_ACTIONS,
+                    "description": "read: the board now. note: a short note to the other workers. add: a task.",
+                },
+                "text": {"type": ["string", "null"], "description": "For note: the note."},
+                "title": {"type": ["string", "null"], "description": "For add: what the task does."},
+                "prompt": {"type": ["string", "null"], "description": "For add: the complete job."},
+                "depends_on": {
+                    "type": ["array", "null"],
+                    "items": {"type": "string"},
+                    "description": "For add: ids it waits for.",
+                },
+            },
+            "required": ["action"],
+        })
+    }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        BOARD_PARAMS.validate(&args)
+    }
+    async fn execute(
+        &self,
+        _tool_call_id: &str,
+        args: Value,
+        _signal: CancellationToken,
+        _on_update: UpdateSink,
+    ) -> Result<ToolResult, String> {
+        let text_of = |key: &str| {
+            args[key]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+        };
+        let text = match args["action"].as_str().unwrap_or("read") {
+            "read" => self.shared.board.lock_ignore_poison().render(),
+            "note" => match args["text"].as_str().filter(|t| !t.trim().is_empty()) {
+                None => "The note was not added: give `text`.".to_string(),
+                Some(note) => {
+                    let refused = self
+                        .shared
+                        .board
+                        .lock_ignore_poison()
+                        .note(&self.worker, note);
+                    self.shared
+                        .log(format!("{} note: {}", self.worker, first_line(Some(note))));
+                    refused.unwrap_or_else(|| "The note is on the board.".into())
+                }
+            },
+            _ => match (text_of("title"), text_of("prompt")) {
+                (Some(title), Some(_)) => {
+                    let title: String = title.chars().take(120).collect();
+                    let prompt = args["prompt"].as_str().unwrap_or_default();
+                    let added = self.shared.board.lock_ignore_poison().add(
+                        &title,
+                        prompt,
+                        strings(&args["depends_on"]),
+                        &self.worker,
+                        None,
+                    );
+                    match added {
+                        Ok(id) => {
+                            self.shared
+                                .log(format!("{} added {id}: {title}", self.worker));
+                            format!("The task {id} is on the board.")
+                        }
+                        Err(refusal) => refusal,
+                    }
+                }
+                _ => "The task was not added: give `title` and `prompt`.".to_string(),
+            },
+        };
+        Ok(ToolResult::text(text).with_details(json!({})))
+    }
+}
+
+fn worker_definition() -> AgentDefinition {
+    AgentDefinition {
+        name: "swarm-worker".into(),
+        description: String::new(),
+        source: AgentSource::Builtin,
+        tools: None,
+        tier: None,
+        model: None,
+        system_prompt: None,
+        path: None,
+        notes: Vec::new(),
+    }
+}
+
+/// One `swarm` call: the board, the scheduler and the verifier.
+struct SwarmRun {
+    host: Arc<dyn SubagentHost>,
+    shared: Arc<Shared>,
+    settings: SwarmSettings,
+    workers: u32,
+    verify: String,
+}
+
+impl SwarmRun {
+    fn subagent(&self, definition: AgentDefinition, label: String) -> SubagentRun {
+        let (model, stream_fn, api_key) = self.host.session_model();
+        let noop: UpdateSink = Arc::new(|_| {});
+        SubagentRun {
+            host: self.host.clone(),
+            model,
+            stream_fn,
+            api_key,
+            definition,
+            description: label,
+            on_update: noop,
+            on_tool: None,
+            local_tools: Vec::new(),
+            timeout: Some(Duration::from_secs_f64(self.settings.timeout_seconds)),
+        }
+    }
+
+    async fn run_board(&self, signal: &CancellationToken) {
+        let mut running: JoinSet<(String, String, RunOutcome)> = JoinSet::new();
+        let mut names: HashMap<tokio::task::Id, (String, String)> = HashMap::new();
+        loop {
+            let starts: Vec<(String, String, String, String)> = {
+                let mut board = self.shared.board.lock_ignore_poison();
+                board.skip_blocked();
+                let busy: Vec<&String> = names.values().map(|(_, w)| w).collect();
+                let mut free: Vec<String> = (1..=self.workers)
+                    .map(|n| format!("w{n}"))
+                    .filter(|w| !busy.contains(&w))
+                    .collect();
+                let mut picked = Vec::new();
+                for id in board.ready() {
+                    if free.is_empty() {
+                        break;
+                    }
+                    let worker = free.remove(0);
+                    let task = board.get_mut(&id).expect("ready task is on the board");
+                    task.status = Status::Doing;
+                    task.worker = Some(worker.clone());
+                    picked.push((id, worker));
+                }
+                // The prompts after every pick, as in Python (a worker's coroutine reads the
+                // board when it starts): each worker sees the others' tasks as `doing`.
+                picked
+                    .into_iter()
+                    .map(|(id, worker)| {
+                        let task = board.get(&id).expect("picked task is on the board");
+                        let prompt = worker_prompt(&board, task, &worker);
+                        (id, task.title.clone(), worker, prompt)
+                    })
+                    .collect()
+            };
+            for (id, title, worker, prompt) in starts {
+                self.shared.log(format!("{worker} start {id}: {title}"));
+                let mut run =
+                    self.subagent(worker_definition(), format!("swarm {worker}: {title}"));
+                let shared = self.shared.clone();
+                let name = worker.clone();
+                run.on_tool = Some(Arc::new(move |tool: &str, args: &Value| {
+                    if tool != "board" {
+                        shared.log(format!("{name} {}", progress_line(tool, args)));
+                    }
+                }));
+                run.local_tools = vec![Arc::new(BoardTool {
+                    shared: self.shared.clone(),
+                    worker: worker.clone(),
+                }) as ToolRef];
+                let signal = signal.clone();
+                let (task_id, worker_name) = (id.clone(), worker.clone());
+                let handle = running.spawn(async move {
+                    let outcome = run.run(&prompt, false, &signal).await;
+                    (task_id, worker_name, outcome)
+                });
+                names.insert(handle.id(), (id, worker));
+            }
+            let Some(joined) = running.join_next_with_id().await else {
+                return;
+            };
+            let (task_id, worker, outcome) = match joined {
+                Ok((_, (task_id, worker, outcome))) => {
+                    names.retain(|_, (id, _)| *id != task_id);
+                    (task_id, worker, Some(outcome))
+                }
+                Err(error) => {
+                    let Some((task_id, worker)) = names.remove(&error.id()) else {
+                        continue;
+                    };
+                    (task_id, worker, None)
+                }
+            };
+            if let Some(outcome) = &outcome {
+                self.shared.record(outcome);
+            }
+            let status = {
+                let mut board = self.shared.board.lock_ignore_poison();
+                let Some(task) = board.get_mut(&task_id) else {
+                    continue;
+                };
+                match outcome {
+                    Some(outcome) => {
+                        task.usage = outcome.usage.clone();
+                        task.duration_ms = outcome.duration_ms;
+                        match outcome.error {
+                            Some(error) => {
+                                task.status = Status::Failed;
+                                task.error = Some(format!("the worker failed: {error}"));
+                            }
+                            None => {
+                                task.status = Status::Done;
+                                task.result = Some(if outcome.text.is_empty() {
+                                    "(no text)".into()
+                                } else {
+                                    outcome.text
+                                });
+                            }
+                        }
+                    }
+                    None => {
+                        task.status = Status::Failed;
+                        task.error = Some("the worker failed: it stopped".into());
+                    }
+                }
+                task.status
+            };
+            self.shared
+                .log(format!("{worker} {} {task_id}", status.as_str()));
+        }
+    }
+
+    async fn verify(&self, round: u32, signal: &CancellationToken) -> (&'static str, Vec<String>) {
+        self.shared.log(format!("verifier start (round {round})"));
+        let mut definition = worker_definition();
+        definition.tools = Some(VERIFIER_TOOLS.map(String::from).to_vec());
+        let mut run = self.subagent(definition, "swarm verifier".into());
+        let shared = self.shared.clone();
+        run.on_tool = Some(Arc::new(move |tool: &str, args: &Value| {
+            shared.log(format!("verifier {}", progress_line(tool, args)));
+        }));
+        let prompt = verifier_prompt(&self.shared.board.lock_ignore_poison(), &self.verify);
+        let outcome = run.run(&prompt, false, signal).await;
+        self.shared.record(&outcome);
+        let (verdict, findings, text) = match &outcome.error {
+            Some(error) => ("ERROR", Vec::new(), format!("The verifier failed: {error}")),
+            None => {
+                let (verdict, findings) = parse_verdict(&outcome.text);
+                (verdict, findings, outcome.text.clone())
+            }
+        };
+        self.shared.verdicts.lock_ignore_poison().push(json!({
+            "round": round,
+            "verdict": verdict,
+            "findings": findings,
+            "text": text,
+            "usage": outcome.usage,
+            "durationMs": outcome.duration_ms,
+        }));
+        self.shared.log(format!("verifier {verdict}"));
+        (verdict, findings)
+    }
+
+    async fn run(&self, signal: &CancellationToken) {
+        for round in 0..=self.settings.rounds {
+            self.run_board(signal).await;
+            let (verdict, findings) = self.verify(round, signal).await;
+            if verdict != "FAIL" || findings.is_empty() || round == self.settings.rounds {
+                return;
+            }
+            let mut added = 0;
+            {
+                let mut board = self.shared.board.lock_ignore_poison();
+                let mut dropped = self.shared.dropped.lock_ignore_poison();
+                for (index, finding) in findings.iter().take(MAX_FINDINGS_PER_ROUND).enumerate() {
+                    let index = index + 1;
+                    let mut title: String = first_line(Some(finding)).chars().take(120).collect();
+                    if title.is_empty() {
+                        title = format!("fix {index}");
+                    }
+                    match board.add(
+                        &title,
+                        finding,
+                        Vec::new(),
+                        "verifier",
+                        Some(format!("fix{}-{index}", round + 1)),
+                    ) {
+                        Ok(_) => added += 1,
+                        Err(_) => dropped.push(finding.clone()),
+                    }
+                }
+                dropped.extend(findings.iter().skip(MAX_FINDINGS_PER_ROUND).cloned());
+            }
+            if added == 0 {
+                return;
+            }
+        }
+    }
+
+    fn result_text(&self) -> String {
+        let board = self.shared.board.lock_ignore_poison();
+        let verdicts = self.shared.verdicts.lock_ignore_poison();
+        let last = verdicts.last();
+        let verdict = last.and_then(|v| v["verdict"].as_str()).unwrap_or("NONE");
+        let mut parts = vec![
+            format!(
+                "Swarm finished. Verifier: {verdict} (after {} check(s)).",
+                verdicts.len()
+            ),
+            String::new(),
+            "Board:".to_string(),
+            board.render(),
+        ];
+        for task in &board.tasks {
+            if task.status == Status::Done
+                && let Some(result) = &task.result
+            {
+                parts.push(String::new());
+                parts.push(format!(
+                    "Result of {} ({}):",
+                    task.id,
+                    task.worker.as_deref().unwrap_or_default()
+                ));
+                parts.push(result.trim().to_string());
+            }
+        }
+        if let Some(last) = last {
+            parts.push(String::new());
+            parts.push("Last verifier answer:".into());
+            parts.push(last["text"].as_str().unwrap_or_default().trim().to_string());
+        }
+        let dropped = self.shared.dropped.lock_ignore_poison();
+        if !dropped.is_empty() {
+            parts.push(String::new());
+            parts.push("Findings that did not fit on the board:".into());
+            parts.extend(dropped.iter().map(|f| format!("- {f}")));
+        }
+        parts.join("\n")
+    }
+
+    fn details(&self, duration_ms: u64) -> Value {
+        let board = self.shared.board.lock_ignore_poison();
+        let usage = self.shared.usage.lock_ignore_poison().clone();
+        let tokens = usage.get("input").and_then(Value::as_u64).unwrap_or(0)
+            + usage.get("output").and_then(Value::as_u64).unwrap_or(0);
+        let tasks: Vec<Value> = board
+            .tasks
+            .iter()
+            .map(|t| {
+                json!({
+                    "id": t.id,
+                    "title": t.title,
+                    "status": t.status.as_str(),
+                    "worker": t.worker,
+                    "origin": t.origin,
+                    "durationMs": t.duration_ms,
+                    "usage": t.usage,
+                })
+            })
+            .collect();
+        let verdicts: Vec<Value> = self
+            .shared
+            .verdicts
+            .lock_ignore_poison()
+            .iter()
+            .map(|v| {
+                let mut v = v.clone();
+                if let Some(map) = v.as_object_mut() {
+                    map.remove("text");
+                }
+                v
+            })
+            .collect();
+        let goal: String = board.goal.chars().take(200).collect();
+        json!({
+            "goal": goal,
+            "workers": self.workers,
+            "model": *self.shared.model.lock_ignore_poison(),
+            "tasks": tasks,
+            "notes": board.notes.len(),
+            "verdicts": verdicts,
+            "usage": usage,
+            "tokensUsed": tokens,
+            "durationMs": duration_ms,
+        })
+    }
+}
+
+fn refusal(text: impl Into<String>) -> ToolResult {
+    ToolResult::text(text).with_details(json!({"refused": true}))
+}
+
+/// The `swarm` tool of one turn (register it only with `[swarm] enabled`).
+pub struct SwarmTool {
+    host: Arc<dyn SubagentHost>,
+    settings: SwarmSettings,
+}
+
+impl SwarmTool {
+    pub fn new(host: Arc<dyn SubagentHost>, settings: SwarmSettings) -> Self {
+        Self { host, settings }
+    }
+}
+
+#[async_trait]
+impl AgentTool for SwarmTool {
+    fn name(&self) -> &str {
+        NAME
+    }
+    fn label(&self) -> &str {
+        "Swarm"
+    }
+    fn description(&self) -> &str {
+        "Run a job as a team: parallel workers do the tasks of a shared board, then a verifier checks the work. Returns the board and the verifier's verdict."
+    }
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "goal": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The whole job. Workers do not see this conversation, so give every fact, path and constraint they need.",
+                },
+                "tasks": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": MAX_PLAN_TASKS,
+                    "description": format!("The first board: 1 to {MAX_PLAN_TASKS} tasks."),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$",
+                                "description": "A short name, unique on the board.",
+                            },
+                            "title": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 120,
+                                "description": "What the task does.",
+                            },
+                            "prompt": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "The complete job of this task: files, constraints, what the answer contains.",
+                            },
+                            "depends_on": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Ids of tasks that must be done before this one.",
+                            },
+                        },
+                        "required": ["id", "title", "prompt"],
+                    },
+                },
+                "verify": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "What the verifier must check when the tasks are done, and how.",
+                },
+                "workers": {
+                    "type": ["integer", "null"],
+                    "minimum": 1,
+                    "maximum": MAX_WORKERS,
+                    "description": format!("Workers at the same time (1 to {MAX_WORKERS}). Leave it out for the default."),
+                },
+            },
+            "required": ["goal", "tasks", "verify"],
+        })
+    }
+    fn validate_arguments(&self, args: Value) -> Result<Value, String> {
+        SWARM_PARAMS.validate(&args)
+    }
+    async fn execute(
+        &self,
+        _tool_call_id: &str,
+        args: Value,
+        signal: CancellationToken,
+        on_update: UpdateSink,
+    ) -> Result<ToolResult, String> {
+        let specs = specs_of(&args["tasks"]);
+        if specs.is_empty() || specs.len() > MAX_PLAN_TASKS {
+            return Ok(refusal(format!(
+                "The swarm was not run: the first board must have 1 to {MAX_PLAN_TASKS} tasks."
+            )));
+        }
+        if let Some(bad) = specs.iter().find(|s| !ID_RE.is_match(&s.id)) {
+            return Ok(refusal(format!(
+                "The swarm was not run: the task id {:?} must be 1 to 40 letters, digits, '_' or '-', starting with a letter or digit.",
+                bad.id
+            )));
+        }
+        if let Some(text) = plan_refusal(&specs) {
+            return Ok(refusal(text));
+        }
+        if signal.is_cancelled() {
+            return Ok(
+                ToolResult::text("The swarm was cancelled before it started.")
+                    .with_details(json!({"cancelled": true})),
+            );
+        }
+        let mut board = Board {
+            goal: args["goal"].as_str().unwrap_or_default().to_string(),
+            ..Board::default()
+        };
+        for spec in &specs {
+            let _ = board.add(
+                &spec.title,
+                &spec.prompt,
+                Vec::new(),
+                "plan",
+                Some(spec.id.clone()),
+            );
+        }
+        for spec in &specs {
+            if let Some(task) = board.get_mut(&spec.id) {
+                task.depends_on.clone_from(&spec.depends_on);
+            }
+        }
+        let workers = args["workers"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(self.settings.workers);
+        let run = SwarmRun {
+            host: self.host.clone(),
+            shared: Arc::new(Shared {
+                board: Mutex::new(board),
+                progress: Mutex::new(Vec::new()),
+                usage: Mutex::new(Map::new()),
+                verdicts: Mutex::new(Vec::new()),
+                dropped: Mutex::new(Vec::new()),
+                model: Mutex::new(None),
+                on_update,
+            }),
+            settings: self.settings.clone(),
+            workers,
+            verify: args["verify"].as_str().unwrap_or_default().to_string(),
+        };
+        let start = Instant::now();
+        let elapsed = || u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        // A cancel drops the run: its `JoinSet` aborts every worker, and each worker's loop
+        // stops on the same signal.
+        tokio::select! {
+            () = signal.cancelled() => {
+                let mut details = run.details(elapsed());
+                if let Some(map) = details.as_object_mut() {
+                    map.insert("cancelled".into(), json!(true));
+                }
+                return Ok(ToolResult::text("The swarm was cancelled; every worker stopped.")
+                    .with_details(details));
+            }
+            () = run.run(&signal) => {}
+        }
+        let mut details = run.details(elapsed());
+        let (text, truncation) = crate::task::cut(&run.result_text());
+        if let (Some(truncation), Some(map)) = (truncation, details.as_object_mut()) {
+            map.insert("truncation".into(), truncation);
+        }
+        Ok(ToolResult::text(text).with_details(details))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(id: &str, deps: &[&str]) -> TaskSpec {
+        TaskSpec {
+            id: id.into(),
+            title: "t".into(),
+            prompt: "p".into(),
+            depends_on: deps.iter().map(|d| d.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_bad_plan_is_refused() {
+        let repeated = plan_refusal(&[spec("t1", &[]), spec("t1", &[])]).unwrap();
+        assert!(repeated.contains("more than once"), "{repeated}");
+        let unknown = plan_refusal(&[spec("t1", &["t9"])]).unwrap();
+        assert!(unknown.contains("not on the board"), "{unknown}");
+        let circle = plan_refusal(&[spec("t1", &["t2"]), spec("t2", &["t1"])]).unwrap();
+        assert!(circle.contains("circle"), "{circle}");
+        assert!(plan_refusal(&[spec("t2", &["t1"]), spec("t1", &[])]).is_none());
+    }
+
+    #[test]
+    fn verdicts_parse_as_in_python() {
+        assert_eq!(parse_verdict("PASS\nall good"), ("PASS", vec![]));
+        assert_eq!(
+            parse_verdict("**FAIL**\n- a\n2. b\nnot a finding"),
+            ("FAIL", vec!["a".to_string(), "b".to_string()])
+        );
+        assert_eq!(parse_verdict("The work looks fine."), ("UNCLEAR", vec![]));
+        assert_eq!(parse_verdict(""), ("UNCLEAR", vec![]));
+    }
+
+    #[test]
+    fn a_failed_task_skips_the_tasks_that_wait_for_it() {
+        let mut board = Board::default();
+        board
+            .add("a", "p", vec![], "plan", Some("t1".into()))
+            .unwrap();
+        board
+            .add("b", "p", vec!["t1".into()], "plan", Some("t2".into()))
+            .unwrap();
+        board
+            .add("c", "p", vec!["t2".into()], "plan", Some("t3".into()))
+            .unwrap();
+        assert_eq!(board.ready(), ["t1"]);
+        board.get_mut("t1").unwrap().status = Status::Failed;
+        board.skip_blocked();
+        assert_eq!(board.get("t2").unwrap().status, Status::Skipped);
+        assert_eq!(board.get("t3").unwrap().status, Status::Skipped);
+    }
+
+    #[test]
+    fn the_board_has_limits() {
+        let mut board = Board::default();
+        for n in 0..MAX_BOARD_TASKS {
+            board.add("t", "p", vec![], "plan", None).unwrap();
+            assert_eq!(board.tasks[n].id, format!("a{}", n + 1));
+        }
+        assert!(
+            board
+                .add("t", "p", vec![], "plan", None)
+                .unwrap_err()
+                .contains("full")
+        );
+        for _ in 0..MAX_NOTES {
+            assert!(board.note("w1", "x").is_none());
+        }
+        assert!(board.note("w1", "x").unwrap().contains("limit"));
+    }
+
+    #[test]
+    fn usage_adds_up() {
+        let mut total = Map::new();
+        add_usage(
+            &mut total,
+            &json!({"input": 20, "output": 7, "costTotal": 0.5}),
+        );
+        add_usage(
+            &mut total,
+            &json!({"input": 20, "output": 7, "costTotal": 0.25}),
+        );
+        assert_eq!(total["input"], json!(40));
+        assert_eq!(total["output"], json!(14));
+        assert_eq!(total["costTotal"], json!(0.75));
+    }
+}

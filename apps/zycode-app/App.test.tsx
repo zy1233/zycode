@@ -132,6 +132,8 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
           { timeout: 10000 },
         );
         expect(app.shows("id:rm3-trust-guard")).toBe(false);
+        // A patch of one file still shows its file header (the DiffView hides it unless the app draws it).
+        expect(app.shows("id:ade-diff-file-header-0")).toBe(true);
 
         // Once trusted, selecting always-approve MUST require explicit modal confirmation:
         // cancelling the dialog leaves mode at `ask`, confirming switches to `always-approve`.
@@ -748,6 +750,64 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
       }
     },
     30000,
+  );
+});
+
+describe("Chat timeline follows its tail", () => {
+  test(
+    "the newest reply stays in view as the conversation outgrows the window",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        await app.waitUntil(
+          () => app.texts().some((t) => t.startsWith("status=idle |")),
+          { timeout: 10000 },
+        );
+
+        // Each turn adds two cards of several lines: ten turns are far taller than the 860 pt window.
+        const filler = "lorem ipsum dolor sit amet ".repeat(12).trim();
+        const turns = 10;
+        for (let i = 1; i <= turns; i++) {
+          const prompt = `turn-${i} ${filler}`;
+          await app.type("id:chat-composer", prompt);
+          await app.press("id:chat-send-btn");
+          await app.waitUntil(
+            () => app.texts().some((t) => t.includes(`mock-echo: turn-${i} `)),
+            { timeout: 10000 },
+          );
+          await app.waitUntil(
+            () => app.texts().some((t) => t.startsWith("status=idle |")),
+            { timeout: 5000 },
+          );
+        }
+
+        // The last reply is laid out inside the timeline, not cut by its edge. Before the fix the
+        // list stayed where it was and the newest cards sat below the window.
+        const timeline = app.layout("id:chat-timeline");
+        const lastReply = app.layout(`text:mock-echo: turn-${turns} ${filler}`);
+        expect(timeline).not.toBeNull();
+        expect(lastReply).not.toBeNull();
+        expect(lastReply!.clipped).toBe(false);
+        expect(lastReply!.y + lastReply!.height).toBeLessThanOrEqual(
+          timeline!.y + timeline!.height,
+        );
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    90000,
   );
 });
 

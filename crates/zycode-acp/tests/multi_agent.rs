@@ -252,3 +252,170 @@ async fn the_advisor_sees_the_conversation_as_text_and_the_turn_limit_holds() {
         "{joined}"
     );
 }
+
+#[tokio::test]
+async fn swarm_and_task_follow_the_config() {
+    // Off by default: `task` is offered, `swarm` is not.
+    let (_client, _home, requests) = run_prompt(vec![text_reply("hello")], "").await;
+    let names = tool_names(&requests.lock().unwrap()[0]);
+    assert!(names.contains(&"task".to_string()) && !names.contains(&"swarm".to_string()));
+
+    // The swarm row of the comparison: no `task`, `swarm` on, and the `prefer` line.
+    let (_client, _home, requests) = run_prompt(
+        vec![text_reply("hello")],
+        "[task]\nenabled = false\n[swarm]\nenabled = true\nprefer = true\n",
+    )
+    .await;
+    let request = requests.lock().unwrap()[0].clone();
+    let names = tool_names(&request);
+    assert!(names.contains(&"swarm".to_string()) && !names.contains(&"task".to_string()));
+    let system = request["messages"][0]["content"].to_string();
+    assert!(
+        system.contains("The `swarm` tool runs a job as a team"),
+        "{system}"
+    );
+    assert!(system.contains("Use the `swarm` tool for any job that needs more than one step"));
+}
+
+#[tokio::test]
+async fn a_swarm_runs_its_board_and_a_fix_round() {
+    let swarm_args = json!({
+        "goal": "Make the note.",
+        "tasks": [
+            {"id": "t1", "title": "write the note", "prompt": "Write note.txt with hi."},
+            {"id": "t2", "title": "check the note", "prompt": "Read note.txt.", "depends_on": ["t1"]},
+        ],
+        "verify": "note.txt holds hi.",
+        "workers": 1,
+    });
+    let (client, home, requests) = run_prompt(
+        vec![
+            tool_calls(&[("swarm", swarm_args)]),
+            tool_calls(&[("board", json!({"action": "note", "text": "I own note.txt"}))]),
+            write_call("note.txt", "hi\n"),
+            text_reply("Wrote note.txt."),
+            text_reply("Checked note.txt."),
+            text_reply("FAIL\n- note.txt: add a second line"),
+            text_reply("Added the line."),
+            text_reply("PASS"),
+            text_reply("done"),
+        ],
+        "[swarm]\nenabled = true\n",
+    )
+    .await;
+    let work = dunce::canonicalize(home.path().join("work")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(work.join("note.txt")).unwrap(),
+        "hi\n"
+    );
+    // The session asks about `swarm` and about the worker's `write`; not about `board`.
+    let asked = questions(&client);
+    let titles: Vec<&str> = asked.iter().filter_map(|q| q["title"].as_str()).collect();
+    assert_eq!(titles.len(), 2, "{titles:?}");
+    assert_eq!(titles[0], "swarm");
+    assert!(
+        titles[1].starts_with("write (workflow sub-agent in"),
+        "{titles:?}"
+    );
+
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 9);
+    // A worker has the coding tools and `board`, and no `task` or `swarm`.
+    assert_eq!(
+        tool_names(&requests[1]),
+        [
+            "read", "bash", "edit", "write", "grep", "find", "ls", "board"
+        ]
+    );
+    let t1 = requests[1]["messages"][1].to_string();
+    assert!(t1.contains("Your task (t1): write the note"), "{t1}");
+    // t2 waited for t1 and sees its result and the note.
+    let t2 = requests[4]["messages"][1].to_string();
+    assert!(t2.contains("Your task (t2): check the note"), "{t2}");
+    assert!(
+        t2.contains("[done] t1: write the note [w1] -> Wrote note.txt."),
+        "{t2}"
+    );
+    assert!(t2.contains("- w1: I own note.txt"), "{t2}");
+    // The verifier reads and runs commands only.
+    assert_eq!(
+        tool_names(&requests[5]),
+        ["read", "bash", "grep", "find", "ls"]
+    );
+    assert!(
+        requests[5]["messages"][1]
+            .to_string()
+            .contains("You are the verifier of a swarm.")
+    );
+    // The finding became the task fix1-1.
+    let fix = requests[6]["messages"][1].to_string();
+    assert!(
+        fix.contains("Your task (fix1-1): note.txt: add a second line"),
+        "{fix}"
+    );
+
+    let result = requests[8]["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(result["role"], "tool");
+    let text = result.to_string();
+    assert!(
+        text.contains("Swarm finished. Verifier: PASS (after 2 check(s))."),
+        "{text}"
+    );
+    assert!(text.contains("Result of t2 (w1):"), "{text}");
+    let last = client.updates("tool_call_update").pop().unwrap();
+    assert_eq!(last["status"], "completed");
+    assert!(
+        last.to_string().contains("verifier PASS") || last.to_string().contains("Swarm finished"),
+        "{last}"
+    );
+}
+
+#[tokio::test]
+async fn two_workers_take_two_free_tasks() {
+    let swarm_args = json!({
+        "goal": "Two notes.",
+        "tasks": [
+            {"id": "a", "title": "note a", "prompt": "Answer a."},
+            {"id": "b", "title": "note b", "prompt": "Answer b."},
+        ],
+        "verify": "Both answered.",
+    });
+    let (_client, _home, requests) = run_prompt(
+        vec![
+            tool_calls(&[("swarm", swarm_args)]),
+            text_reply("Done one."),
+            text_reply("Done two."),
+            text_reply("PASS"),
+            text_reply("done"),
+        ],
+        "[swarm]\nenabled = true\nworkers = 2\n",
+    )
+    .await;
+    let requests = requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 5);
+    // Both workers start from a board where neither task is done yet: they ran together.
+    let mut started: Vec<String> = Vec::new();
+    for request in &requests[1..3] {
+        let prompt = request["messages"][1].to_string();
+        assert!(!prompt.contains("[done]"), "{prompt}");
+        assert!(
+            prompt.contains("[doing] a: note a [w1]") && prompt.contains("[doing] b: note b [w2]"),
+            "{prompt}"
+        );
+        let worker = if prompt.contains("You are worker w1") {
+            "w1"
+        } else {
+            "w2"
+        };
+        started.push(worker.to_string());
+    }
+    started.sort();
+    assert_eq!(started, ["w1", "w2"]);
+    let result = requests[4]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(result.contains("Verifier: PASS"), "{result}");
+}

@@ -1,5 +1,12 @@
 import { effect, Scroll, signal, Text, View } from "nsh";
-import { Button, type DiffAnnotation, DiffView, type DiffViewRef, Input } from "nsh/base";
+import {
+  Button,
+  type DiffAnnotation,
+  type DiffFile,
+  DiffView,
+  type DiffViewRef,
+  Input,
+} from "nsh/base";
 import { t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
@@ -299,6 +306,8 @@ export function DiffWorkbench(props: { store: AdeStore }) {
               </Text>
             </Button>
             <Input
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="ade-diff-commit-input"
               accessibilityLabel={t("diff.commitA11y")}
               value={commitMessage()}
@@ -341,6 +350,8 @@ export function DiffWorkbench(props: { store: AdeStore }) {
               <Text class="text-xs font-semibold text-foreground">{t("diff.prHeading")}</Text>
               <View class="flex-row flex-wrap gap-2">
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="ade-pr-title-input"
                   value={prTitle()}
                   placeholder={t("diff.prTitlePlaceholder")}
@@ -348,6 +359,8 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                   class="flex-1 min-w-48 rounded border border-input bg-card px-2.5 py-1 text-xs text-foreground"
                 />
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="ade-pr-base-input"
                   value={prBase()}
                   placeholder={t("diff.prBasePlaceholder")}
@@ -356,6 +369,8 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                 />
               </View>
               <Input
+                autoCapitalize="none"
+                autoCorrect={false}
                 testID="ade-pr-body-input"
                 value={prBody()}
                 placeholder={t("diff.prBodyPlaceholder")}
@@ -509,6 +524,24 @@ export function DiffWorkbench(props: { store: AdeStore }) {
               </View>
             );
           }}
+          renderFileHeader={(file: DiffFile) => (
+            <Button
+              testID={`ade-diff-file-header-${file.index}`}
+              onPress={() => diffRef?.toggleFile(file.path)}
+              class="flex-row items-center gap-2 border-b border-border bg-muted px-3 py-1"
+            >
+              <AppIcon
+                name={file.collapsed ? "chevron-right" : "chevron-down"}
+                size={12}
+                class="tint-muted-foreground"
+              />
+              <Text class="flex-1 min-w-0 line-clamp-1 text-xs font-semibold text-foreground">
+                {file.path}
+              </Text>
+              <Text class="text-xs font-medium text-emerald-600">{`+${file.added}`}</Text>
+              <Text class="text-xs font-medium text-destructive">{`−${file.deleted}`}</Text>
+            </Button>
+          )}
           onStatsChange={({ stats: s }) => {
             stats.set({ added: s.added, deleted: s.deleted, hunks: s.hunks });
           }}
