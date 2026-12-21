@@ -179,11 +179,40 @@ With one trial for each cell, these differences can be noise. They say nothing a
 
 **Auto-compaction.** In pilot 4, `Auto-compaction failed` was in the log 26 to 41 times in each trial, with the cause "Missing credentials": the summary request did not carry the key of `api_key_env` (fixed in PR #246). In pilot 5 there were none. The window of model B is large, so compaction may not have started; this is not a proof of the fix.
 
+**Pilot 6 (model B, the mode `swarm-forced`, the same task).** Three trials of `single` and three of `swarm-forced`. The first `single` trial is the one of pilot 5 (the code of `single` did not change).
+
+| | `single` | `swarm-forced` |
+|---|---|---|
+| Passed the verifier | 0 of 3 | **3 of 3** |
+| Tests that must pass after the fix (72) | 68, 70, 70 | 72, 72, 72 |
+| Tests that passed before (1286) | all | all |
+| Parent turns | 61, 61, 61 (the cap of 60 was reached) | 60, 49, 60 (every trial ended with `end_turn`) |
+| Time, mean | 470 s | 1447 s (931, 1400, 2011) |
+| Estimated cost, mean (price list of model B) | $0.074 | $0.157 (parent $0.054, `swarm` $0.103) |
+
+The cost is 2.1 times and the time 3.1 times that of `single`. The estimate is from token counts and the price list; the script's own cost column is 0 because no price is set.
+
+What the sessions show:
+
+- **The calls.** Each trial called `swarm` once with success. Each had 4 tasks. In trials 1 and 2 no task had a dependency, and 3 workers ran at the same time. In trial 3 three tasks were independent and the fourth (tests) depended on them (`workers = 4`). No two workers wrote the same file: each task named its own files, and the changed files each belonged to one task. The permission gate stopped no call. The verifier answered PASS in round 0 in trials 1 and 2. In trial 3 it answered FAIL in round 0, added 3 fix tasks, and answered PASS in round 1. The `swarm` calls took 468 s, 497 s and 1238 s, and the sub-agents used 10.5M, 11.5M and 6.8M tokens (the parent used 4 to 6M).
+- **What `single` did not do.** In all three `single` trials no edit touched the SCXML or the diagram files: the 60 turns went to the core and the engines. The two SCXML tests failed in all three `single` trials (the first trial also failed two async tests). In `swarm-forced` the SCXML and the diagram parts were separate tasks, and workers finished them in 24 to 145 seconds.
+- **The parent did much work after `swarm`.** It found faults that the workers left: a `KeyError` in the parser for a `<data>` element without an id (trial 1), a compound state that declares shallow and deep history (trial 2), and, in trial 3, about 40 turns to simplify over-defensive worker code and to raise the branch coverage of the new module to 100%. So a pass is not the work of the workers alone.
+- **The fix round does not explain the result.** Only one trial of three used it. The sessions hold no measure of the context of the workers, so this record does not say that clean contexts helped.
+
+Limits: one task, one model, three trials for each mode. The task text of the two modes differs by one sentence. The result says that, when the model uses `swarm`, a 0 of 3 became a 3 of 3 on this task. It does not say how big the effect is, nor that it holds for other tasks or models.
+
+**Faults seen in pilot 6** (no code changed for them):
+
+- **`tasks` as a string.** In 2 of 3 `swarm-forced` trials the first call was refused: `1 validation error for SwarmParams / tasks / Input should be a valid list`, because the model sent the list as a JSON string. The model sent a real list in the second call. The cost is one turn. The user decided not to change this now (S3 in section 9).
+- **A timed-out worker can leave its process.** In trial 3 one worker ran 900.0 s and was marked `failed: timeout`, so the per-worker limit works. The endless loop in its test script (the library loops on eventless transitions) kept running in the container at 100% CPU until the trial ended. The evaluation script ends only the `docker exec` client of a timed-out command, so what the command started in the container goes on; `scripts/run_eval.py` does the same. The bash tool of the agent kills the process group of a cancelled command (`kill_process_tree`), but a run without `docker exec` was not tried here.
+- **`timeout_seconds` is for one run of one worker, not for the whole call.** A call with a chain of dependencies can take longer than 900 s (trial 3: 1238 s).
+
 **What this means.**
 
 - The `prefer` text alone did not make two models call `swarm` on a hard task. This comes from one task and two models. It is not a measurement of `swarm`.
 - The `swarm` column of a comparison therefore measures one agent whenever the model does not call the tool. The report shows `swarm calls` for this reason: read it before the pass rates.
-- Whether a swarm helps when it is used is not known yet. The mode `swarm-forced` (section 6) asks for the tool in the task text, so that the next run measures that. The next run uses more trials for each mode, because one trial cannot separate a difference from noise.
+- When the model does use `swarm` (the mode `swarm-forced`), it passed this task three times of three, where `single` passed none, for about twice the cost. So the open problem of version 1 is more that models do not call the tool by themselves than that the tool does not help. How to make a model call `swarm` on a job like this is not decided.
+- The next run, on more tasks and more trials, is needed before any rate is quoted. One task cannot show that `swarm` helps in general.
 
 ## 7. Not in version 1
 
@@ -203,5 +232,7 @@ With one trial for each cell, these differences can be noise. They say nothing a
 | # | Question | Answer |
 |---|---|---|
 | S1 | Python first, or Python and `pi-rust` together | **Python first** (the user, 2026-12-21). After the merge of PR #240 the user asked for the `pi-rust` version too (2026-12-21) |
+| S2 | A mode that asks for `swarm` in the task text, to measure a swarm on a task where the model does not call it | **Yes** (the user, 2026-12-21): `swarm-forced` in `scripts/frontier_acp_eval.py`, section 6 |
+| S3 | `swarm` accepts `tasks` as a JSON string and parses it (2 of 3 forced trials lost a turn to the refusal) | **No change now** (the user, 2026-12-21); the fault is in section 6.2 |
 
 Choices that the author made and the user did not (easy to change): the defaults (3 workers, 2 rounds, 900 s per run, 12 tasks in the first board, 20 on the board, 6 findings per round), the verifier's tools, and that `board` calls skip the permission check.
