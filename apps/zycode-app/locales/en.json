@@ -822,5 +822,24 @@
       "description": "In always-approve mode, shell commands, file writes, and file edits execute automatically without asking for confirmation in this session. Only enable this in a trusted workspace.",
       "confirm": "Enable Always-Approve"
     }
+  },
+  "states": {
+    "session": {
+      "idle": "idle",
+      "busy": "busy",
+      "aborting": "aborting"
+    },
+    "tool": {
+      "pending": "pending",
+      "in_progress": "in progress",
+      "running": "running",
+      "completed": "completed",
+      "failed": "failed"
+    },
+    "mode": {
+      "ask": "ask",
+      "auto": "auto",
+      "always-approve": "always-approve"
+    }
   }
 }

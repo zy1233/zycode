@@ -14,7 +14,7 @@ import {
   type MenuItem,
 } from "nsh/desktop";
 import { pathTail } from "./historyGroups";
-import { type LocalePref, t } from "./i18n";
+import { type LocalePref, stateLabel, t } from "./i18n";
 import type { AdeStore } from "./store";
 
 export interface DesktopActions {
@@ -696,6 +696,9 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
     const h = home();
     if (!h) return t("statusbar.homeUnresolved");
     if (h.source === "legacy_pi_python") return t("statusbar.homeLegacy");
+    if (h.source === "override" || h.source === "ZYCODE_HOME" || h.source === "PI_HOME") {
+      return h.read_path;
+    }
     if (h.dual_home_notice) return t("statusbar.homeDual");
     return t("statusbar.homeDefault");
   };
@@ -711,7 +714,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
   const modeLabel = () => {
     const m = snap()?.session_meta.permission_mode ?? cfg()?.permission ?? "ask";
     const th = snap()?.session_meta.thinking_level ?? cfg()?.thinking_level ?? "off";
-    return t("statusbar.modeLabel", { mode: m, thinking: th });
+    return t("statusbar.modeLabel", { mode: stateLabel("mode", m), thinking: th });
   };
 
   return (
@@ -1078,6 +1081,8 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         </View>
 
         <Input
+          autoCapitalize="none"
+          autoCorrect={false}
           testID="command-palette-input"
           accessibilityLabel={t("palette.searchA11y")}
           autoFocus

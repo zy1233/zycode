@@ -708,6 +708,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.provider")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-provider-input"
                     value={primaryProvider()}
                     placeholder={t("settings.models.providerPlaceholder")}
@@ -720,6 +722,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.primaryModelId")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-model-input"
                     value={primaryModelId()}
                     placeholder={t("settings.models.primaryModelPlaceholder")}
@@ -734,6 +738,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.apiKeyEnvVar")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-env-input"
                     value={primaryKeyEnv()}
                     placeholder="API_KEY_ENV"
@@ -746,6 +752,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.contextWindow")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-window-input"
                     value={primaryWindow()}
                     placeholder="context_window"
@@ -758,6 +766,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.streamTimeout")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-timeout-input"
                     value={primaryTimeout()}
                     placeholder={t("settings.models.streamTimeoutPlaceholder")}
@@ -775,6 +785,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 </Text>
                 <View class="flex-row flex-wrap items-center gap-2">
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-baseurl-input"
                     value={primaryBaseUrl()}
                     placeholder={t("settings.models.baseUrlPlaceholder")}
@@ -830,6 +842,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.extraModelId")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-id-input"
                       value={extraModelId()}
                       placeholder={t("settings.models.extraModelPlaceholder")}
@@ -842,6 +856,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.provider")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-provider-input"
                       value={extraModelProvider()}
                       placeholder={t("settings.models.extraProviderPlaceholder")}
@@ -854,6 +870,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.apiKeyEnvVar")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-env-input"
                       value={extraModelKeyEnv()}
                       placeholder={t("settings.models.extraEnvPlaceholder")}
@@ -868,6 +886,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.baseUrl")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-baseurl-input"
                       value={extraModelBaseUrl()}
                       placeholder={t("settings.models.baseUrlPlaceholder")}
@@ -880,6 +900,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.chunkTimeout")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-timeout-input"
                       value={extraModelTimeout()}
                       placeholder={t("settings.models.chunkTimeoutPlaceholder")}
@@ -940,6 +962,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.envVarName")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-secret-env-input"
                       value={secretEnvName()}
                       placeholder={t("settings.models.envVarPlaceholder")}
@@ -952,6 +976,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.secretValue")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-secret-val-input"
                       value={secretEnvValue()}
                       masked
@@ -1032,6 +1058,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.mcp.serverName")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-mcp-name-input"
                     value={mcpName()}
                     placeholder={t("settings.mcp.serverNamePlaceholder")}
@@ -1075,6 +1103,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       : t("settings.mcp.endpointUrl")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-mcp-target-input"
                     value={mcpTarget()}
                     placeholder={
@@ -1094,6 +1124,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.mcp.args")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-mcp-args-input"
                       value={mcpArgs()}
                       placeholder={t("settings.mcp.argsPlaceholder")}
@@ -1148,6 +1180,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
 
             <View class="flex-row flex-wrap gap-2">
               <Input
+                autoCapitalize="none"
+                autoCorrect={false}
                 testID="settings-skills-paths-input"
                 value={skillsPathsDraft()}
                 placeholder={t("settings.skills.pathsPlaceholder")}
@@ -1303,6 +1337,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   {t("settings.cu.maxShots")}
                 </Text>
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="settings-cu-max-shots-input"
                   accessibilityLabel={t("settings.cu.maxShotsA11y")}
                   value={cuMaxScreenshots()}
@@ -1336,6 +1372,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.cu.manifestPath")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-cu-manifest-input"
                     accessibilityLabel={t("settings.cu.manifestA11y")}
                     value={cuManifest()}
@@ -1380,6 +1418,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.cu.commandPath")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-cu-command-input"
                       accessibilityLabel={t("settings.cu.commandPathA11y")}
                       value={cuCommand()}
@@ -1394,6 +1434,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.cu.socket")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-cu-socket-input"
                       accessibilityLabel={t("settings.cu.socketA11y")}
                       value={cuSocket()}
@@ -1473,6 +1515,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                         {t("settings.cu.startupTimeout")}
                       </Text>
                       <Input
+                        autoCapitalize="none"
+                        autoCorrect={false}
                         testID="settings-cu-startup-timeout-input"
                         accessibilityLabel={t("settings.cu.startupTimeoutA11y")}
                         value={cuStartupTimeout()}
@@ -1486,6 +1530,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                         {t("settings.cu.callTimeout")}
                       </Text>
                       <Input
+                        autoCapitalize="none"
+                        autoCorrect={false}
                         testID="settings-cu-call-timeout-input"
                         accessibilityLabel={t("settings.cu.callTimeoutA11y")}
                         value={cuCallTimeout()}
@@ -1619,6 +1665,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <View class="flex-row flex-wrap items-center gap-2">
                 <Text class="text-xs text-foreground">{t("settings.daemon.idleTimeout")}</Text>
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="settings-daemon-idle-input"
                   value={daemonIdleDraft()}
                   placeholder="1800"

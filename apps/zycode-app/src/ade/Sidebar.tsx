@@ -1,7 +1,7 @@
 import { appInfo, Scroll, signal, Storage, Text, View } from "nsh";
 import { Button, Collapsible, Input } from "nsh/base";
 import { groupHistoryByWorkspace, pathTail, relativeSubpath } from "./historyGroups";
-import { t } from "./i18n";
+import { stateLabel, t } from "./i18n";
 import type { AdeStore } from "./store";
 import type { AdeTab } from "./types";
 
@@ -254,6 +254,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
         {/* Session & History Search */}
         <View class="px-1">
           <Input
+            autoCapitalize="none"
+            autoCorrect={false}
             testID="sidebar-search-input"
             accessibilityLabel={t("sidebar.search.ariaLabel")}
             value={searchQuery()}
@@ -367,8 +369,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       {t("sidebar.sessions.meta", {
                         ws: wsLabel(),
                         wt: sess.worktree_path ? " [wt]" : "",
-                        status: sess.status,
-                        mode: sess.permission_mode,
+                        status: stateLabel("session", sess.status),
+                        mode: stateLabel("mode", sess.permission_mode),
                       })}
                     </Text>
                   </Button>
@@ -395,6 +397,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             content={
               <View class="flex-row gap-1.5 px-1 pt-0.5">
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="ws-path-input"
                   accessibilityLabel={t("sidebar.workspaces.pathA11y")}
                   value={newWsPath()}
@@ -511,6 +515,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                 content={
                   <View class="gap-1.5 pt-1">
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="wt-branch-input"
                       accessibilityLabel={t("sidebar.workspaces.wtBranchA11y")}
                       value={newWtBranch()}
@@ -519,6 +525,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       class="rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground focus:border-ring"
                     />
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="wt-dir-input"
                       accessibilityLabel={t("sidebar.workspaces.wtDirA11y")}
                       value={newWtDir()}

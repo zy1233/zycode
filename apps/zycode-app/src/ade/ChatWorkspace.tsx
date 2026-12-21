@@ -1,7 +1,7 @@
-import { List, Scroll, signal, Text, View } from "nsh";
+import { effect, List, type ListRef, Scroll, type ScrollEvent, signal, Text, View } from "nsh";
 import { Button, Collapsible, Input, TextView } from "nsh/base";
 import type { ContextCardView } from "./contextBreakdown";
-import { currentLocaleTag, t } from "./i18n";
+import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
 import type {
@@ -11,6 +11,9 @@ import type {
   PromptAttachment,
   ToolCallRecord,
 } from "./types";
+
+/** How far (in points) from the end of the timeline still counts as "at the end". */
+const TAIL_FOLLOW_THRESHOLD = 48;
 
 function firstLinePreview(markdown: string, maxLen = 78): string {
   const first = markdown
@@ -340,7 +343,7 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
               {t("chat.toolLabel", { label: singleLineLabel })}
             </Text>
             <View class="flex-row flex-wrap items-center gap-2">
-              <Text class="shrink-0 text-xs text-muted-foreground">{`(${tc.status})`}</Text>
+              <Text class="shrink-0 text-xs text-muted-foreground">{`(${stateLabel("tool", tc.status)})`}</Text>
               {typeof tc.exit_code === "number" ? (
                 <Text
                   class={
@@ -450,6 +453,44 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const runningTools = () => snap()?.running_tools ?? [];
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
+
+  // The timeline follows its tail while the reader is at the end. A scroll up pauses it; sending a
+  // message or switching session resumes it.
+  let timelineRef: ListRef | undefined;
+  let followTail = true;
+  let lastScrollY = 0;
+  let lastSessionId = "";
+  let lastCommittedCount = 0;
+
+  const onTimelineScroll = (e: ScrollEvent) => {
+    if (e.offset.y === lastScrollY) return;
+    lastScrollY = e.offset.y;
+    followTail = e.contentSize.height - (e.offset.y + e.size.height) <= TAIL_FOLLOW_THRESHOLD;
+  };
+
+  effect(() => {
+    const sessionId = store.activeSessionId();
+    const messages = committed();
+    const live = inFlight();
+    void (live?.text.length ?? 0);
+    void (live?.thinking?.length ?? 0);
+    void activeToolCalls().length;
+    void runningTools().length;
+    void pendingSteers().length;
+
+    if (sessionId !== lastSessionId) {
+      lastSessionId = sessionId;
+      followTail = true;
+    } else if (
+      messages.length > lastCommittedCount &&
+      messages[messages.length - 1]?.role === "user"
+    ) {
+      followTail = true;
+    }
+    lastCommittedCount = messages.length;
+
+    if (followTail) timelineRef?.scrollToEnd({ animated: false });
+  });
 
   const starterPrompts = () => [
     t("chat.starter1"),
@@ -630,10 +671,10 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               >
                 {snap()
                   ? t("chat.statusLine", {
-                      status: status(),
+                      status: stateLabel("session", status()),
                       seq: snap()!.snapshot_seq,
                       engine: snap()!.session_meta.engine,
-                      mode: snap()!.session_meta.permission_mode,
+                      mode: stateLabel("mode", snap()!.session_meta.permission_mode),
                     })
                   : t("chat.statusDisconnected")}
               </Text>
@@ -898,6 +939,10 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           testID="chat-timeline"
           each={committed()}
           keyExtractor={(m) => m.id}
+          ref={(r) => {
+            timelineRef = r;
+          }}
+          onScroll={onTimelineScroll}
           initialScrollAtEnd
           class="flex-1 min-w-0 bg-background"
           contentClass="px-5 py-5 gap-3.5"
@@ -990,7 +1035,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                           {t("chat.toolLabel", { label: tool.name.replace(/\s+/g, " ").trim() })}
                         </Text>
                         <Text class="shrink-0 text-xs text-muted-foreground">
-                          {`(${tool.status})`}
+                          {`(${stateLabel("tool", tool.status)})`}
                         </Text>
                       </View>
                       {tool.output_tail ? (
@@ -1185,6 +1230,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             {attachOpen() ? (
               <View class="flex-row flex-wrap items-center gap-2 rounded-lg border border-border bg-background p-2">
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="chat-attach-path-input"
                   accessibilityLabel={t("chat.attachPathA11y")}
                   value={attachPath()}
@@ -1212,6 +1259,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             ) : null}
 
             <Input
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="chat-composer"
               accessibilityLabel={t("chat.composerA11y")}
               multiline
@@ -1350,6 +1399,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
           <View class="border-t border-sidebar-border p-3 gap-2">
             <Input
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="btw-input"
               accessibilityLabel={t("chat.btw.inputA11y")}
               value={btwDraft()}

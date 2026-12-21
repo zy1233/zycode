@@ -359,6 +359,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             <Text class="text-xs font-medium text-foreground">{t("setup.modelIdLabel")}</Text>
             <Text class="text-xs text-muted-foreground">{t("setup.modelIdHint")}</Text>
             <Input
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="setup-model-id-input"
               accessibilityLabel={t("setup.modelIdLabel")}
               value={modelId()}
@@ -386,6 +388,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             <Text class="text-xs font-medium text-foreground">{t("setup.baseUrlLabel")}</Text>
             <Text class="text-xs text-muted-foreground">{t("setup.baseUrlHint")}</Text>
             <Input
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="setup-base-url-input"
               accessibilityLabel={t("setup.baseUrlLabel")}
               value={baseUrl()}
@@ -414,6 +418,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               <Text class="text-xs font-medium text-foreground">{t("setup.keyEnvLabel")}</Text>
               <Text class="text-xs text-muted-foreground">{t("setup.keyEnvHint")}</Text>
               <Input
+                autoCapitalize="none"
+                autoCorrect={false}
                 testID="setup-key-env-input"
                 accessibilityLabel={t("setup.keyEnvA11y")}
                 value={apiKeyEnv()}
@@ -440,6 +446,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               <Text class="text-xs font-medium text-foreground">{t("setup.apiKeyLabel")}</Text>
               <Text class="text-xs text-muted-foreground">{t("setup.apiKeyHint")}</Text>
               <Input
+                autoCapitalize="none"
+                autoCorrect={false}
                 testID="setup-api-key-input"
                 accessibilityLabel={t("setup.apiKeyLabel")}
                 value={apiKey()}
