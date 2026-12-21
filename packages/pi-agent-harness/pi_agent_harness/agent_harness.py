@@ -2172,6 +2172,19 @@ class AgentHarness:
         if pending:
             await asyncio.wait(pending, timeout=CLOSE_GRACE_S)
 
+    async def _summary_stream_options(self, signal: Any | None = None) -> StreamOptions:
+        """Options of a request that summarizes the session (compaction, branch summary).
+
+        The turn loop asks ``get_api_key(provider)`` for each request (``agent_loop``). A summary
+        request goes to the same model, so it needs the same key: a key that comes from
+        ``api_key_env`` of ``agent.toml`` is in no standard variable, and without it the provider
+        failed with "Missing credentials" and the context was never compacted.
+        """
+        api_key = None
+        if self.get_api_key is not None:
+            api_key = await _maybe_await(self.get_api_key(self.model.provider))
+        return StreamOptions(api_key=api_key or None, signal=signal)
+
     async def _maybe_auto_compact(self, signal: Any | None = None) -> None:
         if not self.compaction.auto_compact or self.phase != "turn":
             return
@@ -2217,7 +2230,7 @@ class AgentHarness:
                 self.stream_fn,
                 self.model,
                 custom_instructions,
-                StreamOptions(signal=signal),
+                await self._summary_stream_options(signal),
             )
         await self.session.append_compaction(
             result.summary,
@@ -2315,6 +2328,7 @@ class AgentHarness:
                 self.stream_fn,
                 self.model,
                 custom_instructions,
+                await self._summary_stream_options(),
             )
         if isinstance(branch_summary, CompactionResult):
             summary_text = branch_summary.summary
