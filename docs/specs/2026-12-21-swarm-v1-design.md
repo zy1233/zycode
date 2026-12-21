@@ -85,6 +85,9 @@ Script: `scripts/frontier_acp_eval.py` (FrontierHarness 30, Docker, ACP, as RM-5
 | `single` | `[task] enabled = false` |
 | `task` | (none; `task` is on by default) |
 | `swarm` | `[task] enabled = false`, `[swarm] enabled = true`, `[swarm] prefer = true` |
+| `swarm-forced` | The lines of `swarm`, and one sentence before the task text (`MODE_INSTRUCTION` in the script): "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the same time, and a verify command for the whole job." |
+
+`swarm-forced` does not test the `prefer` text. It tests what a swarm does to the result when the model uses it (section 6.2 says why this is needed). Compare it with `single`. The task text of the two modes differs by that one sentence, and the report must say so.
 
 Measures for each mode, over paired trials (a task counts only when all modes have a scored trial of it):
 
@@ -136,19 +139,51 @@ sudo -E .venv-swarm/bin/python scripts/frontier_acp_eval.py --agent-toml /path/a
 
 The results are `summary.md` and `summary.json` in `--out`. `--summarize-only` writes them again. The swarm mode uses more tokens than the others: check the pilot's "mean cost USD (all)" before the full run.
 
+To measure a swarm on a task where the model does not call `swarm` by itself, add the mode `swarm-forced` (one task, as in the pilot of section 6.2):
+
+```bash
+sudo -E .venv-swarm/bin/python scripts/frontier_acp_eval.py --agent-toml /path/agent.toml \
+    --python .venv-swarm/bin/python \
+    --agents pi-python:single,pi-python:swarm-forced \
+    --tasks python-statemachine-state-data-scoping \
+    --out .pi-eval/swarm-v1/forced --parallel 2 --runs 3
+```
+
+`run-<time>.json` lists the sentence of each mode in `mode_instructions`.
+
 For `pi-rust`, build it (`cargo build --release -p zycode-pi --bin pi-rust` in `crates/`) and use `--agents pi-rust:single,pi-rust:task,pi-rust:swarm` (with `--rust` if the binary is not at `crates/target/release/pi-rust`). `pi-rust` has another tool set than this Python install (it has web and `goal` tools, and no `workflow` or `codemode`), so compare the modes within one engine.
 
-### 6.2 What the first pilots showed (2026-12-21)
+### 6.2 What the pilots showed (2026-12-21)
 
-Three pilots ran on Linux with one model through a gateway, one trial for each mode and task (the build-cython task: three trials): five Terminal-Bench tasks, one DeepSWE task (it reached the turn cap in all three modes), and `build-cython-ext` (all trials reached the turn cap). The model did not call `swarm` once, and `task` neither. So the `swarm` column measured one agent, and the pass rates cannot tell the modes apart.
+The pilots ran on Linux, one trial for each mode and task (the build-cython task: three trials). Two models took part, one after the other. Model A (its reasoning is readable) ran four pilots. Model B (a small model of another maker; its reasoning comes back encrypted) ran one. No model, key or gateway name goes in this file.
 
-What the sessions show:
+**Pilots 1 to 3 (model A, the texts of section 5 before the change).** Five Terminal-Bench tasks (they passed), one DeepSWE task (it reached the turn cap in all three modes), and `build-cython-ext` (all trials reached the turn cap). The model did not call `swarm` once, and `task` neither. So the `swarm` column measured one agent, and the pass rates cannot tell the modes apart.
 
 - The tool was in the request (the tool list, its schema and the `prefer` line), with no error. No `tool_choice` is set.
 - On the small tasks the model never thought of `swarm`. On the DeepSWE task it did think of it (about the 30th turn), and it decided against it for two reasons: the work was in a few files ("split by file" gave it no way to split), and the rule of `workflow` ("call it only when the user asks") made it careful.
-- The unit tests of `swarm` pass in both engines. A real model has not run a swarm yet.
 
-Change after the pilots: the texts of section 5 and the tool description (see the changelog). The next pilot uses a task whose work is in many files.
+**Change after pilots 1 to 3:** the texts of section 5 and the tool description (see the changelog). The new `prefer` line says that `swarm` needs no request from the user, and that files that belong together can be one task.
+
+**Pilot 4 (model A, the new texts; DeepSWE task `python-statemachine-state-data-scoping`).** All three modes reached the turn cap (60). `swarm` was called 0 times. The reasoning of the swarm trial named `swarm` 93 times, from turn 9 to turn 40, and the objection about `workflow` was gone. Each time, the model decided to write the core itself first and use `swarm` for the rest later ("the core engine changes are highly coupled", "using swarm risks inconsistency"). After turn 40 it did not name `swarm` again, and the turn cap came before it did.
+
+**Pilot 5 (model B, the new texts, the same task).** All three modes reached the turn cap. `swarm` was called 0 times. The reasoning is encrypted, so no reason can be read; none of the 9 text messages of the swarm trial names `swarm`. The reasoning tokens of the swarm trial were about twice those of the other two trials, and the cause is not known.
+
+| Trial (one each) | Model A single / task / swarm | Model B single / task / swarm |
+|---|---|---|
+| Tests that must pass after the fix (72) | 68 / 55 / 70 | 68 / 44 / 70 |
+| Tests that passed before (1286) | 1286 / 875 / 1286 | 1286 / 1286 / 1286 |
+
+With one trial for each cell, these differences can be noise. They say nothing about the modes. The two models have the same numbers in `single` (68) and in `swarm` (70), but this is not one result: the failed tests of `single` are not the same in the two models. The `swarm` trials of both models missed the same 2 tests, which look like the hardest part of the task.
+
+**Smoke test with an explicit request (model A).** The prompt said "Use the swarm tool for this job" and described a small package with two modules and their tests. The model called `swarm` on its second turn, with three tasks (the third depended on the first two). Two workers ran at the same time, no two workers wrote one file, the verifier ran the test command and answered PASS in one round, and the 16 tests passed. The run took 33 seconds of swarm time. So the tool works from end to end with a real model; the open question is whether the model calls it.
+
+**Auto-compaction.** In pilot 4, `Auto-compaction failed` was in the log 26 to 41 times in each trial, with the cause "Missing credentials": the summary request did not carry the key of `api_key_env` (fixed in PR #246). In pilot 5 there were none. The window of model B is large, so compaction may not have started; this is not a proof of the fix.
+
+**What this means.**
+
+- The `prefer` text alone did not make two models call `swarm` on a hard task. This comes from one task and two models. It is not a measurement of `swarm`.
+- The `swarm` column of a comparison therefore measures one agent whenever the model does not call the tool. The report shows `swarm calls` for this reason: read it before the pass rates.
+- Whether a swarm helps when it is used is not known yet. The mode `swarm-forced` (section 6) asks for the tool in the task text, so that the next run measures that. The next run uses more trials for each mode, because one trial cannot separate a difference from noise.
 
 ## 7. Not in version 1
 
