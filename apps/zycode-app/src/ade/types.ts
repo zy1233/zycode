@@ -30,6 +30,25 @@ export interface ApprovalOption {
   kind: string;
 }
 
+/** One task of a swarm progress card. */
+export interface ProgressTask {
+  id: string;
+  title: string;
+  status: string;
+  worker?: string | null;
+}
+
+/** The progress card of a sub-agent tool (`task`, `swarm`): ACP extension X14. */
+export type ToolProgress =
+  | {
+      kind: "swarm";
+      goal?: string;
+      counts?: Record<string, number>;
+      tasks?: ProgressTask[];
+      more?: number;
+    }
+  | { kind: "task"; description?: string; toolCalls?: number; last?: string };
+
 export interface ToolCallRecord {
   tool_call_id: string;
   title: string;
@@ -40,6 +59,8 @@ export interface ToolCallRecord {
   output?: string;
   diffs?: FileDiff[];
   progress_lines?: string[];
+  /** The last progress card of a sub-agent tool (ACP extension X14). */
+  progress?: ToolProgress | null;
   started_at_ms: number;
   finished_at_ms?: number | null;
 }

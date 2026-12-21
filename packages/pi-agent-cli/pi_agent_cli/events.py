@@ -76,6 +76,19 @@ _MAX_TRACKED_TOOL_CALL_ARGS = 512
 #: ``title`` is for people.
 TOOL_NAME_META = "pi/toolName"
 
+#: ``_meta`` key of a ``tool_call_update`` that holds the card of a sub-agent tool (``task``,
+#: ``swarm``): the ``details["progress"]`` of its partial or final result (ACP extension X14).
+PROGRESS_META = "pi/progress"
+
+
+def _progress_meta(result: Any) -> dict[str, Any] | None:
+    """X14: ``{"pi/progress": card}`` when the result's details hold a card, else ``None``."""
+    details = getattr(result, "details", None)
+    if details is None and isinstance(result, dict):
+        details = result.get("details")
+    card = details.get("progress") if isinstance(details, dict) else None
+    return {PROGRESS_META: card} if isinstance(card, dict) else None
+
 
 def _cua_tool_title(name: str, args: dict[str, Any]) -> str:
     target = args.get("target")
@@ -292,6 +305,7 @@ def project_event(
                 content.append(tool_content(text_block(text)))
         else:
             content = _partial_content(event.partial_result)
+            field_meta = _progress_meta(event.partial_result)
 
         prog = update_tool_call(
             event.tool_call_id,
@@ -330,6 +344,7 @@ def project_event(
                 content_list.append(tool_content(text_block(text)))
         else:
             content_list = _result_content(name, args, event.result, event.is_error)
+            field_meta = _progress_meta(event.result)
 
         prog = update_tool_call(
             event.tool_call_id,

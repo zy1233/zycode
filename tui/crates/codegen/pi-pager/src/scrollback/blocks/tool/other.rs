@@ -10,6 +10,9 @@ use crate::scrollback::types::{
 };
 use crate::theme::Theme;
 
+/// The most task rows that the card of a swarm shows (X14); the rest is one `+N more` row.
+const PROGRESS_SHOWN_TASKS: usize = 8;
+
 /// Other/unknown tool call.
 #[derive(Debug, Clone)]
 pub struct OtherToolCallBlock {
@@ -29,6 +32,8 @@ pub struct OtherToolCallBlock {
     image_refs: Vec<crate::prompt_images::ScrollbackImageRef>,
     /// Video references detected in the tool output.
     video_refs: Vec<crate::prompt_images::ScrollbackVideoRef>,
+    /// The card of a sub-agent tool (`task`, `swarm`): ACP extension X14.
+    pub progress: Option<pi_acp_lib::extensions::progress::ToolProgress>,
 }
 
 impl OtherToolCallBlock {
@@ -47,7 +52,22 @@ impl OtherToolCallBlock {
             elapsed_ms: None,
             image_refs: Vec::new(),
             video_refs: Vec::new(),
+            progress: None,
         }
+    }
+
+    /// Set the card of a sub-agent tool (X14). With an empty summary, the collapsed line shows
+    /// the card's summary (`2/5 done · 1 doing`) in its place.
+    pub fn set_progress(
+        &mut self,
+        progress: Option<pi_acp_lib::extensions::progress::ToolProgress>,
+    ) {
+        if let Some(card) = &progress
+            && self.summary.is_empty()
+        {
+            self.summary = card.summary();
+        }
+        self.progress = progress;
     }
 
     /// Set error (marks as failed).
@@ -254,6 +274,17 @@ impl BlockContent for OtherToolCallBlock {
             DisplayMode::Truncated | DisplayMode::Expanded => {
                 let mut lines: Vec<BlockLine> =
                     vec![self.collapsed_line(&theme, false, None).into()];
+
+                // X14: the task rows of a swarm, or the last step of a task, under the title.
+                if let Some(card) = &self.progress {
+                    for row in card.rows(PROGRESS_SHOWN_TASKS) {
+                        let line = Line::from(Span::styled(format!("  {row}"), theme.muted()));
+                        lines.push(BlockLine::styled(crate::render::line_utils::truncate_line(
+                            line,
+                            width.max(20),
+                        )));
+                    }
+                }
 
                 if let Some(output) = &self.output {
                     // Try to render as structured Q&A (AskUserQuestion output).
@@ -541,4 +572,89 @@ fn parse_ask_user_qa_pairs(output: &str) -> Vec<(String, String)> {
     }
 
     vec![]
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::*;
+    use crate::scrollback::types::BlockContext;
+    use pi_acp_lib::extensions::progress::{ProgressTask, ToolProgress};
+
+    fn ctx(mode: DisplayMode) -> BlockContext {
+        BlockContext {
+            width: 80,
+            mode,
+            is_running: true,
+            raw: false,
+            max_lines: None,
+            appearance: Default::default(),
+            is_selected: false,
+            cwd: None,
+        }
+    }
+
+    fn rendered(block: &OtherToolCallBlock, mode: DisplayMode) -> Vec<String> {
+        block
+            .output(&ctx(mode))
+            .lines
+            .iter()
+            .map(|l| {
+                l.content
+                    .spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect()
+    }
+
+    fn task(id: &str, status: &str, worker: Option<&str>) -> ProgressTask {
+        ProgressTask {
+            id: id.into(),
+            title: format!("do {id}"),
+            status: status.into(),
+            worker: worker.map(Into::into),
+        }
+    }
+
+    /// X14: the collapsed line names the counts; the open block lists the tasks under the
+    /// title and keeps the text lines below them.
+    #[test]
+    fn a_swarm_card_shows_its_counts_and_tasks() {
+        let mut block = OtherToolCallBlock::new("swarm Fix the parser", "");
+        block.set_progress(Some(ToolProgress::Swarm {
+            goal: "Fix the parser".into(),
+            counts: [("done".to_string(), 1), ("doing".to_string(), 1)]
+                .into_iter()
+                .collect(),
+            tasks: vec![
+                task("t1", "done", Some("w1")),
+                task("t2", "doing", Some("w2")),
+            ],
+            more: 0,
+        }));
+        block.set_output_text("w2 edit a.rs".into());
+
+        let collapsed = rendered(&block, DisplayMode::Collapsed);
+        assert_eq!(collapsed.len(), 1);
+        assert!(
+            collapsed[0].ends_with("1/2 done · 1 doing"),
+            "{collapsed:?}"
+        );
+
+        let open = rendered(&block, DisplayMode::Expanded);
+        assert_eq!(open[1], "  ✓ t1 do t1 [w1]");
+        assert_eq!(open[2], "  ▸ t2 do t2 [w2]");
+        assert!(open.iter().any(|l| l.contains("w2 edit a.rs")), "{open:?}");
+    }
+
+    #[test]
+    fn a_block_with_no_card_is_as_before() {
+        let mut block = OtherToolCallBlock::new("read", "");
+        block.set_progress(None);
+        block.set_output_text("x".into());
+        let open = rendered(&block, DisplayMode::Expanded);
+        assert_eq!(open[0], "read");
+        assert_eq!(open[1], "");
+    }
 }

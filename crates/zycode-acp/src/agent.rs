@@ -805,9 +805,10 @@ impl Agent {
             // One writer per chat (X11): `session_in_use`, and `pi/synced` replays.
             // X12: tool calls name their tool in `_meta["pi/toolName"]`.
             // X9 steer and X10 `/btw`. X13: `pi/session/context`, the parts of the context.
+            // X14: `task` and `swarm` updates carry their card in `_meta["pi/progress"]`.
             "_meta": {"pi/capabilities": {
                 "steer": true, "btw": true, "singleWriter": true, "toolName": true,
-                "contextBreakdown": true,
+                "contextBreakdown": true, "progress": true,
             }},
         })
     }

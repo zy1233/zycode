@@ -413,6 +413,30 @@ async def test_progress_lines_name_the_worker(tmp_path: Path) -> None:
     assert "verifier PASS" in lines
 
 
+async def test_each_update_and_the_result_carry_the_board_card(tmp_path: Path) -> None:
+    """X14: the card has the counts and the tasks, with the worker that has each one."""
+    cards: list[dict[str, Any]] = []
+    tool = create_swarm_tool(_executor(_Llm(_simple), tmp_path, _Gate()))
+    result = await tool.execute(
+        "tc",
+        _params(("t1", []), ("t2", ["t1"])),
+        None,
+        lambda r: cards.append(r.details["progress"]),
+    )
+
+    first = cards[0]
+    assert first["kind"] == "swarm"
+    assert first["counts"] == {"doing": 1, "todo": 1}
+    assert first["tasks"] == [
+        {"id": "t1", "title": "do t1", "status": "doing", "worker": "w1"},
+        {"id": "t2", "title": "do t2", "status": "todo"},
+    ]
+    final = result.details["progress"]
+    assert final["counts"] == {"done": 2}
+    assert [t["status"] for t in final["tasks"]] == ["done", "done"]
+    assert "more" not in final
+
+
 async def test_a_cancel_stops_a_subagent_run_that_has_a_timeout(tmp_path: Path) -> None:
     """The executor's timeout path waited with ``asyncio.wait``, which does not cancel what it
     waits for, so a cancelled turn left the sub-agent running (found with this tool)."""

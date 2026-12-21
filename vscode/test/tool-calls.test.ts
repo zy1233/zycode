@@ -14,6 +14,35 @@ describe("ToolCallStore", () => {
     expect(view).toMatchObject({ id: "a", title: "write a.txt", kind: "edit", status: "completed", text: "ok", rawInput: { path: "a.txt" } });
   });
 
+  it("keeps the last progress card of a sub-agent tool (X14)", () => {
+    const store = new ToolCallStore();
+    store.apply({ toolCallId: "s", title: "swarm Fix it", status: "pending" });
+    const card = {
+      kind: "swarm",
+      goal: "Fix it",
+      counts: { doing: 1, todo: 1 },
+      tasks: [
+        { id: "t1", title: "read", status: "doing", worker: "w1" },
+        { id: "t2", title: "fix", status: "todo" },
+      ],
+    };
+    store.apply({ toolCallId: "s", status: "in_progress", _meta: { "pi/progress": card } });
+    // An update with no card, or with a kind this client does not know, keeps the last card.
+    store.apply({ toolCallId: "s", status: "in_progress", content: [{ type: "content", content: { type: "text", text: "w1 ls" } }] });
+    const view = store.apply({ toolCallId: "s", status: "in_progress", _meta: { "pi/progress": { kind: "chart" } } });
+    expect(view?.progress).toEqual({
+      kind: "swarm",
+      goal: "Fix it",
+      counts: { doing: 1, todo: 1 },
+      tasks: [
+        { id: "t1", title: "read", status: "doing", worker: "w1" },
+        { id: "t2", title: "fix", status: "todo" },
+      ],
+      more: 0,
+    });
+    expect(view?.text).toBe("w1 ls");
+  });
+
   it("joins terminal deltas and keeps the exit code", () => {
     const store = new ToolCallStore();
     store.apply({ toolCallId: "b", title: "echo", status: "pending" });

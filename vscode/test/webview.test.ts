@@ -1799,6 +1799,30 @@ describe.skipIf(!chrome || !built)("webview: P0 state restore, streaming tools, 
   const models = `[{ id: "gpt-4o", name: "GPT-4o" }, { id: "deepseek-chat", name: "DeepSeek Chat" }]`;
   const modes = `[{ id: "ask", name: "Ask" }, { id: "auto", name: "Auto" }]`;
 
+  it("draws the progress card of a sub-agent tool under its title (X14)", () => {
+    const out = run(
+      `${state}
+      state({});
+      const progress = { kind: "swarm", goal: "g", counts: { done: 1, doing: 1 }, more: 0,
+        tasks: [{ id: "t1", title: "read", status: "done", worker: "w1" }, { id: "t2", title: "fix", status: "doing", worker: "w2" }] };
+      host({ type: "toolCall", toolCall: { id: "s1", title: "swarm g", kind: "other", status: "in_progress", progress, text: "w2 edit a.rs" } });
+      const card = document.querySelector(".tool-progress");
+      const first = {
+        afterHead: card.previousElementSibling.classList.contains("tool-head"),
+        lines: [...card.children].map((c) => c.textContent),
+      };
+      host({ type: "toolCall", toolCall: { id: "s2", title: "read a", kind: "read", status: "completed", text: "x" } });
+      window.__result = { first, cards: document.querySelectorAll(".tool-progress").length };`,
+    );
+    expect(out).toMatchObject({
+      ok: true,
+      result: {
+        first: { afterHead: true, lines: ["1/2 done · 1 doing", "✓ t1 read [w1]", "▸ t2 fix [w2]"] },
+        cards: 1,
+      },
+    });
+  });
+
   it("restores draft, chips, and open <details> on initial reset and clears transient state on subsequent resets", () => {
     const preseed = `window.__webviewState = ${JSON.stringify({
       draft: "check @src/app.ts ",

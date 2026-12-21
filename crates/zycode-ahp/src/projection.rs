@@ -479,6 +479,8 @@ impl SessionProjection {
                 tool_call_id,
                 chunk,
             } => self.on_tool_output(tool_call_id, chunk, now),
+            // The Agents window shows the text progress lines; the card (X14) is not mapped.
+            SessionEventKind::ToolProgress { .. } => Vec::new(),
             SessionEventKind::ToolEnd {
                 tool_call_id,
                 status,

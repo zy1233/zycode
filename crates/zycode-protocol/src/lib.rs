@@ -3,12 +3,14 @@
 
 pub mod daemon;
 pub mod home;
+pub mod progress;
 pub mod rpc;
 pub mod snapshot;
 pub mod workspace;
 
 pub use daemon::*;
 pub use home::*;
+pub use progress::*;
 pub use rpc::*;
 pub use snapshot::*;
 pub use workspace::*;

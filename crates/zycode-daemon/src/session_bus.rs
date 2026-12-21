@@ -151,6 +151,7 @@ impl SessionState {
                         output: String::new(),
                         diffs: Vec::new(),
                         progress_lines: Vec::new(),
+                        progress: None,
                         started_at_ms: timestamp_ms,
                         finished_at_ms: None,
                     });
@@ -172,6 +173,18 @@ impl SessionState {
                     rec.output.push_str(chunk);
                     truncate_utf8_tail(&mut rec.output, MAX_TOOL_RECORD_OUTPUT_BYTES);
                     append_progress_lines(&mut rec.progress_lines, chunk);
+                }
+            }
+            SessionEventKind::ToolProgress {
+                tool_call_id,
+                progress,
+            } => {
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.progress = Some(progress.clone());
                 }
             }
             SessionEventKind::ToolEnd {
@@ -767,6 +780,40 @@ mod tests {
         assert_eq!(first_page.messages.len(), 20);
         assert_eq!(first_page.start_index, 0);
         assert!(!first_page.has_more);
+    }
+
+    /// X14: the last progress card of a call is on its record, and a new card replaces it.
+    #[tokio::test]
+    async fn the_last_progress_card_of_a_call_is_on_its_record() {
+        use zycode_protocol::ToolProgress;
+        let bus = SessionBus::new("ep-1".into(), dummy_meta("s3"), RingConfig::default());
+        bus.emit(SessionEventKind::ToolStart {
+            tool_call_id: "tc-1".into(),
+            name: "task Find it".into(),
+            tool_name: Some("task".into()),
+            raw_input: None,
+        })
+        .await;
+        for n in [1, 2] {
+            bus.emit(SessionEventKind::ToolProgress {
+                tool_call_id: "tc-1".into(),
+                progress: ToolProgress::Task {
+                    description: "Find it".into(),
+                    tool_calls: n,
+                    last: format!("read {n}.rs"),
+                },
+            })
+            .await;
+        }
+        let snap = bus.snapshot().await;
+        assert_eq!(
+            snap.active_tool_calls[0].progress,
+            Some(ToolProgress::Task {
+                description: "Find it".into(),
+                tool_calls: 2,
+                last: "read 2.rs".into(),
+            })
+        );
     }
 
     #[tokio::test]

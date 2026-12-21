@@ -679,15 +679,24 @@ impl EventSink for SubagentSink {
                     hook(&tool_name, &args);
                     return;
                 }
+                let line = progress_line(&tool_name, &args);
                 let (text, count) = {
                     let mut progress = self.progress.lock_ignore_poison();
-                    progress.push(progress_line(&tool_name, &args));
+                    progress.push(line.clone());
                     (progress_text(&progress), progress.len())
                 };
-                (self.on_update)(
-                    ToolResult::text(text)
-                        .with_details(json!({"description": self.description, "toolCalls": count})),
-                );
+                // X14: the card of the call, beside the text lines.
+                let card = json!({
+                    "kind": "task",
+                    "description": self.description,
+                    "toolCalls": count,
+                    "last": line,
+                });
+                (self.on_update)(ToolResult::text(text).with_details(json!({
+                    "description": self.description,
+                    "toolCalls": count,
+                    "progress": card,
+                })));
             }
             _ => {}
         }

@@ -73,6 +73,10 @@ pub struct ToolCallRecord {
     pub diffs: Vec<FileDiff>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub progress_lines: Vec<String>,
+    /// The structured progress of a sub-agent tool (`task`, `swarm`): the last one the agent
+    /// sent (ACP extension X14, `_meta["pi/progress"]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<crate::progress::ToolProgress>,
     #[serde(default)]
     pub started_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -333,6 +337,12 @@ pub enum SessionEventKind {
     ToolUpdate {
         tool_call_id: String,
         chunk: String,
+    },
+    /// The structured progress of a sub-agent tool (`task`, `swarm`), from the agent's
+    /// `_meta["pi/progress"]` (ACP extension X14). It replaces the last one of the call.
+    ToolProgress {
+        tool_call_id: String,
+        progress: crate::progress::ToolProgress,
     },
     ToolEnd {
         tool_call_id: String,

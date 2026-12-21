@@ -13,8 +13,9 @@ use pi_acp_lib::extensions::{btw, steer};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zycode_protocol::{
-    ACP_TOOL_NAME_META, CommittedMessage, ContextUsage, FileDiff, PendingApproval, PendingSteer,
-    SessionEventKind, SessionMeta, SessionStateSnapshot, ToolCallRecord,
+    ACP_PROGRESS_META, ACP_TOOL_NAME_META, CommittedMessage, ContextUsage, FileDiff,
+    PendingApproval, PendingSteer, SessionEventKind, SessionMeta, SessionStateSnapshot,
+    ToolCallRecord,
 };
 
 /// The most text of one tool call's live output that the pager gets again with each part.
@@ -116,6 +117,22 @@ impl Translator {
                     content,
                     None,
                 ))]
+            }
+            // X14: the card goes on as the agent sent it, with the text so far.
+            SessionEventKind::ToolProgress {
+                tool_call_id,
+                progress,
+            } => {
+                let mut value = json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_call_id,
+                    "status": "in_progress",
+                    "_meta": {ACP_PROGRESS_META: progress},
+                });
+                if let Some(output) = self.tool_output.get(tool_call_id).filter(|o| !o.is_empty()) {
+                    value["content"] = json!([text_content(output)]);
+                }
+                vec![Out::Update(update(value))]
             }
             SessionEventKind::ToolEnd {
                 tool_call_id,
@@ -537,6 +554,10 @@ fn recorded_tool_call(record: &ToolCallRecord) -> acp::SessionUpdate {
     } else {
         end_content(&record.diffs, &text)
     };
+    let mut meta = replay_meta();
+    if let Some(progress) = &record.progress {
+        meta.insert(ACP_PROGRESS_META.into(), json!(progress));
+    }
     tool_call(
         &record.tool_call_id,
         &record.title,
@@ -544,7 +565,7 @@ fn recorded_tool_call(record: &ToolCallRecord) -> acp::SessionUpdate {
         record.raw_input.as_ref(),
         status,
         content,
-        Some(replay_meta()),
+        Some(meta),
     )
 }
 

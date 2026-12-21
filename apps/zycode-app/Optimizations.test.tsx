@@ -11,6 +11,7 @@ import {
   relativeSubpath,
 } from "./src/ade/historyGroups";
 import { ICON_NAMES, iconSvgUri } from "./src/ade/icons";
+import { progressRows, progressSummary, statusMark } from "./src/ade/toolProgress";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
@@ -439,5 +440,36 @@ describe("OnboardingBanner reactivity", () => {
 
     await app.press("id:banner-dismiss-btn");
     await app.waitUntil(() => !app.shows("id:onboarding-banner"), { timeout: 5000 });
+  });
+});
+
+describe("Sub-agent progress card (ACP extension X14)", () => {
+  test("a swarm card sums up its board and lists its first tasks", () => {
+    const card = {
+      kind: "swarm" as const,
+      goal: "Fix the parser",
+      counts: { done: 2, doing: 1, todo: 2 },
+      tasks: [
+        { id: "t1", title: "Read", status: "done", worker: "w1" },
+        { id: "t2", title: "Fix", status: "doing", worker: "w2" },
+        { id: "t3", title: "Test", status: "todo" },
+      ],
+      more: 2,
+    };
+    // The same line as `ToolProgress::summary` in zycode-protocol.
+    expect(progressSummary(card)).toBe("2/5 done · 1 doing · 2 todo");
+    expect(progressRows(card)).toEqual([
+      "✓ t1 Read [w1]",
+      "▸ t2 Fix [w2]",
+      "· t3 Test",
+      "+2 more",
+    ]);
+  });
+
+  test("a task card counts its tool calls and has no task rows", () => {
+    const card = { kind: "task" as const, description: "Find it", toolCalls: 1, last: "read a.rs" };
+    expect(progressSummary(card)).toBe("1 tool call");
+    expect(progressRows(card)).toEqual([]);
+    expect(statusMark("failed")).toBe("✗");
   });
 });

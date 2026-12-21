@@ -1,4 +1,5 @@
 import type { ToolCallView, ToolStatus } from "./protocol.js";
+import { readProgress } from "./tool-progress.js";
 
 interface RawToolUpdate {
   toolCallId?: unknown;
@@ -96,6 +97,9 @@ export class ToolCallStore {
       if (exit && typeof exit.exit_code === "number") {
         view.terminal = { output: view.terminal?.output ?? "", ...view.terminal, exitCode: exit.exit_code };
       }
+      // X14: a new card replaces the last one; an update with no card keeps it.
+      const progress = readProgress(meta);
+      if (progress !== undefined) view.progress = progress;
     }
     const text = lastTextBlock(update.content);
     // Avoid duplicating full terminal stdout in both `view.terminal.output` and `view.text`.

@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 use zycode_core::sync::LockExt as _;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ToolRef, ToolResult};
+use zycode_protocol::PROGRESS_MAX_TASKS;
 use zycode_safety::pydantic::{Field, Kind, Model as Params};
 
 use crate::agents::{AgentDefinition, AgentSource};
@@ -211,6 +212,36 @@ fn first_line(text: Option<&str>) -> String {
 }
 
 impl Board {
+    /// The board as the progress card of the call (ACP extension X14): the counts by status
+    /// and the first tasks in board order.
+    fn progress(&self) -> Value {
+        let mut counts = Map::new();
+        for task in &self.tasks {
+            let key = task.status.as_str();
+            let n = counts.get(key).and_then(Value::as_u64).unwrap_or(0) + 1;
+            counts.insert(key.into(), json!(n));
+        }
+        let tasks: Vec<Value> = self
+            .tasks
+            .iter()
+            .take(PROGRESS_MAX_TASKS)
+            .map(|t| {
+                let mut task = json!({"id": t.id, "title": t.title, "status": t.status.as_str()});
+                if let Some(worker) = &t.worker {
+                    task["worker"] = worker.clone().into();
+                }
+                task
+            })
+            .collect();
+        let goal: String = self.goal.chars().take(200).collect();
+        let mut progress = json!({"kind": "swarm", "goal": goal, "counts": counts, "tasks": tasks});
+        let more = self.tasks.len().saturating_sub(PROGRESS_MAX_TASKS);
+        if more > 0 {
+            progress["more"] = json!(more);
+        }
+        progress
+    }
+
     fn get(&self, id: &str) -> Option<&BoardTask> {
         self.tasks.iter().find(|t| t.id == id)
     }
@@ -550,13 +581,11 @@ impl Shared {
                 shown
             }
         };
-        let mut counts = Map::new();
-        for task in &self.board.lock_ignore_poison().tasks {
-            let key = task.status.as_str();
-            let n = counts.get(key).and_then(Value::as_u64).unwrap_or(0) + 1;
-            counts.insert(key.into(), json!(n));
-        }
-        (self.on_update)(ToolResult::text(text).with_details(json!({"board": counts})));
+        let progress = self.board.lock_ignore_poison().progress();
+        let counts = progress["counts"].clone();
+        (self.on_update)(
+            ToolResult::text(text).with_details(json!({"board": counts, "progress": progress})),
+        );
     }
 
     fn record(&self, outcome: &RunOutcome) {
@@ -960,6 +989,7 @@ impl SwarmRun {
             .collect();
         let goal: String = board.goal.chars().take(200).collect();
         json!({
+            "progress": board.progress(),
             "goal": goal,
             "workers": self.workers,
             "model": *self.shared.model.lock_ignore_poison(),

@@ -418,3 +418,37 @@ fn a_snapshot_replays_its_history_then_its_session_data() {
     snap.session_meta.status = SessionStatus::Busy;
     assert!(snapshot_running(&snap));
 }
+
+/// X14: a card from the daemon goes on as `_meta["pi/progress"]` of an update, with the text
+/// so far, so `zypi attach` draws it as the direct ACP path does.
+#[test]
+fn a_progress_card_goes_on_in_meta_with_the_text_so_far() {
+    use zycode_protocol::ToolProgress;
+    let mut t = Translator::new("s1");
+    map(
+        &mut t,
+        SessionEventKind::ToolUpdate {
+            tool_call_id: "s1".into(),
+            chunk: "w1 start t1: a\n".into(),
+        },
+    );
+    let card = ToolProgress::Task {
+        description: "Find it".into(),
+        tool_calls: 2,
+        last: "read a.rs".into(),
+    };
+    let out = map(
+        &mut t,
+        SessionEventKind::ToolProgress {
+            tool_call_id: "s1".into(),
+            progress: card.clone(),
+        },
+    );
+    assert_eq!(out[0]["sessionUpdate"], "tool_call_update");
+    assert_eq!(out[0]["status"], "in_progress");
+    assert_eq!(
+        out[0]["_meta"][ACP_PROGRESS_META],
+        serde_json::to_value(&card).unwrap()
+    );
+    assert_eq!(out[0]["content"][0]["content"]["text"], "w1 start t1: a\n");
+}

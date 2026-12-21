@@ -363,6 +363,9 @@ class PiAcpAgent(Agent):
                     "toolName": True,
                     # X13: ``pi/session/context``, the tokens of each part of the context.
                     "contextBreakdown": True,
+                    # X14: ``task`` and ``swarm`` updates carry their card in
+                    # ``_meta["pi/progress"]``.
+                    "progress": True,
                 }
             },
         )

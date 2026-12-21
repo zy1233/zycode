@@ -17,6 +17,7 @@ import {
   type MentionRange,
   type RankedMention,
 } from "./mentions.js";
+import type { ToolProgressView } from "./tool-progress.js";
 
 export type Status =
   | "stopped"
@@ -181,6 +182,8 @@ export interface ToolCallView {
   terminal?: { output: string; exitCode?: number };
   /** The host can show a diff for this call (`showDiff` with `id`). */
   canDiff?: boolean;
+  /** The last progress card of a sub-agent tool (`task`, `swarm`): ACP extension X14. */
+  progress?: ToolProgressView;
 }
 
 export interface PermissionOptionView {

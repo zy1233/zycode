@@ -137,6 +137,7 @@ async def test_initialize_advertises_steer_and_btw_capabilities(tmp_path: Path):
         "singleWriter": True,
         "toolName": True,
         "contextBreakdown": True,
+        "progress": True,
     }
 
 
@@ -1387,6 +1388,7 @@ async def test_stdio_wire_capabilities_steer_and_btw(tmp_path: Path):
             "singleWriter": True,
             "toolName": True,
             "contextBreakdown": True,
+            "progress": True,
         }
 
         created = await asyncio.wait_for(conn.new_session(cwd=str(tmp_path), mcp_servers=[]), 30.0)

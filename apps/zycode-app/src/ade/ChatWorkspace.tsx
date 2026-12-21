@@ -5,6 +5,7 @@ import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
+import { progressRows, progressSummary } from "./toolProgress";
 import type {
   CommittedMessage,
   FileDiff,
@@ -301,6 +302,8 @@ function ThinkingDisclosure(props: { text: () => string }) {
 export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean }) {
   const expanded = signal(false);
   const { tc } = props;
+  // X14: the card of a sub-agent tool (`task`, `swarm`), when the agent sent one.
+  const progress = tc.progress ?? null;
   const fullLabel = tc.tool_name ? `${tc.tool_name}: ${tc.title}` : tc.title;
   const singleLineLabel = fullLabel.replace(/\s+/g, " ").trim();
   const isDone = tc.status === "completed";
@@ -390,9 +393,25 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
         ) : null}
       </View>
 
-      {tc.progress_lines && tc.progress_lines.length > 0 ? (
+      {progress ? (
+        <View testID={`${cardId}-progress`} class="w-full min-w-0 pl-4 gap-0.5 overflow-hidden">
+          <Text class="w-full min-w-0 text-xs font-medium text-foreground">
+            {progressSummary(progress)}
+          </Text>
+          {progressRows(progress).map((row) => (
+            <Text class="w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">{row}</Text>
+          ))}
+          {progress.kind === "task" && progress.last ? (
+            <Text class="w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">
+              {`▸ ${progress.last}`}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      {tc.progress_lines && tc.progress_lines.length > 0 && progress?.kind !== "task" ? (
         <View class="w-full min-w-0 pl-4 gap-0.5 overflow-hidden">
-          {tc.progress_lines.slice(-4).map((line) => (
+          {tc.progress_lines.slice(progress ? -2 : -4).map((line) => (
             <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">{line}</Text>
           ))}
         </View>

@@ -481,6 +481,13 @@ async def test_each_tool_call_of_the_subagent_sends_one_progress_line(tmp_path: 
     assert [_text(u) for u in updates] == [progress_line("write", {"path": str(target)})]
     assert _text(updates[0]).startswith("write ")
     assert result.details["toolCalls"] == 1
+    # X14: the update carries the card of the call.
+    assert updates[0].details["progress"] == {
+        "kind": "task",
+        "description": "write",
+        "toolCalls": 1,
+        "last": progress_line("write", {"path": str(target)}),
+    }
 
 
 def test_a_progress_line_is_short_and_on_one_line() -> None:

@@ -27,7 +27,12 @@ from pydantic import BaseModel, Field
 
 from pi_agent_core.types import AgentToolResult
 from pi_dynamic_workflows.runtime import AgentResult, SubagentExecutor, UnavailableSubagentExecutor
-from pi_dynamic_workflows.task_tool import MAX_PROGRESS_LINES, _cut, progress_line
+from pi_dynamic_workflows.task_tool import (
+    MAX_PROGRESS_LINES,
+    PROGRESS_MAX_TASKS,
+    _cut,
+    progress_line,
+)
 from pi_dynamic_workflows.workflow_tool import _abortable, _Aborted
 
 MAX_PLAN_TASKS = 12
@@ -249,6 +254,29 @@ class Board:
             and all(self.tasks[dep].status == "done" for dep in task.depends_on)
         ]
 
+    def progress(self) -> dict[str, Any]:
+        """The board as the progress card of the call (ACP extension X14): the counts by status
+        and the first tasks in board order."""
+        counts: dict[str, int] = {}
+        for task in self.tasks.values():
+            counts[task.status] = counts.get(task.status, 0) + 1
+        tasks: list[dict[str, Any]] = []
+        for task in list(self.tasks.values())[:PROGRESS_MAX_TASKS]:
+            item: dict[str, Any] = {"id": task.id, "title": task.title, "status": task.status}
+            if task.worker:
+                item["worker"] = task.worker
+            tasks.append(item)
+        card: dict[str, Any] = {
+            "kind": "swarm",
+            "goal": self.goal[:200],
+            "counts": counts,
+            "tasks": tasks,
+        }
+        more = len(self.tasks) - len(tasks)
+        if more > 0:
+            card["more"] = more
+        return card
+
     def render(self) -> str:
         lines = []
         for task in self.tasks.values():
@@ -445,11 +473,12 @@ class SwarmRun:
         text = "\n".join(shown)
         if hidden:
             text = f"[{hidden} earlier lines]\n{text}"
-        counts: dict[str, int] = {}
-        for task in self.board.tasks.values():
-            counts[task.status] = counts.get(task.status, 0) + 1
+        card = self.board.progress()
         self._on_update(
-            AgentToolResult(content=[{"type": "text", "text": text}], details={"board": counts})
+            AgentToolResult(
+                content=[{"type": "text", "text": text}],
+                details={"board": card["counts"], "progress": card},
+            )
         )
 
     def _record(self, result: AgentResult) -> None:
@@ -585,6 +614,7 @@ class SwarmRun:
 
     def details(self, duration_ms: float) -> dict[str, Any]:
         return {
+            "progress": self.board.progress(),
             "goal": self.params.goal[:200],
             "workers": self.workers,
             "model": self.model,

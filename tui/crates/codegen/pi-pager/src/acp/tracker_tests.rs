@@ -4447,3 +4447,69 @@ fn tier_restricted_media_shows_upsell_text_not_error() {
         block.output
     );
 }
+/// X14: the last `_meta["pi/progress"]` card of a sub-agent tool stays on its block while the
+/// call runs (an update with no card keeps it) and the final card replaces it.
+#[test]
+fn a_sub_agent_tools_progress_card_stays_on_its_block() {
+    use pi_acp_lib::extensions::progress::ToolProgress;
+    let mut tracker = AcpUpdateTracker::new();
+    let mut scrollback = ScrollbackState::new();
+    let id: Arc<str> = Arc::from("swarm-1");
+    let card = |doing: u64, done: u64| {
+        let mut m = serde_json::Map::new();
+        m.insert(
+            "pi/progress".into(),
+            serde_json::json!({"kind": "swarm", "goal": "g",
+                "counts": {"doing": doing, "done": done},
+                "tasks": [{"id": "t1", "title": "a", "status": if done > 0 { "done" } else { "doing" }}]}),
+        );
+        m
+    };
+    let progress_of = |sb: &ScrollbackState| match &sb.get(0).expect("entry").block {
+        RenderBlock::ToolCall(ToolCallBlock::Other(b)) => b.progress.clone(),
+        other => panic!("not an Other block: {:?}", std::mem::discriminant(other)),
+    };
+    tracker.handle_update(
+        tool_call("swarm-1", acp::ToolKind::Other, "swarm g"),
+        &meta(),
+        &mut scrollback,
+    );
+    let running = |text: &str| {
+        acp::ToolCallUpdate::new(
+            acp::ToolCallId::new(id.clone()),
+            acp::ToolCallUpdateFields::new()
+                .status(Some(acp::ToolCallStatus::InProgress))
+                .content(Some(vec![acp::ToolCallContent::Content(
+                    acp::Content::new(acp::ContentBlock::Text(acp::TextContent::new(
+                        text.to_string(),
+                    ))),
+                )])),
+        )
+    };
+    tracker.handle_update(
+        acp::SessionUpdate::ToolCallUpdate(running("w1 start t1: a").meta(Some(card(1, 0)))),
+        &meta(),
+        &mut scrollback,
+    );
+    let first = progress_of(&scrollback).expect("a card");
+    assert_eq!(first.summary(), "0/1 done · 1 doing");
+    tracker.handle_update(
+        acp::SessionUpdate::ToolCallUpdate(running("w1 start t1: a\nw1 ls")),
+        &meta(),
+        &mut scrollback,
+    );
+    assert_eq!(progress_of(&scrollback), Some(first));
+    tracker.handle_update(
+        acp::SessionUpdate::ToolCallUpdate(
+            acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(id.clone()),
+                acp::ToolCallUpdateFields::new().status(Some(acp::ToolCallStatus::Completed)),
+            )
+            .meta(Some(card(0, 1))),
+        ),
+        &meta(),
+        &mut scrollback,
+    );
+    let last: ToolProgress = progress_of(&scrollback).expect("a card");
+    assert_eq!(last.summary(), "1/1 done");
+}

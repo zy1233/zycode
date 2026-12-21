@@ -136,6 +136,20 @@ async fn a_task_runs_a_sub_agent_whose_calls_the_session_asks_about() {
     let last = client.updates("tool_call_update").pop().unwrap();
     assert_eq!(last["status"], "completed");
     assert!(last.to_string().contains("I wrote note.txt."), "{last}");
+    // X14: while the sub-agent runs, each update carries the card of the call.
+    let cards: Vec<Value> = client
+        .updates("tool_call_update")
+        .iter()
+        .filter(|u| u["status"] == "in_progress")
+        .map(|u| u["_meta"]["pi/progress"].clone())
+        .collect();
+    assert_eq!(
+        cards,
+        [
+            json!({"kind": "task", "description": "Write the note", "toolCalls": 1,
+            "last": "write note.txt"})
+        ]
+    );
 
     let requests = requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 4);
@@ -499,6 +513,25 @@ async fn a_swarm_runs_its_board_and_a_fix_round() {
     assert!(
         last.to_string().contains("verifier PASS") || last.to_string().contains("Swarm finished"),
         "{last}"
+    );
+    // X14: the final card has the whole board; a card while it ran had t1 in hand.
+    let card = &last["_meta"]["pi/progress"];
+    assert_eq!(card["kind"], "swarm");
+    assert_eq!(card["goal"], "Make the note.");
+    assert_eq!(card["counts"], json!({"done": 3}));
+    let ids: Vec<&str> = card["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["t1", "t2", "fix1-1"]);
+    assert!(
+        client.updates("tool_call_update").iter().any(|u| {
+            u["_meta"]["pi/progress"]["tasks"][0]
+                == json!({"id": "t1", "title": "write the note", "status": "doing", "worker": "w1"})
+        }),
+        "no card had t1 in hand"
     );
 }
 

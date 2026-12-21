@@ -1322,6 +1322,7 @@ impl AcpUpdateTracker {
         if !is_completed {
             let defer_as_bg = if let Some(pending) = self.pending_tools.get_mut(&tc_id) {
                 let bash_output = extract_bash_output_from_value(&tcu.fields.raw_output);
+                carry_progress_meta(&mut pending.base, tcu.meta.as_ref());
                 pending.base.update(tcu.fields);
                 if pending.entry_id.is_none() && is_bg_tool(&pending.base) {
                     let desc = extract_raw_field(&pending.base, "description");
@@ -1705,9 +1706,27 @@ fn extract_cron_prompt_body(text: &str) -> Option<String> {
     }
     Some(body.to_string())
 }
+/// ACP extension X14: keep the last `_meta["pi/progress"]` card of a sub-agent tool's update
+/// (`task`, `swarm`) on the base call, so the block built from it draws the card. An update with
+/// no card keeps the last one; the other `_meta` keys of the base stay.
+fn carry_progress_meta(
+    base: &mut acp::ToolCall,
+    update_meta: Option<&serde_json::Map<String, serde_json::Value>>,
+) {
+    let Some(card) =
+        update_meta.and_then(|m| m.get(pi_acp_lib::extensions::progress::ACP_PROGRESS_META))
+    else {
+        return;
+    };
+    base.meta.get_or_insert_with(Default::default).insert(
+        pi_acp_lib::extensions::progress::ACP_PROGRESS_META.into(),
+        card.clone(),
+    );
+}
 /// Merge ToolCallUpdate fields with the base ToolCall.
 /// Update fields take precedence when present.
-fn merge_tool_call_update(base: acp::ToolCall, update: acp::ToolCallUpdate) -> acp::ToolCall {
+fn merge_tool_call_update(mut base: acp::ToolCall, update: acp::ToolCallUpdate) -> acp::ToolCall {
+    carry_progress_meta(&mut base, update.meta.as_ref());
     acp::ToolCall::new(
         update.tool_call_id,
         update.fields.title.unwrap_or(base.title),
@@ -2230,6 +2249,12 @@ fn tool_call_to_block(tc: &acp::ToolCall, session_cwd: Option<&Path>) -> RenderB
                 (name.into_owned(), ToolCallBlock::Other)
             };
             let mut block = OtherToolCallBlock::new(label, summary);
+            block.set_progress(
+                tc.meta
+                    .as_ref()
+                    .and_then(|m| m.get(pi_acp_lib::extensions::progress::ACP_PROGRESS_META))
+                    .and_then(pi_acp_lib::extensions::progress::ToolProgress::from_value),
+            );
             let ct = content_text(tc);
             if !success {
                 block.error = Some(if ct.is_empty() {

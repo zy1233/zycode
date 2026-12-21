@@ -2131,6 +2131,15 @@ async fn handle_acp_notification(
                     if !active_turn {
                         return;
                     }
+                    // X14: the card of a sub-agent tool goes out before its text, so the
+                    // snapshot that the text brings already holds it.
+                    if let Some(progress) = zycode_protocol::ToolProgress::from_meta(meta) {
+                        bus.emit(SessionEventKind::ToolProgress {
+                            tool_call_id: id.clone(),
+                            progress,
+                        })
+                        .await;
+                    }
                     let finished = status == "completed" || status == "failed";
                     // The progress text of a tool that is not `bash` (the lines of `task` and
                     // `swarm`): each update holds the whole text, so only its new lines go out.
@@ -3350,6 +3359,48 @@ mod tests {
                 "update \"w1 bash ls\\n\"",
                 "update \"w1 done t1\\n\"",
                 "end Some(\"Swarm finished. Verifier: PASS\")",
+            ]
+        );
+    }
+
+    /// X14: a `_meta["pi/progress"]` card becomes a `ToolProgress` event before the text of the
+    /// same update; an update with no card or an unknown kind sends none.
+    #[tokio::test]
+    async fn a_progress_card_in_meta_goes_out_as_a_tool_progress_event() {
+        let bus = steer_bus();
+        let card = json!({"kind": "swarm", "goal": "g", "counts": {"doing": 1},
+            "tasks": [{"id": "t1", "title": "a", "status": "doing", "worker": "w1"}]});
+        let text =
+            |t: &str| json!([{ "type": "content", "content": { "type": "text", "text": t } }]);
+        let events = events_of(
+            &bus,
+            vec![
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "s1",
+                    "status": "in_progress", "content": text("w1 start t1: a"),
+                    "_meta": { "pi/progress": card } }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "s1",
+                    "status": "in_progress", "content": text("w1 start t1: a\nw1 ls"),
+                    "_meta": { "pi/progress": { "kind": "chart" } } }),
+            ],
+        )
+        .await;
+        let kinds: Vec<_> = events
+            .iter()
+            .map(|e| match e {
+                SessionEventKind::ToolProgress {
+                    tool_call_id,
+                    progress,
+                } => format!("progress {tool_call_id} {}", progress.summary()),
+                SessionEventKind::ToolUpdate { chunk, .. } => format!("update {chunk:?}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "progress s1 0/1 done · 1 doing",
+                "update \"w1 start t1: a\\n\"",
+                "update \"w1 ls\\n\"",
             ]
         );
     }

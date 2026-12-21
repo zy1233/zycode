@@ -45,6 +45,7 @@ import {
 } from "../core/protocol.js";
 import { autoModeNoticeTitle, describeContext, folderName, formatCost, formatDuration } from "../core/status-row.js";
 import { throttle, type Scheduler, type Throttled } from "../core/throttle.js";
+import { progressRows, progressSummary } from "../core/tool-progress.js";
 import { copyButton, el, highlightedText, renderBlocks } from "./dom.js";
 
 interface PersistedWebviewState {
@@ -258,6 +259,9 @@ type ToolEntry = {
   openBtn: HTMLButtonElement;
   openFilePath: string | undefined;
   call: ToolCallView;
+  /** The card of a sub-agent tool (X14), above the output; only in the page while there is one. */
+  progressEl: HTMLElement;
+  drawnProgress: string;
   drawnOutput: string;
   drawOutput: Throttled;
   userToggled: boolean;
@@ -1223,6 +1227,29 @@ function setAgentText(id: string, text: string, thought: string): void {
   }
 }
 
+/**
+ * Draws the card of a sub-agent tool (`task`, `swarm`; ACP extension X14) under the title: one
+ * summary line, then the task rows of a swarm or the last step of a task. Text only, through
+ * `textContent`. A call with no card has no element.
+ */
+function drawToolProgress(entry: ToolEntry): void {
+  const progress = entry.call.progress;
+  const lines = progress ? [progressSummary(progress), ...progressRows(progress)] : [];
+  const key = lines.join("\n");
+  if (entry.drawnProgress === key) return;
+  entry.drawnProgress = key;
+  if (lines.length === 0) {
+    entry.progressEl.remove();
+    return;
+  }
+  const [summary, ...rows] = lines;
+  entry.progressEl.replaceChildren(
+    el("div", { class: "tool-progress-summary", text: summary }),
+    ...rows.map((row) => el("div", { class: "tool-progress-row", text: row })),
+  );
+  if (!entry.progressEl.isConnected) entry.headerLine.after(entry.progressEl);
+}
+
 function terminalText(call: ToolCallView): string {
   return call.terminal?.output ?? call.text ?? "";
 }
@@ -1303,6 +1330,8 @@ function createToolEntry(call: ToolCallView): ToolEntry {
     openBtn,
     openFilePath: undefined,
     call,
+    progressEl: el("div", { class: "tool-progress" }),
+    drawnProgress: "",
     drawnOutput: "",
     drawOutput: throttle(() => drawToolOutput(entry), DRAW_INTERVAL_MS, scheduler),
     userToggled: savedOpen !== undefined,
@@ -1366,6 +1395,7 @@ function upsertTool(call: ToolCallView): void {
     entry.copyBtn.remove();
   }
 
+  drawToolProgress(entry);
   const body = terminalText(call);
   const hasOutput = body !== "" || call.terminal?.exitCode !== undefined;
   syncToolOutputState(entry, body, hasOutput);

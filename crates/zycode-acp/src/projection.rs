@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use zycode_core::{AgentEventKind, AssistantEventKind, ContentBlock, Message, ToolResult};
 use zycode_harness::skills::skill_invocation_command;
-use zycode_protocol::ACP_TOOL_NAME_META;
+use zycode_protocol::{ACP_PROGRESS_META, ACP_TOOL_NAME_META};
 
 pub fn tool_kind(name: &str) -> &'static str {
     match name {
@@ -154,6 +154,15 @@ fn tool_call_start(
     update.insert("_meta".into(), meta);
     update.insert("sessionUpdate".into(), "tool_call".into());
     Value::Object(update)
+}
+
+/// X14: the `details.progress` of a sub-agent tool's result (`task`, `swarm`) as
+/// `_meta["pi/progress"]`, so a client can draw it as a card.
+fn progress_meta(details: &Value) -> Option<Value> {
+    let progress = details.get("progress").filter(|p| p.is_object())?;
+    let mut meta = Map::new();
+    meta.insert(ACP_PROGRESS_META.into(), progress.clone());
+    Some(Value::Object(meta))
 }
 
 fn tool_call_update(
@@ -353,7 +362,7 @@ impl Projector {
                         "in_progress",
                         content,
                         None,
-                        None,
+                        progress_meta(&partial_result.details),
                     )]
                 }
             }
@@ -395,7 +404,7 @@ impl Projector {
                         status,
                         result_content(tool_name, &args, result, *is_error),
                         Some(raw_output(result)),
-                        None,
+                        progress_meta(&result.details),
                     )]
                 }
             }
@@ -589,6 +598,55 @@ mod tests {
                 "{tool}"
             );
         }
+    }
+
+    /// X14: the card of a sub-agent tool (`details.progress`) goes out in
+    /// `_meta["pi/progress"]` of the partial and the final update; other tools send none.
+    #[test]
+    fn a_sub_agent_tools_progress_goes_out_in_meta() {
+        let card = json!({"kind": "swarm", "goal": "g", "counts": {"doing": 1},
+            "tasks": [{"id": "t1", "title": "a", "status": "doing", "worker": "w1"}]});
+        let mut projector = Projector::default();
+        let partial = ToolResult::text("w1 start t1: a")
+            .with_details(json!({"board": {"doing": 1}, "progress": card}));
+        let updates = projector.project(
+            &AgentEventKind::ToolExecutionUpdate {
+                tool_call_id: "s1".into(),
+                tool_name: "swarm".into(),
+                args: json!({}),
+                partial_result: partial,
+            },
+            "/w",
+        );
+        assert_eq!(updates[0]["_meta"]["pi/progress"], card);
+        assert_eq!(
+            updates[0]["content"][0]["content"]["text"],
+            "w1 start t1: a"
+        );
+
+        let end = ToolResult::text("Swarm finished.").with_details(json!({"progress": card}));
+        let updates = projector.project(
+            &AgentEventKind::ToolExecutionEnd {
+                tool_call_id: "s1".into(),
+                tool_name: "swarm".into(),
+                result: end,
+                is_error: false,
+            },
+            "/w",
+        );
+        assert_eq!(updates[0]["_meta"]["pi/progress"], card);
+
+        let plain = ToolResult::text("ok").with_details(json!({"progress": "not an object"}));
+        let updates = projector.project(
+            &AgentEventKind::ToolExecutionUpdate {
+                tool_call_id: "r1".into(),
+                tool_name: "read".into(),
+                args: json!({}),
+                partial_result: plain,
+            },
+            "/w",
+        );
+        assert!(updates[0].get("_meta").is_none());
     }
 
     #[test]

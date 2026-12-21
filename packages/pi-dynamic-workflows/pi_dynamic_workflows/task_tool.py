@@ -125,6 +125,8 @@ def _cut(text: str) -> tuple[str, dict[str, Any] | None]:
 # The partial result shows the last lines only: a long run would otherwise send a long list
 # again for each new call.
 MAX_PROGRESS_LINES = 20
+#: The most tasks that a ``swarm`` progress card lists (ACP extension X14).
+PROGRESS_MAX_TASKS = 30
 _PROGRESS_ARG_KEYS = ("command", "path", "pattern", "file_path", "query", "url")
 _MAX_PROGRESS_ARG_CHARS = 80
 
@@ -234,10 +236,21 @@ def _make_task_execute(
                 text = "\n".join(shown)
                 if hidden:
                     text = f"[{hidden} earlier tool calls]\n{text}"
+                # X14: the card of the call, beside the text lines.
+                card = {
+                    "kind": "task",
+                    "description": params.description,
+                    "toolCalls": len(progress),
+                    "last": progress[-1],
+                }
                 on_update(
                     AgentToolResult(
                         content=[{"type": "text", "text": text}],
-                        details={"description": params.description, "toolCalls": len(progress)},
+                        details={
+                            "description": params.description,
+                            "toolCalls": len(progress),
+                            "progress": card,
+                        },
                     )
                 )
 

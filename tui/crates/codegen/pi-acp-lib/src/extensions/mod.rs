@@ -7,5 +7,6 @@ mod feedback;
 mod image_normalize;
 pub mod notification;
 pub mod pending_interaction;
+pub mod progress;
 pub mod prompt_meta;
 pub mod steer;

@@ -1716,3 +1716,55 @@ def test_tool_calls_carry_the_tool_name_in_meta():
     assert asked.field_meta == {"pi/toolName": "write"}
     wire = asked.model_dump(by_alias=True, exclude_none=True)
     assert wire["_meta"] == {"pi/toolName": "write"}
+
+
+def test_project_event_sends_a_sub_agent_tools_card_in_meta():
+    """X14: ``details["progress"]`` of a ``task`` or ``swarm`` result goes out as
+    ``_meta["pi/progress"]`` of the partial and the final update; other tools send none."""
+    from pi_agent_core.types import (
+        AgentToolResult,
+        ToolExecutionEndEvent,
+        ToolExecutionUpdateEvent,
+    )
+
+    card = {
+        "kind": "swarm",
+        "goal": "g",
+        "counts": {"doing": 1},
+        "tasks": [{"id": "t1", "title": "a", "status": "doing", "worker": "w1"}],
+    }
+    partial = ToolExecutionUpdateEvent(
+        tool_call_id="s1",
+        tool_name="swarm",
+        partial_result=AgentToolResult(
+            content=[{"type": "text", "text": "w1 start t1: a"}],
+            details={"board": {"doing": 1}, "progress": card},
+        ),
+        args={},
+    )
+    [update] = list(project_event(partial))
+    assert update.field_meta == {"pi/progress": card}
+    assert update.content[0].content.text == "w1 start t1: a"
+
+    end = ToolExecutionEndEvent(
+        tool_call_id="s1",
+        tool_name="swarm",
+        result=AgentToolResult(
+            content=[{"type": "text", "text": "Swarm finished."}],
+            details={"progress": card},
+        ),
+        is_error=False,
+    )
+    [final] = list(project_event(end))
+    assert final.field_meta == {"pi/progress": card}
+
+    plain = ToolExecutionUpdateEvent(
+        tool_call_id="r1",
+        tool_name="read",
+        partial_result=AgentToolResult(
+            content=[{"type": "text", "text": "x"}], details={"progress": "not a card"}
+        ),
+        args={},
+    )
+    [other] = list(project_event(plain))
+    assert other.field_meta is None

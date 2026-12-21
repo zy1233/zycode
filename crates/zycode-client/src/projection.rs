@@ -229,6 +229,7 @@ impl ClientSessionProjection {
                         output: String::new(),
                         diffs: Vec::new(),
                         progress_lines: Vec::new(),
+                        progress: None,
                         started_at_ms: env.timestamp_ms,
                         finished_at_ms: None,
                     });
@@ -250,6 +251,18 @@ impl ClientSessionProjection {
                     rec.output.push_str(chunk);
                     truncate_tail(&mut rec.output, MAX_TOOL_RECORD_OUTPUT_BYTES);
                     append_progress_lines(&mut rec.progress_lines, chunk);
+                }
+            }
+            SessionEventKind::ToolProgress {
+                tool_call_id,
+                progress,
+            } => {
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.progress = Some(progress.clone());
                 }
             }
             SessionEventKind::ToolEnd {

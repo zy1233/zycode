@@ -1153,3 +1153,20 @@ mark.match {
 @media (max-width: 300px) {
   .context-grid { grid-template-columns: repeat(10, 10px); }
 }
+
+/* The card of a sub-agent tool (task, swarm; ACP extension X14): a summary line and its rows. */
+.tool-progress {
+  margin: 4px 0 2px;
+  padding-left: 17px;
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+.tool-progress-summary {
+  font-weight: 600;
+}
+.tool-progress-row {
+  color: var(--vscode-descriptionForeground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
