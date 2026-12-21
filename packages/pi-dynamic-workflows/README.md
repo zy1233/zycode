@@ -99,7 +99,7 @@ It exists only with `[swarm] enabled = true` in `agent.toml`. `pi-rust` has the 
   added to the parent message).
 - No annotations, as `task`: `ask` mode and Auto ask before each call.
 - `[swarm] prefer = true` adds a line to the system prompt that asks the model to use `swarm`
-  for any job of more than one step (for the comparison in the spec, section 6).
+  for a job of two or more parts (for the comparison in the spec, section 6).
   `[swarm] timeout_seconds` (900) limits one worker or verifier run.
 
 ## How a script runs

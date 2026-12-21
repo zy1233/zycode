@@ -92,6 +92,29 @@ def test_each_mode_adds_valid_toml_and_only_its_lines(mod) -> None:
     assert all(table["model"] == tables["task"]["model"] for table in tables.values())
 
 
+def test_the_forced_mode_has_the_lines_of_swarm_and_adds_one_sentence_to_the_task(mod) -> None:
+    # Pilots of 2026-12-21: with `prefer`, two models still did not call `swarm` on a hard
+    # task. The forced mode asks for it in the task text, so that a run measures the swarm.
+    assert mod.MODES["swarm-forced"] == mod.MODES["swarm"]
+    assert set(mod.MODE_INSTRUCTION) == {"swarm-forced"}
+    sentence = mod.MODE_INSTRUCTION["swarm-forced"]
+    assert "`swarm` tool" in sentence
+
+    text = "Fix the bug in parser.py."
+    for agent in ("pi-python:swarm-forced", "pi-rust:swarm-forced"):
+        assert mod.with_mode_instruction(agent, text) == f"{sentence}\n\n{text}", agent
+    for agent in ("pi-python", "pi-python:single", "pi-python:task", "pi-python:swarm", "pi-rust"):
+        assert mod.with_mode_instruction(agent, text) == text, (
+            f"{agent}: only the forced mode may change the task text, or the modes differ in "
+            "more than the tools"
+        )
+
+
+def test_the_forced_mode_is_an_agent_of_each_engine(mod) -> None:
+    assert "pi-python:swarm-forced" in mod.AGENTS and "pi-rust:swarm-forced" in mod.AGENTS
+    assert mod.agent_dir("pi-python:swarm-forced") == "pi-python-swarm-forced"
+
+
 def test_mode_names_make_folders_and_container_names_without_a_colon(mod) -> None:
     assert mod.agent_dir("pi-python:swarm") == "pi-python-swarm"
     assert mod.agent_dir("pi-rust") == "pi-rust"

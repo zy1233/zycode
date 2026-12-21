@@ -469,8 +469,8 @@ fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
 /// `[swarm]` of `agent.toml` (`SwarmConfig` of `pi-python`): the `swarm` tool, off unless
 /// `enabled`. `workers` is the default number of workers at the same time, `rounds` the
 /// verifier's fix rounds, `timeout_seconds` the limit of one worker or verifier run, and
-/// `prefer` adds a line to the system prompt that asks the model to use `swarm` for any job of
-/// more than one step.
+/// `prefer` adds a line to the system prompt that asks the model to use `swarm` for a job of
+/// two or more parts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwarmConfig {
     pub enabled: bool,
