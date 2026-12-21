@@ -20,6 +20,7 @@ from pi_dynamic_workflows import activate
 from pi_dynamic_workflows.subagent import HarnessSubagentExecutor
 from pi_dynamic_workflows.swarm import (
     PREFER_GUIDELINE,
+    SWARM_DESCRIPTION,
     SwarmParams,
     SwarmSettings,
     SwarmTaskSpec,
@@ -529,3 +530,21 @@ def test_the_pi_rust_port_has_the_same_guidelines() -> None:
     text = rust.read_text(encoding="utf-8")
     assert SWARM_GUIDELINE in text
     assert PREFER_GUIDELINE in text
+    assert SWARM_DESCRIPTION in text
+
+
+def test_the_prefer_line_says_that_swarm_needs_no_request_from_the_user() -> None:
+    """In the first comparison the model did not call ``swarm`` once. It had read the rule of
+    ``workflow`` ("call it only when the user asks") and the line "split the tasks by file" as
+    reasons to do the job alone. The text must answer both."""
+    assert "does not need to ask" in PREFER_GUIDELINE
+    assert "`workflow`" in PREFER_GUIDELINE
+    assert "one small step in one place" in PREFER_GUIDELINE
+    from pi_dynamic_workflows.swarm import SWARM_GUIDELINE
+
+    assert "can be one task" in SWARM_GUIDELINE
+
+
+def test_the_tool_description_is_the_shared_text(tmp_path: Path) -> None:
+    tool = create_swarm_tool(_executor(_Llm(lambda role, prompt, turn: "ok"), tmp_path, _Gate()))
+    assert tool.description == SWARM_DESCRIPTION

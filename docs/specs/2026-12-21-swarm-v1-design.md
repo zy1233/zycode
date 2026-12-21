@@ -68,7 +68,7 @@ All workers work in the same folder. Version 1 has no worktrees: a merge of para
 enabled = false   # true registers the swarm tool
 workers = 3       # default parallel workers (1 to 6)
 rounds = 2        # verifier fix rounds (0 to 3)
-prefer = false    # true: the system prompt tells the model to use swarm for any job of more than one step
+prefer = false    # true: the system prompt tells the model to use swarm for a job of two or more parts
 
 [task]
 enabled = true    # false removes the task tool (for the single-agent row of the comparison)
@@ -108,6 +108,8 @@ python3 -m venv .venv-swarm
     -e ./packages/pi-dynamic-workflows
 ```
 
+A model with `provider = "deepseek"` needs `langchain-deepseek`. Install the extra of this repository: `.venv-swarm/bin/pip install -e '.[deepseek]'` (the first command, with `.[deepseek]` in the place of `.`). Do not install `pi-agent-core[deepseek]` from PyPI: that name is another package. On Ubuntu, install `python3-venv` first.
+
 `agent.toml` for the run holds the model only (no `max_turns`, no `permission`, no `[task]`, no `[swarm]`):
 
 ```toml
@@ -135,6 +137,18 @@ sudo -E .venv-swarm/bin/python scripts/frontier_acp_eval.py --agent-toml /path/a
 The results are `summary.md` and `summary.json` in `--out`. `--summarize-only` writes them again. The swarm mode uses more tokens than the others: check the pilot's "mean cost USD (all)" before the full run.
 
 For `pi-rust`, build it (`cargo build --release -p zycode-pi --bin pi-rust` in `crates/`) and use `--agents pi-rust:single,pi-rust:task,pi-rust:swarm` (with `--rust` if the binary is not at `crates/target/release/pi-rust`). `pi-rust` has another tool set than this Python install (it has web and `goal` tools, and no `workflow` or `codemode`), so compare the modes within one engine.
+
+### 6.2 What the first pilots showed (2026-12-21)
+
+Three pilots ran on Linux with one model through a gateway, one trial for each mode and task (the build-cython task: three trials): five Terminal-Bench tasks, one DeepSWE task (it reached the turn cap in all three modes), and `build-cython-ext` (all trials reached the turn cap). The model did not call `swarm` once, and `task` neither. So the `swarm` column measured one agent, and the pass rates cannot tell the modes apart.
+
+What the sessions show:
+
+- The tool was in the request (the tool list, its schema and the `prefer` line), with no error. No `tool_choice` is set.
+- On the small tasks the model never thought of `swarm`. On the DeepSWE task it did think of it (about the 30th turn), and it decided against it for two reasons: the work was in a few files ("split by file" gave it no way to split), and the rule of `workflow` ("call it only when the user asks") made it careful.
+- The unit tests of `swarm` pass in both engines. A real model has not run a swarm yet.
+
+Change after the pilots: the texts of section 5 and the tool description (see the changelog). The next pilot uses a task whose work is in many files.
 
 ## 7. Not in version 1
 

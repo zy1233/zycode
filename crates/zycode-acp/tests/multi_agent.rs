@@ -274,7 +274,8 @@ async fn swarm_and_task_follow_the_config() {
         system.contains("The `swarm` tool runs a job as a team"),
         "{system}"
     );
-    assert!(system.contains("Use the `swarm` tool for any job that needs more than one step"));
+    assert!(system.contains("Call the `swarm` tool for a job that has two or more parts"));
+    assert!(system.contains("The user does not need to ask for it"));
 }
 
 #[tokio::test]

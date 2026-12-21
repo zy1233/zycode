@@ -47,15 +47,26 @@ VERIFIER_TOOLS = ("read", "grep", "find", "ls", "bash")
 SWARM_GUIDELINE = (
     "The `swarm` tool runs a job as a team, and you are its coordinator. Give the goal with "
     "every fact the workers need, a board of tasks that workers can do at the same time, and "
-    "what the verifier must check (for example the test command). Split the tasks by file, so "
-    "that two workers do not edit the same file, and use `depends_on` for order. Workers run "
-    "in parallel in the same folder, each with its own context and the coding tools; they do "
-    "not see this conversation. The tool returns the board and the verifier's verdict. Then "
-    "check the result yourself and fix what is left, or call `swarm` again."
+    "what the verifier must check (for example the test command). Put all the work on one "
+    "file in one task, so that two workers do not edit the same file, and use `depends_on` "
+    "for order. Work that is all in one file, or that is tied together, can be one task: the "
+    "verifier still checks the result. Workers run in parallel in the same folder, each with "
+    "its own context and the coding tools; they do not see this conversation. The tool "
+    "returns the board and the verifier's verdict. Then check the result yourself and fix "
+    "what is left, or call `swarm` again."
 )
 PREFER_GUIDELINE = (
-    "Use the `swarm` tool for any job that needs more than one step. First read only what you "
-    "need to write a good plan, then give the job to `swarm`."
+    "Call the `swarm` tool for a job that has two or more parts, for example different files, "
+    "modules or features, or code and its tests. The user does not need to ask for it: the "
+    "rule of `workflow` (call it only when the user asks) does not apply to `swarm`. First "
+    "read only what you need to write a good plan, then call `swarm`. Do the job yourself "
+    "only when it is one small step in one place."
+)
+SWARM_DESCRIPTION = (
+    "Run a job as a team: parallel workers do the tasks of a shared board, then a verifier "
+    "checks the work. Use it for a job with several parts, such as different files, modules, "
+    "features or tests. You write the plan. Workers do not see this conversation, so put "
+    "every fact in the goal and in each task. Returns the board and the verifier's verdict."
 )
 
 TaskStatus = Literal["todo", "doing", "done", "failed", "skipped"]
@@ -629,10 +640,7 @@ def create_swarm_tool(executor: SubagentExecutor, settings: SwarmSettings | None
         guidelines.append(PREFER_GUIDELINE)
     return ToolDefinition(
         name="swarm",
-        description=(
-            "Run a job as a team: parallel workers do the tasks of a shared board, then a "
-            "verifier checks the work. Returns the board and the verifier's verdict."
-        ),
+        description=SWARM_DESCRIPTION,
         parameters=SwarmParams,
         execute=execute,
         label="Swarm",
