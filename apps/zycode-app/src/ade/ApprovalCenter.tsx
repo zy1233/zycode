@@ -1,6 +1,7 @@
 import { Scroll, Text, View } from "nsh";
 import { Button, TextView } from "nsh/base";
 import { t } from "./i18n";
+import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
 import type { PendingApproval } from "./types";
 
@@ -62,8 +63,9 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                           void store.selectSession(ap.session_id);
                           store.activeTab.set("chat");
                         }}
-                        class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
+                        <AppIcon name="external-link" size={12} class="tint-foreground" />
                         <Text class="text-xs text-foreground">{t("approvals.jumpToSession")}</Text>
                       </Button>
                     </View>
@@ -100,8 +102,9 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                           "allow_always",
                         )
                       }
-                      class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="shield-check" size={13} class="tint-primary-foreground" />
                       <Text class="text-xs font-semibold text-primary-foreground">
                         {t("approvals.trustRemember")}
                       </Text>
@@ -118,8 +121,9 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                           "reject",
                         )
                       }
-                      class="min-h-8 justify-center rounded-lg bg-destructive px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="x" size={13} class="tint-destructive-foreground" />
                       <Text class="text-xs font-semibold text-destructive-foreground">
                         {t("approvals.dontTrust")}
                       </Text>
@@ -165,8 +169,9 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                         void store.selectSession(ap.session_id);
                         store.activeTab.set("chat");
                       }}
-                      class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="external-link" size={12} class="tint-foreground" />
                       <Text class="text-xs text-foreground">{t("approvals.jumpToSession")}</Text>
                     </Button>
                   </View>
@@ -205,8 +210,9 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                           "allow_once",
                         )
                       }
-                      class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="check" size={13} class="tint-primary-foreground" />
                       <Text class="text-xs font-semibold text-primary-foreground">{onceLabel}</Text>
                     </Button>
                   ) : null}
@@ -223,8 +229,9 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                           "allow_always",
                         )
                       }
-                      class="min-h-8 justify-center rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="check-check" size={13} class="tint-secondary-foreground" />
                       <Text class="text-xs font-medium text-secondary-foreground">
                         {alwaysLabel}
                       </Text>
@@ -242,8 +249,9 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                         "reject",
                       )
                     }
-                    class="min-h-8 justify-center rounded-lg bg-destructive px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <AppIcon name="x" size={13} class="tint-destructive-foreground" />
                     <Text class="text-xs font-semibold text-destructive-foreground">
                       {rejectLabel}
                     </Text>

@@ -1,18 +1,19 @@
 import { appInfo, Scroll, signal, Storage, Text, View } from "nsh";
 import { Button, Collapsible, Input } from "nsh/base";
 import { groupHistoryByWorkspace, pathTail, relativeSubpath } from "./historyGroups";
-import { t } from "./i18n";
+import { stateLabel, t } from "./i18n";
+import { AppIcon, type IconName } from "./icons";
 import type { AdeStore } from "./store";
 import type { AdeTab } from "./types";
 
 const COLLAPSED_HISTORY_KEY = "zycode.historyCollapsedGroups";
 
-const WORKBENCH_TABS: { id: AdeTab; devOnly?: boolean }[] = [
-  { id: "chat" },
-  { id: "diff" },
-  { id: "approvals" },
-  { id: "settings" },
-  { id: "spike", devOnly: true },
+const WORKBENCH_TABS: { id: AdeTab; icon: IconName; devOnly?: boolean }[] = [
+  { id: "chat", icon: "message-square" },
+  { id: "diff", icon: "git-compare" },
+  { id: "approvals", icon: "shield-check" },
+  { id: "settings", icon: "settings" },
+  { id: "spike", icon: "flask-conical", devOnly: true },
 ];
 
 export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
@@ -129,8 +130,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
               testID="ade-disconnect-btn"
               accessibilityLabel={t("sidebar.daemon.disconnectA11y")}
               onPress={() => store.disconnectDaemon()}
-              class="shrink-0 min-h-6 justify-center rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <AppIcon name="unplug" size={12} class="tint-muted-foreground" />
               <Text class="text-xs text-muted-foreground">{t("sidebar.daemon.disconnect")}</Text>
             </Button>
           ) : null}
@@ -154,8 +156,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
               <Button
                 testID="sidebar-force-drain-reconnect-btn"
                 onPress={() => void store.forceDrainAndReconnect()}
-                class="self-start min-h-6 justify-center rounded bg-destructive px-2 py-0.5 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                class="self-start min-h-6 flex-row items-center justify-center gap-1 rounded bg-destructive px-2 py-0.5 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon name="rotate-cw" size={12} class="tint-destructive-foreground" />
                 <Text class="text-xs font-medium text-destructive-foreground">
                   {t("sidebar.daemon.restartIncompatible")}
                 </Text>
@@ -169,8 +172,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             <Button
               testID="ade-connect-btn"
               onPress={() => void store.connectDaemon()}
-              class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <AppIcon name="plug" size={12} class="tint-primary-foreground" />
               <Text class="text-xs font-medium text-primary-foreground">
                 {t("sidebar.daemon.connect")}
               </Text>
@@ -179,8 +183,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
               <Button
                 testID="ade-sandbox-btn"
                 onPress={() => void store.bootstrapSandboxDemo()}
-                class="min-h-7 justify-center rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                class="min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon name="play" size={12} class="tint-sidebar-foreground" />
                 <Text class="text-xs font-medium text-sidebar-foreground">
                   {t("sidebar.daemon.mockSandbox")}
                 </Text>
@@ -190,8 +195,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
               <Button
                 testID="ade-py-sandbox-btn"
                 onPress={() => void store.bootstrapPythonSandbox()}
-                class="min-h-7 justify-center rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                class="min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon name="play" size={12} class="tint-sidebar-foreground" />
                 <Text class="text-xs font-medium text-sidebar-foreground">
                   {t("sidebar.daemon.pythonSandbox")}
                 </Text>
@@ -229,6 +235,16 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                         : "shrink-0 h-3.5 w-1 rounded-full bg-transparent"
                     }
                   />
+                  <AppIcon
+                    testID={`icon-nav-${item.id}`}
+                    name={item.icon}
+                    size={15}
+                    class={
+                      isSelected()
+                        ? "tint-sidebar-accent-foreground"
+                        : "tint-muted-foreground"
+                    }
+                  />
                   <Text
                     class={
                       isSelected()
@@ -254,6 +270,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
         {/* Session & History Search */}
         <View class="px-1">
           <Input
+            autoCapitalize="none"
+            autoCorrect={false}
             testID="sidebar-search-input"
             accessibilityLabel={t("sidebar.search.ariaLabel")}
             value={searchQuery()}
@@ -278,8 +296,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                 void store.createSession();
                 selectTab("chat");
               }}
-              class="min-h-6 justify-center rounded-md bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+              class="min-h-6 flex-row items-center justify-center gap-1 rounded-md bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <AppIcon testID="icon-session-new" name="plus" size={12} class="tint-primary-foreground" />
               <Text class="text-xs font-medium text-primary-foreground">
                 {store.creatingSession() ? t("common.creating") : t("sidebar.sessions.newBtn")}
               </Text>
@@ -367,8 +386,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       {t("sidebar.sessions.meta", {
                         ws: wsLabel(),
                         wt: sess.worktree_path ? " [wt]" : "",
-                        status: sess.status,
-                        mode: sess.permission_mode,
+                        status: stateLabel("session", sess.status),
+                        mode: stateLabel("mode", sess.permission_mode),
                       })}
                     </Text>
                   </Button>
@@ -376,9 +395,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                     testID={`session-close-${sess.session_id}`}
                     accessibilityLabel={t("sidebar.sessions.closeA11y", { label: label() })}
                     onPress={() => void store.closeSession(sess.session_id)}
-                    class="shrink-0 min-h-6 justify-center rounded px-1.5 py-0.5 bg-transparent hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="shrink-0 min-h-6 items-center justify-center rounded px-1.5 py-0.5 bg-transparent hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Text class="text-xs text-muted-foreground">×</Text>
+                    <AppIcon name="x" size={12} class="tint-muted-foreground" />
                   </Button>
                 </View>
               );
@@ -395,6 +414,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             content={
               <View class="flex-row gap-1.5 px-1 pt-0.5">
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="ws-path-input"
                   accessibilityLabel={t("sidebar.workspaces.pathA11y")}
                   value={newWsPath()}
@@ -406,8 +427,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                 <Button
                   testID="ws-add-btn"
                   onPress={() => void handleAddWorkspace()}
-                  class="shrink-0 min-h-7 items-center justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="plus" size={12} class="tint-primary-foreground" />
                   <Text class="text-xs font-medium text-primary-foreground">{t("common.add")}</Text>
                 </Button>
               </View>
@@ -423,8 +445,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                 accessibilityLabel={t("sidebar.workspaces.addToggleA11y")}
                 accessibilityState={{ expanded: addWsOpen() }}
                 onPress={() => addWsOpen.update((v) => !v)}
-                class="min-h-6 justify-center rounded-md bg-transparent px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                class="min-h-6 flex-row items-center justify-center gap-1 rounded-md bg-transparent px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon name={addWsOpen() ? "x" : "plus"} size={12} class="tint-muted-foreground" />
                 <Text class="text-xs text-muted-foreground">
                   {addWsOpen() ? t("sidebar.workspaces.closeBtn") : t("sidebar.workspaces.addBtn")}
                 </Text>
@@ -489,8 +512,13 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                           : t("sidebar.workspaces.grantTrustA11y", { name: tail })
                       }
                       onPress={() => void store.setWorkspaceTrust(ws.path, !ws.trusted)}
-                      class="shrink-0 min-h-6 justify-center rounded border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon
+                        name={ws.trusted ? "lock" : "shield-check"}
+                        size={11}
+                        class="tint-muted-foreground"
+                      />
                       <Text class="text-xs text-muted-foreground">
                         {ws.trusted ? t("sidebar.workspaces.lock") : t("sidebar.workspaces.trust")}
                       </Text>
@@ -511,6 +539,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                 content={
                   <View class="gap-1.5 pt-1">
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="wt-branch-input"
                       accessibilityLabel={t("sidebar.workspaces.wtBranchA11y")}
                       value={newWtBranch()}
@@ -519,6 +549,8 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       class="rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground focus:border-ring"
                     />
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="wt-dir-input"
                       accessibilityLabel={t("sidebar.workspaces.wtDirA11y")}
                       value={newWtDir()}
@@ -529,8 +561,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                     <Button
                       testID="wt-create-btn"
                       onPress={() => void handleCreateWorktree()}
-                      class="min-h-7 justify-center rounded-md bg-secondary px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-7 flex-row items-center justify-center gap-1 rounded-md bg-secondary px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="git-branch" size={12} class="tint-secondary-foreground" />
                       <Text class="text-xs font-medium text-secondary-foreground">
                         {t("sidebar.workspaces.wtCreateBtn")}
                       </Text>
@@ -548,8 +581,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                     accessibilityLabel={t("sidebar.workspaces.worktreeToggleA11y")}
                     accessibilityState={{ expanded: addWtOpen() }}
                     onPress={() => addWtOpen.update((v) => !v)}
-                    class="min-h-6 justify-center rounded bg-transparent px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="min-h-6 flex-row items-center justify-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <AppIcon name={addWtOpen() ? "x" : "plus"} size={12} class="tint-muted-foreground" />
                     <Text class="text-xs text-muted-foreground">
                       {addWtOpen() ? t("sidebar.workspaces.closeBtn") : t("common.new")}
                     </Text>
@@ -571,16 +605,18 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                           void store.createSessionInWorktree(wt.path);
                           selectTab("chat");
                         }}
-                        class="rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        class="flex-row items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                       >
+                        <AppIcon name="message-square" size={11} class="tint-foreground" />
                         <Text class="text-xs text-foreground">{t("sidebar.workspaces.wtChat")}</Text>
                       </Button>
                       {!wt.is_main && wt.branch ? (
                         <Button
                           testID={`wt-merge-${tail}`}
                           onPress={() => void store.mergeWorktree(wt.branch!)}
-                          class="rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          class="flex-row items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                         >
+                          <AppIcon name="git-merge" size={11} class="tint-foreground" />
                           <Text class="text-xs text-foreground">
                             {t("sidebar.workspaces.wtMerge")}
                           </Text>
@@ -589,8 +625,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       {!wt.is_main ? (
                         <Button
                           onPress={() => void store.removeWorktree(wt.path, true)}
-                          class="rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          class="flex-row items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                         >
+                          <AppIcon name="trash-2" size={11} class="tint-foreground" />
                           <Text class="text-xs text-foreground">
                             {t("sidebar.workspaces.wtDrop")}
                           </Text>
@@ -616,8 +653,9 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
               testID="history-refresh-btn"
               accessibilityLabel={t("sidebar.history.refreshA11y")}
               onPress={() => void store.refreshSessionHistory()}
-              class="min-h-6 justify-center rounded-md bg-transparent px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="min-h-6 flex-row items-center justify-center gap-1 rounded-md bg-transparent px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <AppIcon testID="icon-history-refresh" name="refresh-cw" size={12} class="tint-muted-foreground" />
               <Text class="text-xs text-muted-foreground">{t("common.refresh")}</Text>
             </Button>
           </View>
@@ -696,9 +734,14 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                                   title: item.title,
                                 })}
                                 onPress={() => void store.deleteSession(item.session_id)}
-                                class="shrink-0 min-h-6 justify-center rounded px-1.5 py-0.5 bg-transparent hover:bg-destructive/15 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                                class="shrink-0 min-h-6 items-center justify-center rounded px-1.5 py-0.5 bg-transparent hover:bg-destructive/15 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                               >
-                                <Text class="text-xs text-muted-foreground">🗑</Text>
+                                <AppIcon
+                                  testID={`icon-history-delete-${item.session_id}`}
+                                  name="trash-2"
+                                  size={13}
+                                  class="tint-muted-foreground"
+                                />
                               </Button>
                             </View>
                           );
@@ -723,9 +766,11 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       class="min-h-7 flex-row items-center justify-between gap-1.5 rounded-md px-2 py-1 hover:bg-sidebar-accent/70 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
-                        <Text class="shrink-0 text-xs text-muted-foreground">
-                          {isExpanded() ? "▾" : "▸"}
-                        </Text>
+                        <AppIcon
+                          name={isExpanded() ? "chevron-down" : "chevron-right"}
+                          size={12}
+                          class="tint-muted-foreground"
+                        />
                         <Text class="min-w-0 line-clamp-1 text-xs font-semibold text-sidebar-foreground">
                           {group.label}
                         </Text>

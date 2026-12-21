@@ -10,6 +10,7 @@ import {
   normalizePathForPlatform,
   relativeSubpath,
 } from "./src/ade/historyGroups";
+import { ICON_NAMES, iconSvgUri } from "./src/ade/icons";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
@@ -151,6 +152,11 @@ describe("Sidebar layout and history grouping", () => {
     expect(app.shows("id:history-item-h-alpha-wt")).toBe(true);
     // Relative subpath shown for worktree session under registered workspace.
     expect(app.texts().some((t) => t.includes("wt-feat · h-alpha-"))).toBe(true);
+    const delIcon = app.layout("id:icon-history-delete-h-alpha-1");
+    expect(delIcon).not.toBeNull();
+    expect(delIcon!.width).toBeGreaterThan(0);
+    expect(delIcon!.height).toBeGreaterThan(0);
+    expect(app.texts().some((t) => t.includes("🗑"))).toBe(false);
 
     // Collapse the alpha group and verify persistence.
     await app.press(`id:history-group-toggle-${alphaSlug}`);
@@ -291,6 +297,132 @@ describe("Internationalization (nsh/i18n)", () => {
     await enApp.waitUntil(() => enApp.texts().some((t) => t === "语言"), { timeout: 5000 });
     expect(enApp.texts().some((t) => t === "跟随系统（English）")).toBe(true);
     expect(enApp.texts().some((t) => t === "跟随系统（简体中文）")).toBe(false);
+  });
+
+  test("switches live to Japanese, Korean, French, and Spanish and persists choice", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.press("id:nav-ade-settings");
+    await app.waitFor("id:settings-language-card");
+
+    const cases = [
+      { testId: "ja", storage: "ja", ws: "ワークスペース", langTitle: "言語" },
+      { testId: "ko", storage: "ko", ws: "워크스페이스", langTitle: "언어" },
+      { testId: "fr", storage: "fr", ws: "ESPACES DE TRAVAIL", langTitle: "Langue" },
+      { testId: "es", storage: "es", ws: "ESPACIOS", langTitle: "Idioma" },
+    ] as const;
+
+    for (const c of cases) {
+      await app.press(`id:settings-lang-${c.testId}`);
+      await app.waitUntil(
+        () =>
+          app.texts().some((t) => t === c.ws) &&
+          app.texts().some((t) => t === c.langTitle) &&
+          app.storage()["zycode.locale"] === c.storage,
+        { timeout: 5000 },
+      );
+    }
+  });
+
+  test("starts in ja-JP, ko-KR, fr-FR, and es-ES and preserves OS locale in System label", async () => {
+    const cases = [
+      {
+        locale: "ja-JP",
+        ws: "ワークスペース",
+        hist: "履歴",
+        settings: "設定",
+        view: "表示",
+        sysNative: "システム（日本語）",
+        sysEn: "System (日本語)",
+      },
+      {
+        locale: "ko-KR",
+        ws: "워크스페이스",
+        hist: "기록",
+        settings: "설정",
+        view: "보기",
+        sysNative: "시스템 (한국어)",
+        sysEn: "System (한국어)",
+      },
+      {
+        locale: "fr-FR",
+        ws: "ESPACES DE TRAVAIL",
+        hist: "HISTORIQUE",
+        settings: "Paramètres",
+        view: "Affichage",
+        sysNative: "Système (Français)",
+        sysEn: "System (Français)",
+      },
+      {
+        locale: "es-ES",
+        ws: "ESPACIOS",
+        hist: "HISTORIAL",
+        settings: "Ajustes",
+        view: "Ver",
+        sysNative: "Sistema (Español)",
+        sysEn: "System (Español)",
+      },
+    ] as const;
+
+    for (const c of cases) {
+      const app = await open("./App.tsx", { ...DESKTOP, locale: c.locale });
+      await app.waitUntil(
+        () =>
+          app.texts().some((t) => t === c.ws) &&
+          app.texts().some((t) => t.includes(c.hist)) &&
+          app.texts().some((t) => t === c.settings) &&
+          app.texts().some((t) => t === c.view),
+        { timeout: 5000 },
+      );
+      await app.press("id:nav-ade-settings");
+      await app.waitFor("id:settings-language-card");
+      expect(app.texts().some((t) => t === c.sysNative)).toBe(true);
+
+      await app.press("id:settings-lang-en");
+      await app.waitUntil(() => app.texts().some((t) => t === "Language"), { timeout: 5000 });
+      expect(app.texts().some((t) => t === c.sysEn)).toBe(true);
+      expect(app.texts().some((t) => t === "System (English)")).toBe(false);
+    }
+  });
+});
+
+describe("Vector button icons", () => {
+  test("encodes and memoizes every icon as a valid 24x24 SVG data URI", () => {
+    expect(ICON_NAMES.length).toBeGreaterThanOrEqual(50);
+    for (const name of ICON_NAMES) {
+      const uri = iconSvgUri(name);
+      expect(uri.startsWith("data:image/svg+xml,")).toBe(true);
+      expect(iconSvgUri(name)).toBe(uri);
+      const svg = decodeURIComponent(uri.slice("data:image/svg+xml,".length));
+      expect(svg).toContain('viewBox="0 0 24 24"');
+      expect(svg).toContain('stroke="#000"');
+      expect(/<(path|circle|rect|line|polyline|polygon)\b/.test(svg)).toBe(true);
+    }
+  });
+
+  test("renders primary desktop button icons with non-zero bounds and replaces glyph placeholders", async () => {
+    const app = await open("./App.tsx", DESKTOP);
+    await app.waitFor("id:icon-titlebar-sidebar");
+    await app.waitFor("id:icon-nav-chat");
+    await app.waitFor("id:icon-chat-send");
+
+    const requiredIds = [
+      "icon-titlebar-sidebar",
+      "icon-nav-chat",
+      "icon-nav-diff",
+      "icon-nav-approvals",
+      "icon-nav-settings",
+      "icon-session-new",
+      "icon-history-refresh",
+      "icon-chat-send",
+    ];
+    for (const id of requiredIds) {
+      const rect = app.layout(`id:${id}`);
+      expect(rect).not.toBeNull();
+      expect(rect!.width).toBeGreaterThan(0);
+      expect(rect!.height).toBeGreaterThan(0);
+    }
+    expect(app.texts().some((t) => t.includes("◧"))).toBe(false);
+    expect(app.texts().some((t) => t.includes("🗑"))).toBe(false);
   });
 });
 

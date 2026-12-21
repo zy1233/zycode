@@ -2,6 +2,7 @@ import { colorScheme, effect, Scroll, signal, Text, View } from "nsh";
 import { Button, Collapsible, Input } from "nsh/base";
 import type { TranslationKey } from "nsh/i18n";
 import { type LocalePref, resolvedLocaleName, t } from "./i18n";
+import { AppIcon, type IconName } from "./icons";
 import type { AdeStore, ColorSchemePref } from "./store";
 import type { Updater } from "./updater";
 import { UpdateSettingsCard } from "./UpdatePanel";
@@ -53,13 +54,13 @@ function isAbsoluteOrTildePath(raw: string): boolean {
 
 type SettingsCategory = "all" | "models" | "mcp" | "skills" | "computer_use" | "daemon";
 
-const CATEGORY_IDS: { id: SettingsCategory; key: TranslationKey }[] = [
-  { id: "all", key: "settings.categories.all" },
-  { id: "models", key: "settings.categories.models" },
-  { id: "mcp", key: "settings.categories.mcp" },
-  { id: "skills", key: "settings.categories.skills" },
-  { id: "computer_use", key: "settings.categories.computerUse" },
-  { id: "daemon", key: "settings.categories.daemon" },
+const CATEGORY_IDS: { id: SettingsCategory; key: TranslationKey; icon: IconName }[] = [
+  { id: "all", key: "settings.categories.all", icon: "sliders-horizontal" },
+  { id: "models", key: "settings.categories.models", icon: "cpu" },
+  { id: "mcp", key: "settings.categories.mcp", icon: "plug" },
+  { id: "skills", key: "settings.categories.skills", icon: "sparkles" },
+  { id: "computer_use", key: "settings.categories.computerUse", icon: "monitor" },
+  { id: "daemon", key: "settings.categories.daemon", icon: "server" },
 ];
 
 export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
@@ -458,6 +459,10 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
     },
     { id: "en", testId: "en", label: t("settings.language.en") },
     { id: "zh-CN", testId: "zh", label: t("settings.language.zh") },
+    { id: "ja", testId: "ja", label: t("settings.language.ja") },
+    { id: "ko", testId: "ko", label: t("settings.language.ko") },
+    { id: "fr", testId: "fr", label: t("settings.language.fr") },
+    { id: "es", testId: "es", label: t("settings.language.es") },
   ];
 
   return (
@@ -474,10 +479,15 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 onPress={() => activeCat.set(c.id)}
                 class={
                   active()
-                    ? "min-h-7 justify-center rounded-lg bg-primary px-3 py-1"
-                    : "min-h-7 justify-center rounded-lg border border-border bg-background px-3 py-1 hover:bg-accent"
+                    ? "min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1"
+                    : "min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 hover:bg-accent"
                 }
               >
+                <AppIcon
+                  name={c.icon}
+                  size={12}
+                  class={active() ? "tint-primary-foreground" : "tint-foreground"}
+                />
                 <Text
                   class={
                     active()
@@ -539,10 +549,15 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     onPress={() => store.setAppearance(opt.id)}
                     class={
                       active()
-                        ? "min-h-7 items-center justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                        : "min-h-7 items-center justify-center rounded-md bg-transparent px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        ? "min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        : "min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-transparent px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     }
                   >
+                    <AppIcon
+                      name={opt.id === "system" ? "monitor" : opt.id === "light" ? "sun" : "moon"}
+                      size={12}
+                      class={active() ? "tint-primary-foreground" : "tint-foreground"}
+                    />
                     <Text
                       class={
                         active()
@@ -559,7 +574,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
           </View>
         ) : null}
 
-        {/* Language (Follow System / English / Simplified Chinese) */}
+        {/* Language (Follow System / English / Simplified Chinese / Japanese / Korean / French / Spanish) */}
         {show("models") ? (
           <View
             testID="settings-language-card"
@@ -588,10 +603,17 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     onPress={() => store.setAppLocale(opt.id)}
                     class={
                       active()
-                        ? "min-h-7 items-center justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                        : "min-h-7 items-center justify-center rounded-md bg-transparent px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        ? "min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        : "min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-transparent px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     }
                   >
+                    {opt.id === "system" ? (
+                      <AppIcon
+                        name="globe"
+                        size={12}
+                        class={active() ? "tint-primary-foreground" : "tint-foreground"}
+                      />
+                    ) : null}
                     <Text
                       class={
                         active()
@@ -623,8 +645,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     store.setupWizardOpen.set(true);
                     store.activeTab.set("chat");
                   }}
-                  class="min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="sliders-horizontal" size={12} class="tint-primary-foreground" />
                   <Text class="text-xs font-medium text-primary-foreground">
                     {cfg()?.has_model
                       ? t("settings.summary.editSetup")
@@ -667,13 +690,18 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     accessibilityLabel={t("settings.summary.entriesA11y")}
                     accessibilityState={{ expanded: rawConfigOpen() }}
                     onPress={() => rawConfigOpen.update((v) => !v)}
-                    class="self-start rounded-md bg-transparent px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    class="self-start flex-row items-center gap-1.5 rounded-md bg-transparent px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <AppIcon
+                      name={rawConfigOpen() ? "chevron-down" : "chevron-right"}
+                      size={12}
+                      class="tint-muted-foreground"
+                    />
                     <Text class="text-xs font-medium text-muted-foreground">
                       {t("settings.summary.entriesToggle", {
-                        chevron: rawConfigOpen() ? "▾" : "▸",
+                        chevron: "",
                         count: cfg()!.settings.length,
-                      })}
+                      }).trim()}
                     </Text>
                   </View>
                 </Collapsible>
@@ -697,8 +725,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     void store.refreshFullConfig();
                     store.refreshEnvInfo();
                   }}
-                  class="min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent disabled:opacity-50"
+                  class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent disabled:opacity-50"
                 >
+                  <AppIcon name="refresh-cw" size={12} class="tint-foreground" />
                   <Text class="text-xs text-foreground">{t("settings.models.reload")}</Text>
                 </Button>
               </View>
@@ -708,6 +737,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.provider")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-provider-input"
                     value={primaryProvider()}
                     placeholder={t("settings.models.providerPlaceholder")}
@@ -720,6 +751,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.primaryModelId")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-model-input"
                     value={primaryModelId()}
                     placeholder={t("settings.models.primaryModelPlaceholder")}
@@ -734,6 +767,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.apiKeyEnvVar")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-env-input"
                     value={primaryKeyEnv()}
                     placeholder="API_KEY_ENV"
@@ -746,6 +781,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.contextWindow")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-window-input"
                     value={primaryWindow()}
                     placeholder="context_window"
@@ -758,6 +795,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.models.streamTimeout")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-timeout-input"
                     value={primaryTimeout()}
                     placeholder={t("settings.models.streamTimeoutPlaceholder")}
@@ -775,6 +814,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 </Text>
                 <View class="flex-row flex-wrap items-center gap-2">
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-primary-baseurl-input"
                     value={primaryBaseUrl()}
                     placeholder={t("settings.models.baseUrlPlaceholder")}
@@ -785,8 +826,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     testID="settings-primary-model-save-btn"
                     disabled={!store.connected()}
                     onPress={() => void handleSavePrimaryModel()}
-                    class="min-h-8 justify-center rounded-lg bg-primary px-3 py-1 disabled:opacity-50"
+                    class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1 disabled:opacity-50"
                   >
+                    <AppIcon name="save" size={12} class="tint-primary-foreground" />
                     <Text class="text-xs font-medium text-primary-foreground">
                       {t("settings.models.savePrimary")}
                     </Text>
@@ -818,8 +860,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     </Text>
                     <Button
                       onPress={() => void handleRemoveExtraModel(idx)}
-                      class="shrink-0 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                      class="shrink-0 flex-row items-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
                     >
+                      <AppIcon name="trash-2" size={11} class="tint-destructive" />
                       <Text class="text-xs text-destructive">{t("common.remove")}</Text>
                     </Button>
                   </View>
@@ -830,6 +873,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.extraModelId")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-id-input"
                       value={extraModelId()}
                       placeholder={t("settings.models.extraModelPlaceholder")}
@@ -842,6 +887,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.provider")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-provider-input"
                       value={extraModelProvider()}
                       placeholder={t("settings.models.extraProviderPlaceholder")}
@@ -854,6 +901,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.apiKeyEnvVar")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-env-input"
                       value={extraModelKeyEnv()}
                       placeholder={t("settings.models.extraEnvPlaceholder")}
@@ -868,6 +917,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.baseUrl")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-baseurl-input"
                       value={extraModelBaseUrl()}
                       placeholder={t("settings.models.baseUrlPlaceholder")}
@@ -880,6 +931,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.chunkTimeout")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-extra-model-timeout-input"
                       value={extraModelTimeout()}
                       placeholder={t("settings.models.chunkTimeoutPlaceholder")}
@@ -894,8 +947,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     testID="settings-extra-model-add-btn"
                     disabled={!store.connected()}
                     onPress={() => void handleAddExtraModel()}
-                    class="min-h-7 justify-center rounded bg-secondary px-3 py-1 disabled:opacity-50"
+                    class="min-h-7 flex-row items-center justify-center gap-1 rounded bg-secondary px-3 py-1 disabled:opacity-50"
                   >
+                    <AppIcon name="plus" size={12} class="tint-secondary-foreground" />
                     <Text class="text-xs font-medium text-secondary-foreground">
                       {t("settings.models.addModel")}
                     </Text>
@@ -927,8 +981,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       <Button
                         testID={`settings-secret-delete-${s.env_name}`}
                         onPress={() => void store.deleteSecret(s.env_name)}
-                        class="shrink-0 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                        class="shrink-0 flex-row items-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
                       >
+                        <AppIcon name="trash-2" size={11} class="tint-destructive" />
                         <Text class="text-xs text-destructive">{t("common.delete")}</Text>
                       </Button>
                     ) : null}
@@ -940,6 +995,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.envVarName")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-secret-env-input"
                       value={secretEnvName()}
                       placeholder={t("settings.models.envVarPlaceholder")}
@@ -952,6 +1009,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.models.secretValue")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-secret-val-input"
                       value={secretEnvValue()}
                       masked
@@ -964,8 +1023,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     testID="settings-secret-save-btn"
                     disabled={!store.connected()}
                     onPress={() => void handleSaveSecret()}
-                    class="min-h-7 justify-center rounded bg-primary px-3 py-1 disabled:opacity-50"
+                    class="min-h-7 flex-row items-center justify-center gap-1.5 rounded bg-primary px-3 py-1 disabled:opacity-50"
                   >
+                    <AppIcon name="save" size={12} class="tint-primary-foreground" />
                     <Text class="text-xs font-medium text-primary-foreground">
                       {t("settings.models.saveSecret")}
                     </Text>
@@ -1009,16 +1069,22 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <View class="shrink-0 flex-row gap-1.5">
                   <Button
                     onPress={() => void handleToggleMcp(srv.name)}
-                    class="min-h-7 justify-center rounded border border-border bg-card px-2 py-0.5"
+                    class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5"
                   >
+                    <AppIcon
+                      name={srv.enabled ? "plug" : "unplug"}
+                      size={12}
+                      class={srv.enabled ? "tint-ok" : "tint-muted-foreground"}
+                    />
                     <Text class="text-xs text-foreground">
                       {srv.enabled ? t("common.enabled") : t("common.disabled")}
                     </Text>
                   </Button>
                   <Button
                     onPress={() => void handleRemoveMcp(srv.name)}
-                    class="min-h-7 justify-center rounded border border-border bg-card px-2 py-0.5"
+                    class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5"
                   >
+                    <AppIcon name="trash-2" size={11} class="tint-destructive" />
                     <Text class="text-xs text-destructive">{t("common.remove")}</Text>
                   </Button>
                 </View>
@@ -1032,6 +1098,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.mcp.serverName")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-mcp-name-input"
                     value={mcpName()}
                     placeholder={t("settings.mcp.serverNamePlaceholder")}
@@ -1075,6 +1143,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       : t("settings.mcp.endpointUrl")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-mcp-target-input"
                     value={mcpTarget()}
                     placeholder={
@@ -1094,6 +1164,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.mcp.args")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-mcp-args-input"
                       value={mcpArgs()}
                       placeholder={t("settings.mcp.argsPlaceholder")}
@@ -1106,8 +1178,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   testID="settings-mcp-add-btn"
                   disabled={!store.connected()}
                   onPress={() => void handleAddMcp()}
-                  class="min-h-7 justify-center rounded bg-primary px-3 py-1 disabled:opacity-50"
+                  class="min-h-7 flex-row items-center justify-center gap-1.5 rounded bg-primary px-3 py-1 disabled:opacity-50"
                 >
+                  <AppIcon name="plus" size={12} class="tint-primary-foreground" />
                   <Text class="text-xs font-medium text-primary-foreground">
                     {t("settings.mcp.addBtn")}
                   </Text>
@@ -1136,8 +1209,13 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 testID="settings-skills-builtin-btn"
                 disabled={!store.connected()}
                 onPress={() => void handleToggleBuiltinSkills()}
-                class="shrink-0 min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 disabled:opacity-50"
+                class="shrink-0 min-h-7 flex-row items-center justify-center gap-1.5 rounded border border-border bg-background px-2.5 py-1 disabled:opacity-50"
               >
+                <AppIcon
+                  name="sparkles"
+                  size={12}
+                  class={store.skillsConfig().include_builtin ? "tint-primary" : "tint-muted-foreground"}
+                />
                 <Text class="text-xs text-foreground">
                   {store.skillsConfig().include_builtin
                     ? t("settings.skills.builtinOn")
@@ -1148,6 +1226,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
 
             <View class="flex-row flex-wrap gap-2">
               <Input
+                autoCapitalize="none"
+                autoCorrect={false}
                 testID="settings-skills-paths-input"
                 value={skillsPathsDraft()}
                 placeholder={t("settings.skills.pathsPlaceholder")}
@@ -1158,8 +1238,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 testID="settings-skills-save-btn"
                 disabled={!store.connected()}
                 onPress={() => void handleSaveSkillsPaths()}
-                class="shrink-0 min-h-7 justify-center rounded bg-secondary px-3 py-1 disabled:opacity-50"
+                class="shrink-0 min-h-7 flex-row items-center justify-center gap-1.5 rounded bg-secondary px-3 py-1 disabled:opacity-50"
               >
+                <AppIcon name="save" size={12} class="tint-secondary-foreground" />
                 <Text class="text-xs font-medium text-secondary-foreground">
                   {t("settings.skills.savePaths")}
                 </Text>
@@ -1184,10 +1265,15 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   onPress={() => void handleToggleSkillEnabled(sk.name)}
                   class={
                     sk.enabled
-                      ? "shrink-0 min-h-7 justify-center rounded bg-secondary px-2.5 py-0.5"
-                      : "shrink-0 min-h-7 justify-center rounded border border-border bg-card px-2.5 py-0.5"
+                      ? "shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded bg-secondary px-2.5 py-0.5"
+                      : "shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2.5 py-0.5"
                   }
                 >
+                  <AppIcon
+                    name={sk.enabled ? "check" : "minus"}
+                    size={11}
+                    class={sk.enabled ? "tint-ok" : "tint-muted-foreground"}
+                  />
                   <Text class="text-xs text-foreground">
                     {sk.enabled ? t("common.enabled") : t("common.disabled")}
                   </Text>
@@ -1219,10 +1305,15 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 onPress={() => cuEnabled.update((v) => !v)}
                 class={
                   cuEnabled()
-                    ? "shrink-0 min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "shrink-0 min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    ? "shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
+                <AppIcon
+                  name="power"
+                  size={12}
+                  class={cuEnabled() ? "tint-primary-foreground" : "tint-foreground"}
+                />
                 <Text
                   class={
                     cuEnabled()
@@ -1303,6 +1394,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   {t("settings.cu.maxShots")}
                 </Text>
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="settings-cu-max-shots-input"
                   accessibilityLabel={t("settings.cu.maxShotsA11y")}
                   value={cuMaxScreenshots()}
@@ -1318,10 +1411,15 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 onPress={() => cuSaveScreenshots.update((v) => !v)}
                 class={
                   cuSaveScreenshots()
-                    ? "min-h-8 justify-center rounded-lg border border-primary/50 bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-primary/50 bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
+                <AppIcon
+                  name="image"
+                  size={12}
+                  class={cuSaveScreenshots() ? "tint-primary" : "tint-muted-foreground"}
+                />
                 <Text class="text-xs font-medium text-foreground">
                   {cuSaveScreenshots() ? t("settings.cu.saveShotsOn") : t("settings.cu.saveShotsOff")}
                 </Text>
@@ -1336,6 +1434,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {t("settings.cu.manifestPath")}
                   </Text>
                   <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
                     testID="settings-cu-manifest-input"
                     accessibilityLabel={t("settings.cu.manifestA11y")}
                     value={cuManifest()}
@@ -1350,10 +1450,15 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   onPress={() => cuApproveManifest.update((v) => !v)}
                   class={
                     cuApproveManifest()
-                      ? "self-start min-h-8 justify-center rounded-lg bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                      : "self-start min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      ? "self-start min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      : "self-start min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   }
                 >
+                  <AppIcon
+                    name={cuApproveManifest() ? "shield-check" : "shield-alert"}
+                    size={12}
+                    class={cuApproveManifest() ? "tint-primary-foreground" : "tint-foreground"}
+                  />
                   <Text
                     class={
                       cuApproveManifest()
@@ -1380,6 +1485,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.cu.commandPath")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-cu-command-input"
                       accessibilityLabel={t("settings.cu.commandPathA11y")}
                       value={cuCommand()}
@@ -1394,6 +1501,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {t("settings.cu.socket")}
                     </Text>
                     <Input
+                      autoCapitalize="none"
+                      autoCorrect={false}
                       testID="settings-cu-socket-input"
                       accessibilityLabel={t("settings.cu.socketA11y")}
                       value={cuSocket()}
@@ -1473,6 +1582,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                         {t("settings.cu.startupTimeout")}
                       </Text>
                       <Input
+                        autoCapitalize="none"
+                        autoCorrect={false}
                         testID="settings-cu-startup-timeout-input"
                         accessibilityLabel={t("settings.cu.startupTimeoutA11y")}
                         value={cuStartupTimeout()}
@@ -1486,6 +1597,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                         {t("settings.cu.callTimeout")}
                       </Text>
                       <Input
+                        autoCapitalize="none"
+                        autoCorrect={false}
                         testID="settings-cu-call-timeout-input"
                         accessibilityLabel={t("settings.cu.callTimeoutA11y")}
                         value={cuCallTimeout()}
@@ -1504,10 +1617,15 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 accessibilityLabel={t("settings.cu.advancedA11y")}
                 accessibilityState={{ expanded: cuAdvancedOpen() }}
                 onPress={() => cuAdvancedOpen.update((v) => !v)}
-                class="self-start rounded-md bg-transparent px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                class="self-start flex-row items-center gap-1.5 rounded-md bg-transparent px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon
+                  name={cuAdvancedOpen() ? "chevron-down" : "chevron-right"}
+                  size={12}
+                  class="tint-muted-foreground"
+                />
                 <Text class="text-xs font-medium text-muted-foreground">
-                  {t("settings.cu.advancedToggle", { chevron: cuAdvancedOpen() ? "▾" : "▸" })}
+                  {t("settings.cu.advancedToggle", { chevron: "" }).trim()}
                 </Text>
               </View>
             </Collapsible>
@@ -1533,8 +1651,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 busy={cuSaving()}
                 disabled={cuSaving()}
                 onPress={() => void handleSaveComputerUse()}
-                class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+                class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon name="save" size={12} class="tint-primary-foreground" />
                 <Text class="text-xs font-medium text-primary-foreground">
                   {cuSaving() ? t("common.saving") : t("settings.cu.saveBtn")}
                 </Text>
@@ -1542,8 +1661,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <Button
                 testID="settings-cu-reset-btn"
                 onPress={() => syncComputerUseForm(DEFAULT_COMPUTER_USE_CONFIG)}
-                class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon name="undo-2" size={12} class="tint-foreground" />
                 <Text class="text-xs font-medium text-foreground">
                   {t("settings.cu.resetBtn")}
                 </Text>
@@ -1580,10 +1700,15 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       onPress={() => void store.setWorkspaceTrust(ws.path, !ws.trusted)}
                       class={
                         ws.trusted
-                          ? "shrink-0 min-h-8 justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                          : "shrink-0 min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          ? "shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          : "shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                       }
                     >
+                      <AppIcon
+                        name={ws.trusted ? "lock" : "shield-check"}
+                        size={12}
+                        class={ws.trusted ? "tint-destructive-foreground" : "tint-primary-foreground"}
+                      />
                       <Text
                         class={
                           ws.trusted
@@ -1619,6 +1744,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <View class="flex-row flex-wrap items-center gap-2">
                 <Text class="text-xs text-foreground">{t("settings.daemon.idleTimeout")}</Text>
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="settings-daemon-idle-input"
                   value={daemonIdleDraft()}
                   placeholder="1800"
@@ -1629,8 +1756,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   testID="settings-daemon-idle-save-btn"
                   disabled={!store.connected()}
                   onPress={() => void handleSaveDaemonIdle()}
-                  class="min-h-7 justify-center rounded bg-secondary px-2.5 py-1 disabled:opacity-50"
+                  class="min-h-7 flex-row items-center justify-center gap-1.5 rounded bg-secondary px-2.5 py-1 disabled:opacity-50"
                 >
+                  <AppIcon name="save" size={12} class="tint-secondary-foreground" />
                   <Text class="text-xs font-medium text-secondary-foreground">
                     {t("settings.daemon.saveTimeout")}
                   </Text>
@@ -1641,8 +1769,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <Button
                   testID="settings-refresh-status-btn"
                   onPress={() => void store.refreshDaemonStatus()}
-                  class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="refresh-cw" size={12} class="tint-foreground" />
                   <Text class="text-xs font-medium text-foreground">
                     {t("settings.daemon.refreshStatus")}
                   </Text>
@@ -1650,8 +1779,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <Button
                   testID="settings-drain-btn"
                   onPress={() => void store.drainAndRestartDaemon(false)}
-                  class="min-h-8 justify-center rounded-lg bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="rotate-cw" size={12} class="tint-secondary-foreground" />
                   <Text class="text-xs font-medium text-secondary-foreground">
                     {t("settings.daemon.drainSafe")}
                   </Text>
@@ -1659,8 +1789,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <Button
                   testID="settings-force-drain-btn"
                   onPress={() => void store.drainAndRestartDaemon(true)}
-                  class="min-h-8 justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="power" size={12} class="tint-destructive-foreground" />
                   <Text class="text-xs font-medium text-destructive-foreground">
                     {t("settings.daemon.forceDrain")}
                   </Text>
@@ -1671,10 +1802,11 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                   onPress={() => store.minimizeToTray.update((v) => !v)}
                   class={
                     store.minimizeToTray()
-                      ? "min-h-8 justify-center rounded-lg border border-primary/50 bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                      : "min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-primary/50 bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      : "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   }
                 >
+                  <AppIcon name="panel-bottom" size={12} class="tint-foreground" />
                   <Text class="text-xs font-medium text-foreground">
                     {store.minimizeToTray()
                       ? t("settings.daemon.trayHide")
@@ -1733,8 +1865,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                         <Button
                           testID="settings-migrate-home-btn"
                           onPress={() => void store.migrateLegacyHome(false)}
-                          class="min-h-8 justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                         >
+                          <AppIcon name="folder-input" size={12} class="tint-primary-foreground" />
                           <Text class="text-xs font-medium text-primary-foreground">
                             {t("setup.migrateBtn")}
                           </Text>
@@ -1789,8 +1922,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <Button
                   testID="settings-handoff-launch-btn"
                   onPress={() => store.openActiveWorkspaceInIde(selectedIde())}
-                  class="min-h-8 justify-center rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3.5 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="external-link" size={12} class="tint-secondary-foreground" />
                   <Text class="text-xs font-medium text-secondary-foreground">
                     {t("settings.handoff.openWorkspace")}
                   </Text>
@@ -1798,8 +1932,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 <Button
                   testID="settings-handoff-terminal-btn"
                   onPress={() => void store.openActiveWorkspaceTerminal()}
-                  class="min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="terminal" size={12} class="tint-foreground" />
                   <Text class="text-xs font-medium text-foreground">
                     {t("settings.handoff.openTerminal")}
                   </Text>
@@ -1833,12 +1968,19 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     onPress={() => activityOpen.update((v) => !v)}
                     class="flex-row items-center justify-between rounded bg-transparent px-1 py-0.5 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <Text class="text-xs font-semibold text-foreground">
-                      {t("settings.activity.toggle", {
-                        chevron: activityOpen() ? "▾" : "▸",
-                        count: store.activityLog().length,
-                      })}
-                    </Text>
+                    <View class="flex-row items-center gap-1.5">
+                      <AppIcon
+                        name={activityOpen() ? "chevron-down" : "chevron-right"}
+                        size={12}
+                        class="tint-muted-foreground"
+                      />
+                      <Text class="text-xs font-semibold text-foreground">
+                        {t("settings.activity.toggle", {
+                          chevron: "",
+                          count: store.activityLog().length,
+                        }).trim()}
+                      </Text>
+                    </View>
                     <Text class="text-xs text-muted-foreground">
                       {activityOpen() ? t("common.hide") : t("common.show")}
                     </Text>

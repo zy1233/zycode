@@ -1,6 +1,7 @@
 import { Scroll, signal, Text, View } from "nsh";
 import { AlertDialog, Button, Input } from "nsh/base";
 import { t } from "./i18n";
+import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
 
 type ProviderId = "openai" | "deepseek" | "anthropic" | "gemini";
@@ -82,8 +83,9 @@ export function OnboardingBanner(props: { store: AdeStore }) {
                   <Button
                     testID="banner-migrate-home-btn"
                     onPress={() => void store.migrateLegacyHome(false)}
-                    class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <AppIcon name="folder-input" size={12} class="tint-primary-foreground" />
                     <Text class="text-xs font-medium text-primary-foreground">
                       {t("setup.migrateBtn")}
                     </Text>
@@ -92,8 +94,9 @@ export function OnboardingBanner(props: { store: AdeStore }) {
                     testID="banner-dismiss-btn"
                     accessibilityLabel={t("setup.dismissOnboardingA11y")}
                     onPress={() => store.bannerDismissed.set(true)}
-                    class="min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <AppIcon name="x" size={12} class="tint-muted-foreground" />
                     <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
                   </Button>
                 </View>
@@ -111,8 +114,9 @@ export function OnboardingBanner(props: { store: AdeStore }) {
                   <Button
                     testID="banner-open-setup-btn"
                     onPress={() => store.setupWizardOpen.set(true)}
-                    class="min-h-7 justify-center rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
+                    <AppIcon name="sliders-horizontal" size={12} class="tint-primary-foreground" />
                     <Text class="text-xs font-medium text-primary-foreground">
                       {t("setup.openSetupWizard")}
                     </Text>
@@ -122,8 +126,9 @@ export function OnboardingBanner(props: { store: AdeStore }) {
                       testID="banner-dismiss-btn"
                       accessibilityLabel={t("setup.dismissSetupA11y")}
                       onPress={() => store.bannerDismissed.set(true)}
-                      class="min-h-7 justify-center rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="x" size={12} class="tint-muted-foreground" />
                       <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
                     </Button>
                   ) : null}
@@ -280,8 +285,9 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               store.setupWizardOpen.set(false);
               props.onClose?.();
             }}
-            class="shrink-0 min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
+            <AppIcon name="x" size={12} class="tint-foreground" />
             <Text class="text-xs font-medium text-foreground">{t("setup.skipBtn")}</Text>
           </Button>
         </View>
@@ -305,8 +311,9 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               <Button
                 testID="setup-migrate-btn"
                 onPress={() => void store.migrateLegacyHome(false)}
-                class="min-h-8 justify-center rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon name="folder-input" size={12} class="tint-primary-foreground" />
                 <Text class="text-xs font-medium text-primary-foreground">
                   {t("setup.migrateBtn")}
                 </Text>
@@ -359,6 +366,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             <Text class="text-xs font-medium text-foreground">{t("setup.modelIdLabel")}</Text>
             <Text class="text-xs text-muted-foreground">{t("setup.modelIdHint")}</Text>
             <Input
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="setup-model-id-input"
               accessibilityLabel={t("setup.modelIdLabel")}
               value={modelId()}
@@ -386,6 +395,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             <Text class="text-xs font-medium text-foreground">{t("setup.baseUrlLabel")}</Text>
             <Text class="text-xs text-muted-foreground">{t("setup.baseUrlHint")}</Text>
             <Input
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="setup-base-url-input"
               accessibilityLabel={t("setup.baseUrlLabel")}
               value={baseUrl()}
@@ -414,6 +425,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               <Text class="text-xs font-medium text-foreground">{t("setup.keyEnvLabel")}</Text>
               <Text class="text-xs text-muted-foreground">{t("setup.keyEnvHint")}</Text>
               <Input
+                autoCapitalize="none"
+                autoCorrect={false}
                 testID="setup-key-env-input"
                 accessibilityLabel={t("setup.keyEnvA11y")}
                 value={apiKeyEnv()}
@@ -440,6 +453,8 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               <Text class="text-xs font-medium text-foreground">{t("setup.apiKeyLabel")}</Text>
               <Text class="text-xs text-muted-foreground">{t("setup.apiKeyHint")}</Text>
               <Input
+                autoCapitalize="none"
+                autoCorrect={false}
                 testID="setup-api-key-input"
                 accessibilityLabel={t("setup.apiKeyLabel")}
                 value={apiKey()}
@@ -545,8 +560,9 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
               busy={saving()}
               disabled={saving()}
               onPress={() => void handleSave()}
-              class="min-h-9 justify-center rounded-lg bg-primary px-4 py-2 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+              class="min-h-9 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <AppIcon name="save" size={13} class="tint-primary-foreground" />
               <Text class="text-xs font-semibold text-primary-foreground">
                 {saving() ? t("common.saving") : t("setup.saveBtn")}
               </Text>
