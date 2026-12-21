@@ -14,6 +14,7 @@ import {
   type MenuItem,
 } from "nsh/desktop";
 import { pathTail } from "./historyGroups";
+import { AppIcon } from "./icons";
 import { type LocalePref, t } from "./i18n";
 import type { AdeStore } from "./store";
 
@@ -62,6 +63,10 @@ export function buildMenuSections(
     { id: "system", label: t("menu.view.languageSystem") },
     { id: "en", label: t("menu.view.languageEn") },
     { id: "zh-CN", label: t("menu.view.languageZh") },
+    { id: "ja", label: t("menu.view.languageJa") },
+    { id: "ko", label: t("menu.view.languageKo") },
+    { id: "fr", label: t("menu.view.languageFr") },
+    { id: "es", label: t("menu.view.languageEs") },
   ];
 
   return [
@@ -637,8 +642,9 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
           <Button
             testID="menubar-migrate-btn"
             onPress={() => void store.migrateLegacyHome(false)}
-            class="min-h-6 justify-center rounded-md bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-6 flex-row items-center justify-center gap-1 rounded-md bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
+            <AppIcon name="folder-input" size={12} class="tint-primary-foreground" />
             <Text class="text-xs font-medium text-primary-foreground">
               {t("titlebar.migrateBtn")}
             </Text>
@@ -652,8 +658,9 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
               store.setupWizardOpen.set(true);
               store.activeTab.set("chat");
             }}
-            class="min-h-6 justify-center rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-6 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
+            <AppIcon name="sparkles" size={12} class="tint-foreground" />
             <Text class="text-xs font-medium text-foreground">{t("titlebar.setupModelBtn")}</Text>
           </Button>
         ) : null}
@@ -661,8 +668,9 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
           testID="titlebar-cmd-palette-btn"
           accessibilityLabel={t("titlebar.openCommandPalette")}
           onPress={() => store.commandPaletteOpen.update((v) => !v)}
-          class="min-h-6 justify-center rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class="min-h-6 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
+          <AppIcon name="command" size={12} class="tint-muted-foreground" />
           <Text class="text-xs text-muted-foreground">{t("titlebar.commandsBtn")}</Text>
         </Button>
         <Button
@@ -671,7 +679,7 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
           onPress={() => actions.toggleSidebar()}
           class="min-h-6 min-w-7 items-center justify-center rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Text class="text-xs text-muted-foreground">◧</Text>
+          <AppIcon testID="icon-titlebar-sidebar" name="panel-left" size={14} class="tint-muted-foreground" />
         </Button>
       </View>
     </View>
@@ -768,8 +776,9 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
               store.activeTab.set("settings");
             }
           }}
-          class="rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class="flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
+          <AppIcon name="folder" size={12} class="tint-muted-foreground" />
           <Text class="text-xs text-muted-foreground">{homeLabel()}</Text>
         </Button>
 
@@ -783,8 +792,13 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
                 store.setupWizardOpen.set(false);
                 store.activeTab.set("diff");
               }}
-              class="rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <AppIcon
+                name={ws()!.trusted ? "shield-check" : "shield-alert"}
+                size={12}
+                class={ws()!.trusted ? "tint-ok" : "tint-warn"}
+              />
               <Text
                 class={
                   ws()!.trusted ? "text-xs font-medium text-ok" : "text-xs font-medium text-warn"
@@ -806,8 +820,9 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
             store.setupWizardOpen.set(true);
             store.activeTab.set("chat");
           }}
-          class="rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class="flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
+          <AppIcon name="cpu" size={12} class="tint-sidebar-foreground" />
           <Text class="text-xs font-medium text-sidebar-foreground">{modelLabel()}</Text>
         </Button>
 
@@ -834,10 +849,15 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
           }}
           class={
             pending() > 0
-              ? "rounded bg-destructive px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-              : "rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              ? "flex-row items-center gap-1 rounded bg-destructive px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              : "flex-row items-center gap-1 rounded bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           }
         >
+          <AppIcon
+            name="bell"
+            size={12}
+            class={pending() > 0 ? "tint-destructive-foreground" : "tint-muted-foreground"}
+          />
           <Text
             class={
               pending() > 0
@@ -1017,6 +1037,30 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         run: () => store.setAppLocale("zh-CN"),
       },
       {
+        id: "lang-ja",
+        label: t("palette.items.langJa"),
+        section: t("palette.sections.language"),
+        run: () => store.setAppLocale("ja"),
+      },
+      {
+        id: "lang-ko",
+        label: t("palette.items.langKo"),
+        section: t("palette.sections.language"),
+        run: () => store.setAppLocale("ko"),
+      },
+      {
+        id: "lang-fr",
+        label: t("palette.items.langFr"),
+        section: t("palette.sections.language"),
+        run: () => store.setAppLocale("fr"),
+      },
+      {
+        id: "lang-es",
+        label: t("palette.items.langEs"),
+        section: t("palette.sections.language"),
+        run: () => store.setAppLocale("es"),
+      },
+      {
         id: "daemon-refresh",
         label: t("palette.items.daemonRefresh"),
         section: t("palette.sections.daemon"),
@@ -1071,8 +1115,9 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
           <Button
             testID="command-palette-close-btn"
             onPress={close}
-            class="min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
+            class="min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
           >
+            <AppIcon name="x" size={12} class="tint-muted-foreground" />
             <Text class="text-xs text-muted-foreground">{t("palette.esc")}</Text>
           </Button>
         </View>

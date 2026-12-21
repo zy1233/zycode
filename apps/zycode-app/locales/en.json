@@ -42,7 +42,7 @@
     "close": "Close",
     "dismiss": "Dismiss",
     "add": "Add",
-    "new": "+ New",
+    "new": "New",
     "remove": "Remove",
     "delete": "Delete",
     "refresh": "Refresh",
@@ -117,7 +117,11 @@
       "languageEn": "English",
       "languageZh": "简体中文",
       "settingsAndTrust": "Settings & Trust",
-      "spikeLab": "Spike Lab"
+      "spikeLab": "Spike Lab",
+      "languageJa": "日本語",
+      "languageKo": "한국어",
+      "languageFr": "Français",
+      "languageEs": "Español"
     }
   },
   "tray": {
@@ -134,7 +138,7 @@
   "titlebar": {
     "migrateBtn": "Migrate ~/.pi-python",
     "setupModelBtn": "Setup Model",
-    "commandsBtn": "⌘K Commands",
+    "commandsBtn": "Commands",
     "openCommandPalette": "Open Command Palette",
     "toggleSidebar": "Toggle sidebar"
   },
@@ -194,7 +198,11 @@
       "langEn": "Language: English",
       "langZh": "Language: 简体中文",
       "daemonRefresh": "Refresh Daemon Status",
-      "switchSession": "Switch to session %{id} (%{status})"
+      "switchSession": "Switch to session %{id} (%{status})",
+      "langJa": "Language: 日本語",
+      "langKo": "Language: 한국어",
+      "langFr": "Language: Français",
+      "langEs": "Language: Español"
     }
   },
   "sidebar": {
@@ -221,7 +229,7 @@
     },
     "sessions": {
       "heading": "SESSIONS",
-      "newBtn": "+ New",
+      "newBtn": "New",
       "newA11y": "Create new agent session",
       "empty": "No active sessions.",
       "noMatch": "No matching sessions.",
@@ -231,7 +239,7 @@
     "workspaces": {
       "heading": "WORKSPACES",
       "addToggleA11y": "Toggle add workspace form",
-      "addBtn": "+ Add",
+      "addBtn": "Add",
       "closeBtn": "Close",
       "pathA11y": "Repository path",
       "pathPlaceholder": "/path/to/repo",
@@ -249,7 +257,7 @@
       "wtBranchPlaceholder": "feat/new-worktree",
       "wtDirA11y": "New worktree directory path",
       "wtDirPlaceholder": "/tmp/wt-dir",
-      "wtCreateBtn": "+ Create Worktree",
+      "wtCreateBtn": "Create Worktree",
       "wtDetached": "detached",
       "wtChat": "Chat",
       "wtMerge": "Merge",
@@ -308,7 +316,7 @@
     "assistant": "zycode",
     "streaming": "Streaming…",
     "steered": "Steered",
-    "copiedCode": "✓ Copied code",
+    "copiedCode": "Copied",
     "copyCode": "Copy code",
     "reasoningInline": "Reasoning: %{text}",
     "reasoningHeader": "%{chevron} Reasoning (%{count} chars)",
@@ -338,7 +346,7 @@
     "composerStarting": "Starting agent session...",
     "composerBusy": "Agent is working — type to steer the current turn...",
     "composerIdle": "Message zycode... (/ for commands, @ for files, /btw for side chat)",
-    "addImageBtn": "+ Image",
+    "addImageBtn": "Image",
     "pathBtn": "Path",
     "pathToggleA11y": "Toggle manual image path input",
     "hintBusy": "Turn active · Enter queues a mid-turn steer without cancelling.",
@@ -394,17 +402,61 @@
     "readFailed": "Could not read the context: %{error}",
     "defaultModelTokenizer": "of the model",
     "parts": {
-      "system_prompt": { "label": "System prompt", "one": "", "many": "" },
-      "context_files": { "label": "Project files", "one": "file", "many": "files" },
-      "skills": { "label": "Skills", "one": "skill", "many": "skills" },
-      "tool_definitions": { "label": "Tool definitions", "one": "tool", "many": "tools" },
-      "user_messages": { "label": "Your messages", "one": "message", "many": "messages" },
-      "assistant_text": { "label": "Replies", "one": "", "many": "" },
-      "reasoning": { "label": "Reasoning", "one": "", "many": "" },
-      "tool_calls": { "label": "Tool calls", "one": "call", "many": "calls" },
-      "tool_results": { "label": "Tool results", "one": "result", "many": "results" },
-      "summaries": { "label": "Summaries", "one": "summary", "many": "summaries" },
-      "free": { "label": "Free", "one": "", "many": "" },
+      "system_prompt": {
+        "label": "System prompt",
+        "one": "",
+        "many": ""
+      },
+      "context_files": {
+        "label": "Project files",
+        "one": "file",
+        "many": "files"
+      },
+      "skills": {
+        "label": "Skills",
+        "one": "skill",
+        "many": "skills"
+      },
+      "tool_definitions": {
+        "label": "Tool definitions",
+        "one": "tool",
+        "many": "tools"
+      },
+      "user_messages": {
+        "label": "Your messages",
+        "one": "message",
+        "many": "messages"
+      },
+      "assistant_text": {
+        "label": "Replies",
+        "one": "",
+        "many": ""
+      },
+      "reasoning": {
+        "label": "Reasoning",
+        "one": "",
+        "many": ""
+      },
+      "tool_calls": {
+        "label": "Tool calls",
+        "one": "call",
+        "many": "calls"
+      },
+      "tool_results": {
+        "label": "Tool results",
+        "one": "result",
+        "many": "results"
+      },
+      "summaries": {
+        "label": "Summaries",
+        "one": "summary",
+        "many": "summaries"
+      },
+      "free": {
+        "label": "Free",
+        "one": "",
+        "many": ""
+      },
       "itemOne": "item",
       "itemMany": "items"
     }
@@ -416,7 +468,7 @@
     "layoutLabel": "Layout: %{layout}",
     "nextHunk": "Next Hunk",
     "toggleFirstFile": "Toggle First File",
-    "addReviewNote": "+ Review Note",
+    "addReviewNote": "Review Note",
     "reviewNoteText": "Review note attached via zycode Diff Reviewer",
     "copyPath": "Copy Path",
     "terminal": "Terminal",
@@ -431,7 +483,7 @@
     "stageAll": "Stage All",
     "unstageAll": "Unstage All",
     "revertChanges": "Revert Changes",
-    "inclUntrackedOn": "✓ Incl. untracked",
+    "inclUntrackedOn": "Incl. untracked",
     "inclUntrackedOff": "Incl. untracked",
     "commitA11y": "Commit message",
     "commitPlaceholder": "Commit message...",
@@ -442,7 +494,7 @@
     "prTitlePlaceholder": "PR title...",
     "prBasePlaceholder": "base branch (optional)",
     "prBodyPlaceholder": "PR description...",
-    "draftPrOn": "✓ Draft PR",
+    "draftPrOn": "Draft PR",
     "draftPrOff": "Draft: Off",
     "submitPr": "Submit PR",
     "unstage": "Unstage",
@@ -551,7 +603,11 @@
       "system": "System (%{resolved})",
       "en": "English",
       "zh": "简体中文",
-      "ariaLabel": "Language: %{label}"
+      "ariaLabel": "Language: %{label}",
+      "ja": "日本語",
+      "ko": "한국어",
+      "fr": "Français",
+      "es": "Español"
     },
     "summary": {
       "title": "Model Configuration & Skills",
@@ -589,7 +645,7 @@
       "extraEnvPlaceholder": "api_key_env (optional)",
       "chunkTimeout": "Chunk Timeout (s)",
       "chunkTimeoutPlaceholder": "optional (s)",
-      "addModel": "+ Add Model",
+      "addModel": "Add Model",
       "inherit": "inherit",
       "secretsTitle": "API Keys & Secrets",
       "secretConfigured": "%{env}: configured (%{backend})",
@@ -611,7 +667,7 @@
       "commandPlaceholder": "command (e.g. npx)",
       "args": "Arguments",
       "argsPlaceholder": "args (space separated, e.g. -y @modelcontextprotocol/server-filesystem .)",
-      "addBtn": "+ Add & Save MCP Server"
+      "addBtn": "Add & Save MCP Server"
     },
     "skills": {
       "title": "Skills (%{count})",

@@ -2,6 +2,7 @@ import { List, Scroll, signal, Text, View } from "nsh";
 import { Button, Collapsible, Input, TextView } from "nsh/base";
 import type { ContextCardView } from "./contextBreakdown";
 import { currentLocaleTag, t } from "./i18n";
+import { AppIcon } from "./icons";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
 import type {
@@ -182,8 +183,9 @@ function ContextCardPanel(props: { state: ContextCardState; onClose: () => void 
           testID="context-card-close-btn"
           accessibilityLabel={t("context.closeA11y")}
           onPress={props.onClose}
-          class="shrink-0 min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         >
+          <AppIcon name="x" size={12} class="tint-foreground" />
           <Text class="text-xs font-medium text-foreground">{t("common.close")}</Text>
         </Button>
       </View>
@@ -229,6 +231,11 @@ function NoticeCard(props: { text: () => string; testID: string }) {
           class="flex-row items-center justify-between gap-2 rounded bg-transparent py-0.5 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring min-w-0"
         >
           <View class="flex-1 min-w-0 flex-row items-center gap-2">
+            <AppIcon
+              name={open() ? "chevron-down" : "chevron-right"}
+              size={12}
+              class="tint-muted-foreground"
+            />
             <Text class="shrink-0 text-xs font-semibold text-muted-foreground">
               {t("chat.noticeHeading")}
             </Text>
@@ -266,12 +273,19 @@ function ThinkingDisclosure(props: { text: () => string }) {
           onPress={() => open.update((v) => !v)}
           class="flex-row items-center justify-between gap-2 rounded bg-transparent py-0.5 hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring min-w-0"
         >
-          <Text class="flex-1 min-w-0 line-clamp-1 text-xs font-medium text-muted-foreground">
-            {t("chat.reasoningHeader", {
-              chevron: open() ? "▾" : "▸",
-              count: props.text().length,
-            })}
-          </Text>
+          <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
+            <AppIcon
+              name={open() ? "chevron-down" : "chevron-right"}
+              size={12}
+              class="tint-muted-foreground"
+            />
+            <Text class="flex-1 min-w-0 line-clamp-1 text-xs font-medium text-muted-foreground">
+              {t("chat.reasoningHeader", {
+                chevron: "",
+                count: props.text().length,
+              }).trim()}
+            </Text>
+          </View>
           <Text class="shrink-0 text-xs text-muted-foreground">
             {open() ? t("common.hide") : t("common.show")}
           </Text>
@@ -359,8 +373,13 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
           <Button
             testID={toggleId}
             onPress={() => expanded.update((v) => !v)}
-            class="shrink-0 min-h-6 justify-center rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
           >
+            <AppIcon
+              name={expanded() ? "chevron-up" : "chevron-down"}
+              size={12}
+              class="tint-muted-foreground"
+            />
             <Text class="text-xs text-muted-foreground">
               {expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
             </Text>
@@ -646,8 +665,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   role="button"
                   accessibilityLabel={t("chat.contextBtnA11y")}
                   onPress={() => void store.showContext("local")}
-                  class="rounded px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  class="flex-row items-center gap-1 rounded px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="gauge" size={12} class="tint-muted-foreground" />
                   <Text testID="chat-context-usage" class="text-xs text-muted-foreground">
                     {contextMeterText()}
                   </Text>
@@ -658,8 +678,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   testID="chat-compact-btn"
                   accessibilityLabel={t("chat.compactA11y")}
                   onPress={() => void store.compactActiveSession()}
-                  class="min-h-8 justify-center rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="minimize-2" size={12} class="tint-foreground" />
                   <Text class="text-xs font-medium text-foreground">{t("chat.compact")}</Text>
                 </Button>
               ) : null}
@@ -668,8 +689,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   testID="chat-cancel-btn"
                   accessibilityLabel={t("chat.cancelA11y")}
                   onPress={() => void store.cancelActiveTurn()}
-                  class="min-h-8 justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="square" size={12} class="tint-destructive-foreground" />
                   <Text class="text-xs font-medium text-destructive-foreground">
                     {t("chat.cancel")}
                   </Text>
@@ -682,10 +704,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 onPress={() => store.btwOpen.update((v) => !v)}
                 class={
                   store.btwOpen()
-                    ? "min-h-8 justify-center rounded-lg bg-secondary px-3 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "min-h-8 justify-center rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
+                <AppIcon name="panel-right" size={13} class="tint-foreground" />
                 <Text class="text-xs font-medium text-foreground">
                   {store.btwOpen() ? t("chat.btwClose") : t("chat.btwOpen")}
                 </Text>
@@ -772,8 +795,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             <Button
               testID="chat-force-drain-reconnect-btn"
               onPress={() => void store.forceDrainAndReconnect()}
-              class="shrink-0 min-h-7 justify-center rounded-md bg-destructive px-3 py-1 hover:opacity-90"
+              class="shrink-0 min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-destructive px-3 py-1 hover:opacity-90"
             >
+              <AppIcon name="rotate-cw" size={12} class="tint-destructive-foreground" />
               <Text class="text-xs font-medium text-destructive-foreground">
                 {t("chat.forceDrainRestart")}
               </Text>
@@ -798,8 +822,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             <Button
               accessibilityLabel={t("chat.dismissErrorA11y")}
               onPress={() => store.sessionError.set(null)}
-              class="shrink-0 min-h-7 justify-center rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <AppIcon name="x" size={12} class="tint-foreground" />
               <Text class="text-xs text-foreground">{t("common.dismiss")}</Text>
             </Button>
           </View>
@@ -837,8 +862,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                             "allow_always",
                           )
                         }
-                        class="min-h-7 justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                       >
+                        <AppIcon name="shield-check" size={12} class="tint-primary-foreground" />
                         <Text class="text-xs font-medium text-primary-foreground">
                           {t("chat.trustRemember")}
                         </Text>
@@ -854,8 +880,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                             "allow_once",
                           )
                         }
-                        class="min-h-7 justify-center rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                        class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                       >
+                        <AppIcon name="check" size={12} class="tint-primary-foreground" />
                         <Text class="text-xs font-medium text-primary-foreground">
                           {t("chat.allowOnce")}
                         </Text>
@@ -871,8 +898,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                           "reject",
                         )
                       }
-                      class="min-h-7 justify-center rounded-md bg-destructive px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-destructive px-3 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="x" size={12} class="tint-destructive-foreground" />
                       <Text class="text-xs font-medium text-destructive-foreground">
                         {isTrust ? t("chat.dontTrust") : t("chat.reject")}
                       </Text>
@@ -880,8 +908,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     <Button
                       testID="chat-open-approvals-btn"
                       onPress={() => store.activeTab.set("approvals")}
-                      class="min-h-7 justify-center rounded-md border border-border bg-background px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md border border-border bg-background px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="eye" size={12} class="tint-foreground" />
                       <Text class="text-xs font-medium text-foreground">
                         {t("chat.inspectPayload")}
                       </Text>
@@ -908,8 +937,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   testID="chat-load-earlier-btn"
                   busy={store.loadingEarlier()}
                   onPress={() => void store.loadEarlierHistory(100)}
-                  class="min-h-8 justify-center rounded-lg border border-border bg-card px-4 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-4 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
+                  <AppIcon name="history" size={12} class="tint-foreground" />
                   <Text class="text-xs font-medium text-foreground">
                     {store.loadingEarlier() ? t("chat.loadingHistory") : t("chat.loadEarlier")}
                   </Text>
@@ -935,8 +965,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   {starterPrompts().map((sample) => (
                     <Button
                       onPress={() => handleDraftChange(sample)}
-                      class="rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="flex-row items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
+                      <AppIcon name="sparkles" size={12} class="tint-muted-foreground" />
                       <Text class="text-xs text-foreground">{sample}</Text>
                     </Button>
                   ))}
@@ -1055,8 +1086,13 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         <Button
                           testID={`chat-copy-code-${item().id}`}
                           onPress={() => void copyCode(item().id, firstCode()!)}
-                          class="shrink-0 min-h-6 justify-center rounded border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                          class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                         >
+                          <AppIcon
+                            name={copiedMsgId() === item().id ? "check" : "copy"}
+                            size={12}
+                            class={copiedMsgId() === item().id ? "tint-ok" : "tint-muted-foreground"}
+                          />
                           <Text class="text-xs text-muted-foreground">
                             {copiedMsgId() === item().id ? t("chat.copiedCode") : t("chat.copyCode")}
                           </Text>
@@ -1172,9 +1208,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       onPress={() =>
                         attachments.update((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      class="shrink-0 px-1"
+                      class="shrink-0 items-center justify-center px-1"
                     >
-                      <Text class="text-xs text-muted-foreground">×</Text>
+                      <AppIcon name="x" size={12} class="tint-muted-foreground" />
                     </Button>
                   </View>
                 ))}
@@ -1196,8 +1232,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 <Button
                   testID="chat-attach-add-btn"
                   onPress={handleAttachImage}
-                  class="shrink-0 min-h-7 justify-center rounded bg-primary px-2.5 py-1"
+                  class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded bg-primary px-2.5 py-1"
                 >
+                  <AppIcon name="plus" size={12} class="tint-primary-foreground" />
                   <Text class="text-xs font-medium text-primary-foreground">
                     {t("chat.attachBtn")}
                   </Text>
@@ -1249,16 +1286,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       }
                     });
                   }}
-                  class="min-h-7 justify-center rounded border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                  class="min-h-7 flex-row items-center justify-center gap-1.5 rounded border border-border bg-background px-2.5 py-1 hover:bg-accent"
                 >
+                  <AppIcon name="image" size={12} class="tint-foreground" />
                   <Text class="text-xs text-foreground">{t("chat.addImageBtn")}</Text>
                 </Button>
                 <Button
                   testID="chat-attach-path-toggle-btn"
                   accessibilityLabel={t("chat.pathToggleA11y")}
                   onPress={() => attachOpen.update((v) => !v)}
-                  class="min-h-7 justify-center rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+                  class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2 py-1 hover:bg-accent"
                 >
+                  <AppIcon name="paperclip" size={12} class="tint-muted-foreground" />
                   <Text class="text-xs text-muted-foreground">{t("chat.pathBtn")}</Text>
                 </Button>
               </View>
@@ -1276,8 +1315,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 busy={store.creatingSession()}
                 accessibilityLabel={isBusy() ? t("chat.sendSteerA11y") : t("chat.sendA11y")}
                 onPress={() => handleComposerSubmit(draft())}
-                class="shrink-0 min-h-8 justify-center rounded-lg bg-primary px-4 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+                class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon testID="icon-chat-send" name="send" size={13} class="tint-primary-foreground" />
                 <Text class="text-xs font-semibold text-primary-foreground">
                   {store.creatingSession()
                     ? t("chat.sendStarting")
@@ -1312,8 +1352,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 store.btwComposing.set(false);
                 store.btwOpen.set(false);
               }}
-              class="shrink-0 min-h-7 justify-center rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
+              <AppIcon name="x" size={12} class="tint-foreground" />
               <Text class="text-xs text-foreground">{t("common.close")}</Text>
             </Button>
           </View>
@@ -1367,8 +1408,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 testID="btw-send-btn"
                 busy={store.btwBusy()}
                 onPress={() => handleBtwSubmit(btwDraft())}
-                class="flex-1 min-h-8 items-center justify-center rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                class="flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
+                <AppIcon name="send" size={12} class="tint-primary-foreground" />
                 <Text class="text-xs font-semibold text-primary-foreground">
                   {store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")}
                 </Text>
@@ -1377,8 +1419,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 <Button
                   testID="btw-cancel-btn"
                   onPress={() => void store.cancelBtw()}
-                  class="shrink-0 min-h-8 items-center justify-center rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90"
+                  class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90"
                 >
+                  <AppIcon name="square" size={12} class="tint-destructive-foreground" />
                   <Text class="text-xs font-semibold text-destructive-foreground">
                     {t("chat.cancel")}
                   </Text>

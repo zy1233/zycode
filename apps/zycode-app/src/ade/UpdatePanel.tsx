@@ -4,6 +4,7 @@
 import { signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { currentLocaleTag, t } from "./i18n";
+import { AppIcon, type IconName } from "./icons";
 import type { Updater } from "./updater";
 
 const PRIMARY_BTN =
@@ -14,6 +15,7 @@ const SECONDARY_BTN =
 function ActionButton(props: {
   testID: string;
   label: string;
+  icon?: IconName;
   primary?: boolean;
   onPress: () => void;
 }) {
@@ -21,8 +23,15 @@ function ActionButton(props: {
     <Button
       testID={props.testID}
       onPress={props.onPress}
-      class={props.primary ? PRIMARY_BTN : SECONDARY_BTN}
+      class={`flex-row items-center gap-1.5 ${props.primary ? PRIMARY_BTN : SECONDARY_BTN}`}
     >
+      {props.icon ? (
+        <AppIcon
+          name={props.icon}
+          size={12}
+          class={props.primary ? "tint-primary-foreground" : "tint-foreground"}
+        />
+      ) : null}
       <Text
         class={
           props.primary
@@ -101,6 +110,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
         <ActionButton
           testID={id("download-btn")}
           label={t("updates.download")}
+          icon="download"
           primary
           onPress={() => void updater.download()}
         />
@@ -109,6 +119,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
         <ActionButton
           testID={id("open-page-btn")}
           label={t("updates.openPage")}
+          icon="external-link"
           primary
           onPress={() => void updater.openDownloadPage()}
         />
@@ -117,6 +128,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
         <ActionButton
           testID={id("install-btn")}
           label={t("updates.installRestart")}
+          icon="rotate-cw"
           primary
           onPress={() => void updater.install(false)}
         />
@@ -126,6 +138,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
           <ActionButton
             testID={id("retry-btn")}
             label={t("common.tryAgain")}
+            icon="refresh-cw"
             primary
             onPress={() => {
               confirmForce.set(false);
@@ -135,6 +148,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
           <ActionButton
             testID={id("force-btn")}
             label={confirmForce() ? t("updates.forceConfirm") : t("updates.forceStop")}
+            icon="alert-triangle"
             onPress={() => {
               if (!confirmForce()) {
                 confirmForce.set(true);
@@ -151,12 +165,14 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
           <ActionButton
             testID={id("check-again-btn")}
             label={t("common.tryAgain")}
+            icon="refresh-cw"
             primary
             onPress={() => void updater.checkNow()}
           />
           <ActionButton
             testID={id("open-page-btn")}
             label={t("updates.openPage")}
+            icon="external-link"
             onPress={() => void updater.openDownloadPage()}
           />
         </>
@@ -166,7 +182,7 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
         updater.phase() === "ready" ||
         updater.phase() === "busy" ||
         updater.phase() === "error") ? (
-        <ActionButton testID={id("later-btn")} label={t("common.later")} onPress={() => updater.later()} />
+        <ActionButton testID={id("later-btn")} label={t("common.later")} icon="clock" onPress={() => updater.later()} />
       ) : null}
     </View>
   );
@@ -229,10 +245,11 @@ export function UpdateSettingsCard(props: { updater: Updater }) {
             onPress={() => updater.setAutoCheck(!updater.autoCheck())}
             class={
               updater.autoCheck()
-                ? "min-h-7 justify-center rounded-lg border border-primary/50 bg-secondary px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                : SECONDARY_BTN
+                ? "min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg border border-primary/50 bg-secondary px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                : `flex-row items-center gap-1.5 ${SECONDARY_BTN}`
             }
           >
+            <AppIcon name="refresh-cw" size={12} class="tint-foreground" />
             <Text class="text-xs font-medium text-foreground">
               {updater.autoCheck() ? t("updates.autoOn") : t("updates.autoOff")}
             </Text>
@@ -240,6 +257,7 @@ export function UpdateSettingsCard(props: { updater: Updater }) {
           <ActionButton
             testID="settings-updates-check-btn"
             label={updater.phase() === "checking" ? t("updates.checking") : t("updates.checkNow")}
+            icon="refresh-cw"
             onPress={() => void updater.checkNow()}
           />
         </View>

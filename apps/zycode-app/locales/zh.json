@@ -42,7 +42,7 @@
     "close": "关闭",
     "dismiss": "忽略",
     "add": "添加",
-    "new": "+ 新建",
+    "new": "新建",
     "remove": "移除",
     "delete": "删除",
     "refresh": "刷新",
@@ -117,7 +117,11 @@
       "languageEn": "English",
       "languageZh": "简体中文",
       "settingsAndTrust": "设置与信任",
-      "spikeLab": "实验基准"
+      "spikeLab": "实验基准",
+      "languageJa": "日本語",
+      "languageKo": "한국어",
+      "languageFr": "Français",
+      "languageEs": "Español"
     }
   },
   "tray": {
@@ -134,7 +138,7 @@
   "titlebar": {
     "migrateBtn": "迁移 ~/.pi-python",
     "setupModelBtn": "配置模型",
-    "commandsBtn": "⌘K 命令",
+    "commandsBtn": "命令",
     "openCommandPalette": "打开命令面板",
     "toggleSidebar": "切换侧边栏"
   },
@@ -194,7 +198,11 @@
       "langEn": "语言：English",
       "langZh": "语言：简体中文",
       "daemonRefresh": "刷新守护进程状态",
-      "switchSession": "切换到会话 %{id}（%{status}）"
+      "switchSession": "切换到会话 %{id}（%{status}）",
+      "langJa": "语言：日本語",
+      "langKo": "语言：한국어",
+      "langFr": "语言：Français",
+      "langEs": "语言：Español"
     }
   },
   "sidebar": {
@@ -221,7 +229,7 @@
     },
     "sessions": {
       "heading": "活跃会话",
-      "newBtn": "+ 新建",
+      "newBtn": "新建",
       "newA11y": "创建新会话",
       "empty": "暂无活跃会话。",
       "noMatch": "没有匹配的会话。",
@@ -231,7 +239,7 @@
     "workspaces": {
       "heading": "工作区",
       "addToggleA11y": "展开或收起添加工作区表单",
-      "addBtn": "+ 添加",
+      "addBtn": "添加",
       "closeBtn": "收起",
       "pathA11y": "仓库路径",
       "pathPlaceholder": "/仓库/绝对路径",
@@ -249,7 +257,7 @@
       "wtBranchPlaceholder": "feat/new-worktree",
       "wtDirA11y": "新工作树目录路径",
       "wtDirPlaceholder": "/tmp/wt-dir",
-      "wtCreateBtn": "+ 创建工作树",
+      "wtCreateBtn": "创建工作树",
       "wtDetached": "游离 HEAD",
       "wtChat": "对话",
       "wtMerge": "合并",
@@ -308,7 +316,7 @@
     "assistant": "zycode",
     "streaming": "输出中…",
     "steered": "已引导",
-    "copiedCode": "✓ 已复制代码",
+    "copiedCode": "已复制",
     "copyCode": "复制代码",
     "reasoningInline": "思考过程：%{text}",
     "reasoningHeader": "%{chevron} 思考过程（%{count} 字符）",
@@ -338,7 +346,7 @@
     "composerStarting": "正在启动会话…",
     "composerBusy": "智能体正在运行 — 输入内容以引导当前回合...",
     "composerIdle": "给 zycode 发消息…（/ 命令，@ 文件，/btw 侧边提问）",
-    "addImageBtn": "+ 图片",
+    "addImageBtn": "图片",
     "pathBtn": "路径",
     "pathToggleA11y": "切换手动输入图片路径",
     "hintBusy": "回合进行中 · Enter 将排队发送引导，不会中断任务。",
@@ -394,17 +402,61 @@
     "readFailed": "读取上下文失败：%{error}",
     "defaultModelTokenizer": "当前模型",
     "parts": {
-      "system_prompt": { "label": "系统提示", "one": "", "many": "" },
-      "context_files": { "label": "项目文件", "one": "个文件", "many": "个文件" },
-      "skills": { "label": "技能", "one": "个技能", "many": "个技能" },
-      "tool_definitions": { "label": "工具定义", "one": "个工具", "many": "个工具" },
-      "user_messages": { "label": "你的消息", "one": "条消息", "many": "条消息" },
-      "assistant_text": { "label": "回复", "one": "", "many": "" },
-      "reasoning": { "label": "思考内容", "one": "", "many": "" },
-      "tool_calls": { "label": "工具调用", "one": "次调用", "many": "次调用" },
-      "tool_results": { "label": "工具结果", "one": "条结果", "many": "条结果" },
-      "summaries": { "label": "摘要", "one": "条摘要", "many": "条摘要" },
-      "free": { "label": "剩余空间", "one": "", "many": "" },
+      "system_prompt": {
+        "label": "系统提示",
+        "one": "",
+        "many": ""
+      },
+      "context_files": {
+        "label": "项目文件",
+        "one": "个文件",
+        "many": "个文件"
+      },
+      "skills": {
+        "label": "技能",
+        "one": "个技能",
+        "many": "个技能"
+      },
+      "tool_definitions": {
+        "label": "工具定义",
+        "one": "个工具",
+        "many": "个工具"
+      },
+      "user_messages": {
+        "label": "你的消息",
+        "one": "条消息",
+        "many": "条消息"
+      },
+      "assistant_text": {
+        "label": "回复",
+        "one": "",
+        "many": ""
+      },
+      "reasoning": {
+        "label": "思考内容",
+        "one": "",
+        "many": ""
+      },
+      "tool_calls": {
+        "label": "工具调用",
+        "one": "次调用",
+        "many": "次调用"
+      },
+      "tool_results": {
+        "label": "工具结果",
+        "one": "条结果",
+        "many": "条结果"
+      },
+      "summaries": {
+        "label": "摘要",
+        "one": "条摘要",
+        "many": "条摘要"
+      },
+      "free": {
+        "label": "剩余空间",
+        "one": "",
+        "many": ""
+      },
       "itemOne": "项",
       "itemMany": "项"
     }
@@ -416,7 +468,7 @@
     "layoutLabel": "布局：%{layout}",
     "nextHunk": "下一变更块",
     "toggleFirstFile": "折叠/展开首个文件",
-    "addReviewNote": "+ 审查备注",
+    "addReviewNote": "审查备注",
     "reviewNoteText": "通过 zycode 差异审查器添加的备注",
     "copyPath": "复制路径",
     "terminal": "终端",
@@ -431,7 +483,7 @@
     "stageAll": "全部暂存",
     "unstageAll": "全部取消暂存",
     "revertChanges": "还原修改",
-    "inclUntrackedOn": "✓ 包含未跟踪文件",
+    "inclUntrackedOn": "包含未跟踪文件",
     "inclUntrackedOff": "包含未跟踪文件",
     "commitA11y": "提交信息",
     "commitPlaceholder": "输入提交信息...",
@@ -442,7 +494,7 @@
     "prTitlePlaceholder": "PR 标题...",
     "prBasePlaceholder": "目标分支（可选）",
     "prBodyPlaceholder": "PR 描述...",
-    "draftPrOn": "✓ 草稿 PR",
+    "draftPrOn": "草稿 PR",
     "draftPrOff": "草稿：关闭",
     "submitPr": "提交 PR",
     "unstage": "取消暂存",
@@ -551,7 +603,11 @@
       "system": "跟随系统（%{resolved}）",
       "en": "English",
       "zh": "简体中文",
-      "ariaLabel": "语言：%{label}"
+      "ariaLabel": "语言：%{label}",
+      "ja": "日本語",
+      "ko": "한국어",
+      "fr": "Français",
+      "es": "Español"
     },
     "summary": {
       "title": "模型配置与技能",
@@ -589,7 +645,7 @@
       "extraEnvPlaceholder": "api_key_env（可选）",
       "chunkTimeout": "分块超时（秒）",
       "chunkTimeoutPlaceholder": "可选（秒）",
-      "addModel": "+ 添加模型",
+      "addModel": "添加模型",
       "inherit": "继承",
       "secretsTitle": "API 密钥与凭证",
       "secretConfigured": "%{env}：已配置（%{backend}）",
@@ -611,7 +667,7 @@
       "commandPlaceholder": "命令（例如 npx）",
       "args": "参数",
       "argsPlaceholder": "参数（空格分隔，例如 -y @modelcontextprotocol/server-filesystem .）",
-      "addBtn": "+ 添加并保存 MCP 服务器"
+      "addBtn": "添加并保存 MCP 服务器"
     },
     "skills": {
       "title": "技能（%{count}）",

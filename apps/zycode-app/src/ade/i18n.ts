@@ -1,20 +1,24 @@
 // App internationalization helpers backed by NSH's built-in `nsh/i18n` (rust-i18n catalogs in
-// `apps/zycode-app/locales/en.json` and `locales/zh.json`).
+// `apps/zycode-app/locales/{en,zh,ja,ko,fr,es}.json`).
 
 import { locale, localeSettings } from "nsh";
 import { availableLocales, setLocale, t } from "nsh/i18n";
 
 export { availableLocales, locale, setLocale, t };
 
-export type LocalePref = "system" | "en" | "zh-CN";
+export type LocalePref = "system" | "en" | "zh-CN" | "ja" | "ko" | "fr" | "es";
 
 export const LOCALE_STORAGE_KEY = "zycode.locale";
+
+const SUPPORTED_PREFIXES = ["zh", "ja", "ko", "fr", "es", "en"] as const;
 
 function pickSupportedTag(languages: readonly string[] | undefined, fallback: string): string {
   if (languages) {
     for (const tag of languages) {
       const lower = tag.toLowerCase();
-      if (lower.startsWith("zh") || lower.startsWith("en")) return tag;
+      if (SUPPORTED_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
+        return tag;
+      }
     }
   }
   return fallback;
@@ -37,7 +41,15 @@ let localeOverrideActive = false;
 let cachedSystemLocaleTag: string | null = null;
 
 export function isLocalePref(value: string | null | undefined): value is LocalePref {
-  return value === "system" || value === "en" || value === "zh-CN";
+  return (
+    value === "system" ||
+    value === "en" ||
+    value === "zh-CN" ||
+    value === "ja" ||
+    value === "ko" ||
+    value === "fr" ||
+    value === "es"
+  );
 }
 
 export function applyLocalePref(pref: LocalePref): void {
@@ -69,7 +81,13 @@ export function resolvedLocaleName(): string {
   if (!localeOverrideActive) {
     cachedSystemLocaleTag = tag;
   }
-  return tag.toLowerCase().startsWith("zh") ? "简体中文" : "English";
+  const lower = tag.toLowerCase();
+  if (lower.startsWith("zh")) return "简体中文";
+  if (lower.startsWith("ja")) return "日本語";
+  if (lower.startsWith("ko")) return "한국어";
+  if (lower.startsWith("fr")) return "Français";
+  if (lower.startsWith("es")) return "Español";
+  return "English";
 }
 
 export function currentLocaleTag(): string {
