@@ -602,6 +602,12 @@ def test_tool_title_extraction():
         "task find the writers"
     )
     assert tool_title("task", {"prompt": "..."}) == "task"
+    # swarm: the first line of the goal, on one line, cut to 80 characters (as pi-rust).
+    assert tool_title("swarm", {"goal": "  Fix the  parser\nand the tests"}) == (
+        "swarm Fix the parser"
+    )
+    assert tool_title("swarm", {"goal": "x" * 90 + " tail"}) == "swarm " + "x" * 77 + "..."
+    assert tool_title("swarm", {"goal": "  "}) == "swarm"
     assert tool_title("custom_tool", {"foo": "bar"}) == "custom_tool"
 
 

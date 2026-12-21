@@ -18,6 +18,9 @@ pub fn tool_kind(name: &str) -> &'static str {
     }
 }
 
+/// The most characters of the goal in the title of a `swarm` call.
+const SWARM_TITLE_CHARS: usize = 80;
+
 /// A short title for a tool call (`tool_title`).
 pub fn tool_title(name: &str, args: &Value) -> String {
     let s = |key: &str| {
@@ -43,6 +46,26 @@ pub fn tool_title(name: &str, args: &Value) -> String {
             .map(str::trim)
             .filter(|d| !d.is_empty())
             .map(|d| format!("task {d}")),
+        // The start of the goal: its first line, on one line, at most 80 characters (as
+        // `tool_title` of `events.py`).
+        "swarm" => s("goal")
+            .map(str::trim)
+            .filter(|g| !g.is_empty())
+            .map(|goal| {
+                let first = goal
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if first.chars().count() > SWARM_TITLE_CHARS {
+                    let kept: String = first.chars().take(SWARM_TITLE_CHARS - 3).collect();
+                    format!("swarm {kept}...")
+                } else {
+                    format!("swarm {first}")
+                }
+            }),
         _ => None,
     }
     .unwrap_or_else(|| name.to_string())
@@ -506,6 +529,20 @@ mod tests {
         assert_eq!(tool_title("grep", &json!({"pattern": "x"})), "grep x");
         assert_eq!(tool_title("ls", &json!({})), "ls .");
         assert_eq!(tool_title("mystery", &json!({})), "mystery");
+        // `swarm`: the first line of the goal, on one line, cut to 80 characters (as Python).
+        assert_eq!(
+            tool_title(
+                "swarm",
+                &json!({"goal": "  Fix the  parser\nand the tests"})
+            ),
+            "swarm Fix the parser"
+        );
+        let long = format!("{} tail", "x".repeat(90));
+        assert_eq!(
+            tool_title("swarm", &json!({"goal": long})),
+            format!("swarm {}...", "x".repeat(77))
+        );
+        assert_eq!(tool_title("swarm", &json!({"goal": "  "})), "swarm");
     }
 
     #[test]

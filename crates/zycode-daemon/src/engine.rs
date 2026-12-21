@@ -601,6 +601,9 @@ impl PreparedPythonChild {
         let reader_replay_acc = Arc::clone(&replay_acc);
         let reader_exited = Arc::clone(&exited);
         let reader_steers = Arc::clone(&steers_in_flight);
+        // The last progress text of each running tool that is not `bash` (`progress_delta`).
+        let reader_tool_progress: Arc<Mutex<HashMap<String, String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -655,6 +658,7 @@ impl PreparedPythonChild {
                             &reader_in_turn,
                             &reader_replay_acc,
                             &reader_steers,
+                            &reader_tool_progress,
                         )
                         .await;
                     }
@@ -1723,6 +1727,39 @@ fn has_terminal_content(update: &Value) -> bool {
         })
 }
 
+/// A line that a sub-agent tool puts before its last lines when it left some out (`[3 earlier
+/// tool calls]` of `task`, `[3 earlier lines]` of `swarm`).
+fn is_earlier_marker(line: &str) -> bool {
+    line.starts_with('[')
+        && line.ends_with(']')
+        && (line.ends_with(" earlier tool calls]") || line.ends_with(" earlier lines]"))
+}
+
+/// What is new in a progress text that holds the last lines of a tool (`task`, `swarm`): the
+/// text after what the previous text already had, as whole lines ending in `\n`. The lines move
+/// up as new ones come, so the new text is matched at the longest end of the previous one.
+fn progress_delta(previous: Option<&str>, text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !is_earlier_marker(l)).collect();
+    let old: Vec<&str> = previous
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| !is_earlier_marker(l))
+        .collect();
+    let mut overlap = 0;
+    for k in (1..=old.len().min(lines.len())).rev() {
+        if old[old.len() - k..] == lines[..k] {
+            overlap = k;
+            break;
+        }
+    }
+    let mut delta = String::new();
+    for line in &lines[overlap..] {
+        delta.push_str(line);
+        delta.push('\n');
+    }
+    delta
+}
+
 /// The text blocks of ACP tool call content (`{"type": "content", "content": {"type":
 /// "text", "text": ...}}`), joined by line breaks.
 fn acp_content_text(content: &Value) -> String {
@@ -1789,6 +1826,10 @@ async fn steer_answered(
     })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the reader task's shared state, one map or flag each"
+)]
 async fn handle_acp_notification(
     method: &str,
     params: &Value,
@@ -1797,6 +1838,7 @@ async fn handle_acp_notification(
     in_turn: &AtomicBool,
     replay_acc: &Mutex<ReplayAccumulator>,
     steers: &SteersInFlight,
+    tool_progress: &Mutex<HashMap<String, String>>,
 ) {
     match method {
         "session/update" => {
@@ -2090,15 +2132,38 @@ async fn handle_acp_notification(
                         return;
                     }
                     let finished = status == "completed" || status == "failed";
+                    // The progress text of a tool that is not `bash` (the lines of `task` and
+                    // `swarm`): each update holds the whole text, so only its new lines go out.
+                    let streamed = if finished {
+                        tool_progress.lock().await.remove(&id).is_some()
+                    } else {
+                        false
+                    };
                     let chunk = match terminal_data {
                         Some(data) => Some(data.to_owned()),
+                        None if finished && streamed => None,
                         None if finished && !has_terminal_content(update) => {
                             update.get("content").map(acp_content_text)
                         }
-                        None if !finished => update
-                            .get("rawOutput")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned),
+                        None if !finished => {
+                            match update.get("rawOutput").and_then(Value::as_str) {
+                                Some(raw) => Some(raw.to_owned()),
+                                None if has_terminal_content(update) => None,
+                                None => {
+                                    let text = update
+                                        .get("content")
+                                        .map(acp_content_text)
+                                        .unwrap_or_default();
+                                    if text.is_empty() {
+                                        None
+                                    } else {
+                                        let mut progress = tool_progress.lock().await;
+                                        let previous = progress.insert(id.clone(), text.clone());
+                                        Some(progress_delta(previous.as_deref(), &text))
+                                    }
+                                }
+                            }
+                        }
                         None => None,
                     };
                     if let Some(chunk) = chunk.filter(|c| !c.is_empty()) {
@@ -2121,7 +2186,9 @@ async fn handle_acp_notification(
                         let exit_code = meta
                             .and_then(|m| m.pointer("/terminal_exit/exit_code"))
                             .and_then(Value::as_i64);
-                        let output = if has_terminal_content(update) {
+                        // A tool whose progress went out as lines ends with its result in place
+                        // of those lines.
+                        let output = if has_terminal_content(update) || streamed {
                             update
                                 .get("content")
                                 .map(acp_content_text)
@@ -2957,6 +3024,7 @@ mod tests {
             &AtomicBool::new(true),
             &Mutex::new(ReplayAccumulator::default()),
             steers,
+            &Mutex::new(HashMap::new()),
         )
         .await;
     }
@@ -3152,13 +3220,18 @@ mod tests {
 
     async fn events_of(bus: &SessionBus, steps: Vec<Value>) -> Vec<SessionEventKind> {
         let steers: SteersInFlight = Arc::new(Mutex::new(HashMap::new()));
+        let progress = Mutex::new(HashMap::new());
         let (_, mut rx) = bus.attach(None, None).await;
         for update in steps {
-            notify(
-                bus,
-                &steers,
+            handle_acp_notification(
                 "session/update",
-                json!({ "sessionId": "s", "update": update }),
+                &json!({ "sessionId": "s", "update": update }),
+                bus,
+                &Mutex::new(HashMap::new()),
+                &AtomicBool::new(true),
+                &Mutex::new(ReplayAccumulator::default()),
+                &steers,
+                &progress,
             )
             .await;
         }
@@ -3236,6 +3309,62 @@ mod tests {
                 "c3 end completed None None",
             ]
         );
+    }
+
+    /// `task` and `swarm` send their progress as the whole text of their last lines in each
+    /// `content` (no `rawOutput`): the desktop app gets each new line once while the call runs,
+    /// and the result in place of those lines at the end.
+    #[tokio::test]
+    async fn progress_lines_of_a_sub_agent_tool_go_out_once_and_the_result_replaces_them() {
+        let bus = steer_bus();
+        let text =
+            |t: &str| json!([{ "type": "content", "content": { "type": "text", "text": t } }]);
+        let events = events_of(
+            &bus,
+            vec![
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "s1",
+                    "status": "in_progress", "content": text("w1 start t1: a") }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "s1",
+                    "status": "in_progress", "content": text("w1 start t1: a\nw1 bash ls") }),
+                // The window of the last lines moved: one line left out, one new.
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "s1",
+                    "status": "in_progress",
+                    "content": text("[1 earlier lines]\nw1 bash ls\nw1 done t1") }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "s1",
+                    "status": "completed", "content": text("Swarm finished. Verifier: PASS") }),
+            ],
+        )
+        .await;
+        let kinds: Vec<_> = events
+            .iter()
+            .map(|e| match e {
+                SessionEventKind::ToolUpdate { chunk, .. } => format!("update {chunk:?}"),
+                SessionEventKind::ToolEnd { output, .. } => format!("end {output:?}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "update \"w1 start t1: a\\n\"",
+                "update \"w1 bash ls\\n\"",
+                "update \"w1 done t1\\n\"",
+                "end Some(\"Swarm finished. Verifier: PASS\")",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_progress_delta_keeps_only_new_lines() {
+        assert_eq!(progress_delta(None, "a\nb"), "a\nb\n");
+        assert_eq!(progress_delta(Some("a\nb"), "a\nb\nc"), "c\n");
+        assert_eq!(
+            progress_delta(Some("a\nb\nc"), "[1 earlier tool calls]\nb\nc\nd"),
+            "d\n"
+        );
+        assert_eq!(progress_delta(Some("a\nb"), "a\nb"), "");
+        // No overlap: the whole new text.
+        assert_eq!(progress_delta(Some("x"), "y\nz"), "y\nz\n");
     }
 
     /// Other tools have their text in the final `content` only; a failed call reports no
@@ -3544,8 +3673,17 @@ mod tests {
         ];
 
         for p in updates {
-            handle_acp_notification("session/update", &p, &bus, &btw, &in_turn, &acc, &steers)
-                .await;
+            handle_acp_notification(
+                "session/update",
+                &p,
+                &bus,
+                &btw,
+                &in_turn,
+                &acc,
+                &steers,
+                &Mutex::new(HashMap::new()),
+            )
+            .await;
         }
         {
             let mut guard = acc.lock().await;

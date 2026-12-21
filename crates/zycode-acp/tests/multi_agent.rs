@@ -313,6 +313,9 @@ async fn a_swarm_runs_its_board_and_a_fix_round() {
     let titles: Vec<&str> = asked.iter().filter_map(|q| q["title"].as_str()).collect();
     assert_eq!(titles.len(), 2, "{titles:?}");
     assert_eq!(titles[0], "swarm");
+    // The client's card has the start of the goal as its title.
+    let starts = client.updates("tool_call");
+    assert_eq!(starts[0]["title"], "swarm Make the note.");
     assert!(
         titles[1].starts_with("write (workflow sub-agent in"),
         "{titles:?}"

@@ -113,6 +113,9 @@ def _cua_tool_title(name: str, args: dict[str, Any]) -> str:
     return name
 
 
+_SWARM_TITLE_CHARS = 80
+
+
 def tool_title(name: str, args: Any = None) -> str:
     """Derive a human-readable title for a tool call (displayed in ACP clients like Zed)."""
     if isinstance(args, dict):
@@ -146,6 +149,15 @@ def tool_title(name: str, args: Any = None) -> str:
             if isinstance(description, str) and description.strip():
                 return f"task {description.strip()}"
             return "task"
+        elif name == "swarm":
+            # The start of the goal: its first line, on one line, at most 80 characters.
+            goal = args.get("goal")
+            if isinstance(goal, str) and goal.strip():
+                first = " ".join(goal.strip().splitlines()[0].split())
+                if len(first) > _SWARM_TITLE_CHARS:
+                    first = first[: _SWARM_TITLE_CHARS - 3] + "..."
+                return f"swarm {first}"
+            return "swarm"
         elif name == "tool_search":
             query = args.get("query")
             if query:
