@@ -1,0 +1,641 @@
+"""The ``swarm`` tool: a coordinator, parallel workers and a verifier on one task board.
+
+Version 1 of phase M4 (``docs/specs/2026-12-21-swarm-v1-design.md``). It is off unless
+``[swarm] enabled = true``. The session agent is the coordinator: it writes the goal, the first
+board and what the verifier must check. Workers are sub-agents of the same executor as ``task``
+(``HarnessSubagentExecutor``), so each of their tool calls goes through the session's gate with
+``origin.kind = "subagent"``. Up to ``workers`` of them run at the same time, one task each, in
+the same folder. A worker has the ``board`` tool (read the board, leave a note, add a task).
+When no task can start, the verifier checks the work; on ``FAIL`` its findings become new
+tasks, up to ``rounds`` times.
+
+The board is in memory and lives for one call (rule R5). Version 1 is Python only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from pi_agent_core.types import AgentToolResult
+from pi_dynamic_workflows.runtime import AgentResult, SubagentExecutor, UnavailableSubagentExecutor
+from pi_dynamic_workflows.task_tool import MAX_PROGRESS_LINES, _cut, progress_line
+from pi_dynamic_workflows.workflow_tool import _abortable, _Aborted
+
+MAX_PLAN_TASKS = 12
+MAX_BOARD_TASKS = 20
+MAX_WORKERS = 6
+MAX_ROUNDS = 3
+MAX_NOTES = 50
+MAX_NOTE_CHARS = 500
+MAX_FINDINGS_PER_ROUND = 6
+DEFAULT_WORKERS = 3
+DEFAULT_ROUNDS = 2
+DEFAULT_TIMEOUT_SECONDS = 900.0
+# What a worker sees of another task's result on the board: the first line, cut.
+_RESULT_LINE_CHARS = 160
+_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$"
+VERIFIER_TOOLS = ("read", "grep", "find", "ls", "bash")
+
+SWARM_GUIDELINE = (
+    "The `swarm` tool runs a job as a team, and you are its coordinator. Give the goal with "
+    "every fact the workers need, a board of tasks that workers can do at the same time, and "
+    "what the verifier must check (for example the test command). Split the tasks by file, so "
+    "that two workers do not edit the same file, and use `depends_on` for order. Workers run "
+    "in parallel in the same folder, each with its own context and the coding tools; they do "
+    "not see this conversation. The tool returns the board and the verifier's verdict. Then "
+    "check the result yourself and fix what is left, or call `swarm` again."
+)
+PREFER_GUIDELINE = (
+    "Use the `swarm` tool for any job that needs more than one step. First read only what you "
+    "need to write a good plan, then give the job to `swarm`."
+)
+
+TaskStatus = Literal["todo", "doing", "done", "failed", "skipped"]
+
+
+class SwarmTaskSpec(BaseModel):
+    id: str = Field(pattern=_ID_PATTERN, description="A short name, unique on the board.")
+    title: str = Field(min_length=1, max_length=120, description="What the task does.")
+    prompt: str = Field(
+        min_length=1,
+        description="The complete job of this task: files, constraints, what the answer contains.",
+    )
+    depends_on: list[str] = Field(
+        default_factory=list, description="Ids of tasks that must be done before this one."
+    )
+
+
+class SwarmParams(BaseModel):
+    goal: str = Field(
+        min_length=1,
+        description=(
+            "The whole job. Workers do not see this conversation, so give every fact, path "
+            "and constraint they need."
+        ),
+    )
+    tasks: list[SwarmTaskSpec] = Field(
+        min_length=1,
+        max_length=MAX_PLAN_TASKS,
+        description=f"The first board: 1 to {MAX_PLAN_TASKS} tasks.",
+    )
+    verify: str = Field(
+        min_length=1,
+        description="What the verifier must check when the tasks are done, and how.",
+    )
+    workers: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_WORKERS,
+        description=f"Workers at the same time (1 to {MAX_WORKERS}). Leave it out for the default.",
+    )
+
+
+class BoardParams(BaseModel):
+    action: Literal["read", "note", "add"] = Field(
+        description="read: the board now. note: a short note to the other workers. add: a task."
+    )
+    text: str | None = Field(default=None, description="For note: the note.")
+    title: str | None = Field(default=None, description="For add: what the task does.")
+    prompt: str | None = Field(default=None, description="For add: the complete job.")
+    depends_on: list[str] | None = Field(default=None, description="For add: ids it waits for.")
+
+
+@dataclass
+class SwarmSettings:
+    workers: int = DEFAULT_WORKERS
+    rounds: int = DEFAULT_ROUNDS
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+    prefer: bool = False
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any] | None) -> SwarmSettings:
+        """Settings from the host (``[swarm]`` of ``agent.toml``); bad values keep defaults."""
+        settings = cls()
+        if not isinstance(value, Mapping):
+            return settings
+        workers = value.get("workers")
+        if isinstance(workers, int) and not isinstance(workers, bool):
+            settings.workers = min(max(workers, 1), MAX_WORKERS)
+        rounds = value.get("rounds")
+        if isinstance(rounds, int) and not isinstance(rounds, bool):
+            settings.rounds = min(max(rounds, 0), MAX_ROUNDS)
+        timeout = value.get("timeout_seconds")
+        if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0:
+            settings.timeout_seconds = float(timeout)
+        settings.prefer = value.get("prefer") is True
+        return settings
+
+
+@dataclass
+class BoardTask:
+    id: str
+    title: str
+    prompt: str
+    depends_on: list[str]
+    origin: str
+    status: TaskStatus = "todo"
+    worker: str | None = None
+    result: str | None = None
+    error: str | None = None
+    duration_ms: float = 0
+    usage: dict[str, Any] | None = None
+
+
+@dataclass
+class Board:
+    """The shared board of one ``swarm`` call. Only the scheduler's task changes it, and all
+    changes are synchronous, so the workers' coroutines see one consistent board."""
+
+    goal: str
+    tasks: dict[str, BoardTask] = field(default_factory=dict)
+    notes: list[tuple[str, str]] = field(default_factory=list)
+    _next_added: int = 0
+
+    def add(
+        self,
+        title: str,
+        prompt: str,
+        depends_on: list[str],
+        origin: str,
+        task_id: str | None = None,
+    ) -> BoardTask | str:
+        """Add a task; return it, or a refusal text."""
+        if len(self.tasks) >= MAX_BOARD_TASKS:
+            return f"The board is full ({MAX_BOARD_TASKS} tasks); the task was not added."
+        unknown = [dep for dep in depends_on if dep not in self.tasks]
+        if unknown:
+            return f"The task was not added: no task has the id {', '.join(unknown)}."
+        if task_id is None:
+            while True:
+                self._next_added += 1
+                task_id = f"a{self._next_added}"
+                if task_id not in self.tasks:
+                    break
+        task = BoardTask(task_id, title, prompt, list(depends_on), origin)
+        self.tasks[task_id] = task
+        return task
+
+    def note(self, author: str, text: str) -> str | None:
+        """Add a note; return a refusal text, or ``None``."""
+        if len(self.notes) >= MAX_NOTES:
+            return f"The board has {MAX_NOTES} notes, the limit; the note was not added."
+        self.notes.append((author, " ".join(text.split())[:MAX_NOTE_CHARS]))
+        return None
+
+    def skip_blocked(self) -> None:
+        """A task whose dependency failed or was skipped cannot run: mark it ``skipped``."""
+        changed = True
+        while changed:
+            changed = False
+            for task in self.tasks.values():
+                if task.status != "todo":
+                    continue
+                if any(self.tasks[dep].status in ("failed", "skipped") for dep in task.depends_on):
+                    task.status = "skipped"
+                    task.error = "a task it depends on did not finish"
+                    changed = True
+
+    def ready(self) -> list[BoardTask]:
+        return [
+            task
+            for task in self.tasks.values()
+            if task.status == "todo"
+            and all(self.tasks[dep].status == "done" for dep in task.depends_on)
+        ]
+
+    def render(self) -> str:
+        lines = []
+        for task in self.tasks.values():
+            line = f"- [{task.status}] {task.id}: {task.title}"
+            if task.depends_on:
+                line += f" (after {', '.join(task.depends_on)})"
+            if task.worker:
+                line += f" [{task.worker}]"
+            summary = _first_line(task.result) if task.status == "done" else task.error
+            if summary:
+                line += f" -> {summary}"
+            lines.append(line)
+        if self.notes:
+            lines.append("Notes:")
+            lines.extend(f"- {author}: {text}" for author, text in self.notes)
+        return "\n".join(lines)
+
+
+def _first_line(text: str | None) -> str:
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if line:
+            return (
+                line if len(line) <= _RESULT_LINE_CHARS else line[: _RESULT_LINE_CHARS - 3] + "..."
+            )
+    return ""
+
+
+def plan_refusal(tasks: list[SwarmTaskSpec]) -> str | None:
+    """Why the first board cannot run (repeated ids, unknown or circular dependencies)."""
+    ids = [task.id for task in tasks]
+    repeated = sorted({task_id for task_id in ids if ids.count(task_id) > 1})
+    if repeated:
+        return (
+            f"The swarm was not run: these task ids are used more than once: {', '.join(repeated)}."
+        )
+    known = set(ids)
+    for task in tasks:
+        unknown = [dep for dep in task.depends_on if dep not in known]
+        if unknown:
+            return (
+                f"The swarm was not run: task {task.id} depends on {', '.join(unknown)}, "
+                "which is not on the board."
+            )
+    deps = {task.id: set(task.depends_on) for task in tasks}
+    done: set[str] = set()
+    while deps:
+        free = [task_id for task_id, wanted in deps.items() if wanted <= done]
+        if not free:
+            return (
+                "The swarm was not run: the dependencies of these tasks make a circle: "
+                f"{', '.join(sorted(deps))}."
+            )
+        for task_id in free:
+            done.add(task_id)
+            del deps[task_id]
+    return None
+
+
+def parse_verdict(text: str | None) -> tuple[str, list[str]]:
+    """The verifier's verdict (``PASS``, ``FAIL`` or ``UNCLEAR``) and its findings."""
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    if not lines:
+        return "UNCLEAR", []
+    head = lines[0].lstrip("#*` ").upper()
+    if head.startswith("PASS"):
+        return "PASS", []
+    if not head.startswith("FAIL"):
+        return "UNCLEAR", []
+    findings = []
+    for line in lines[1:]:
+        match = re.match(r"^(?:[-*]|\d+[.)])\s+(.*)$", line)
+        if match and match.group(1).strip():
+            findings.append(match.group(1).strip())
+    return "FAIL", findings
+
+
+_USAGE_KEYS = ("input", "output", "cacheRead", "cacheWrite", "totalTokens", "reasoningTokens")
+
+
+def _add_usage(total: dict[str, Any], usage: Mapping[str, Any] | None) -> None:
+    if not usage:
+        return
+    for key in _USAGE_KEYS:
+        total[key] = total.get(key, 0) + int(usage.get(key) or 0)
+    total["costTotal"] = float(total.get("costTotal", 0.0)) + float(usage.get("costTotal") or 0)
+
+
+def worker_prompt(board: Board, task: BoardTask, worker: str) -> str:
+    return (
+        f"You are worker {worker} in a swarm. Several workers work at the same time, in the same "
+        "folder, on one goal. Do only your task.\n\n"
+        f"Goal:\n{board.goal}\n\n"
+        f"Your task ({task.id}): {task.title}\n{task.prompt}\n\n"
+        f"The board now:\n{board.render()}\n\n"
+        "Use the `board` tool to read the board again, to leave a short note for the other "
+        "workers (for example which files you changed or own), or to add a follow-up task that "
+        "is outside your task. Do not edit a file that a note says another worker owns. End with "
+        "a short answer: the first line says what you did; then the files you changed and "
+        "anything left undone."
+    )
+
+
+def verifier_prompt(board: Board, verify: str) -> str:
+    return (
+        "You are the verifier of a swarm. Workers did the tasks on the board below for one goal. "
+        "Check the work; do not fix it and do not change files.\n\n"
+        f"Goal:\n{board.goal}\n\n"
+        f"The board:\n{board.render()}\n\n"
+        f"What to check:\n{verify}\n\n"
+        "Answer in this format. The first line is only PASS or FAIL. For FAIL, then one line for "
+        "each problem, starting with '- ', each written as a complete job that a worker who "
+        "does not see this check can do (file, what is wrong, what is expected)."
+    )
+
+
+def _make_board_tool(board: Board, worker: str, on_change: Callable[[str], None]) -> Any:
+    from pi_agent_core.coding_tools._base import CodingTool
+
+    async def execute(
+        tool_call_id: str, params: BoardParams, signal: Any = None, on_update: Any = None
+    ) -> AgentToolResult:
+        if params.action == "read":
+            text = board.render()
+        elif params.action == "note":
+            if not params.text or not params.text.strip():
+                text = "The note was not added: give `text`."
+            else:
+                text = board.note(worker, params.text) or "The note is on the board."
+                on_change(f"{worker} note: {_first_line(params.text)}")
+        else:
+            if not (
+                params.title and params.title.strip() and params.prompt and params.prompt.strip()
+            ):
+                text = "The task was not added: give `title` and `prompt`."
+            else:
+                added = board.add(
+                    params.title.strip()[:120],
+                    params.prompt,
+                    list(params.depends_on or []),
+                    origin=worker,
+                )
+                if isinstance(added, str):
+                    text = added
+                else:
+                    text = f"The task {added.id} is on the board."
+                    on_change(f"{worker} added {added.id}: {added.title}")
+        return AgentToolResult(content=[{"type": "text", "text": text}], details={})
+
+    return CodingTool(
+        name="board",
+        description=(
+            "The swarm's shared task board: read it, leave a short note for the other workers, "
+            "or add a follow-up task."
+        ),
+        label="Board",
+        parameters=BoardParams,
+        execute_fn=execute,
+    )
+
+
+class SwarmRun:
+    """One ``swarm`` call: the board, the scheduler and the verifier."""
+
+    def __init__(
+        self,
+        executor: Any,
+        params: SwarmParams,
+        settings: SwarmSettings,
+        on_update: Callable[[AgentToolResult], None] | None,
+    ) -> None:
+        self.executor = executor
+        self.params = params
+        self.settings = settings
+        self.workers = params.workers or settings.workers
+        self.board = Board(goal=params.goal)
+        for spec in params.tasks:
+            self.board.add(spec.title, spec.prompt, [], origin="plan", task_id=spec.id)
+        for spec in params.tasks:
+            self.board.tasks[spec.id].depends_on = list(spec.depends_on)
+        self._on_update = on_update
+        self.progress: list[str] = []
+        self.usage: dict[str, Any] = {}
+        self.verdicts: list[dict[str, Any]] = []
+        self.dropped_findings: list[str] = []
+        self.model: str | None = None
+
+    def log(self, line: str) -> None:
+        self.progress.append(line)
+        if self._on_update is None:
+            return
+        shown = self.progress[-MAX_PROGRESS_LINES:]
+        hidden = len(self.progress) - len(shown)
+        text = "\n".join(shown)
+        if hidden:
+            text = f"[{hidden} earlier lines]\n{text}"
+        counts: dict[str, int] = {}
+        for task in self.board.tasks.values():
+            counts[task.status] = counts.get(task.status, 0) + 1
+        self._on_update(
+            AgentToolResult(content=[{"type": "text", "text": text}], details={"board": counts})
+        )
+
+    def _record(self, result: AgentResult) -> None:
+        _add_usage(self.usage, result.usage)
+        if result.model and self.model is None:
+            self.model = result.model
+
+    async def _run_task(self, task: BoardTask, worker: str) -> None:
+        def on_tool_start(tool_name: str, args: Any) -> None:
+            if tool_name != "board":
+                self.log(f"{worker} {progress_line(tool_name, args)}")
+
+        result = await self.executor.run_agent(
+            worker_prompt(self.board, task, worker),
+            label=f"swarm {worker}: {task.title}",
+            timeout_ms=self.settings.timeout_seconds * 1000,
+            on_tool_start=on_tool_start,
+            local_tools=[_make_board_tool(self.board, worker, self.log)],
+        )
+        self._record(result)
+        task.usage = result.usage
+        task.duration_ms = result.duration_ms
+        if result.error:
+            task.status = "failed"
+            task.error = f"the worker failed: {result.error}"
+        else:
+            task.status = "done"
+            task.result = result.text or "(no text)"
+        self.log(f"{worker} {task.status} {task.id}")
+
+    async def _run_board(self) -> None:
+        running: dict[asyncio.Task[None], tuple[BoardTask, str]] = {}
+        try:
+            while True:
+                self.board.skip_blocked()
+                free = [f"w{n}" for n in range(1, self.workers + 1)]
+                for _, name in running.values():
+                    free.remove(name)
+                for task in self.board.ready():
+                    if not free:
+                        break
+                    worker = free.pop(0)
+                    task.status = "doing"
+                    task.worker = worker
+                    self.log(f"{worker} start {task.id}: {task.title}")
+                    running[asyncio.ensure_future(self._run_task(task, worker))] = (task, worker)
+                if not running:
+                    return
+                done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                for finished in done:
+                    task, worker = running.pop(finished)
+                    error = finished.exception()
+                    if error is not None:
+                        task.status = "failed"
+                        task.error = f"the worker failed: {error}"
+                        self.log(f"{worker} failed {task.id}")
+        finally:
+            for pending in running:
+                pending.cancel()
+            if running:
+                await asyncio.gather(*running, return_exceptions=True)
+
+    async def _verify(self, round_number: int) -> tuple[str, list[str]]:
+        self.log(f"verifier start (round {round_number})")
+
+        def on_tool_start(tool_name: str, args: Any) -> None:
+            self.log(f"verifier {progress_line(tool_name, args)}")
+
+        result = await self.executor.run_agent(
+            verifier_prompt(self.board, self.params.verify),
+            label="swarm verifier",
+            timeout_ms=self.settings.timeout_seconds * 1000,
+            tools=list(VERIFIER_TOOLS),
+            on_tool_start=on_tool_start,
+        )
+        self._record(result)
+        if result.error:
+            verdict, findings, text = "ERROR", [], f"The verifier failed: {result.error}"
+        else:
+            verdict, findings = parse_verdict(result.text)
+            text = result.text or ""
+        self.verdicts.append(
+            {
+                "round": round_number,
+                "verdict": verdict,
+                "findings": findings,
+                "text": text,
+                "usage": result.usage,
+                "durationMs": round(result.duration_ms),
+            }
+        )
+        self.log(f"verifier {verdict}")
+        return verdict, findings
+
+    async def run(self) -> None:
+        for round_number in range(self.settings.rounds + 1):
+            await self._run_board()
+            verdict, findings = await self._verify(round_number)
+            if verdict != "FAIL" or not findings or round_number == self.settings.rounds:
+                return
+            added = 0
+            for index, finding in enumerate(findings[:MAX_FINDINGS_PER_ROUND], start=1):
+                task = self.board.add(
+                    _first_line(finding)[:120] or f"fix {index}",
+                    finding,
+                    [],
+                    origin="verifier",
+                    task_id=f"fix{round_number + 1}-{index}",
+                )
+                if isinstance(task, str):
+                    self.dropped_findings.append(finding)
+                else:
+                    added += 1
+            self.dropped_findings.extend(findings[MAX_FINDINGS_PER_ROUND:])
+            if not added:
+                return
+
+    def result_text(self) -> str:
+        last = self.verdicts[-1] if self.verdicts else None
+        verdict = last["verdict"] if last else "NONE"
+        rounds = len(self.verdicts)
+        parts = [f"Swarm finished. Verifier: {verdict} (after {rounds} check(s)).", "", "Board:"]
+        parts.append(self.board.render())
+        for task in self.board.tasks.values():
+            if task.status == "done" and task.result:
+                parts += ["", f"Result of {task.id} ({task.worker}):", task.result.strip()]
+        if last is not None:
+            parts += ["", "Last verifier answer:", str(last["text"]).strip()]
+        if self.dropped_findings:
+            parts += ["", "Findings that did not fit on the board:"]
+            parts += [f"- {finding}" for finding in self.dropped_findings]
+        return "\n".join(parts)
+
+    def details(self, duration_ms: float) -> dict[str, Any]:
+        return {
+            "goal": self.params.goal[:200],
+            "workers": self.workers,
+            "model": self.model,
+            "tasks": [
+                {
+                    "id": task.id,
+                    "title": task.title,
+                    "status": task.status,
+                    "worker": task.worker,
+                    "origin": task.origin,
+                    "durationMs": round(task.duration_ms),
+                    "usage": task.usage,
+                }
+                for task in self.board.tasks.values()
+            ],
+            "notes": len(self.board.notes),
+            "verdicts": [
+                {key: value for key, value in verdict.items() if key != "text"}
+                for verdict in self.verdicts
+            ],
+            "usage": self.usage,
+            "tokensUsed": int(self.usage.get("input", 0)) + int(self.usage.get("output", 0)),
+            "durationMs": round(duration_ms),
+        }
+
+
+def _refusal(text: str) -> AgentToolResult:
+    return AgentToolResult(content=[{"type": "text", "text": text}], details={"refused": True})
+
+
+def create_swarm_tool(executor: SubagentExecutor, settings: SwarmSettings | None = None) -> Any:
+    """Return the ToolDefinition of ``swarm`` (register it only when ``[swarm] enabled``)."""
+    from pi_agent_core.extensions.types import ToolDefinition
+
+    swarm_settings = settings or SwarmSettings()
+
+    async def execute(
+        tool_call_id: str, params: SwarmParams, signal: Any = None, on_update: Any = None
+    ) -> AgentToolResult:
+        if isinstance(executor, UnavailableSubagentExecutor):
+            return _refusal(
+                f"The swarm tool cannot run in this session: sub-agents are unavailable "
+                f"({executor.reason})."
+            )
+        # Rule R2, as for ``task``: no gate, no workers.
+        if getattr(executor, "gated", False) is not True:
+            return _refusal(
+                "The swarm tool cannot run in this session: the session gives no permission "
+                "check for the workers' tool calls, and a worker does not run without one."
+            )
+        refusal = plan_refusal(params.tasks)
+        if refusal is not None:
+            return _refusal(refusal)
+        if getattr(signal, "aborted", False):
+            return AgentToolResult(
+                content=[{"type": "text", "text": "The swarm was cancelled before it started."}],
+                details={"cancelled": True},
+            )
+        run = SwarmRun(executor, params, swarm_settings, on_update)
+        start = time.monotonic()
+        try:
+            await _abortable(run.run, signal)
+        except _Aborted:
+            details = run.details((time.monotonic() - start) * 1000)
+            details["cancelled"] = True
+            return AgentToolResult(
+                content=[
+                    {"type": "text", "text": "The swarm was cancelled; every worker stopped."}
+                ],
+                details=details,
+            )
+        details = run.details((time.monotonic() - start) * 1000)
+        text, truncation = _cut(run.result_text())
+        if truncation is not None:
+            details["truncation"] = truncation
+        return AgentToolResult(content=[{"type": "text", "text": text}], details=details)
+
+    guidelines = [SWARM_GUIDELINE]
+    if swarm_settings.prefer:
+        guidelines.append(PREFER_GUIDELINE)
+    return ToolDefinition(
+        name="swarm",
+        description=(
+            "Run a job as a team: parallel workers do the tasks of a shared board, then a "
+            "verifier checks the work. Returns the board and the verifier's verdict."
+        ),
+        parameters=SwarmParams,
+        execute=execute,
+        label="Swarm",
+        prompt_snippet="Run a job with parallel workers and a verifier on a shared task board",
+        prompt_guidelines=guidelines,
+        # No annotations, as ``task``: workers write files and run commands.
+    )

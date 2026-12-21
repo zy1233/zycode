@@ -1,6 +1,6 @@
 # Swarm (M4) version 1: design
 
-Date: 2026-12-21. Status: draft. The engine for version 1 is not decided yet (section 9, S1).
+Date: 2026-12-21. Status: version 1 built in `pi-python` (`packages/pi-dynamic-workflows/pi_dynamic_workflows/swarm.py`); the comparison of section 6 has not run (no model key in the environment where it was built).
 
 ## 0. Why now
 
@@ -52,7 +52,7 @@ All workers work in the same folder. Version 1 has no worktrees: a merge of para
 ## 4. Rules (multi-agent spec section 4)
 
 - R1: an extension tool; the core loop does not change.
-- R2: each tool call of each worker and of the verifier goes through the session's gate with `origin.kind = "subagent"`. With no gate, `swarm` refuses, as `task` does.
+- R2: each tool call of each worker and of the verifier goes through the session's gate with `origin.kind = "subagent"`, except `board`: it changes only the board in memory, so there is nothing on the machine to judge (the executor's new `local_tools`). With no gate, `swarm` refuses, as `task` does.
 - R3: workers and the verifier use the session's model. Version 1 has no `tier` and no `model` parameter, so the comparison uses one model.
 - R5: the board is in memory; no sub-agent writes the session file.
 - R6: usage of each sub-agent goes into `details.usage`, not into the parent message.
@@ -78,7 +78,7 @@ enabled = true    # false removes the task tool (for the single-agent row of the
 
 ## 6. The comparison
 
-Script: `scripts/frontier_acp_eval.py` (FrontierHarness 30, Docker, ACP, as RM-5). New option `--modes single,task,swarm` for `pi-python`. Each mode is the same model, the same tools and the same turn cap; only these lines differ:
+Script: `scripts/frontier_acp_eval.py` (FrontierHarness 30, Docker, ACP, as RM-5), with `--agents pi-python:single,pi-python:task,pi-python:swarm`. Each mode is the same model, the same tools and the same turn cap; only these lines, added to `--agent-toml`, differ (`MODES` in the script):
 
 | Mode | agent.toml lines |
 |---|---|
@@ -89,14 +89,50 @@ Script: `scripts/frontier_acp_eval.py` (FrontierHarness 30, Docker, ACP, as RM-5
 Measures for each mode, over paired trials (a task counts only when all modes have a scored trial of it):
 
 - pass rate;
-- tokens: the parent's messages plus `details.usage` of `task` and `swarm` results (today the script counts only the parent's messages, so it counts too few for `task`);
+- tokens: the parent's messages plus `details.usage` of `task`, `swarm` and `advisor` results (before this change the script counted only the parent's messages, so it counted too few for `task`);
 - cost, from those tokens;
 - wall time;
 - `task` and `swarm` calls per trial, and for swarm: tasks, rounds, verifier verdicts.
 
-The turn cap counts the parent's turns only. Workers have the executor's own limits. The report says so.
+The turn cap counts the parent's turns only. Workers have the executor's own limits. The report says so. `workflow` stays in all three modes (no setting removes it); its results carry no usage, so the summary lists its calls but not its tokens.
 
 The cloud environment of this work has no model key. The user runs the comparison on their own machine.
+
+### 6.1 How to run it
+
+Linux, as root, with Docker running, from the repository root. Install only the core packages and `pi-dynamic-workflows`, so the three modes offer the same tools (no `codemode`, web or `goal` tools):
+
+```bash
+python3 -m venv .venv-swarm
+.venv-swarm/bin/pip install -e . -e ./packages/pi-agent-harness -e ./packages/pi-agent-cli \
+    -e ./packages/pi-dynamic-workflows
+```
+
+`agent.toml` for the run holds the model only (no `max_turns`, no `permission`, no `[task]`, no `[swarm]`):
+
+```toml
+[model]
+provider = "<provider>"
+id = "<model id>"
+# base_url, thinking and the API key as for any run
+```
+
+A pilot on a few tasks first, then all 30:
+
+```bash
+sudo -E .venv-swarm/bin/python scripts/frontier_acp_eval.py --agent-toml /path/agent.toml \
+    --python .venv-swarm/bin/python \
+    --agents pi-python:single,pi-python:task,pi-python:swarm \
+    --tasks regex-log,log-summary-date-ranges,sqlite-db-truncate,openssl-selfsigned-cert,polyglot-c-py \
+    --out .pi-eval/swarm-v1/pilot --parallel 1
+
+sudo -E .venv-swarm/bin/python scripts/frontier_acp_eval.py --agent-toml /path/agent.toml \
+    --python .venv-swarm/bin/python \
+    --agents pi-python:single,pi-python:task,pi-python:swarm \
+    --out .pi-eval/swarm-v1/full --parallel 1 --runs 2
+```
+
+The results are `summary.md` and `summary.json` in `--out`. `--summarize-only` writes them again. The swarm mode uses more tokens than the others: check the pilot's "mean cost USD (all)" before the full run.
 
 ## 7. Not in version 1
 
@@ -114,6 +150,8 @@ The cloud environment of this work has no model key. The user runs the compariso
 
 ## 9. Decisions for the user
 
-| # | Question | Proposal |
+| # | Question | Answer |
 |---|---|---|
-| S1 | Python first, or Python and `pi-rust` together | Python first: the comparison needs one engine; port to `pi-rust` if the data is good |
+| S1 | Python first, or Python and `pi-rust` together | **Python first** (the user, 2026-12-21). Port to `pi-rust` if the data is good |
+
+Choices that the author made and the user did not (easy to change): the defaults (3 workers, 2 rounds, 900 s per run, 12 tasks in the first board, 20 on the board, 6 findings per round), the verifier's tools, and that `board` calls skip the permission check.

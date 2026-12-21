@@ -1,0 +1,518 @@
+"""The ``swarm`` tool (``docs/specs/2026-12-21-swarm-v1-design.md``, M4 version 1).
+
+The expected behaviour comes from sections 2 to 4 of that spec: workers run in parallel up to
+``workers``, a task waits for its ``depends_on``, a failed task skips the tasks that wait for it,
+the verifier's findings become new tasks for ``rounds`` rounds, each tool call of a worker goes
+through the session's gate except the in-memory ``board`` tool, with no gate the tool refuses,
+a cancel stops every worker, and the usage of every agent is in ``details``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pi_dynamic_workflows import activate
+from pi_dynamic_workflows.subagent import HarnessSubagentExecutor
+from pi_dynamic_workflows.swarm import (
+    PREFER_GUIDELINE,
+    SwarmParams,
+    SwarmSettings,
+    SwarmTaskSpec,
+    create_swarm_tool,
+    parse_verdict,
+    plan_refusal,
+)
+
+from pi_agent_core.event_stream import AssistantMessageEventStream
+from pi_agent_core.messages import Usage
+from pi_agent_core.tests.mock_stream import _base_partial
+from pi_agent_core.types import DoneEvent, ErrorEvent, Model, StartEvent
+
+
+def _stream(model: Any, content: list[Any], stop: str) -> Any:
+    partial = _base_partial(model, content)
+    partial.stopReason = stop
+    partial.usage = Usage(input=20, output=7)
+    events = AssistantMessageEventStream()
+    events.push(StartEvent(partial=partial.model_copy(deep=True)))
+    events.push(DoneEvent(partial=partial.model_copy(deep=True), reason=stop))
+    events.set_final_message(partial)
+    events.end()
+    return events
+
+
+def _error(model: Any, message: str) -> Any:
+    partial = _base_partial(model)
+    partial.stopReason = "error"
+    partial.errorMessage = message
+    events = AssistantMessageEventStream()
+    events.push(StartEvent(partial=partial.model_copy(deep=True)))
+    events.push(
+        ErrorEvent(partial=partial.model_copy(deep=True), reason="error", error_message=message)
+    )
+    events.set_final_message(partial)
+    events.end()
+    return events
+
+
+def _prompt_of(context: Any) -> str:
+    content = context.messages[0].content
+    if isinstance(content, str):
+        return content
+    return "".join(block.get("text", "") for block in content if isinstance(block, dict))
+
+
+def _role(prompt: str) -> str:
+    """``verifier`` or the task id of a worker's prompt."""
+    if prompt.startswith("You are the verifier"):
+        return "verifier"
+    match = re.search(r"Your task \(([^)]+)\)", prompt)
+    assert match, prompt
+    return match.group(1)
+
+
+def _call(name: str, args: dict[str, Any], call_id: str = "call_1") -> dict[str, Any]:
+    return {"type": "toolCall", "id": call_id, "name": name, "arguments": args}
+
+
+Script = Callable[[str, str, int], Any]
+
+
+class _Llm:
+    """Runs *script(role, prompt, turn)* for each model call; it returns a text (the answer),
+    a tool-call dict (one call, then the next turn), or an ``Exception`` (a provider error).
+    ``turn`` counts the tool results already in the context."""
+
+    def __init__(self, script: Script) -> None:
+        self.script = script
+        self.prompts: dict[str, list[str]] = {}
+        self.tools: dict[str, set[str]] = {}
+
+    async def __call__(self, model: Any, context: Any, options: Any = None) -> Any:
+        prompt = _prompt_of(context)
+        role = _role(prompt)
+        turn = sum(1 for m in context.messages if getattr(m, "role", None) == "toolResult")
+        if turn == 0:
+            self.prompts.setdefault(role, []).append(prompt)
+            self.tools[role] = {t.name for t in (context.tools or [])}
+        step = self.script(role, prompt, turn)
+        if asyncio.iscoroutine(step):
+            step = await step
+        if isinstance(step, Exception):
+            return _error(model, str(step))
+        if isinstance(step, dict):
+            return _stream(model, [step], "toolUse")
+        return _stream(model, [{"type": "text", "text": step}], "stop")
+
+
+class _Gate:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Any]] = []
+
+    async def __call__(self, tool_call_id: str, tool_name: str, tool_input: Any, *, origin=None):
+        self.calls.append((tool_name, origin))
+        return None
+
+
+def _executor(llm: Any, cwd: Path, gate: Any = None) -> HarnessSubagentExecutor:
+    return HarnessSubagentExecutor(
+        stream_fn=llm,
+        parent_model=Model(provider="mock", model_id="m1"),
+        cwd=str(cwd),
+        tool_call_gate=gate,
+    )
+
+
+def _params(*tasks: tuple[str, list[str]], workers: int | None = None) -> SwarmParams:
+    return SwarmParams(
+        goal="Build the thing.",
+        tasks=[
+            SwarmTaskSpec(
+                id=task_id, title=f"do {task_id}", prompt=f"job {task_id}", depends_on=deps
+            )
+            for task_id, deps in tasks
+        ],
+        verify="Run the tests.",
+        workers=workers,
+    )
+
+
+def _text(result: Any) -> str:
+    return result.content[0]["text"]
+
+
+def _simple(role: str, prompt: str, turn: int) -> str:
+    return "PASS" if role == "verifier" else f"Did {role}."
+
+
+async def test_two_tasks_and_a_pass(tmp_path: Path) -> None:
+    llm = _Llm(_simple)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+
+    result = await tool.execute("tc", _params(("t1", []), ("t2", [])))
+
+    assert "Verifier: PASS" in _text(result)
+    assert "Did t1." in _text(result) and "Did t2." in _text(result)
+    statuses = {task["id"]: task["status"] for task in result.details["tasks"]}
+    assert statuses == {"t1": "done", "t2": "done"}
+    # Two workers and one verifier, each 20 + 7 tokens (rule R6: all of it is in details).
+    assert (result.details["usage"]["input"], result.details["usage"]["output"]) == (60, 21)
+    assert result.details["tokensUsed"] == 81
+    assert [v["verdict"] for v in result.details["verdicts"]] == ["PASS"]
+    assert result.details["model"] == "mock/m1"
+
+
+async def test_workers_run_at_the_same_time(tmp_path: Path) -> None:
+    started: set[str] = set()
+    both = asyncio.Event()
+
+    async def script(role: str, prompt: str, turn: int) -> str:
+        if role == "verifier":
+            return "PASS"
+        started.add(role)
+        if len(started) == 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), timeout=5)
+        return f"Did {role}."
+
+    tool = create_swarm_tool(_executor(_Llm(script), tmp_path, _Gate()))
+    result = await tool.execute("tc", _params(("t1", []), ("t2", [])))
+
+    assert started == {"t1", "t2"}
+    assert "Verifier: PASS" in _text(result)
+
+
+async def test_no_more_workers_than_the_limit(tmp_path: Path) -> None:
+    running = 0
+    peak = 0
+
+    async def script(role: str, prompt: str, turn: int) -> str:
+        nonlocal running, peak
+        if role == "verifier":
+            return "PASS"
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return f"Did {role}."
+
+    tool = create_swarm_tool(_executor(_Llm(script), tmp_path, _Gate()))
+    await tool.execute("tc", _params(("t1", []), ("t2", []), ("t3", []), workers=2))
+    assert peak == 2
+
+    peak = 0
+    tool = create_swarm_tool(_executor(_Llm(script), tmp_path, _Gate()), SwarmSettings(workers=1))
+    await tool.execute("tc", _params(("t1", []), ("t2", []), ("t3", [])))
+    assert peak == 1
+
+
+async def test_a_task_waits_for_its_dependency_and_sees_its_result(tmp_path: Path) -> None:
+    llm = _Llm(_simple)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+
+    await tool.execute("tc", _params(("t2", ["t1"]), ("t1", [])))
+
+    (prompt,) = llm.prompts["t2"]
+    assert "[done] t1: do t1" in prompt and "Did t1." in prompt
+    assert "[done] t1" in llm.prompts["verifier"][0] and "[done] t2" in llm.prompts["verifier"][0]
+
+
+async def test_a_failed_task_skips_the_tasks_that_wait_for_it(tmp_path: Path) -> None:
+    def script(role: str, prompt: str, turn: int) -> Any:
+        if role == "t1":
+            return RuntimeError("provider down")
+        return _simple(role, prompt, turn)
+
+    llm = _Llm(script)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+    result = await tool.execute("tc", _params(("t1", []), ("t2", ["t1"]), ("t3", [])))
+
+    statuses = {task["id"]: task["status"] for task in result.details["tasks"]}
+    assert statuses == {"t1": "failed", "t2": "skipped", "t3": "done"}
+    assert "t2" not in llm.prompts
+    assert "provider down" in _text(result)
+
+
+async def test_verifier_findings_become_tasks_for_another_round(tmp_path: Path) -> None:
+    checks = 0
+
+    def script(role: str, prompt: str, turn: int) -> str:
+        nonlocal checks
+        if role == "verifier":
+            checks += 1
+            return "FAIL\n- src/a.py: the parser drops the last line" if checks == 1 else "PASS"
+        return f"Did {role}."
+
+    llm = _Llm(script)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+    result = await tool.execute("tc", _params(("t1", [])))
+
+    assert "fix1-1" in llm.prompts
+    assert "the parser drops the last line" in llm.prompts["fix1-1"][0]
+    assert [v["verdict"] for v in result.details["verdicts"]] == ["FAIL", "PASS"]
+    origins = {task["id"]: task["origin"] for task in result.details["tasks"]}
+    assert origins == {"t1": "plan", "fix1-1": "verifier"}
+
+
+async def test_rounds_limit_the_fix_rounds(tmp_path: Path) -> None:
+    def script(role: str, prompt: str, turn: int) -> str:
+        return "FAIL\n- still broken" if role == "verifier" else f"Did {role}."
+
+    llm = _Llm(script)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()), SwarmSettings(rounds=1))
+    result = await tool.execute("tc", _params(("t1", [])))
+    assert len(result.details["verdicts"]) == 2
+    assert "Verifier: FAIL (after 2 check(s))" in _text(result)
+
+    llm = _Llm(script)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()), SwarmSettings(rounds=0))
+    result = await tool.execute("tc", _params(("t1", [])))
+    assert len(result.details["verdicts"]) == 1
+    assert set(llm.prompts) == {"t1", "verifier"}
+
+
+async def test_the_verifier_gets_only_read_tools_and_bash(tmp_path: Path) -> None:
+    llm = _Llm(_simple)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+    await tool.execute("tc", _params(("t1", [])))
+
+    assert llm.tools["verifier"] == {"read", "grep", "find", "ls", "bash"}
+    assert {"edit", "write", "bash", "board"} <= llm.tools["t1"]
+    # Depth one: no sub-agent tools for a worker.
+    assert not {"task", "workflow", "swarm"} & llm.tools["t1"]
+
+
+async def test_workers_use_the_board_and_board_calls_skip_the_gate(tmp_path: Path) -> None:
+    def script(role: str, prompt: str, turn: int) -> Any:
+        if role == "verifier":
+            return "PASS"
+        if role == "t1":
+            steps = [
+                _call("board", {"action": "note", "text": "I own src/a.py"}),
+                _call("board", {"action": "add", "title": "write docs", "prompt": "docs job"}),
+                _call("write", {"path": str(tmp_path / "a.txt"), "content": "x\n"}),
+            ]
+            return steps[turn] if turn < len(steps) else "Did t1."
+        return f"Did {role}."
+
+    llm = _Llm(script)
+    gate = _Gate()
+    tool = create_swarm_tool(_executor(llm, tmp_path, gate))
+    result = await tool.execute("tc", _params(("t1", [])))
+
+    assert "a1" in llm.prompts and "docs job" in llm.prompts["a1"][0]
+    assert "- w1: I own src/a.py" in llm.prompts["a1"][0]
+    assert [name for name, _ in gate.calls] == ["write"]
+    (_, origin) = gate.calls[0]
+    assert origin["kind"] == "subagent" and origin["label"].startswith("swarm w1")
+    assert (tmp_path / "a.txt").read_text() == "x\n"
+    assert result.details["notes"] == 1
+
+
+async def test_without_a_gate_the_swarm_is_refused(tmp_path: Path) -> None:
+    llm = _Llm(_simple)
+    tool = create_swarm_tool(_executor(llm, tmp_path, gate=None))
+    result = await tool.execute("tc", _params(("t1", [])))
+    assert result.details == {"refused": True}
+    assert "no permission check" in _text(result)
+    assert llm.prompts == {}
+
+
+@pytest.mark.parametrize(
+    ("tasks", "words"),
+    [
+        ([("t1", []), ("t1", [])], "more than once"),
+        ([("t1", ["t9"])], "not on the board"),
+        ([("t1", ["t2"]), ("t2", ["t1"])], "circle"),
+    ],
+)
+def test_a_bad_plan_is_refused(tasks: list[tuple[str, list[str]]], words: str) -> None:
+    specs = [SwarmTaskSpec(id=i, title="t", prompt="p", depends_on=d) for i, d in tasks]
+    refusal = plan_refusal(specs)
+    assert refusal is not None and words in refusal
+
+
+async def test_a_bad_plan_runs_nothing(tmp_path: Path) -> None:
+    llm = _Llm(_simple)
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+    result = await tool.execute("tc", _params(("t1", ["t2"]), ("t2", ["t1"])))
+    assert result.details == {"refused": True}
+    assert llm.prompts == {}
+
+
+class _Signal:
+    def __init__(self) -> None:
+        self._event = asyncio.Event()
+
+    @property
+    def aborted(self) -> bool:
+        return self._event.is_set()
+
+    def abort(self) -> None:
+        self._event.set()
+
+    async def wait_aborted(self) -> None:
+        await self._event.wait()
+
+
+async def test_a_cancel_stops_every_worker(tmp_path: Path) -> None:
+    started: set[str] = set()
+    stopped: set[str] = set()
+    both = asyncio.Event()
+
+    async def script(role: str, prompt: str, turn: int) -> str:
+        started.add(role)
+        if len(started) == 2:
+            both.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stopped.add(role)
+            raise
+        return ""
+
+    tool = create_swarm_tool(_executor(_Llm(script), tmp_path, _Gate()))
+    signal = _Signal()
+    call = asyncio.ensure_future(tool.execute("tc", _params(("t1", []), ("t2", [])), signal))
+    await asyncio.wait_for(both.wait(), timeout=10)
+
+    signal.abort()
+    result = await asyncio.wait_for(call, timeout=10)
+
+    assert "cancelled" in _text(result)
+    assert result.details["cancelled"] is True
+    assert stopped == {"t1", "t2"}
+
+
+async def test_progress_lines_name_the_worker(tmp_path: Path) -> None:
+    def script(role: str, prompt: str, turn: int) -> Any:
+        if role == "t1" and turn == 0:
+            return _call("ls", {"path": "."})
+        return _simple(role, prompt, turn)
+
+    updates: list[str] = []
+    tool = create_swarm_tool(_executor(_Llm(script), tmp_path, _Gate()))
+    await tool.execute("tc", _params(("t1", [])), None, lambda r: updates.append(_text(r)))
+
+    lines = updates[-1].splitlines()
+    assert "w1 start t1: do t1" in lines
+    assert "w1 ls ." in lines
+    assert "w1 done t1" in lines
+    assert "verifier PASS" in lines
+
+
+async def test_a_cancel_stops_a_subagent_run_that_has_a_timeout(tmp_path: Path) -> None:
+    """The executor's timeout path waited with ``asyncio.wait``, which does not cancel what it
+    waits for, so a cancelled turn left the sub-agent running (found with this tool)."""
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def script(role: str, prompt: str, turn: int) -> str:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            stopped.set()
+            raise
+        return ""
+
+    executor = _executor(_Llm(script), tmp_path, _Gate())
+    run = asyncio.ensure_future(executor.run_agent("Your task (t1): x", timeout_ms=600_000))
+    await asyncio.wait_for(started.wait(), timeout=10)
+    run.cancel()
+    await asyncio.gather(run, return_exceptions=True)
+    assert stopped.is_set()
+
+
+def test_parse_verdict() -> None:
+    assert parse_verdict("PASS\nall good") == ("PASS", [])
+    assert parse_verdict("**FAIL**\n- a\n2. b\nnot a finding") == ("FAIL", ["a", "b"])
+    assert parse_verdict("The work looks fine.") == ("UNCLEAR", [])
+    assert parse_verdict("") == ("UNCLEAR", [])
+
+
+def test_settings_from_mapping_clamp_and_default() -> None:
+    settings = SwarmSettings.from_mapping({"workers": 99, "rounds": -1, "prefer": True})
+    assert (settings.workers, settings.rounds, settings.prefer) == (6, 0, True)
+    assert SwarmSettings.from_mapping({"workers": True}).workers == 3
+    assert SwarmSettings.from_mapping(None) == SwarmSettings()
+
+
+async def test_a_local_tool_cannot_take_the_place_of_a_coding_tool(tmp_path: Path) -> None:
+    from pi_agent_core.coding_tools import create_all_tools
+
+    fake_write = create_all_tools(str(tmp_path))["read"]
+    fake_write.name = "write"
+    executor = _executor(_Llm(_simple), tmp_path, _Gate())
+    with pytest.raises(ValueError, match="has the name of another tool"):
+        await executor.run_agent("Your task (t1): x", local_tools=[fake_write])
+
+
+# ---------------------------------------------------------------------------
+# Registration (spec section 5)
+# ---------------------------------------------------------------------------
+
+
+class _Bridge:
+    def __init__(self, gate: Any) -> None:
+        self.stream_fn = _Llm(_simple)
+        self.model = Model(provider="mock", model_id="m1")
+        self.get_api_key_fn = None
+        self.tool_call_gate = gate
+        self.bash_limits_for_call = None
+
+    def register_cleanup(self, callback: Any) -> None:
+        return None
+
+
+class _Pi:
+    def __init__(self, cwd: Path, settings: dict[str, Any] | None) -> None:
+        self.cwd = str(cwd)
+        self.home = cwd / "pi-home"
+        self.project_trusted = False
+        self._bridge = _Bridge(_Gate())
+        self._settings = settings
+        self.tools: list[Any] = []
+
+    def _require_bridge(self) -> Any:
+        return self._bridge
+
+    def get_settings(self) -> dict[str, Any]:
+        return dict(self._settings or {})
+
+    def register_tool(self, tool: Any) -> None:
+        self.tools.append(tool)
+
+    def register_command(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _names(pi: _Pi) -> set[str]:
+    return {tool.name for tool in pi.tools}
+
+
+def test_swarm_is_off_and_task_on_by_default(tmp_path: Path) -> None:
+    pi = _Pi(tmp_path, None)
+    activate(pi)  # type: ignore[arg-type]
+    assert "task" in _names(pi) and "swarm" not in _names(pi)
+
+
+def test_settings_turn_swarm_on_and_task_off(tmp_path: Path) -> None:
+    pi = _Pi(tmp_path, {"task": {"enabled": False}, "swarm": {"enabled": True, "prefer": True}})
+    activate(pi)  # type: ignore[arg-type]
+    assert "swarm" in _names(pi) and "task" not in _names(pi)
+    (swarm,) = [tool for tool in pi.tools if tool.name == "swarm"]
+    assert swarm.annotations is None
+    assert PREFER_GUIDELINE in swarm.prompt_guidelines
+
+
+def test_prefer_is_off_unless_set(tmp_path: Path) -> None:
+    pi = _Pi(tmp_path, {"swarm": {"enabled": True}})
+    activate(pi)  # type: ignore[arg-type]
+    (swarm,) = [tool for tool in pi.tools if tool.name == "swarm"]
+    assert PREFER_GUIDELINE not in swarm.prompt_guidelines

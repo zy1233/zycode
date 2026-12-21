@@ -42,6 +42,15 @@ Each trial records two scans of the agent's tool calls (see the report's validit
 ``tests_access`` (the root ``/tests``, where only the verifier's files go) and ``upstream_fetch``
 (a ``bash`` command naming GitHub or the benchmark's own repositories).
 
+The multi-agent comparison (``docs/specs/2026-12-21-swarm-v1-design.md`` section 6) runs
+``pi-python`` three times with ``--agents pi-python:single,pi-python:task,pi-python:swarm``:
+the same model and tools, and only the lines of ``MODES`` added to ``--agent-toml`` (``single``:
+no ``task`` tool; ``task``: as installed; ``swarm``: no ``task``, ``swarm`` on with
+``prefer``). The tokens of a trial are the parent's messages plus ``details.usage`` of the
+results of ``task``, ``swarm`` and ``advisor``; the summary gives both. ``workflow`` results
+carry no usage, so a ``workflow`` call's sub-agents are not counted (the summary lists the
+calls in ``tool_calls``). The turn cap counts the parent's turns only.
+
 Usage (from the repository root, as root, with Docker running)::
 
     cargo build --release -p zycode-pi --bin pi-rust   # in crates/
@@ -135,7 +144,25 @@ BENCHMARK_REPO = re.compile(
 )
 BASE_URL = re.compile(r'^base_url\s*=\s*"[^"]*"', re.MULTILINE)
 VERIFIER_TLS = re.compile(r"SSL certificate problem|CERTIFICATE_VERIFY_FAILED|UnknownIssuer")
-ACTION_TOOLS = ("write", "edit", "bash")
+ACTION_TOOLS = ("write", "edit", "bash", "task", "swarm")
+# Tools whose result ``details.usage`` holds the tokens of other model calls (sub-agents, the
+# advisor): the session file keeps them out of the parent's messages (rule R6 of the
+# multi-agent spec), so a trial's whole cost is the parent's tokens plus these.
+SUBAGENT_TOOLS = ("task", "swarm", "advisor")
+# The multi-agent modes of ``pi-python`` (``docs/specs/2026-12-21-swarm-v1-design.md``
+# section 6): the lines each mode adds to ``--agent-toml``. The agent name is
+# ``pi-python:<mode>``; nothing else differs between the modes.
+MODES = {
+    "single": "[task]\nenabled = false\n",
+    "task": "",
+    "swarm": "[task]\nenabled = false\n\n[swarm]\nenabled = true\nprefer = true\n",
+}
+AGENTS = ("pi-python", "pi-rust", *(f"pi-python:{mode}" for mode in MODES))
+
+
+def agent_dir(agent: str) -> str:
+    """The folder (and container-name part) of an agent: no ``:`` (Docker refuses it)."""
+    return agent.replace(":", "-")
 
 
 class Acp:
@@ -303,6 +330,13 @@ def session_stats(home: Path) -> tuple[dict[str, Any], Path | None]:
         "total_tokens": 0,
         "compactions": 0,
         "tool_calls": {},
+        "cost_usd": 0.0,
+        "subagent_input_tokens": 0,
+        "subagent_output_tokens": 0,
+        "subagent_cached_tokens": 0,
+        "subagent_total_tokens": 0,
+        "subagent_cost_usd": 0.0,
+        "swarm": [],
         "errors": [],
         "tests_access": [],
         "upstream_fetch": [],
@@ -318,6 +352,8 @@ def session_stats(home: Path) -> tuple[dict[str, Any], Path | None]:
         if entry.get("type") == "compaction":
             stats["compactions"] += 1
         message = entry.get("message") if entry.get("type") == "message" else None
+        if isinstance(message, dict) and message.get("role") == "toolResult":
+            add_subagent_usage(stats, message)
         if not isinstance(message, dict) or message.get("role") != "assistant":
             continue
         turn += 1
@@ -328,6 +364,7 @@ def session_stats(home: Path) -> tuple[dict[str, Any], Path | None]:
         stats["cached_tokens"] += int(usage.get("cacheRead") or 0)
         stats["reasoning_tokens"] += int(usage.get("reasoningTokens") or 0)
         stats["total_tokens"] += int(usage.get("totalTokens") or 0)
+        stats["cost_usd"] += float((usage.get("cost") or {}).get("total") or 0)
         if message.get("stopReason") == "error":
             stats["errors"].append(str(message.get("errorMessage") or "")[:500])
         calls = [b for b in message.get("content") or [] if b.get("type") == "toolCall"]
@@ -341,7 +378,35 @@ def session_stats(home: Path) -> tuple[dict[str, Any], Path | None]:
                 stats["tests_access"].append({"turn": turn, "tool": name, "args": args[:300]})
             if name == "bash" and UPSTREAM.search(args):
                 stats["upstream_fetch"].append({"turn": turn, "args": args[:300]})
+    stats["all_total_tokens"] = stats["total_tokens"] + stats["subagent_total_tokens"]
+    stats["all_cost_usd"] = round(stats["cost_usd"] + stats["subagent_cost_usd"], 6)
     return stats, files[-1]
+
+
+def add_subagent_usage(stats: dict[str, Any], message: dict[str, Any]) -> None:
+    """Add the sub-agent usage of one tool result (``SUBAGENT_TOOLS``) to *stats*."""
+    if message.get("toolName") not in SUBAGENT_TOOLS:
+        return
+    details = message.get("details")
+    if not isinstance(details, dict):
+        return
+    usage = details.get("usage")
+    if isinstance(usage, dict):
+        stats["subagent_input_tokens"] += int(usage.get("input") or 0)
+        stats["subagent_output_tokens"] += int(usage.get("output") or 0)
+        stats["subagent_cached_tokens"] += int(usage.get("cacheRead") or 0)
+        stats["subagent_total_tokens"] += int(usage.get("totalTokens") or 0)
+        stats["subagent_cost_usd"] += float(usage.get("costTotal") or 0)
+    if message.get("toolName") == "swarm" and not details.get("refused"):
+        stats["swarm"].append(
+            {
+                "tasks": len(details.get("tasks") or []),
+                "workers": details.get("workers"),
+                "verdicts": [v.get("verdict") for v in details.get("verdicts") or []],
+                "cancelled": bool(details.get("cancelled")),
+                "duration_ms": details.get("durationMs"),
+            }
+        )
 
 
 class Run:
@@ -352,10 +417,19 @@ class Run:
         fixed = {"max_turns", "permission"} & set(tomllib.loads(self.template))
         if fixed:
             raise SystemExit(f"--agent-toml must not set {sorted(fixed)}: the script sets them")
-        self.argv = {
-            "pi-python": [str(Path(args.python).absolute()), "-m", "pi_agent_cli"],
-            "pi-rust": [str(args.rust.absolute())],
-        }
+        python = [str(Path(args.python).absolute()), "-m", "pi_agent_cli"]
+        self.argv = {"pi-python": python, "pi-rust": [str(args.rust.absolute())]}
+        self.templates = {"pi-python": self.template, "pi-rust": self.template}
+        tables = set(tomllib.loads(self.template))
+        for mode, lines in MODES.items():
+            if f"pi-python:{mode}" not in args.agents:
+                continue
+            if {"task", "swarm"} & tables:
+                raise SystemExit(
+                    "with pi-python:<mode>, --agent-toml must not have [task] or [swarm]"
+                )
+            self.argv[f"pi-python:{mode}"] = python
+            self.templates[f"pi-python:{mode}"] = f"{self.template.rstrip()}\n\n{lines}"
         self.stop = asyncio.Event()
         self.env = {
             **os.environ,
@@ -364,7 +438,7 @@ class Run:
         }
 
     async def trial(self, task: BenchmarkTask, agent: str, run: int) -> dict[str, Any]:
-        trial_dir = self.out / agent / slug(task) / f"run{run}"
+        trial_dir = self.out / agent_dir(agent) / slug(task) / f"run{run}"
         done = trial_dir / "trial.json"
         if done.is_file():
             earlier = json.loads(done.read_text(encoding="utf-8"))
@@ -383,7 +457,7 @@ class Run:
         workspace.mkdir(parents=True)
         policy = egress(task, self.args.ca_bundle)
         session = DockerContainerSession(task, workspace, egress_policy=policy)  # type: ignore[arg-type]
-        session.container_name = f"fh-{agent}-{slug(task)}-r{run}-{os.getpid()}"
+        session.container_name = f"fh-{agent_dir(agent)}-{slug(task)}-r{run}-{os.getpid()}"
         max_turns = _suite_default_turns(task.suite)
         record: dict[str, Any] = {
             "id": task.id,
@@ -397,7 +471,7 @@ class Run:
         try:
             await asyncio.to_thread(session.setup)
             await asyncio.to_thread(_copy_task_environment, task, workspace)
-            write_home(home, self.template, max_turns)
+            write_home(home, self.templates[agent], max_turns)
             shim = trial_dir / "bash-shim"
             write_shim(shim, session.container_name)
             instruction = task.instruction
@@ -534,7 +608,8 @@ class Run:
         tool_sets = {tuple(sorted(r["tools"])) for r in described["first_request"].values()}
         if len(tool_sets) > 1:
             print(
-                "warning: the agents offer the model different tools (see run-<time>.json)",
+                "warning: the agents offer the model different tools (see run-<time>.json; "
+                "expected for pi-python:<mode>, whose modes differ in task and swarm)",
                 flush=True,
             )
         stamp = described["started"].replace(":", "").replace("-", "")
@@ -575,10 +650,11 @@ class Run:
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        root = Path(tempfile.mkdtemp(prefix=f"fh-preflight-{agent}-"))
+        root = Path(tempfile.mkdtemp(prefix=f"fh-preflight-{agent_dir(agent)}-"))
         (root / "work").mkdir()
         url = f"http://127.0.0.1:{server.server_address[1]}/v1"
-        write_home(root / "home", BASE_URL.sub(f'base_url = "{url}"', self.template), 25)
+        template = BASE_URL.sub(f'base_url = "{url}"', self.templates[agent])
+        write_home(root / "home", template, 25)
         env = {**self.env, "ZYCODE_HOME": str(root / "home"), "PI_HOME": str(root / "home")}
         acp = Acp(self.argv[agent], env, Path(os.devnull))
         await acp.start()
@@ -605,7 +681,7 @@ class Run:
             for m in body.get("messages", [])
             if m.get("role") in ("system", "developer")
         )
-        (self.out / f"preflight-{agent}-system.txt").write_text(system, encoding="utf-8")
+        (self.out / f"preflight-{agent_dir(agent)}-system.txt").write_text(system, encoding="utf-8")
         return {
             "tools": [t["function"]["name"] for t in body.get("tools", [])],
             "tools_json_chars": len(json.dumps(body.get("tools", []))),
@@ -623,11 +699,12 @@ class Run:
         return {
             "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "commit": commit,
-            "pi_rust_sha256": sha(self.args.rust),
+            "pi_rust_sha256": sha(self.args.rust) if "pi-rust" in self.args.agents else None,
             "agents": self.args.agents,
             "runs": self.args.runs,
             "tasks": [t.id for t in tasks],
             "agent_toml": self.template,
+            "mode_lines": {a: MODES[a.split(":", 1)[1]] for a in self.args.agents if ":" in a},
             "machine": {
                 "system": platform.platform(),
                 "cpus": os.cpu_count(),
@@ -694,6 +771,23 @@ def summarize(records: list[dict[str, Any]], agents: list[str], tasks: int) -> d
             "mean_turns": mean("turns"),
             "mean_duration_seconds": mean("duration_seconds"),
             "mean_total_tokens": mean("total_tokens"),
+            "mean_subagent_tokens": mean("subagent_total_tokens"),
+            "mean_all_tokens": mean("all_total_tokens"),
+            "mean_all_cost_usd": round(
+                sum(r.get("all_cost_usd") or 0 for r in valid) / len(valid), 4
+            )
+            if valid
+            else 0.0,
+            "trials_calling_task": sum(bool((r.get("tool_calls") or {}).get("task")) for r in mine),
+            "trials_calling_swarm": sum(
+                bool((r.get("tool_calls") or {}).get("swarm")) for r in mine
+            ),
+            "swarm_calls": sum(len(r.get("swarm") or []) for r in mine),
+            "swarm_pass_verdicts": sum(
+                (s.get("verdicts") or [None])[-1] == "PASS"
+                for r in mine
+                for s in r.get("swarm") or []
+            ),
             "timeouts": sum("timed out" in str(r.get("error") or "") for r in mine),
             "tests_access_trials": sum(bool(r.get("tests_access")) for r in mine),
             "upstream_fetch_trials": sum(bool(r.get("upstream_fetch")) for r in mine),
@@ -714,7 +808,18 @@ def render(summary: dict[str, Any]) -> str:
         ("by suite", lambda a: ", ".join(f"{k} {v}" for k, v in a["suites"].items())),
         ("mean turns", lambda a: str(a["mean_turns"])),
         ("mean duration (s)", lambda a: str(a["mean_duration_seconds"])),
-        ("mean tokens", lambda a: f"{a['mean_total_tokens']:,.0f}"),
+        ("mean tokens (parent)", lambda a: f"{a['mean_total_tokens']:,.0f}"),
+        ("mean tokens (sub-agents)", lambda a: f"{a.get('mean_subagent_tokens', 0):,.0f}"),
+        ("mean tokens (all)", lambda a: f"{a.get('mean_all_tokens', a['mean_total_tokens']):,.0f}"),
+        ("mean cost USD (all)", lambda a: f"{a.get('mean_all_cost_usd', 0):.4f}"),
+        (
+            "trials calling task / swarm",
+            lambda a: f"{a.get('trials_calling_task', 0)} / {a.get('trials_calling_swarm', 0)}",
+        ),
+        (
+            "swarm calls (last verdict PASS)",
+            lambda a: f"{a.get('swarm_calls', 0)} ({a.get('swarm_pass_verdicts', 0)})",
+        ),
         ("timeouts", lambda a: str(a["timeouts"])),
         ("trials with /tests access", lambda a: str(a["tests_access_trials"])),
         ("trials with upstream fetch", lambda a: str(a["upstream_fetch_trials"])),
@@ -743,7 +848,7 @@ def summarize_folder(out: Path, agents: list[str]) -> int:
     records = [
         json.loads(path.read_text(encoding="utf-8"))
         for agent in agents
-        for path in sorted((out / agent).glob("*/run*/trial.json"))
+        for path in sorted((out / agent_dir(agent)).glob("*/run*/trial.json"))
     ]
     tasks = len({r["id"] for r in records})
     summary = summarize(records, agents, tasks)
@@ -773,9 +878,9 @@ def main() -> int:
     )
     args = parser.parse_args()
     args.agents = [a for a in args.agents.split(",") if a]
-    unknown = set(args.agents) - {"pi-python", "pi-rust"}
+    unknown = set(args.agents) - set(AGENTS)
     if unknown or not args.agents:
-        parser.error(f"--agents takes pi-python and pi-rust, not {sorted(unknown)}")
+        parser.error(f"--agents takes {', '.join(AGENTS)}, not {sorted(unknown)}")
     if args.summarize_only:
         return summarize_folder(args.out.absolute(), args.agents)
     if args.agent_toml is None:

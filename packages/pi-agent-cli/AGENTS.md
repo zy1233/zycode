@@ -216,7 +216,7 @@ The agent must reap the tools it is running when its client goes away: the TUI c
 | `agent.py` | `PiAcpAgent` — ACP methods, permission handling, event projection, X9 steer & X10 `/btw` handlers |
 | `advisor.py` | The `advisor` tool (off unless `[advisor] model` names a configured model): one tool-free call of that model on a read-only snapshot (`snapshot_context_for_btw`, made tool-free with `flatten_tool_history_for_btw`) plus the question; no annotations; a limit of calls per turn (reset on `agent_start`); usage in `details` only. `factory._advisor_for` builds it. Each call sends the whole conversation to that model, which may be another provider |
 | `btw.py` | Ephemeral `/btw` side-chat runner (`run_btw`, `parse_btw_history`, `repair_dangling_tool_calls`, `flatten_tool_history_for_btw`, `BtwAbortController`) |
-| `config.py` | TOML loading, `pi_home()`, `CliConfig` dataclass (`AutoConfig` for `[auto]`, `CodemodeConfig` for `[codemode]`, `BtwConfig` for `[btw]`, `AdvisorConfig` for `[advisor]`); `read_local_env`, `config_problem`, `no_model_message` |
+| `config.py` | TOML loading, `pi_home()`, `CliConfig` dataclass (`AutoConfig` for `[auto]`, `CodemodeConfig` for `[codemode]`, `BtwConfig` for `[btw]`, `AdvisorConfig` for `[advisor]`, `SwarmConfig` for `[swarm]`, `TaskToolConfig` for `[task]`; `factory` passes the last two to `pi-dynamic-workflows` as its extension settings); `read_local_env`, `config_problem`, `no_model_message` |
 | `setup_command.py` | `--setup`: the dialog and the writers of `agent.toml` and `local.env` |
 | `auth_methods.py` | The terminal login for `initialize` (two forms), and the `auth_required` error |
 | `factory.py` | `create_session_harness` — wires tools, model, stream_fn, skills into harness |

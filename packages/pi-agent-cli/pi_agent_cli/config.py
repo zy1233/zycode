@@ -311,6 +311,53 @@ class AdvisorConfig:
     notes: tuple[str, ...] = ()
 
 
+DEFAULT_SWARM_WORKERS = 3
+MAX_SWARM_WORKERS = 6
+DEFAULT_SWARM_ROUNDS = 2
+MAX_SWARM_ROUNDS = 3
+DEFAULT_SWARM_TIMEOUT_SECONDS = 900.0
+
+
+@dataclass(frozen=True)
+class SwarmConfig:
+    """The ``[swarm]`` table of ``agent.toml``: the ``swarm`` tool (multi-agent M4, version 1).
+
+    Off unless ``enabled``. ``workers`` is the default number of workers at the same time,
+    ``rounds`` the verifier's fix rounds, ``timeout_seconds`` the limit of one worker or
+    verifier run. ``prefer`` adds a line to the system prompt that asks the model to use
+    ``swarm`` for any job of more than one step (for the comparison of
+    ``docs/specs/2026-12-21-swarm-v1-design.md``). ``pi-python`` only.
+    """
+
+    enabled: bool = False
+    workers: int = DEFAULT_SWARM_WORKERS
+    rounds: int = DEFAULT_SWARM_ROUNDS
+    timeout_seconds: float = DEFAULT_SWARM_TIMEOUT_SECONDS
+    prefer: bool = False
+    notes: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "enabled": self.enabled,
+            "workers": self.workers,
+            "rounds": self.rounds,
+            "timeout_seconds": self.timeout_seconds,
+            "prefer": self.prefer,
+        }
+
+
+@dataclass(frozen=True)
+class TaskToolConfig:
+    """The ``[task]`` table of ``agent.toml``: ``enabled = false`` removes the ``task`` tool.
+
+    On by default. ``pi-python`` only (version 1 of the swarm comparison needs a run with no
+    sub-agent tool).
+    """
+
+    enabled: bool = True
+    notes: tuple[str, ...] = ()
+
+
 ComputerUsePermissionMode = Literal["standard", "bounded"]
 ComputerUseExposure = Literal["curated", "deferred", "all"]
 _VALID_COMPUTER_USE_PERMISSION_MODES: set[str] = {"standard", "bounded"}
@@ -436,6 +483,8 @@ class CliConfig:
     codemode: CodemodeConfig = field(default_factory=CodemodeConfig)
     btw: BtwConfig = field(default_factory=BtwConfig)
     advisor: AdvisorConfig = field(default_factory=AdvisorConfig)
+    swarm: SwarmConfig = field(default_factory=SwarmConfig)
+    task: TaskToolConfig = field(default_factory=TaskToolConfig)
     # ``[post_edit_checks]``: commands that run after ``edit`` and ``write`` (rule U1; off).
     post_edit_checks: PostEditChecksConfig = field(default_factory=PostEditChecksConfig)
     computer_use: ComputerUseConfig = field(default_factory=ComputerUseConfig)
@@ -877,6 +926,12 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     advisor = _advisor_config(data.get("advisor"))
     if advisor.notes:
         auto = replace(auto, notes=(*auto.notes, *advisor.notes))
+    swarm = _swarm_config(data.get("swarm"))
+    if swarm.notes:
+        auto = replace(auto, notes=(*auto.notes, *swarm.notes))
+    task = _task_tool_config(data.get("task"))
+    if task.notes:
+        auto = replace(auto, notes=(*auto.notes, *task.notes))
     post_edit_checks = _post_edit_checks_config(data.get("post_edit_checks"))
     if post_edit_checks.notes:
         auto = replace(auto, notes=(*auto.notes, *post_edit_checks.notes))
@@ -922,6 +977,8 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         codemode=codemode,
         btw=btw,
         advisor=advisor,
+        swarm=swarm,
+        task=task,
         post_edit_checks=post_edit_checks,
         computer_use=computer_use,
     )
@@ -1252,6 +1309,87 @@ def _btw_config(value: object) -> BtwConfig:
         timeout_seconds=timeout_seconds,
         notes=tuple(notes),
     )
+
+
+_SWARM_KEYS = frozenset({"enabled", "workers", "rounds", "timeout_seconds", "prefer"})
+
+
+def _swarm_int(
+    value: dict[str, Any], key: str, default: int, low: int, high: int, notes: list[str]
+) -> int:
+    raw = value.get(key)
+    if raw is None:
+        return default
+    if isinstance(raw, int) and not isinstance(raw, bool) and low <= raw <= high:
+        return raw
+    notes.append(
+        f"{key} in [swarm] must be a whole number from {low} to {high}. The swarm uses {default}."
+    )
+    return default
+
+
+def _swarm_config(value: object) -> SwarmConfig:
+    """The ``[swarm]`` table. Invalid entries fall back to defaults and record ``notes``."""
+    if value is None:
+        return SwarmConfig()
+    if not isinstance(value, dict):
+        return SwarmConfig(notes=("swarm in agent.toml is not a table, and it is ignored.",))
+    notes: list[str] = []
+    for key in value:
+        if key not in _SWARM_KEYS:
+            notes.append(f'The key "{key}" in [swarm] is not known, and it is ignored.')
+    flags: dict[str, bool] = {}
+    for key in ("enabled", "prefer"):
+        raw = value.get(key)
+        if raw is None or isinstance(raw, bool):
+            flags[key] = raw is True
+        else:
+            notes.append(f"{key} in [swarm] must be true or false. The swarm uses false.")
+            flags[key] = False
+    workers = _swarm_int(value, "workers", DEFAULT_SWARM_WORKERS, 1, MAX_SWARM_WORKERS, notes)
+    rounds = _swarm_int(value, "rounds", DEFAULT_SWARM_ROUNDS, 0, MAX_SWARM_ROUNDS, notes)
+    timeout = DEFAULT_SWARM_TIMEOUT_SECONDS
+    raw_timeout = value.get("timeout_seconds")
+    if raw_timeout is not None:
+        if (
+            isinstance(raw_timeout, (int, float))
+            and not isinstance(raw_timeout, bool)
+            and raw_timeout > 0
+        ):
+            timeout = float(raw_timeout)
+        else:
+            notes.append(
+                "timeout_seconds in [swarm] must be a number above 0. "
+                f"The swarm uses {DEFAULT_SWARM_TIMEOUT_SECONDS:g}."
+            )
+    return SwarmConfig(
+        enabled=flags["enabled"],
+        workers=workers,
+        rounds=rounds,
+        timeout_seconds=timeout,
+        prefer=flags["prefer"],
+        notes=tuple(notes),
+    )
+
+
+def _task_tool_config(value: object) -> TaskToolConfig:
+    """The ``[task]`` table: only ``enabled``."""
+    if value is None:
+        return TaskToolConfig()
+    if not isinstance(value, dict):
+        return TaskToolConfig(notes=("task in agent.toml is not a table, and it is ignored.",))
+    notes = [
+        f'The key "{key}" in [task] is not known, and it is ignored.'
+        for key in value
+        if key != "enabled"
+    ]
+    raw = value.get("enabled")
+    enabled = True
+    if isinstance(raw, bool):
+        enabled = raw
+    elif raw is not None:
+        notes.append("enabled in [task] must be true or false. The task tool stays on.")
+    return TaskToolConfig(enabled=enabled, notes=tuple(notes))
 
 
 _ADVISOR_KEYS = frozenset({"model", "thinking", "max_calls_per_turn", "timeout_seconds"})

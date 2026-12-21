@@ -19,7 +19,7 @@ This spec proposes four phases, in this order:
 | M1 | A `task` tool: the model gives one job to one sub-agent and gets one answer back | The most frequent kind of delegation. Today it needs a script and a `workflow` call | Python first, then `pi-rust` |
 | M2 | An `advisor` tool: the session model asks a stronger model for advice, with the same context | Good results for a low cost, with any provider | Python first, then `pi-rust` |
 | M3 | Planner and executor models: a different model for some turns | Only if M2 data shows a need | Python |
-| M4 | Teams (peers with a shared task board) | Deferred. Section 8 gives the conditions to start | — |
+| M4 | Teams (peers with a shared task board) | Version 1 (the swarm) for a comparison: `docs/specs/2026-12-21-swarm-v1-design.md` (user, 2026-12-21) | Python |
 
 The core loop (`agent_loop.py`) does not change in M1 and M2. The new tools are extensions.
 
@@ -200,6 +200,8 @@ Start M3 only if M2 data (section 10) shows that the session model does not call
 
 ## 8. M4: teams (deferred)
 
+Changed on 2026-12-21: the user decided to build a first version of the swarm now, "even if the results are weak", so that a formal comparison shows what it gives (D7). The design is `docs/specs/2026-12-21-swarm-v1-design.md`. The reasons below stay as the risks that the comparison measures.
+
 Not planned now, for these reasons:
 
 - Cost: each teammate is a full context. The Claude Code documents say so too.
@@ -232,7 +234,7 @@ None of these is decided.
 | D4 | Advisor: read-only annotations, and only providers in `agent.toml` | Yes |
 | D5 | Limit for the text that `task` gives back | Same limit as the output of `bash` |
 | D6 | Update or remove the built-in tier defaults (fact 4) | Remove them; tiers come only from the user's configuration |
-| D7 | Keep M4 deferred with the conditions in section 8 | Yes |
+| D7 | Keep M4 deferred with the conditions in section 8 | Yes. **Decided by the user on 2026-12-21: no; build a first version of the swarm (Python first) and compare it with one agent and with `task`** |
 
 ## 12. Not verified
 

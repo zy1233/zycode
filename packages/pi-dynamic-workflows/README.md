@@ -69,7 +69,37 @@ You review code. List each bug with its file and line. Change nothing.
 - Definitions load when the session starts. A file that cannot be read, or a field of the
   wrong type, is skipped with a warning in the log.
 
-Not built yet: `task` in `pi-rust` (so `zypi` with its default engine has no `task`).
+`pi-rust` has the same `task` tool (`crates/zycode-acp/src/task.rs`). `[task] enabled = false`
+in `agent.toml` removes it in `pi-python` only.
+
+## The `swarm` tool (off by default)
+
+`swarm(goal, tasks, verify, workers?)` runs a job as a team: version 1 of phase M4,
+[`docs/specs/2026-12-21-swarm-v1-design.md`](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-12-21-swarm-v1-design.md).
+It exists only with `[swarm] enabled = true` in `agent.toml`, and only in `pi-python`.
+
+- The session agent is the coordinator: it gives the goal, a first board of 1 to 12 tasks
+  (`id`, `title`, `prompt`, `depends_on`) and what the verifier must check.
+- Workers are sub-agents of the same executor as `task`. Up to `workers` (default
+  `[swarm] workers`, 3; at most 6) run at the same time, one task each, a new context for each
+  task, all in the same folder (no worktrees). A task starts when its `depends_on` are done; a
+  failed task makes the tasks that wait for it `skipped`.
+- A worker has the coding tools and `board`: read the board, leave a short note for the other
+  workers, or add a follow-up task (at most 20 tasks on the board). `board` changes only the
+  board in memory, so its calls do not go through the permission check; every other tool call
+  of a worker does, with `origin.kind = "subagent"` and the label `swarm wN: <title>`. With no
+  check, `swarm` refuses.
+- When no task can start, the verifier (only `read`, `grep`, `find`, `ls`, `bash`) checks the
+  work and answers `PASS` or `FAIL` with findings. Each finding becomes a task, up to
+  `[swarm] rounds` (2) times.
+- Progress lines name the worker (`w2 bash pytest -q`). A cancel stops every worker.
+- The result is the board, each task's answer and the last verdict, cut to the limits of
+  `bash` output. `details` has the tasks, the verdicts and the usage of all the agents (not
+  added to the parent message).
+- No annotations, as `task`: `ask` mode and Auto ask before each call.
+- `[swarm] prefer = true` adds a line to the system prompt that asks the model to use `swarm`
+  for any job of more than one step (for the comparison in the spec, section 6).
+  `[swarm] timeout_seconds` (900) limits one worker or verifier run.
 
 ## How a script runs
 

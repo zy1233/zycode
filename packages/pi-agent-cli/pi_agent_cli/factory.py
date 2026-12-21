@@ -519,6 +519,10 @@ async def create_session_harness(
         {"defer_mcp": config.codemode.enabled and config.codemode.defer_mcp},
     )
     harness.set_extension_settings(
+        "pi-dynamic-workflows",
+        {"task": {"enabled": config.task.enabled}, "swarm": config.swarm.to_dict()},
+    )
+    harness.set_extension_settings(
         "pi-computer-use",
         {
             **config.computer_use.to_dict(),
