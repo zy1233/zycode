@@ -91,6 +91,8 @@ struct SessionState {
     context_used: Mutex<Option<u64>>,
     /// Whether `available_commands_update` went out (`_commands_advertised`).
     commands_advertised: AtomicBool,
+    /// Whether the cost of a swarm was said (the first `/swarm <job>` of the session).
+    swarm_noticed: AtomicBool,
     /// X9: the steers of the running prompt, and where that prompt is.
     steers: Mutex<SteerState>,
     /// Auto for this session (`AutoSession`): on while the mode is `auto`.
@@ -1005,6 +1007,7 @@ impl Agent {
             skills: Mutex::new(Arc::new(skills)),
             context_used: Mutex::new(context_used),
             commands_advertised: AtomicBool::new(false),
+            swarm_noticed: AtomicBool::new(false),
             steers: Mutex::new(SteerState::default()),
             auto,
             mcp,
@@ -2263,6 +2266,13 @@ impl Agent {
                 "input": {"hint": "<args>"},
             }));
         }
+        // `/swarm <job>` (`pi-dynamic-workflows`): one job with the `swarm` tool.
+        seen.insert(crate::swarm::COMMAND.to_string());
+        commands.push(json!({
+            "name": crate::swarm::COMMAND,
+            "description": crate::swarm::COMMAND_DESCRIPTION,
+            "input": {"hint": "<job>"},
+        }));
         for skill in state.skills().iter() {
             let name = format!("skill:{}", skill.name);
             if !seen.insert(name.clone()) {
@@ -2389,6 +2399,9 @@ impl Agent {
         state.auto.note_user_message(&text);
         // `/auto-log`, `/mcp` and `/goal`: commands of the session, answered with no model call
         // (`dispatch_command`).
+        // `/swarm <job>`: this turn has the `swarm` tool and asks for it (`CommandPrompt` of
+        // `pi-dynamic-workflows`); `/swarm` alone answers with the usage and the cost.
+        let mut swarm_job: Option<String> = None;
         if let Some((name, args)) = slash_command(&text) {
             let output = match name {
                 LOG_COMMAND => Some(crate::auto::format_log(
@@ -2397,6 +2410,16 @@ impl Agent {
                 )),
                 zycode_mcp::COMMAND => Some(state.mcp.command(args).await),
                 crate::goal::COMMAND => Some(state.goal.command(args)),
+                crate::swarm::COMMAND if zycode_safety::pytext::strip(args).is_empty() => {
+                    Some(crate::swarm::with_workers(
+                        crate::swarm::COMMAND_USAGE,
+                        self.config().swarm.workers,
+                    ))
+                }
+                crate::swarm::COMMAND => {
+                    swarm_job = Some(args.to_string());
+                    None
+                }
                 _ => None,
             };
             if let Some(output) = output {
@@ -2438,11 +2461,18 @@ impl Agent {
                 definitions,
             )));
         }
-        if config.swarm.enabled {
+        if config.swarm.enabled || swarm_job.is_some() {
             tools.push(Arc::new(crate::swarm::SwarmTool::new(
                 bridge,
                 config.swarm.settings(),
             )));
+        }
+        // The cost of a swarm is said once in a session, at the first `/swarm <job>`.
+        if swarm_job.is_some() && !state.swarm_noticed.swap(true, Ordering::SeqCst) {
+            state.notices.notify(crate::swarm::with_workers(
+                crate::swarm::COMMAND_NOTICE,
+                config.swarm.workers,
+            ));
         }
         tools.extend(self.extra_tools.iter().cloned());
         tools.extend(state.mcp.tools());
@@ -2450,10 +2480,14 @@ impl Agent {
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         // A prompt file that is there and cannot be read fails the prompt before anything is
         // written, as the exception of the prompt callback does in Python.
-        let system_prompt = self
-            .system_prompt(&state, &tool_names)
-            .await
-            .map_err(|e| RpcError::internal(format!("could not build the system prompt: {e}")))?;
+        // A `/swarm <job>` turn that adds the tool has its own prompt, not kept (as a
+        // `CommandPrompt` turn in Python): the next turn's prompt must not name `swarm`.
+        let system_prompt = if swarm_job.is_some() && !config.swarm.enabled {
+            self.build_system_prompt(&state, &tool_names).await
+        } else {
+            self.system_prompt(&state, &tool_names).await
+        }
+        .map_err(|e| RpcError::internal(format!("could not build the system prompt: {e}")))?;
         // One writer per session file (X11): the turn holds the file from start to end, after it
         // took in what another process wrote.
         let path = turn.state.inner.lock().await.file.path().to_path_buf();
@@ -2461,10 +2495,11 @@ impl Agent {
             .await
             .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?;
         self.take_in_other_writes(&turn.state).await?;
-        let user = user_message(
-            expand_skill_command(&turn.text, &state.skills()),
-            turn.images.clone(),
-        );
+        let user_text = match &swarm_job {
+            Some(job) => crate::swarm::command_prompt(job),
+            None => expand_skill_command(&turn.text, &state.skills()),
+        };
+        let user = user_message(user_text, turn.images.clone());
         let (result, calls) = self
             .run_prompt(&turn.state, user, tools, system_prompt, token.clone())
             .await;
@@ -2878,7 +2913,6 @@ impl Agent {
             .lock_ignore_poison()
             .as_deref()
             .map(crate::agents::agents_guideline);
-        options.swarm_prefer = config.swarm.enabled && config.swarm.prefer;
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,

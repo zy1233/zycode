@@ -1581,6 +1581,8 @@ async fn usage_skills_and_commands_reach_the_client() {
                  "input": {"hint": "<args>"}},
                 {"name": "fetch_url", "description": "Fetch and read the contents of a URL",
                  "input": {"hint": "<args>"}},
+                {"name": "swarm", "description": "Run one job as a swarm: parallel workers and a verifier (more tokens and time)",
+                 "input": {"hint": "<job>"}},
                 {"name": "skill:correction-to-check", "description": correction_to_check_description(),
                  "input": {"hint": "<args>"}},
                 {"name": "skill:demo", "description": "A demo skill", "input": {"hint": "<args>"}},
@@ -2360,6 +2362,7 @@ async fn a_side_question_is_answered_while_a_turn_runs_and_is_not_written() {
             "goal",
             "web_search",
             "fetch_url",
+            "swarm",
             "skill:correction-to-check",
             "btw",
             "compact"

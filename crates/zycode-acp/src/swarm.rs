@@ -33,8 +33,27 @@ use crate::task::{MAX_PROGRESS_LINES, RunOutcome, SubagentHost, SubagentRun, pro
 pub const NAME: &str = "swarm";
 pub const SNIPPET: &str = "Run a job with parallel workers and a verifier on a shared task board";
 pub const GUIDELINE: &str = "The `swarm` tool runs a job as a team, and you are its coordinator. Give the goal with every fact the workers need, a board of tasks that workers can do at the same time, and what the verifier must check (for example the test command). Put all the work on one file in one task, so that two workers do not edit the same file, and use `depends_on` for order. Work that is all in one file, or that is tied together, can be one task: the verifier still checks the result. Workers run in parallel in the same folder, each with its own context and the coding tools; they do not see this conversation. The tool returns the board and the verifier's verdict. Then check the result yourself and fix what is left, or call `swarm` again.";
-pub const PREFER_GUIDELINE: &str = "Call the `swarm` tool for a job that has two or more parts, for example different files, modules or features, or code and its tests. The user does not need to ask for it: the rule of `workflow` (call it only when the user asks) does not apply to `swarm`. First read only what you need to write a good plan, then call `swarm`. Do the job yourself only when it is one small step in one place.";
 pub const DESCRIPTION: &str = "Run a job as a team: parallel workers do the tasks of a shared board, then a verifier checks the work. Use it for a job with several parts, such as different files, modules, features or tests. You write the plan. Workers do not see this conversation, so put every fact in the goal and in each task. Returns the board and the verifier's verdict.";
+
+/// `/swarm <job>` (`pi-dynamic-workflows`): the user message of the turn is
+/// `COMMAND_INSTRUCTION`, a blank line and the job, and the model has the tool in that turn
+/// only (unless `[swarm] enabled`). `{workers}` is `[swarm] workers`.
+pub const COMMAND: &str = NAME;
+pub const COMMAND_DESCRIPTION: &str =
+    "Run one job as a swarm: parallel workers and a verifier (more tokens and time)";
+pub const COMMAND_INSTRUCTION: &str = "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the same time, and a verify command for the whole job.";
+pub const COMMAND_NOTICE: &str = "Swarm mode, for this job only: the agent plans a board of tasks, up to {workers} workers do them at the same time, and a verifier checks the result. A swarm uses more tokens and more time than one agent (in one test, about 2 times the cost and 3 times the time).";
+pub const COMMAND_USAGE: &str = "Usage: /swarm <job>\n\nRuns this one job as a swarm. The agent plans the job as a board of tasks, up to {workers} workers do the tasks at the same time, and a verifier checks the result. A swarm uses more tokens and more time than one agent (in one test, about 2 times the cost and 3 times the time). Use it for a job whose parts can be done at the same time. In ask mode, each file change and command of a worker asks you first.";
+
+/// The user message of a `/swarm <job>` turn (`command_prompt`).
+pub fn command_prompt(job: &str) -> String {
+    format!("{COMMAND_INSTRUCTION}\n\n{}", job.trim())
+}
+
+/// `COMMAND_NOTICE` or `COMMAND_USAGE` with the number of workers.
+pub fn with_workers(text: &str, workers: u32) -> String {
+    text.replace("{workers}", &workers.to_string())
+}
 
 pub const MAX_PLAN_TASKS: usize = 12;
 pub const MAX_BOARD_TASKS: usize = 20;
@@ -94,7 +113,6 @@ pub struct SwarmSettings {
     pub workers: u32,
     pub rounds: u32,
     pub timeout_seconds: f64,
-    pub prefer: bool,
 }
 
 impl Default for SwarmSettings {
@@ -103,7 +121,6 @@ impl Default for SwarmSettings {
             workers: DEFAULT_WORKERS,
             rounds: DEFAULT_ROUNDS,
             timeout_seconds: DEFAULT_TIMEOUT_SECONDS,
-            prefer: false,
         }
     }
 }

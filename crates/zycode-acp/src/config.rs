@@ -466,18 +466,16 @@ fn read_btw(value: Option<&Toml>, notes: &mut Vec<String>) -> BtwConfig {
     config
 }
 
-/// `[swarm]` of `agent.toml` (`SwarmConfig` of `pi-python`): the `swarm` tool, off unless
-/// `enabled`. `workers` is the default number of workers at the same time, `rounds` the
-/// verifier's fix rounds, `timeout_seconds` the limit of one worker or verifier run, and
-/// `prefer` adds a line to the system prompt that asks the model to use `swarm` for a job of
-/// two or more parts.
+/// `[swarm]` of `agent.toml` (`SwarmConfig` of `pi-python`): `enabled` puts the `swarm` tool in
+/// every turn; without it, the tool is there only in the turn of `/swarm <job>`. `workers` is
+/// the default number of workers at the same time, `rounds` the verifier's fix rounds, and
+/// `timeout_seconds` the limit of one worker or verifier run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SwarmConfig {
     pub enabled: bool,
     pub workers: u32,
     pub rounds: u32,
     pub timeout_seconds: f64,
-    pub prefer: bool,
 }
 
 impl Default for SwarmConfig {
@@ -487,7 +485,6 @@ impl Default for SwarmConfig {
             workers: crate::swarm::DEFAULT_WORKERS,
             rounds: crate::swarm::DEFAULT_ROUNDS,
             timeout_seconds: crate::swarm::DEFAULT_TIMEOUT_SECONDS,
-            prefer: false,
         }
     }
 }
@@ -498,7 +495,6 @@ impl SwarmConfig {
             workers: self.workers,
             rounds: self.rounds,
             timeout_seconds: self.timeout_seconds,
-            prefer: self.prefer,
         }
     }
 }
@@ -527,29 +523,24 @@ fn read_swarm(value: Option<&Toml>, notes: &mut Vec<String>) -> SwarmConfig {
         }
     };
     for key in table.keys() {
-        if !["enabled", "workers", "rounds", "timeout_seconds", "prefer"].contains(&key.as_str()) {
+        if key == "prefer" {
+            notes.push(
+                "The key \"prefer\" in [swarm] was removed, and it is ignored. To run one job as a swarm, type /swarm <job>.".into(),
+            );
+        } else if !["enabled", "workers", "rounds", "timeout_seconds"].contains(&key.as_str()) {
             notes.push(format!(
                 "The key \"{key}\" in [swarm] is not known, and it is ignored."
             ));
         }
     }
-    for key in ["enabled", "prefer"] {
-        let value = match table.get(key) {
-            None => false,
-            Some(Toml::Boolean(b)) => *b,
-            Some(_) => {
-                notes.push(format!(
-                    "{key} in [swarm] must be true or false. The swarm uses false."
-                ));
-                false
-            }
-        };
-        if key == "enabled" {
-            config.enabled = value;
-        } else {
-            config.prefer = value;
+    config.enabled = match table.get("enabled") {
+        None => false,
+        Some(Toml::Boolean(b)) => *b,
+        Some(_) => {
+            notes.push("enabled in [swarm] must be true or false. The swarm uses false.".into());
+            false
         }
-    }
+    };
     let mut whole = |key: &str, default: u32, low: u32, high: u32| -> u32 {
         match table.get(key) {
             None => default,
@@ -1481,7 +1472,7 @@ tokenizer = "llama"
         assert_eq!(config.swarm, SwarmConfig::default());
         assert!(!config.swarm.enabled && config.task.enabled);
         let set = config_of(
-            "[swarm]\nenabled = true\nworkers = 5\nrounds = 0\ntimeout_seconds = 60\nprefer = true\n[task]\nenabled = false\n",
+            "[swarm]\nenabled = true\nworkers = 5\nrounds = 0\ntimeout_seconds = 60\n[task]\nenabled = false\n",
         );
         assert_eq!(
             set.swarm,
@@ -1490,7 +1481,6 @@ tokenizer = "llama"
                 workers: 5,
                 rounds: 0,
                 timeout_seconds: 60.0,
-                prefer: true,
             }
         );
         assert!(!set.task.enabled);
@@ -1510,6 +1500,19 @@ tokenizer = "llama"
                 "timeout_seconds in [swarm] must be a number above 0. The swarm uses 900.",
                 "The key \"mode\" in [task] is not known, and it is ignored.",
                 "enabled in [task] must be true or false. The task tool stays on.",
+            ]
+        );
+    }
+
+    #[test]
+    fn prefer_was_removed() {
+        // `test_prefer_was_removed` of `pi-python`: the user asks with `/swarm <job>`.
+        let config = config_of("[swarm]\nprefer = true\n");
+        assert_eq!(config.swarm, SwarmConfig::default());
+        assert_eq!(
+            config.notes,
+            [
+                "The key \"prefer\" in [swarm] was removed, and it is ignored. To run one job as a swarm, type /swarm <job>."
             ]
         );
     }

@@ -3,6 +3,7 @@
 Provides:
   - ``workflow`` tool for multi-agent orchestration via Python scripts
   - ``task`` tool: one job for one sub-agent, one answer back
+  - ``swarm`` tool and ``/swarm <job>``: workers and a verifier on one task board
   - ``/workflows`` command for listing and managing runs
   - 5 built-in workflow patterns: deep-research, adversarial-review,
     code-review, multi-perspective, codebase-audit
@@ -128,7 +129,7 @@ def _try_build_real_executor(pi: ExtensionAPI) -> tuple:
 
 # The extension's own commands. A saved workflow of the same name would take one over
 # (the registry keeps the last registration), so none may.
-_RESERVED_COMMAND_NAMES = frozenset({"workflows", *BUILTIN_WORKFLOW_NAMES})
+_RESERVED_COMMAND_NAMES = frozenset({"workflows", "swarm", *BUILTIN_WORKFLOW_NAMES})
 
 
 def _project_trusted(pi: ExtensionAPI) -> bool:
@@ -208,11 +209,42 @@ def _agent_definitions(pi: ExtensionAPI, trusted: bool) -> dict[str, Any]:
         return dict(BUILTIN_AGENTS)
 
 
+def _register_swarm(pi: ExtensionAPI, executor: Any, value: object) -> None:
+    """The ``swarm`` tool and ``/swarm <job>``.
+
+    With ``[swarm] enabled = true`` the model has the tool in every turn. Otherwise the tool is
+    ``command_only``: the user asks for a swarm for one job with ``/swarm <job>``, and the model
+    has the tool in that turn only. The first ``/swarm`` of a session says what a swarm costs.
+    """
+    from pi_agent_core.extensions.types import CommandPrompt
+    from pi_dynamic_workflows import swarm
+
+    mapping = value if isinstance(value, dict) else None
+    enabled = mapping is not None and mapping.get("enabled") is True
+    settings = swarm.SwarmSettings.from_mapping(mapping)
+    pi.register_tool(swarm.create_swarm_tool(executor, settings, command_only=not enabled))
+    noticed = False
+
+    def handler(args: object) -> CommandPrompt | None:
+        nonlocal noticed
+        job = args.strip() if isinstance(args, str) else ""
+        if not job:
+            pi.send_message(swarm.COMMAND_USAGE.format(workers=settings.workers))
+            return None
+        if not noticed:
+            noticed = True
+            pi.notify(swarm.COMMAND_NOTICE.format(workers=settings.workers))
+        return CommandPrompt(text=swarm.command_prompt(job), tools=(swarm.NAME,))
+
+    pi.register_command(swarm.COMMAND, description=swarm.COMMAND_DESCRIPTION, handler=handler)
+
+
 def _settings(pi: ExtensionAPI) -> dict[str, Any]:
     """The host's settings for this extension (``[task]`` and ``[swarm]`` of ``agent.toml``).
 
-    ``task`` is on unless ``{"task": {"enabled": False}}``; ``swarm`` is off unless
-    ``{"swarm": {"enabled": True, ...}}``. A host that gives no settings gets those defaults.
+    ``task`` is on unless ``{"task": {"enabled": False}}``. ``swarm`` is in every turn with
+    ``{"swarm": {"enabled": True, ...}}``, and otherwise only in a ``/swarm <job>`` turn. A host
+    that gives no settings gets those defaults.
     """
     getter = getattr(pi, "get_settings", None)
     if not callable(getter):
@@ -253,11 +285,7 @@ def activate(pi: ExtensionAPI) -> None:
                 definitions=_agent_definitions(pi, trusted),
             )
         )
-    swarm_settings = settings.get("swarm")
-    if isinstance(swarm_settings, dict) and swarm_settings.get("enabled") is True:
-        from pi_dynamic_workflows.swarm import SwarmSettings, create_swarm_tool
-
-        pi.register_tool(create_swarm_tool(executor, SwarmSettings.from_mapping(swarm_settings)))
+    _register_swarm(pi, executor, settings.get("swarm"))
 
     pi.register_command(
         "workflows",

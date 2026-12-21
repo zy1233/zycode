@@ -324,16 +324,15 @@ class SwarmConfig:
 
     Off unless ``enabled``. ``workers`` is the default number of workers at the same time,
     ``rounds`` the verifier's fix rounds, ``timeout_seconds`` the limit of one worker or
-    verifier run. ``prefer`` adds a line to the system prompt that asks the model to use
-    ``swarm`` for a job of two or more parts (for the comparison of
-    ``docs/specs/2026-12-21-swarm-v1-design.md``). ``pi-rust`` reads the same table.
+    verifier run. ``enabled`` makes the tool available in every turn; without it, the tool is
+    there only for a job that the user gives with ``/swarm <job>``. The other keys apply to
+    both. ``pi-rust`` reads the same table.
     """
 
     enabled: bool = False
     workers: int = DEFAULT_SWARM_WORKERS
     rounds: int = DEFAULT_SWARM_ROUNDS
     timeout_seconds: float = DEFAULT_SWARM_TIMEOUT_SECONDS
-    prefer: bool = False
     notes: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
@@ -342,7 +341,6 @@ class SwarmConfig:
             "workers": self.workers,
             "rounds": self.rounds,
             "timeout_seconds": self.timeout_seconds,
-            "prefer": self.prefer,
         }
 
 
@@ -1311,7 +1309,7 @@ def _btw_config(value: object) -> BtwConfig:
     )
 
 
-_SWARM_KEYS = frozenset({"enabled", "workers", "rounds", "timeout_seconds", "prefer"})
+_SWARM_KEYS = frozenset({"enabled", "workers", "rounds", "timeout_seconds"})
 
 
 def _swarm_int(
@@ -1336,16 +1334,17 @@ def _swarm_config(value: object) -> SwarmConfig:
         return SwarmConfig(notes=("swarm in agent.toml is not a table, and it is ignored.",))
     notes: list[str] = []
     for key in value:
-        if key not in _SWARM_KEYS:
+        if key == "prefer":
+            notes.append(
+                'The key "prefer" in [swarm] was removed, and it is ignored. To run one job as '
+                "a swarm, type /swarm <job>."
+            )
+        elif key not in _SWARM_KEYS:
             notes.append(f'The key "{key}" in [swarm] is not known, and it is ignored.')
-    flags: dict[str, bool] = {}
-    for key in ("enabled", "prefer"):
-        raw = value.get(key)
-        if raw is None or isinstance(raw, bool):
-            flags[key] = raw is True
-        else:
-            notes.append(f"{key} in [swarm] must be true or false. The swarm uses false.")
-            flags[key] = False
+    raw_enabled = value.get("enabled")
+    enabled = raw_enabled is True
+    if raw_enabled is not None and not isinstance(raw_enabled, bool):
+        notes.append("enabled in [swarm] must be true or false. The swarm uses false.")
     workers = _swarm_int(value, "workers", DEFAULT_SWARM_WORKERS, 1, MAX_SWARM_WORKERS, notes)
     rounds = _swarm_int(value, "rounds", DEFAULT_SWARM_ROUNDS, 0, MAX_SWARM_ROUNDS, notes)
     timeout = DEFAULT_SWARM_TIMEOUT_SECONDS
@@ -1363,11 +1362,10 @@ def _swarm_config(value: object) -> SwarmConfig:
                 f"The swarm uses {DEFAULT_SWARM_TIMEOUT_SECONDS:g}."
             )
     return SwarmConfig(
-        enabled=flags["enabled"],
+        enabled=enabled,
         workers=workers,
         rounds=rounds,
         timeout_seconds=timeout,
-        prefer=flags["prefer"],
         notes=tuple(notes),
     )
 

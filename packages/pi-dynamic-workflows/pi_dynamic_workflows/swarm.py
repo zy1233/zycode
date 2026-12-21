@@ -1,6 +1,7 @@
 """The ``swarm`` tool: a coordinator, parallel workers and a verifier on one task board.
 
-Version 1 of phase M4 (``docs/specs/2026-12-21-swarm-v1-design.md``). It is off unless
+Version 1 of phase M4 (``docs/specs/2026-12-21-swarm-v1-design.md``). The user turns it on for
+one job with ``/swarm <job>`` (the tool is then in that turn only), or for every turn with
 ``[swarm] enabled = true``. The session agent is the coordinator: it writes the goal, the first
 board and what the verifier must check. Workers are sub-agents of the same executor as ``task``
 (``HarnessSubagentExecutor``), so each of their tool calls goes through the session's gate with
@@ -55,12 +56,28 @@ SWARM_GUIDELINE = (
     "returns the board and the verifier's verdict. Then check the result yourself and fix "
     "what is left, or call `swarm` again."
 )
-PREFER_GUIDELINE = (
-    "Call the `swarm` tool for a job that has two or more parts, for example different files, "
-    "modules or features, or code and its tests. The user does not need to ask for it: the "
-    "rule of `workflow` (call it only when the user asks) does not apply to `swarm`. First "
-    "read only what you need to write a good plan, then call `swarm`. Do the job yourself "
-    "only when it is one small step in one place."
+# ``/swarm <job>``: the user message of the turn is this sentence, a blank line and the job.
+NAME = "swarm"
+COMMAND = NAME
+COMMAND_DESCRIPTION = (
+    "Run one job as a swarm: parallel workers and a verifier (more tokens and time)"
+)
+COMMAND_INSTRUCTION = (
+    "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the same "
+    "time, and a verify command for the whole job."
+)
+# ``{workers}`` is ``[swarm] workers``.
+COMMAND_NOTICE = (
+    "Swarm mode, for this job only: the agent plans a board of tasks, up to {workers} workers "
+    "do them at the same time, and a verifier checks the result. A swarm uses more tokens and "
+    "more time than one agent (in one test, about 2 times the cost and 3 times the time)."
+)
+COMMAND_USAGE = (
+    "Usage: /swarm <job>\n\nRuns this one job as a swarm. The agent plans the job as a board of "
+    "tasks, up to {workers} workers do the tasks at the same time, and a verifier checks the "
+    "result. A swarm uses more tokens and more time than one agent (in one test, about 2 times "
+    "the cost and 3 times the time). Use it for a job whose parts can be done at the same "
+    "time. In ask mode, each file change and command of a worker asks you first."
 )
 SWARM_DESCRIPTION = (
     "Run a job as a team: parallel workers do the tasks of a shared board, then a verifier "
@@ -124,7 +141,6 @@ class SwarmSettings:
     workers: int = DEFAULT_WORKERS
     rounds: int = DEFAULT_ROUNDS
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
-    prefer: bool = False
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any] | None) -> SwarmSettings:
@@ -141,7 +157,6 @@ class SwarmSettings:
         timeout = value.get("timeout_seconds")
         if isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and timeout > 0:
             settings.timeout_seconds = float(timeout)
-        settings.prefer = value.get("prefer") is True
         return settings
 
 
@@ -588,8 +603,17 @@ def _refusal(text: str) -> AgentToolResult:
     return AgentToolResult(content=[{"type": "text", "text": text}], details={"refused": True})
 
 
-def create_swarm_tool(executor: SubagentExecutor, settings: SwarmSettings | None = None) -> Any:
-    """Return the ToolDefinition of ``swarm`` (register it only when ``[swarm] enabled``)."""
+def create_swarm_tool(
+    executor: SubagentExecutor,
+    settings: SwarmSettings | None = None,
+    *,
+    command_only: bool = False,
+) -> Any:
+    """Return the ToolDefinition of ``swarm``.
+
+    *command_only* (``[swarm] enabled`` is not set): the model has the tool only in the turn of
+    a ``/swarm <job>`` command (``ToolDefinition.command_only``).
+    """
     from pi_agent_core.extensions.types import ToolDefinition
 
     swarm_settings = settings or SwarmSettings()
@@ -635,16 +659,19 @@ def create_swarm_tool(executor: SubagentExecutor, settings: SwarmSettings | None
             details["truncation"] = truncation
         return AgentToolResult(content=[{"type": "text", "text": text}], details=details)
 
-    guidelines = [SWARM_GUIDELINE]
-    if swarm_settings.prefer:
-        guidelines.append(PREFER_GUIDELINE)
     return ToolDefinition(
-        name="swarm",
+        name=NAME,
         description=SWARM_DESCRIPTION,
         parameters=SwarmParams,
         execute=execute,
         label="Swarm",
         prompt_snippet="Run a job with parallel workers and a verifier on a shared task board",
-        prompt_guidelines=guidelines,
+        prompt_guidelines=[SWARM_GUIDELINE],
         # No annotations, as ``task``: workers write files and run commands.
+        command_only=command_only,
     )
+
+
+def command_prompt(job: str) -> str:
+    """The user message of a ``/swarm <job>`` turn."""
+    return f"{COMMAND_INSTRUCTION}\n\n{job.strip()}"

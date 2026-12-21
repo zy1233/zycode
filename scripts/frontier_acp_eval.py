@@ -46,9 +46,10 @@ The multi-agent comparison (``docs/specs/2026-12-21-swarm-v1-design.md`` section
 engine three times, ``--agents pi-python:single,pi-python:task,pi-python:swarm`` (or the same
 with ``pi-rust:``): the same model and tools, and only the lines of ``MODES`` added to
 ``--agent-toml`` (``single``: no ``task`` tool; ``task``: as installed; ``swarm``: no ``task``,
-``swarm`` on with ``prefer``). A fourth mode, ``swarm-forced``, is ``swarm`` and a sentence
-before the task text that asks for the ``swarm`` tool (``MODE_INSTRUCTION``): for a task on which
-the model does not call ``swarm`` by itself. The tokens of a trial are the parent's messages plus
+and ``swarm`` in every turn, for the model to call by itself). A fourth mode, ``swarm-forced``,
+has no ``task`` and sends the task as ``/swarm <task text>`` (``MODE_COMMAND``), as a user asks
+for a swarm: the engine gives the model the ``swarm`` tool for that job and one sentence before
+the task text that asks for it. The tokens of a trial are the parent's messages plus
 ``details.usage`` of the results of ``task``, ``swarm`` and ``advisor``; the summary gives both.
 ``workflow`` results carry no usage, so a ``workflow`` call's sub-agents are not counted (the
 summary lists the calls in ``tool_calls``). The turn cap counts the parent's turns only.
@@ -157,27 +158,29 @@ SUBAGENT_TOOLS = ("task", "swarm", "advisor")
 MODES = {
     "single": "[task]\nenabled = false\n",
     "task": "",
-    "swarm": "[task]\nenabled = false\n\n[swarm]\nenabled = true\nprefer = true\n",
-    "swarm-forced": "[task]\nenabled = false\n\n[swarm]\nenabled = true\nprefer = true\n",
+    "swarm": "[task]\nenabled = false\n\n[swarm]\nenabled = true\n",
+    "swarm-forced": "[task]\nenabled = false\n",
 }
-# The sentence that a mode puts before the task text. Only ``swarm-forced`` has one. In the pilots
-# of 2026-12-21 two models did not call ``swarm`` on a hard task even with ``prefer`` (design
-# record section 6.2), so ``swarm`` measured one agent. This mode asks for the tool, and the
-# run then measures what a swarm does to the result. The other modes get the task text as it is.
-MODE_INSTRUCTION = {
-    "swarm-forced": (
-        "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the "
-        "same time, and a verify command for the whole job."
-    ),
-}
+# The command that a mode puts before the task text. Only ``swarm-forced`` has one. In the pilots
+# of 2026-12-21 two models did not call ``swarm`` on a hard task (design record section 6.2), so
+# ``swarm`` measured one agent. This mode asks for a swarm as the user does (``/swarm <job>``):
+# the engine sends the model ``SWARM_COMMAND_SENTENCE``, a blank line and the task text, with the
+# ``swarm`` tool in that turn. The other modes get the task text as it is.
+MODE_COMMAND = {"swarm-forced": "/swarm"}
+# What ``/swarm`` puts before the job (``COMMAND_INSTRUCTION`` of ``pi-dynamic-workflows`` and of
+# ``crates/zycode-acp/src/swarm.rs``), for ``run-<time>.json``.
+SWARM_COMMAND_SENTENCE = (
+    "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the same "
+    "time, and a verify command for the whole job."
+)
 ENGINES = ("pi-python", "pi-rust")
 AGENTS = (*ENGINES, *(f"{engine}:{mode}" for engine in ENGINES for mode in MODES))
 
 
-def with_mode_instruction(agent: str, instruction: str) -> str:
-    """The task text for *agent*: the sentence of its mode and a blank line, then the text."""
-    sentence = MODE_INSTRUCTION.get(agent.partition(":")[2])
-    return f"{sentence}\n\n{instruction}" if sentence else instruction
+def with_mode_command(agent: str, instruction: str) -> str:
+    """The prompt for *agent*: the command of its mode, a space and the task text."""
+    command = MODE_COMMAND.get(agent.partition(":")[2])
+    return f"{command} {instruction}" if command else instruction
 
 
 def agent_dir(agent: str) -> str:
@@ -495,10 +498,11 @@ class Run:
             write_home(home, self.templates[agent], max_turns)
             shim = trial_dir / "bash-shim"
             write_shim(shim, session.container_name)
-            instruction = with_mode_instruction(agent, task.instruction)
+            instruction = task.instruction
             info = await asyncio.to_thread(_docker_env_prescan, session.container_name)
             if info:
                 instruction = f"{instruction}\n\n<environment_info>\n{info}\n</environment_info>"
+            instruction = with_mode_command(agent, instruction)
             argv = [
                 "unshare",
                 "--mount",
@@ -728,10 +732,13 @@ class Run:
             "tasks": [t.id for t in tasks],
             "agent_toml": self.template,
             "mode_lines": {a: MODES[a.split(":", 1)[1]] for a in self.args.agents if ":" in a},
-            "mode_instructions": {
-                a: MODE_INSTRUCTION[a.split(":", 1)[1]]
+            "mode_commands": {
+                a: {
+                    "command": MODE_COMMAND[a.partition(":")[2]],
+                    "sentence": SWARM_COMMAND_SENTENCE,
+                }
                 for a in self.args.agents
-                if a.partition(":")[2] in MODE_INSTRUCTION
+                if a.partition(":")[2] in MODE_COMMAND
             },
             "machine": {
                 "system": platform.platform(),

@@ -99,6 +99,11 @@ class ToolDefinition:
     """When True, the tool is registered into the session and callable via ``invoke_tool`` /
     ``codemode``, but omitted from initial ``active_tool_names`` until promoted via
     ``activate_tools`` / ``tool_search``."""
+    command_only: bool = False
+    """When True, the tool is registered but never in ``active_tool_names``, and it is not
+    deferred: the model cannot see or call it (``invoke_tool`` refuses it too). Only a turn
+    that a command starts with ``CommandPrompt(tools=...)`` naming it has it, for that turn.
+    For a tool that the user must ask for, such as ``swarm`` (``/swarm <job>``)."""
 
 
 # ---------------------------------------------------------------------------
@@ -123,6 +128,21 @@ class CommandDef:
     handler: CommandHandler
     extension_name: str | None = None
     passthrough: bool = False
+
+
+@dataclass(frozen=True)
+class CommandPrompt:
+    """What a command handler returns to start a model turn of its own.
+
+    The harness then runs a normal turn whose user message is *text* (not the ``/command``
+    line), and the registered tools named in *tools* are active for that turn only (also a
+    ``command_only`` tool). The session's active tools do not change, and nothing about the
+    tools is written to the session. Lines that the handler sent with ``send_message`` are
+    dropped; use ``ExtensionAPI.notify`` for a line to the user.
+    """
+
+    text: str
+    tools: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------------------

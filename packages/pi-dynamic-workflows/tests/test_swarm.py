@@ -19,8 +19,12 @@ import pytest
 from pi_dynamic_workflows import activate
 from pi_dynamic_workflows.subagent import HarnessSubagentExecutor
 from pi_dynamic_workflows.swarm import (
-    PREFER_GUIDELINE,
+    COMMAND_DESCRIPTION,
+    COMMAND_INSTRUCTION,
+    COMMAND_NOTICE,
+    COMMAND_USAGE,
     SWARM_DESCRIPTION,
+    SWARM_GUIDELINE,
     SwarmParams,
     SwarmSettings,
     SwarmTaskSpec,
@@ -438,8 +442,8 @@ def test_parse_verdict() -> None:
 
 
 def test_settings_from_mapping_clamp_and_default() -> None:
-    settings = SwarmSettings.from_mapping({"workers": 99, "rounds": -1, "prefer": True})
-    assert (settings.workers, settings.rounds, settings.prefer) == (6, 0, True)
+    settings = SwarmSettings.from_mapping({"workers": 99, "rounds": -1})
+    assert (settings.workers, settings.rounds) == (6, 0)
     assert SwarmSettings.from_mapping({"workers": True}).workers == 3
     assert SwarmSettings.from_mapping(None) == SwarmSettings()
 
@@ -479,6 +483,9 @@ class _Pi:
         self._bridge = _Bridge(_Gate())
         self._settings = settings
         self.tools: list[Any] = []
+        self.commands: dict[str, Any] = {}
+        self.sent: list[str] = []
+        self.notices: list[str] = []
 
     def _require_bridge(self) -> Any:
         return self._bridge
@@ -489,59 +496,98 @@ class _Pi:
     def register_tool(self, tool: Any) -> None:
         self.tools.append(tool)
 
-    def register_command(self, *args: Any, **kwargs: Any) -> None:
-        return None
+    def register_command(self, name: str, *, handler: Any, **kwargs: Any) -> None:
+        self.commands[name] = (handler, kwargs)
+
+    def send_message(self, text: str) -> None:
+        self.sent.append(text)
+
+    def notify(self, text: str) -> None:
+        self.notices.append(text)
+
+
+def _swarm_tool(pi: _Pi) -> Any:
+    (swarm,) = [tool for tool in pi.tools if tool.name == "swarm"]
+    return swarm
 
 
 def _names(pi: _Pi) -> set[str]:
     return {tool.name for tool in pi.tools}
 
 
-def test_swarm_is_off_and_task_on_by_default(tmp_path: Path) -> None:
+def test_by_default_swarm_is_only_for_the_command(tmp_path: Path) -> None:
+    """``[swarm]`` not set: the tool is there for ``/swarm <job>`` only (``command_only``), so
+    the model does not see it in an ordinary turn."""
     pi = _Pi(tmp_path, None)
     activate(pi)  # type: ignore[arg-type]
-    assert "task" in _names(pi) and "swarm" not in _names(pi)
+    assert "task" in _names(pi)
+    assert _swarm_tool(pi).command_only is True
+    assert "swarm" in pi.commands
 
 
-def test_settings_turn_swarm_on_and_task_off(tmp_path: Path) -> None:
-    pi = _Pi(tmp_path, {"task": {"enabled": False}, "swarm": {"enabled": True, "prefer": True}})
+def test_enabled_puts_swarm_in_every_turn_and_task_off(tmp_path: Path) -> None:
+    pi = _Pi(tmp_path, {"task": {"enabled": False}, "swarm": {"enabled": True}})
     activate(pi)  # type: ignore[arg-type]
-    assert "swarm" in _names(pi) and "task" not in _names(pi)
-    (swarm,) = [tool for tool in pi.tools if tool.name == "swarm"]
+    assert "task" not in _names(pi)
+    swarm = _swarm_tool(pi)
+    assert swarm.command_only is False
     assert swarm.annotations is None
-    assert PREFER_GUIDELINE in swarm.prompt_guidelines
+    assert swarm.prompt_guidelines == [SWARM_GUIDELINE]
+    assert "swarm" in pi.commands
 
 
-def test_prefer_is_off_unless_set(tmp_path: Path) -> None:
-    pi = _Pi(tmp_path, {"swarm": {"enabled": True}})
+def test_the_command_without_a_job_shows_the_usage_and_the_cost(tmp_path: Path) -> None:
+    pi = _Pi(tmp_path, {"swarm": {"workers": 4}})
     activate(pi)  # type: ignore[arg-type]
-    (swarm,) = [tool for tool in pi.tools if tool.name == "swarm"]
-    assert PREFER_GUIDELINE not in swarm.prompt_guidelines
+    handler, kwargs = pi.commands["swarm"]
+    assert kwargs["description"] == COMMAND_DESCRIPTION
+    assert handler("   ") is None
+    assert pi.sent == [COMMAND_USAGE.format(workers=4)]
+    assert "up to 4 workers" in pi.sent[0]
+    assert "more tokens and more time" in pi.sent[0]
+    assert pi.notices == []
 
 
-def test_the_pi_rust_port_has_the_same_guidelines() -> None:
-    """``crates/zycode-acp/src/swarm.rs`` keeps the texts of this tool (a chat can move between
-    the two engines, and the comparison should not depend on the engine's wording)."""
-    from pi_dynamic_workflows.swarm import SWARM_GUIDELINE
+def test_the_command_with_a_job_asks_for_a_swarm_turn(tmp_path: Path) -> None:
+    from pi_agent_core.extensions.types import CommandPrompt
 
+    pi = _Pi(tmp_path, None)
+    activate(pi)  # type: ignore[arg-type]
+    handler, _ = pi.commands["swarm"]
+    first = handler("  Add a CLI and its tests.\nKeep the API.  ")
+    assert first == CommandPrompt(
+        text=f"{COMMAND_INSTRUCTION}\n\nAdd a CLI and its tests.\nKeep the API.",
+        tools=("swarm",),
+    )
+    # The cost is said once in a session, at the first job.
+    assert pi.notices == [COMMAND_NOTICE.format(workers=3)]
+    handler("Another job")
+    assert len(pi.notices) == 1
+    assert pi.sent == []
+
+
+def test_the_pi_rust_port_has_the_same_texts() -> None:
+    """``crates/zycode-acp/src/swarm.rs`` keeps the texts of this tool and of ``/swarm`` (a chat
+    can move between the two engines, and the comparison should not depend on the engine's
+    wording)."""
     rust = Path(__file__).resolve().parents[3] / "crates" / "zycode-acp" / "src" / "swarm.rs"
     if not rust.is_file():
         pytest.skip("no crates folder next to this package")
     text = rust.read_text(encoding="utf-8")
-    assert SWARM_GUIDELINE in text
-    assert PREFER_GUIDELINE in text
-    assert SWARM_DESCRIPTION in text
+    for shared in (
+        SWARM_GUIDELINE,
+        SWARM_DESCRIPTION,
+        COMMAND_DESCRIPTION,
+        COMMAND_INSTRUCTION,
+        COMMAND_NOTICE,
+        COMMAND_USAGE,
+    ):
+        assert shared.replace("\n", "\\n") in text, shared
 
 
-def test_the_prefer_line_says_that_swarm_needs_no_request_from_the_user() -> None:
-    """In the first comparison the model did not call ``swarm`` once. It had read the rule of
-    ``workflow`` ("call it only when the user asks") and the line "split the tasks by file" as
-    reasons to do the job alone. The text must answer both."""
-    assert "does not need to ask" in PREFER_GUIDELINE
-    assert "`workflow`" in PREFER_GUIDELINE
-    assert "one small step in one place" in PREFER_GUIDELINE
-    from pi_dynamic_workflows.swarm import SWARM_GUIDELINE
-
+def test_the_guideline_lets_files_that_belong_together_be_one_task() -> None:
+    """In the first pilots the model read "split the tasks by file" as a reason not to use the
+    tool on a job in a few files (design record section 6.2)."""
     assert "can be one task" in SWARM_GUIDELINE
 
 

@@ -3,7 +3,7 @@
 Public surface:
 
     from pi_agent_core.extensions import ExtensionAPI, ExtensionLoader
-    from pi_agent_core.extensions import ToolDefinition, CommandDef
+    from pi_agent_core.extensions import ToolDefinition, CommandDef, CommandPrompt
 """
 
 from pi_agent_core.extensions.api import ExtensionAPI
@@ -13,6 +13,7 @@ from pi_agent_core.extensions.types import (
     ClientMcpServer,
     CommandDef,
     CommandHandler,
+    CommandPrompt,
     EventHandler,
     ExtensionMeta,
     ToolDefinition,
@@ -23,6 +24,7 @@ __all__ = [
     "ClientMcpServer",
     "CommandDef",
     "CommandHandler",
+    "CommandPrompt",
     "EventHandler",
     "ExtensionAPI",
     "ExtensionLoader",

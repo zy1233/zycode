@@ -22,7 +22,12 @@ from pi_agent_core.extensions.loader import (
     SkippedExtensions,
 )
 from pi_agent_core.extensions.registry import ExtensionRegistry
-from pi_agent_core.extensions.types import ClientMcpServer, ToolDefinition, ToolInfo
+from pi_agent_core.extensions.types import (
+    ClientMcpServer,
+    CommandPrompt,
+    ToolDefinition,
+    ToolInfo,
+)
 from pi_agent_core.messages import AssistantMessage, ImageContent, TextContent, Usage, UserMessage
 from pi_agent_core.types import (
     AfterToolCallContext,
@@ -381,6 +386,10 @@ class AgentHarness:
         # Tools registered with ``deferred=True`` remain in ``_tools`` for ``invoke_tool`` /
         # ``codemode`` discovery, but are omitted from initial ``active_tool_names``.
         self._deferred_tool_names: set[str] = set()
+        # Registered tools that only a command's turn has (``ToolDefinition.command_only``),
+        # and the tools that the running command turn adds (``CommandPrompt.tools``).
+        self._command_only_tool_names: set[str] = set()
+        self._turn_tools: tuple[str, ...] = ()
         self._extension_settings: dict[str, dict[str, Any]] = {}
         # What the client passed (``set_client_mcp_servers``) and which of it extensions took
         # over (``claim_client_mcp_servers``). Data only: the harness connects to nothing.
@@ -582,6 +591,14 @@ class AgentHarness:
             )
         self._extension_tool_names.add(tool.name)
         self._tools[tool.name] = tool
+        if definition.command_only:
+            # Neither active nor deferred: the model has it only in a command's turn.
+            self._command_only_tool_names.add(tool.name)
+            self._deferred_tool_names.discard(tool.name)
+            if tool.name in self.active_tool_names:
+                self.active_tool_names.remove(tool.name)
+            return
+        self._command_only_tool_names.discard(tool.name)
         if definition.deferred:
             self._deferred_tool_names.add(tool.name)
         else:
@@ -593,6 +610,8 @@ class AgentHarness:
         unknown = [n for n in names if n not in self._tools]
         if unknown:
             raise ValueError(f"Unknown tool(s): {unknown}")
+        # A ``command_only`` tool is never active (``ToolDefinition.command_only``).
+        names = [n for n in names if n not in self._command_only_tool_names]
         previous_active = list(self.active_tool_names)
         self.active_tool_names = list(names)
         self.invalidate_system_prompt_cache()
@@ -636,7 +655,7 @@ class AgentHarness:
         current = set(self.active_tool_names)
         added: list[str] = []
         for n in requested:
-            if n not in current:
+            if n not in current and n not in self._command_only_tool_names:
                 current.add(n)
                 added.append(n)
         if added:
@@ -1069,12 +1088,14 @@ class AgentHarness:
         """
         await self._ensure_extensions_loaded()
 
-    async def dispatch_command(self, name: str, args: str = "") -> str | None:
+    async def dispatch_command(self, name: str, args: str = "") -> str | CommandPrompt | None:
         """Execute a registered extension slash command.
 
         Returns the output text if a command was found and executed, ``None``
         otherwise.  The handler's ``send_message()`` outputs are captured and
-        returned rather than remaining on the steer queue.
+        returned rather than remaining on the steer queue. A handler that returns a
+        ``CommandPrompt`` asks for a model turn instead: that is returned (and its
+        ``send_message()`` outputs are dropped).
 
         Passthrough commands (``CommandDef.passthrough=True``) always return
         ``None`` so the original prompt text is forwarded to the LLM.
@@ -1090,13 +1111,15 @@ class AgentHarness:
         try:
             result = cmd.handler(args)
             if hasattr(result, "__await__"):
-                await result
+                result = await result
         except Exception as e:
             logger.warning("Command /%s handler error: %s", name, e, exc_info=True)
             return f"Error executing /{name}: {e}"
 
         new_messages = self.steer_queue[steer_before:]
         del self.steer_queue[steer_before:]
+        if isinstance(result, CommandPrompt):
+            return result
 
         parts: list[str] = []
         for msg in new_messages:
@@ -1111,12 +1134,14 @@ class AgentHarness:
 
     async def _try_slash_dispatch(
         self, text: str, images: list[ImageContent] | None = None
-    ) -> AssistantMessage | None:
+    ) -> AssistantMessage | CommandPrompt | None:
         """Intercept ``/command args`` and dispatch to an extension command.
 
         Emits a full event sequence (agent_start … agent_end) so subscribers
         see a well-formed turn.  Returns the synthetic ``AssistantMessage`` if
-        a command was matched, ``None`` otherwise (fall through to LLM turn).
+        a command was matched, the ``CommandPrompt`` of a command that asks for a model
+        turn (no events yet: the caller runs that turn), ``None`` otherwise (fall through
+        to LLM turn).
         """
         stripped = text.strip()
         if not stripped.startswith("/"):
@@ -1131,8 +1156,8 @@ class AgentHarness:
             return None
 
         output = await self.dispatch_command(cmd_name, cmd_args)
-        if output is None:
-            return None
+        if output is None or isinstance(output, CommandPrompt):
+            return output
 
         user_msg = _create_user_message(text, images)
         assistant_msg = AssistantMessage(
@@ -1503,7 +1528,16 @@ class AgentHarness:
         metadata = await self.session.get_metadata()
         self._session_id = metadata.id
         active_tools = [self._tools[name] for name in self.active_tool_names if name in self._tools]
-        if self._cached_system_prompt is not None:
+        extra = [
+            self._tools[name]
+            for name in self._turn_tools
+            if name in self._tools and name not in self.active_tool_names
+        ]
+        if extra:
+            # A command's turn (``CommandPrompt.tools``): its own prompt, never cached.
+            active_tools = [*active_tools, *extra]
+            system_prompt = await self._compute_system_prompt(active_tools)
+        elif self._cached_system_prompt is not None:
             system_prompt = self._cached_system_prompt
         else:
             system_prompt = await self._compute_system_prompt(active_tools)
@@ -1881,6 +1915,13 @@ class AgentHarness:
         # over the skill of that name when it runs, as it does in the command list (the
         # same order as upstream pi: extension commands first, then ``/skill:`` expansion).
         dispatched = await self._try_slash_dispatch(text, images)
+        if isinstance(dispatched, CommandPrompt):
+            return await self._run_turn(
+                dispatched.text,
+                images,
+                abort_epoch=abort_epoch,
+                turn_tools=dispatched.tools,
+            )
         if dispatched is not None:
             return dispatched
 
@@ -1894,6 +1935,32 @@ class AgentHarness:
         *,
         message: AgentMessage | None = None,
         abort_epoch: int | None = None,
+        turn_tools: Sequence[str] = (),
+    ) -> AssistantMessage:
+        """*turn_tools*: registered tools that are active in this turn only
+        (``CommandPrompt.tools``); a name that is not registered is left out, with a warning.
+        """
+        unknown = [name for name in turn_tools if name not in self._tools]
+        if unknown:
+            logger.warning("A command asked for tools that are not registered: %s", unknown)
+        self._turn_tools = tuple(name for name in turn_tools if name in self._tools)
+        try:
+            return await self._run_turn_inner(
+                text, images, message=message, abort_epoch=abort_epoch
+            )
+        finally:
+            if self._turn_tools:
+                self._turn_tools = ()
+                # The next turn's system prompt must not keep this turn's tools.
+                self.invalidate_system_prompt_cache()
+
+    async def _run_turn_inner(
+        self,
+        text: str,
+        images: list[ImageContent] | None,
+        *,
+        message: AgentMessage | None,
+        abort_epoch: int | None,
     ) -> AssistantMessage:
         if abort_epoch is None:
             abort_epoch = self._abort_epoch

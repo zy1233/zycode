@@ -1,6 +1,6 @@
 # Swarm (M4) version 1: design
 
-Date: 2026-12-21. Status: version 1 built in `pi-python` (`packages/pi-dynamic-workflows/pi_dynamic_workflows/swarm.py`, PR #240) and in `pi-rust` (`crates/zycode-acp/src/swarm.rs`); the comparison of section 6 has not run (no model key in the environment where it was built).
+Date: 2026-12-21. Status: version 1 built in `pi-python` (`packages/pi-dynamic-workflows/pi_dynamic_workflows/swarm.py`, PR #240) and in `pi-rust` (`crates/zycode-acp/src/swarm.rs`). Since S4 (section 9) the user starts a swarm for one job with `/swarm <job>`, and `[swarm] prefer` is gone. The comparison of section 6 has not run (no model key in the environment where it was built).
 
 ## 0. Why now
 
@@ -63,18 +63,29 @@ All workers work in the same folder. Version 1 has no worktrees: a merge of para
 
 ## 5. Configuration
 
+The user turns a swarm on for one job (decision S4, as the Antigravity `/swarm` command):
+
+```
+/swarm <job>
+```
+
+- The model gets the `swarm` tool in that turn only (all the model calls of that one prompt), and the user message of the turn is one sentence, a blank line and the job: "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the same time, and a verify command for the whole job." The next turn has no `swarm` tool again, and its system prompt does not name it.
+- At the first `/swarm <job>` of a session, one line tells the user that a swarm uses more tokens and more time than one agent (in one test, about 2 times the cost and 3 times the time; section 6.2). The model does not see the line.
+- `/swarm` alone answers with the usage and the same cost note, and calls no model.
+- In `pi-python` the command is a `CommandPrompt` of `pi-dynamic-workflows` and the tool is `command_only` (`pi_agent_core/extensions/types.py`); in `pi-rust` the prompt of `agent.rs` does the same. Both engines keep the same texts (`test_the_pi_rust_port_has_the_same_texts`).
+
 ```toml
 [swarm]
-enabled = false   # true registers the swarm tool
-workers = 3       # default parallel workers (1 to 6)
-rounds = 2        # verifier fix rounds (0 to 3)
-prefer = false    # true: the system prompt tells the model to use swarm for a job of two or more parts
+enabled = false   # true: the swarm tool is in every turn, for the model to call by itself
+workers = 3       # default parallel workers (1 to 6); also for /swarm
+rounds = 2        # verifier fix rounds (0 to 3); also for /swarm
+timeout_seconds = 900  # limit of one worker or verifier run; also for /swarm
 
 [task]
 enabled = true    # false removes the task tool (for the single-agent row of the comparison)
 ```
 
-`prefer` is for the comparison: without it, the model may not call `swarm` at all, and the run then measures one agent. The report counts the `swarm` calls of each trial.
+`prefer` was removed (S4). A table that still has it gets a note that says to use `/swarm <job>`. Without `enabled` or `/swarm`, the model may not call `swarm` at all, and a run then measures one agent. The report counts the `swarm` calls of each trial.
 
 ## 6. The comparison
 
@@ -84,10 +95,10 @@ Script: `scripts/frontier_acp_eval.py` (FrontierHarness 30, Docker, ACP, as RM-5
 |---|---|
 | `single` | `[task] enabled = false` |
 | `task` | (none; `task` is on by default) |
-| `swarm` | `[task] enabled = false`, `[swarm] enabled = true`, `[swarm] prefer = true` |
-| `swarm-forced` | The lines of `swarm`, and one sentence before the task text (`MODE_INSTRUCTION` in the script): "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the same time, and a verify command for the whole job." |
+| `swarm` | `[task] enabled = false`, `[swarm] enabled = true` (the model may call `swarm` by itself) |
+| `swarm-forced` | `[task] enabled = false`, and the prompt is `/swarm <task text>` (`MODE_COMMAND` in the script), as a user asks for a swarm. The engine sends the model one sentence before the task text: "Use the `swarm` tool for this job. Give it a board of tasks that workers can do at the same time, and a verify command for the whole job." |
 
-`swarm-forced` does not test the `prefer` text. It tests what a swarm does to the result when the model uses it (section 6.2 says why this is needed). Compare it with `single`. The task text of the two modes differs by that one sentence, and the report must say so.
+`swarm-forced` tests what a swarm does to the result when the user asks for it (section 6.2 says why this is needed). Compare it with `single`. The task text of the two modes differs by that one sentence, and the report must say so. Pilot 6 of section 6.2 ran an earlier form of this mode: the same sentence, but with `[swarm] enabled = true` and the `prefer` line, which no longer exists.
 
 Measures for each mode, over paired trials (a task counts only when all modes have a scored trial of it):
 
@@ -149,7 +160,7 @@ sudo -E .venv-swarm/bin/python scripts/frontier_acp_eval.py --agent-toml /path/a
     --out .pi-eval/swarm-v1/forced --parallel 2 --runs 3
 ```
 
-`run-<time>.json` lists the sentence of each mode in `mode_instructions`.
+`run-<time>.json` lists the command of each mode, and the sentence that the engine adds, in `mode_commands`.
 
 For `pi-rust`, build it (`cargo build --release -p zycode-pi --bin pi-rust` in `crates/`) and use `--agents pi-rust:single,pi-rust:task,pi-rust:swarm` (with `--rust` if the binary is not at `crates/target/release/pi-rust`). `pi-rust` has another tool set than this Python install (it has web and `goal` tools, and no `workflow` or `codemode`), so compare the modes within one engine.
 
@@ -214,6 +225,8 @@ Limits: one task, one model, three trials for each mode. The task text of the tw
 - When the model does use `swarm` (the mode `swarm-forced`), it passed this task three times of three, where `single` passed none, for about twice the cost. So the open problem of version 1 is more that models do not call the tool by themselves than that the tool does not help. How to make a model call `swarm` on a job like this is not decided.
 - The next run, on more tasks and more trials, is needed before any rate is quoted. One task cannot show that `swarm` helps in general.
 
+**Decision after the pilots (S4).** The user decided (2026-12-21) that a benefit in some cases is enough, and that the user turns the swarm on, with a note that it uses more tokens and time, as Google Antigravity does. The user chose a command for each job (`/swarm <job>`) and not a mode for the whole session. Section 5 has the design; `prefer` is gone.
+
 ## 7. Not in version 1
 
 - Worktree isolation for workers.
@@ -234,5 +247,6 @@ Limits: one task, one model, three trials for each mode. The task text of the tw
 | S1 | Python first, or Python and `pi-rust` together | **Python first** (the user, 2026-12-21). After the merge of PR #240 the user asked for the `pi-rust` version too (2026-12-21) |
 | S2 | A mode that asks for `swarm` in the task text, to measure a swarm on a task where the model does not call it | **Yes** (the user, 2026-12-21): `swarm-forced` in `scripts/frontier_acp_eval.py`, section 6 |
 | S3 | `swarm` accepts `tasks` as a JSON string and parses it (2 of 3 forced trials lost a turn to the refusal) | **No change now** (the user, 2026-12-21); the fault is in section 6.2 |
+| S4 | How the user turns a swarm on | **`/swarm <job>` for each job** (the user, 2026-12-21: "部分场景有益处就够了，让用户主动开启swarm模式，并说明消耗更多token和时间，类似google agy的设计", then "每个任务用 /swarm"). `[swarm] prefer` removed; `[swarm] enabled` stays (default off) |
 
 Choices that the author made and the user did not (easy to change): the defaults (3 workers, 2 rounds, 900 s per run, 12 tasks in the first board, 20 on the board, 6 findings per round), the verifier's tools, and that `board` calls skip the permission check.
