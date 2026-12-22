@@ -107,6 +107,7 @@ pub async fn run_post_edit_checks(
     config: &PostEditChecksConfig,
     cwd: &Path,
     path: &str,
+    session_env: Option<zycode_tools::SessionEnvHandle>,
     signal: &CancellationToken,
 ) -> Option<String> {
     let relative = relative_to(&resolve_to_cwd(path, cwd), cwd)?;
@@ -118,6 +119,7 @@ pub async fn run_post_edit_checks(
         cwd: cwd.to_path_buf(),
         shell_path: None,
         limits_for_call: None,
+        session_env,
     };
     let quiet: UpdateSink = Arc::new(|_| {});
     let mut failures = Vec::new();
@@ -231,7 +233,7 @@ mod tests {
             check("*.rs", "echo never; exit 1"),
         ]);
         let signal = CancellationToken::new();
-        let text = run_post_edit_checks(&config, dir.path(), "it's here.py", &signal)
+        let text = run_post_edit_checks(&config, dir.path(), "it's here.py", None, &signal)
             .await
             .unwrap();
         assert!(
@@ -244,7 +246,7 @@ mod tests {
 
         let passing = enabled(vec![check("*.py", "true")]);
         assert!(
-            run_post_edit_checks(&passing, dir.path(), "it's here.py", &signal)
+            run_post_edit_checks(&passing, dir.path(), "it's here.py", None, &signal)
                 .await
                 .is_none()
         );
@@ -263,6 +265,7 @@ mod tests {
             &config,
             dir.path(),
             &dir.path().join("a.py").to_string_lossy(),
+            None,
             &CancellationToken::new(),
         )
         .await
@@ -286,6 +289,7 @@ mod tests {
             &config,
             &link,
             &link.join("new.py").to_string_lossy(),
+            None,
             &CancellationToken::new(),
         )
         .await
@@ -306,6 +310,7 @@ mod tests {
                 &config,
                 &project,
                 &outside.to_string_lossy(),
+                None,
                 &CancellationToken::new()
             )
             .await

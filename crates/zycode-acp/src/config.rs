@@ -168,6 +168,8 @@ pub struct AgentConfig {
     /// `[post_edit_checks]`: commands that run after `edit` and `write` (rule U1). Off by
     /// default.
     pub post_edit_checks: PostEditChecksConfig,
+    /// `[pdd_kit]`: the PDD Kit environment bridge ([`crate::pdd_kit`]). Off by default.
+    pub pdd_kit: PddKitConfig,
     /// Notes for the user about settings that were dropped.
     pub notes: Vec<String>,
 }
@@ -708,6 +710,89 @@ fn read_advisor(value: Option<&Toml>, notes: &mut Vec<String>) -> AdvisorConfig 
                 "timeout_seconds in [advisor] must be a number from {} to {}. The agent uses {} seconds.",
                 MIN_BTW_TIMEOUT_SECONDS as i64, MAX_BTW_TIMEOUT_SECONDS as i64,
                 DEFAULT_ADVISOR_TIMEOUT_SECONDS as i64
+            )),
+        }
+    }
+    config
+}
+
+/// `[pdd_kit]` of `agent.toml`: the PDD Kit environment bridge ([`crate::pdd_kit`]).
+///
+/// Off by default. Read from the home file only (invariant 9), like every table here. `command`
+/// is the `pdd-kit` program: an absolute path or a `~` path, never a bare name, so a file in the
+/// project cannot stand in for it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PddKitConfig {
+    pub enabled: bool,
+    pub command: String,
+    pub timeout_seconds: f64,
+}
+
+pub const DEFAULT_PDD_KIT_COMMAND: &str = "~/.local/bin/pdd-kit";
+pub const DEFAULT_PDD_KIT_TIMEOUT_SECONDS: f64 = 30.0;
+pub const MIN_PDD_KIT_TIMEOUT_SECONDS: f64 = 1.0;
+pub const MAX_PDD_KIT_TIMEOUT_SECONDS: f64 = 120.0;
+
+impl Default for PddKitConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            command: DEFAULT_PDD_KIT_COMMAND.to_string(),
+            timeout_seconds: DEFAULT_PDD_KIT_TIMEOUT_SECONDS,
+        }
+    }
+}
+
+/// `[pdd_kit]`: an entry that is not valid falls back to the default and leaves a note.
+fn read_pdd_kit(value: Option<&Toml>, notes: &mut Vec<String>) -> PddKitConfig {
+    let mut config = PddKitConfig::default();
+    let table = match value {
+        None => return config,
+        Some(Toml::Table(table)) => table,
+        Some(_) => {
+            notes.push("pdd_kit in agent.toml is not a table, and it is ignored.".into());
+            return config;
+        }
+    };
+    for key in table.keys() {
+        if !["enabled", "command", "timeout_seconds"].contains(&key.as_str()) {
+            notes.push(format!(
+                "The key \"{key}\" in [pdd_kit] is not known, and it is ignored."
+            ));
+        }
+    }
+    match table.get("enabled") {
+        None => {}
+        Some(Toml::Boolean(b)) => config.enabled = *b,
+        Some(_) => notes
+            .push("enabled in [pdd_kit] must be true or false. The PDD Kit bridge is off.".into()),
+    }
+    match table.get("command") {
+        None => {}
+        Some(Toml::String(text))
+            if text.trim().starts_with('/') || text.trim().starts_with("~/") =>
+        {
+            config.command = text.trim().to_string()
+        }
+        Some(_) => notes.push(format!(
+            "command in [pdd_kit] must be an absolute path or a path that starts with ~/. The agent uses {DEFAULT_PDD_KIT_COMMAND}."
+        )),
+    }
+    if let Some(raw) = table.get("timeout_seconds") {
+        let seconds = match raw {
+            Toml::Integer(n) => Some(*n as f64),
+            Toml::Float(f) => Some(*f),
+            _ => None,
+        };
+        match seconds {
+            Some(s) if (MIN_PDD_KIT_TIMEOUT_SECONDS..=MAX_PDD_KIT_TIMEOUT_SECONDS).contains(&s) => {
+                config.timeout_seconds = s
+            }
+            _ => notes.push(format!(
+                "timeout_seconds in [pdd_kit] must be a number from {} to {}. The agent uses {} seconds.",
+                MIN_PDD_KIT_TIMEOUT_SECONDS as i64,
+                MAX_PDD_KIT_TIMEOUT_SECONDS as i64,
+                DEFAULT_PDD_KIT_TIMEOUT_SECONDS as i64
             )),
         }
     }
@@ -1295,6 +1380,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
     let swarm = read_swarm(table.get("swarm"), &mut notes);
     let task = read_task(table.get("task"), &mut notes);
     let post_edit_checks = read_post_edit_checks(table.get("post_edit_checks"), &mut notes);
+    let pdd_kit = read_pdd_kit(table.get("pdd_kit"), &mut notes);
     if !advisor.model.is_empty() && !models.iter().any(|m| m.id == advisor.model) {
         notes.push(format!(
             "model in [advisor] is \"{}\", which is not the id of a model in [model] or [[models]]. The advisor tool is off.",
@@ -1339,6 +1425,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         swarm,
         task,
         post_edit_checks,
+        pdd_kit,
         notes,
     }
 }
@@ -1873,6 +1960,38 @@ tokenizer = "llama"
                 "Entry 1 of [[post_edit_checks.commands]] needs the strings files and command, and it is ignored.",
                 "timeout_seconds in [post_edit_checks] must be a number from 1 to 600. The agent uses 60 seconds.",
                 "max_output_bytes in [post_edit_checks] must be a whole number from 256 to 65536. The agent uses 4096.",
+            ]
+        );
+    }
+
+    /// `[pdd_kit]`: off by default; bad values fall back with a note each.
+    #[test]
+    fn the_pdd_kit_table_is_read_with_notes() {
+        assert_eq!(config_of("").pdd_kit, PddKitConfig::default());
+        assert!(!PddKitConfig::default().enabled);
+        let config = config_of(
+            "[pdd_kit]\nenabled = true\ncommand = \"/opt/pdd/bin/pdd-kit\"\ntimeout_seconds = 5\n",
+        );
+        assert_eq!(
+            config.pdd_kit,
+            PddKitConfig {
+                enabled: true,
+                command: "/opt/pdd/bin/pdd-kit".into(),
+                timeout_seconds: 5.0
+            }
+        );
+        assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let config = config_of(
+            "[pdd_kit]\nenabled = \"yes\"\ncommand = \"pdd-kit\"\ntimeout_seconds = 0\nother = 1\n",
+        );
+        assert_eq!(config.pdd_kit, PddKitConfig::default());
+        assert_eq!(
+            config.notes,
+            vec![
+                "The key \"other\" in [pdd_kit] is not known, and it is ignored.",
+                "enabled in [pdd_kit] must be true or false. The PDD Kit bridge is off.",
+                "command in [pdd_kit] must be an absolute path or a path that starts with ~/. The agent uses ~/.local/bin/pdd-kit.",
+                "timeout_seconds in [pdd_kit] must be a number from 1 to 120. The agent uses 30 seconds.",
             ]
         );
     }

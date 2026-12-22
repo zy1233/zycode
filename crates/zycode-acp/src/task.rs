@@ -95,6 +95,11 @@ pub trait SubagentHost: Send + Sync {
     fn session_model(&self) -> (Model, Arc<dyn StreamFn>, Option<String>);
     /// The limits of the `bash` calls that the gate let through, by gate id.
     fn limits_for_call(&self) -> LimitsForCall;
+    /// What the session adds to the environment of each `bash` command (the PDD Kit bridge);
+    /// a sub-agent's commands get the same. `None`: nothing.
+    fn session_env(&self) -> Option<zycode_tools::SessionEnvHandle> {
+        None
+    }
     /// The session's permission check for one call of a sub-agent. `None`: it may run.
     async fn gate(
         &self,
@@ -572,7 +577,8 @@ impl SubagentRun {
         let prefix = run_id.clone();
         let limits: LimitsForCall =
             Arc::new(move |id: &str| parent_limits(&format!("{prefix}:{id}")));
-        let mut tools: Vec<ToolRef> = zycode_tools::coding_tools_with_limits(cwd, Some(limits));
+        let mut tools: Vec<ToolRef> =
+            zycode_tools::coding_tools_with_env(cwd, Some(limits), self.host.session_env());
         let coding: Vec<String> = tools.iter().map(|t| t.name().to_string()).collect();
         if let Some(allowed) = &self.definition.tools {
             tools.retain(|t| allowed.iter().any(|a| a == t.name()));

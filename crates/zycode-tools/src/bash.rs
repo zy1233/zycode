@@ -40,6 +40,48 @@ const SESSION_VARS: [&str; 5] = [
     "PI_REASONING_LEVEL",
 ];
 
+/// Variables that one session adds to every command it runs, on top of the agent's own
+/// environment (`zycode_core::env`): folders that go first on `PATH`, then named values. A
+/// session keeps them for itself, so two sessions of one process (the daemon) never see each
+/// other's; the PDD Kit bridge of `zycode-acp` fills them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionEnv {
+    pub path_prepend: Vec<String>,
+    pub vars: Vec<(String, String)>,
+}
+
+impl SessionEnv {
+    pub fn is_empty(&self) -> bool {
+        self.path_prepend.is_empty() && self.vars.is_empty()
+    }
+
+    /// The pairs a command gets: `PATH` as the folders, then `base` (the `PATH` the command
+    /// would have had), then the other values. Nothing when the session adds nothing.
+    pub fn pairs(&self, base: Option<std::ffi::OsString>) -> Vec<(String, std::ffi::OsString)> {
+        let mut pairs = Vec::new();
+        if !self.path_prepend.is_empty() {
+            let mut folders: Vec<std::ffi::OsString> = self
+                .path_prepend
+                .iter()
+                .map(std::ffi::OsString::from)
+                .collect();
+            if let Some(base) = base {
+                folders.extend(std::env::split_paths(&base).map(PathBuf::into_os_string));
+            }
+            if let Ok(path) = std::env::join_paths(folders) {
+                pairs.push(("PATH".to_string(), path));
+            }
+        }
+        for (name, value) in &self.vars {
+            pairs.push((name.clone(), value.into()));
+        }
+        pairs
+    }
+}
+
+/// A session's [`SessionEnv`], shared by its tools; the session may change it while it runs.
+pub type SessionEnvHandle = Arc<std::sync::RwLock<SessionEnv>>;
+
 pub struct BashTool {
     pub cwd: PathBuf,
     /// The shell to run; `None` finds one as `pi-python` does.
@@ -48,6 +90,8 @@ pub struct BashTool {
     /// (`limits_for_call` of `create_bash_tool`); `None` means no limits beyond the model's own
     /// `timeout`.
     pub limits_for_call: Option<LimitsForCall>,
+    /// What the session adds to the environment of each command; `None`: nothing.
+    pub session_env: Option<SessionEnvHandle>,
 }
 
 /// Limits for one `bash` call that someone other than the model asks for (`BashLimits`).
@@ -617,6 +661,14 @@ impl BashTool {
         // What `local.env` and the command line gave the agent (`zycode_core::env`): the
         // process itself does not have it.
         cmd.envs(zycode_core::env::child_pairs());
+        // What this session adds (the PDD Kit bridge): read when the command starts, so a
+        // change made by an earlier call of the session counts.
+        if let Some(env) = &self.session_env {
+            let env = env
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            cmd.envs(env.pairs(zycode_core::env::var_os("PATH")));
+        }
         for var in SESSION_VARS {
             cmd.env_remove(var);
         }
@@ -802,7 +854,51 @@ mod tests {
             cwd: dir.to_path_buf(),
             shell_path: None,
             limits_for_call: None,
+            session_env: None,
         }
+    }
+
+    /// What a session adds goes to its commands only: first on `PATH`, and the named values.
+    /// Two tools with two environments (two sessions of one daemon) never see each other's.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn each_session_env_reaches_its_own_commands_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let with = |folder: &str, value: &str| -> SessionEnvHandle {
+            Arc::new(std::sync::RwLock::new(SessionEnv {
+                path_prepend: vec![folder.to_string()],
+                vars: vec![("VERUS_Z3_PATH".to_string(), value.to_string())],
+            }))
+        };
+        let first = with("/opt/first-verus", "/opt/first-z3");
+        let mut a = tool(dir.path());
+        a.session_env = Some(first.clone());
+        let mut b = tool(dir.path());
+        b.session_env = Some(with("/opt/second-verus", "/opt/second-z3"));
+        let plain = tool(dir.path());
+        async fn run(t: &BashTool) -> String {
+            let args = json!({"command": "echo \"${PATH%%:*}|${VERUS_Z3_PATH:-none}\""});
+            let out = t
+                .execute("1", args, CancellationToken::new(), noop())
+                .await
+                .unwrap();
+            out.content[0].as_text().unwrap().trim().to_string()
+        }
+        assert_eq!(run(&a).await, "/opt/first-verus|/opt/first-z3");
+        assert_eq!(run(&b).await, "/opt/second-verus|/opt/second-z3");
+        assert!(run(&plain).await.ends_with("|none"));
+        // A change made by the session (a reload) counts for the next command.
+        first.write().unwrap().path_prepend = vec!["/opt/reloaded".into()];
+        assert!(run(&a).await.starts_with("/opt/reloaded|"));
+        // The PATH the command would have had stays after the folders.
+        let args = json!({"command": "echo \"$PATH\""});
+        let out = a
+            .execute("2", args, CancellationToken::new(), noop())
+            .await
+            .unwrap();
+        let path = out.content[0].as_text().unwrap().trim().to_string();
+        assert!(path.starts_with("/opt/reloaded:"), "{path}");
+        assert!(path.len() > "/opt/reloaded:".len(), "{path}");
     }
 
     #[cfg(unix)]
@@ -1064,6 +1160,7 @@ mod tests {
             cwd: dir.path().to_path_buf(),
             shell_path: None,
             limits_for_call: None,
+            session_env: None,
         };
         let e = t
             .execute(
