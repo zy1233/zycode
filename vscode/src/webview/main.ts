@@ -45,6 +45,7 @@ import {
 } from "../core/protocol.js";
 import { autoModeNoticeTitle, describeContext, folderName, formatCost, formatDuration } from "../core/status-row.js";
 import { throttle, type Scheduler, type Throttled } from "../core/throttle.js";
+import type { ResultBlockView } from "../core/tool-blocks.js";
 import { progressRows, progressSummary } from "../core/tool-progress.js";
 import { copyButton, el, highlightedText, renderBlocks } from "./dom.js";
 
@@ -1229,25 +1230,58 @@ function setAgentText(id: string, text: string, thought: string): void {
 
 /**
  * Draws the card of a sub-agent tool (`task`, `swarm`; ACP extension X14) under the title: one
- * summary line, then the task rows of a swarm or the last step of a task. Text only, through
- * `textContent`. A call with no card has no element.
+ * summary line, then the task rows of a swarm or the last step of a task. When the call has result
+ * blocks (X15), they show in place of the card: facts as label/value rows, a table as a `<table>`.
+ * Text only, through `textContent`. A call with neither has no element.
  */
 function drawToolProgress(entry: ToolEntry): void {
+  const blocks = entry.call.blocks ?? [];
   const progress = entry.call.progress;
   const lines = progress ? [progressSummary(progress), ...progressRows(progress)] : [];
-  const key = lines.join("\n");
+  const key = blocks.length > 0 ? JSON.stringify(blocks) : lines.join("\n");
   if (entry.drawnProgress === key) return;
   entry.drawnProgress = key;
-  if (lines.length === 0) {
+  if (blocks.length > 0) {
+    entry.progressEl.replaceChildren(...blocks.map(resultBlockElement));
+  } else if (lines.length > 0) {
+    const [summary, ...rows] = lines;
+    entry.progressEl.replaceChildren(
+      el("div", { class: "tool-progress-summary", text: summary }),
+      ...rows.map((row) => el("div", { class: "tool-progress-row", text: row })),
+    );
+  } else {
     entry.progressEl.remove();
     return;
   }
-  const [summary, ...rows] = lines;
-  entry.progressEl.replaceChildren(
-    el("div", { class: "tool-progress-summary", text: summary }),
-    ...rows.map((row) => el("div", { class: "tool-progress-row", text: row })),
-  );
   if (!entry.progressEl.isConnected) entry.headerLine.after(entry.progressEl);
+}
+
+/** One result block (X15) as elements, with `textContent` only. */
+function resultBlockElement(block: ResultBlockView): HTMLElement {
+  const box = el("div", { class: `tool-block tool-block-${block.kind}` });
+  if (block.title !== "") box.append(el("div", { class: "tool-progress-summary", text: block.title }));
+  if (block.kind === "facts") {
+    for (const item of block.items) {
+      box.append(
+        el(
+          "div",
+          { class: "tool-fact" },
+          el("span", { class: "tool-fact-label", text: item.label }),
+          el("span", { class: "tool-fact-value", text: item.value }),
+        ),
+      );
+    }
+    return box;
+  }
+  const cell = (tag: "th" | "td", text: string, right: boolean) =>
+    el(tag, { class: right ? "tool-cell-right" : undefined, text });
+  const head = el("tr", {}, ...block.columns.map((c) => cell("th", c.name, c.right)));
+  const body = block.rows.map((row) =>
+    el("tr", {}, ...block.columns.map((c, i) => cell("td", row[i] ?? "", c.right))),
+  );
+  box.append(el("table", { class: "tool-table" }, el("thead", {}, head), el("tbody", {}, ...body)));
+  if (block.more > 0) box.append(el("div", { class: "tool-progress-row", text: `+${block.more} more rows` }));
+  return box;
 }
 
 function terminalText(call: ToolCallView): string {

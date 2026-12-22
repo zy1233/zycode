@@ -1746,23 +1746,25 @@ def test_project_event_sends_a_sub_agent_tools_card_in_meta():
     assert update.field_meta == {"pi/progress": card}
     assert update.content[0].content.text == "w1 start t1: a"
 
+    blocks = [{"kind": "table", "title": "Board", "columns": [{"name": "Task"}], "rows": [["t1"]]}]
     end = ToolExecutionEndEvent(
         tool_call_id="s1",
         tool_name="swarm",
         result=AgentToolResult(
             content=[{"type": "text", "text": "Swarm finished."}],
-            details={"progress": card},
+            details={"progress": card, "blocks": blocks},
         ),
         is_error=False,
     )
     [final] = list(project_event(end))
-    assert final.field_meta == {"pi/progress": card}
+    assert final.field_meta == {"pi/progress": card, "pi/blocks": blocks}
 
     plain = ToolExecutionUpdateEvent(
         tool_call_id="r1",
         tool_name="read",
         partial_result=AgentToolResult(
-            content=[{"type": "text", "text": "x"}], details={"progress": "not a card"}
+            content=[{"type": "text", "text": "x"}],
+            details={"progress": "not a card", "blocks": "not a list"},
         ),
         args={},
     )

@@ -366,6 +366,8 @@ class PiAcpAgent(Agent):
                     # X14: ``task`` and ``swarm`` updates carry their card in
                     # ``_meta["pi/progress"]``.
                     "progress": True,
+                    # X15: result blocks in ``_meta["pi/blocks"]``, of the kinds listed.
+                    "blocks": ["facts", "table"],
                 }
             },
         )

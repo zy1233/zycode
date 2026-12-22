@@ -49,6 +49,17 @@ export type ToolProgress =
     }
   | { kind: "task"; description?: string; toolCalls?: number; last?: string };
 
+/** A result block of a tool call: ACP extension X15. A block of another kind has only `kind`. */
+export type ResultBlock =
+  | { kind: "facts"; title?: string; items?: { label: string; value: string }[] }
+  | {
+      kind: "table";
+      title?: string;
+      columns?: { name: string; align?: string | null }[];
+      rows?: string[][];
+      more?: number;
+    };
+
 export interface ToolCallRecord {
   tool_call_id: string;
   title: string;
@@ -61,6 +72,8 @@ export interface ToolCallRecord {
   progress_lines?: string[];
   /** The last progress card of a sub-agent tool (ACP extension X14). */
   progress?: ToolProgress | null;
+  /** The last result blocks of the call (ACP extension X15). */
+  blocks?: ResultBlock[] | null;
   started_at_ms: number;
   finished_at_ms?: number | null;
 }

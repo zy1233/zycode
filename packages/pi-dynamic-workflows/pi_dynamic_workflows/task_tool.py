@@ -127,8 +127,47 @@ def _cut(text: str) -> tuple[str, dict[str, Any] | None]:
 MAX_PROGRESS_LINES = 20
 #: The most tasks that a ``swarm`` progress card lists (ACP extension X14).
 PROGRESS_MAX_TASKS = 30
+#: The most rows of a ``table`` block, and the most characters of one cell (X15).
+BLOCK_MAX_ROWS = 50
+BLOCK_MAX_CELL_CHARS = 80
 _PROGRESS_ARG_KEYS = ("command", "path", "pattern", "file_path", "query", "url")
 _MAX_PROGRESS_ARG_CHARS = 80
+
+
+def block_seconds(ms: float) -> str:
+    """A time for a result block: seconds with one decimal (``12.3 s``), as ``pi-rust``."""
+    return f"{ms / 1000:.1f} s"
+
+
+def block_cell(text: str) -> str:
+    """A cell of a result block: one line of at most ``BLOCK_MAX_CELL_CHARS`` characters."""
+    text = " ".join(str(text).split())
+    if len(text) <= BLOCK_MAX_CELL_CHARS:
+        return text
+    return text[: BLOCK_MAX_CELL_CHARS - 3] + "..."
+
+
+def task_facts(
+    agent: str,
+    model: str | None,
+    tool_calls: int | None,
+    usage: Mapping[str, Any] | None,
+    tokens_used: int,
+    duration_ms: float,
+) -> dict[str, Any]:
+    """The ``facts`` block of a finished ``task`` (X15): the agent, the model, the tool calls,
+    the tokens, the cost (when there is one) and the time. ``pi-rust`` makes the same block."""
+    items = [{"label": "Agent", "value": block_cell(agent)}]
+    if model:
+        items.append({"label": "Model", "value": block_cell(model)})
+    if tool_calls is not None:
+        items.append({"label": "Tool calls", "value": str(tool_calls)})
+    items.append({"label": "Tokens", "value": str(tokens_used)})
+    cost = float((usage or {}).get("costTotal") or 0)
+    if cost > 0:
+        items.append({"label": "Cost", "value": f"${cost:.4f}"})
+    items.append({"label": "Time", "value": block_seconds(round(duration_ms))})
+    return {"kind": "facts", "title": "Sub-agent", "items": items}
 
 
 def progress_line(tool_name: str, args: Any) -> str:
@@ -302,6 +341,16 @@ def _make_task_execute(
             "durationMs": round(result.duration_ms),
             "error": result.error,
         }
+        details["blocks"] = [
+            task_facts(
+                agent_name,
+                result.model,
+                details["toolCalls"],
+                result.usage,
+                result.tokens_used,
+                result.duration_ms,
+            )
+        ]
         if result.error:
             return AgentToolResult(
                 content=[{"type": "text", "text": f"The sub-agent failed: {result.error}"}],

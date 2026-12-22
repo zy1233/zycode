@@ -1,4 +1,5 @@
 import type { ToolCallView, ToolStatus } from "./protocol.js";
+import { readBlocks } from "./tool-blocks.js";
 import { readProgress } from "./tool-progress.js";
 
 interface RawToolUpdate {
@@ -100,6 +101,9 @@ export class ToolCallStore {
       // X14: a new card replaces the last one; an update with no card keeps it.
       const progress = readProgress(meta);
       if (progress !== undefined) view.progress = progress;
+      // X15: a new list replaces the last one; an update with no list keeps it.
+      const blocks = readBlocks(meta);
+      if (blocks !== undefined) view.blocks = blocks;
     }
     const text = lastTextBlock(update.content);
     // Avoid duplicating full terminal stdout in both `view.terminal.output` and `view.text`.

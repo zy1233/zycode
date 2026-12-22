@@ -43,6 +43,16 @@ describe("ToolCallStore", () => {
     expect(view?.text).toBe("w1 ls");
   });
 
+  it("keeps the last result blocks of a call (X15)", () => {
+    const store = new ToolCallStore();
+    store.apply({ toolCallId: "t", title: "task Find it", status: "pending" });
+    const facts = { kind: "facts", title: "Sub-agent", items: [{ label: "Agent", value: "explore" }] };
+    store.apply({ toolCallId: "t", status: "in_progress", _meta: { "pi/blocks": [facts, { kind: "chart" }] } });
+    const view = store.apply({ toolCallId: "t", status: "completed", content: [{ type: "content", content: { type: "text", text: "found" } }] });
+    expect(view?.blocks).toEqual([{ kind: "facts", title: "Sub-agent", items: [{ label: "Agent", value: "explore" }] }]);
+    expect(view?.text).toBe("found");
+  });
+
   it("joins terminal deltas and keeps the exit code", () => {
     const store = new ToolCallStore();
     store.apply({ toolCallId: "b", title: "echo", status: "pending" });

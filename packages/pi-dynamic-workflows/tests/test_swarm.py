@@ -435,6 +435,16 @@ async def test_each_update_and_the_result_carry_the_board_card(tmp_path: Path) -
     assert final["counts"] == {"done": 2}
     assert [t["status"] for t in final["tasks"]] == ["done", "done"]
     assert "more" not in final
+    # X15: the result has the board as a table.
+    [table] = result.details["blocks"]
+    assert table["kind"] == "table"
+    assert [c["name"] for c in table["columns"]] == ["Task", "Status", "Worker", "Time", "Tokens"]
+    assert [row[:3] for row in table["rows"]] == [
+        ["t1 do t1", "done", "w1"],
+        ["t2 do t2", "done", "w1"],
+    ]
+    assert all(row[3].endswith(" s") for row in table["rows"])
+    assert "more" not in table
 
 
 async def test_a_cancel_stops_a_subagent_run_that_has_a_timeout(tmp_path: Path) -> None:

@@ -34,6 +34,9 @@ pub struct OtherToolCallBlock {
     video_refs: Vec<crate::prompt_images::ScrollbackVideoRef>,
     /// The card of a sub-agent tool (`task`, `swarm`): ACP extension X14.
     pub progress: Option<pi_acp_lib::extensions::progress::ToolProgress>,
+    /// The result blocks of the call (`facts`, `table`): ACP extension X15. When there are
+    /// some, the open block draws them in place of the card.
+    pub blocks: Vec<pi_acp_lib::extensions::blocks::ResultBlock>,
 }
 
 impl OtherToolCallBlock {
@@ -53,6 +56,7 @@ impl OtherToolCallBlock {
             image_refs: Vec::new(),
             video_refs: Vec::new(),
             progress: None,
+            blocks: Vec::new(),
         }
     }
 
@@ -68,6 +72,11 @@ impl OtherToolCallBlock {
             self.summary = card.summary();
         }
         self.progress = progress;
+    }
+
+    /// Set the result blocks of the call (X15).
+    pub fn set_blocks(&mut self, blocks: Vec<pi_acp_lib::extensions::blocks::ResultBlock>) {
+        self.blocks = blocks;
     }
 
     /// Set error (marks as failed).
@@ -275,8 +284,28 @@ impl BlockContent for OtherToolCallBlock {
                 let mut lines: Vec<BlockLine> =
                     vec![self.collapsed_line(&theme, false, None).into()];
 
+                // X15: the result blocks under the title, each as its text lines.
+                for (i, block) in self.blocks.iter().enumerate() {
+                    if i > 0 {
+                        lines.push(Line::from("").into());
+                    }
+                    let has_title = block.title().is_some();
+                    for (j, text) in block.text_lines().into_iter().enumerate() {
+                        let style = if j == 0 && has_title {
+                            theme.primary()
+                        } else {
+                            theme.muted()
+                        };
+                        let line = Line::from(Span::styled(format!("  {text}"), style));
+                        lines.push(BlockLine::styled(crate::render::line_utils::truncate_line(
+                            line,
+                            width.max(20),
+                        )));
+                    }
+                }
+
                 // X14: the task rows of a swarm, or the last step of a task, under the title.
-                if let Some(card) = &self.progress {
+                if let Some(card) = self.progress.as_ref().filter(|_| self.blocks.is_empty()) {
                     for row in card.rows(PROGRESS_SHOWN_TASKS) {
                         let line = Line::from(Span::styled(format!("  {row}"), theme.muted()));
                         lines.push(BlockLine::styled(crate::render::line_utils::truncate_line(
@@ -646,6 +675,45 @@ mod progress_tests {
         assert_eq!(open[1], "  ✓ t1 do t1 [w1]");
         assert_eq!(open[2], "  ▸ t2 do t2 [w2]");
         assert!(open.iter().any(|l| l.contains("w2 edit a.rs")), "{open:?}");
+    }
+
+    /// X15: the result blocks show in place of the card, under the title.
+    #[test]
+    fn result_blocks_show_in_place_of_the_card() {
+        use pi_acp_lib::extensions::blocks::{Column, ResultBlock};
+        let mut block = OtherToolCallBlock::new("swarm Fix the parser", "");
+        block.set_progress(Some(ToolProgress::Swarm {
+            goal: "Fix the parser".into(),
+            counts: [("done".to_string(), 1)].into_iter().collect(),
+            tasks: vec![task("t1", "done", Some("w1"))],
+            more: 0,
+        }));
+        block.set_blocks(vec![ResultBlock::Table {
+            title: "Board".into(),
+            columns: vec![
+                Column {
+                    name: "Task".into(),
+                    align: None,
+                },
+                Column {
+                    name: "Status".into(),
+                    align: None,
+                },
+            ],
+            rows: vec![vec!["t1 do t1".into(), "done".into()]],
+            more: 0,
+        }]);
+        block.set_output_text("Swarm finished.".into());
+
+        let open = rendered(&block, DisplayMode::Expanded);
+        assert_eq!(open[1], "  Board");
+        assert_eq!(open[2], "  Task      Status");
+        assert_eq!(open[3], "  t1 do t1  done");
+        assert!(!open.iter().any(|l| l.contains("✓ t1")), "{open:?}");
+        assert!(
+            open.iter().any(|l| l.contains("Swarm finished.")),
+            "{open:?}"
+        );
     }
 
     #[test]

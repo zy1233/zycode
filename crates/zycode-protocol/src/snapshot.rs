@@ -77,6 +77,10 @@ pub struct ToolCallRecord {
     /// sent (ACP extension X14, `_meta["pi/progress"]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<crate::progress::ToolProgress>,
+    /// The structured result blocks of the call (`facts`, `table`): the last list the agent
+    /// sent (ACP extension X15, `_meta["pi/blocks"]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<crate::blocks::ResultBlock>,
     #[serde(default)]
     pub started_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -343,6 +347,12 @@ pub enum SessionEventKind {
     ToolProgress {
         tool_call_id: String,
         progress: crate::progress::ToolProgress,
+    },
+    /// The structured result blocks of a tool call (`facts`, `table`), from the agent's
+    /// `_meta["pi/blocks"]` (ACP extension X15). They replace the last list of the call.
+    ToolBlocks {
+        tool_call_id: String,
+        blocks: Vec<crate::blocks::ResultBlock>,
     },
     ToolEnd {
         tool_call_id: String,

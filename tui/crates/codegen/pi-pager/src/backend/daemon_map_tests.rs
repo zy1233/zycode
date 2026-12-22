@@ -452,3 +452,30 @@ fn a_progress_card_goes_on_in_meta_with_the_text_so_far() {
     );
     assert_eq!(out[0]["content"][0]["content"]["text"], "w1 start t1: a\n");
 }
+
+/// X15: result blocks from the daemon go on as `_meta["pi/blocks"]` of an update, so
+/// `zypi attach` draws them as the direct ACP path does.
+#[test]
+fn result_blocks_go_on_in_meta() {
+    use zycode_protocol::{Fact, ResultBlock};
+    let mut t = Translator::new("s1");
+    let blocks = vec![ResultBlock::Facts {
+        title: "Sub-agent".into(),
+        items: vec![Fact {
+            label: "Agent".into(),
+            value: "general".into(),
+        }],
+    }];
+    let out = map(
+        &mut t,
+        SessionEventKind::ToolBlocks {
+            tool_call_id: "s1".into(),
+            blocks: blocks.clone(),
+        },
+    );
+    assert_eq!(out[0]["sessionUpdate"], "tool_call_update");
+    assert_eq!(
+        out[0]["_meta"][zycode_protocol::ACP_BLOCKS_META],
+        serde_json::to_value(&blocks).unwrap()
+    );
+}

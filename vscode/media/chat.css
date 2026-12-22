@@ -1170,3 +1170,35 @@ mark.match {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* X15: result blocks (facts, table) in place of the card. */
+.tool-block + .tool-block {
+  margin-top: 6px;
+}
+.tool-fact {
+  display: flex;
+  gap: 8px;
+}
+.tool-fact-label {
+  color: var(--vscode-descriptionForeground);
+  min-width: 6em;
+}
+.tool-fact-value {
+  overflow-wrap: anywhere;
+}
+.tool-table {
+  border-collapse: collapse;
+  margin-top: 2px;
+}
+.tool-table th,
+.tool-table td {
+  padding: 1px 10px 1px 0;
+  text-align: left;
+  white-space: nowrap;
+}
+.tool-table th {
+  font-weight: 600;
+  color: var(--vscode-descriptionForeground);
+}
+.tool-table .tool-cell-right {
+  text-align: right;
+}

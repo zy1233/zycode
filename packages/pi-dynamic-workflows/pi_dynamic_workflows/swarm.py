@@ -28,9 +28,12 @@ from pydantic import BaseModel, Field
 from pi_agent_core.types import AgentToolResult
 from pi_dynamic_workflows.runtime import AgentResult, SubagentExecutor, UnavailableSubagentExecutor
 from pi_dynamic_workflows.task_tool import (
+    BLOCK_MAX_ROWS,
     MAX_PROGRESS_LINES,
     PROGRESS_MAX_TASKS,
     _cut,
+    block_cell,
+    block_seconds,
     progress_line,
 )
 from pi_dynamic_workflows.workflow_tool import _abortable, _Aborted
@@ -612,9 +615,43 @@ class SwarmRun:
             parts += [f"- {finding}" for finding in self.dropped_findings]
         return "\n".join(parts)
 
+    def table(self) -> dict[str, Any]:
+        """The final board as a ``table`` block (X15): task, status, worker, time and tokens,
+        at most ``BLOCK_MAX_ROWS`` rows. ``pi-rust`` makes the same block."""
+        tasks = list(self.board.tasks.values())
+        rows = []
+        for task in tasks[:BLOCK_MAX_ROWS]:
+            usage = task.usage or {}
+            tokens = int(usage.get("input") or 0) + int(usage.get("output") or 0)
+            rows.append(
+                [
+                    block_cell(f"{task.id} {task.title}"),
+                    task.status,
+                    task.worker or "-",
+                    block_seconds(round(task.duration_ms)),
+                    str(tokens),
+                ]
+            )
+        table: dict[str, Any] = {
+            "kind": "table",
+            "title": "Board",
+            "columns": [
+                {"name": "Task"},
+                {"name": "Status"},
+                {"name": "Worker"},
+                {"name": "Time", "align": "right"},
+                {"name": "Tokens", "align": "right"},
+            ],
+            "rows": rows,
+        }
+        if len(tasks) > BLOCK_MAX_ROWS:
+            table["more"] = len(tasks) - BLOCK_MAX_ROWS
+        return table
+
     def details(self, duration_ms: float) -> dict[str, Any]:
         return {
             "progress": self.board.progress(),
+            "blocks": [self.table()],
             "goal": self.params.goal[:200],
             "workers": self.workers,
             "model": self.model,

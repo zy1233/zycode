@@ -132,6 +132,51 @@ pub fn progress_line(tool_name: &str, args: &Value) -> String {
     format!("{tool_name} {summary}").trim_end().to_string()
 }
 
+/// A time for a result block: seconds with one decimal (`12.3 s`), as `pi-python`.
+pub(crate) fn block_seconds(ms: u64) -> String {
+    format!("{:.1} s", ms as f64 / 1000.0)
+}
+
+/// A cell of a result block: one line of at most `BLOCK_MAX_CELL_CHARS` characters (X15).
+pub(crate) fn block_cell(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let max = zycode_protocol::BLOCK_MAX_CELL_CHARS;
+    if text.chars().count() <= max {
+        return text;
+    }
+    let kept: String = text.chars().take(max - 3).collect();
+    format!("{kept}...")
+}
+
+/// The `facts` block of a finished `task` (X15): the agent, the model, the tool calls, the
+/// tokens, the cost (when there is one) and the time. `pi-python` makes the same block.
+pub(crate) fn task_facts(
+    agent: &str,
+    model: Option<&str>,
+    tool_calls: Option<u64>,
+    usage: &Value,
+    tokens_used: u64,
+    duration_ms: u64,
+) -> Value {
+    let mut items = vec![json!({"label": "Agent", "value": block_cell(agent)})];
+    if let Some(model) = model.filter(|m| !m.is_empty()) {
+        items.push(json!({"label": "Model", "value": block_cell(model)}));
+    }
+    if let Some(n) = tool_calls {
+        items.push(json!({"label": "Tool calls", "value": n.to_string()}));
+    }
+    items.push(json!({"label": "Tokens", "value": tokens_used.to_string()}));
+    let cost = usage
+        .get("costTotal")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    if cost > 0.0 {
+        items.push(json!({"label": "Cost", "value": format!("${cost:.4}")}));
+    }
+    items.push(json!({"label": "Time", "value": block_seconds(duration_ms)}));
+    json!({"kind": "facts", "title": "Sub-agent", "items": items})
+}
+
 /// The text of the partial result: the last [`MAX_PROGRESS_LINES`] lines, after a count of the
 /// ones left out.
 fn progress_text(lines: &[String]) -> String {
@@ -409,6 +454,14 @@ impl AgentTool for TaskTool {
             "tokensUsed": outcome.tokens_used,
             "durationMs": outcome.duration_ms,
             "error": outcome.error,
+            "blocks": [task_facts(
+                &agent_name,
+                outcome.model.as_deref(),
+                Some(outcome.tool_calls as u64),
+                &outcome.usage,
+                outcome.tokens_used,
+                outcome.duration_ms,
+            )],
         });
         if let Some(error) = &outcome.error {
             return Ok(

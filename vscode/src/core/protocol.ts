@@ -17,6 +17,7 @@ import {
   type MentionRange,
   type RankedMention,
 } from "./mentions.js";
+import type { ResultBlockView } from "./tool-blocks.js";
 import type { ToolProgressView } from "./tool-progress.js";
 
 export type Status =
@@ -184,6 +185,8 @@ export interface ToolCallView {
   canDiff?: boolean;
   /** The last progress card of a sub-agent tool (`task`, `swarm`): ACP extension X14. */
   progress?: ToolProgressView;
+  /** The last result blocks of the call (`facts`, `table`): ACP extension X15. */
+  blocks?: ResultBlockView[];
 }
 
 export interface PermissionOptionView {

@@ -2140,6 +2140,15 @@ async fn handle_acp_notification(
                         })
                         .await;
                     }
+                    // X15: the result blocks, before the end of the call.
+                    let blocks = zycode_protocol::blocks_from_meta(meta);
+                    if !blocks.is_empty() {
+                        bus.emit(SessionEventKind::ToolBlocks {
+                            tool_call_id: id.clone(),
+                            blocks,
+                        })
+                        .await;
+                    }
                     let finished = status == "completed" || status == "failed";
                     // The progress text of a tool that is not `bash` (the lines of `task` and
                     // `swarm`): each update holds the whole text, so only its new lines go out.
@@ -3401,6 +3410,48 @@ mod tests {
                 "progress s1 0/1 done · 1 doing",
                 "update \"w1 start t1: a\\n\"",
                 "update \"w1 ls\\n\"",
+            ]
+        );
+    }
+
+    /// X15: a `_meta["pi/blocks"]` list becomes a `ToolBlocks` event before the end of the
+    /// same update; a list with only unknown kinds sends none.
+    #[tokio::test]
+    async fn result_blocks_in_meta_go_out_as_a_tool_blocks_event() {
+        let bus = steer_bus();
+        let text =
+            |t: &str| json!([{ "type": "content", "content": { "type": "text", "text": t } }]);
+        let events = events_of(
+            &bus,
+            vec![
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "s1",
+                    "status": "in_progress", "content": text("w1 start t1: a"),
+                    "_meta": { "pi/blocks": [{ "kind": "chart" }] } }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "s1",
+                    "status": "completed", "content": text("Swarm finished."),
+                    "_meta": { "pi/blocks": [{ "kind": "table", "title": "Board",
+                        "columns": [{ "name": "Task" }], "rows": [["t1 a"]] }] } }),
+            ],
+        )
+        .await;
+        let kinds: Vec<_> = events
+            .iter()
+            .map(|e| match e {
+                SessionEventKind::ToolBlocks {
+                    tool_call_id,
+                    blocks,
+                } => format!("blocks {tool_call_id} {}", blocks[0].text_lines().join("|")),
+                SessionEventKind::ToolUpdate { chunk, .. } => format!("update {chunk:?}"),
+                SessionEventKind::ToolEnd { output, .. } => format!("end {output:?}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "update \"w1 start t1: a\\n\"",
+                "blocks s1 Board|Task|t1 a",
+                "end Some(\"Swarm finished.\")",
             ]
         );
     }

@@ -230,6 +230,7 @@ impl ClientSessionProjection {
                         diffs: Vec::new(),
                         progress_lines: Vec::new(),
                         progress: None,
+                        blocks: Vec::new(),
                         started_at_ms: env.timestamp_ms,
                         finished_at_ms: None,
                     });
@@ -263,6 +264,18 @@ impl ClientSessionProjection {
                     .find(|t| t.tool_call_id == *tool_call_id)
                 {
                     rec.progress = Some(progress.clone());
+                }
+            }
+            SessionEventKind::ToolBlocks {
+                tool_call_id,
+                blocks,
+            } => {
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    rec.blocks = blocks.clone();
                 }
             }
             SessionEventKind::ToolEnd {

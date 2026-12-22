@@ -488,6 +488,31 @@ async def test_each_tool_call_of_the_subagent_sends_one_progress_line(tmp_path: 
         "toolCalls": 1,
         "last": progress_line("write", {"path": str(target)}),
     }
+    # X15: the result has the facts of the run.
+    [facts] = result.details["blocks"]
+    assert facts["kind"] == "facts"
+    assert facts["title"] == "Sub-agent"
+    labels = [item["label"] for item in facts["items"]]
+    assert labels[0] == "Agent"
+    assert "Tool calls" in labels and "Tokens" in labels
+    assert labels[-1] == "Time"
+
+
+def test_the_task_facts_block() -> None:
+    """X15: the same items as ``pi-rust``; the cost only when there is one."""
+    from pi_dynamic_workflows.task_tool import task_facts
+
+    facts = task_facts("general", "p/m", 3, {"costTotal": 0.01234}, 1500, 12345)
+    assert facts["items"] == [
+        {"label": "Agent", "value": "general"},
+        {"label": "Model", "value": "p/m"},
+        {"label": "Tool calls", "value": "3"},
+        {"label": "Tokens", "value": "1500"},
+        {"label": "Cost", "value": "$0.0123"},
+        {"label": "Time", "value": "12.3 s"},
+    ]
+    bare = task_facts("explore", None, None, None, 0, 0)
+    assert [item["label"] for item in bare["items"]] == ["Agent", "Tokens", "Time"]
 
 
 def test_a_progress_line_is_short_and_on_one_line() -> None:

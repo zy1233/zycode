@@ -25,11 +25,14 @@ use tokio_util::sync::CancellationToken;
 use zycode_core::sync::LockExt as _;
 use zycode_core::tool::UpdateSink;
 use zycode_core::{AgentTool, ToolRef, ToolResult};
-use zycode_protocol::PROGRESS_MAX_TASKS;
+use zycode_protocol::{BLOCK_MAX_ROWS, PROGRESS_MAX_TASKS};
 use zycode_safety::pydantic::{Field, Kind, Model as Params};
 
 use crate::agents::{AgentDefinition, AgentSource};
-use crate::task::{MAX_PROGRESS_LINES, RunOutcome, SubagentHost, SubagentRun, progress_line};
+use crate::task::{
+    MAX_PROGRESS_LINES, RunOutcome, SubagentHost, SubagentRun, block_cell, block_seconds,
+    progress_line,
+};
 
 pub const NAME: &str = "swarm";
 pub const SNIPPET: &str = "Run a job with parallel workers and a verifier on a shared task board";
@@ -240,6 +243,41 @@ impl Board {
             progress["more"] = json!(more);
         }
         progress
+    }
+
+    /// The final board as a `table` block (X15): task, status, worker, time and tokens, at
+    /// most `BLOCK_MAX_ROWS` rows. `pi-python` makes the same block.
+    fn table(&self) -> Value {
+        let rows: Vec<Value> = self
+            .tasks
+            .iter()
+            .take(BLOCK_MAX_ROWS)
+            .map(|t| {
+                let tokens = t.usage.get("input").and_then(Value::as_u64).unwrap_or(0)
+                    + t.usage.get("output").and_then(Value::as_u64).unwrap_or(0);
+                json!([
+                    block_cell(&format!("{} {}", t.id, t.title)),
+                    t.status.as_str(),
+                    t.worker.as_deref().unwrap_or("-"),
+                    block_seconds(t.duration_ms),
+                    tokens.to_string(),
+                ])
+            })
+            .collect();
+        let mut table = json!({
+            "kind": "table",
+            "title": "Board",
+            "columns": [
+                {"name": "Task"}, {"name": "Status"}, {"name": "Worker"},
+                {"name": "Time", "align": "right"}, {"name": "Tokens", "align": "right"},
+            ],
+            "rows": rows,
+        });
+        let more = self.tasks.len().saturating_sub(BLOCK_MAX_ROWS);
+        if more > 0 {
+            table["more"] = json!(more);
+        }
+        table
     }
 
     fn get(&self, id: &str) -> Option<&BoardTask> {
@@ -990,6 +1028,7 @@ impl SwarmRun {
         let goal: String = board.goal.chars().take(200).collect();
         json!({
             "progress": board.progress(),
+            "blocks": [board.table()],
             "goal": goal,
             "workers": self.workers,
             "model": *self.shared.model.lock_ignore_poison(),

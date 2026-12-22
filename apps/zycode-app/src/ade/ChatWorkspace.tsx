@@ -5,6 +5,7 @@ import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
+import { knownBlocks, tableLines } from "./resultBlocks";
 import { progressRows, progressSummary } from "./toolProgress";
 import type {
   CommittedMessage,
@@ -303,7 +304,9 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
   const expanded = signal(false);
   const { tc } = props;
   // X14: the card of a sub-agent tool (`task`, `swarm`), when the agent sent one.
-  const progress = tc.progress ?? null;
+  // X15: the result blocks of the call show in place of the card.
+  const blocks = knownBlocks(tc.blocks);
+  const progress = blocks.length > 0 ? null : (tc.progress ?? null);
   const fullLabel = tc.tool_name ? `${tc.tool_name}: ${tc.title}` : tc.title;
   const singleLineLabel = fullLabel.replace(/\s+/g, " ").trim();
   const isDone = tc.status === "completed";
@@ -392,6 +395,30 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
           </Button>
         ) : null}
       </View>
+
+      {blocks.length > 0 ? (
+        <View testID={`${cardId}-blocks`} class="w-full min-w-0 pl-4 gap-1 overflow-hidden">
+          {blocks.map((block) => (
+            <View class="w-full min-w-0 gap-0.5 overflow-hidden">
+              {block.title ? (
+                <Text class="w-full min-w-0 text-xs font-medium text-foreground">{block.title}</Text>
+              ) : null}
+              {block.kind === "facts"
+                ? (block.items ?? []).map((item) => (
+                    <View class="flex-row gap-2 min-w-0">
+                      <Text class="text-xs text-muted-foreground">{item.label}</Text>
+                      <Text class="min-w-0 line-clamp-1 text-xs text-foreground">{item.value}</Text>
+                    </View>
+                  ))
+                : tableLines(block).map((line) => (
+                    <Text class="w-full min-w-0 line-clamp-1 font-mono text-xs text-muted-foreground">
+                      {line}
+                    </Text>
+                  ))}
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       {progress ? (
         <View testID={`${cardId}-progress`} class="w-full min-w-0 pl-4 gap-0.5 overflow-hidden">

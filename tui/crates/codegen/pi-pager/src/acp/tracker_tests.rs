@@ -4513,3 +4513,49 @@ fn a_sub_agent_tools_progress_card_stays_on_its_block() {
     let last: ToolProgress = progress_of(&scrollback).expect("a card");
     assert_eq!(last.summary(), "1/1 done");
 }
+/// X15: the `_meta["pi/blocks"]` list of a sub-agent tool's update stays on its block, also
+/// when the final update has none (`zypi attach` sends the blocks just before the end).
+#[test]
+fn a_sub_agent_tools_result_blocks_stay_on_its_block() {
+    let mut tracker = AcpUpdateTracker::new();
+    let mut scrollback = ScrollbackState::new();
+    let id: Arc<str> = Arc::from("task-1");
+    let blocks_of = |sb: &ScrollbackState| match &sb.get(0).expect("entry").block {
+        RenderBlock::ToolCall(ToolCallBlock::Other(b)) => b.blocks.clone(),
+        other => panic!("not an Other block: {:?}", std::mem::discriminant(other)),
+    };
+    tracker.handle_update(
+        tool_call("task-1", acp::ToolKind::Other, "task find it"),
+        &meta(),
+        &mut scrollback,
+    );
+    let mut m = serde_json::Map::new();
+    m.insert(
+        "pi/blocks".into(),
+        serde_json::json!([{"kind": "facts", "title": "Sub-agent",
+            "items": [{"label": "Agent", "value": "explore"}]}, {"kind": "chart"}]),
+    );
+    tracker.handle_update(
+        acp::SessionUpdate::ToolCallUpdate(
+            acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(id.clone()),
+                acp::ToolCallUpdateFields::new().status(Some(acp::ToolCallStatus::InProgress)),
+            )
+            .meta(Some(m)),
+        ),
+        &meta(),
+        &mut scrollback,
+    );
+    assert_eq!(blocks_of(&scrollback).len(), 1, "while it runs");
+    tracker.handle_update(
+        acp::SessionUpdate::ToolCallUpdate(acp::ToolCallUpdate::new(
+            acp::ToolCallId::new(id.clone()),
+            acp::ToolCallUpdateFields::new().status(Some(acp::ToolCallStatus::Completed)),
+        )),
+        &meta(),
+        &mut scrollback,
+    );
+    let blocks = blocks_of(&scrollback);
+    assert_eq!(blocks.len(), 1, "the unknown kind is left out");
+    assert_eq!(blocks[0].text_lines(), ["Sub-agent", "Agent: explore"]);
+}

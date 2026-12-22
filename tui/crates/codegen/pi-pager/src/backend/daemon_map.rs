@@ -13,8 +13,8 @@ use pi_acp_lib::extensions::{btw, steer};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zycode_protocol::{
-    ACP_PROGRESS_META, ACP_TOOL_NAME_META, CommittedMessage, ContextUsage, FileDiff,
-    PendingApproval, PendingSteer, SessionEventKind, SessionMeta, SessionStateSnapshot,
+    ACP_BLOCKS_META, ACP_PROGRESS_META, ACP_TOOL_NAME_META, CommittedMessage, ContextUsage,
+    FileDiff, PendingApproval, PendingSteer, SessionEventKind, SessionMeta, SessionStateSnapshot,
     ToolCallRecord,
 };
 
@@ -117,6 +117,22 @@ impl Translator {
                     content,
                     None,
                 ))]
+            }
+            // X15: the result blocks go on as the agent sent them, with the text so far.
+            SessionEventKind::ToolBlocks {
+                tool_call_id,
+                blocks,
+            } => {
+                let mut value = json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": tool_call_id,
+                    "status": "in_progress",
+                    "_meta": {ACP_BLOCKS_META: blocks},
+                });
+                if let Some(output) = self.tool_output.get(tool_call_id).filter(|o| !o.is_empty()) {
+                    value["content"] = json!([text_content(output)]);
+                }
+                vec![Out::Update(update(value))]
             }
             // X14: the card goes on as the agent sent it, with the text so far.
             SessionEventKind::ToolProgress {
@@ -557,6 +573,9 @@ fn recorded_tool_call(record: &ToolCallRecord) -> acp::SessionUpdate {
     let mut meta = replay_meta();
     if let Some(progress) = &record.progress {
         meta.insert(ACP_PROGRESS_META.into(), json!(progress));
+    }
+    if !record.blocks.is_empty() {
+        meta.insert(ACP_BLOCKS_META.into(), json!(record.blocks));
     }
     tool_call(
         &record.tool_call_id,

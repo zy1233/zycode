@@ -12,8 +12,9 @@ use ahp_types::state::{
 };
 use serde_json::{Value, json};
 use zycode_protocol::{
-    ACP_TOOL_NAME_META, CommittedMessage, EventEnvelope, FileDiff, PendingApproval,
+    ACP_TOOL_NAME_META, CommittedMessage, EventEnvelope, FileDiff, PendingApproval, ResultBlock,
     SessionEventKind, SessionMeta, SessionStateSnapshot, SessionStatus as DaemonStatus, TokenUsage,
+    ToolProgress,
 };
 
 use crate::config::{self, ConfigChoice};
@@ -119,7 +120,33 @@ struct ToolTrack {
     terminal: Option<String>,
     /// Output that did not go to the terminal channel (`TERMINAL_MAX_BYTES`).
     terminal_full: bool,
+    /// The lines of the last progress card of a sub-agent tool (X14): its summary and rows.
+    card: Vec<String>,
+    /// The text lines of the result blocks of the call (X15).
+    blocks: Vec<String>,
 }
+
+impl ToolTrack {
+    /// What the Agents window shows as the call's text: the result blocks (or, when there are
+    /// none, the progress card) and the output, the two parts apart by an empty line.
+    fn shown_text(&self) -> String {
+        let blocks = self.blocks.join("\n");
+        // The result blocks take the place of the card, as in the other clients.
+        let card = if blocks.is_empty() {
+            self.card.join("\n")
+        } else {
+            String::new()
+        };
+        [card.as_str(), blocks.as_str(), self.output.as_str()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+}
+
+/// The most task rows of a progress card in the Agents window (as in the other clients).
+const PROGRESS_SHOWN_TASKS: usize = 8;
 
 /// One file that the agent changed: the text before its first change and after its last
 /// change, as `zycode-content:` URIs.
@@ -479,8 +506,14 @@ impl SessionProjection {
                 tool_call_id,
                 chunk,
             } => self.on_tool_output(tool_call_id, chunk, now),
-            // The Agents window shows the text progress lines; the card (X14) is not mapped.
-            SessionEventKind::ToolProgress { .. } => Vec::new(),
+            SessionEventKind::ToolProgress {
+                tool_call_id,
+                progress,
+            } => self.on_tool_progress(tool_call_id, progress, now),
+            SessionEventKind::ToolBlocks {
+                tool_call_id,
+                blocks,
+            } => self.on_tool_blocks(tool_call_id, blocks),
             SessionEventKind::ToolEnd {
                 tool_call_id,
                 status,
@@ -1002,6 +1035,8 @@ impl SessionProjection {
                 shown_ms: None,
                 terminal: None,
                 terminal_full: false,
+                card: Vec::new(),
+                blocks: Vec::new(),
             },
         );
         let name = tool_name
@@ -1095,7 +1130,7 @@ impl SessionProjection {
             return out;
         }
         tool.shown_ms = Some(now);
-        let text = tool.output.clone();
+        let text = tool.shown_text();
         out.extend(self.emit_chat(json!({
             "type": "chat/toolCallContentChanged",
             "turnId": turn_id,
@@ -1103,6 +1138,63 @@ impl SessionProjection {
             "content": [{ "type": "text", "text": text }],
         })));
         out
+    }
+
+    /// X14: the card of a running sub-agent tool goes above its text lines, at most every
+    /// `TOOL_OUTPUT_INTERVAL_MS` as the output does.
+    fn on_tool_progress(
+        &mut self,
+        tool_call_id: &str,
+        progress: &ToolProgress,
+        now: u64,
+    ) -> Vec<Emitted> {
+        let mut out = self.ensure_running(tool_call_id);
+        let Some(turn) = self.turn.as_mut() else {
+            return out;
+        };
+        let turn_id = turn.id.clone();
+        let Some(tool) = turn.tools.get_mut(tool_call_id) else {
+            return out;
+        };
+        tool.card = std::iter::once(progress.summary())
+            .chain(progress.rows(PROGRESS_SHOWN_TASKS))
+            .collect();
+        if tool.phase != ToolPhase::Running
+            || tool
+                .shown_ms
+                .is_some_and(|t| now.saturating_sub(t) < TOOL_OUTPUT_INTERVAL_MS)
+        {
+            return out;
+        }
+        tool.shown_ms = Some(now);
+        let text = tool.shown_text();
+        out.extend(self.emit_chat(json!({
+            "type": "chat/toolCallContentChanged",
+            "turnId": turn_id,
+            "toolCallId": tool_call_id,
+            "content": [{ "type": "text", "text": text }],
+        })));
+        out
+    }
+
+    /// X15: the result blocks of a call; they show with `chat/toolCallComplete`, which comes
+    /// right after them.
+    fn on_tool_blocks(&mut self, tool_call_id: &str, blocks: &[ResultBlock]) -> Vec<Emitted> {
+        if let Some(tool) = self
+            .turn
+            .as_mut()
+            .and_then(|t| t.tools.get_mut(tool_call_id))
+        {
+            tool.blocks = blocks
+                .iter()
+                .map(|b| b.text_lines().join("\n"))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+                .lines()
+                .map(str::to_owned)
+                .collect();
+        }
+        Vec::new()
     }
 
     fn on_tool_end(
@@ -1162,8 +1254,9 @@ impl SessionProjection {
             out.extend(closed);
         }
         let tool = &self.turn.as_ref().expect("the turn of the call").tools[tool_call_id];
-        if !tool.output.is_empty() {
-            content.push(json!({ "type": "text", "text": tool.output }));
+        let text = tool.shown_text();
+        if !text.is_empty() {
+            content.push(json!({ "type": "text", "text": text }));
         }
         let mut changes = Vec::new();
         for diff in diffs {
@@ -3074,6 +3167,45 @@ mod tests {
             .to_owned();
         assert!(text.len() <= TOOL_OUTPUT_MAX_BYTES && text.len() > TOOL_OUTPUT_MAX_BYTES - 4);
         assert!(text.ends_with("éa"));
+    }
+
+    /// X14 and X15 (owner's decision Q4, 2026-12-22): the Agents window shows the card of a
+    /// running sub-agent tool above its text, and the result blocks in place of the card above
+    /// the final text.
+    #[test]
+    fn the_progress_card_and_the_result_blocks_show_in_the_tool_text() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(
+            json!({ "type": "tool_start", "tool_call_id": "s1", "name": "swarm g",
+            "tool_name": "swarm" }),
+        );
+        h.event(
+            json!({ "type": "tool_update", "tool_call_id": "s1", "chunk": "w1 start t1: a\n" }),
+        );
+        let types = h.event(json!({ "type": "tool_progress", "tool_call_id": "s1",
+            "progress": { "kind": "swarm", "goal": "g", "counts": { "doing": 1 },
+                "tasks": [{ "id": "t1", "title": "a", "status": "doing", "worker": "w1" }] } }));
+        assert!(
+            types.is_empty(),
+            "the card waits for the interval: {types:?}"
+        );
+        h.event(
+            json!({ "type": "tool_blocks", "tool_call_id": "s1", "blocks": [
+            { "kind": "table", "title": "Board",
+              "columns": [{ "name": "Task" }, { "name": "Status" }],
+              "rows": [["t1 a", "done"]] }
+        ] }),
+        );
+        h.event(
+            json!({ "type": "tool_end", "tool_call_id": "s1", "status": "completed",
+            "output": "Swarm finished." }),
+        );
+        let text = completion(&h, "s1")["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(text, "Board\nTask  Status\nt1 a  done\n\nSwarm finished.");
     }
 
     #[test]

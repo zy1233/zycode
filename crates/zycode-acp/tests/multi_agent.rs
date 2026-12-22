@@ -151,6 +151,21 @@ async fn a_task_runs_a_sub_agent_whose_calls_the_session_asks_about() {
         ]
     );
 
+    // X15: the final update has the facts of the run.
+    let facts = &last["_meta"]["pi/blocks"][0];
+    assert_eq!(facts["kind"], "facts");
+    assert_eq!(facts["title"], "Sub-agent");
+    let labels: Vec<&str> = facts["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["label"].as_str())
+        .collect();
+    assert_eq!(labels[0], "Agent");
+    assert!(labels.contains(&"Tool calls"), "{facts}");
+    assert!(labels.contains(&"Tokens"), "{facts}");
+    assert_eq!(labels.last(), Some(&"Time"));
+
     let requests = requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 4);
     // The session offers `task`, and its system prompt lists the definitions.
@@ -533,6 +548,16 @@ async fn a_swarm_runs_its_board_and_a_fix_round() {
         }),
         "no card had t1 in hand"
     );
+    // X15: the final update has the board as a table.
+    let table = &last["_meta"]["pi/blocks"][0];
+    assert_eq!(table["kind"], "table");
+    assert_eq!(table["title"], "Board");
+    let rows = table["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0][0], "t1 write the note");
+    assert_eq!(rows[0][1], "done");
+    assert_eq!(rows[0][2], "w1");
+    assert!(table.get("more").is_none(), "{table}");
 }
 
 #[tokio::test]
