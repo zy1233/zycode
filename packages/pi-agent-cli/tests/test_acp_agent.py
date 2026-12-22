@@ -795,6 +795,35 @@ def test_project_message_replay_bash():
     }
 
 
+def test_project_message_replay_sends_the_card_and_the_blocks_again():
+    """X14 and X15 (owner's decision Q3, 2026-12-22): the replay of a stored ``swarm`` result
+    sends its card and its blocks again, beside ``isReplay``."""
+    from pi_agent_cli.events import project_message_replay
+    from pi_agent_core.messages import ToolResultMessage
+
+    card = {"kind": "swarm", "goal": "g", "counts": {"done": 1}, "tasks": []}
+    blocks = [{"kind": "table", "title": "Board", "columns": [{"name": "Task"}], "rows": [["t1"]]}]
+    result_msg = ToolResultMessage(
+        toolCallId="s1",
+        toolName="swarm",
+        content=[{"type": "text", "text": "Swarm finished."}],
+        details={"progress": card, "blocks": blocks, "goal": "g"},
+        isError=False,
+    )
+    [update] = list(project_message_replay(result_msg))
+    assert update.field_meta == {"isReplay": True, "pi/progress": card, "pi/blocks": blocks}
+
+    plain = ToolResultMessage(
+        toolCallId="r1",
+        toolName="read",
+        content=[{"type": "text", "text": "x"}],
+        details={"blocks": "not a list"},
+        isError=False,
+    )
+    [other] = list(project_message_replay(plain))
+    assert other.field_meta == {"isReplay": True}
+
+
 # ---------------------------------------------------------------------------
 # Slash command routing via ACP (P7-07 fix)
 # ---------------------------------------------------------------------------

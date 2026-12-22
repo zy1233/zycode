@@ -1,6 +1,6 @@
 # Structured result blocks: design
 
-Date: 2026-12-21. Status: **decided** (the owner, 2026-12-22, section 8); steps 2 to 4 built. The first block, the progress card of `task` and `swarm`, is ACP extension X14 (`_meta["pi/progress"]`). `facts` and `table` are ACP extension X15 (`_meta["pi/blocks"]`, 2026-12-22), in both engines, the three frontends and the Agents window (`docs/specs/2026-11-05-acp-extension-registry.md`). Replay (step 5) and the other kinds are not built yet.
+Date: 2026-12-21. Status: **decided** (the owner, 2026-12-22, section 8); steps 2 to 4 built. The first block, the progress card of `task` and `swarm`, is ACP extension X14 (`_meta["pi/progress"]`). `facts` and `table` are ACP extension X15 (`_meta["pi/blocks"]`, 2026-12-22), in both engines, the three frontends and the Agents window (`docs/specs/2026-11-05-acp-extension-registry.md`). Replay (step 5) is built too. The other kinds are not built yet.
 
 Research: the Claude Doc "OpenAI Intelligent UI 调研与 zycode 借鉴" (2026-12-21) compares the three frontends with OpenAI's article "How we built Intelligent UI" and recommends this design as item B.
 
@@ -65,6 +65,8 @@ The daemon carries the blocks as data and does not interpret them, except to kee
 
 ## 5. Session file and replay
 
+Built (2026-12-22): the replay of a stored tool result in both engines copies `details["progress"]` and `details["blocks"]` to the `_meta` of its update. The pager puts them on the block of the replayed call (`apply_replayed_result_meta` in `acp/tracker.rs`), the daemon on the replayed `ToolCallRecord` (so the desktop app shows them), and VS Code merges them as for a live update. The Agents window builds the history of a reopened chat from text and reasoning only, with no tool calls, so it shows no blocks there.
+
 Decision (Q3, 2026-12-22): replay the blocks, after step 4. X14 is live only today: a session that is opened again shows the text, not the card. The final result's `details` are in the session file of both engines, so a replay can send the blocks again. This needs a small change in `project_message_replay` (Python) and `project_replay` (Rust). Question Q3.
 
 ## 6. MCP tools (later)
@@ -96,5 +98,6 @@ The owner decided on 2026-12-22: "前三个按你的建议，agents窗口也要�
 - The Agents window shows a `table` as aligned text rows: whether VS Code renders a Markdown table in that content is still not checked, and the rows are aligned only in a fixed-width font.
 
 - No frontend was looked at on a screen with X14: the TUI and the VS Code webview were checked by unit tests, the desktop app only by the type checker and unit tests of the summary (`nsh test` runs in CI).
-- No real model run sent X14 (the tests use fake models).
+- No real model run sent X14 or X15 (the tests use fake models).
+- In the pager, the replay of a call that came completed had no way to take its result: the update went to `orphan_updates` and was dropped. The replay now takes the card and the blocks of that update; the result text of a replayed call is still not drawn (not changed here).
 - How nsh's `Text` wraps a long table row.

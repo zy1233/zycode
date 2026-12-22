@@ -93,7 +93,7 @@ fn tool_names(request: &Value) -> Vec<String> {
 
 #[tokio::test]
 async fn a_task_runs_a_sub_agent_whose_calls_the_session_asks_about() {
-    let (client, home, requests) = run_prompt(
+    let (mut client, home, requests) = run_prompt(
         vec![
             tool_calls(&[(
                 "task",
@@ -192,6 +192,28 @@ async fn a_task_runs_a_sub_agent_whose_calls_the_session_asks_about() {
     let result = requests[3]["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(result["role"], "tool");
     assert!(result.to_string().contains("I wrote note.txt."), "{result}");
+
+    // X14 and X15 (Q3): a session that is opened again sends the facts of the run again.
+    let session = client
+        .seen
+        .iter()
+        .find_map(|m| m["params"]["sessionId"].as_str().map(str::to_owned))
+        .unwrap();
+    let before = client.updates("tool_call_update").len();
+    let load = client
+        .call(
+            "session/load",
+            json!({"sessionId": session, "cwd": work, "mcpServers": []}),
+        )
+        .await;
+    assert!(load.get("error").is_none(), "{load}");
+    let replayed = client.updates("tool_call_update").split_off(before);
+    let facts = replayed
+        .iter()
+        .find(|u| u["_meta"]["isReplay"] == true && u["_meta"]["pi/blocks"].is_array())
+        .expect("a replayed update with the blocks");
+    assert_eq!(facts["_meta"]["pi/blocks"][0]["kind"], "facts");
+    assert_eq!(facts["status"], "completed");
 }
 
 #[tokio::test]

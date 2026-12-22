@@ -341,6 +341,9 @@ pub struct AcpUpdateTracker {
     /// When the ToolCall arrives, we merge and create the entry immediately
     /// as completed.
     orphan_updates: HashMap<String, acp::ToolCallUpdate>,
+    /// Replayed calls that came already completed, by id, with their entry: their stored
+    /// result follows as an update, and its X14 card and X15 blocks go on the entry.
+    replayed_completed: HashMap<String, EntryId>,
     /// Last computed thinking elapsed (ms) from server timestamps.
     /// Updated on every thought chunk as `agentTimestampMs - streamStartMs`.
     /// Frozen when thinking ends (passed to `finish_running_with_time`).
@@ -1051,6 +1054,7 @@ impl AcpUpdateTracker {
         self.suppressed_tools.clear();
         self.blocking_waits.clear();
         self.orphan_updates.clear();
+        self.replayed_completed.clear();
         self.skip_next_skill_body = false;
     }
     /// Finish the current thinking block, passing elapsed time to the entry.
@@ -1239,7 +1243,10 @@ impl AcpUpdateTracker {
         );
         if is_completed {
             let block = tool_call_to_block(&tc, self.session_cwd.as_deref());
-            self.finish_completed_tool(block, scrollback, is_replay);
+            let id = self.finish_completed_tool(block, scrollback, is_replay);
+            if is_replay {
+                self.replayed_completed.insert(tc_id, id);
+            }
         } else {
             let block = tool_call_to_block(&tc, self.session_cwd.as_deref());
             let id = scrollback.push_block(block);
@@ -1415,6 +1422,8 @@ impl AcpUpdateTracker {
                 self.finish_completed_tool(block, scrollback, is_replay);
             }
             true
+        } else if let Some(entry_id) = self.replayed_completed.remove(&tc_id) {
+            apply_replayed_result_meta(scrollback, entry_id, tcu.meta.as_ref())
         } else {
             self.orphan_updates.insert(tc_id, tcu);
             false
@@ -1727,6 +1736,41 @@ fn carry_progress_meta(
                 .insert(key.into(), value.clone());
         }
     }
+}
+/// X14 and X15 on replay: the stored result of a call that came already completed carries its
+/// last card and its result blocks; put them on the call's block. True when the block changed.
+fn apply_replayed_result_meta(
+    scrollback: &mut ScrollbackState,
+    entry_id: EntryId,
+    meta: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> bool {
+    let Some(meta) = meta else {
+        return false;
+    };
+    let progress = meta
+        .get(pi_acp_lib::extensions::progress::ACP_PROGRESS_META)
+        .and_then(pi_acp_lib::extensions::progress::ToolProgress::from_value);
+    let blocks = meta
+        .get(pi_acp_lib::extensions::blocks::ACP_BLOCKS_META)
+        .map(pi_acp_lib::extensions::blocks::blocks_from_value)
+        .unwrap_or_default();
+    if progress.is_none() && blocks.is_empty() {
+        return false;
+    }
+    let Some(entry) = scrollback.get_by_id_mut(entry_id) else {
+        return false;
+    };
+    let RenderBlock::ToolCall(ToolCallBlock::Other(block)) = &mut entry.block else {
+        return false;
+    };
+    if progress.is_some() {
+        block.set_progress(progress);
+    }
+    if !blocks.is_empty() {
+        block.set_blocks(blocks);
+    }
+    entry.invalidate_cache();
+    true
 }
 /// Merge ToolCallUpdate fields with the base ToolCall.
 /// Update fields take precedence when present.

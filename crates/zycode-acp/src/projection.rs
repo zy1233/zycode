@@ -515,6 +515,13 @@ pub fn project_replay(message: &Message) -> Vec<Value> {
             if content.is_none() && !text.is_empty() {
                 content = Some(vec![tool_content(&text)]);
             }
+            // X14 and X15: the last card and the result blocks are in the stored `details`, so
+            // a session that is opened again shows them as the live call did.
+            if let Some(Value::Object(extra)) = progress_meta(&result.details) {
+                for (key, value) in extra {
+                    meta[key] = value;
+                }
+            }
             let status = if result.is_error {
                 "failed"
             } else {
@@ -657,6 +664,39 @@ mod tests {
             "/w",
         );
         assert!(updates[0].get("_meta").is_none());
+    }
+
+    /// X14 and X15 (owner's decision Q3, 2026-12-22): the replay of a stored `swarm` result
+    /// sends its card and its blocks again, beside `isReplay`.
+    #[test]
+    fn project_replay_sends_the_card_and_the_blocks_again() {
+        let card = json!({"kind": "swarm", "goal": "g", "counts": {"done": 1},
+            "tasks": [{"id": "t1", "title": "a", "status": "done", "worker": "w1"}]});
+        let blocks = json!([{"kind": "table", "title": "Board",
+            "columns": [{"name": "Task"}], "rows": [["t1 a"]]}]);
+        let result = zycode_core::ToolResultMessage {
+            tool_call_id: "s1".into(),
+            tool_name: "swarm".into(),
+            content: vec![ContentBlock::text("Swarm finished.")],
+            details: json!({"progress": card, "blocks": blocks, "goal": "g"}),
+            is_error: false,
+            timestamp: 1000,
+        };
+        let updates = project_replay(&Message::ToolResult(result));
+        assert_eq!(updates[0]["_meta"]["isReplay"], true);
+        assert_eq!(updates[0]["_meta"]["pi/progress"], card);
+        assert_eq!(updates[0]["_meta"]["pi/blocks"], blocks);
+
+        let plain = zycode_core::ToolResultMessage {
+            tool_call_id: "r1".into(),
+            tool_name: "read".into(),
+            content: vec![ContentBlock::text("x")],
+            details: json!({"blocks": "not a list"}),
+            is_error: false,
+            timestamp: 1000,
+        };
+        let updates = project_replay(&Message::ToolResult(plain));
+        assert_eq!(updates[0]["_meta"], json!({"isReplay": true}));
     }
 
     #[test]

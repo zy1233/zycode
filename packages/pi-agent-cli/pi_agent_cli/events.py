@@ -699,6 +699,9 @@ def project_message_replay(message: Any) -> Iterator[SessionUpdate]:
                 content_list = _result_content(tc_name, details, message, bool(is_err))
             if not content_list and txt:
                 content_list = [tool_content(text_block(txt))]
+            # X14 and X15: the last card and the result blocks are in the stored details, so a
+            # session that is opened again shows them as the live call did.
+            replay_result_meta.update(_progress_meta({"details": details}) or {})
             status = "failed" if is_err else "completed"
             update = update_tool_call(
                 str(tc_id),

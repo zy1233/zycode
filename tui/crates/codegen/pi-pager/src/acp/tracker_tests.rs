@@ -4559,3 +4559,45 @@ fn a_sub_agent_tools_result_blocks_stay_on_its_block() {
     assert_eq!(blocks.len(), 1, "the unknown kind is left out");
     assert_eq!(blocks[0].text_lines(), ["Sub-agent", "Agent: explore"]);
 }
+/// X15 (Q3): the replay of a stored call (a `tool_call` that is already completed, then its
+/// result as an update with the blocks) draws the blocks.
+#[test]
+fn a_replayed_call_draws_its_result_blocks() {
+    let mut tracker = AcpUpdateTracker::new();
+    let mut scrollback = ScrollbackState::new();
+    let replay = NotificationMeta {
+        is_replay: true,
+        ..Default::default()
+    };
+    tracker.handle_update(
+        tool_call_completed("task-1", acp::ToolKind::Other, "task find it"),
+        &replay,
+        &mut scrollback,
+    );
+    let mut m = serde_json::Map::new();
+    m.insert("isReplay".into(), serde_json::json!(true));
+    m.insert(
+        "pi/blocks".into(),
+        serde_json::json!([{"kind": "facts", "title": "Sub-agent",
+            "items": [{"label": "Agent", "value": "explore"}]}]),
+    );
+    tracker.handle_update(
+        acp::SessionUpdate::ToolCallUpdate(
+            acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(Arc::<str>::from("task-1")),
+                acp::ToolCallUpdateFields::new().status(Some(acp::ToolCallStatus::Completed)),
+            )
+            .meta(Some(m)),
+        ),
+        &replay,
+        &mut scrollback,
+    );
+    let blocks: Vec<_> = (0..scrollback.len())
+        .filter_map(|i| match &scrollback.get(i)?.block {
+            RenderBlock::ToolCall(ToolCallBlock::Other(b)) => Some(b.blocks.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(blocks.len(), 1, "one tool block");
+    assert_eq!(blocks[0].len(), 1, "{blocks:?}");
+}
