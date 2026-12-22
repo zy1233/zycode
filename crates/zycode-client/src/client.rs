@@ -435,15 +435,35 @@ impl ZycodeClient {
             .to_owned())
     }
 
-    /// Subscribe to a session's event stream (RM-1: returns incremental events or `gap: true` snapshot
-    /// plus an async receiver for subsequent live `EventEnvelope` notifications).
     /// Each session that opens in or leaves the daemon from now on (any client's), as the
     /// daemon's `zycode/daemon/sessions_changed` notifications tell it.
     pub fn subscribe_sessions_changed(&self) -> broadcast::Receiver<SessionsChangedNotification> {
         self.sessions_changed.subscribe()
     }
 
+    /// Subscribe to a session's event stream (RM-1: returns incremental events or `gap: true` snapshot
+    /// plus an async receiver for subsequent live `EventEnvelope` notifications).
+    ///
+    /// When the reply to a cursor (`last_epoch`, `after_seq`) is not readable, for example because
+    /// a newer daemon replays an event that this version cannot read, this attaches once more
+    /// without the cursor: the snapshot (`gap: true`) gives the same state another way.
     pub async fn attach(
+        &self,
+        req: AttachRequest,
+    ) -> Result<(AttachResponse, mpsc::UnboundedReceiver<EventEnvelope>), ClientError> {
+        let full = AttachRequest {
+            session_id: req.session_id.clone(),
+            last_epoch: None,
+            after_seq: None,
+        };
+        let has_cursor = req != full;
+        match self.attach_once(req).await {
+            Err(ClientError::Json(_)) if has_cursor => self.attach_once(full).await,
+            reply => reply,
+        }
+    }
+
+    async fn attach_once(
         &self,
         req: AttachRequest,
     ) -> Result<(AttachResponse, mpsc::UnboundedReceiver<EventEnvelope>), ClientError> {
@@ -921,6 +941,193 @@ impl Drop for ZycodeClient {
     fn drop(&mut self) {
         for task in &self.tasks {
             task.abort();
+        }
+    }
+}
+
+/// A client that is older than its daemon (Phase 4 step A6, design
+/// `docs/specs/2026-12-22-phase4-remote-protocol-design.md` §8). The daemon here is a script on
+/// an in-memory stream: a real one cannot send an event that this version does not know.
+#[cfg(test)]
+mod newer_daemon_tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::ClientSessionProjection;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    /// The parameters of each `attach` call that the daemon got.
+    type Attaches = Arc<Mutex<Vec<Value>>>;
+
+    fn envelope(seq: u64, event: Value) -> Value {
+        json!({
+            "session_id": "s1",
+            "daemon_epoch": "e1",
+            "seq": seq,
+            "timestamp_ms": 1,
+            "event": event,
+        })
+    }
+
+    fn text(seq: u64, delta: &str) -> Value {
+        envelope(seq, json!({"type": "text_delta", "delta": delta}))
+    }
+
+    /// A full reply: the snapshot of a session at `seq`, with `text` in flight.
+    fn full(seq: u64, text: &str) -> Value {
+        json!({
+            "gap": true,
+            "current_epoch": "e1",
+            "snapshot_seq": seq,
+            "snapshot": {
+                "snapshot_seq": seq,
+                "daemon_epoch": "e1",
+                "committed_messages": [],
+                "in_flight_assistant": {"text": text, "thinking": ""},
+                "running_tools": [],
+                "pending_approvals": [],
+                "pending_steers": [],
+                "session_meta": serde_json::to_value(SessionMeta::default()).unwrap(),
+            },
+        })
+    }
+
+    /// A reply to an `attach` with a cursor.
+    fn replay(events: &[Value]) -> Value {
+        json!({"gap": false, "current_epoch": "e1", "events": events})
+    }
+
+    /// Connect to a daemon that answers the n-th `attach` with `replies[n]`, and then sends the
+    /// live events of that reply.
+    async fn connect(replies: Vec<(Value, Vec<Value>)>) -> (ZycodeClient, Attaches) {
+        let (ours, theirs) = tokio::io::duplex(1 << 20);
+        let attaches = Attaches::default();
+        let seen = Arc::clone(&attaches);
+        tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(theirs);
+            let mut lines = BufReader::new(read).lines();
+            let mut replies = replies.into_iter();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let (result, live) = match request["method"].as_str() {
+                    Some(methods::DAEMON_HANDSHAKE) => (
+                        json!({
+                            "daemon_epoch": "e1",
+                            "daemon_version": "99.0.0",
+                            "protocol_version": PROTOCOL_VERSION,
+                            "compatible": true,
+                            "engine_default": "mock",
+                        }),
+                        Vec::new(),
+                    ),
+                    Some(methods::DAEMON_ATTACH) => {
+                        seen.lock().await.push(request["params"].clone());
+                        replies.next().expect("no more than the scripted attaches")
+                    }
+                    other => panic!("unexpected method {other:?}"),
+                };
+                let mut out =
+                    json!({"jsonrpc": "2.0", "id": request["id"], "result": result}).to_string();
+                for event in live {
+                    out += "\n";
+                    out += &json!({
+                        "jsonrpc": "2.0",
+                        "method": methods::DAEMON_EVENT,
+                        "params": event,
+                    })
+                    .to_string();
+                }
+                out += "\n";
+                if write.write_all(out.as_bytes()).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let client = ZycodeClient::from_stream(ours, "token", "old-client", true)
+            .await
+            .expect("connect");
+        (client, attaches)
+    }
+
+    fn cursor(after_seq: u64) -> AttachRequest {
+        AttachRequest {
+            session_id: "s1".to_owned(),
+            last_epoch: Some("e1".to_owned()),
+            after_seq: Some(after_seq),
+        }
+    }
+
+    fn no_cursor() -> AttachRequest {
+        AttachRequest {
+            session_id: "s1".to_owned(),
+            last_epoch: None,
+            after_seq: None,
+        }
+    }
+
+    fn in_flight(projection: &ClientSessionProjection) -> (u64, String) {
+        let text = projection.in_flight_assistant.as_ref().map(|a| &a.text);
+        (projection.last_seq, text.cloned().unwrap_or_default())
+    }
+
+    #[tokio::test]
+    async fn an_unknown_live_event_makes_no_gap() {
+        let unknown = envelope(3, json!({"type": "from_the_future", "x": 1}));
+        let live = vec![text(2, "b"), unknown, text(4, "c")];
+        let (client, _attaches) = connect(vec![(full(1, "a"), live)]).await;
+        let (reply, mut events) = client.attach(no_cursor()).await.expect("attach");
+        let mut projection = ClientSessionProjection::empty();
+        projection.apply_attach(&reply).expect("the snapshot");
+        while projection.last_seq < 4 {
+            let event = tokio::time::timeout(WAIT, events.recv())
+                .await
+                .expect("an event in time")
+                .expect("an open channel");
+            projection.apply_event(&event).expect("no gap");
+        }
+        assert_eq!(in_flight(&projection), (4, "abc".to_owned()));
+    }
+
+    /// The reply holds an event that this version knows by name but cannot read. The snapshot
+    /// is another way to the same state, so the client takes it.
+    #[tokio::test]
+    async fn an_unreadable_replay_becomes_a_full_attach() {
+        let changed = envelope(2, json!({"type": "message_committed", "message": {"v": 2}}));
+        let (client, attaches) = connect(vec![
+            (replay(&[changed, text(3, "x")]), Vec::new()),
+            (full(3, "ab"), vec![text(4, "c")]),
+        ])
+        .await;
+        let (reply, mut events) = client.attach(cursor(1)).await.expect("attach");
+        assert!(reply.gap, "the client replaces its state");
+        assert_eq!(
+            *attaches.lock().await,
+            [
+                json!({"session_id": "s1", "last_epoch": "e1", "after_seq": 1}),
+                json!({"session_id": "s1"}),
+            ]
+        );
+        let mut projection = ClientSessionProjection::empty();
+        projection.apply_attach(&reply).expect("the snapshot");
+        let event = tokio::time::timeout(WAIT, events.recv())
+            .await
+            .expect("the events of the second attach arrive")
+            .expect("an open channel");
+        projection.apply_event(&event).expect("no gap");
+        assert_eq!(in_flight(&projection), (4, "abc".to_owned()));
+    }
+
+    /// When the full reply is unreadable too, the caller gets the error: no endless retry.
+    #[tokio::test]
+    async fn an_unreadable_full_reply_is_an_error() {
+        let unreadable = json!({"gap": "?"});
+        for (request, calls) in [(no_cursor(), 1), (cursor(1), 2)] {
+            let script = vec![(unreadable.clone(), Vec::new()); calls];
+            let (client, attaches) = connect(script).await;
+            let error = client.attach(request).await.map(|(reply, _)| reply);
+            assert!(matches!(error, Err(ClientError::Json(_))), "got {error:?}");
+            assert_eq!(attaches.lock().await.len(), calls);
         }
     }
 }

@@ -2147,7 +2147,7 @@ async fn handle_acp_notification(
                     if let Some(progress) = zycode_protocol::ToolProgress::from_meta(meta) {
                         bus.emit(SessionEventKind::ToolProgress {
                             tool_call_id: id.clone(),
-                            progress,
+                            progress: Some(progress),
                         })
                         .await;
                     }
@@ -3409,7 +3409,7 @@ mod tests {
             .map(|e| match e {
                 SessionEventKind::ToolProgress {
                     tool_call_id,
-                    progress,
+                    progress: Some(progress),
                 } => format!("progress {tool_call_id} {}", progress.summary()),
                 SessionEventKind::ToolUpdate { chunk, .. } => format!("update {chunk:?}"),
                 other => format!("{other:?}"),

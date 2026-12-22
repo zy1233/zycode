@@ -4,6 +4,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Semver string for the `zycode/*` daemon control-plane protocol.
+///
+/// A client and its daemon are updated apart, so each change here has a rule (Phase 4 design,
+/// `docs/specs/2026-12-22-phase4-remote-protocol-design.md` §8). While the major version is 0:
+///
+/// - **A new event, method or optional field: raise the patch version.** An older client ignores
+///   an event, a result block or a progress card that it does not know. A client of 1.9.0 or
+///   older cannot: it loses the session at a new event.
+/// - **A change or a removal, a new required field, or a new value of a closed set
+///   ([`crate::SessionStatus`], [`crate::ApprovalKind`]): raise the minor version.** An older
+///   client cannot read it, and [`crate::protocol_versions_compatible`] refuses the pair.
+///
+/// `tests/forward_compat.rs` records the events of the current version.
 pub const PROTOCOL_VERSION: &str = "0.2.0";
 
 /// JSON-RPC 2.0 version literal.

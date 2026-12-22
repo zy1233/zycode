@@ -185,7 +185,7 @@ impl SessionState {
                     .iter_mut()
                     .find(|t| t.tool_call_id == *tool_call_id)
                 {
-                    rec.progress = Some(progress.clone());
+                    rec.progress = progress.clone();
                 }
             }
             SessionEventKind::ToolBlocks {
@@ -302,7 +302,9 @@ impl SessionState {
             SessionEventKind::Error { message, .. } => {
                 self.meta.last_error = Some(message.clone());
             }
-            SessionEventKind::BtwDelta { .. } | SessionEventKind::BtwDone { .. } => {}
+            SessionEventKind::BtwDelta { .. }
+            | SessionEventKind::BtwDone { .. }
+            | SessionEventKind::Unknown => {}
         }
     }
 
@@ -810,11 +812,11 @@ mod tests {
         for n in [1, 2] {
             bus.emit(SessionEventKind::ToolProgress {
                 tool_call_id: "tc-1".into(),
-                progress: ToolProgress::Task {
+                progress: Some(ToolProgress::Task {
                     description: "Find it".into(),
                     tool_calls: n,
                     last: format!("read {n}.rs"),
-                },
+                }),
             })
             .await;
         }

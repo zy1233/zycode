@@ -352,7 +352,9 @@ fn default_handoff_target() -> String {
     "ide".to_owned()
 }
 
-/// Check major-version compatibility between client and daemon protocol versions.
+/// Can a client and a daemon with these protocol versions work together? The major versions must
+/// be equal; while it is 0, the minor versions too. The patch version does not matter: see the
+/// rule at [`crate::PROTOCOL_VERSION`].
 pub fn protocol_versions_compatible(client_ver: &str, daemon_ver: &str) -> bool {
     let parse_major_minor = |v: &str| -> Option<(u64, u64)> {
         let mut parts = v.split('.');
