@@ -329,6 +329,9 @@ mod tests {
     const REAL: &str = "export PATH='/Users/me/.pdd-kit/tools/verus/0.2026.11.29.f823b28/.verus/verus-arm64-macos':'/Users/me/.pdd-kit/app/packages/core/bin':\"$PATH\"\n\
                         export VERUS_Z3_PATH='/Users/me/.pdd-kit/tools/verus/0.2026.11.29.f823b28/.verus/verus-arm64-macos/z3'\n";
 
+    /// Unix paths: `tool env --shell sh` prints them only there, and the bridge does not run on
+    /// Windows ([`load`] refuses), where `/Users/…` is not an absolute path.
+    #[cfg(unix)]
     #[test]
     fn the_real_output_is_read() {
         let env = parse_env_lines(REAL, &project()).unwrap();
@@ -349,6 +352,9 @@ mod tests {
         );
     }
 
+    /// Unix paths: `tool env --shell sh` prints them only there, and the bridge does not run on
+    /// Windows ([`load`] refuses), where `/Users/…` is not an absolute path.
+    #[cfg(unix)]
     #[test]
     fn quotes_and_spaces_in_a_folder_are_kept() {
         let text = "export PATH='/opt/my tools/it'\\''s':\"$PATH\"\n";
@@ -362,6 +368,9 @@ mod tests {
         assert!(parse_env_lines("\n\n", &project()).unwrap().is_empty());
     }
 
+    /// Unix paths: `tool env --shell sh` prints them only there, and the bridge does not run on
+    /// Windows ([`load`] refuses), where `/Users/…` is not an absolute path.
+    #[cfg(unix)]
     #[test]
     fn the_rust_that_pdd_kit_pins_is_taken() {
         let text = "export RUSTUP_HOME='/home/me/.pdd-kit/tools/rust/1.100.0/rustup'\n\
@@ -371,6 +380,9 @@ mod tests {
         assert_eq!(env.vars.len(), 3);
     }
 
+    /// Unix paths: `tool env --shell sh` prints them only there, and the bridge does not run on
+    /// Windows ([`load`] refuses), where `/Users/…` is not an absolute path.
+    #[cfg(unix)]
     #[test]
     fn anything_else_drops_the_whole_output() {
         for bad in [

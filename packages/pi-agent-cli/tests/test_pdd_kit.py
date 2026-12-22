@@ -41,6 +41,8 @@ PROJECT = Path("/work/project")
 RUST_SOURCE = Path(__file__).resolve().parents[3] / "crates" / "zycode-acp" / "src" / "pdd_kit.rs"
 RUST_CONFIG = Path(__file__).resolve().parents[3] / "crates" / "zycode-acp" / "src" / "config.rs"
 
+# The bridge is off on Windows (``load`` refuses), and ``tool env --shell sh`` prints Unix paths,
+# which are not absolute there.
 unix_only = pytest.mark.skipif(sys.platform == "win32", reason="the bridge is off on Windows")
 
 #: The output of ``pdd-kit tool env --shell sh`` on the owner's Mac (2026-12-22, PDD Kit
@@ -97,6 +99,7 @@ def test_the_table_is_read_with_notes(tmp_path: Path):
 # --- reading the output ------------------------------------------------------------------
 
 
+@unix_only
 def test_the_real_output_is_read():
     env = parse_env_lines(REAL, PROJECT)
 
@@ -112,6 +115,7 @@ def test_the_real_output_is_read():
     )
 
 
+@unix_only
 def test_quotes_and_spaces_in_a_folder_are_kept():
     env = parse_env_lines("export PATH='/opt/my tools/it'\\''s':\"$PATH\"\n", PROJECT)
 
@@ -123,6 +127,7 @@ def test_empty_output_is_an_empty_environment():
     assert parse_env_lines("\n\n", PROJECT).is_empty()
 
 
+@unix_only
 def test_the_rust_that_pdd_kit_pins_is_taken():
     text = (
         "export RUSTUP_HOME='/home/me/.pdd-kit/tools/rust/1.100.0/rustup'\n"
@@ -133,6 +138,7 @@ def test_the_rust_that_pdd_kit_pins_is_taken():
     assert len(parse_env_lines(text, PROJECT).vars) == 3
 
 
+@unix_only
 @pytest.mark.parametrize(
     "bad",
     [
