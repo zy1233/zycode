@@ -203,7 +203,7 @@ export const zh: Messages = {
   apps: {
     eyebrow: '应用',
     title: '现在有桌面应用，未来做移动端应用。',
-    lead: '桌面应用通过每用户一个守护进程运行同一个智能体；移动端应用目前只是提案。',
+    lead: '桌面应用通过每用户一个守护进程运行同一个智能体；移动端应用已列入计划，还没有代码。',
     desktop: {
       name: 'zycode 桌面应用',
       badge: `早期 · ${release.version}`,
@@ -231,14 +231,14 @@ export const zh: Messages = {
     },
     mobile: {
       name: 'zycode 移动端',
-      badge: '提案',
-      body: '路线图 Phase 4 规划基于同一套 `longbridge/nsh` 工程构建 iOS 与 Android 客户端，通过远程中继连接到你的守护进程。',
+      badge: '计划中',
+      body: '路线图 Phase 4 规划基于同一套 `longbridge/nsh` 工程构建移动端应用：先做 Android，再做 iOS。它在你自己的网络里直接连接守护进程；远程中继仍是提案。',
       points: [
         '规划支持跨端审批：在手机上查看并批准或拒绝工具调用。',
         '规划支持通过守护进程远程跟进运行中的智能体会话。',
         '规划与桌面端共用同一套 `apps/zycode-app` 代码库与 Rust 客户端核心。',
       ],
-      note: '暂无时间表，设计决策尚未敲定，目前没有可下载的包。',
+      note: '暂无时间表，部分设计决策尚未敲定，目前没有代码，也没有可下载的包。',
       roadmap: '查看路线图',
     },
   },
@@ -355,7 +355,7 @@ PI_USE_MOCK=1 python -m pi_agent_cli -p "hello" --cwd .`,
       daemon: '每个用户一个进程，为桌面应用运行智能体会话（自 1.3.0 起：Linux x86_64 与 aarch64、macOS arm64、Windows x86_64；自 1.4.0 起增加 macOS x86_64 与可选的 VS Code Agents 窗口 AHP 端点）',
       piRust: 'Rust 版智能体，stdio ACP（自 1.3.0 起，平台与 daemon 相同，自 1.4.0 起含 macOS x86_64）。自 1.5.0 起有 Auto 模式、技能、MCP、web_search、fetch_url 与 /goal，只在 Linux 上验证。暂无 workflow 与 codemode。自 1.6.0 起是 zypi 的默认引擎，桌面应用与 VS Code 还不是。',
     },
-    next: '下一步：见[路线图](https://github.com/zy1233/zycode/blob/main/README.zh-CN.md#路线图)，没有日期。部分基础工作已列入计划；Windows x86_64 预编译版 `zypi` 已在仓库中完成，从 1.3.0 起发布；共享守护进程与桌面应用、Rust 引擎 `pi-rust` 自 1.3.0 起以 alpha 版发布；已定（2026-12-09）默认引擎仍是 Python 版 agent，守护进程可运行两种引擎；已定（2026-12-11）自 1.6.0 起 `zypi` 的默认引擎换成 `pi-rust`（桌面应用与 VS Code 待定）；自 1.7.0 起 `zypi` 在自己的进程内运行 `pi-rust`（第 3 阶段，已完成）；两者的第一轮部分对比已在仓库中，完整对比尚未完成；移动端应用目前只是提案。不做 `zypi` 的 macOS x86_64 版本，`zypi` 也没有自动更新。',
+    next: '下一步：见[路线图](https://github.com/zy1233/zycode/blob/main/README.zh-CN.md#路线图)，没有日期。部分基础工作已列入计划；Windows x86_64 预编译版 `zypi` 已在仓库中完成，从 1.3.0 起发布；共享守护进程与桌面应用、Rust 引擎 `pi-rust` 自 1.3.0 起以 alpha 版发布；已定（2026-12-09）默认引擎仍是 Python 版 agent，守护进程可运行两种引擎；已定（2026-12-11）自 1.6.0 起 `zypi` 的默认引擎换成 `pi-rust`（桌面应用与 VS Code 待定）；自 1.7.0 起 `zypi` 在自己的进程内运行 `pi-rust`（第 3 阶段，已完成）；两者的第一轮部分对比已在仓库中，完整对比尚未完成；移动端应用已列入计划，先做 Android（2026-12-22 决定），还没有代码。不做 `zypi` 的 macOS x86_64 版本，`zypi` 也没有自动更新。',
   },
   evidence: {
     eyebrow: '证据',

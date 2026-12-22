@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -933,3 +934,18 @@ def test_a_bad_stream_chunk_timeout_in_a_models_entry_names_the_entry(tmp_path: 
     assert [c.stream_chunk_timeout_seconds for c in config.model_choices()] == [None, None]
     (note,) = config.auto.notes
     assert 'the "h" entry of [[models]]' in note
+
+
+def test_the_example_config_shows_the_idle_timeout_that_the_daemon_has():
+    """``agent.example.toml`` shows each default as a comment. It said 1800 seconds while
+    ``zycode-daemon`` stopped after 600."""
+    root = Path(__file__).resolve().parents[3]
+    example = (root / "packages/pi-agent-cli/agent.example.toml").read_text(encoding="utf-8")
+    daemon = (root / "crates/zycode-daemon/src/lib.rs").read_text(encoding="utf-8")
+    default = re.search(r"idle_timeout: Some\(Duration::from_secs\((\d+)\)\)", daemon)
+    assert default, "DaemonConfig::default() in crates/zycode-daemon/src/lib.rs has no idle_timeout"
+
+    shown = re.findall(r"^# idle_timeout_secs = (\d+)$", example, re.MULTILINE)
+    text = re.findall(r"zycode-daemon processes \(default: (\d+),", example)
+
+    assert (shown, text) == ([default[1]], [default[1]])

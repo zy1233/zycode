@@ -126,8 +126,8 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # disabled = ["skill-creator"]
 
 [daemon]
-# Idle auto-exit timeout in seconds for on-demand zycode-daemon processes (default: 1800, 0 = never):
-# idle_timeout_secs = 1800
+# Idle auto-exit timeout in seconds for on-demand zycode-daemon processes (default: 600, 0 = never):
+# idle_timeout_secs = 600
 
 [agent]
 # Read by the Rust TUI (`zypi`) only. Its interactive sessions run the Rust agent `pi-rust` by

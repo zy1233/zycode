@@ -203,7 +203,7 @@ export const en: Messages = {
   apps: {
     eyebrow: 'Apps',
     title: 'A desktop app now. A mobile app later.',
-    lead: 'The desktop app runs the same agent through one daemon per user. A mobile app is a proposal.',
+    lead: 'The desktop app runs the same agent through one daemon per user. A mobile app is planned, with no code yet.',
     desktop: {
       name: 'zycode Desktop',
       badge: `Alpha · ${release.version}`,
@@ -231,14 +231,14 @@ export const en: Messages = {
     },
     mobile: {
       name: 'zycode Mobile',
-      badge: 'Proposed',
-      body: 'Phase 4 plans a mobile app for iOS and Android from the same `longbridge/nsh` project, connecting to your daemon through a remote relay.',
+      badge: 'Planned',
+      body: 'Phase 4 plans a mobile app from the same `longbridge/nsh` project: Android first, then iOS. It connects to your daemon directly on your own network. A remote relay is still a proposal.',
       points: [
         'The plan proposes cross-device approval so you can approve or reject tool calls from your phone.',
         'The plan proposes following a running session remotely through the daemon.',
         'The plan proposes building on the same `apps/zycode-app` codebase and Rust client core as the desktop app.',
       ],
-      note: 'No date. The design decisions are not made. There is nothing to download yet.',
+      note: 'No date. Some design decisions are still open. There is no code and nothing to download yet.',
       roadmap: 'Read the roadmap',
     },
   },
@@ -355,7 +355,7 @@ PI_USE_MOCK=1 python -m pi_agent_cli -p "hello" --cwd .`,
       daemon: 'One process per user that runs the agent sessions for the desktop app (from 1.3.0: Linux x86_64 and aarch64, macOS arm64, Windows x86_64; macOS x86_64 and opt-in AHP endpoint for the VS Code Agents window from 1.4.0)',
       piRust: 'The agent in Rust, over stdio ACP (from 1.3.0, same platforms as the daemon including macOS x86_64 from 1.4.0). From 1.5.0 it has Auto mode, skills, MCP, web_search, fetch_url and /goal, verified on Linux only. No workflow or codemode yet. From 1.6.0, the default engine of zypi, not yet of the desktop app or VS Code.',
     },
-    next: 'Next: see the [roadmap](https://github.com/zy1233/zycode#roadmap). It has no dates. Some base work is planned. A prebuilt `zypi` for Windows x86_64 is done in the repository and ships from 1.3.0. A shared daemon with a desktop app, and the Rust engine `pi-rust`, ship as alpha from 1.3.0. It is decided (2026-12-09) that the Python agent stays the default engine and that the daemon can run either engine, and decided (2026-12-11) that `zypi` takes `pi-rust` as its default engine from 1.6.0 (the desktop app and VS Code are not decided); from 1.7.0 `zypi` runs `pi-rust` inside its own process (Phase 3, done); a first, partial comparison of the two is in the repository, and the full comparison is not done. A mobile app is a proposal only. There is no macOS x86_64 build of `zypi`, and `zypi` has no automatic update.',
+    next: 'Next: see the [roadmap](https://github.com/zy1233/zycode#roadmap). It has no dates. Some base work is planned. A prebuilt `zypi` for Windows x86_64 is done in the repository and ships from 1.3.0. A shared daemon with a desktop app, and the Rust engine `pi-rust`, ship as alpha from 1.3.0. It is decided (2026-12-09) that the Python agent stays the default engine and that the daemon can run either engine, and decided (2026-12-11) that `zypi` takes `pi-rust` as its default engine from 1.6.0 (the desktop app and VS Code are not decided); from 1.7.0 `zypi` runs `pi-rust` inside its own process (Phase 3, done); a first, partial comparison of the two is in the repository, and the full comparison is not done. A mobile app is planned, Android first (decided 2026-12-22), with no code yet. There is no macOS x86_64 build of `zypi`, and `zypi` has no automatic update.',
   },
   evidence: {
     eyebrow: 'Evidence',
