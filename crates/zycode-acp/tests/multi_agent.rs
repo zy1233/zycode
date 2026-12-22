@@ -431,8 +431,15 @@ async fn slash_swarm_turns_swarm_mode_on_for_the_session() {
         "{chunks:?}"
     );
     assert!(chunks.iter().any(|t| t.ends_with("Swarm mode is off.")));
-    // The cost is said when the mode turns on.
+    // The cost is said when the mode turns on. The reply of the model comes in the same message,
+    // so an empty line keeps the two apart.
     assert_eq!(count("Swarm mode is on for this session."), 1, "{chunks:?}");
+    assert!(
+        chunks
+            .iter()
+            .any(|t| t.ends_with("Type /swarm off to turn it off.\n\n")),
+        "{chunks:?}"
+    );
     assert_eq!(count("Swarm mode is off. The agent works alone again."), 1);
 }
 

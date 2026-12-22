@@ -2432,11 +2432,11 @@ impl Agent {
                         }
                         crate::swarm::Command::Job(job) => {
                             if self.set_swarm_mode(&state, true).await {
-                                state.notices.notify(crate::swarm::fill(
-                                    crate::swarm::COMMAND_ON,
-                                    workers,
-                                    true,
-                                ));
+                                // The model's reply follows in the same message: an empty line
+                                // keeps them apart.
+                                let on =
+                                    crate::swarm::fill(crate::swarm::COMMAND_ON, workers, true);
+                                state.notices.notify(format!("{on}\n\n"));
                             }
                             swarm_job = Some(job.to_string());
                             None

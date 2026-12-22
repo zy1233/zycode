@@ -6,9 +6,9 @@ Stable release. It follows 1.26.0 and bundles agent 1.9.0 and `zycode-daemon` 1.
 
 ### New
 
-- **A progress card for `task` and `swarm`**: while a sub-agent tool runs, its card shows a summary (`2/5 done · 1 doing · 2 todo`, or the number of tool calls) and, for a swarm, the tasks with their status and worker. The Agents window shows the same as text lines. **Not verified:** on a real screen.
-- **Structured results**: at the end, `task` shows its facts (agent, model, tool calls, tokens, cost, time) and `swarm` its board as a table. `web_search` shows a table of titles and sites, `grep` and `find` show rows of files, and a goal shows its steps as a checklist. A chat that is opened again shows them again; the history of a reopened chat in the Agents window does not. **Not verified:** on a real screen.
-- **`/swarm` in the command list**: the bundled agent has swarm mode (`/swarm <job>`, `/swarm on`, `/swarm off`). It uses more tokens and more time than one agent, and it is off until you turn it on. **Not verified:** in a VS Code window.
+- **A progress card for `task` and `swarm`**: while a sub-agent tool runs, its card shows a summary (`2/5 done · 1 doing · 2 todo`, or the number of tool calls) and, for a swarm, the tasks with their status and worker. The Agents window sends the same as text lines. Checked by hand in the chat view on Windows 10. **Not verified:** in the Agents window (the test did not see the task card there).
+- **Structured results**: at the end, `task` shows its facts (agent, model, tool calls, tokens, cost, time) and `swarm` its board as a table. `web_search` shows a table of titles and sites, `grep` and `find` show rows of files, and a goal shows its steps as a checklist. A chat that is opened again shows them again; the history of a reopened chat in the Agents window does not. Checked by hand in the chat view on Windows 10, without `web_search`.
+- **`/swarm` in the command list**: the bundled agent has swarm mode (`/swarm <job>`, `/swarm on`, `/swarm off`). It uses more tokens and more time than one agent, and it is off until you turn it on. Checked by hand on Windows 10.
 
 ### Changed
 

@@ -78,3 +78,20 @@ def test_state_labels_exist_in_both_languages() -> None:
     # The English text stays the raw value: tests and docs read `status=idle` and `ask · think:`.
     assert en["states.session.idle"] == "idle"
     assert en["states.mode.ask"] == "ask"
+
+
+def test_the_status_lines_of_the_diff_page_are_translated() -> None:
+    """A Windows test of 1.9.0 found these lines in English in four languages."""
+    lines = ("diff.statusSummary", "diff.workspaceLabel", "diff.metaLine")
+    texts: dict[str, dict[str, str]] = {}
+    for name in ("en", "zh", "ja", "ko", "fr", "es"):
+        flat: dict[str, str] = {}
+        _flatten("", json.loads((APP / "locales" / f"{name}.json").read_text("utf-8")), flat)
+        texts[name] = {key: flat[key] for key in lines}
+    for name, text in texts.items():
+        for key in lines:
+            assert re.findall(r"%\{\w+\}", text[key]) == re.findall(
+                r"%\{\w+\}", texts["en"][key]
+            ), f"locales/{name}.json: {key} has other values than en.json"
+            if name != "en":
+                assert text[key] != texts["en"][key], f"locales/{name}.json: {key} is in English"
