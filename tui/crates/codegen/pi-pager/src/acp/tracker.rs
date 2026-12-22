@@ -341,9 +341,11 @@ pub struct AcpUpdateTracker {
     /// When the ToolCall arrives, we merge and create the entry immediately
     /// as completed.
     orphan_updates: HashMap<String, acp::ToolCallUpdate>,
-    /// Replayed calls that came already completed, by id, with their entry: their stored
-    /// result follows as an update, and its X14 card and X15 blocks go on the entry.
-    replayed_completed: HashMap<String, EntryId>,
+    /// Calls that came already completed, by id, with their entry. A replay sends a stored call
+    /// this way and its result after it as an update, whose X14 card and X15 blocks go on the
+    /// entry. The agents mark a replay on the update (`_meta.isReplay` of the update, not of
+    /// the notification), so this does not depend on [`NotificationMeta::is_replay`].
+    completed_calls: HashMap<String, EntryId>,
     /// Last computed thinking elapsed (ms) from server timestamps.
     /// Updated on every thought chunk as `agentTimestampMs - streamStartMs`.
     /// Frozen when thinking ends (passed to `finish_running_with_time`).
@@ -1054,7 +1056,7 @@ impl AcpUpdateTracker {
         self.suppressed_tools.clear();
         self.blocking_waits.clear();
         self.orphan_updates.clear();
-        self.replayed_completed.clear();
+        self.completed_calls.clear();
         self.skip_next_skill_body = false;
     }
     /// Finish the current thinking block, passing elapsed time to the entry.
@@ -1244,9 +1246,7 @@ impl AcpUpdateTracker {
         if is_completed {
             let block = tool_call_to_block(&tc, self.session_cwd.as_deref());
             let id = self.finish_completed_tool(block, scrollback, is_replay);
-            if is_replay {
-                self.replayed_completed.insert(tc_id, id);
-            }
+            self.completed_calls.insert(tc_id, id);
         } else {
             let block = tool_call_to_block(&tc, self.session_cwd.as_deref());
             let id = scrollback.push_block(block);
@@ -1422,7 +1422,7 @@ impl AcpUpdateTracker {
                 self.finish_completed_tool(block, scrollback, is_replay);
             }
             true
-        } else if let Some(entry_id) = self.replayed_completed.remove(&tc_id) {
+        } else if let Some(entry_id) = self.completed_calls.remove(&tc_id) {
             apply_replayed_result_meta(scrollback, entry_id, tcu.meta.as_ref())
         } else {
             self.orphan_updates.insert(tc_id, tcu);

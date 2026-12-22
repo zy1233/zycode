@@ -150,12 +150,12 @@ export function blockTextLines(block: ResultBlockView): string[] {
   }
   const n = block.columns.length;
   const widths = block.columns.map((c, i) =>
-    Math.max([...c.name].length, ...block.rows.map((row) => [...(row[i] ?? "")].length)),
+    Math.max(textColumns(c.name), ...block.rows.map((row) => textColumns(row[i] ?? ""))),
   );
   const line = (cells: string[]) =>
     Array.from({ length: n }, (_, i) => {
       const text = cells[i] ?? "";
-      const fill = " ".repeat(Math.max(0, (widths[i] ?? 0) - [...text].length));
+      const fill = " ".repeat(Math.max(0, (widths[i] ?? 0) - textColumns(text)));
       return block.columns[i]?.right ? fill + text : text + fill;
     })
       .join("  ")
@@ -172,4 +172,37 @@ export function fileLine(item: FileItemView): string {
   if (item.line !== undefined) line += `:${item.line}`;
   if (item.count !== undefined) line += `  (${item.count})`;
   return line;
+}
+
+/**
+ * The number of monospace columns of a text: two for a wide character (CJK, Hangul, full-width
+ * forms, most emoji), none for a combining mark, one for the rest. The same table as
+ * `columns_of` in `crates/zycode-protocol/src/blocks.rs`.
+ */
+export function textColumns(text: string): number {
+  let n = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0) ?? 0;
+    if ((c >= 0x300 && c <= 0x36f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x20d0 && c <= 0x20ff) || (c >= 0xfe00 && c <= 0xfe0f)) {
+      continue;
+    }
+    const wide =
+      (c >= 0x1100 && c <= 0x115f) ||
+      (c >= 0x2e80 && c <= 0x303e) ||
+      (c >= 0x3041 && c <= 0x33ff) ||
+      (c >= 0x3400 && c <= 0x4dbf) ||
+      (c >= 0x4e00 && c <= 0x9fff) ||
+      (c >= 0xa000 && c <= 0xa4cf) ||
+      (c >= 0xac00 && c <= 0xd7a3) ||
+      (c >= 0xf900 && c <= 0xfaff) ||
+      (c >= 0xfe30 && c <= 0xfe4f) ||
+      (c >= 0xff00 && c <= 0xff60) ||
+      (c >= 0xffe0 && c <= 0xffe6) ||
+      (c >= 0x1f300 && c <= 0x1f64f) ||
+      (c >= 0x1f900 && c <= 0x1f9ff) ||
+      (c >= 0x20000 && c <= 0x2fffd) ||
+      (c >= 0x30000 && c <= 0x3fffd);
+    n += wide ? 2 : 1;
+  }
+  return n;
 }

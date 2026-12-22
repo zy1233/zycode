@@ -144,12 +144,38 @@ pub fn blocks_from_value(value: &Value) -> Vec<ResultBlock> {
         .unwrap_or_default()
 }
 
-fn chars(text: &str) -> usize {
-    text.chars().count()
+/// The number of terminal columns of `text`: two for a wide character (CJK, Hangul, full-width
+/// forms, most emoji), none for a combining mark or a zero-width character, one for the rest.
+/// A small table, so the crate needs no width library; it covers the characters that task
+/// names and paths hold, not every rule of Unicode East Asian Width.
+fn columns_of(text: &str) -> usize {
+    text.chars().map(char_columns).sum()
+}
+
+fn char_columns(c: char) -> usize {
+    match c as u32 {
+        0x0300..=0x036F | 0x200B..=0x200F | 0x20D0..=0x20FF | 0xFE00..=0xFE0F => 0,
+        0x1100..=0x115F
+        | 0x2E80..=0x303E
+        | 0x3041..=0x33FF
+        | 0x3400..=0x4DBF
+        | 0x4E00..=0x9FFF
+        | 0xA000..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE4F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F64F
+        | 0x1F900..=0x1F9FF
+        | 0x20000..=0x2FFFD
+        | 0x30000..=0x3FFFD => 2,
+        _ => 1,
+    }
 }
 
 fn pad(text: &str, width: usize, right: bool) -> String {
-    let fill = " ".repeat(width.saturating_sub(chars(text)));
+    let fill = " ".repeat(width.saturating_sub(columns_of(text)));
     if right {
         format!("{fill}{text}")
     } else {
@@ -194,10 +220,10 @@ impl ResultBlock {
                 if !title.is_empty() {
                     lines.push(title.clone());
                 }
-                let mut widths: Vec<usize> = columns.iter().map(|c| chars(&c.name)).collect();
+                let mut widths: Vec<usize> = columns.iter().map(|c| columns_of(&c.name)).collect();
                 for row in rows {
                     for (i, cell) in row.iter().enumerate().take(widths.len()) {
-                        widths[i] = widths[i].max(chars(cell));
+                        widths[i] = widths[i].max(columns_of(cell));
                     }
                 }
                 let line = |cells: Vec<&str>| {
@@ -324,5 +350,26 @@ mod tests {
             blocks[3].text_lines(),
             ["Ship it", "✓ write", "▸ test", "! deploy", "· tell"]
         );
+    }
+
+    #[test]
+    fn a_table_with_wide_characters_keeps_its_columns() {
+        // A CJK character takes two terminal columns: the pad counts columns, not characters.
+        let block: ResultBlock = serde_json::from_value(serde_json::json!({
+            "kind": "table",
+            "columns": [{ "name": "Task" }, { "name": "Status" }],
+            "rows": [["t1 读取与解析", "done"], ["t2 check", "doing"]]
+        }))
+        .unwrap();
+        assert_eq!(
+            block.text_lines(),
+            [
+                "Task           Status",
+                "t1 读取与解析  done",
+                "t2 check       doing"
+            ]
+        );
+        assert_eq!(columns_of("e\u{301}"), 1);
+        assert_eq!(columns_of("ｗ"), 2);
     }
 }

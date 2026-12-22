@@ -11,7 +11,7 @@ import {
   relativeSubpath,
 } from "./src/ade/historyGroups";
 import { ICON_NAMES, iconSvgUri } from "./src/ade/icons";
-import { checklistMark, fileLines, knownBlocks, tableLines } from "./src/ade/resultBlocks";
+import { checklistMark, fileLines, knownBlocks, tableLines, textColumns } from "./src/ade/resultBlocks";
 import { progressRows, progressSummary, statusMark } from "./src/ade/toolProgress";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
@@ -513,6 +513,21 @@ describe("Result blocks (ACP extension X15)", () => {
       "t2 check           failed    1500",
       "+3 more rows",
     ]);
+  });
+
+  test("a wide character takes two columns, as in zycode-protocol", () => {
+    expect(
+      tableLines({
+        kind: "table",
+        columns: [{ name: "Task" }, { name: "Status" }],
+        rows: [
+          ["t1 读取与解析", "done"],
+          ["t2 check", "doing"],
+        ],
+      }),
+    ).toEqual(["Task           Status", "t1 读取与解析  done", "t2 check       doing"]);
+    expect(textColumns("e\u0301")).toBe(1);
+    expect(textColumns("ｗ")).toBe(2);
   });
 
   test("a block of an unknown kind is left out", () => {

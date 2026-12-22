@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { blockTextLines, readBlocks } from "../src/core/tool-blocks.js";
+import { blockTextLines, readBlocks, textColumns } from "../src/core/tool-blocks.js";
 
 // The expected lines are the ones of `ResultBlock::text_lines` in crates/zycode-protocol/src/blocks.rs
 // (test `facts_and_a_table_as_text_lines`): the frontends show the same blocks.
@@ -69,5 +69,24 @@ describe("result blocks (ACP extension X15)", () => {
     expect(readBlocks(undefined)).toBeUndefined();
     expect(readBlocks({ "pi/blocks": "not a list" })).toBeUndefined();
     expect(readBlocks({ "pi/blocks": [] })).toEqual([]);
+  });
+
+  it("counts a wide character as two columns, as zycode-protocol does", () => {
+    const [table] =
+      readBlocks({
+        "pi/blocks": [
+          {
+            kind: "table",
+            columns: [{ name: "Task" }, { name: "Status" }],
+            rows: [
+              ["t1 读取与解析", "done"],
+              ["t2 check", "doing"],
+            ],
+          },
+        ],
+      }) ?? [];
+    expect(table && blockTextLines(table)).toEqual(["Task           Status", "t1 读取与解析  done", "t2 check       doing"]);
+    expect(textColumns("e\u0301")).toBe(1);
+    expect(textColumns("ｗ")).toBe(2);
   });
 });
