@@ -766,7 +766,7 @@ flowchart LR
 
 #### Phase 4：远程 E2EE Relay 与同一 NSH 工程移动端 App（iOS / Android）
 
-- **状态**（2026-12-22）：交付 3 的本机部分（`zypi attach`）已在 1.8.0 发布。交付 1 与交付 2 没有代码。执行计划是草稿：[`2026-12-22-phase4-remote-and-mobile-plan.md`](2026-12-22-phase4-remote-and-mobile-plan.md)，协议设计也是草稿：[`2026-12-22-phase4-remote-protocol-design.md`](2026-12-22-phase4-remote-protocol-design.md)。已定，做手机 App；已定，直连与中继共用一个 Noise 通道，监听口不做 TLS；已定，安全审计最简化，以后有需要再专门加固（用户，2026-12-22）。还有 4 个问题待用户决定（计划 §2 的 Q2、Q4、Q5、Q7）。
+- **状态**（2026-12-22）：交付 3 的本机部分（`zypi attach`）已在 1.8.0 发布。交付 1 与交付 2 没有代码。执行计划是草稿：[`2026-12-22-phase4-remote-and-mobile-plan.md`](2026-12-22-phase4-remote-and-mobile-plan.md)，协议设计也是草稿：[`2026-12-22-phase4-remote-protocol-design.md`](2026-12-22-phase4-remote-protocol-design.md)。已定，做手机 App；已定，直连与中继共用一个 Noise 通道，监听口不做 TLS；已定，安全审计最简化，以后有需要再专门加固；已定，先做 Android；已定，加入 `zypi attach --remote`（用户，2026-12-22）。还有 2 个问题待用户决定（计划 §2 的 Q4、Q5）。
 - **更正**（2026-12-22）：NSH 0.10.1 的 `camera` 只拍照，不扫码；在查过的 5 个 NSH crate 的源码里，没有生物识别与密钥存储的接口；Android 的推送要 App 自己接 FCM。下面交付 2 的写法按计划的 §1.2 处理。§3.3.3 与交付 1 的 "`wss://`"、"Direct WSS" 改为 TCP 上的 Noise 通道；"Ed25519 设备公钥"改为 X25519（Noise 用它）。
 - **核心交付**：
   1. **`zycode-daemon` 远程传输与推送**：Direct WSS（LAN / Tailscale / WireGuard）+ 零知识 E2EE Relay（Noise/X25519 + ChaCha20-Poly1305）+ APNs/FCM 脱敏推送网关。
