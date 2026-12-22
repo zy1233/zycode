@@ -165,7 +165,7 @@ App 要做（Q1）。这个 Spike 决定怎样做，不决定做不做。它在�
 | 步 | 内容 | 退出条件 |
 |---|---|---|
 | F1 | 设备把推送 token 经加密通道交给 daemon；daemon 让中继发推送。APNs 与 FCM 的密钥只放在中继的 secret 里，所以推送要先部署中继。App 在前台时不发 | 没有审批时不发；同一个审批只发一次；撤销设备后不再发 |
-| F2 | Android：`PushProvider` 的 FCM 绑定。没有 Google Play 服务的设备收不到推送 | 真实设备在锁屏时收到 |
+| F2 | Android：`PushProvider` 的 FCM 绑定。测试用的手机有 Google Play 服务（用户，2026-12-22），所以可以用 FCM。没有这项服务的设备收不到推送 | 真实设备在锁屏时收到 |
 | F3 | iOS：APNs。iOS 版开始后再做。先确认 Worker 能连到 APNs（要求 HTTP/2，没有核实） | TestFlight 版本在锁屏时收到 |
 | F4 | 点推送后打开 App，`attach` 会话，显示完整内容，再确认 | 审批在别处已回答时，显示"已处理" |
 
