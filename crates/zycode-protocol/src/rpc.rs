@@ -16,7 +16,7 @@ use serde_json::Value;
 ///   client cannot read it, and [`crate::protocol_versions_compatible`] refuses the pair.
 ///
 /// `tests/forward_compat.rs` records the events of the current version.
-pub const PROTOCOL_VERSION: &str = "0.2.0";
+pub const PROTOCOL_VERSION: &str = "0.2.1";
 
 /// JSON-RPC 2.0 version literal.
 pub const JSONRPC_VERSION: &str = "2.0";
@@ -77,6 +77,13 @@ pub mod methods {
     pub const SESSION_SET_MODEL: &str = "zycode/session/set_model";
 
     pub const APPROVAL_RESPOND: &str = "zycode/approval/respond";
+    /// The user's answer to a form question ([`crate::QuestionRespondRequest`]).
+    pub const QUESTION_RESPOND: &str = "zycode/question/respond";
+    /// The open form questions of one session ([`crate::QuestionListResponse`]), for a client
+    /// that attaches while a question waits.
+    pub const QUESTION_LIST: &str = "zycode/question/list";
+    /// What this connection can do ([`crate::ClientCapabilitiesRequest`]); added in 0.2.1.
+    pub const DAEMON_CAPABILITIES: &str = "zycode/daemon/capabilities";
 
     pub const WORKSPACE_REGISTER: &str = "zycode/workspace/register";
     pub const WORKSPACE_LIST: &str = "zycode/workspace/list";

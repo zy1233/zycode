@@ -5,6 +5,7 @@ pub mod blocks;
 pub mod daemon;
 pub mod home;
 pub mod progress;
+pub mod questions;
 pub mod rpc;
 pub mod snapshot;
 pub mod workspace;

@@ -191,6 +191,11 @@ struct HubInner {
     /// Requests the host sent to a client, by JSON-RPC id: the connection and the waiter.
     requests: HashMap<u64, (u64, oneshot::Sender<Result<Value, Value>>)>,
     next_request: u64,
+    /// Daemon session id → its bus, for the question count below.
+    buses: HashMap<String, Arc<crate::session_bus::SessionBus>>,
+    /// Daemon session id → the host's count as a client that shows form questions, while a
+    /// connection subscribes to the session's chat (`sync_question_clients`).
+    question_clients: HashMap<String, crate::session_bus::QuestionClientGuard>,
 }
 
 /// The AHP host: one per daemon.
@@ -487,9 +492,11 @@ impl AhpHub {
             "subscribe" => self.subscribe(conn_id, &params),
             "unsubscribe" => {
                 let channel = str_param(&params, "channel")?;
-                if let Some(c) = self.lock().conns.get_mut(&conn_id) {
+                let mut inner = self.lock();
+                if let Some(c) = inner.conns.get_mut(&conn_id) {
                     c.subscriptions.remove(channel);
                 }
+                sync_question_clients(&mut inner);
                 Ok(Value::Null)
             }
             "listSessions" => Ok(self.list_sessions()),
@@ -643,6 +650,7 @@ impl AhpHub {
             c.subscriptions = kept_set;
             c.hold_until_reply();
         }
+        sync_question_clients(&mut inner);
         tracing::info!(conn = conn_id, replay, "ahp: reconnect");
         Ok(result)
     }
@@ -664,6 +672,7 @@ impl AhpHub {
             c.subscriptions.insert(channel.to_owned());
             c.hold_until_reply();
         }
+        sync_question_clients(&mut inner);
         Ok(json!({ "snapshot": snap }))
     }
 
@@ -932,6 +941,8 @@ impl AhpHub {
         }
         inner.notified.remove(&session_id);
         inner.effects.remove(&session_id);
+        inner.buses.remove(&session_id);
+        inner.question_clients.remove(&session_id);
         for c in inner.conns.values_mut() {
             c.subscriptions
                 .retain(|s| inner_channel_alive(s, channel, &session_id));
@@ -1110,6 +1121,7 @@ impl AhpHub {
         let Some(conn) = inner.conns.remove(&conn_id) else {
             return;
         };
+        sync_question_clients(&mut inner);
         if conn.client_id.is_empty() || inner.conns.values().any(|c| c.client_id == conn.client_id)
         {
             return;
@@ -1288,6 +1300,13 @@ impl AhpHub {
                 self.start_next_queued(session_id);
                 None
             }
+            ClientEffect::Answer { request_id, result } => {
+                if let Some(bus) = daemon.get_session_bus(session_id).await {
+                    // `false`: another client answered first.
+                    let _ = bus.respond_question(&request_id, result).await;
+                }
+                None
+            }
             ClientEffect::Approve {
                 request_id,
                 decision,
@@ -1449,6 +1468,7 @@ impl AhpHub {
                 .insert(session_id.to_owned(), summary_changes(&summary));
             let meta = p.meta().clone();
             inner.sessions.insert(session_id.to_owned(), p);
+            inner.buses.insert(session_id.to_owned(), Arc::clone(&bus));
             let (effect_tx, effect_rx) = mpsc::unbounded_channel();
             inner.effects.insert(session_id.to_owned(), effect_tx);
             tokio::spawn(Arc::clone(self).run_effects(session_id.to_owned(), effect_rx));
@@ -1723,6 +1743,34 @@ fn next_envelope(
         server_seq: inner.server_seq,
         origin,
         rejection_reason,
+    }
+}
+
+/// The host shows a session's form questions (as `chat/inputRequested`) while a connection
+/// subscribes to the session's chat, so it counts as a question client then. With no such
+/// connection the agent hears that its question could not be shown, and does not wait for
+/// an answer that nobody can give.
+fn sync_question_clients(inner: &mut HubInner) {
+    let watched: HashSet<String> = inner
+        .sessions
+        .iter()
+        .filter(|(_, p)| {
+            inner
+                .conns
+                .values()
+                .any(|c| c.subscriptions.contains(p.chat_uri()))
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    inner.question_clients.retain(|id, _| watched.contains(id));
+    for id in watched {
+        if inner.question_clients.contains_key(&id) {
+            continue;
+        }
+        if let Some(bus) = inner.buses.get(&id) {
+            let guard = bus.question_client();
+            inner.question_clients.insert(id, guard);
+        }
     }
 }
 

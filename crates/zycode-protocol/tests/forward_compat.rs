@@ -159,7 +159,7 @@ fn a_new_patch_version_is_compatible_and_a_new_minor_version_is_not() {
 #[test]
 fn a_change_of_the_events_changes_the_protocol_version() {
     const RECORDED: (&str, &[&str]) = (
-        "0.2.0",
+        "0.2.1",
         &[
             "SessionStatusChanged",
             "SessionMetaUpdated",
@@ -173,6 +173,8 @@ fn a_change_of_the_events_changes_the_protocol_version() {
             "MessageCommitted",
             "ApprovalRequested",
             "ApprovalResolved",
+            "QuestionRequested",
+            "QuestionResolved",
             "SteerQueued",
             "SteerAnnounced",
             "SteerCleared",

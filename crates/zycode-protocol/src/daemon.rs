@@ -293,6 +293,39 @@ pub struct ApprovalRespondResponse {
     pub decision: String,
 }
 
+/// `zycode/daemon/capabilities` request: what the client of this connection can do. A daemon
+/// older than 0.2.1 answers "method not found"; the client goes on without the feature.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ClientCapabilitiesRequest {
+    /// The client shows the agent's form questions (`ask_user_question`) of the sessions that it
+    /// attaches to after this request, and answers them with `zycode/question/respond`.
+    #[serde(default)]
+    pub questions: bool,
+}
+
+/// `zycode/question/respond` request: the ACP result of the question (`{"action": "accept",
+/// "content": {...}}`, or `{"action": "cancel"}`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct QuestionRespondRequest {
+    pub session_id: String,
+    pub request_id: String,
+    pub result: serde_json::Value,
+}
+
+/// `zycode/question/respond` response: `claimed` is false when the question was answered or
+/// closed already.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QuestionRespondResponse {
+    pub claimed: bool,
+    pub request_id: String,
+}
+
+/// `zycode/question/list` response: the open questions of the session, oldest first.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct QuestionListResponse {
+    pub questions: Vec<crate::PendingQuestion>,
+}
+
 /// `zycode/workspace/revert` request (trust-gated).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct WorkspaceRevertRequest {
