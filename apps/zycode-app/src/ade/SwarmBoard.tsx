@@ -8,11 +8,15 @@ import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
 import {
+  buildActorTranscript,
   buildSwarmFeed,
   buildWorkerDetail,
   computeDependencyChain,
   filterSwarmFeed,
+  formatCostUsd,
+  matchSwarmApprovals,
   type SwarmDependencyRole,
+  type SwarmMatchedApprovals,
   type SwarmRunView,
   type SwarmTaskStatus,
   type SwarmTaskView,
@@ -22,6 +26,7 @@ import {
   actorBadgeClasses,
   activityKindClass,
   feedKindClass,
+  InlineApprovalCard,
   LiveElapsedText,
   LivePulseDot,
   progressSummaryText,
@@ -29,6 +34,7 @@ import {
   runStatusDot,
   runStatusTextClass,
   segmentClass,
+  SubagentTranscriptView,
   taskStatusTextClass,
   verifierBadgeClass,
   verifierTextClass,
@@ -159,6 +165,7 @@ function TaskCard(props: {
   task: SwarmTaskView;
   selected: () => boolean;
   getDepRole: () => SwarmDependencyRole;
+  pendingApprovalCount?: number;
   showStatusPill?: boolean;
   onPress: () => void;
   onHoverStart: () => void;
@@ -167,11 +174,15 @@ function TaskCard(props: {
   const { task } = props;
   const loc = currentLocaleTag();
   const wTone = task.worker ? actorBadgeClasses(task.worker) : null;
+  const hasApproval = () => (props.pendingApprovalCount ?? 0) > 0;
 
   const cardClass = () => {
     const role = props.getDepRole();
     if (role === "selected" || props.selected()) {
       return "w-full min-w-0 overflow-hidden items-start rounded-lg border border-primary bg-card p-2.5 gap-1.5 focus-visible:ring-2 focus-visible:ring-ring";
+    }
+    if (hasApproval()) {
+      return "w-full min-w-0 overflow-hidden items-start rounded-lg border border-warn bg-warn/10 p-2.5 gap-1.5 hover:bg-warn/15 focus-visible:ring-2 focus-visible:ring-ring";
     }
     if (role === "upstream") {
       return "w-full min-w-0 overflow-hidden items-start rounded-lg border border-warn bg-card p-2.5 gap-1.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring";
@@ -197,6 +208,16 @@ function TaskCard(props: {
       <View class="w-full min-w-0 flex-row flex-wrap items-center justify-between gap-1">
         <View class="min-w-0 flex-row flex-wrap items-center gap-1">
           <Text class="shrink-0 font-mono text-xs font-semibold text-foreground">{task.id}</Text>
+          {hasApproval() ? (
+            <View
+              testID={`swarm-task-approval-${task.id}`}
+              class="shrink-0 rounded bg-warn/20 px-1.5 py-0.5"
+            >
+              <Text class="text-xs font-semibold text-warn">
+                {t("swarm.approval.badge", { count: props.pendingApprovalCount ?? 0 })}
+              </Text>
+            </View>
+          ) : null}
           {task.origin !== "plan" ? (
             <View class="shrink-0 rounded bg-secondary px-1.5 py-0.5">
               <Text class="text-xs text-muted-foreground">
@@ -287,6 +308,7 @@ function KanbanColumn(props: {
   tasks: SwarmTaskView[];
   selectedTaskId: () => string | null;
   getDepRole: (id: string) => SwarmDependencyRole;
+  getApprovalCount?: (id: string) => number;
   showStatusPill?: boolean;
   onSelectTask: (id: string) => void;
   onHoverTask: (id: string | null) => void;
@@ -317,6 +339,7 @@ function KanbanColumn(props: {
               task={task}
               selected={() => props.selectedTaskId() === task.id}
               getDepRole={() => props.getDepRole(task.id)}
+              pendingApprovalCount={props.getApprovalCount?.(task.id) ?? 0}
               showStatusPill={props.showStatusPill}
               onPress={() => props.onSelectTask(task.id)}
               onHoverStart={() => props.onHoverTask(task.id)}
@@ -330,7 +353,9 @@ function KanbanColumn(props: {
 }
 
 function SwarmInspectorPanel(props: {
+  store: AdeStore;
   run: () => SwarmRunView;
+  approvals: () => SwarmMatchedApprovals;
   target: () => Exclude<InspectorTarget, null>;
   docked: boolean;
   onClose: () => void;
@@ -372,6 +397,7 @@ function SwarmInspectorPanel(props: {
         {(() => {
           const run = props.run();
           const tgt = props.target();
+          const matched = props.approvals();
 
           if (tgt.kind === "task") {
             const selectedTask = run.tasks.find((tk) => tk.id === tgt.taskId) ?? null;
@@ -385,6 +411,11 @@ function SwarmInspectorPanel(props: {
             const chain = computeDependencyChain(run.tasks, selectedTask.id);
             const taskById = new Map(run.tasks.map((tk) => [tk.id, tk]));
             const wTone = selectedTask.worker ? actorBadgeClasses(selectedTask.worker) : null;
+            const taskApprovals = matched.byTaskId[selectedTask.id] ?? [];
+            const taskTranscript = () =>
+              selectedTask.worker
+                ? buildActorTranscript(run.subagentEvents, selectedTask.worker, selectedTask.id)
+                : [];
 
             return (
               <View testID="swarm-task-inspector" class="w-full min-w-0 gap-3">
@@ -437,6 +468,22 @@ function SwarmInspectorPanel(props: {
                     </Text>
                   ) : null}
                 </View>
+
+                {taskApprovals.map((ap) => (
+                  <InlineApprovalCard
+                    testID={`swarm-task-inline-approval-${ap.request_id}`}
+                    approval={ap}
+                    onRespond={(decision) =>
+                      void props.store.respondApproval(
+                        ap.session_id,
+                        ap.request_id,
+                        ap.tool_name,
+                        decision,
+                      )
+                    }
+                    onInspectAll={() => props.store.activeTab.set("approvals")}
+                  />
+                ))}
 
                 {selectedTask.dependsOn.length > 0 ? (
                   <View class="w-full min-w-0 gap-1">
@@ -548,6 +595,18 @@ function SwarmInspectorPanel(props: {
                       />
                     </View>
                   </View>
+                ) : null}
+
+                {selectedTask.worker ? (
+                  <View class="w-full min-w-0 gap-1.5">
+                    <Text class="text-xs font-semibold text-muted-foreground">
+                      {t("swarm.transcript.heading")}
+                    </Text>
+                    <SubagentTranscriptView
+                      testID="swarm-task-transcript"
+                      blocks={taskTranscript}
+                    />
+                  </View>
                 ) : !selectedTask.prompt && !selectedTask.summary && !selectedTask.lastAction ? (
                   <Text class="text-xs text-muted-foreground">
                     {t("swarm.inspector.noDetails")}
@@ -567,6 +626,9 @@ function SwarmInspectorPanel(props: {
               );
             }
             const tone = actorBadgeClasses(detail.worker.name);
+            const workerApprovals = matched.byActor[detail.worker.name] ?? [];
+            const shownTokens = detail.worker.liveTokens ?? detail.totalTokens;
+            const shownCost = formatCostUsd(detail.worker.liveCost);
             return (
               <View testID="swarm-worker-inspector" class="w-full min-w-0 gap-3">
                 <View class="flex-row flex-wrap items-center justify-between gap-2">
@@ -594,13 +656,37 @@ function SwarmInspectorPanel(props: {
                   </Text>
                 </View>
 
-                {detail.totalTokens !== null ? (
-                  <Text class="font-mono text-xs text-muted-foreground">
-                    {t("swarm.overview.tokensMeta", {
-                      tokens: detail.totalTokens.toLocaleString(loc),
-                    })}
-                  </Text>
+                {shownTokens !== null || shownCost !== null ? (
+                  <View class="flex-row flex-wrap items-center gap-2">
+                    {shownTokens !== null ? (
+                      <Text class="font-mono text-xs text-muted-foreground">
+                        {t("swarm.overview.tokensMeta", {
+                          tokens: shownTokens.toLocaleString(loc),
+                        })}
+                      </Text>
+                    ) : null}
+                    {shownCost ? (
+                      <Text class="font-mono text-xs text-muted-foreground">{shownCost}</Text>
+                    ) : null}
+                  </View>
                 ) : null}
+
+                {workerApprovals.map((ap) => (
+                  <InlineApprovalCard
+                    testID={`swarm-worker-inline-approval-${ap.request_id}`}
+                    approval={ap}
+                    onRespond={(decision) =>
+                      void props.store.respondApproval(
+                        ap.session_id,
+                        ap.request_id,
+                        ap.tool_name,
+                        decision,
+                      )
+                    }
+                    onJumpTask={(id) => props.onSelectTask(id)}
+                    onInspectAll={() => props.store.activeTab.set("approvals")}
+                  />
+                ))}
 
                 {detail.worker.currentTaskId ? (
                   <Button
@@ -626,6 +712,16 @@ function SwarmInspectorPanel(props: {
                     </Text>
                   </View>
                 ) : null}
+
+                <View class="w-full min-w-0 gap-1.5">
+                  <Text class="text-xs font-semibold text-muted-foreground">
+                    {t("swarm.transcript.heading")}
+                  </Text>
+                  <SubagentTranscriptView
+                    testID="swarm-worker-transcript"
+                    blocks={() => buildActorTranscript(run.subagentEvents, detail.worker.name)}
+                  />
+                </View>
 
                 <View class="w-full min-w-0 gap-1.5">
                   <Text class="text-xs font-semibold text-muted-foreground">
@@ -693,6 +789,8 @@ function SwarmInspectorPanel(props: {
           }
 
           const verifierActivity = run.activity.filter((a) => a.actor === "verifier");
+          const verifierApprovals = matched.byActor.verifier ?? [];
+          const verifierCost = formatCostUsd(run.verifier.liveCost);
           return (
             <View testID="swarm-verifier-inspector" class="w-full min-w-0 gap-3">
               <View class="flex-row flex-wrap items-center gap-2">
@@ -706,7 +804,33 @@ function SwarmInspectorPanel(props: {
                     {t("swarm.verifier.rounds", { count: run.verifier.rounds })}
                   </Text>
                 ) : null}
+                {run.verifier.liveTokens !== null ? (
+                  <Text class="font-mono text-xs text-muted-foreground">
+                    {t("swarm.overview.tokensMeta", {
+                      tokens: run.verifier.liveTokens.toLocaleString(loc),
+                    })}
+                  </Text>
+                ) : null}
+                {verifierCost ? (
+                  <Text class="font-mono text-xs text-muted-foreground">{verifierCost}</Text>
+                ) : null}
               </View>
+
+              {verifierApprovals.map((ap) => (
+                <InlineApprovalCard
+                  testID={`swarm-verifier-inline-approval-${ap.request_id}`}
+                  approval={ap}
+                  onRespond={(decision) =>
+                    void props.store.respondApproval(
+                      ap.session_id,
+                      ap.request_id,
+                      ap.tool_name,
+                      decision,
+                    )
+                  }
+                  onInspectAll={() => props.store.activeTab.set("approvals")}
+                />
+              ))}
 
               {run.verifier.lastAction ? (
                 <View class="w-full min-w-0 gap-1 rounded-lg border border-primary/30 bg-background p-2.5">
@@ -718,6 +842,16 @@ function SwarmInspectorPanel(props: {
                   </Text>
                 </View>
               ) : null}
+
+              <View class="w-full min-w-0 gap-1.5">
+                <Text class="text-xs font-semibold text-muted-foreground">
+                  {t("swarm.transcript.heading")}
+                </Text>
+                <SubagentTranscriptView
+                  testID="swarm-verifier-transcript"
+                  blocks={() => buildActorTranscript(run.subagentEvents, "verifier")}
+                />
+              </View>
 
               {run.verifier.instructions ? (
                 <View class="w-full min-w-0 gap-1">
@@ -1063,6 +1197,9 @@ export function SwarmBoard(props: { store: AdeStore }) {
                     );
                     const pendingApprovals =
                       store.snapshots()[run.sessionId]?.pending_approvals ?? [];
+                    const matchedApprovals = matchSwarmApprovals(pendingApprovals, run);
+                    const getApprovalCount = (taskId: string) =>
+                      matchedApprovals.byTaskId[taskId]?.length ?? 0;
                     const activeWorkersCount = run.workers.filter(
                       (w) => w.state === "working",
                     ).length;
@@ -1086,10 +1223,13 @@ export function SwarmBoard(props: { store: AdeStore }) {
                     return (
                       <>
                         {/* Inline Pending Approval Banner for this Swarm's Session */}
-                        {pendingApprovals.length > 0
+                        {matchedApprovals.relevant.length > 0
                           ? (() => {
-                              const ap = pendingApprovals[0];
+                              const ap = matchedApprovals.relevant[0];
                               const isTrust = isProjectTrustApproval(ap);
+                              const apActor = ap.origin?.actor ?? null;
+                              const apTask = ap.origin?.taskId ?? null;
+                              const apTone = apActor ? actorBadgeClasses(apActor) : null;
                               return (
                                 <View
                                   testID="swarm-approval-banner"
@@ -1097,9 +1237,45 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                   accessibilityLiveRegion="assertive"
                                   class="w-full min-w-0 overflow-hidden rounded-xl border border-primary/50 bg-card p-3.5 gap-2"
                                 >
+                                  {apActor || apTask ? (
+                                    <View class="flex-row flex-wrap items-center gap-1.5">
+                                      {apActor && apTone ? (
+                                        <Button
+                                          testID="swarm-approval-origin-actor"
+                                          onPress={() =>
+                                            inspectorTarget.set(
+                                              apActor === "verifier"
+                                                ? { kind: "verifier" }
+                                                : { kind: "worker", workerName: apActor },
+                                            )
+                                          }
+                                          class={`min-h-5 rounded border px-1.5 py-0.5 hover:opacity-90 ${apTone.pillClass}`}
+                                        >
+                                          <Text
+                                            class={`font-mono text-xs font-semibold ${apTone.textClass}`}
+                                          >
+                                            {`@${apActor}`}
+                                          </Text>
+                                        </Button>
+                                      ) : null}
+                                      {apTask ? (
+                                        <Button
+                                          testID="swarm-approval-origin-task"
+                                          onPress={() =>
+                                            inspectorTarget.set({ kind: "task", taskId: apTask })
+                                          }
+                                          class="min-h-5 rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent"
+                                        >
+                                          <Text class="font-mono text-xs font-medium text-primary">
+                                            {apTask}
+                                          </Text>
+                                        </Button>
+                                      ) : null}
+                                    </View>
+                                  ) : null}
                                   <Text class="w-full min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
                                     {t("chat.pendingApproval", {
-                                      count: pendingApprovals.length,
+                                      count: matchedApprovals.relevant.length,
                                       tool: ap.tool_name,
                                       summary: ap.summary,
                                     })}
@@ -1215,10 +1391,21 @@ export function SwarmBoard(props: { store: AdeStore }) {
                               />
                             </View>
                             {run.totalTokens !== null ? (
-                              <Text class="shrink-0 font-mono text-xs text-muted-foreground">
+                              <Text
+                                testID="swarm-total-tokens"
+                                class="shrink-0 font-mono text-xs text-muted-foreground"
+                              >
                                 {t("swarm.overview.tokensMeta", {
                                   tokens: run.totalTokens.toLocaleString(loc),
                                 })}
+                              </Text>
+                            ) : null}
+                            {formatCostUsd(run.totalCost) ? (
+                              <Text
+                                testID="swarm-total-cost"
+                                class="shrink-0 font-mono text-xs text-muted-foreground"
+                              >
+                                {formatCostUsd(run.totalCost)!}
                               </Text>
                             ) : null}
                             {run.verifier.rounds !== null ? (
@@ -1268,6 +1455,7 @@ export function SwarmBoard(props: { store: AdeStore }) {
                           <View class="w-full min-w-0 flex-row flex-wrap gap-2">
                             {run.workers.map((w) => {
                               const tone = actorBadgeClasses(w.name);
+                              const apCount = matchedApprovals.byActor[w.name]?.length ?? 0;
                               const isSelected = () => {
                                 const tgt = inspectorTarget();
                                 return tgt?.kind === "worker" && tgt.workerName === w.name;
@@ -1280,9 +1468,11 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                   class={
                                     isSelected()
                                       ? `min-w-40 max-w-64 overflow-hidden items-start rounded-lg border bg-card px-3 py-2 gap-0.5 focus-visible:ring-2 focus-visible:ring-ring ${tone.activePillClass}`
-                                      : w.state === "working"
-                                        ? "min-w-40 max-w-64 overflow-hidden items-start rounded-lg border border-primary/50 bg-card px-3 py-2 gap-0.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-                                        : "min-w-36 max-w-60 overflow-hidden items-start rounded-lg border border-border bg-card px-3 py-2 gap-0.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+                                      : apCount > 0
+                                        ? "min-w-40 max-w-64 overflow-hidden items-start rounded-lg border border-warn bg-warn/10 px-3 py-2 gap-0.5 hover:bg-warn/15 focus-visible:ring-2 focus-visible:ring-ring"
+                                        : w.state === "working"
+                                          ? "min-w-40 max-w-64 overflow-hidden items-start rounded-lg border border-primary/50 bg-card px-3 py-2 gap-0.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+                                          : "min-w-36 max-w-60 overflow-hidden items-start rounded-lg border border-border bg-card px-3 py-2 gap-0.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
                                   }
                                 >
                                   <View class="w-full min-w-0 flex-row items-center justify-between gap-2">
@@ -1301,6 +1491,16 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                       <Text class="text-xs text-muted-foreground">
                                         {t(`swarm.workers.${w.state}`)}
                                       </Text>
+                                      {apCount > 0 ? (
+                                        <View
+                                          testID={`swarm-worker-approval-${w.name}`}
+                                          class="shrink-0 rounded bg-warn/20 px-1 py-0.5"
+                                        >
+                                          <Text class="font-mono text-xs font-semibold text-warn">
+                                            {`${apCount}`}
+                                          </Text>
+                                        </View>
+                                      ) : null}
                                     </View>
                                     {w.completedCount > 0 || w.failedCount > 0 ? (
                                       <Text class="shrink-0 font-mono text-xs text-muted-foreground">
@@ -1321,46 +1521,81 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                       {`▸ ${w.lastAction}`}
                                     </Text>
                                   ) : null}
+                                  {w.liveTokens !== null ? (
+                                    <Text class="font-mono text-xs text-muted-foreground">
+                                      {t("swarm.overview.tokensMeta", {
+                                        tokens: w.liveTokens.toLocaleString(loc),
+                                      })}
+                                    </Text>
+                                  ) : null}
                                 </Button>
                               );
                             })}
 
                             {/* Verifier Card */}
-                            <Button
-                              testID="swarm-worker-verifier"
-                              selected={inspectorTarget()?.kind === "verifier"}
-                              onPress={toggleVerifier}
-                              class={
-                                inspectorTarget()?.kind === "verifier"
-                                  ? `min-w-40 max-w-64 overflow-hidden items-start rounded-lg border bg-card px-3 py-2 gap-0.5 focus-visible:ring-2 focus-visible:ring-ring ${actorBadgeClasses("verifier").activePillClass}`
-                                  : run.verifier.state === "running"
-                                    ? "min-w-40 max-w-64 overflow-hidden items-start rounded-lg border border-primary/50 bg-card px-3 py-2 gap-0.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-                                    : "min-w-36 max-w-60 overflow-hidden items-start rounded-lg border border-border bg-card px-3 py-2 gap-0.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
-                              }
-                            >
-                              <View class="w-full min-w-0 flex-row items-center justify-between gap-2">
-                                <View class="flex-row items-center gap-1.5 min-w-0">
-                                  <AppIcon name="shield-check" size={12} class="tint-foreground" />
-                                  <Text
-                                    class={`text-xs font-semibold ${actorBadgeClasses("verifier").textClass}`}
-                                  >
-                                    {t("swarm.verifier.label")}
-                                  </Text>
-                                </View>
-                                <Text class={verifierTextClass(run.verifier.state)}>
-                                  {t(`swarm.verifier.${run.verifier.state}`)}
-                                </Text>
-                              </View>
-                              {run.verifier.lastAction ? (
-                                <Text class="w-full min-w-0 line-clamp-1 font-mono text-xs text-primary">
-                                  {`▸ ${run.verifier.lastAction}`}
-                                </Text>
-                              ) : run.verifier.rounds !== null ? (
-                                <Text class="w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">
-                                  {t("swarm.verifier.rounds", { count: run.verifier.rounds })}
-                                </Text>
-                              ) : null}
-                            </Button>
+                            {(() => {
+                              const verifierApCount = matchedApprovals.byActor.verifier?.length ?? 0;
+                              return (
+                                <Button
+                                  testID="swarm-worker-verifier"
+                                  selected={inspectorTarget()?.kind === "verifier"}
+                                  onPress={toggleVerifier}
+                                  class={
+                                    inspectorTarget()?.kind === "verifier"
+                                      ? `min-w-40 max-w-64 overflow-hidden items-start rounded-lg border bg-card px-3 py-2 gap-0.5 focus-visible:ring-2 focus-visible:ring-ring ${actorBadgeClasses("verifier").activePillClass}`
+                                      : verifierApCount > 0
+                                        ? "min-w-40 max-w-64 overflow-hidden items-start rounded-lg border border-warn bg-warn/10 px-3 py-2 gap-0.5 hover:bg-warn/15 focus-visible:ring-2 focus-visible:ring-ring"
+                                        : run.verifier.state === "running"
+                                          ? "min-w-40 max-w-64 overflow-hidden items-start rounded-lg border border-primary/50 bg-card px-3 py-2 gap-0.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+                                          : "min-w-36 max-w-60 overflow-hidden items-start rounded-lg border border-border bg-card px-3 py-2 gap-0.5 hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring"
+                                  }
+                                >
+                                  <View class="w-full min-w-0 flex-row items-center justify-between gap-2">
+                                    <View class="flex-row items-center gap-1.5 min-w-0">
+                                      <AppIcon
+                                        name="shield-check"
+                                        size={12}
+                                        class="tint-foreground"
+                                      />
+                                      <Text
+                                        class={`text-xs font-semibold ${actorBadgeClasses("verifier").textClass}`}
+                                      >
+                                        {t("swarm.verifier.label")}
+                                      </Text>
+                                      {verifierApCount > 0 ? (
+                                        <View
+                                          testID="swarm-worker-approval-verifier"
+                                          class="shrink-0 rounded bg-warn/20 px-1 py-0.5"
+                                        >
+                                          <Text class="font-mono text-xs font-semibold text-warn">
+                                            {`${verifierApCount}`}
+                                          </Text>
+                                        </View>
+                                      ) : null}
+                                    </View>
+                                    <Text class={verifierTextClass(run.verifier.state)}>
+                                      {t(`swarm.verifier.${run.verifier.state}`)}
+                                    </Text>
+                                  </View>
+                                  {run.verifier.lastAction ? (
+                                    <Text class="w-full min-w-0 line-clamp-1 font-mono text-xs text-primary">
+                                      {`▸ ${run.verifier.lastAction}`}
+                                    </Text>
+                                  ) : run.verifier.rounds !== null ? (
+                                    <Text class="w-full min-w-0 line-clamp-1 text-xs text-muted-foreground">
+                                      {t("swarm.verifier.rounds", { count: run.verifier.rounds })}
+                                    </Text>
+                                  ) : null}
+                                  {run.verifier.liveTokens !== null ? (
+                                    <Text class="font-mono text-xs text-muted-foreground">
+                                      {t("swarm.overview.tokensMeta", {
+                                        tokens: run.verifier.liveTokens.toLocaleString(loc),
+                                      })}
+                                    </Text>
+                                  ) : null}
+                                </Button>
+                              );
+                            })()}
                           </View>
                         </View>
 
@@ -1474,6 +1709,7 @@ export function SwarmBoard(props: { store: AdeStore }) {
                             tasks={todoTasks}
                             selectedTaskId={selectedTaskId}
                             getDepRole={getDepRole}
+                            getApprovalCount={getApprovalCount}
                             onSelectTask={toggleTask}
                             onHoverTask={(id) => hoveredTaskId.set(id)}
                           />
@@ -1484,6 +1720,7 @@ export function SwarmBoard(props: { store: AdeStore }) {
                             tasks={doingTasks}
                             selectedTaskId={selectedTaskId}
                             getDepRole={getDepRole}
+                            getApprovalCount={getApprovalCount}
                             onSelectTask={toggleTask}
                             onHoverTask={(id) => hoveredTaskId.set(id)}
                           />
@@ -1494,6 +1731,7 @@ export function SwarmBoard(props: { store: AdeStore }) {
                             tasks={doneTasks}
                             selectedTaskId={selectedTaskId}
                             getDepRole={getDepRole}
+                            getApprovalCount={getApprovalCount}
                             onSelectTask={toggleTask}
                             onHoverTask={(id) => hoveredTaskId.set(id)}
                           />
@@ -1505,6 +1743,7 @@ export function SwarmBoard(props: { store: AdeStore }) {
                               tasks={issuesTasks}
                               selectedTaskId={selectedTaskId}
                               getDepRole={getDepRole}
+                              getApprovalCount={getApprovalCount}
                               showStatusPill
                               onSelectTask={toggleTask}
                               onHoverTask={(id) => hoveredTaskId.set(id)}
@@ -1516,7 +1755,15 @@ export function SwarmBoard(props: { store: AdeStore }) {
                         <If when={!isWide() && inspectorTarget() !== null}>
                           {() => (
                             <SwarmInspectorPanel
+                              store={store}
                               run={() => activeRun()!}
+                              approvals={() =>
+                                matchSwarmApprovals(
+                                  store.snapshots()[activeRun()!.sessionId]?.pending_approvals ??
+                                    [],
+                                  activeRun()!,
+                                )
+                              }
                               target={() => inspectorTarget()!}
                               docked={false}
                               onClose={() => inspectorTarget.set(null)}
@@ -1905,7 +2152,14 @@ export function SwarmBoard(props: { store: AdeStore }) {
               <If when={isWide() && inspectorTarget() !== null}>
                 {() => (
                   <SwarmInspectorPanel
+                    store={store}
                     run={() => activeRun()!}
+                    approvals={() =>
+                      matchSwarmApprovals(
+                        store.snapshots()[activeRun()!.sessionId]?.pending_approvals ?? [],
+                        activeRun()!,
+                      )
+                    }
                     target={() => inspectorTarget()!}
                     docked
                     onClose={() => inspectorTarget.set(null)}

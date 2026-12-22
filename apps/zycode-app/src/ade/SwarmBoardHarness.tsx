@@ -76,6 +76,23 @@ function makeLiveSwarmRecord(): ToolCallRecord {
       "verifier start (round 0)",
       "verifier bash pytest tests/auth -q",
     ],
+    subagent_events: [
+      { seq: 1, actor: "w1", taskId: "t1", kind: "status", state: "started", detail: "Design auth types" },
+      { seq: 2, actor: "w1", taskId: "t1", kind: "thought_delta", text: "Need typed TokenPayload and Claims." },
+      { seq: 3, actor: "w1", taskId: "t1", kind: "text_delta", text: "Created auth type definitions." },
+      { seq: 4, actor: "w1", taskId: "t1", kind: "usage", input: 400, output: 100, totalTokens: 500, costTotal: 0.0012 },
+      { seq: 5, actor: "w1", taskId: "t1", kind: "status", state: "done" },
+      { seq: 6, actor: "w2", taskId: "t2", kind: "status", state: "started", detail: "Implement token service" },
+      { seq: 7, actor: "w2", taskId: "t2", kind: "thought_delta", text: "Checking expiry skew handling." },
+      { seq: 8, actor: "w2", taskId: "t2", kind: "tool_start", toolCallId: "tc-w2-1", toolName: "bash", summary: "bash pytest tests/auth/test_tokens.py -q" },
+      { seq: 9, actor: "w2", taskId: "t2", kind: "tool_end", toolCallId: "tc-w2-1", toolName: "bash", isError: false, output: "12 passed in 0.4s" },
+      { seq: 10, actor: "w2", taskId: "t2", kind: "text_delta", text: "Implementing JWT helpers now." },
+      { seq: 11, actor: "w2", taskId: "t2", kind: "usage", input: 1200, output: 300, totalTokens: 1500, costTotal: 0.0042 },
+      { seq: 12, actor: "verifier", kind: "status", state: "verifier_start", detail: "round 0" },
+      { seq: 13, actor: "verifier", kind: "thought_delta", text: "Verifying auth test suite." },
+      { seq: 14, actor: "verifier", kind: "tool_start", toolCallId: "tc-v-1", toolName: "bash", summary: "bash pytest tests/auth -q" },
+      { seq: 15, actor: "verifier", kind: "usage", input: 250, output: 50, totalTokens: 300, costTotal: 0.0008 },
+    ],
   };
 }
 
@@ -182,6 +199,12 @@ function makeSnapshot(liveRecord: ToolCallRecord, doneRecord?: ToolCallRecord): 
               payload: { command: "pytest tests/auth -q" },
               requested_at_ms: 1_500,
               seq: 9,
+              origin: {
+                kind: "subagent",
+                actor: "w2",
+                taskId: "t2",
+                parentToolCallId: liveRecord.tool_call_id,
+              },
             },
           ]
         : [],

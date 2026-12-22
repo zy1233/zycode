@@ -2,8 +2,10 @@
 // Live timers and pulse indicators stay isolated inside small leaf components so ticks
 // never remount inputs or re-evaluate parent Kanban/chat trees.
 
-import { effect, signal, Text } from "nsh";
+import { effect, Scroll, signal, Text, View } from "nsh";
+import { Button, TextView } from "nsh/base";
 import { t } from "./i18n";
+import { AppIcon } from "./icons";
 import {
   actorToneIndex,
   formatLiveElapsedMs,
@@ -12,9 +14,11 @@ import {
   type SwarmRunStatus,
   type SwarmRunView,
   type SwarmTaskStatus,
+  type SwarmTranscriptBlock,
   type SwarmVerifierState,
   type SwarmWorkerView,
 } from "./swarmBoard";
+import type { PendingApproval } from "./types";
 
 export interface ActorBadgeStyle {
   pillClass: string;
@@ -313,5 +317,251 @@ export function LivePulseDot(props: {
     >
       {props.glyph}
     </Text>
+  );
+}
+
+function isTrustApproval(ap: PendingApproval): boolean {
+  return ap.kind === "project_trust" || ap.tool_name === "project_trust";
+}
+
+/** Attributed inline HITL approval card used inside Swarm inspectors and panels. */
+export function InlineApprovalCard(props: {
+  testID: string;
+  approval: PendingApproval;
+  onRespond: (decision: "allow_once" | "allow_always" | "reject") => void;
+  onJumpActor?: (actor: string) => void;
+  onJumpTask?: (taskId: string) => void;
+  onInspectAll?: () => void;
+}) {
+  const ap = props.approval;
+  const isTrust = isTrustApproval(ap);
+  const actor = ap.origin?.actor ?? null;
+  const taskId = ap.origin?.taskId ?? null;
+  const actorTone = actor ? actorBadgeClasses(actor) : null;
+
+  return (
+    <View
+      testID={props.testID}
+      role="alert"
+      class="w-full min-w-0 overflow-hidden rounded-lg border border-warn/60 bg-warn/10 p-2.5 gap-2"
+    >
+      <View class="w-full min-w-0 flex-row flex-wrap items-center gap-1.5">
+        <Text class="shrink-0 font-mono text-xs font-semibold text-warn">{ap.tool_name}</Text>
+        {actor && actorTone ? (
+          props.onJumpActor ? (
+            <Button
+              testID={`${props.testID}-actor`}
+              onPress={() => props.onJumpActor!(actor)}
+              class={`min-h-5 rounded border px-1.5 py-0.5 hover:opacity-90 ${actorTone.pillClass}`}
+            >
+              <Text class={`font-mono text-xs font-semibold ${actorTone.textClass}`}>
+                {`@${actor}`}
+              </Text>
+            </Button>
+          ) : (
+            <View class={`shrink-0 rounded border px-1.5 py-0.5 ${actorTone.pillClass}`}>
+              <Text class={`font-mono text-xs font-semibold ${actorTone.textClass}`}>
+                {`@${actor}`}
+              </Text>
+            </View>
+          )
+        ) : null}
+        {taskId ? (
+          props.onJumpTask ? (
+            <Button
+              testID={`${props.testID}-task`}
+              onPress={() => props.onJumpTask!(taskId)}
+              class="min-h-5 rounded border border-border bg-card px-1.5 py-0.5 hover:bg-accent"
+            >
+              <Text class="font-mono text-xs font-medium text-primary">{taskId}</Text>
+            </Button>
+          ) : (
+            <View class="shrink-0 rounded border border-border bg-card px-1.5 py-0.5">
+              <Text class="font-mono text-xs font-medium text-primary">{taskId}</Text>
+            </View>
+          )
+        ) : null}
+      </View>
+
+      <Text class="w-full min-w-0 text-xs text-foreground">{ap.summary}</Text>
+
+      <View class="flex-row flex-wrap gap-1.5">
+        <Button
+          testID={`${props.testID}-allow`}
+          onPress={() => props.onRespond(isTrust ? "allow_always" : "allow_once")}
+          class="min-h-6 flex-row items-center justify-center gap-1 rounded bg-primary px-2.5 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <AppIcon
+            name={isTrust ? "shield-check" : "check"}
+            size={11}
+            class="tint-primary-foreground"
+          />
+          <Text class="text-xs font-medium text-primary-foreground">
+            {isTrust ? t("chat.trustRemember") : t("chat.allowOnce")}
+          </Text>
+        </Button>
+        <Button
+          testID={`${props.testID}-reject`}
+          onPress={() => props.onRespond("reject")}
+          class="min-h-6 flex-row items-center justify-center gap-1 rounded bg-destructive px-2.5 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <AppIcon name="x" size={11} class="tint-destructive-foreground" />
+          <Text class="text-xs font-medium text-destructive-foreground">
+            {isTrust ? t("chat.dontTrust") : t("chat.reject")}
+          </Text>
+        </Button>
+        {props.onInspectAll ? (
+          <Button
+            testID={`${props.testID}-inspect`}
+            onPress={props.onInspectAll}
+            class="min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+          >
+            <AppIcon name="eye" size={11} class="tint-foreground" />
+            <Text class="text-xs font-medium text-foreground">{t("chat.inspectPayload")}</Text>
+          </Button>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Live X16 transcript renderer for a single worker, task, or verifier.
+ * Keeps collapse state keyed by block id so streaming refreshes do not snap blocks shut.
+ */
+export function SubagentTranscriptView(props: {
+  testID: string;
+  blocks: () => SwarmTranscriptBlock[];
+  emptyText?: string;
+}) {
+  const expandedThoughts = signal<Record<string, boolean>>({});
+  const expandedOutputs = signal<Record<string, boolean>>({});
+
+  const toggleThought = (key: string) => {
+    expandedThoughts.update((cur) => ({ ...cur, [key]: !cur[key] }));
+  };
+
+  const toggleOutput = (key: string) => {
+    expandedOutputs.update((cur) => ({ ...cur, [key]: !cur[key] }));
+  };
+
+  return (
+    <View testID={props.testID} class="w-full min-w-0 gap-1.5">
+      {(() => {
+        const list = props.blocks();
+        if (list.length === 0) {
+          return (
+            <Text class="text-xs text-muted-foreground">
+              {props.emptyText ?? t("swarm.transcript.empty")}
+            </Text>
+          );
+        }
+        return list.map((block) => {
+          if (block.kind === "thought") {
+            const open = Boolean(expandedThoughts()[block.key]);
+            return (
+              <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border/70 bg-background">
+                <Button
+                  testID={`${props.testID}-thought-${block.key}`}
+                  onPress={() => toggleThought(block.key)}
+                  class="w-full min-w-0 flex-row items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-accent/50"
+                >
+                  <Text class="text-xs font-medium text-muted-foreground">
+                    {open
+                      ? `▾ ${t("swarm.transcript.thinking")}`
+                      : `▸ ${t("swarm.transcript.thinking")}`}
+                  </Text>
+                  <Text class="shrink-0 font-mono text-xs text-muted-foreground">
+                    {open ? t("swarm.transcript.hideOutput") : t("swarm.transcript.showOutput")}
+                  </Text>
+                </Button>
+                {open ? (
+                  <View class="border-t border-border/60 px-2.5 py-2 overflow-hidden">
+                    <TextView
+                      markdown={block.text}
+                      selectable
+                      class="w-full min-w-0 text-xs text-muted-foreground"
+                    />
+                  </View>
+                ) : null}
+              </View>
+            );
+          }
+
+          if (block.kind === "text") {
+            return (
+              <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-background px-2.5 py-2">
+                <TextView
+                  markdown={block.text}
+                  selectable
+                  class="w-full min-w-0 text-xs text-foreground"
+                />
+              </View>
+            );
+          }
+
+          if (block.kind === "tool") {
+            const hasOutput = Boolean(block.output && block.output.trim().length > 0);
+            const open = Boolean(expandedOutputs()[block.key]);
+            const glyph = block.done ? (block.isError ? "✕" : "✓") : "●";
+            const glyphClass = block.done
+              ? block.isError
+                ? "shrink-0 font-mono text-xs font-semibold text-destructive"
+                : "shrink-0 font-mono text-xs font-semibold text-ok"
+              : "shrink-0 font-mono text-xs font-semibold text-primary";
+            const labelText = block.summary || block.toolName;
+            return (
+              <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+                <Button
+                  testID={`${props.testID}-tool-${block.toolCallId}`}
+                  onPress={() => {
+                    if (hasOutput) toggleOutput(block.key);
+                  }}
+                  class="w-full min-w-0 flex-row items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-accent/50"
+                >
+                  <View class="flex-1 min-w-0 flex-row items-center gap-1.5">
+                    <Text class={glyphClass}>{glyph}</Text>
+                    <Text class="shrink-0 font-mono text-xs font-semibold text-foreground">
+                      {block.toolName}
+                    </Text>
+                    {labelText !== block.toolName ? (
+                      <Text class="flex-1 min-w-0 line-clamp-1 font-mono text-xs text-muted-foreground">
+                        {labelText}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {hasOutput ? (
+                    <Text class="shrink-0 font-mono text-xs text-muted-foreground">
+                      {open ? t("swarm.transcript.hideOutput") : t("swarm.transcript.showOutput")}
+                    </Text>
+                  ) : null}
+                </Button>
+                {hasOutput && open ? (
+                  <Scroll
+                    class="max-h-48 w-full min-w-0 border-t border-border/70 bg-background"
+                    contentClass="p-2"
+                  >
+                    <Text class="w-full min-w-0 font-mono text-xs text-foreground">
+                      {block.output ?? ""}
+                    </Text>
+                  </Scroll>
+                ) : null}
+              </View>
+            );
+          }
+
+          return (
+            <View class="w-full min-w-0 flex-row flex-wrap items-center gap-1.5 rounded-md bg-secondary/60 px-2 py-1">
+              <Text class="shrink-0 font-mono text-xs font-semibold text-primary">
+                {block.state}
+              </Text>
+              {block.detail ? (
+                <Text class="flex-1 min-w-0 text-xs text-muted-foreground">{block.detail}</Text>
+              ) : null}
+            </View>
+          );
+        });
+      })()}
+    </View>
   );
 }

@@ -401,7 +401,8 @@
       "emptyBody": "Lancez une tâche /swarm ici ou depuis le chat pour suivre les workers parallèles à côté de la conversation.",
       "otherSessionHint": "Swarm affiché depuis la session : %{session}",
       "tabTasks": "Tâches (%{count})",
-      "tabFeed": "Fil (%{count})"
+      "tabFeed": "Fil (%{count})",
+      "tabTranscript": "Journal"
     }
   },
   "context": {
@@ -1069,6 +1070,16 @@
         "tool": "Outil",
         "other": "Événement"
       }
+    },
+    "approval": {
+      "badge": "%{count} validation"
+    },
+    "transcript": {
+      "heading": "TRANSCRIPTION EN DIRECT",
+      "empty": "Aucun événement en direct capturé pour le moment.",
+      "thinking": "Réflexion",
+      "showOutput": "Afficher",
+      "hideOutput": "Masquer"
     }
   }
 }

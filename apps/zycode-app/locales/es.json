@@ -401,7 +401,8 @@
       "emptyBody": "Inicia una tarea /swarm aquí o desde el chat para seguir a los workers paralelos junto a esta conversación.",
       "otherSessionHint": "Mostrando swarm de la sesión: %{session}",
       "tabTasks": "Tareas (%{count})",
-      "tabFeed": "Actividad (%{count})"
+      "tabFeed": "Actividad (%{count})",
+      "tabTranscript": "Registro"
     }
   },
   "context": {
@@ -1069,6 +1070,16 @@
         "tool": "Herramienta",
         "other": "Evento"
       }
+    },
+    "approval": {
+      "badge": "%{count} aprobación"
+    },
+    "transcript": {
+      "heading": "TRANSCRIPCIÓN EN VIVO",
+      "empty": "Aún no se han capturado eventos en vivo.",
+      "thinking": "Razonamiento",
+      "showOutput": "Mostrar",
+      "hideOutput": "Ocultar"
     }
   }
 }

@@ -401,7 +401,8 @@
       "emptyBody": "ここまたはチャット入力欄から /swarm ジョブを開始し、会話の横で並列ワーカーを確認できます。",
       "otherSessionHint": "別セッションの Swarm を表示中: %{session}",
       "tabTasks": "タスク (%{count})",
-      "tabFeed": "フィード (%{count})"
+      "tabFeed": "フィード (%{count})",
+      "tabTranscript": "ライブ記録"
     }
   },
   "context": {
@@ -1069,6 +1070,16 @@
         "tool": "ツール",
         "other": "イベント"
       }
+    },
+    "approval": {
+      "badge": "%{count} 承認待ち"
+    },
+    "transcript": {
+      "heading": "ライブトランスクリプト",
+      "empty": "ライブイベントはまだ記録されていません。",
+      "thinking": "思考",
+      "showOutput": "表示",
+      "hideOutput": "隠す"
     }
   }
 }

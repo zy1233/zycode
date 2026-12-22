@@ -401,7 +401,8 @@
       "emptyBody": "在此处或聊天输入框发起 /swarm 任务，即可在对话旁实时查看并行 worker 进展。",
       "otherSessionHint": "当前展示其他会话的蜂群：%{session}",
       "tabTasks": "任务 (%{count})",
-      "tabFeed": "动态 (%{count})"
+      "tabFeed": "动态 (%{count})",
+      "tabTranscript": "实时记录"
     }
   },
   "context": {
@@ -1069,6 +1070,16 @@
         "tool": "工具",
         "other": "事件"
       }
+    },
+    "approval": {
+      "badge": "%{count} 待审批"
+    },
+    "transcript": {
+      "heading": "实时运行记录",
+      "empty": "暂未收到实时运行事件。",
+      "thinking": "思考过程",
+      "showOutput": "展开",
+      "hideOutput": "收起"
     }
   }
 }

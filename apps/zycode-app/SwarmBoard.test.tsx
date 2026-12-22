@@ -2,21 +2,24 @@
 import { describe, expect, open, test } from "nsh/test";
 import {
   actorToneIndex,
+  buildActorTranscript,
   buildSwarmFeed,
   buildSwarmRunView,
   buildWorkerDetail,
   collectSwarmRuns,
   computeDependencyChain,
   filterSwarmFeed,
+  formatCostUsd,
   formatDurationMs,
   formatLiveElapsedMs,
   isSwarmToolCall,
+  matchSwarmApprovals,
   parseBoardTableBlock,
   parseSwarmActivity,
   parseSwarmOutput,
   taskDependencyRole,
 } from "./src/ade/swarmBoard";
-import type { SessionStateSnapshot, ToolCallRecord } from "./src/ade/types";
+import type { PendingApproval, SessionStateSnapshot, ToolCallRecord } from "./src/ade/types";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/SwarmBoardHarness.tsx";
@@ -782,5 +785,181 @@ describe("swarmBoard Option A pure helpers", () => {
     expect(actorToneIndex("w7")).toBe(0);
     expect(actorToneIndex("verifier")).toBeGreaterThanOrEqual(0);
     expect(actorToneIndex("verifier")).toBeLessThan(6);
+  });
+});
+
+describe("swarmBoard Tier B (ACP X16) helpers and UI", () => {
+  test("buildActorTranscript coalesces deltas, pairs tool start/end, and filters by taskId", () => {
+    const view = buildSwarmRunView({
+      sessionId: "s",
+      sessionLabel: "S",
+      workspaceLabel: "w",
+      isActiveSession: true,
+      record: {
+        tool_call_id: "x16-1",
+        tool_name: "swarm",
+        title: "swarm X16",
+        status: "running",
+        started_at_ms: 0,
+        raw_input: {
+          goal: "Stream live",
+          tasks: [
+            { id: "t1", title: "First" },
+            { id: "t2", title: "Second" },
+          ],
+        },
+        progress: {
+          kind: "swarm",
+          goal: "Stream live",
+          counts: { doing: 2 },
+          tasks: [
+            { id: "t1", title: "First", status: "doing", worker: "w1" },
+            { id: "t2", title: "Second", status: "doing", worker: "w1" },
+          ],
+        },
+        subagent_events: [
+          { seq: 1, actor: "w1", taskId: "t1", kind: "thought_delta", text: "Think " },
+          { seq: 2, actor: "w1", taskId: "t1", kind: "thought_delta", text: "more." },
+          { seq: 3, actor: "w1", taskId: "t1", kind: "tool_start", toolCallId: "c1", toolName: "bash", summary: "bash ls" },
+          { seq: 4, actor: "w1", taskId: "t1", kind: "tool_end", toolCallId: "c1", toolName: "bash", isError: false, output: "a.rs\nb.rs" },
+          { seq: 5, actor: "w1", taskId: "t1", kind: "text_delta", text: "Found " },
+          { seq: 6, actor: "w1", taskId: "t1", kind: "text_delta", text: "2 files." },
+          { seq: 7, actor: "w1", taskId: "t1", kind: "usage", input: 100, output: 25, totalTokens: 125, costTotal: 0.002 },
+          { seq: 8, actor: "w1", taskId: "t2", kind: "text_delta", text: "Other task." },
+          { seq: 9, actor: "w1", taskId: "t2", kind: "usage", input: 200, output: 50, totalTokens: 250, costTotal: 0.005 },
+          { seq: 10, actor: "verifier", kind: "usage", input: 50, output: 10, totalTokens: 60 },
+        ],
+      },
+    });
+
+    const t1Blocks = buildActorTranscript(view.subagentEvents, "w1", "t1");
+    expect(t1Blocks.map((b) => b.kind)).toEqual(["thought", "tool", "text"]);
+    expect(t1Blocks[0].kind === "thought" ? t1Blocks[0].text : "").toBe("Think more.");
+    expect(t1Blocks[1].kind === "tool" ? `${t1Blocks[1].done}:${t1Blocks[1].output}` : "").toBe("true:a.rs\nb.rs");
+    expect(t1Blocks[2].kind === "text" ? t1Blocks[2].text : "").toBe("Found 2 files.");
+
+    expect(view.totalTokens).toBe(435);
+    expect(formatCostUsd(view.totalCost)).toBe("$0.0070");
+    expect(view.workers.find((w) => w.name === "w1")?.liveTokens).toBe(375);
+    expect(view.tasks.find((t) => t.id === "t1")?.tokens).toBe(125);
+    expect(view.verifier.liveTokens).toBe(60);
+    expect(formatCostUsd(null)).toBeNull();
+    expect(formatCostUsd(1.234)).toBe("$1.23");
+  });
+
+  test("matchSwarmApprovals filters by parentToolCallId and groups by actor and taskId", () => {
+    const run = buildSwarmRunView({
+      sessionId: "s",
+      sessionLabel: "S",
+      workspaceLabel: "w",
+      isActiveSession: true,
+      record: {
+        tool_call_id: "swarm-1",
+        tool_name: "swarm",
+        title: "swarm One",
+        status: "running",
+        started_at_ms: 1,
+      },
+    });
+    const base: Omit<PendingApproval, "request_id" | "origin"> = {
+      session_id: "s",
+      tool_name: "bash",
+      summary: "run",
+      payload: {},
+      requested_at_ms: 1,
+      seq: 1,
+    };
+    const matched = matchSwarmApprovals(
+      [
+        { ...base, request_id: "a1", origin: { kind: "subagent", actor: "w2", taskId: "t2", parentToolCallId: "swarm-1" } },
+        { ...base, request_id: "a2", origin: { kind: "subagent", actor: "w1", taskId: "t1", parentToolCallId: "other-swarm" } },
+        { ...base, request_id: "a3", origin: undefined },
+      ],
+      run,
+    );
+    expect(matched.relevant.map((a) => a.request_id)).toEqual(["a1", "a3"]);
+    expect(matched.byActor.w2?.map((a) => a.request_id)).toEqual(["a1"]);
+    expect(matched.byTaskId.t2?.map((a) => a.request_id)).toEqual(["a1"]);
+    expect(matched.unattributed.map((a) => a.request_id)).toEqual(["a3"]);
+  });
+
+  test("SwarmBoard renders live transcripts, thinking/tool toggles, live tokens, and attributed approvals", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "board" } },
+    });
+    await app.waitFor("id:swarm-board-root");
+
+    // Live tokens + formatted cost on overview card and approval badges on w2 / t2.
+    expect(app.shows("id:swarm-total-tokens")).toBe(true);
+    expect(app.texts().some((t) => t.includes("2,300") || t.includes("2300"))).toBe(true);
+    expect(app.shows("id:swarm-total-cost")).toBe(true);
+    expect(app.shows("id:swarm-approval-origin-actor")).toBe(true);
+    expect(app.shows("id:swarm-approval-origin-task")).toBe(true);
+    expect(app.shows("id:swarm-worker-approval-w2")).toBe(true);
+    expect(app.shows("id:swarm-task-approval-t2")).toBe(true);
+
+    // Jump from banner origin chip straight to Worker Inspector for w2.
+    await app.press("id:swarm-approval-origin-actor");
+    await app.waitFor("id:swarm-worker-inspector");
+    expect(app.shows("id:swarm-worker-inline-approval-req-swarm-1")).toBe(true);
+    await app.waitFor("id:swarm-worker-transcript");
+    expect(app.texts().some((t) => t.includes("Implementing JWT helpers now."))).toBe(true);
+
+    // Expand thinking block and tool output inside worker transcript.
+    await app.press("id:swarm-worker-transcript-thought-t-7");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("Checking expiry skew handling.")),
+      { timeout: 5000 },
+    );
+    await app.press("id:swarm-worker-transcript-tool-tc-w2-1");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("12 passed in 0.4s")),
+      { timeout: 5000 },
+    );
+
+    // Inspect task t2 and verify inline approval + task transcript.
+    await app.press("id:swarm-task-card-t2");
+    await app.waitFor("id:swarm-task-inspector");
+    expect(app.shows("id:swarm-task-inline-approval-req-swarm-1")).toBe(true);
+    expect(app.shows("id:swarm-task-transcript")).toBe(true);
+
+    // Inspect verifier and verify verifier transcript.
+    await app.press("id:swarm-worker-verifier");
+    await app.waitFor("id:swarm-verifier-inspector");
+    expect(app.shows("id:swarm-verifier-transcript")).toBe(true);
+    await app.press("id:swarm-verifier-transcript-thought-t-13");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("Verifying auth test suite.")),
+      { timeout: 5000 },
+    );
+  });
+
+  test("ChatSwarmPanel Transcript tab shows live events, actor switcher, and approval badges", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "chat-split" } },
+    });
+    await app.waitFor("id:chat-swarm-toggle-btn");
+    await app.press("id:chat-swarm-toggle-btn");
+    await app.waitFor("id:chat-swarm-panel");
+
+    expect(app.shows("id:chat-swarm-total-tokens")).toBe(true);
+    expect(app.shows("id:chat-swarm-worker-approval-w2")).toBe(true);
+    expect(app.shows("id:chat-swarm-task-approval-t2")).toBe(true);
+    expect(app.shows("id:chat-swarm-approval-origin-actor")).toBe(true);
+
+    await app.press("id:chat-swarm-tab-transcript");
+    await app.waitFor("id:chat-swarm-transcript");
+    await app.press("id:chat-swarm-transcript-actor-w2");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("Implementing JWT helpers now.")),
+      { timeout: 5000 },
+    );
+    await app.press("id:chat-swarm-transcript-actor-w1");
+    await app.waitUntil(
+      () => app.texts().some((t) => t.includes("Created auth type definitions.")),
+      { timeout: 5000 },
+    );
   });
 });

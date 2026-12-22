@@ -8,9 +8,12 @@ import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
 import {
+  buildActorTranscript,
   buildSwarmFeed,
   computeDependencyChain,
   filterSwarmFeed,
+  formatCostUsd,
+  matchSwarmApprovals,
   type SwarmRunView,
   type SwarmTaskStatus,
   type SwarmTaskView,
@@ -26,6 +29,7 @@ import {
   runStatusDot,
   runStatusTextClass,
   segmentClass,
+  SubagentTranscriptView,
   taskStatusTextClass,
   verifierBadgeClass,
   verifierTextClass,
@@ -35,7 +39,7 @@ import {
 import { statusMark } from "./toolProgress";
 import type { PendingApproval } from "./types";
 
-type SideTab = "tasks" | "feed";
+type SideTab = "tasks" | "feed" | "transcript";
 
 function isProjectTrustApproval(ap: PendingApproval): boolean {
   return ap.kind === "project_trust" || ap.tool_name === "project_trust";
@@ -315,19 +319,51 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
 
                 {/* Inline Pending Approval Banner */}
                 {(() => {
-                  const approvals = store.snapshots()[run().sessionId]?.pending_approvals ?? [];
-                  if (approvals.length === 0) return null;
-                  const ap = approvals[0];
+                  const rawApprovals = store.snapshots()[run().sessionId]?.pending_approvals ?? [];
+                  const matched = matchSwarmApprovals(rawApprovals, run());
+                  if (matched.relevant.length === 0) return null;
+                  const ap = matched.relevant[0];
                   const isTrust = isProjectTrustApproval(ap);
+                  const apActor = ap.origin?.actor ?? null;
+                  const apTask = ap.origin?.taskId ?? null;
+                  const apTone = apActor ? actorBadgeClasses(apActor) : null;
                   return (
                     <View
                       testID="chat-swarm-approval-banner"
                       role="alert"
                       class="rounded-lg border border-primary/50 bg-background p-2 gap-1.5"
                     >
+                      <View class="flex-row flex-wrap items-center gap-1">
+                        {apActor && apTone ? (
+                          <Button
+                            testID="chat-swarm-approval-origin-actor"
+                            onPress={() => {
+                              selectedWorkerFilter.set(apActor);
+                              sideTab.set("transcript");
+                            }}
+                            class={`min-h-5 rounded border px-1.5 py-0.5 hover:opacity-90 ${apTone.pillClass}`}
+                          >
+                            <Text class={`font-mono text-xs font-semibold ${apTone.textClass}`}>
+                              {`@${apActor}`}
+                            </Text>
+                          </Button>
+                        ) : null}
+                        {apTask ? (
+                          <Button
+                            testID="chat-swarm-approval-origin-task"
+                            onPress={() => {
+                              sideTab.set("tasks");
+                              expandedTaskId.set(apTask);
+                            }}
+                            class="min-h-5 rounded border border-border bg-card px-1.5 py-0.5 hover:bg-accent"
+                          >
+                            <Text class="font-mono text-xs font-medium text-primary">{apTask}</Text>
+                          </Button>
+                        ) : null}
+                      </View>
                       <Text class="w-full min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
                         {t("chat.pendingApproval", {
-                          count: approvals.length,
+                          count: matched.relevant.length,
                           tool: ap.tool_name,
                           summary: ap.summary,
                         })}
@@ -397,7 +433,24 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                     ))}
                   </View>
                   <View class="flex-row flex-wrap items-center justify-between gap-1">
-                    <Text class="text-xs text-muted-foreground">{progressSummaryText(run())}</Text>
+                    <View class="flex-row flex-wrap items-center gap-2">
+                      <Text class="text-xs text-muted-foreground">{progressSummaryText(run())}</Text>
+                      {run().totalTokens !== null ? (
+                        <Text
+                          testID="chat-swarm-total-tokens"
+                          class="font-mono text-xs text-muted-foreground"
+                        >
+                          {t("swarm.overview.tokensMeta", {
+                            tokens: run().totalTokens!.toLocaleString(loc),
+                          })}
+                        </Text>
+                      ) : null}
+                      {formatCostUsd(run().totalCost) ? (
+                        <Text class="font-mono text-xs text-muted-foreground">
+                          {formatCostUsd(run().totalCost)!}
+                        </Text>
+                      ) : null}
+                    </View>
                     <View class={verifierBadgeClass(run().verifier.state)}>
                       <Text class={verifierTextClass(run().verifier.state)}>
                         {`${t("swarm.verifier.label")}: ${t(`swarm.verifier.${run().verifier.state}`)}`}
@@ -407,60 +460,92 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                 </View>
 
                 {/* Clickable Colored Worker Pills (toggle filter) */}
-                <View class="flex-row flex-wrap items-center gap-1">
-                  {run().workers.map((w) => {
-                    const active = selectedWorkerFilter() === w.name;
-                    const tone = actorBadgeClasses(w.name);
-                    return (
+                {(() => {
+                  const matched = matchSwarmApprovals(
+                    store.snapshots()[run().sessionId]?.pending_approvals ?? [],
+                    run(),
+                  );
+                  const verifierApCount = matched.byActor.verifier?.length ?? 0;
+                  return (
+                    <View class="flex-row flex-wrap items-center gap-1">
+                      {run().workers.map((w) => {
+                        const active = selectedWorkerFilter() === w.name;
+                        const tone = actorBadgeClasses(w.name);
+                        const apCount = matched.byActor[w.name]?.length ?? 0;
+                        return (
+                          <Button
+                            testID={`chat-swarm-worker-${w.name}`}
+                            selected={active}
+                            onPress={() =>
+                              selectedWorkerFilter.update((cur) => (cur === w.name ? "all" : w.name))
+                            }
+                            class={
+                              active
+                                ? `min-h-6 flex-row items-center gap-1 rounded-md border px-2 py-0.5 ${tone.activePillClass}`
+                                : `min-h-6 flex-row items-center gap-1 rounded-md border px-2 py-0.5 hover:opacity-90 ${tone.pillClass}`
+                            }
+                          >
+                            <LivePulseDot
+                              running={() => w.state === "working"}
+                              activeClass={`shrink-0 text-xs font-semibold ${tone.dotClass}`}
+                              idleClass={workerDotClass(w.state)}
+                              glyph={workerDotGlyph(w.state)}
+                            />
+                            <Text class={`font-mono text-xs font-semibold ${tone.textClass}`}>
+                              {w.name}
+                            </Text>
+                            {apCount > 0 ? (
+                              <View
+                                testID={`chat-swarm-worker-approval-${w.name}`}
+                                class="shrink-0 rounded bg-warn/20 px-1 py-0.5"
+                              >
+                                <Text class="font-mono text-xs font-semibold text-warn">
+                                  {`${apCount}`}
+                                </Text>
+                              </View>
+                            ) : null}
+                          </Button>
+                        );
+                      })}
                       <Button
-                        testID={`chat-swarm-worker-${w.name}`}
-                        selected={active}
+                        testID="chat-swarm-worker-verifier"
+                        selected={selectedWorkerFilter() === "verifier"}
                         onPress={() =>
-                          selectedWorkerFilter.update((cur) => (cur === w.name ? "all" : w.name))
+                          selectedWorkerFilter.update((cur) =>
+                            cur === "verifier" ? "all" : "verifier",
+                          )
                         }
                         class={
-                          active
-                            ? `min-h-6 flex-row items-center gap-1 rounded-md border px-2 py-0.5 ${tone.activePillClass}`
-                            : `min-h-6 flex-row items-center gap-1 rounded-md border px-2 py-0.5 hover:opacity-90 ${tone.pillClass}`
+                          selectedWorkerFilter() === "verifier"
+                            ? `min-h-6 flex-row items-center gap-1 rounded-md border px-2 py-0.5 ${actorBadgeClasses("verifier").activePillClass}`
+                            : `min-h-6 flex-row items-center gap-1 rounded-md border px-2 py-0.5 hover:opacity-90 ${actorBadgeClasses("verifier").pillClass}`
                         }
                       >
                         <LivePulseDot
-                          running={() => w.state === "working"}
-                          activeClass={`shrink-0 text-xs font-semibold ${tone.dotClass}`}
-                          idleClass={workerDotClass(w.state)}
-                          glyph={workerDotGlyph(w.state)}
+                          running={() => run().verifier.state === "running"}
+                          activeClass={`shrink-0 text-xs font-semibold ${actorBadgeClasses("verifier").dotClass}`}
+                          idleClass={`shrink-0 text-xs font-semibold ${actorBadgeClasses("verifier").dotClass}`}
+                          glyph={run().verifier.state === "running" ? "●" : "◆"}
                         />
-                        <Text class={`font-mono text-xs font-semibold ${tone.textClass}`}>
-                          {w.name}
+                        <Text
+                          class={`text-xs font-semibold ${actorBadgeClasses("verifier").textClass}`}
+                        >
+                          {t("swarm.verifier.label")}
                         </Text>
+                        {verifierApCount > 0 ? (
+                          <View
+                            testID="chat-swarm-worker-approval-verifier"
+                            class="shrink-0 rounded bg-warn/20 px-1 py-0.5"
+                          >
+                            <Text class="font-mono text-xs font-semibold text-warn">
+                              {`${verifierApCount}`}
+                            </Text>
+                          </View>
+                        ) : null}
                       </Button>
-                    );
-                  })}
-                  <Button
-                    testID="chat-swarm-worker-verifier"
-                    selected={selectedWorkerFilter() === "verifier"}
-                    onPress={() =>
-                      selectedWorkerFilter.update((cur) => (cur === "verifier" ? "all" : "verifier"))
-                    }
-                    class={
-                      selectedWorkerFilter() === "verifier"
-                        ? `min-h-6 flex-row items-center gap-1 rounded-md border px-2 py-0.5 ${actorBadgeClasses("verifier").activePillClass}`
-                        : `min-h-6 flex-row items-center gap-1 rounded-md border px-2 py-0.5 hover:opacity-90 ${actorBadgeClasses("verifier").pillClass}`
-                    }
-                  >
-                    <LivePulseDot
-                      running={() => run().verifier.state === "running"}
-                      activeClass={`shrink-0 text-xs font-semibold ${actorBadgeClasses("verifier").dotClass}`}
-                      idleClass={`shrink-0 text-xs font-semibold ${actorBadgeClasses("verifier").dotClass}`}
-                      glyph={run().verifier.state === "running" ? "●" : "◆"}
-                    />
-                    <Text
-                      class={`text-xs font-semibold ${actorBadgeClasses("verifier").textClass}`}
-                    >
-                      {t("swarm.verifier.label")}
-                    </Text>
-                  </Button>
-                </View>
+                    </View>
+                  );
+                })()}
 
                 {/* Tab Bar */}
                 <View class="flex-row items-center gap-1 pt-0.5">
@@ -494,6 +579,21 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                       {t("chat.swarmPanel.tabFeed", { count: feedItems().length })}
                     </Text>
                   </Button>
+                  <Button
+                    testID="chat-swarm-tab-transcript"
+                    selected={sideTab() === "transcript"}
+                    onPress={() => sideTab.set("transcript")}
+                    class={
+                      sideTab() === "transcript"
+                        ? "flex-1 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-primary/40 bg-secondary px-2 py-1"
+                        : "flex-1 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-transparent bg-transparent px-2 py-1 hover:bg-sidebar-accent"
+                    }
+                  >
+                    <AppIcon name="terminal" size={11} class="tint-foreground" />
+                    <Text class="text-xs font-medium text-foreground">
+                      {t("chat.swarmPanel.tabTranscript")}
+                    </Text>
+                  </Button>
                 </View>
               </View>
 
@@ -503,6 +603,10 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                   <View testID="chat-swarm-tasks-list" class="w-full min-w-0 gap-1.5">
                     {(() => {
                       const cur = run();
+                      const matched = matchSwarmApprovals(
+                        store.snapshots()[cur.sessionId]?.pending_approvals ?? [],
+                        cur,
+                      );
                       const rel = computeDependencyChain(cur.tasks, expandedTaskId());
                       const list = sortedTasks();
                       if (list.length === 0) {
@@ -516,18 +620,21 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                         const expanded = expandedTaskId() === task.id;
                         const role = taskDependencyRole(rel, task.id);
                         const wTone = task.worker ? actorBadgeClasses(task.worker) : null;
+                        const taskApCount = matched.byTaskId[task.id]?.length ?? 0;
                         return (
                           <View
                             class={
                               expanded
                                 ? "w-full min-w-0 overflow-hidden rounded-lg border border-primary bg-card"
-                                : role === "upstream"
-                                  ? "w-full min-w-0 overflow-hidden rounded-lg border border-warn bg-card"
-                                  : role === "downstream"
-                                    ? "w-full min-w-0 overflow-hidden rounded-lg border border-sky-500/70 bg-card"
-                                    : role === "unrelated"
-                                      ? "w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card opacity-60"
-                                      : "w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card"
+                                : taskApCount > 0
+                                  ? "w-full min-w-0 overflow-hidden rounded-lg border border-warn bg-warn/10"
+                                  : role === "upstream"
+                                    ? "w-full min-w-0 overflow-hidden rounded-lg border border-warn bg-card"
+                                    : role === "downstream"
+                                      ? "w-full min-w-0 overflow-hidden rounded-lg border border-sky-500/70 bg-card"
+                                      : role === "unrelated"
+                                        ? "w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card opacity-60"
+                                        : "w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card"
                             }
                           >
                             <Button
@@ -546,6 +653,16 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                                   <Text class="shrink-0 font-mono text-xs font-semibold text-foreground">
                                     {task.id}
                                   </Text>
+                                  {taskApCount > 0 ? (
+                                    <View
+                                      testID={`chat-swarm-task-approval-${task.id}`}
+                                      class="shrink-0 rounded bg-warn/20 px-1 py-0.5"
+                                    >
+                                      <Text class="text-xs font-semibold text-warn">
+                                        {t("swarm.approval.badge", { count: taskApCount })}
+                                      </Text>
+                                    </View>
+                                  ) : null}
                                   {role === "upstream" ? (
                                     <Text class="shrink-0 font-mono text-xs font-semibold text-warn">
                                       ↑
@@ -666,7 +783,7 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                       });
                     })()}
                   </View>
-                ) : (
+                ) : sideTab() === "feed" ? (
                   <View testID="chat-swarm-feed-list" class="w-full min-w-0 gap-2">
                     <View class="flex-row flex-wrap items-center gap-1">
                       {(["all", "milestones", "notes"] as const).map((preset) => {
@@ -749,6 +866,81 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                       })
                     )}
                   </View>
+                ) : (
+                  (() => {
+                    const cur = run();
+                    const actorsWithEvents = Array.from(
+                      new Set(cur.subagentEvents.map((ev) => ev.actor)),
+                    );
+                    const filterActor = selectedWorkerFilter();
+                    const activeActor =
+                      filterActor !== "all"
+                        ? filterActor
+                        : (cur.workers.find((w) => w.state === "working")?.name ??
+                          actorsWithEvents[0] ??
+                          cur.workers[0]?.name ??
+                          "verifier");
+                    const actorChoices = Array.from(
+                      new Set([
+                        ...cur.workers.map((w) => w.name),
+                        ...actorsWithEvents,
+                        "verifier",
+                      ]),
+                    );
+                    const actorMeta =
+                      activeActor === "verifier"
+                        ? { tokens: cur.verifier.liveTokens, cost: cur.verifier.liveCost }
+                        : (() => {
+                            const w = cur.workers.find((x) => x.name === activeActor);
+                            return { tokens: w?.liveTokens ?? null, cost: w?.liveCost ?? null };
+                          })();
+                    return (
+                      <View class="w-full min-w-0 gap-2">
+                        <View class="flex-row flex-wrap items-center gap-1">
+                          {actorChoices.map((actor) => {
+                            const active = activeActor === actor;
+                            const tone = actorBadgeClasses(actor);
+                            return (
+                              <Button
+                                testID={`chat-swarm-transcript-actor-${actor}`}
+                                selected={active}
+                                onPress={() => selectedWorkerFilter.set(actor)}
+                                class={
+                                  active
+                                    ? `min-h-6 rounded border px-2 py-0.5 ${tone.activePillClass}`
+                                    : `min-h-6 rounded border px-2 py-0.5 hover:opacity-90 ${tone.pillClass}`
+                                }
+                              >
+                                <Text class={`font-mono text-xs font-semibold ${tone.textClass}`}>
+                                  {actor}
+                                </Text>
+                              </Button>
+                            );
+                          })}
+                        </View>
+                        {actorMeta.tokens !== null || formatCostUsd(actorMeta.cost) ? (
+                          <View class="flex-row flex-wrap items-center gap-2">
+                            {actorMeta.tokens !== null ? (
+                              <Text class="font-mono text-xs text-muted-foreground">
+                                {t("swarm.overview.tokensMeta", {
+                                  tokens: actorMeta.tokens.toLocaleString(loc),
+                                })}
+                              </Text>
+                            ) : null}
+                            {formatCostUsd(actorMeta.cost) ? (
+                              <Text class="font-mono text-xs text-muted-foreground">
+                                {formatCostUsd(actorMeta.cost)!}
+                              </Text>
+                            ) : null}
+                          </View>
+                        ) : null}
+                        <SubagentTranscriptView
+                          testID="chat-swarm-transcript"
+                          blocks={() => buildActorTranscript(cur.subagentEvents, activeActor)}
+                        />
+                      </View>
+                    );
+                  })()
                 )}
               </Scroll>
             </View>

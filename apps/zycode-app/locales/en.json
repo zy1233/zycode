@@ -401,7 +401,8 @@
       "emptyBody": "Launch a /swarm job here or from the chat composer to watch parallel workers alongside this conversation.",
       "otherSessionHint": "Showing swarm from session: %{session}",
       "tabTasks": "Tasks (%{count})",
-      "tabFeed": "Feed (%{count})"
+      "tabFeed": "Feed (%{count})",
+      "tabTranscript": "Transcript"
     }
   },
   "context": {
@@ -1069,6 +1070,16 @@
         "tool": "Tool",
         "other": "Event"
       }
+    },
+    "approval": {
+      "badge": "%{count} approval"
+    },
+    "transcript": {
+      "heading": "LIVE TRANSCRIPT",
+      "empty": "No live transcript events captured yet.",
+      "thinking": "Thinking",
+      "showOutput": "Show",
+      "hideOutput": "Hide"
     }
   }
 }
