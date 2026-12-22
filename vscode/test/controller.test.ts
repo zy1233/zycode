@@ -130,7 +130,7 @@ describe("start", () => {
     expect(readLog(log)).toContain("session/set_config_option mode=auto");
   });
 
-  it("declares the terminal login and nothing else", async () => {
+  it("declares the terminal login and form questions, and nothing else", async () => {
     const log = path.join(tempDir(dirs, "log-"), "agent.log");
     restoreEnv = withEnv({ FAKE_LOG: log });
     const { controller } = setup();
@@ -138,6 +138,7 @@ describe("start", () => {
     const line = readLog(log).find((l) => l.startsWith("initialize "));
     const capabilities = JSON.parse(line!.slice("initialize ".length));
     expect(capabilities.auth).toEqual({ terminal: true });
+    expect(capabilities.elicitation).toEqual({ form: {} });
     expect(capabilities.terminal).toBeFalsy();
     expect(capabilities.fs?.readTextFile).toBeFalsy();
     expect(capabilities.fs?.writeTextFile).toBeFalsy();
@@ -303,6 +304,37 @@ describe("chat", () => {
     await turn;
     expect(agentText(messages)).toBe("written");
     expect(ofType(messages, "permissionDone")[0]).toMatchObject({ outcome: "selected", optionId: "allow-once" });
+  });
+
+  for (const method of ["elicitation/create", "session/elicitation"]) {
+    it(`shows a form question (${method}) and sends the answers as the ACP result`, async () => {
+      const { controller, messages } = setup();
+      await controller.start();
+      const turn = controller.send(`ask:${method}`);
+      await waitFor(() => ofType(messages, "question").length === 1, "the question card");
+      const card = ofType(messages, "question")[0]!;
+      expect(card.questions.map((q) => [q.key, q.header, q.multiSelect])).toEqual([
+        ["q1", "Database", false],
+        ["q2", "Checks", true],
+      ]);
+      expect(card.questions[0]!.options[0]).toEqual({ label: "Postgres", description: "The server one" });
+      expect(controller.answerQuestion(card.requestId, { q1: ["MySQL"], q2: ["Lint", "Fuzz"], q9: ["x"] })).toBe(true);
+      expect(controller.answerQuestion(card.requestId, { q1: ["SQLite"] })).toBe(false);
+      await turn;
+      expect(JSON.parse(agentText(messages))).toEqual({ action: "accept", content: { q1: "MySQL", q2: ["Lint", "Fuzz"] } });
+      expect(ofType(messages, "questionDone")[0]).toMatchObject({ outcome: "answered" });
+    });
+  }
+
+  it("sends cancel for a skipped form question", async () => {
+    const { controller, messages } = setup();
+    await controller.start();
+    const turn = controller.send("ask:elicitation/create");
+    await waitFor(() => ofType(messages, "question").length === 1, "the question card");
+    expect(controller.skipQuestion(ofType(messages, "question")[0]!.requestId)).toBe(true);
+    await turn;
+    expect(JSON.parse(agentText(messages))).toEqual({ action: "cancel" });
+    expect(ofType(messages, "questionDone")[0]).toMatchObject({ outcome: "skipped" });
   });
 
   it("refuses an option that the request did not list, and a second answer", async () => {

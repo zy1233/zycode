@@ -367,6 +367,14 @@
       "placeholder": "Poser une question /btw...",
       "asking": "Envoi…",
       "ask": "Demander /btw"
+    },
+    "question": {
+      "title": "L'agent vous pose une question",
+      "pickMany": "Choisissez une ou plusieurs réponses.",
+      "otherPlaceholder": "Ou saisissez votre propre réponse",
+      "otherA11y": "Votre réponse à : %{question}",
+      "send": "Envoyer la réponse",
+      "skip": "Passer"
     }
   },
   "context": {

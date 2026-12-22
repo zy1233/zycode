@@ -210,6 +210,31 @@ export interface PermissionRequestView {
 
 export type PermissionOutcome = "selected" | "cancelled";
 
+/** One question of the agent's form question (`ask_user_question`). */
+export interface QuestionView {
+  /** The key of the answer (`q1`, `q2`, ...). */
+  key: string;
+  question: string;
+  /** A short label of a few words. */
+  header: string;
+  multiSelect: boolean;
+  options: { label: string; description: string }[];
+}
+
+export interface QuestionRequestView {
+  requestId: string;
+  questions: QuestionView[];
+}
+
+/** How a form question ended: the user answered or skipped it, or the turn closed it. */
+export type QuestionOutcome = "answered" | "skipped" | "cancelled";
+
+export interface QuestionDone {
+  outcome: QuestionOutcome;
+  /** The answers by key, when the user answered. */
+  answers?: Record<string, string[]>;
+}
+
 export const MAX_IMAGES = 4;
 export const MAX_IMAGE_DATA_CHARS = 7_000_000;
 export const ALLOWED_IMAGE_MIMES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
@@ -233,6 +258,7 @@ export type TranscriptItem =
   | { type: "agent"; id: string; text: string; thought: string; thoughtMs?: number; thoughtActive?: boolean }
   | { type: "tool"; toolCall: ToolCallView }
   | { type: "permission"; request: PermissionRequestView; done?: { outcome: PermissionOutcome; optionId?: string } }
+  | { type: "question"; request: QuestionRequestView; done?: QuestionDone }
   | { type: "notice"; level: NoticeLevel; text: string; actions?: NoticeAction[] }
   | { type: "context"; id: string; card: ContextCardView };
 
@@ -250,6 +276,8 @@ export type HostMessage =
   | { type: "toolCallOutput"; id: string; delta: string; status: ToolStatus }
   | ({ type: "permission" } & PermissionRequestView)
   | { type: "permissionDone"; requestId: string; outcome: PermissionOutcome; optionId?: string }
+  | ({ type: "question" } & QuestionRequestView)
+  | ({ type: "questionDone"; requestId: string } & QuestionDone)
   | { type: "notice"; level: NoticeLevel; text: string; actions?: NoticeAction[] }
   | { type: "turnEnd"; stopReason: string }
   | { type: "diffState"; toolCallId: string; available: boolean }
@@ -265,6 +293,8 @@ export type WebviewMessage =
   | { type: "cancel" }
   | { type: "newChat" }
   | { type: "permissionAnswer"; requestId: string; optionId: string }
+  | { type: "questionAnswer"; requestId: string; answers: Record<string, string[]> }
+  | { type: "questionSkip"; requestId: string }
   | { type: "showDiff"; toolCallId: string }
   | { type: "setMode"; value: PermissionModeName }
   | { type: "setThinking"; value: ThinkingLevel }
@@ -297,6 +327,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function shortString(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
+}
+
+const MAX_QUESTIONS = 4;
+const MAX_ANSWER_VALUES = 8;
+const MAX_ANSWER_CHARS = 4000;
+
+/** Answers by question key (`q1`..`q4`): a few short texts each. */
+function parseQuestionAnswers(value: unknown): Record<string, string[]> | undefined {
+  if (!isRecord(value)) return undefined;
+  const entries = Object.entries(value);
+  if (entries.length > MAX_QUESTIONS) return undefined;
+  const out: Record<string, string[]> = {};
+  for (const [key, list] of entries) {
+    if (!/^q[1-9]$/.test(key) || !Array.isArray(list) || list.length > MAX_ANSWER_VALUES) return undefined;
+    const texts: string[] = [];
+    for (const item of list) {
+      if (typeof item !== "string" || item.length > MAX_ANSWER_CHARS) return undefined;
+      texts.push(item);
+    }
+    out[key] = texts;
+  }
+  return out;
 }
 
 function parseMentionKind(value: unknown): MentionKind | undefined {
@@ -409,6 +461,15 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
         return undefined;
       }
       return { type: "permissionAnswer", requestId: value.requestId, optionId: value.optionId };
+    case "questionAnswer": {
+      if (!shortString(value.requestId, MAX_ID_CHARS)) return undefined;
+      const answers = parseQuestionAnswers(value.answers);
+      if (!answers) return undefined;
+      return { type: "questionAnswer", requestId: value.requestId, answers };
+    }
+    case "questionSkip":
+      if (!shortString(value.requestId, MAX_ID_CHARS)) return undefined;
+      return { type: "questionSkip", requestId: value.requestId };
     case "showDiff":
       if (!shortString(value.toolCallId, MAX_ID_CHARS)) return undefined;
       return { type: "showDiff", toolCallId: value.toolCallId };

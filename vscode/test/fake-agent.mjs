@@ -202,6 +202,29 @@ async function runPrompt(ctx, sessionId, prompt) {
     await notify(text(sessionId, "agent_message_chunk", allowed ? "written" : "refused"));
     return "end_turn";
   }
+  if (prompt === "ask:elicitation/create" || prompt === "ask:session/elicitation") {
+    // A form question (`ask_user_question`) as the Python agent or pi-rust sends it.
+    const result = await ctx.client.request(prompt.slice("ask:".length), {
+      sessionId,
+      toolCallId: "call_ask",
+      mode: "form",
+      message: "The agent asks 2 questions.",
+      requestedSchema: {
+        type: "object",
+        properties: {
+          q1: { type: "string", title: "Which database?", description: "Database", oneOf: [{ const: "Postgres", title: "Postgres" }, { const: "SQLite", title: "SQLite" }] },
+          q2: { type: "array", title: "Which checks?", description: "Checks", items: { anyOf: [{ const: "Lint", title: "Lint" }, { const: "Tests", title: "Tests" }] } },
+        },
+        required: ["q1", "q2"],
+      },
+      _meta: { "pi/questions": [
+        { question: "Which database?", header: "Database", multiSelect: false, options: [{ label: "Postgres", description: "The server one" }, { label: "SQLite", description: "" }] },
+        { question: "Which checks?", header: "Checks", multiSelect: true, options: [{ label: "Lint", description: "" }, { label: "Tests", description: "" }] },
+      ] },
+    });
+    await notify(text(sessionId, "agent_message_chunk", JSON.stringify(result)));
+    return "end_turn";
+  }
   if (prompt === "trust") {
     await notify(text(sessionId, "agent_message_chunk", "This project wants to load resources of its own."));
     const outcome = await ask(

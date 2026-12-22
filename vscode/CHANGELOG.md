@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- **Questions with options in the chat (`ask_user_question`)**: the extension announces ACP form questions (`clientCapabilities.elicitation.form`), so the agent can ask 1 to 4 questions with options. The chat view shows them as a card: a button for each option (one or more for a multiple choice), a field for your own answer, **Send answer** and **Skip**. Skip, a cancelled turn and a new chat answer `cancel`, and the agent goes on without an answer. The extension takes the request under both names (`elicitation/create` from the Python agent, `session/elicitation` from `pi-rust`). The Agents window shows the same question as its own input card (`chat/inputRequested`). **Tests:** `test/controller.test.ts` (both names, the answers, Skip, the capability), `test/protocol.test.ts`. **Not verified:** on a screen.
+
 ## 1.28.0 (unreleased)
 
 Stable release. It follows 1.26.0 and bundles agent 1.9.0 and `zycode-daemon` 1.9.0 (1.26.0 had 1.8.0 of both). The workflow pins the agent of the release `v1.9.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.26.0 gets it as an update.

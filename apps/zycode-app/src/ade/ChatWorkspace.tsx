@@ -3,6 +3,7 @@ import { Button, Collapsible, Input, TextView } from "nsh/base";
 import type { ContextCardView } from "./contextBreakdown";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
+import { QuestionCard } from "./QuestionCard";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
 import { checklistMark, fileLines, knownBlocks, tableLines } from "./resultBlocks";
@@ -923,6 +924,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               <Text class="text-xs text-foreground">{t("common.dismiss")}</Text>
             </Button>
           </View>
+        ) : null}
+
+        {/* The agent's form question (ask_user_question), one at a time */}
+        {store.activeQuestions().length > 0 ? (
+          <QuestionCard store={store} question={store.activeQuestions()[0]} />
         ) : null}
 
         {/* Inline HITL Approval Banner for active session */}

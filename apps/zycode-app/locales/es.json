@@ -367,6 +367,14 @@
       "placeholder": "Haz una pregunta /btw...",
       "asking": "Preguntando…",
       "ask": "Preguntar /btw"
+    },
+    "question": {
+      "title": "El agente te pregunta",
+      "pickMany": "Elige una o varias.",
+      "otherPlaceholder": "O escribe tu propia respuesta",
+      "otherA11y": "Tu respuesta a: %{question}",
+      "send": "Enviar respuesta",
+      "skip": "Omitir"
     }
   },
   "context": {

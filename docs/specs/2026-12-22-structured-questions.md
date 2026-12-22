@@ -58,9 +58,11 @@ The engine offers the tool only when the client announced `elicitation.form`. So
 |---|---|
 | `zypi`, agent in a child process | The ACP library that the pager uses (0.10) answers both method names with "method not found" before the pager sees them. So the stdio bridge (`acp/spawn.rs`) renames the request to the extension request `_pi/elicitation`, and the pager answers that with the question view (`app/acp_handler/elicitation.rs`). |
 | `zypi`, in-process pi-rust (default) | `SessionClient::elicit` of the in-process backend sends the same extension request through the pump, after the events before it. |
-| `zypi attach` and desktop app (daemon) | The daemon turns the request into a new pending item beside `PendingApproval` (new event `question_requested`, `answer_question` from a client), as it does for approvals. The desktop app draws a card with option buttons and a text field. |
-| VS Code chat view | `acp-connection.ts` answers the request; the webview draws the options under the message. |
-| Agents window | `zycode-ahp` sends `chat/inputRequested` and turns the answer into the ACP response. |
+| Daemon | Announces `elicitation.form` to the engine. A client that shows questions says so on its connection with `zycode/daemon/capabilities {questions: true}` before it attaches; each session counts the attached clients that did (`SessionBus::question_client`). A request becomes a pending question (event `question_requested`, protocol 0.2.1); the first `zycode/question/respond` answers the engine, and `question_resolved` tells the others. A cancelled turn or an engine exit answers `cancel`. With no counted client the daemon answers the engine "method not found" at once, and the tool tells the model "not shown": a session with nobody to answer does not wait. `zycode/question/list` gives the open questions to a client that attaches late (they are not in the snapshot). A remote client may not call the three methods. |
+| `zypi attach` | The daemon backend declares questions before each attach, turns `question_requested` (and the list after an attach) into the same extension request as above, and sends the answer back with `zycode/question/respond`. |
+| Desktop app | `zycode-nshm` declares questions after it connects and has `list_questions` and `respond_question`. The store keeps the open questions from the events and the list; `QuestionCard.tsx` draws one at a time over the composer: option buttons, a text field, Send, Skip. |
+| VS Code chat view | `acp-connection.ts` announces the capability and answers both method names (one fallback handler: two handlers with parsers broke the order of `session/update` in the tests); the webview draws a card in the transcript. Skip, a cancelled turn and a new chat answer `cancel`. |
+| Agents window | The AHP host counts as a question client while a connection subscribes to the session's chat. `zycode-ahp` sends `chat/inputRequested` (one single- or multi-select question for each question, free text allowed) and turns `chat/inputCompleted` into the ACP result; an answer from another client sends `chat/inputCompleted` with its action. |
 
 ## 6. Work, in order
 
@@ -69,17 +71,18 @@ The engine offers the tool only when the client announced `elicitation.form`. So
 3. Daemon and desktop app, `zypi attach`.
 4. VS Code chat view and Agents window.
 
-Steps 1 and 2 can be one PR, steps 3 and 4 a second PR.
+The owner asked for one PR for all steps (2026-12-22).
 
 ## 7. Questions for the owner
 
 - **Q1 Wire.** ACP `session/elicitation` (standard, but marked unstable; may change) or our own request `pi/ask_user_question` (stable for us, no other client knows it). Proposal: elicitation. **Decided: elicitation** (with both method names, section 3).
 - **Q2 Shape.** As in Claude Code: 1 to 4 questions, 2 to 4 options each, multi-select, free text always possible. Proposal: yes. **Decided: yes.**
-- **Q3 Where.** All four clients (the same as the result blocks), in two PRs. Proposal: yes. **Decided: yes.**
+- **Q3 Where.** All four clients (the same as the result blocks), in two PRs. Proposal: yes. **Decided: yes, in one PR** (the owner, 2026-12-22).
 - **Q4 Model guidance.** One line in the system prompt: ask with this tool only when the choice changes what you do next; do not ask for things that you can find out yourself. Proposal: yes. **Decided: yes.**
 
 ## 8. Not checked
 
 - How Zed and other clients behave with a form elicitation today (the tool is not offered to them, so they see nothing).
 - Whether VS Code's Agents window draws `chat/inputRequested` for a host such as zycode in the user's version.
-- Whether nsh has a ready control for a text field inside a card.
+- The desktop card is checked by `nsh check` and `nsh test` in CI only; it was not seen on a screen.
+- None of the four cards was seen on a screen, and no real model was used.

@@ -2828,7 +2828,7 @@ impl MockWorker {
                 .await;
             msg
         };
-        if text.starts_with("/approve ") {
+        if text.starts_with("/approve ") || text.starts_with("/ask ") {
             self.bus
                 .emit(SessionEventKind::TextDelta {
                     delta: reply.clone(),

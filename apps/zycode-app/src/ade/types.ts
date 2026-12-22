@@ -146,6 +146,20 @@ export interface PendingApproval {
   options?: ApprovalOption[];
 }
 
+/** A form question of the agent (`ask_user_question`) that waits for the user's answer. */
+export interface PendingQuestion {
+  request_id: string;
+  session_id: string;
+  /** The agent's ACP `session/elicitation` parameters (see `formQuestions.ts`). */
+  params: unknown;
+  requested_at_ms: number;
+}
+
+export interface QuestionRespondResponse {
+  claimed: boolean;
+  request_id: string;
+}
+
 export interface PendingSteer {
   steer_id: string;
   preview: string;
@@ -210,6 +224,8 @@ export type SessionEventKind =
   | { type: "message_committed"; message: CommittedMessage }
   | { type: "approval_requested"; approval: PendingApproval }
   | { type: "approval_resolved"; request_id: string; decision: string }
+  | { type: "question_requested"; question: PendingQuestion }
+  | { type: "question_resolved"; request_id: string; action: string }
   | { type: "steer_queued"; steer_id: string; preview: string }
   | { type: "steer_announced"; steer_id: string }
   | { type: "steer_cleared"; steer_id: string; reason: string }
