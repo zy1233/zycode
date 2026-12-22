@@ -1,5 +1,6 @@
 import { effect, List, type ListRef, Scroll, type ScrollEvent, signal, Text, View } from "nsh";
-import { Button, Collapsible, Input, TextView } from "nsh/base";
+import { Button, Collapsible, Input, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { ChatSwarmPanel } from "./ChatSwarmPanel";
 import type { ContextCardView } from "./contextBreakdown";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
@@ -7,6 +8,8 @@ import { QuestionCard } from "./QuestionCard";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
 import { checklistMark, fileLines, knownBlocks, tableLines } from "./resultBlocks";
+import { isSwarmToolCall } from "./swarmBoard";
+import { LivePulseDot } from "./swarmUi";
 import { progressRows, progressSummary } from "./toolProgress";
 import type {
   CommittedMessage,
@@ -301,7 +304,12 @@ function ThinkingDisclosure(props: { text: () => string }) {
   );
 }
 
-export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean }) {
+export function ToolCallCard(props: {
+  tc: ToolCallRecord;
+  persisted?: boolean;
+  onOpenSwarmBoard?: (toolCallId: string) => void;
+  onOpenSwarmSidePanel?: (toolCallId: string) => void;
+}) {
   const expanded = signal(false);
   const { tc } = props;
   // X14: the card of a sub-agent tool (`task`, `swarm`), when the agent sent one.
@@ -379,22 +387,44 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
             </View>
           </View>
         </View>
-        {hasDetails ? (
-          <Button
-            testID={toggleId}
-            onPress={() => expanded.update((v) => !v)}
-            class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <AppIcon
-              name={expanded() ? "chevron-up" : "chevron-down"}
-              size={12}
-              class="tint-muted-foreground"
-            />
-            <Text class="text-xs text-muted-foreground">
-              {expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
-            </Text>
-          </Button>
-        ) : null}
+        <View class="shrink-0 flex-row items-center gap-1.5">
+          {isSwarmToolCall(tc) && props.onOpenSwarmSidePanel ? (
+            <Button
+              testID={`${cardId}-open-side`}
+              onPress={() => props.onOpenSwarmSidePanel?.(tc.tool_call_id)}
+              class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="columns-2" size={12} class="tint-foreground" />
+              <Text class="text-xs font-medium text-foreground">{t("chat.openSwarmSide")}</Text>
+            </Button>
+          ) : null}
+          {isSwarmToolCall(tc) && props.onOpenSwarmBoard ? (
+            <Button
+              testID={`${cardId}-open-board`}
+              onPress={() => props.onOpenSwarmBoard?.(tc.tool_call_id)}
+              class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-primary/40 bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="kanban" size={12} class="tint-primary" />
+              <Text class="text-xs font-medium text-primary">{t("chat.openSwarmBoard")}</Text>
+            </Button>
+          ) : null}
+          {hasDetails ? (
+            <Button
+              testID={toggleId}
+              onPress={() => expanded.update((v) => !v)}
+              class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon
+                name={expanded() ? "chevron-up" : "chevron-down"}
+                size={12}
+                class="tint-muted-foreground"
+              />
+              <Text class="text-xs text-muted-foreground">
+                {expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
+              </Text>
+            </Button>
+          ) : null}
+        </View>
       </View>
 
       {blocks.length > 0 ? (
@@ -700,10 +730,21 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     return t("chat.contextEmpty");
   };
 
+  const headerSwarmRun = () => {
+    const activeRunning = store.activeSessionSwarmRuns().find((r) => r.status === "running");
+    if (activeRunning) return activeRunning;
+    return store.runningSwarmRuns()[0] ?? null;
+  };
+
   return (
-    <View class="flex-1 flex-row bg-background min-w-0">
+    <ResizablePanelGroup
+      axis="horizontal"
+      class="flex-1 bg-background min-w-0"
+      handleClass="bg-border group-hover:bg-primary/60 group-active:bg-primary"
+      handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-60 transition"
+    >
       {/* Main Conversation Column */}
-      <View class="flex-1 min-w-0 flex-col overflow-hidden">
+      <ResizablePanel minSize={380} class="flex-col min-w-0 overflow-hidden bg-background">
         {/* Single Contextual Session Header */}
         <View class="border-b border-border bg-card px-5 py-2.5 gap-2 min-w-0 overflow-hidden">
           <View class="flex-row flex-wrap items-center justify-between gap-2 min-w-0">
@@ -794,10 +835,57 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 </Button>
               ) : null}
               <Button
+                testID="chat-swarm-toggle-btn"
+                selected={store.chatSwarmPanelOpen()}
+                accessibilityLabel={t("chat.swarmPanel.toggleA11y")}
+                onPress={() => store.toggleChatSwarmPanel()}
+                class={
+                  store.chatSwarmPanelOpen()
+                    ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                }
+              >
+                <AppIcon
+                  name="kanban"
+                  size={13}
+                  class={headerSwarmRun() ? "tint-primary" : "tint-foreground"}
+                />
+                {(() => {
+                  const run = headerSwarmRun();
+                  if (!run) {
+                    return (
+                      <Text class="text-xs font-medium text-foreground">
+                        {t("chat.swarmPanel.toggleBtn")}
+                      </Text>
+                    );
+                  }
+                  return (
+                    <View class="flex-row items-center gap-1">
+                      <LivePulseDot
+                        running={() => true}
+                        activeClass="text-xs font-semibold text-primary"
+                        idleClass="text-xs font-semibold text-primary"
+                        glyph="●"
+                      />
+                      <Text class="font-mono text-xs font-semibold text-primary">
+                        {t("chat.swarmPanel.toggleRunning", {
+                          done: run.counts.done,
+                          total: run.counts.total,
+                        })}
+                      </Text>
+                    </View>
+                  );
+                })()}
+              </Button>
+              <Button
                 testID="btw-toggle-btn"
                 selected={store.btwOpen()}
                 accessibilityLabel={t("chat.btwA11y")}
-                onPress={() => store.btwOpen.update((v) => !v)}
+                onPress={() => {
+                  const next = !store.btwOpen();
+                  if (next) store.chatSwarmPanelOpen.set(false);
+                  store.btwOpen.set(next);
+                }}
                 class={
                   store.btwOpen()
                     ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
@@ -1114,7 +1202,17 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
               {/* Live tool executions (U2: immediate running -> completed transition mid-turn) */}
               {activeToolCalls().length > 0
-                ? activeToolCalls().map((tc) => <ToolCallCard tc={tc} />)
+                ? activeToolCalls().map((tc) => (
+                    <ToolCallCard
+                      tc={tc}
+                      onOpenSwarmBoard={(toolCallId) =>
+                        store.openSwarmBoard(store.activeSessionId(), toolCallId)
+                      }
+                      onOpenSwarmSidePanel={(toolCallId) =>
+                        store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
+                      }
+                    />
+                  ))
                 : runningTools().map((tool) => (
                     <View
                       testID={`chat-tool-${tool.tool_call_id}`}
@@ -1228,7 +1326,16 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       </View>
                     ) : null}
                     {(item().tool_calls ?? []).map((tc) => (
-                      <ToolCallCard tc={tc} persisted />
+                      <ToolCallCard
+                        tc={tc}
+                        persisted
+                        onOpenSwarmBoard={(toolCallId) =>
+                          store.openSwarmBoard(store.activeSessionId(), toolCallId)
+                        }
+                        onOpenSwarmSidePanel={(toolCallId) =>
+                          store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
+                        }
+                      />
                     ))}
                     <TextView
                       markdown={item().text}
@@ -1438,110 +1545,133 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             </View>
           </View>
         </View>
-      </View>
+      </ResizablePanel>
+
+      {/* Live Swarm Side Panel (mutually exclusive with /btw) */}
+      <ResizablePanel
+        visible={store.chatSwarmPanelOpen() && !store.btwOpen()}
+        size={store.swarmSideWidth()}
+        minSize={300}
+        maxSize={620}
+        fixed
+        onResize={({ size }) => store.swarmSideWidth.set(Math.round(size))}
+        class="flex-col min-w-0 overflow-hidden bg-sidebar"
+      >
+        <If when={store.chatSwarmPanelOpen() && !store.btwOpen()}>
+          {() => <ChatSwarmPanel store={store} />}
+        </If>
+      </ResizablePanel>
 
       {/* Ephemeral /btw Side Drawer */}
-      {store.btwOpen() ? (
-        <View
-          testID="btw-drawer"
-          class="w-80 shrink-0 border-l border-border bg-sidebar flex-col min-w-0 overflow-hidden"
-        >
-          <View class="flex-row items-center justify-between gap-2 border-b border-sidebar-border px-3.5 py-2.5">
-            <View class="flex-1 min-w-0 gap-0.5">
-              <Text class="text-sm font-semibold text-sidebar-foreground">
-                {t("chat.btw.title")}
-              </Text>
-              <Text class="text-xs text-muted-foreground">{t("chat.btw.subtitle")}</Text>
-            </View>
-            <Button
-              testID="btw-close-btn"
-              accessibilityLabel={t("chat.btw.closeA11y")}
-              onPress={() => {
-                btwComposing.set(false);
-                store.btwComposing.set(false);
-                store.btwOpen.set(false);
-              }}
-              class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <AppIcon name="x" size={12} class="tint-foreground" />
-              <Text class="text-xs text-foreground">{t("common.close")}</Text>
-            </Button>
-          </View>
-
-          <Scroll testID="btw-turns" class="flex-1 min-w-0" contentClass="p-3 gap-2.5">
-            {store.btwTurns().length === 0 ? (
-              <View class="rounded-lg border border-sidebar-border bg-card p-3">
-                <Text class="text-xs text-muted-foreground">{t("chat.btw.empty")}</Text>
-              </View>
-            ) : (
-              store.btwTurns().map((turn) => (
-                <View
-                  testID={`btw-turn-${turn.id}`}
-                  class="w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card p-3 gap-1.5"
-                >
-                  <Text class="w-full min-w-0 text-xs font-semibold text-foreground">
-                    {t("chat.btw.questionPrefix", { question: turn.question })}
+      <ResizablePanel
+        visible={store.btwOpen()}
+        size={320}
+        minSize={260}
+        maxSize={480}
+        fixed
+        class="flex-col min-w-0 overflow-hidden bg-sidebar"
+      >
+        <If when={store.btwOpen()}>
+          {() => (
+            <View testID="btw-drawer" class="flex-1 flex-col min-w-0 overflow-hidden">
+              <View class="flex-row items-center justify-between gap-2 border-b border-sidebar-border px-3.5 py-2.5">
+                <View class="flex-1 min-w-0 gap-0.5">
+                  <Text class="text-sm font-semibold text-sidebar-foreground">
+                    {t("chat.btw.title")}
                   </Text>
-                  <TextView
-                    markdown={
-                      turn.answer || (turn.status === "streaming" ? t("chat.btw.thinking") : "")
-                    }
-                    selectable
-                    options={{ streaming: turn.status === "streaming" }}
-                    class="w-full min-w-0 text-xs text-foreground"
-                  />
-                  {turn.error ? (
-                    <Text class="w-full min-w-0 text-xs text-destructive">{`⚠ ${turn.error}`}</Text>
+                  <Text class="text-xs text-muted-foreground">{t("chat.btw.subtitle")}</Text>
+                </View>
+                <Button
+                  testID="btw-close-btn"
+                  accessibilityLabel={t("chat.btw.closeA11y")}
+                  onPress={() => {
+                    btwComposing.set(false);
+                    store.btwComposing.set(false);
+                    store.btwOpen.set(false);
+                  }}
+                  class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <AppIcon name="x" size={12} class="tint-foreground" />
+                  <Text class="text-xs text-foreground">{t("common.close")}</Text>
+                </Button>
+              </View>
+
+              <Scroll testID="btw-turns" class="flex-1 min-w-0" contentClass="p-3 gap-2.5">
+                {store.btwTurns().length === 0 ? (
+                  <View class="rounded-lg border border-sidebar-border bg-card p-3">
+                    <Text class="text-xs text-muted-foreground">{t("chat.btw.empty")}</Text>
+                  </View>
+                ) : (
+                  store.btwTurns().map((turn) => (
+                    <View
+                      testID={`btw-turn-${turn.id}`}
+                      class="w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card p-3 gap-1.5"
+                    >
+                      <Text class="w-full min-w-0 text-xs font-semibold text-foreground">
+                        {t("chat.btw.questionPrefix", { question: turn.question })}
+                      </Text>
+                      <TextView
+                        markdown={
+                          turn.answer || (turn.status === "streaming" ? t("chat.btw.thinking") : "")
+                        }
+                        selectable
+                        options={{ streaming: turn.status === "streaming" }}
+                        class="w-full min-w-0 text-xs text-foreground"
+                      />
+                      {turn.error ? (
+                        <Text class="w-full min-w-0 text-xs text-destructive">{`⚠ ${turn.error}`}</Text>
+                      ) : null}
+                    </View>
+                  ))
+                )}
+              </Scroll>
+
+              <View class="border-t border-sidebar-border p-3 gap-2">
+                <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  testID="btw-input"
+                  accessibilityLabel={t("chat.btw.inputA11y")}
+                  value={btwDraft()}
+                  placeholder={t("chat.btw.placeholder")}
+                  onChange={({ value }) => btwDraft.set(value)}
+                  onCompositionChange={({ composing: c }) => {
+                    btwComposing.set(c);
+                    store.btwComposing.set(c);
+                  }}
+                  onSubmit={({ text }) => handleBtwSubmit(text)}
+                  class="rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground focus:border-ring"
+                />
+                <View class="flex-row gap-2">
+                  <Button
+                    testID="btw-send-btn"
+                    busy={store.btwBusy()}
+                    onPress={() => handleBtwSubmit(btwDraft())}
+                    class="flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <AppIcon name="send" size={12} class="tint-primary-foreground" />
+                    <Text class="text-xs font-semibold text-primary-foreground">
+                      {store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")}
+                    </Text>
+                  </Button>
+                  {store.btwBusy() ? (
+                    <Button
+                      testID="btw-cancel-btn"
+                      onPress={() => void store.cancelBtw()}
+                      class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90"
+                    >
+                      <AppIcon name="square" size={12} class="tint-destructive-foreground" />
+                      <Text class="text-xs font-semibold text-destructive-foreground">
+                        {t("chat.cancel")}
+                      </Text>
+                    </Button>
                   ) : null}
                 </View>
-              ))
-            )}
-          </Scroll>
-
-          <View class="border-t border-sidebar-border p-3 gap-2">
-            <Input
-              autoCapitalize="none"
-              autoCorrect={false}
-              testID="btw-input"
-              accessibilityLabel={t("chat.btw.inputA11y")}
-              value={btwDraft()}
-              placeholder={t("chat.btw.placeholder")}
-              onChange={({ value }) => btwDraft.set(value)}
-              onCompositionChange={({ composing: c }) => {
-                btwComposing.set(c);
-                store.btwComposing.set(c);
-              }}
-              onSubmit={({ text }) => handleBtwSubmit(text)}
-              class="rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground focus:border-ring"
-            />
-            <View class="flex-row gap-2">
-              <Button
-                testID="btw-send-btn"
-                busy={store.btwBusy()}
-                onPress={() => handleBtwSubmit(btwDraft())}
-                class="flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <AppIcon name="send" size={12} class="tint-primary-foreground" />
-                <Text class="text-xs font-semibold text-primary-foreground">
-                  {store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")}
-                </Text>
-              </Button>
-              {store.btwBusy() ? (
-                <Button
-                  testID="btw-cancel-btn"
-                  onPress={() => void store.cancelBtw()}
-                  class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90"
-                >
-                  <AppIcon name="square" size={12} class="tint-destructive-foreground" />
-                  <Text class="text-xs font-semibold text-destructive-foreground">
-                    {t("chat.cancel")}
-                  </Text>
-                </Button>
-              ) : null}
+              </View>
             </View>
-          </View>
-        </View>
-      ) : null}
-    </View>
+          )}
+        </If>
+      </ResizablePanel>
+    </ResizablePanelGroup>
   );
 }

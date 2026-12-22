@@ -213,6 +213,8 @@ export type SessionEventKind =
       raw_input?: unknown;
     }
   | { type: "tool_update"; tool_call_id: string; chunk: string }
+  | { type: "tool_progress"; tool_call_id: string; progress?: ToolProgress | null }
+  | { type: "tool_blocks"; tool_call_id: string; blocks: ResultBlock[] }
   | {
       type: "tool_end";
       tool_call_id: string;
@@ -576,4 +578,4 @@ export interface ResolvedApprovalLog {
   resolved_at_ms: number;
 }
 
-export type AdeTab = "chat" | "diff" | "approvals" | "settings" | "spike";
+export type AdeTab = "chat" | "swarm" | "diff" | "approvals" | "settings" | "spike";

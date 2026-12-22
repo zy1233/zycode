@@ -10,6 +10,7 @@ const COLLAPSED_HISTORY_KEY = "zycode.historyCollapsedGroups";
 
 const WORKBENCH_TABS: { id: AdeTab; icon: IconName; devOnly?: boolean }[] = [
   { id: "chat", icon: "message-square" },
+  { id: "swarm", icon: "kanban" },
   { id: "diff", icon: "git-compare" },
   { id: "approvals", icon: "shield-check" },
   { id: "settings", icon: "settings" },
@@ -67,6 +68,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
   };
 
   const pendingCount = () => store.allPendingApprovals().length;
+  const runningSwarms = () => store.runningSwarmRuns();
   const activeWs = () => store.activeWorkspace();
 
   const matchesQuery = (haystack: (string | undefined | null)[]): boolean => {
@@ -259,6 +261,21 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                   <View class="shrink-0 rounded-full bg-destructive px-1.5 py-0.5">
                     <Text class="text-xs font-semibold text-destructive-foreground">
                       {`${pendingCount()}`}
+                    </Text>
+                  </View>
+                ) : item.id === "swarm" && runningSwarms().length > 0 ? (
+                  <View
+                    testID="nav-ade-swarm-badge"
+                    class="shrink-0 rounded-full bg-primary px-1.5 py-0.5"
+                  >
+                    <Text class="text-xs font-semibold text-primary-foreground">
+                      {(() => {
+                        const list = runningSwarms();
+                        const first = list[0];
+                        return list.length === 1 && first.counts.total > 0
+                          ? `${first.counts.done}/${first.counts.total}`
+                          : `${list.length}`;
+                      })()}
                     </Text>
                   </View>
                 ) : null}

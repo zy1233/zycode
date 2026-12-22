@@ -136,11 +136,29 @@ export function buildMenuSections(
           },
         },
         {
+          label: t("menu.session.swarmBoard"),
+          shortcut: "mod+2",
+          checked: store.activeTab() === "swarm",
+          onSelect: () => store.openSwarmBoard(),
+        },
+        {
+          label: t("menu.session.toggleSwarmPanel"),
+          shortcut: "mod+shift+s",
+          checked: store.activeTab() === "chat" && store.chatSwarmPanelOpen(),
+          onSelect: () => {
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("chat");
+            store.toggleChatSwarmPanel();
+          },
+        },
+        {
           label: t("menu.session.toggleBtw"),
           checked: store.btwOpen(),
           onSelect: () => {
             store.activeTab.set("chat");
-            store.btwOpen.update((v) => !v);
+            const next = !store.btwOpen();
+            if (next) store.chatSwarmPanelOpen.set(false);
+            store.btwOpen.set(next);
           },
         },
         {
@@ -182,7 +200,7 @@ export function buildMenuSections(
       items: [
         {
           label: t("menu.workspace.diffReviewer"),
-          shortcut: "mod+2",
+          shortcut: "mod+3",
           checked: store.activeTab() === "diff",
           onSelect: () => {
             store.setupWizardOpen.set(false);
@@ -191,7 +209,7 @@ export function buildMenuSections(
         },
         {
           label: t("menu.workspace.approvals", { count: store.allPendingApprovals().length }),
-          shortcut: "mod+3",
+          shortcut: "mod+4",
           checked: store.activeTab() === "approvals",
           onSelect: () => {
             store.setupWizardOpen.set(false);
@@ -289,7 +307,7 @@ export function buildMenuSections(
         { type: "separator" },
         {
           label: t("menu.view.settingsAndTrust"),
-          shortcut: "mod+4",
+          shortcut: "mod+5",
           checked: store.activeTab() === "settings",
           onSelect: () => {
             store.setupWizardOpen.set(false);
@@ -843,6 +861,30 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
           </Text>
         ) : null}
 
+        {(() => {
+          const runningSwarms = store.runningSwarmRuns();
+          if (runningSwarms.length === 0) return null;
+          const first = runningSwarms[0];
+          const label =
+            runningSwarms.length === 1 && first.counts.total > 0
+              ? t("statusbar.swarmRunning", {
+                  done: first.counts.done,
+                  total: first.counts.total,
+                })
+              : t("statusbar.swarmRunningCount", { count: runningSwarms.length });
+          return (
+            <Button
+              testID="statusbar-swarm-btn"
+              accessibilityLabel={t("statusbar.swarmA11y")}
+              onPress={() => store.openSwarmBoard(first.sessionId, first.toolCallId)}
+              class="flex-row items-center gap-1 rounded bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="kanban" size={12} class="tint-primary-foreground" />
+              <Text class="text-xs font-semibold text-primary-foreground">{label}</Text>
+            </Button>
+          );
+        })()}
+
         <Button
           testID="statusbar-approvals-btn"
           accessibilityLabel={t("statusbar.approvalsA11y")}
@@ -918,10 +960,17 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         },
       },
       {
+        id: "nav-swarm",
+        label: t("palette.items.navSwarm"),
+        section: t("palette.sections.navigation"),
+        shortcut: "mod+2",
+        run: () => store.openSwarmBoard(),
+      },
+      {
         id: "nav-diff",
         label: t("palette.items.navDiff"),
         section: t("palette.sections.navigation"),
-        shortcut: "mod+2",
+        shortcut: "mod+3",
         run: () => {
           store.setupWizardOpen.set(false);
           store.activeTab.set("diff");
@@ -931,7 +980,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "nav-approvals",
         label: t("palette.items.navApprovals", { count: store.allPendingApprovals().length }),
         section: t("palette.sections.navigation"),
-        shortcut: "mod+3",
+        shortcut: "mod+4",
         run: () => {
           store.setupWizardOpen.set(false);
           store.activeTab.set("approvals");
@@ -941,7 +990,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "nav-settings",
         label: t("palette.items.navSettings"),
         section: t("palette.sections.navigation"),
-        shortcut: "mod+4",
+        shortcut: "mod+5",
         run: () => {
           store.setupWizardOpen.set(false);
           store.activeTab.set("settings");
@@ -974,7 +1023,20 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         shortcut: "mod+/",
         run: () => {
           store.activeTab.set("chat");
-          store.btwOpen.update((v) => !v);
+          const next = !store.btwOpen();
+          if (next) store.chatSwarmPanelOpen.set(false);
+          store.btwOpen.set(next);
+        },
+      },
+      {
+        id: "toggle-swarm-panel",
+        label: t("palette.items.toggleSwarmPanel"),
+        section: t("palette.sections.session"),
+        shortcut: "mod+shift+s",
+        run: () => {
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("chat");
+          store.toggleChatSwarmPanel();
         },
       },
       {

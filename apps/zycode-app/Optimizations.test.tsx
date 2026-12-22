@@ -417,6 +417,7 @@ describe("Vector button icons", () => {
     const requiredIds = [
       "icon-titlebar-sidebar",
       "icon-nav-chat",
+      "icon-nav-swarm",
       "icon-nav-diff",
       "icon-nav-approvals",
       "icon-nav-settings",

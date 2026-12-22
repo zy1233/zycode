@@ -12,6 +12,11 @@
       "title": "Discussion avec l'agent",
       "subtitle": "Conversation et discussion secondaire"
     },
+    "swarm": {
+      "label": "Tableau Swarm",
+      "title": "Tableau Swarm",
+      "subtitle": "Tableau de tâches multi-agents en direct, ouvriers et vérificateur"
+    },
     "diff": {
       "label": "Revue des diffs",
       "title": "Revue des diffs",
@@ -83,11 +88,13 @@
     },
     "session": {
       "agentChat": "Discussion avec l'agent",
+      "swarmBoard": "Tableau Swarm",
       "toggleBtw": "Afficher/masquer la discussion /btw",
       "cancelTurn": "Annuler le tour actif",
       "permissionMode": "Mode d'autorisation",
       "alwaysApproveTrustRequired": "always-approve (confiance requise)",
-      "thinkingLevel": "Niveau de réflexion"
+      "thinkingLevel": "Niveau de réflexion",
+      "toggleSwarmPanel": "Afficher/masquer le panneau Swarm"
     },
     "workspace": {
       "diffReviewer": "Revue des diffs",
@@ -161,7 +168,10 @@
     "ctxLabel": "Ctx %{pct}%",
     "approvalsA11y": "Approbations d'outils en attente",
     "approvalsPending": "⚠ Approbations : %{count}",
-    "approvalsZero": "Approbations : 0"
+    "approvalsZero": "Approbations : 0",
+    "swarmA11y": "Ouvrir le tableau Swarm en cours",
+    "swarmRunning": "Swarm %{done}/%{total}",
+    "swarmRunningCount": "Swarms : %{count}"
   },
   "palette": {
     "title": "Palette de commandes",
@@ -181,6 +191,7 @@
     },
     "items": {
       "navChat": "Aller à la discussion",
+      "navSwarm": "Aller au tableau Swarm",
       "navDiff": "Aller à la revue des diffs",
       "navApprovals": "Aller aux approbations HITL (%{count})",
       "navSettings": "Aller aux paramètres",
@@ -202,7 +213,8 @@
       "langFr": "Langue : Français",
       "langEs": "Langue : Español",
       "daemonRefresh": "Actualiser l'état du démon",
-      "switchSession": "Passer à la session %{id} (%{status})"
+      "switchSession": "Passer à la session %{id} (%{status})",
+      "toggleSwarmPanel": "Afficher/masquer le panneau latéral Swarm"
     }
   },
   "sidebar": {
@@ -375,6 +387,21 @@
       "otherA11y": "Votre réponse à : %{question}",
       "send": "Envoyer la réponse",
       "skip": "Passer"
+    },
+    "openSwarmBoard": "Ouvrir le tableau",
+    "openSwarmSide": "Panneau",
+    "swarmPanel": {
+      "title": "Swarm en direct",
+      "toggleBtn": "Swarm",
+      "toggleA11y": "Afficher ou masquer le panneau Swarm en direct",
+      "toggleRunning": "Swarm %{done}/%{total}",
+      "fullBoard": "Tableau complet",
+      "closeA11y": "Fermer le panneau Swarm",
+      "emptyTitle": "Aucun swarm actif.",
+      "emptyBody": "Lancez une tâche /swarm ici ou depuis le chat pour suivre les workers parallèles à côté de la conversation.",
+      "otherSessionHint": "Swarm affiché depuis la session : %{session}",
+      "tabTasks": "Tâches (%{count})",
+      "tabFeed": "Fil (%{count})"
     }
   },
   "context": {
@@ -904,6 +931,144 @@
       "ask": "demander",
       "auto": "auto",
       "always-approve": "toujours approuver"
+    }
+  },
+  "swarm": {
+    "empty": {
+      "title": "Aucune exécution Swarm pour l'instant.",
+      "body": "Lancez un Swarm pour répartir une tâche complexe entre des workers parallèles sur un tableau partagé, suivi d'une vérification indépendante.",
+      "costNote": "Un Swarm consomme plus de jetons et de temps qu'un seul agent (environ 2x le coût et 3x le temps dans un test). Utilisez /swarm off pour revenir au mode simple."
+    },
+    "launcher": {
+      "title": "Démarrer un Swarm (/swarm)",
+      "placeholder": "Décrivez une tâche en plusieurs parties...",
+      "inputA11y": "Description de la tâche Swarm",
+      "launchBtn": "Lancer Swarm",
+      "modeOnBtn": "Activer /swarm on",
+      "connectBtn": "Connecter le démon",
+      "busyHint": "La session active est occupée. Attendez la fin du tour ou créez une nouvelle session.",
+      "newSessionBtn": "Nouvelle session"
+    },
+    "toolbar": {
+      "newSwarm": "Nouveau Swarm",
+      "stop": "Arrêter",
+      "openChat": "Ouvrir le chat"
+    },
+    "status": {
+      "running": "En cours",
+      "completed": "Terminé",
+      "failed": "Échec",
+      "cancelled": "Annulé"
+    },
+    "taskStatus": {
+      "todo": "À faire",
+      "doing": "En cours",
+      "done": "Terminé",
+      "failed": "Échec",
+      "skipped": "Ignoré"
+    },
+    "origin": {
+      "worker": "ajouté",
+      "verifier": "correctif"
+    },
+    "verifier": {
+      "label": "Vérificateur",
+      "pending": "En attente",
+      "running": "Vérification",
+      "PASS": "PASS",
+      "FAIL": "FAIL",
+      "ERROR": "ERROR",
+      "UNCLEAR": "UNCLEAR",
+      "NONE": "NONE",
+      "rounds": "%{count} vérification(s)",
+      "instructions": "Instructions de vérification",
+      "answer": "Dernier rapport du vérificateur",
+      "droppedFindings": "Constats non ajoutés au tableau",
+      "emptyAnswer": "Aucun rapport de vérification pour le moment."
+    },
+    "overview": {
+      "workersMeta": "%{active}/%{total} workers actifs",
+      "tokensMeta": "%{tokens} tok",
+      "doneCount": "%{done}/%{total} terminé(s)",
+      "doingCount": "%{count} en cours",
+      "todoCount": "%{count} à faire",
+      "failedCount": "%{count} en échec",
+      "skippedCount": "%{count} ignoré(s)",
+      "moreTasks": "+%{count} de plus",
+      "cancelledNotice": "Ce Swarm a été annulé ; les workers en cours ont été arrêtés."
+    },
+    "workers": {
+      "heading": "WORKERS ET VÉRIFICATEUR",
+      "working": "actif",
+      "idle": "inactif",
+      "done": "terminé",
+      "failed": "échec",
+      "stats": "✓%{done} ✗%{failed}"
+    },
+    "columns": {
+      "todo": "À faire",
+      "doing": "En cours",
+      "done": "Terminé",
+      "issues": "Échecs / Ignorés",
+      "empty": "Aucune tâche"
+    },
+    "card": {
+      "after": "après : %{deps}"
+    },
+    "inspector": {
+      "prompt": "Instruction de la tâche",
+      "dependsOn": "Dépend de :",
+      "liveAction": "Dernière action",
+      "summary": "Résumé / erreur",
+      "result": "Résultat du worker",
+      "noDetails": "Aucun détail supplémentaire pour cette tâche.",
+      "taskHeading": "INSPECTEUR DE TÂCHE",
+      "workerHeading": "INSPECTEUR WORKER",
+      "verifierHeading": "INSPECTEUR VÉRIFICATEUR",
+      "unblocks": "Débloque :",
+      "inspectActiveTask": "Voir la tâche active (%{id})",
+      "assignedTasks": "Tâches assignées (%{count})",
+      "workerActivity": "Activité (%{count})"
+    },
+    "tabs": {
+      "activity": "Activité (%{count})",
+      "notes": "Notes (%{count})",
+      "verifier": "Vérificateur (%{state})",
+      "output": "Sortie brute",
+      "feed": "Fil du tableau (%{count})"
+    },
+    "activity": {
+      "all": "Tout",
+      "empty": "Aucune activité pour ce filtre."
+    },
+    "notes": {
+      "empty": "Aucune note partagée pour l'instant."
+    },
+    "dep": {
+      "upstreamBadge": "amont",
+      "downstreamBadge": "aval",
+      "chainHint": "Chaîne de dépendances de %{id} : %{up} en amont · %{down} en aval"
+    },
+    "filters": {
+      "all": "Tout (%{count})",
+      "extra": "Ajout / Fix (%{count})"
+    },
+    "feed": {
+      "all": "Tout",
+      "milestones": "Étapes",
+      "notes": "Notes",
+      "empty": "Aucune entrée du fil ne correspond à ce filtre.",
+      "kind": {
+        "plan": "Plan",
+        "note": "Note",
+        "start": "Démarré",
+        "add": "Ajout",
+        "done": "Terminé",
+        "failed": "Échec",
+        "verifier": "Vérificateur",
+        "tool": "Outil",
+        "other": "Événement"
+      }
     }
   }
 }

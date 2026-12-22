@@ -45,6 +45,7 @@ import { SetupWizard } from "./src/ade/SetupWizard";
 import { Sidebar } from "./src/ade/Sidebar";
 import { SpikeLab } from "./src/ade/SpikeLab";
 import { createAdeStore } from "./src/ade/store";
+import { SwarmBoard } from "./src/ade/SwarmBoard";
 import type { AdeTab } from "./src/ade/types";
 import { createUpdater } from "./src/ade/updater";
 import { UpdateBanner } from "./src/ade/UpdatePanel";
@@ -156,9 +157,10 @@ function ZycodeAdeRoot() {
       "mod+k": () => store.commandPaletteOpen.update((v) => !v),
       "mod+b": () => toggleSidebar(),
       "mod+1": () => switchTab("chat"),
-      "mod+2": () => switchTab("diff"),
-      "mod+3": () => switchTab("approvals"),
-      "mod+4": () => switchTab("settings"),
+      "mod+2": () => switchTab("swarm"),
+      "mod+3": () => switchTab("diff"),
+      "mod+4": () => switchTab("approvals"),
+      "mod+5": () => switchTab("settings"),
       "mod+,": () => switchTab("settings"),
       "mod+n": () => {
         switchTab("chat");
@@ -166,7 +168,13 @@ function ZycodeAdeRoot() {
       },
       "mod+/": () => {
         switchTab("chat");
-        store.btwOpen.update((v) => !v);
+        const next = !store.btwOpen();
+        if (next) store.chatSwarmPanelOpen.set(false);
+        store.btwOpen.set(next);
+      },
+      "mod+shift+s": () => {
+        switchTab("chat");
+        store.toggleChatSwarmPanel();
       },
       "mod+.": () => void store.cancelActiveTurn(),
     });
@@ -341,6 +349,7 @@ function ZycodeAdeRoot() {
                       ) : (
                         <>
                           {store.activeTab() === "chat" ? <ChatWorkspace store={store} /> : null}
+                          {store.activeTab() === "swarm" ? <SwarmBoard store={store} /> : null}
                           {store.activeTab() === "diff" ? <DiffWorkbench store={store} /> : null}
                           {store.activeTab() === "approvals" ? (
                             <ApprovalCenter store={store} />

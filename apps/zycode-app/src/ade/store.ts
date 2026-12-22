@@ -19,6 +19,7 @@ import {
   type LocalePref,
   t,
 } from "./i18n";
+import { collectSwarmRuns, type SwarmRunView } from "./swarmBoard";
 import type {
   AdeTab,
   AgentConfigDocument,
@@ -173,6 +174,9 @@ export function createAdeStore() {
   const btwBusy = signal(false);
   /** The detailed usage card (`/context`) of a session, or a line when there is none. */
   const contextCard = signal<ContextCardState | null>(null);
+  const selectedSwarmRunId = signal<string | null>(null);
+  const chatSwarmPanelOpen = signal(false);
+  const swarmSideWidth = signal(420);
   const lastSteerStatus = signal<string | null>(null);
   const sessionError = signal<string | null>(null);
   const handoffMessage = signal<string | null>(null);
@@ -330,6 +334,8 @@ export function createAdeStore() {
       ev.type === "context_usage_updated" ||
       ev.type === "turn_usage" ||
       ev.type === "tool_start" ||
+      ev.type === "tool_progress" ||
+      ev.type === "tool_blocks" ||
       ev.type === "tool_end" ||
       ev.type === "steer_queued" ||
       ev.type === "steer_announced" ||
@@ -1272,6 +1278,7 @@ export function createAdeStore() {
         { role: "assistant", content: t.answer },
       ]);
 
+    chatSwarmPanelOpen.set(false);
     btwOpen.set(true);
     btwBusy.set(true);
     btwTurns.update((prev) => [
@@ -1394,15 +1401,35 @@ export function createAdeStore() {
     })();
   };
 
-  const cancelActiveTurn = async () => {
-    const sid = activeSessionId();
-    if (!sid || !connected()) return;
+  const cancelTurnForSession = async (sessionId: string) => {
+    if (!sessionId || !connected()) return;
     try {
-      await native.cancel(sid);
-      pushLog(`cancelled turn for ${sid}`);
+      await native.cancel(sessionId);
+      pushLog(`cancelled turn for ${sessionId}`);
     } catch (err) {
       pushLog(`cancel error: ${errorMessage(err)}`);
     }
+  };
+
+  const cancelActiveTurn = async () => {
+    await cancelTurnForSession(activeSessionId());
+  };
+
+  const runSwarmJob = async (job: string): Promise<boolean> => {
+    const trimmed = job.trim();
+    if (!trimmed || !connected()) return false;
+    const active = activeSnapshot();
+    if (active?.session_meta.status === "busy") return false;
+    await sendPromptOrSteer(`/swarm ${trimmed}`);
+    return true;
+  };
+
+  const sendSwarmMode = async (on: boolean): Promise<boolean> => {
+    if (!connected()) return false;
+    const active = activeSnapshot();
+    if (active?.session_meta.status === "busy") return false;
+    await sendPromptOrSteer(on ? "/swarm on" : "/swarm off");
+    return true;
   };
 
   const respondApproval = async (
@@ -1632,6 +1659,49 @@ export function createAdeStore() {
 
   const pendingApprovalCountForSession = (sessionId: string): number =>
     snapshots()[sessionId]?.pending_approvals.length ?? 0;
+
+  const allSwarmRuns = (): SwarmRunView[] =>
+    collectSwarmRuns(
+      snapshots(),
+      olderMessages(),
+      sessions(),
+      historySessions(),
+      activeSessionId(),
+    );
+
+  const runningSwarmRuns = (): SwarmRunView[] =>
+    allSwarmRuns().filter((r) => r.status === "running");
+
+  const activeSessionSwarmRuns = (): SwarmRunView[] => {
+    const sid = activeSessionId();
+    return sid ? allSwarmRuns().filter((r) => r.sessionId === sid) : [];
+  };
+
+  const openSwarmBoard = (sessionId?: string, toolCallId?: string) => {
+    setupWizardOpen.set(false);
+    if (sessionId && toolCallId) {
+      selectedSwarmRunId.set(`${sessionId}:${toolCallId}`);
+    }
+    activeTab.set("swarm");
+  };
+
+  const openChatSwarmPanel = (sessionId?: string, toolCallId?: string) => {
+    setupWizardOpen.set(false);
+    if (sessionId && toolCallId) {
+      selectedSwarmRunId.set(`${sessionId}:${toolCallId}`);
+    }
+    btwOpen.set(false);
+    chatSwarmPanelOpen.set(true);
+    activeTab.set("chat");
+  };
+
+  const toggleChatSwarmPanel = () => {
+    const next = !chatSwarmPanelOpen();
+    if (next) {
+      btwOpen.set(false);
+    }
+    chatSwarmPanelOpen.set(next);
+  };
 
   const migrateLegacyHome = async (force = false) => {
     setupError.set(null);
@@ -2015,6 +2085,15 @@ export function createAdeStore() {
     contextCard,
     showContext,
     closeContextCard,
+    selectedSwarmRunId,
+    chatSwarmPanelOpen,
+    swarmSideWidth,
+    allSwarmRuns,
+    runningSwarmRuns,
+    activeSessionSwarmRuns,
+    openSwarmBoard,
+    openChatSwarmPanel,
+    toggleChatSwarmPanel,
     lastSteerStatus,
     sessionError,
     handoffMessage,
@@ -2080,7 +2159,10 @@ export function createAdeStore() {
     loadEarlierHistory,
     compactActiveSession,
     sendPromptOrSteer,
+    cancelTurnForSession,
     cancelActiveTurn,
+    runSwarmJob,
+    sendSwarmMode,
     askBtw,
     cancelBtw,
     respondApproval,

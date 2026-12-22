@@ -12,6 +12,11 @@
       "title": "Chat con el agente",
       "subtitle": "Conversación y chat paralelo"
     },
+    "swarm": {
+      "label": "Tablero Swarm",
+      "title": "Tablero Swarm",
+      "subtitle": "Tablero en vivo de tareas multiagente, workers y verificador"
+    },
     "diff": {
       "label": "Revisión Diff",
       "title": "Revisión Diff",
@@ -83,11 +88,13 @@
     },
     "session": {
       "agentChat": "Chat con el agente",
+      "swarmBoard": "Tablero Swarm",
       "toggleBtw": "Alternar chat paralelo /btw",
       "cancelTurn": "Cancelar turno activo",
       "permissionMode": "Modo de permisos",
       "alwaysApproveTrustRequired": "always-approve (requiere confianza)",
-      "thinkingLevel": "Nivel de razonamiento"
+      "thinkingLevel": "Nivel de razonamiento",
+      "toggleSwarmPanel": "Alternar panel de Swarm en vivo"
     },
     "workspace": {
       "diffReviewer": "Revisión Diff",
@@ -161,7 +168,10 @@
     "ctxLabel": "Ctx %{pct}%",
     "approvalsA11y": "Aprobaciones de herramientas pendientes",
     "approvalsPending": "⚠ Aprobaciones: %{count}",
-    "approvalsZero": "Aprobaciones: 0"
+    "approvalsZero": "Aprobaciones: 0",
+    "swarmA11y": "Abrir el tablero Swarm en curso",
+    "swarmRunning": "Swarm %{done}/%{total}",
+    "swarmRunningCount": "Swarms: %{count}"
   },
   "palette": {
     "title": "Paleta de comandos",
@@ -181,6 +191,7 @@
     },
     "items": {
       "navChat": "Ir al chat con el agente",
+      "navSwarm": "Ir al tablero Swarm",
       "navDiff": "Ir a revisión Diff",
       "navApprovals": "Ir a aprobaciones HITL (%{count})",
       "navSettings": "Ir a ajustes y configuración",
@@ -202,7 +213,8 @@
       "langFr": "Idioma: Français",
       "langEs": "Idioma: Español",
       "daemonRefresh": "Actualizar estado del demonio",
-      "switchSession": "Cambiar a la sesión %{id} (%{status})"
+      "switchSession": "Cambiar a la sesión %{id} (%{status})",
+      "toggleSwarmPanel": "Alternar panel lateral de Swarm en vivo"
     }
   },
   "sidebar": {
@@ -375,6 +387,21 @@
       "otherA11y": "Tu respuesta a: %{question}",
       "send": "Enviar respuesta",
       "skip": "Omitir"
+    },
+    "openSwarmBoard": "Abrir tablero",
+    "openSwarmSide": "Panel",
+    "swarmPanel": {
+      "title": "Swarm en vivo",
+      "toggleBtn": "Swarm",
+      "toggleA11y": "Alternar panel lateral de Swarm en vivo",
+      "toggleRunning": "Swarm %{done}/%{total}",
+      "fullBoard": "Tablero completo",
+      "closeA11y": "Cerrar panel lateral de Swarm",
+      "emptyTitle": "No hay ningún swarm activo.",
+      "emptyBody": "Inicia una tarea /swarm aquí o desde el chat para seguir a los workers paralelos junto a esta conversación.",
+      "otherSessionHint": "Mostrando swarm de la sesión: %{session}",
+      "tabTasks": "Tareas (%{count})",
+      "tabFeed": "Actividad (%{count})"
     }
   },
   "context": {
@@ -904,6 +931,144 @@
       "ask": "preguntar",
       "auto": "auto",
       "always-approve": "aprobar siempre"
+    }
+  },
+  "swarm": {
+    "empty": {
+      "title": "Aún no hay ejecuciones Swarm.",
+      "body": "Inicia un Swarm para dividir una tarea en varias partes entre workers paralelos en un tablero compartido, seguido de una verificación independiente.",
+      "costNote": "Un Swarm usa más tokens y más tiempo que un solo agente (en una prueba, ~2x costo y ~3x tiempo). Usa /swarm off en el chat para volver al modo simple."
+    },
+    "launcher": {
+      "title": "Iniciar un Swarm (/swarm)",
+      "placeholder": "Describe una tarea con varias partes...",
+      "inputA11y": "Descripción de la tarea Swarm",
+      "launchBtn": "Ejecutar Swarm",
+      "modeOnBtn": "Activar /swarm on",
+      "connectBtn": "Conectar demonio",
+      "busyHint": "La sesión activa está ocupada. Espera a que termine o crea una nueva sesión.",
+      "newSessionBtn": "Nueva sesión"
+    },
+    "toolbar": {
+      "newSwarm": "Nuevo Swarm",
+      "stop": "Detener",
+      "openChat": "Abrir chat"
+    },
+    "status": {
+      "running": "En curso",
+      "completed": "Completado",
+      "failed": "Fallido",
+      "cancelled": "Cancelado"
+    },
+    "taskStatus": {
+      "todo": "Pendiente",
+      "doing": "En curso",
+      "done": "Completado",
+      "failed": "Fallido",
+      "skipped": "Omitido"
+    },
+    "origin": {
+      "worker": "añadido",
+      "verifier": "corrección"
+    },
+    "verifier": {
+      "label": "Verificador",
+      "pending": "Pendiente",
+      "running": "Verificando",
+      "PASS": "PASS",
+      "FAIL": "FAIL",
+      "ERROR": "ERROR",
+      "UNCLEAR": "UNCLEAR",
+      "NONE": "NONE",
+      "rounds": "%{count} verificación(es)",
+      "instructions": "Instrucciones de verificación",
+      "answer": "Última respuesta del verificador",
+      "droppedFindings": "Hallazgos que no cupieron en el tablero",
+      "emptyAnswer": "Aún no hay informe del verificador."
+    },
+    "overview": {
+      "workersMeta": "%{active}/%{total} workers activos",
+      "tokensMeta": "%{tokens} tok",
+      "doneCount": "%{done}/%{total} completado(s)",
+      "doingCount": "%{count} en curso",
+      "todoCount": "%{count} pendiente(s)",
+      "failedCount": "%{count} fallido(s)",
+      "skippedCount": "%{count} omitido(s)",
+      "moreTasks": "+%{count} más",
+      "cancelledNotice": "Este Swarm fue cancelado; los workers activos fueron detenidos."
+    },
+    "workers": {
+      "heading": "WORKERS Y VERIFICADOR",
+      "working": "trabajando",
+      "idle": "inactivo",
+      "done": "hecho",
+      "failed": "fallido",
+      "stats": "✓%{done} ✗%{failed}"
+    },
+    "columns": {
+      "todo": "Pendiente",
+      "doing": "En curso",
+      "done": "Completado",
+      "issues": "Fallidos / Omitidos",
+      "empty": "Sin tareas"
+    },
+    "card": {
+      "after": "después de: %{deps}"
+    },
+    "inspector": {
+      "prompt": "Prompt de la tarea",
+      "dependsOn": "Depende de:",
+      "liveAction": "Última acción",
+      "summary": "Resumen / error",
+      "result": "Resultado del worker",
+      "noDetails": "Aún no hay detalles adicionales para esta tarea.",
+      "taskHeading": "INSPECTOR DE TAREA",
+      "workerHeading": "INSPECTOR DE WORKER",
+      "verifierHeading": "INSPECTOR DE VERIFICADOR",
+      "unblocks": "Desbloquea:",
+      "inspectActiveTask": "Ver tarea activa (%{id})",
+      "assignedTasks": "Tareas asignadas (%{count})",
+      "workerActivity": "Registro (%{count})"
+    },
+    "tabs": {
+      "activity": "Actividad (%{count})",
+      "notes": "Notas (%{count})",
+      "verifier": "Verificador (%{state})",
+      "output": "Salida sin procesar",
+      "feed": "Hilo del tablero (%{count})"
+    },
+    "activity": {
+      "all": "Todo",
+      "empty": "No hay actividad para este filtro."
+    },
+    "notes": {
+      "empty": "Aún no hay notas compartidas."
+    },
+    "dep": {
+      "upstreamBadge": "origen",
+      "downstreamBadge": "destino",
+      "chainHint": "Cadena de dependencias de %{id}: %{up} previas · %{down} posteriores"
+    },
+    "filters": {
+      "all": "Todas (%{count})",
+      "extra": "Añadidas / Fix (%{count})"
+    },
+    "feed": {
+      "all": "Todo",
+      "milestones": "Hitos",
+      "notes": "Notas",
+      "empty": "Ninguna entrada del hilo coincide con este filtro.",
+      "kind": {
+        "plan": "Plan",
+        "note": "Nota",
+        "start": "Iniciado",
+        "add": "Añadida",
+        "done": "Completada",
+        "failed": "Fallida",
+        "verifier": "Verificador",
+        "tool": "Herramienta",
+        "other": "Evento"
+      }
     }
   }
 }
