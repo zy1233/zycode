@@ -413,9 +413,15 @@ impl SessionBackend for InProcessPiRustBackend {
 struct Question {
     /// The number of the last event before the question.
     after: u64,
-    request: acp::RequestPermissionRequest,
-    answer: oneshot::Sender<AcpResult<acp::RequestPermissionResponse>>,
+    /// The request to the pager, with its answer's sender: a permission question, or a form
+    /// question (`ask_user_question`) as the extension request [`ELICITATION_EXT`].
+    message: AcpClientMessage,
 }
+
+/// The extension request that carries a form question (ACP `session/elicitation`) to the
+/// pager: the ACP library knows no client method for it. The stdio bridge renames the agent's
+/// request to the same name (`acp/spawn.rs`), so the pager answers one request.
+pub const ELICITATION_EXT: &str = "pi/elicitation";
 
 /// A caller that waits until the events up to `after` are handled by the pager.
 struct Barrier {
@@ -452,8 +458,10 @@ impl SessionClient for PagerClient {
         panic_scope::outside(|| {
             let question = Question {
                 after: self.last_seq.load(Ordering::SeqCst),
-                request,
-                answer,
+                message: AcpClientMessage::from(AcpArgs {
+                    request,
+                    response_tx: answer,
+                }),
             };
             self.questions.send(question)
         })
@@ -462,6 +470,28 @@ impl SessionClient for PagerClient {
             .await
             .map_err(|_| ServiceError::client_gone())?
             .map_err(service_error)
+    }
+
+    async fn elicit(&self, request: Value) -> ServiceResult<Value> {
+        let raw = serde_json::value::to_raw_value(&request)
+            .map_err(|e| ServiceError::internal(e.to_string()))?;
+        let (answer, answered) = oneshot::channel();
+        panic_scope::outside(|| {
+            let question = Question {
+                after: self.last_seq.load(Ordering::SeqCst),
+                message: AcpClientMessage::from(AcpArgs {
+                    request: acp::ExtRequest::new(ELICITATION_EXT, raw.into()),
+                    response_tx: answer,
+                }),
+            };
+            self.questions.send(question)
+        })
+        .map_err(|_| ServiceError::client_gone())?;
+        let response = answered
+            .await
+            .map_err(|_| ServiceError::client_gone())?
+            .map_err(service_error)?;
+        serde_json::from_str(response.0.get()).map_err(|e| ServiceError::internal(e.to_string()))
     }
 }
 
@@ -591,12 +621,8 @@ impl Pump {
             .partition(|q| q.after <= forwarded);
         self.waiting = waiting;
         for question in ready {
-            let message = AcpClientMessage::from(AcpArgs {
-                request: question.request,
-                response_tx: question.answer,
-            });
             // A closed channel drops the answer's sender: the agent sees the client gone.
-            let _ = self.out.send(message);
+            let _ = self.out.send(question.message);
         }
     }
 

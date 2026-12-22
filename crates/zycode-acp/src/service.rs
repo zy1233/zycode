@@ -562,6 +562,18 @@ impl SessionClient for AcpClient {
             Some(Ok(result)) => Ok(permission_response(&result)),
         }
     }
+
+    async fn elicit(&self, request: Value) -> ServiceResult<Value> {
+        match self
+            .conn
+            .request(zycode_session::ELICITATION_METHOD, request)
+            .await
+        {
+            None => Err(ServiceError::client_gone()),
+            Some(Err(error)) => Err(error),
+            Some(Ok(result)) => Ok(result),
+        }
+    }
 }
 
 /// The client's answer to `session/request_permission`, read as pi-rust always read it: an

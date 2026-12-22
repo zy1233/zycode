@@ -253,6 +253,48 @@ async fn a_permission_question_comes_after_the_events_before_it() {
     }
 }
 
+/// A form question (`ask_user_question`) reaches the pager as the extension request
+/// `pi/elicitation`, after the events before it, and the pager's result goes back to the agent.
+#[tokio::test]
+async fn a_form_question_goes_to_the_pager_and_its_answer_back() {
+    let (events, events_rx) = broadcast::channel(16);
+    let (questions, questions_rx) = mpsc::unbounded_channel();
+    let (out, mut rx) = mpsc::unbounded_channel();
+    let client = Arc::new(PagerClient {
+        events,
+        last_seq: AtomicU64::new(0),
+        questions,
+    });
+    client.event(text_event(1));
+    let asking = client.clone();
+    let answer = tokio::spawn(async move {
+        asking
+            .elicit(json!({"sessionId": "s1", "mode": "form", "message": "Which?"}))
+            .await
+    });
+    let snapshot: SnapshotFn =
+        Arc::new(|_| Box::pin(async { Err(ServiceError::internal("no snapshot (test)")) }));
+    let open = Arc::new(Mutex::new(BTreeSet::new()));
+    tokio::spawn(Pump::new(events_rx, questions_rx, out, snapshot, open).run());
+
+    assert_eq!(take(&mut rx, 1).await, ["text event 1"]);
+    let message = tokio::time::timeout(WAIT, rx.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let AcpClientMessage::ExtMethod(args) = message else {
+        panic!("not the extension request");
+    };
+    assert_eq!(args.request.method.as_ref(), ELICITATION_EXT);
+    let params: Value = serde_json::from_str(args.request.params.get()).unwrap();
+    assert_eq!(params["message"], "Which?");
+    let result = json!({"action": "accept", "content": {"q1": "A"}});
+    let raw = serde_json::value::to_raw_value(&result).unwrap();
+    let _ = args.response_tx.send(Ok(acp::ExtResponse::new(raw.into())));
+    let answer = tokio::time::timeout(WAIT, answer).await.unwrap().unwrap();
+    assert_eq!(answer.unwrap(), result);
+}
+
 /// The answer of a prompt comes after the pager has handled the turn's events, as on the ACP
 /// stdio stream (W4: without it the turn's "Worked for" line showed above its reply).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

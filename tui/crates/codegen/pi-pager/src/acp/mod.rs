@@ -310,6 +310,11 @@ async fn initialize(
                     .read_text_file(flags.fs_read)
                     .write_text_file(flags.fs_write))
                 .terminal(flags.terminal)
+                // Form questions (`ask_user_question`, ACP unstable): the question view.
+                .elicitation(
+                    acp::ElicitationCapabilities::new()
+                        .form(acp::ElicitationFormCapabilities::new()),
+                )
                 .meta(client_capabilities_meta(flags).as_object().cloned()),
         )
         .meta(build_initialize_meta(flags).as_object().cloned());
