@@ -132,16 +132,26 @@ async def run_post_edit_checks(
     path: str,
     *,
     shell_path: str | None = None,
+    session_env: Callable[[], dict[str, str]] | None = None,
 ) -> str | None:
     """Run the checks for *path* (as the ``edit`` or ``write`` tool got it). The text to add
-    to the tool result, or ``None`` when no check matched or all passed."""
+    to the tool result, or ``None`` when no check matched or all passed.
+
+    *session_env*: the variables that the session adds to its ``bash`` calls (the PDD Kit
+    environment), so a check finds the same programs as the model's commands."""
     relative = _relative_slash(resolve_to_cwd(path, cwd), cwd)
     if relative is None:
         return None
     checks = checks_for_file(config.commands, relative)
     if not checks:
         return None
-    bash = create_bash_tool(cwd, shell_path=shell_path, expose_session_environment=False)
+    # The PI_* variables of the session are left out either way (``_bash_subprocess_env``).
+    bash = create_bash_tool(
+        cwd,
+        shell_path=shell_path,
+        expose_session_environment=session_env is not None,
+        prepare_env=session_env,
+    )
     failures: list[str] = []
     for index, check in enumerate(checks):
         command = check.command.replace("{file}", quote_for_shell(relative))
@@ -160,6 +170,7 @@ def make_post_edit_hook(
     config: PostEditChecksConfig,
     cwd: str,
     trusted: Callable[[], bool],
+    session_env: Callable[[], dict[str, str]] | None = None,
 ) -> Callable[[Any], Any]:
     """A ``tool_result`` hook of the harness that runs the checks after ``edit`` and ``write``
     and adds the failures to the result as one more text block."""
@@ -172,7 +183,7 @@ def make_post_edit_hook(
             return None
         if not trusted():
             return None
-        text = await run_post_edit_checks(config, cwd, path)
+        text = await run_post_edit_checks(config, cwd, path, session_env=session_env)
         if text is None:
             return None
         content = list(event.content or [])

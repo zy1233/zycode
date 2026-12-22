@@ -113,6 +113,7 @@ def _build_executor(pi: ExtensionAPI) -> tuple[Any, Any, str | None]:
             get_api_key=getattr(bridge, "get_api_key_fn", None),
             tool_call_gate=tool_call_gate,
             bash_limits_for_call=getattr(bridge, "bash_limits_for_call", None),
+            bash_session_env=getattr(bridge, "bash_session_env", None),
         )
         manager = WorkflowManager(bridge)
     except Exception as exc:

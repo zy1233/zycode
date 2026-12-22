@@ -137,6 +137,7 @@ async def run_print(
         resources=resources,
         home=home_path,
         trust=trust,
+        on_note=lambda text: print(text, file=sys.stderr, flush=True),
     )
     await harness.load_extensions()
     # stderr: stdout carries only the assistant's answer.

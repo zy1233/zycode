@@ -85,9 +85,13 @@ async fn run_tool_env(command: &Path, cwd: &Path, timeout_seconds: f64) -> Resul
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
+    // Its own process group, so a stop reaches what it started too.
+    #[cfg(unix)]
+    cmd.process_group(0);
     let child = cmd.spawn().map_err(|e| {
         format!("The PDD Kit bridge could not start {shown} ({e}), so this session has no PDD Kit environment.")
     })?;
+    let killer = zycode_tools::process::ProcessTreeKiller::new(&child);
     let waited = tokio::time::timeout(
         Duration::from_secs_f64(timeout_seconds),
         child.wait_with_output(),
@@ -95,6 +99,7 @@ async fn run_tool_env(command: &Path, cwd: &Path, timeout_seconds: f64) -> Resul
     .await;
     let output = match waited {
         Err(_) => {
+            killer.kill();
             return Err(format!(
                 "pdd-kit tool env did not finish in {} seconds, so this session has no PDD Kit environment.",
                 timeout_seconds as i64
@@ -503,7 +508,15 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let fake = dir.path().join("pdd-kit");
-        std::fs::write(&fake, "#!/bin/sh\nsleep 30\n").unwrap();
+        let pid_file = dir.path().join("sleep.pid");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
+                pid_file.display()
+            ),
+        )
+        .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let config = PddKitConfig {
             enabled: true,
@@ -514,5 +527,18 @@ mod tests {
         let why = load(&config, dir.path()).await.unwrap_err();
         assert!(why.contains("did not finish in 1 seconds"), "{why}");
         assert!(started.elapsed() < Duration::from_secs(10));
+        // What it started is stopped too.
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // A process that ended and that nobody waited for (a zombie) counts as stopped.
+        let ps = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&ps.stdout).trim().to_string();
+        assert!(
+            state.is_empty() || state.starts_with('Z'),
+            "the sleep still runs: {state}"
+        );
     }
 }

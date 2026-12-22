@@ -161,6 +161,10 @@ class HarnessSubagentExecutor(SubagentExecutor):
     tool of a sub-agent: the tool asks it, just before a command starts, with the id that the
     gate was given for that call (``subagent-<run>:<id>``, the one the layer keyed its answer
     by). Without it the tool has no limit.
+
+    *bash_session_env* is asked by the Bash tool of a sub-agent just before a command starts,
+    as the parent's own Bash tool asks it: the variables that the session adds to its commands
+    (the PDD Kit environment). Without it the commands get the process environment only.
     """
 
     def __init__(
@@ -174,6 +178,7 @@ class HarnessSubagentExecutor(SubagentExecutor):
         worktree_manager: Any | None = None,
         tool_call_gate: Any | None = None,
         bash_limits_for_call: Any | None = None,
+        bash_session_env: Any | None = None,
     ) -> None:
         self._stream_fn = stream_fn
         self._parent_model = parent_model
@@ -183,6 +188,7 @@ class HarnessSubagentExecutor(SubagentExecutor):
         self._worktree_manager = worktree_manager
         self._tool_call_gate = tool_call_gate
         self._bash_limits_for_call = bash_limits_for_call
+        self._bash_session_env = bash_session_env
 
     def with_worktree_manager(self, worktree_manager: Any) -> HarnessSubagentExecutor:
         """The same executor, with each sub-agent running in a worktree of *worktree_manager*.
@@ -344,12 +350,20 @@ class HarnessSubagentExecutor(SubagentExecutor):
         run_id = f"subagent-{uuid.uuid4().hex[:8]}"
         tools_by_name = create_all_tools(effective_cwd)
         limits_for_call = self._bash_limits_for_call
+        limits_for_run: Any | None = None
         if self._tool_call_gate is not None and limits_for_call is not None:
             # Only with a gate: the limits belong to the calls the gate let through.
-            def limits_for_run(tool_call_id: str) -> Any:
+            def limits_of_this_run(tool_call_id: str) -> Any:
                 return limits_for_call(f"{run_id}:{tool_call_id}")
 
-            tools_by_name["bash"] = create_bash_tool(effective_cwd, limits_for_call=limits_for_run)
+            limits_for_run = limits_of_this_run
+
+        if limits_for_run is not None or self._bash_session_env is not None:
+            tools_by_name["bash"] = create_bash_tool(
+                effective_cwd,
+                prepare_env=self._bash_session_env,
+                limits_for_call=limits_for_run,
+            )
         if tools is not None:
             allowed = set(tools)
             tools_by_name = {name: t for name, t in tools_by_name.items() if name in allowed}

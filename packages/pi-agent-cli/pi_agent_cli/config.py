@@ -15,6 +15,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, get_args
 
+from pi_agent_cli.pdd_kit import (
+    DEFAULT_PDD_KIT_COMMAND,
+    DEFAULT_PDD_KIT_TIMEOUT_SECONDS,
+    MAX_PDD_KIT_TIMEOUT_SECONDS,
+    MIN_PDD_KIT_TIMEOUT_SECONDS,
+    PddKitConfig,
+)
 from pi_agent_cli.post_edit_checks import (
     DEFAULT_POST_EDIT_MAX_OUTPUT_BYTES,
     DEFAULT_POST_EDIT_TIMEOUT_SECONDS,
@@ -485,6 +492,8 @@ class CliConfig:
     task: TaskToolConfig = field(default_factory=TaskToolConfig)
     # ``[post_edit_checks]``: commands that run after ``edit`` and ``write`` (rule U1; off).
     post_edit_checks: PostEditChecksConfig = field(default_factory=PostEditChecksConfig)
+    # ``[pdd_kit]``: the PDD Kit environment bridge (``pi_agent_cli.pdd_kit``; off).
+    pdd_kit: PddKitConfig = field(default_factory=PddKitConfig)
     computer_use: ComputerUseConfig = field(default_factory=ComputerUseConfig)
 
     @property
@@ -933,6 +942,9 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
     post_edit_checks = _post_edit_checks_config(data.get("post_edit_checks"))
     if post_edit_checks.notes:
         auto = replace(auto, notes=(*auto.notes, *post_edit_checks.notes))
+    pdd_kit = _pdd_kit_config(data.get("pdd_kit"))
+    if pdd_kit.notes:
+        auto = replace(auto, notes=(*auto.notes, *pdd_kit.notes))
     computer_use = _computer_use_config(data.get("computer_use"))
     if computer_use.notes:
         auto = replace(auto, notes=(*auto.notes, *computer_use.notes))
@@ -978,6 +990,7 @@ def _from_toml(data: dict[str, Any]) -> CliConfig:
         swarm=swarm,
         task=task,
         post_edit_checks=post_edit_checks,
+        pdd_kit=pdd_kit,
         computer_use=computer_use,
     )
     if config.auto_model_is_unknown():
@@ -1554,6 +1567,61 @@ def _post_edit_checks_config(value: object) -> PostEditChecksConfig:
         timeout_seconds=timeout_seconds,
         max_output_bytes=max_output_bytes,
         notes=tuple(notes),
+    )
+
+
+_PDD_KIT_KEYS = frozenset({"enabled", "command", "timeout_seconds"})
+
+
+def _pdd_kit_config(value: object) -> PddKitConfig:
+    """The ``[pdd_kit]`` table. Invalid entries fall back to defaults and record ``notes``;
+    ``pi-rust`` reads it with the same notes (``read_pdd_kit``)."""
+    if value is None:
+        return PddKitConfig()
+    if not isinstance(value, dict):
+        return PddKitConfig(notes=("pdd_kit in agent.toml is not a table, and it is ignored.",))
+    notes: list[str] = []
+    for key in value:
+        if key not in _PDD_KIT_KEYS:
+            notes.append(f'The key "{key}" in [pdd_kit] is not known, and it is ignored.')
+
+    enabled = False
+    raw_enabled = value.get("enabled")
+    if raw_enabled is not None:
+        if isinstance(raw_enabled, bool):
+            enabled = raw_enabled
+        else:
+            notes.append("enabled in [pdd_kit] must be true or false. The PDD Kit bridge is off.")
+
+    command = DEFAULT_PDD_KIT_COMMAND
+    raw_command = value.get("command")
+    if raw_command is not None:
+        if isinstance(raw_command, str) and raw_command.strip().startswith(("/", "~/")):
+            command = raw_command.strip()
+        else:
+            notes.append(
+                "command in [pdd_kit] must be an absolute path or a path that starts with ~/. "
+                f"The agent uses {DEFAULT_PDD_KIT_COMMAND}."
+            )
+
+    timeout_seconds = DEFAULT_PDD_KIT_TIMEOUT_SECONDS
+    raw_timeout = value.get("timeout_seconds")
+    if raw_timeout is not None:
+        if (
+            isinstance(raw_timeout, (int, float))
+            and not isinstance(raw_timeout, bool)
+            and MIN_PDD_KIT_TIMEOUT_SECONDS <= float(raw_timeout) <= MAX_PDD_KIT_TIMEOUT_SECONDS
+        ):
+            timeout_seconds = float(raw_timeout)
+        else:
+            notes.append(
+                f"timeout_seconds in [pdd_kit] must be a number from "
+                f"{int(MIN_PDD_KIT_TIMEOUT_SECONDS)} to {int(MAX_PDD_KIT_TIMEOUT_SECONDS)}. "
+                f"The agent uses {int(DEFAULT_PDD_KIT_TIMEOUT_SECONDS)} seconds."
+            )
+
+    return PddKitConfig(
+        enabled=enabled, command=command, timeout_seconds=timeout_seconds, notes=tuple(notes)
     )
 
 
