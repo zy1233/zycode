@@ -4,6 +4,7 @@
 import { host, mount, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { ToolCallCard } from "./ChatWorkspace";
+import { DiffWorkbench } from "./DiffWorkbench";
 import { OnboardingBanner } from "./SetupWizard";
 import { Sidebar } from "./Sidebar";
 import { createAdeStore } from "./store";
@@ -49,7 +50,9 @@ function makeConfigSummary(hasModel: boolean): ConfigSummary {
 }
 
 function Harness() {
-  const params = host.params as { mode?: "sidebar" | "tool-overflow" | "onboarding-reactive" };
+  const params = host.params as {
+    mode?: "sidebar" | "tool-overflow" | "onboarding-reactive" | "diff-refresh";
+  };
   if (params.mode === "onboarding-reactive") {
     const store = createAdeStore();
     store.homeInfo.set({
@@ -88,6 +91,20 @@ function Harness() {
             <Text>Set Present</Text>
           </Button>
         </View>
+      </View>
+    );
+  }
+  if (params.mode === "diff-refresh") {
+    // The Diff Reviewer of a trusted repository whose git state is read again each second: each
+    // read gives a new status object, as `refreshGitState` in store.ts does.
+    const store = createAdeStore();
+    const read = () => ({ branch: "main", staged: ["notes.txt"], modified: [], untracked: [] });
+    store.activeWorkspacePath.set("/work/alpha/repo");
+    store.gitStatus.set(read());
+    setInterval(() => store.gitStatus.set(read()), 1000);
+    return (
+      <View class="flex-1 bg-background">
+        <DiffWorkbench store={store} />
       </View>
     );
   }

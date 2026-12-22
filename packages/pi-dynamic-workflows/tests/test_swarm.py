@@ -613,8 +613,9 @@ def test_a_job_turns_swarm_mode_on_for_the_session(tmp_path: Path) -> None:
     tool = _swarm_tool(pi)
     assert tool.command_only is True
     assert tool.prompt_guidelines == [SWARM_GUIDELINE, MODE_GUIDELINE]
-    # The cost is said when the mode turns on, not at each job.
-    assert pi.notices == [COMMAND_ON.format(workers=3)]
+    # The cost is said when the mode turns on, not at each job. The reply of the model comes in the
+    # same message, so an empty line keeps the two apart.
+    assert pi.notices == [COMMAND_ON.format(workers=3) + "\n\n"]
     handler("Another job")
     assert len(pi.notices) == 1
     assert pi.sent == []

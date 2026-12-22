@@ -263,7 +263,8 @@ def _register_swarm(pi: ExtensionAPI, executor: Any, value: object) -> None:
             return None
         if not on:
             turn_on()
-            pi.notify(swarm.COMMAND_ON.format(workers=settings.workers))
+            # The model's reply follows in the same message: an empty line keeps them apart.
+            pi.notify(swarm.COMMAND_ON.format(workers=settings.workers) + "\n\n")
         return CommandPrompt(text=swarm.command_prompt(text), tools=(swarm.NAME,))
 
     pi.register_command(swarm.COMMAND, description=swarm.COMMAND_DESCRIPTION, handler=handler)

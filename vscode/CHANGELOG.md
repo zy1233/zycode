@@ -1,12 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.28.0 (unreleased)
+
+Stable release. It follows 1.26.0 and bundles agent 1.9.0 and `zycode-daemon` 1.9.0 (1.26.0 had 1.8.0 of both). The workflow pins the agent of the release `v1.9.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.26.0 gets it as an update.
+
+### New
+
+- **A progress card for `task` and `swarm`**: while a sub-agent tool runs, its card shows a summary (`2/5 done · 1 doing · 2 todo`, or the number of tool calls) and, for a swarm, the tasks with their status and worker. The Agents window sends the same as text lines. Checked by hand in the chat view on Windows 10. **Not verified:** in the Agents window (the test did not see the task card there).
+- **Structured results**: at the end, `task` shows its facts (agent, model, tool calls, tokens, cost, time) and `swarm` its board as a table. `web_search` shows a table of titles and sites, `grep` and `find` show rows of files, and a goal shows its steps as a checklist. A chat that is opened again shows them again; the history of a reopened chat in the Agents window does not. Checked by hand in the chat view on Windows 10, without `web_search`.
+- **`/swarm` in the command list**: the bundled agent has swarm mode (`/swarm <job>`, `/swarm on`, `/swarm off`). It uses more tokens and more time than one agent, and it is off until you turn it on. Checked by hand on Windows 10.
+
+### Changed
+
+- **Bundles `zycode-agent` 1.9.0 and `zycode-daemon` 1.9.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.8.0 of both). The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 
 ### Fixed
 
 - **A failed start of the Agents window's daemon shows its reason.** Before, the message was only "did not start in time (no daemon.json ...)" after 10 seconds. Now the extension writes the daemon's standard error to `<home>/daemon/vscode-daemon.log` and shows the end of it in the message. A daemon that stops at once is reported at once, with its exit code. On Windows, a missing DLL (exit code `0xC0000135`) is named. Exit code 0 (another `zycode-daemon` holds `daemon.lock`) still waits for that daemon, and the message names the lock if no `daemon.json` comes. **Not verified:** on Windows (the tests ran on Linux).
 
-## 1.26.0 (unreleased)
+## 1.26.0 (2026-12-20)
 
 Stable release. It follows 1.24.0 and bundles agent 1.8.0 and `zycode-daemon` 1.8.0 (1.24.0 had 1.7.0 of both). The workflow pins the agent of the release `v1.8.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.24.0 gets it as an update.
 

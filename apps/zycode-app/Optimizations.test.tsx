@@ -428,6 +428,24 @@ describe("Vector button icons", () => {
   });
 });
 
+describe("Diff Reviewer while the git state refreshes", () => {
+  // `refreshGitState` gives a new status object after each stage, unstage and turn. When the
+  // section with the commit input was built again for each one, the input lost the focus and the
+  // user's next keys (and ADE E2E 7 failed at times on slow runners).
+  test("a refresh keeps the focus and the text of the commit input", async () => {
+    const app = await open(HARNESS, {
+      ...DESKTOP,
+      host: { params: { mode: "diff-refresh" } },
+      clock: {},
+    });
+    await app.waitFor("id:ade-diff-commit-input");
+    await app.type("id:ade-diff-commit-input", "ab");
+    await app.clock!.runFor(1000);
+    await app.keyboard.press("c");
+    expect(app.value("id:ade-diff-commit-input")).toBe("abc");
+  });
+});
+
 describe("OnboardingBanner reactivity", () => {
   test("OnboardingBanner reacts when configSummary changes after mount and hides on dismiss", async () => {
     const app = await open(HARNESS, {
