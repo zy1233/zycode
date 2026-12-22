@@ -865,9 +865,11 @@ impl Agent {
             // X9 steer and X10 `/btw`. X13: `pi/session/context`, the parts of the context.
             // X14: `task` and `swarm` updates carry their card in `_meta["pi/progress"]`.
             // X15: result blocks in `_meta["pi/blocks"]`, of the kinds listed.
+            // X16: live sub-agent stream (`_meta["pi/subagentEvents"]`) and origin (`_meta["pi/origin"]`).
             "_meta": {"pi/capabilities": {
                 "steer": true, "btw": true, "singleWriter": true, "toolName": true,
                 "contextBreakdown": true, "progress": true, "blocks": zycode_protocol::BLOCK_KINDS,
+                "subagentStream": true,
             }},
         })
     }
@@ -3162,6 +3164,7 @@ impl Agent {
         name: &str,
         title: &str,
         args: &Value,
+        origin: Option<&zycode_protocol::ApprovalOrigin>,
         signal: &CancellationToken,
     ) -> Option<BeforeToolCallResult> {
         let options = json!([
@@ -3171,7 +3174,7 @@ impl Agent {
         let answer = self
             .put_question(
                 state,
-                permission_tool_call(call_id, name, title, args),
+                permission_tool_call(call_id, name, title, args, origin),
                 options,
                 signal,
             )
@@ -3295,14 +3298,27 @@ fn blocked(reason: &str) -> BeforeToolCallResult {
 }
 
 /// The `toolCall` of a question about a call (`permission_tool_call`).
-fn permission_tool_call(call_id: &str, name: &str, title: &str, args: &Value) -> Value {
+fn permission_tool_call(
+    call_id: &str,
+    name: &str,
+    title: &str,
+    args: &Value,
+    origin: Option<&zycode_protocol::ApprovalOrigin>,
+) -> Value {
+    let mut meta = json!({ (zycode_protocol::ACP_TOOL_NAME_META): name });
+    if let Some(origin) = origin
+        && (origin.actor.is_some() || origin.parent_tool_call_id.is_some())
+        && let Ok(value) = serde_json::to_value(origin)
+    {
+        meta[zycode_protocol::ACP_ORIGIN_META] = value;
+    }
     json!({
         "toolCallId": call_id,
         "title": title,
         "kind": tool_kind(name),
         "status": "pending",
         "rawInput": args,
-        "_meta": { (zycode_protocol::ACP_TOOL_NAME_META): name },
+        "_meta": meta,
     })
 }
 
@@ -3436,6 +3452,7 @@ impl LoopHooks for TurnHooks {
             annotations: tool.and_then(|t| t.annotations()),
             builtin: BUILTIN_TOOL_NAMES.contains(&name) && tool.is_some(),
             subagent_cwd: None,
+            subagent_origin: None,
         };
         self.agent.gate_call(&self.state, call, signal).await
     }
@@ -3492,6 +3509,7 @@ struct GateCall<'a> {
     annotations: Option<ToolAnnotations>,
     builtin: bool,
     subagent_cwd: Option<&'a str>,
+    subagent_origin: Option<&'a zycode_protocol::ApprovalOrigin>,
 }
 
 impl Agent {
@@ -3557,8 +3575,16 @@ impl Agent {
         } else {
             format!("{name} ({})", notes.join("; "))
         };
-        self.ask_permission(state, call.id, name, &title, call.args, signal)
-            .await
+        self.ask_permission(
+            state,
+            call.id,
+            name,
+            &title,
+            call.args,
+            call.subagent_origin,
+            signal,
+        )
+        .await
     }
 }
 
@@ -3634,7 +3660,7 @@ impl Agent {
         let answer = self
             .put_question(
                 state,
-                permission_tool_call(call.id, call.name, &title, call.args),
+                permission_tool_call(call.id, call.name, &title, call.args, call.subagent_origin),
                 Value::Array(options),
                 signal,
             )
@@ -3719,6 +3745,7 @@ impl crate::plan::PlanHost for SessionBridge {
             plan::SUBMIT_NAME,
             &question.title,
             &question.raw_input,
+            None,
         );
         tool_call["content"] = json!([
             {"type": "content", "content": {"type": "text", "text": question.markdown}},
@@ -3810,6 +3837,7 @@ impl crate::task::SubagentHost for SessionBridge {
             annotations: call.annotations,
             builtin: call.builtin,
             subagent_cwd: Some(call.cwd),
+            subagent_origin: call.origin,
         };
         self.agent.gate_call(&self.state, gate, signal).await
     }

@@ -1803,3 +1803,77 @@ def test_project_event_sends_a_sub_agent_tools_card_in_meta():
     )
     [other] = list(project_event(plain))
     assert other.field_meta is None
+
+
+def test_permission_tool_call_sets_origin_only_for_attributed_subagents():
+    """X16: ``_meta["pi/origin"]`` carries runtime-assigned actor/taskId/parentToolCallId only."""
+    from pi_agent_cli.permissions import permission_tool_call
+
+    plain = permission_tool_call("c1", "write", {"path": "a.txt"})
+    assert plain.field_meta == {"pi/toolName": "write"}
+
+    # Workflow sub-agent without actor or parentToolCallId keeps old wire shape without pi/origin.
+    workflow = permission_tool_call(
+        "c2",
+        "write",
+        {"path": "a.txt"},
+        origin={"kind": "subagent", "cwd": "/work", "label": "untrusted-label"},
+    )
+    assert workflow.field_meta == {"pi/toolName": "write"}
+
+    # Swarm sub-agent attaches only runtime-assigned keys (never label or cwd).
+    swarm_req = permission_tool_call(
+        "c3",
+        "bash",
+        {"command": "pytest"},
+        origin={
+            "kind": "subagent",
+            "cwd": "/work",
+            "label": "untrusted-label",
+            "actor": "w2",
+            "taskId": "t2",
+            "parentToolCallId": "swarm_1",
+        },
+    )
+    assert swarm_req.field_meta == {
+        "pi/toolName": "bash",
+        "pi/origin": {
+            "kind": "subagent",
+            "actor": "w2",
+            "taskId": "t2",
+            "parentToolCallId": "swarm_1",
+        },
+    }
+    assert "untrusted-label" not in swarm_req.title
+
+
+def test_project_event_forwards_subagent_events_in_meta():
+    """X16: non-empty ``details["subagentEvents"]`` goes out as ``_meta["pi/subagentEvents"]``."""
+    from pi_agent_core.types import AgentToolResult, ToolExecutionUpdateEvent
+
+    events = [
+        {"seq": 1, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "hello"},
+    ]
+    partial = ToolExecutionUpdateEvent(
+        tool_call_id="s1",
+        tool_name="swarm",
+        partial_result=AgentToolResult(
+            content=[{"type": "text", "text": "w1 start t1"}],
+            details={"subagentEvents": events},
+        ),
+        args={},
+    )
+    [update] = list(project_event(partial))
+    assert update.field_meta == {"pi/subagentEvents": events}
+
+    empty = ToolExecutionUpdateEvent(
+        tool_call_id="s1",
+        tool_name="swarm",
+        partial_result=AgentToolResult(
+            content=[{"type": "text", "text": "ok"}],
+            details={"subagentEvents": []},
+        ),
+        args={},
+    )
+    [other] = list(project_event(empty))
+    assert other.field_meta is None

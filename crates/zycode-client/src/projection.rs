@@ -231,6 +231,7 @@ impl ClientSessionProjection {
                         progress_lines: Vec::new(),
                         progress: None,
                         blocks: Vec::new(),
+                        subagent_events: Vec::new(),
                         started_at_ms: env.timestamp_ms,
                         finished_at_ms: None,
                     });
@@ -276,6 +277,21 @@ impl ClientSessionProjection {
                     .find(|t| t.tool_call_id == *tool_call_id)
                 {
                     rec.blocks = blocks.clone();
+                }
+            }
+            SessionEventKind::SubagentEvents {
+                tool_call_id,
+                events,
+            } => {
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    zycode_protocol::append_bounded_subagent_events(
+                        &mut rec.subagent_events,
+                        events,
+                    );
                 }
             }
             SessionEventKind::ToolEnd {

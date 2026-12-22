@@ -3425,7 +3425,7 @@ mod migration_and_setup_tests {
         assert_eq!(saved.models[0].id, "deepseek-chat");
         assert!(!saved.skills.include_builtin);
         assert_eq!(saved.skills.disabled, vec!["legacy-skill"]);
-        assert_eq!(crate::PROTOCOL_VERSION, "0.2.1");
+        assert_eq!(crate::PROTOCOL_VERSION, "0.2.2");
     }
 
     #[test]

@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::sync::{Mutex, broadcast, oneshot};
 use zycode_protocol::{
-    ApprovalKind, ApprovalOption, AttachResponse, CommittedMessage, DEFAULT_COMMITTED_WINDOW,
-    DEFAULT_RING_MAX_BYTES, DEFAULT_RING_MAX_EVENTS, EventEnvelope, HistoryPageResponse,
-    InFlightAssistant, MAX_RUNNING_TOOL_OUTPUT_BYTES, ModelChoice, PendingApproval,
-    PendingQuestion, PendingSteer, RunningTool, SessionEventKind, SessionMeta,
+    ApprovalKind, ApprovalOption, ApprovalOrigin, AttachResponse, CommittedMessage,
+    DEFAULT_COMMITTED_WINDOW, DEFAULT_RING_MAX_BYTES, DEFAULT_RING_MAX_EVENTS, EventEnvelope,
+    HistoryPageResponse, InFlightAssistant, MAX_RUNNING_TOOL_OUTPUT_BYTES, ModelChoice,
+    PendingApproval, PendingQuestion, PendingSteer, RunningTool, SessionEventKind, SessionMeta,
     SessionStateSnapshot, SessionStatus, SlashCommand, ToolCallRecord, attach_needs_snapshot,
 };
 
@@ -157,6 +157,7 @@ impl SessionState {
                         progress_lines: Vec::new(),
                         progress: None,
                         blocks: Vec::new(),
+                        subagent_events: Vec::new(),
                         started_at_ms: timestamp_ms,
                         finished_at_ms: None,
                     });
@@ -202,6 +203,21 @@ impl SessionState {
                     .find(|t| t.tool_call_id == *tool_call_id)
                 {
                     rec.blocks = blocks.clone();
+                }
+            }
+            SessionEventKind::SubagentEvents {
+                tool_call_id,
+                events,
+            } => {
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    zycode_protocol::append_bounded_subagent_events(
+                        &mut rec.subagent_events,
+                        events,
+                    );
                 }
             }
             SessionEventKind::ToolEnd {
@@ -462,6 +478,30 @@ impl SessionBus {
         payload: serde_json::Value,
         options: Vec<ApprovalOption>,
     ) -> (EventEnvelope, oneshot::Receiver<String>) {
+        self.request_approval_with_origin(
+            request_id,
+            kind,
+            tool_name,
+            summary,
+            payload,
+            options,
+            None,
+        )
+        .await
+    }
+
+    /// Register a pending HITL approval with optional structured X16 [`ApprovalOrigin`].
+    #[allow(clippy::too_many_arguments, reason = "matches existing request_approval_with_options signature plus optional X16 origin")]
+    pub async fn request_approval_with_origin(
+        &self,
+        request_id: String,
+        kind: ApprovalKind,
+        tool_name: String,
+        summary: String,
+        payload: serde_json::Value,
+        options: Vec<ApprovalOption>,
+        origin: Option<ApprovalOrigin>,
+    ) -> (EventEnvelope, oneshot::Receiver<String>) {
         let (waiter_tx, waiter_rx) = oneshot::channel();
         let mut guard = self.state.lock().await;
         guard.latest_seq += 1;
@@ -475,6 +515,7 @@ impl SessionBus {
             summary,
             payload,
             options,
+            origin,
             requested_at_ms: ts,
             seq,
         };
@@ -1035,6 +1076,72 @@ mod tests {
         assert_eq!(
             end_snap.committed_messages[0].tool_calls[0].exit_code,
             Some(0)
+        );
+    }
+
+    #[tokio::test]
+    async fn subagent_events_survive_tool_end_and_approval_origin_is_retained() {
+        let bus = SessionBus::new("ep-1".into(), dummy_meta("s3"), RingConfig::default());
+        bus.emit(SessionEventKind::ToolStart {
+            tool_call_id: "sw-1".into(),
+            name: "swarm goal".into(),
+            tool_name: Some("swarm".into()),
+            raw_input: Some(serde_json::json!({ "goal": "goal" })),
+        })
+        .await;
+        bus.emit(SessionEventKind::SubagentEvents {
+            tool_call_id: "sw-1".into(),
+            events: vec![zycode_protocol::SubagentEvent {
+                seq: 1,
+                actor: "w2".into(),
+                task_id: Some("t2".into()),
+                kind: zycode_protocol::SubagentEventKind::TextDelta {
+                    text: "checking tokens".into(),
+                },
+            }],
+        })
+        .await;
+        let origin = ApprovalOrigin {
+            kind: "subagent".into(),
+            actor: Some("w2".into()),
+            task_id: Some("t2".into()),
+            parent_tool_call_id: Some("sw-1".into()),
+        };
+        let (_env, _rx) = bus
+            .request_approval_with_origin(
+                "req-origin-1".into(),
+                ApprovalKind::ToolCall,
+                "bash".into(),
+                "pytest".into(),
+                serde_json::json!({}),
+                Vec::new(),
+                Some(origin.clone()),
+            )
+            .await;
+
+        let mid_snap = bus.snapshot().await;
+        assert_eq!(mid_snap.active_tool_calls[0].subagent_events.len(), 1);
+        assert_eq!(mid_snap.pending_approvals[0].origin, Some(origin));
+
+        bus.emit(SessionEventKind::ToolEnd {
+            tool_call_id: "sw-1".into(),
+            status: "completed".into(),
+            diffs: vec![],
+            exit_code: None,
+            output: Some("done".into()),
+        })
+        .await;
+        bus.emit(SessionEventKind::TurnFinished {
+            stop_reason: "end_turn".into(),
+        })
+        .await;
+
+        let end_snap = bus.snapshot().await;
+        assert_eq!(
+            end_snap.committed_messages[0].tool_calls[0]
+                .subagent_events
+                .len(),
+            1
         );
     }
 }

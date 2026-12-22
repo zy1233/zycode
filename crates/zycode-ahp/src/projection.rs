@@ -603,6 +603,7 @@ impl SessionProjection {
             | SessionEventKind::ContextUsageUpdated { .. }
             | SessionEventKind::BtwDelta { .. }
             | SessionEventKind::BtwDone { .. }
+            | SessionEventKind::SubagentEvents { .. }
             | SessionEventKind::Unknown => Vec::new(),
         };
         if !out.is_empty() {

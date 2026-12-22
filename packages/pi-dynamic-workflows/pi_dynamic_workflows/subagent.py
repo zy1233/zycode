@@ -9,7 +9,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from pi_dynamic_workflows.model_routing import resolve_tier
@@ -135,6 +135,25 @@ def _tool_start_listener(callback: Callable[[str, Any], None]) -> Callable[..., 
     return listener
 
 
+def _event_listener(callback: Callable[[Any], None]) -> Callable[..., None]:
+    _stream_events = (
+        "message_update",
+        "message_end",
+        "tool_execution_start",
+        "tool_execution_end",
+    )
+
+    def listener(event: Any, _signal: Any = None) -> None:
+        if getattr(event, "type", None) not in _stream_events:
+            return
+        try:
+            callback(event)
+        except Exception:
+            logger.warning("on_event callback failed", exc_info=True)
+
+    return listener
+
+
 def _model_name(model: Any) -> str:
     return f"{getattr(model, 'provider', '')}/{getattr(model, 'model_id', '')}"
 
@@ -212,7 +231,12 @@ class HarnessSubagentExecutor(SubagentExecutor):
         return self._tool_call_gate is not None
 
     def _tool_call_hook(
-        self, cwd: str, label: str | None, run_id: str, local_names: frozenset[str] = frozenset()
+        self,
+        cwd: str,
+        label: str | None,
+        run_id: str,
+        local_names: frozenset[str] = frozenset(),
+        origin_extra: Mapping[str, Any] | None = None,
     ) -> Any:
         """A ``tool_call`` hook that puts one sub-agent run's calls through the gate.
 
@@ -225,6 +249,8 @@ class HarnessSubagentExecutor(SubagentExecutor):
         origin: dict[str, Any] = {"kind": "subagent", "cwd": cwd}
         if label:
             origin["label"] = label
+        if origin_extra:
+            origin.update(origin_extra)
 
         async def authorize(event: Any) -> Any:
             if event.toolName in local_names:
@@ -261,6 +287,8 @@ class HarnessSubagentExecutor(SubagentExecutor):
         tools: Sequence[str] | None = None,
         system_prompt: str | None = None,
         on_tool_start: Callable[[str, Any], None] | None = None,
+        on_event: Callable[[Any], None] | None = None,
+        origin_extra: Mapping[str, Any] | None = None,
         local_tools: Sequence[Any] | None = None,
     ) -> AgentResult:
         """Run one sub-agent to the end of its prompt.
@@ -312,6 +340,8 @@ class HarnessSubagentExecutor(SubagentExecutor):
                 tools=tools,
                 system_prompt=system_prompt,
                 on_tool_start=on_tool_start,
+                on_event=on_event,
+                origin_extra=origin_extra,
                 local_tools=local_tools,
             )
         finally:
@@ -335,6 +365,8 @@ class HarnessSubagentExecutor(SubagentExecutor):
         tools: Sequence[str] | None = None,
         system_prompt: str | None = None,
         on_tool_start: Callable[[str, Any], None] | None = None,
+        on_event: Callable[[Any], None] | None = None,
+        origin_extra: Mapping[str, Any] | None = None,
         local_tools: Sequence[Any] | None = None,
     ) -> AgentResult:
         """One sub-agent run in *effective_cwd* (the worktree, when *wt_path* is set)."""
@@ -387,11 +419,17 @@ class HarnessSubagentExecutor(SubagentExecutor):
         )
         total = _UsageTotal()
         harness.subscribe(total.listener)
+        if on_event is not None:
+            # Subscribe before on_tool_start so X16 tool_start is buffered before log() drains.
+            harness.subscribe(_event_listener(on_event))
         if on_tool_start is not None:
             harness.subscribe(_tool_start_listener(on_tool_start))
         model_name = _model_name(effective_model)
         if self._tool_call_gate is not None:
-            harness.on("tool_call", self._tool_call_hook(effective_cwd, label, run_id, local_names))
+            harness.on(
+                "tool_call",
+                self._tool_call_hook(effective_cwd, label, run_id, local_names, origin_extra),
+            )
             # The gate judges a call by the files as they are when it is asked. In parallel
             # mode it is asked about every call of one assistant message before any of them
             # runs, so a later call is judged on files that an earlier call is about to change.

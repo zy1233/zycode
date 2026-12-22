@@ -24,8 +24,11 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use zycode_core::sync::LockExt as _;
 use zycode_core::tool::UpdateSink;
-use zycode_core::{AgentTool, ToolRef, ToolResult};
-use zycode_protocol::{BLOCK_MAX_ROWS, PROGRESS_MAX_TASKS};
+use zycode_core::{AgentEvent, AgentEventKind, AgentTool, AssistantEventKind, ContentBlock, Message, ToolRef, ToolResult};
+use zycode_protocol::{
+    ApprovalOrigin, BLOCK_MAX_ROWS, MAX_SUBAGENT_EVENT_TEXT_BYTES, PROGRESS_MAX_TASKS,
+    SubagentEvent, SubagentEventKind, truncate_utf8,
+};
 use zycode_safety::pydantic::{Field, Kind, Model as Params};
 
 use crate::agents::{AgentDefinition, AgentSource};
@@ -594,19 +597,167 @@ fn verifier_prompt(board: &Board, verify: &str) -> String {
     )
 }
 
+const DELTA_FLUSH_BYTES: usize = 256;
+const DELTA_FLUSH_INTERVAL: Duration = Duration::from_millis(120);
+const TRUNCATED_SUFFIX: &str = "\n…[truncated]";
+
+fn clip_output(text: &str) -> String {
+    if text.len() <= MAX_SUBAGENT_EVENT_TEXT_BYTES {
+        return text.to_owned();
+    }
+    let keep = MAX_SUBAGENT_EVENT_TEXT_BYTES.saturating_sub(TRUNCATED_SUFFIX.len());
+    format!("{}{TRUNCATED_SUFFIX}", truncate_utf8(text, keep))
+}
+
+struct DeltaBuf {
+    text: String,
+    started_at: Instant,
+}
+
+type DeltaKey = (String, Option<String>, &'static str);
+
+struct SubagentStreamState {
+    next_seq: u64,
+    pending_events: Vec<SubagentEvent>,
+    pending_deltas: Vec<(DeltaKey, DeltaBuf)>,
+}
+
+impl SubagentStreamState {
+    fn new() -> Self {
+        Self {
+            next_seq: 1,
+            pending_events: Vec::new(),
+            pending_deltas: Vec::new(),
+        }
+    }
+
+    fn take_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        seq
+    }
+
+    fn emit_delta(&mut self, actor: String, task_id: Option<String>, kind: &'static str, text: String) {
+        let seq = self.take_seq();
+        let payload = if kind == "thought_delta" {
+            SubagentEventKind::ThoughtDelta { text }
+        } else {
+            SubagentEventKind::TextDelta { text }
+        };
+        self.pending_events.push(SubagentEvent {
+            seq,
+            actor,
+            task_id,
+            kind: payload,
+        });
+    }
+
+    fn flush_matching(&mut self, mut predicate: impl FnMut(&DeltaKey, &DeltaBuf) -> bool) {
+        let mut kept = Vec::with_capacity(self.pending_deltas.len());
+        let pending = std::mem::take(&mut self.pending_deltas);
+        for (key, buf) in pending {
+            if predicate(&key, &buf) {
+                if !buf.text.is_empty() {
+                    self.emit_delta(key.0, key.1, key.2, buf.text);
+                }
+            } else {
+                kept.push((key, buf));
+            }
+        }
+        self.pending_deltas = kept;
+    }
+
+    fn push_delta(&mut self, actor: &str, task_id: Option<&str>, kind: &'static str, delta: &str) -> bool {
+        if delta.is_empty() {
+            return false;
+        }
+        // Preserve strict thought/text ordering within the same actor/task.
+        self.flush_matching(|k, _| {
+            k.0 == actor && k.1.as_deref() == task_id && k.2 != kind
+        });
+        if let Some((_, buf)) = self
+            .pending_deltas
+            .iter_mut()
+            .find(|(k, _)| k.0 == actor && k.1.as_deref() == task_id && k.2 == kind)
+        {
+            buf.text.push_str(delta);
+        } else {
+            self.pending_deltas.push((
+                (actor.to_string(), task_id.map(str::to_string), kind),
+                DeltaBuf {
+                    text: delta.to_string(),
+                    started_at: Instant::now(),
+                },
+            ));
+        }
+        self.flush_matching(|_, buf| {
+            buf.text.len() >= DELTA_FLUSH_BYTES || buf.started_at.elapsed() >= DELTA_FLUSH_INTERVAL
+        });
+        !self.pending_events.is_empty()
+    }
+
+    fn push_event(&mut self, actor: &str, task_id: Option<&str>, kind: SubagentEventKind) {
+        self.flush_matching(|k, _| k.0 == actor && k.1.as_deref() == task_id);
+        let seq = self.take_seq();
+        self.pending_events.push(SubagentEvent {
+            seq,
+            actor: actor.to_string(),
+            task_id: task_id.map(str::to_string),
+            kind,
+        });
+    }
+
+    fn drain_for_update(&mut self, flush_all_deltas: bool) -> Vec<SubagentEvent> {
+        if flush_all_deltas {
+            self.flush_matching(|_, _| true);
+        } else {
+            self.flush_matching(|_, buf| {
+                buf.text.len() >= DELTA_FLUSH_BYTES
+                    || buf.started_at.elapsed() >= DELTA_FLUSH_INTERVAL
+            });
+        }
+        std::mem::take(&mut self.pending_events)
+    }
+}
+
 /// What a swarm call shares between the scheduler, the workers' `board` tools and the
 /// result: the board, the progress lines, the usage and the verdicts.
 struct Shared {
+    tool_call_id: String,
     board: Mutex<Board>,
     progress: Mutex<Vec<String>>,
     usage: Mutex<Map<String, Value>>,
     verdicts: Mutex<Vec<Value>>,
     dropped: Mutex<Vec<String>>,
     model: Mutex<Option<String>>,
+    stream: Mutex<SubagentStreamState>,
     on_update: UpdateSink,
 }
 
 impl Shared {
+    fn progress_text(&self) -> String {
+        let progress = self.progress.lock_ignore_poison();
+        let start = progress.len().saturating_sub(MAX_PROGRESS_LINES);
+        let shown = progress[start..].join("\n");
+        if start > 0 {
+            format!("[{start} earlier lines]\n{shown}")
+        } else {
+            shown
+        }
+    }
+
+    fn send_update(&self, text: String, events: Vec<SubagentEvent>) {
+        let progress = self.board.lock_ignore_poison().progress();
+        let counts = progress["counts"].clone();
+        let mut details = json!({"board": counts, "progress": progress});
+        if !events.is_empty()
+            && let Ok(encoded) = serde_json::to_value(&events)
+        {
+            details["subagentEvents"] = encoded;
+        }
+        (self.on_update)(ToolResult::text(text).with_details(details));
+    }
+
     fn log(&self, line: String) {
         let text = {
             let mut progress = self.progress.lock_ignore_poison();
@@ -619,11 +770,114 @@ impl Shared {
                 shown
             }
         };
-        let progress = self.board.lock_ignore_poison().progress();
-        let counts = progress["counts"].clone();
-        (self.on_update)(
-            ToolResult::text(text).with_details(json!({"board": counts, "progress": progress})),
+        let events = self.stream.lock_ignore_poison().drain_for_update(true);
+        self.send_update(text, events);
+    }
+
+    fn emit_pending(&self, flush_all_deltas: bool) {
+        let events = self
+            .stream
+            .lock_ignore_poison()
+            .drain_for_update(flush_all_deltas);
+        if !events.is_empty() {
+            self.send_update(self.progress_text(), events);
+        }
+    }
+
+    fn push_status(&self, actor: &str, task_id: Option<&str>, state: &str, detail: Option<String>) {
+        self.stream.lock_ignore_poison().push_event(
+            actor,
+            task_id,
+            SubagentEventKind::Status {
+                state: state.to_string(),
+                detail,
+            },
         );
+    }
+
+    fn handle_agent_event(&self, actor: &str, task_id: Option<&str>, event: &AgentEvent) {
+        match &event.kind {
+            AgentEventKind::MessageUpdate {
+                assistant_message_event,
+                ..
+            } => {
+                let should_flush = match &assistant_message_event.kind {
+                    AssistantEventKind::ThinkingDelta { delta, .. } => self
+                        .stream
+                        .lock_ignore_poison()
+                        .push_delta(actor, task_id, "thought_delta", delta),
+                    AssistantEventKind::TextDelta { delta, .. } => self
+                        .stream
+                        .lock_ignore_poison()
+                        .push_delta(actor, task_id, "text_delta", delta),
+                    _ => false,
+                };
+                if should_flush {
+                    self.emit_pending(false);
+                }
+            }
+            AgentEventKind::MessageEnd {
+                message: Message::Assistant(message),
+            } => {
+                let u = &message.usage;
+                if u.input > 0 || u.output > 0 || u.total_tokens > 0 || u.cost.total > 0.0 {
+                    self.stream.lock_ignore_poison().push_event(
+                        actor,
+                        task_id,
+                        SubagentEventKind::Usage {
+                            input: u.input,
+                            output: u.output,
+                            total_tokens: u.total_tokens,
+                            cost_total: (u.cost.total > 0.0).then_some(u.cost.total),
+                        },
+                    );
+                    self.emit_pending(false);
+                }
+            }
+            AgentEventKind::ToolExecutionStart {
+                tool_call_id,
+                tool_name,
+                args,
+            } => {
+                self.stream.lock_ignore_poison().push_event(
+                    actor,
+                    task_id,
+                    SubagentEventKind::ToolStart {
+                        tool_call_id: tool_call_id.clone(),
+                        tool_name: tool_name.clone(),
+                        summary: progress_line(tool_name, args),
+                    },
+                );
+                if tool_name == "board" {
+                    self.emit_pending(false);
+                }
+            }
+            AgentEventKind::ToolExecutionEnd {
+                tool_call_id,
+                tool_name,
+                result,
+                is_error,
+            } => {
+                let raw = result
+                    .content
+                    .iter()
+                    .filter_map(ContentBlock::as_text)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.stream.lock_ignore_poison().push_event(
+                    actor,
+                    task_id,
+                    SubagentEventKind::ToolEnd {
+                        tool_call_id: tool_call_id.clone(),
+                        tool_name: tool_name.clone(),
+                        is_error: *is_error,
+                        output: clip_output(&raw),
+                    },
+                );
+                self.emit_pending(false);
+            }
+            _ => {}
+        }
     }
 
     fn record(&self, outcome: &RunOutcome) {
@@ -768,6 +1022,8 @@ impl SwarmRun {
             description: label,
             on_update: noop,
             on_tool: None,
+            on_event: None,
+            origin: None,
             local_tools: Vec::new(),
             timeout: Some(Duration::from_secs_f64(self.settings.timeout_seconds)),
         }
@@ -808,9 +1064,22 @@ impl SwarmRun {
                     .collect()
             };
             for (id, title, worker, prompt) in starts {
+                self.shared
+                    .push_status(&worker, Some(&id), "started", Some(title.clone()));
                 self.shared.log(format!("{worker} start {id}: {title}"));
                 let mut run =
                     self.subagent(worker_definition(), format!("swarm {worker}: {title}"));
+                run.origin = Some(ApprovalOrigin {
+                    kind: "subagent".into(),
+                    actor: Some(worker.clone()),
+                    task_id: Some(id.clone()),
+                    parent_tool_call_id: Some(self.shared.tool_call_id.clone()),
+                });
+                let shared_ev = self.shared.clone();
+                let (ev_worker, ev_task) = (worker.clone(), id.clone());
+                run.on_event = Some(Arc::new(move |event: &AgentEvent| {
+                    shared_ev.handle_agent_event(&ev_worker, Some(&ev_task), event);
+                }));
                 let shared = self.shared.clone();
                 let name = worker.clone();
                 run.on_tool = Some(Arc::new(move |tool: &str, args: &Value| {
@@ -848,7 +1117,7 @@ impl SwarmRun {
             if let Some(outcome) = &outcome {
                 self.shared.record(outcome);
             }
-            let status = {
+            let (status, detail) = {
                 let mut board = self.shared.board.lock_ignore_poison();
                 let Some(task) = board.get_mut(&task_id) else {
                     continue;
@@ -860,7 +1129,9 @@ impl SwarmRun {
                         match outcome.error {
                             Some(error) => {
                                 task.status = Status::Failed;
-                                task.error = Some(format!("the worker failed: {error}"));
+                                let msg = format!("the worker failed: {error}");
+                                task.error = Some(msg.clone());
+                                (task.status, Some(msg))
                             }
                             None => {
                                 task.status = Status::Done;
@@ -869,26 +1140,42 @@ impl SwarmRun {
                                 } else {
                                     outcome.text
                                 });
+                                (task.status, None)
                             }
                         }
                     }
                     None => {
                         task.status = Status::Failed;
-                        task.error = Some("the worker failed: it stopped".into());
+                        let msg = "the worker failed: it stopped".to_string();
+                        task.error = Some(msg.clone());
+                        (task.status, Some(msg))
                     }
                 }
-                task.status
             };
+            self.shared
+                .push_status(&worker, Some(&task_id), status.as_str(), detail);
             self.shared
                 .log(format!("{worker} {} {task_id}", status.as_str()));
         }
     }
 
     async fn verify(&self, round: u32, signal: &CancellationToken) -> (&'static str, Vec<String>) {
+        self.shared
+            .push_status("verifier", None, "verifier_start", Some(format!("round {round}")));
         self.shared.log(format!("verifier start (round {round})"));
         let mut definition = worker_definition();
         definition.tools = Some(VERIFIER_TOOLS.map(String::from).to_vec());
         let mut run = self.subagent(definition, "swarm verifier".into());
+        run.origin = Some(ApprovalOrigin {
+            kind: "subagent".into(),
+            actor: Some("verifier".into()),
+            task_id: None,
+            parent_tool_call_id: Some(self.shared.tool_call_id.clone()),
+        });
+        let shared_ev = self.shared.clone();
+        run.on_event = Some(Arc::new(move |event: &AgentEvent| {
+            shared_ev.handle_agent_event("verifier", None, event);
+        }));
         let shared = self.shared.clone();
         run.on_tool = Some(Arc::new(move |tool: &str, args: &Value| {
             shared.log(format!("verifier {}", progress_line(tool, args)));
@@ -911,6 +1198,8 @@ impl SwarmRun {
             "usage": outcome.usage,
             "durationMs": outcome.duration_ms,
         }));
+        self.shared
+            .push_status("verifier", None, "verifier_done", Some(verdict.to_string()));
         self.shared.log(format!("verifier {verdict}"));
         (verdict, findings)
     }
@@ -1131,7 +1420,7 @@ impl AgentTool for SwarmTool {
     }
     async fn execute(
         &self,
-        _tool_call_id: &str,
+        tool_call_id: &str,
         args: Value,
         signal: CancellationToken,
         on_update: UpdateSink,
@@ -1182,12 +1471,14 @@ impl AgentTool for SwarmTool {
         let run = SwarmRun {
             host: self.host.clone(),
             shared: Arc::new(Shared {
+                tool_call_id: tool_call_id.to_string(),
                 board: Mutex::new(board),
                 progress: Mutex::new(Vec::new()),
                 usage: Mutex::new(Map::new()),
                 verdicts: Mutex::new(Vec::new()),
                 dropped: Mutex::new(Vec::new()),
                 model: Mutex::new(None),
+                stream: Mutex::new(SubagentStreamState::new()),
                 on_update,
             }),
             settings: self.settings.clone(),
@@ -1200,6 +1491,7 @@ impl AgentTool for SwarmTool {
         // stops on the same signal.
         tokio::select! {
             () = signal.cancelled() => {
+                run.shared.emit_pending(true);
                 let mut details = run.details(elapsed());
                 if let Some(map) = details.as_object_mut() {
                     map.insert("cancelled".into(), json!(true));
@@ -1209,6 +1501,7 @@ impl AgentTool for SwarmTool {
             }
             () = run.run(&signal) => {}
         }
+        run.shared.emit_pending(true);
         let mut details = run.details(elapsed());
         let (text, truncation) = crate::task::cut(&run.result_text());
         if let (Some(truncation), Some(map)) = (truncation, details.as_object_mut()) {

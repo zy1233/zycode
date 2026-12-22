@@ -220,7 +220,9 @@ impl Translator {
                 vec![self.queue_update(reason == "aborted", vec![steer_id.clone()])]
             }
             // The daemon is newer than `zypi`: there is nothing to show for this event or card.
-            SessionEventKind::Unknown | SessionEventKind::ToolProgress { progress: None, .. } => {
+            SessionEventKind::Unknown
+            | SessionEventKind::ToolProgress { progress: None, .. }
+            | SessionEventKind::SubagentEvents { .. } => {
                 Vec::new()
             }
             SessionEventKind::BtwDelta { btw_id, delta } => vec![Out::Ext(

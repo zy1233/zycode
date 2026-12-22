@@ -32,7 +32,7 @@ from acp.schema import AllowedOutcome, DeniedOutcome, PermissionOption, ToolCall
 
 from pi_agent_cli.auto_reasons import Reason, sentence
 from pi_agent_cli.config import PermissionMode
-from pi_agent_cli.events import TOOL_NAME_META, tool_kind
+from pi_agent_cli.events import ORIGIN_META, TOOL_NAME_META, tool_kind
 
 PERMISSION_OPTIONS = [
     PermissionOption(option_id="allow-once", name="Allow once", kind="allow_once"),
@@ -117,6 +117,18 @@ def permission_tool_call(
     target_label: str | None = None,
     plan_note: str | None = None,
 ) -> ToolCallUpdate:
+    meta: dict[str, Any] = {TOOL_NAME_META: tool_name}
+    if (
+        origin
+        and origin.get("kind") == "subagent"
+        and (origin.get("actor") or origin.get("parentToolCallId"))
+    ):
+        wire_origin: dict[str, Any] = {"kind": "subagent"}
+        for key in ("actor", "taskId", "parentToolCallId"):
+            val = origin.get(key)
+            if isinstance(val, str) and val:
+                wire_origin[key] = val
+        meta[ORIGIN_META] = wire_origin
     return ToolCallUpdate(
         tool_call_id=tool_call_id,
         title=_prompt_title(
@@ -125,7 +137,7 @@ def permission_tool_call(
         kind=tool_kind(tool_name),  # type: ignore[arg-type]
         status="pending",
         raw_input=raw_input,
-        field_meta={TOOL_NAME_META: tool_name},
+        field_meta=meta,
     )
 
 

@@ -6,7 +6,9 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use zycode_core::{AgentEventKind, AssistantEventKind, ContentBlock, Message, ToolResult};
 use zycode_harness::skills::skill_invocation_command;
-use zycode_protocol::{ACP_BLOCKS_META, ACP_PROGRESS_META, ACP_TOOL_NAME_META};
+use zycode_protocol::{
+    ACP_BLOCKS_META, ACP_PROGRESS_META, ACP_SUBAGENT_EVENTS_META, ACP_TOOL_NAME_META,
+};
 
 pub fn tool_kind(name: &str) -> &'static str {
     match name {
@@ -160,9 +162,9 @@ fn tool_call_start(
     Value::Object(update)
 }
 
-/// X14 and X15: the `details.progress` of a sub-agent tool's result (`task`, `swarm`) as
-/// `_meta["pi/progress"]`, and its `details.blocks` (a list) as `_meta["pi/blocks"]`, so a
-/// client can draw them.
+/// X14, X15 and X16: the `details.progress` of a sub-agent tool's result (`task`, `swarm`) as
+/// `_meta["pi/progress"]`, its `details.blocks` (a list) as `_meta["pi/blocks"]`, and any
+/// non-empty `details.subagentEvents` list as `_meta["pi/subagentEvents"]`.
 fn progress_meta(details: &Value) -> Option<Value> {
     let mut meta = Map::new();
     if let Some(progress) = details.get("progress").filter(|p| p.is_object()) {
@@ -170,6 +172,13 @@ fn progress_meta(details: &Value) -> Option<Value> {
     }
     if let Some(blocks) = details.get("blocks").filter(|b| b.is_array()) {
         meta.insert(ACP_BLOCKS_META.into(), blocks.clone());
+    }
+    if let Some(events) = details
+        .get("subagentEvents")
+        .and_then(Value::as_array)
+        .filter(|e| !e.is_empty())
+    {
+        meta.insert(ACP_SUBAGENT_EVENTS_META.into(), Value::Array(events.clone()));
     }
     (!meta.is_empty()).then_some(Value::Object(meta))
 }
@@ -662,7 +671,7 @@ mod tests {
         assert_eq!(updates[0]["_meta"]["pi/blocks"], blocks);
 
         let plain = ToolResult::text("ok")
-            .with_details(json!({"progress": "not an object", "blocks": "not a list"}));
+            .with_details(json!({"progress": "not an object", "blocks": "not a list", "subagentEvents": []}));
         let updates = projector.project(
             &AgentEventKind::ToolExecutionUpdate {
                 tool_call_id: "r1".into(),
@@ -673,6 +682,20 @@ mod tests {
             "/w",
         );
         assert!(updates[0].get("_meta").is_none());
+
+        let stream_events = json!([{"seq": 1, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "hi"}]);
+        let live = ToolResult::text("w1 start t1")
+            .with_details(json!({"progress": card, "subagentEvents": stream_events}));
+        let updates = projector.project(
+            &AgentEventKind::ToolExecutionUpdate {
+                tool_call_id: "s1".into(),
+                tool_name: "swarm".into(),
+                args: json!({}),
+                partial_result: live,
+            },
+            "/w",
+        );
+        assert_eq!(updates[0]["_meta"]["pi/subagentEvents"], stream_events);
     }
 
     /// X14 and X15 (owner's decision Q3, 2026-12-22): the replay of a stored `swarm` result

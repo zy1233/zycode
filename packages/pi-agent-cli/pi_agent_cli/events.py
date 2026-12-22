@@ -82,11 +82,16 @@ TOOL_NAME_META = "pi/toolName"
 #: ``swarm``): the ``details["progress"]`` of its partial or final result (ACP extension X14).
 PROGRESS_META = "pi/progress"
 BLOCKS_META = "pi/blocks"
+#: ``_meta`` key of a ``tool_call_update`` carrying live sub-agent events (ACP extension X16).
+SUBAGENT_EVENTS_META = "pi/subagentEvents"
+#: ``_meta`` key of a permission request's ``toolCall`` carrying runtime attribution (X16).
+ORIGIN_META = "pi/origin"
 
 
 def _progress_meta(result: Any) -> dict[str, Any] | None:
-    """X14 and X15: ``{"pi/progress": card, "pi/blocks": [...]}`` from the result's details
-    (a card and a list of result blocks), each only when present; ``None`` when neither is."""
+    """X14, X15 and X16: ``{"pi/progress": card, "pi/blocks": [...], "pi/subagentEvents": [...]}``
+    from the result's details, each only when present (and non-empty for ``subagentEvents``);
+    ``None`` when none are."""
     details = getattr(result, "details", None)
     if details is None and isinstance(result, dict):
         details = result.get("details")
@@ -99,6 +104,9 @@ def _progress_meta(result: Any) -> dict[str, Any] | None:
     blocks = details.get("blocks")
     if isinstance(blocks, list):
         meta[BLOCKS_META] = blocks
+    subagent_events = details.get("subagentEvents")
+    if isinstance(subagent_events, list) and subagent_events:
+        meta[SUBAGENT_EVENTS_META] = subagent_events
     return meta or None
 
 

@@ -8,6 +8,7 @@ pub mod progress;
 pub mod questions;
 pub mod rpc;
 pub mod snapshot;
+pub mod subagent;
 pub mod workspace;
 
 pub use blocks::*;
@@ -16,4 +17,5 @@ pub use home::*;
 pub use progress::*;
 pub use rpc::*;
 pub use snapshot::*;
+pub use subagent::*;
 pub use workspace::*;

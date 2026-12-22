@@ -1001,16 +1001,18 @@ impl PythonAcpWorker {
             .map(ToString::to_string)
             .unwrap_or_else(|| tool_name.clone());
         let (kind, options) = classify_permission_request(&params);
+        let origin = zycode_protocol::approval_origin_from_meta(params.pointer("/toolCall/_meta"));
 
         let (_env, rx) = self
             .bus
-            .request_approval_with_options(
+            .request_approval_with_origin(
                 request_id,
                 kind,
                 tool_name,
                 summary,
                 params.clone(),
                 options,
+                origin,
             )
             .await;
 
@@ -2142,9 +2144,10 @@ async fn handle_acp_notification(
                                     .map(str::to_owned)
                             })
                             .unwrap_or_default();
-                        // X14 and X15: the stored card and result blocks of the call.
+                        // X14, X15, and X16: stored card, result blocks, and bounded sub-agent events.
                         let progress = zycode_protocol::ToolProgress::from_meta(meta);
                         let blocks = zycode_protocol::blocks_from_meta(meta);
+                        let subagent_events = zycode_protocol::subagent_events_from_meta(meta);
                         if let Some(rec) =
                             acc.tool_calls.iter_mut().find(|tc| tc.tool_call_id == id)
                         {
@@ -2153,6 +2156,12 @@ async fn handle_acp_notification(
                             }
                             if !blocks.is_empty() {
                                 rec.blocks = blocks;
+                            }
+                            if !subagent_events.is_empty() {
+                                zycode_protocol::append_bounded_subagent_events(
+                                    &mut rec.subagent_events,
+                                    &subagent_events,
+                                );
                             }
                             rec.status = status.to_owned();
                             if exit_code.is_some() {
@@ -2166,6 +2175,13 @@ async fn handle_acp_notification(
                             }
                             rec.finished_at_ms = Some(now_unix_ms());
                         } else {
+                            let mut retained_events = Vec::new();
+                            if !subagent_events.is_empty() {
+                                zycode_protocol::append_bounded_subagent_events(
+                                    &mut retained_events,
+                                    &subagent_events,
+                                );
+                            }
                             acc.tool_calls.push(ToolCallRecord {
                                 tool_call_id: id,
                                 title: "tool".to_owned(),
@@ -2175,6 +2191,7 @@ async fn handle_acp_notification(
                                 diffs,
                                 progress,
                                 blocks,
+                                subagent_events: retained_events,
                                 started_at_ms: now_unix_ms(),
                                 finished_at_ms: Some(now_unix_ms()),
                                 ..Default::default()
@@ -2200,6 +2217,15 @@ async fn handle_acp_notification(
                         bus.emit(SessionEventKind::ToolBlocks {
                             tool_call_id: id.clone(),
                             blocks,
+                        })
+                        .await;
+                    }
+                    // X16: live sub-agent transcript/usage events, before the end of the call.
+                    let subagent_events = zycode_protocol::subagent_events_from_meta(meta);
+                    if !subagent_events.is_empty() {
+                        bus.emit(SessionEventKind::SubagentEvents {
+                            tool_call_id: id.clone(),
+                            events: subagent_events,
                         })
                         .await;
                     }
@@ -3546,6 +3572,65 @@ mod tests {
             [
                 "update \"w1 start t1: a\\n\"",
                 "blocks s1 Board|Task|t1 a",
+                "end Some(\"Swarm finished.\")",
+            ]
+        );
+    }
+
+    /// X16: `_meta["pi/subagentEvents"]` emits `SubagentEvents` before `ToolEnd`; unknown kinds
+    /// are filtered out.
+    #[tokio::test]
+    async fn subagent_events_in_meta_go_out_before_tool_end() {
+        let bus = steer_bus();
+        let text =
+            |t: &str| json!([{ "type": "content", "content": { "type": "text", "text": t } }]);
+        let events = events_of(
+            &bus,
+            vec![
+                json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "s1",
+                    "status": "in_progress",
+                    "content": text("w1 start t1: a"),
+                    "_meta": {
+                        "pi/subagentEvents": [
+                            { "seq": 1, "actor": "w1", "taskId": "t1", "kind": "unknown_future" },
+                            { "seq": 2, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "reading" }
+                        ]
+                    }
+                }),
+                json!({
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "s1",
+                    "status": "completed",
+                    "content": text("Swarm finished."),
+                    "_meta": {
+                        "pi/subagentEvents": [
+                            { "seq": 3, "actor": "w1", "taskId": "t1", "kind": "status", "state": "done" }
+                        ]
+                    }
+                }),
+            ],
+        )
+        .await;
+        let kinds: Vec<_> = events
+            .iter()
+            .map(|e| match e {
+                SessionEventKind::SubagentEvents {
+                    tool_call_id,
+                    events,
+                } => format!("subagent {tool_call_id} len={} seq={}", events.len(), events[0].seq),
+                SessionEventKind::ToolUpdate { chunk, .. } => format!("update {chunk:?}"),
+                SessionEventKind::ToolEnd { output, .. } => format!("end {output:?}"),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "subagent s1 len=1 seq=2",
+                "update \"w1 start t1: a\\n\"",
+                "subagent s1 len=1 seq=3",
                 "end Some(\"Swarm finished.\")",
             ]
         );

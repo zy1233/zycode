@@ -16,7 +16,7 @@ use serde_json::Value;
 ///   client cannot read it, and [`crate::protocol_versions_compatible`] refuses the pair.
 ///
 /// `tests/forward_compat.rs` records the events of the current version.
-pub const PROTOCOL_VERSION: &str = "0.2.1";
+pub const PROTOCOL_VERSION: &str = "0.2.2";
 
 /// JSON-RPC 2.0 version literal.
 pub const JSONRPC_VERSION: &str = "2.0";

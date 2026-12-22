@@ -89,6 +89,13 @@ pub struct ToolCallRecord {
         deserialize_with = "crate::blocks::known_blocks"
     )]
     pub blocks: Vec<crate::blocks::ResultBlock>,
+    /// Bounded live sub-agent events (ACP extension X16, `_meta["pi/subagentEvents"]`).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::subagent::known_subagent_events"
+    )]
+    pub subagent_events: Vec<crate::subagent::SubagentEvent>,
     #[serde(default)]
     pub started_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,6 +170,9 @@ pub struct PendingApproval {
     pub kind: ApprovalKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<ApprovalOption>,
+    /// Optional structured sub-agent attribution (ACP extension X16, `_meta["pi/origin"]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::subagent::ApprovalOrigin>,
 }
 
 /// A form question that waits for the user's answer (`ask_user_question`).
@@ -377,6 +387,12 @@ pub enum SessionEventKind {
         tool_call_id: String,
         #[serde(deserialize_with = "crate::blocks::known_blocks")]
         blocks: Vec<crate::blocks::ResultBlock>,
+    },
+    /// Bounded live sub-agent events (ACP extension X16, `_meta["pi/subagentEvents"]`).
+    SubagentEvents {
+        tool_call_id: String,
+        #[serde(deserialize_with = "crate::subagent::known_subagent_events")]
+        events: Vec<crate::subagent::SubagentEvent>,
     },
     ToolEnd {
         tool_call_id: String,
