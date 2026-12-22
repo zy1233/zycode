@@ -8,6 +8,8 @@ import os
 import re
 import stat
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -609,13 +611,46 @@ def test_a_card_in_progress_cut_inside_a_code_block_shows_no_image():
         assert _live_tokens("\n\n".join(card.blocks)) == [], max_bytes
 
 
-def test_brackets_cost_little():
-    import time
+def _assert_cost_grows_with_the_input(
+    work: Callable[[str], object], make: Callable[[int], str], size: int
+) -> None:
+    """One text costs about as much as sixteen texts of a sixteenth of its size.
 
-    for text in ("[" * 32000, "[a](" * 8000, "`" * 3000 + "x", "<" * 32000):
-        start = time.perf_counter()
-        sanitize(text)
-        assert time.perf_counter() - start < 1.0, text[:8]
+    A limit in seconds is a test of the machine: a CI runner needed 2 s for what takes 0.2 s
+    elsewhere. This ratio is about 1 for linear code on each machine, 4 when the cost grows
+    with the power 1.5 (one search to the end for each length of a run), and 16 when it is
+    quadratic. The two sides take the same time, so a busy machine slows both. A cost below
+    50 ms does no harm, and is too small to compare.
+    """
+
+    def cost(text: str, times: int) -> float:
+        start = time.process_time()
+        for _ in range(times):
+            work(text)
+        return time.process_time() - start
+
+    whole, piece = make(size), make(size // 16)
+    one, sixteen = (
+        min(costs)
+        for costs in zip(*((cost(whole, 1), cost(piece, 16)) for _ in range(3)), strict=True)
+    )
+    assert one < 0.05 or one < 2.5 * sixteen, (
+        f"one text of {size} characters cost {one:.3f} s, "
+        f"sixteen of {size // 16} characters {sixteen:.3f} s: the cost grows faster than the text"
+    )
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        pytest.param(lambda n: "[" * n, id="open brackets"),
+        pytest.param(lambda n: "[a](" * (n // 4), id="open links"),
+        pytest.param(lambda n: "`" * n + "x", id="one backtick run"),
+        pytest.param(lambda n: "<" * n, id="open tags"),
+    ],
+)
+def test_brackets_cost_little(make: Callable[[int], str]):
+    _assert_cost_grows_with_the_input(sanitize, make, 32000)
 
 
 def test_the_summary_follows_the_rules_of_the_body():
@@ -925,17 +960,28 @@ def test_a_url_stays_inside_code_whatever_stands_before_it(text: str):
     assert _live_tokens(out) == []
 
 
-def test_rising_backtick_runs_and_many_token_starts_cost_little():
-    """Both were quadratic after the first review's fixes (N2)."""
-    import time
+def _rising_backtick_runs(size: int) -> str:
+    """Runs of 1, 2, 3, ... backticks, about *size* characters."""
+    return " x ".join("`" * i for i in range(1, int((2 * size) ** 0.5) + 1))
 
-    rising = " x ".join("`" * i for i in range(1, 401))  # about 80 KB
-    tokens = "sk-" * 16000 + " "
-    start = time.perf_counter()
-    sanitize(rising)
-    Redactor([SECRET]).hold_back(tokens)
-    Redactor([SECRET]).hold_back(rising)
-    assert time.perf_counter() - start < 1.0
+
+@pytest.mark.parametrize(
+    ("work", "make"),
+    [
+        pytest.param(sanitize, _rising_backtick_runs, id="sanitize, rising runs"),
+        pytest.param(
+            Redactor([SECRET]).hold_back, _rising_backtick_runs, id="hold back, rising runs"
+        ),
+        pytest.param(
+            Redactor([SECRET]).hold_back, lambda n: "sk-" * (n // 3) + " ", id="hold back, tokens"
+        ),
+    ],
+)
+def test_rising_backtick_runs_and_many_token_starts_cost_little(
+    work: Callable[[str], object], make: Callable[[int], str]
+):
+    """Both were quadratic after the first review's fixes (N2)."""
+    _assert_cost_grows_with_the_input(work, make, 80000)
 
 
 def test_a_private_key_in_progress_is_held_back_until_its_end_line():
