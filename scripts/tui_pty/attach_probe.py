@@ -9,9 +9,10 @@ starts, and the agent that the daemon starts, ``pi-rust`` or the Python agent (b
 model). For each engine, in a throw-away home:
 
 - a new session starts, and the daemon runs the agent;
-- ``zypi attach <id>`` in a second terminal joins the session;
-- a ``bash`` call asks in both terminals, and the second one answers. The call runs, and the
-  question of the first one closes while it runs (the end of the turn closes each question);
+- a ``bash`` call asks. Ctrl-Q twice ends zypi while the question is open, and that is no answer:
+  ``zypi attach <id>`` asks it again;
+- ``zypi attach <id>`` in a second terminal asks it too, and there the user answers. The call runs,
+  and the question of the first one closes while it runs (the end of the turn closes each question);
 - ``/exit`` ends both with status 0, and the daemon and the session go on;
 - ``zypi attach <id>`` shows the whole conversation again.
 
@@ -129,6 +130,16 @@ def probe(engine: str, args: argparse.Namespace) -> smoke.Result:
         result.check("the daemon runs the agent", bool(agents), smoke.names(agents))
         found = session_id(root)
         if not result.check("the session has a file", found is not None):
+            return result
+
+        first.send(smoke.CTRL_Q)
+        first.pump(0.5)
+        first.send(smoke.CTRL_Q)
+        code = first.wait_exit(20)
+        result.check("Ctrl-Q twice ends zypi with status 0", code == 0, f"status={code}")
+        first = attach(found)
+        asked = first.wait_for(smoke.QUESTION, 30)
+        if not result.check("the question is still open after the quit", asked):
             return result
 
         second = attach(found)

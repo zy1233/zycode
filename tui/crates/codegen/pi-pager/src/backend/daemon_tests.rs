@@ -476,6 +476,43 @@ async fn a_question_that_another_client_answers_is_taken_back() {
     assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
 }
 
+/// The user quits `zypi` and answers on the phone: a quit is no answer.
+#[tokio::test]
+async fn a_quit_leaves_an_open_question_to_the_other_clients() {
+    let mut h = Harness::start().await;
+    h.pager.hold_questions();
+    let id = h.new_session("attach-quit-question").await;
+    let phone = ZycodeClient::connect_home(&h.home, "phone")
+        .await
+        .expect("connect the other client");
+    let request = acp::PromptRequest::new(
+        id.clone(),
+        vec![acp::ContentBlock::Text(acp::TextContent::new(
+            "/approve echo hi",
+        ))],
+    );
+    let backend = h.backend.clone();
+    tokio::spawn(async move { backend.prompt(request).await });
+    h.pager.wait_for("held ").await;
+    let bus = h.server().state().get_session_bus(&id).await.expect("bus");
+    let pending = bus.snapshot().await.pending_approvals;
+    assert_eq!(pending.len(), 1, "{pending:#?}");
+
+    // The event loop of the pager ends first, with its queue of questions; then the backend.
+    drop(h.pager.held.lock().unwrap().take());
+    h.backend.detach_all().await;
+
+    let answer = phone
+        .respond_approval(ApprovalRespondRequest {
+            session_id: id.clone(),
+            request_id: pending[0].request_id.clone(),
+            decision: "allow_once".to_owned(),
+        })
+        .await
+        .expect("answer of the other client");
+    assert!(answer.claimed, "the quit answered the question");
+}
+
 /// The daemon that asked is gone, and the new one does not know the question.
 #[tokio::test]
 async fn a_question_that_a_snapshot_does_not_have_is_taken_back() {

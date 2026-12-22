@@ -34,7 +34,8 @@
 //!
 //! Each client of a session gets the same question, and the first answer counts. When another
 //! client answers, or a snapshot no longer has the question, the pump stops waiting for the
-//! pager's answer and sends [`QUESTIONS_WITHDRAWN`]: the pager takes the question away.
+//! pager's answer and sends [`QUESTIONS_WITHDRAWN`]: the pager takes the question away. A quit
+//! is no answer: the question stays open in the daemon.
 //!
 //! # Limits
 //!
@@ -1261,7 +1262,10 @@ impl Pump {
                 biased;
                 answer = answered => match answer {
                     Ok(Ok(answer)) => daemon_map::decision(&answer.outcome),
-                    _ => "cancelled".to_owned(),
+                    Ok(Err(_)) => "cancelled".to_owned(),
+                    // The pager is gone (the user quit). That is no answer: the question stays
+                    // open for the other clients and for the next `zypi attach`.
+                    Err(_) => return,
                 },
                 _ = withdrawn => return,
             };
