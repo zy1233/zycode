@@ -316,7 +316,12 @@ mod tests {
         );
         assert_eq!(
             blocks[2].text_lines(),
-            ["4 matches in 2 files", "src/a.rs:3  (3)", "b.rs:9  (1)", "+1 more files"]
+            [
+                "4 matches in 2 files",
+                "src/a.rs:3  (3)",
+                "b.rs:9  (1)",
+                "+1 more files"
+            ]
         );
         assert_eq!(
             blocks[3].text_lines(),
