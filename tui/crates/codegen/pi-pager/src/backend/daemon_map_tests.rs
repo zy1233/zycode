@@ -441,7 +441,7 @@ fn a_progress_card_goes_on_in_meta_with_the_text_so_far() {
         &mut t,
         SessionEventKind::ToolProgress {
             tool_call_id: "s1".into(),
-            progress: card.clone(),
+            progress: Some(card.clone()),
         },
     );
     assert_eq!(out[0]["sessionUpdate"], "tool_call_update");
@@ -451,6 +451,20 @@ fn a_progress_card_goes_on_in_meta_with_the_text_so_far() {
         serde_json::to_value(&card).unwrap()
     );
     assert_eq!(out[0]["content"][0]["content"]["text"], "w1 start t1: a\n");
+}
+
+/// A daemon that is newer than `zypi` sends events and cards that `zypi` does not know (Phase 4
+/// step A6). They change nothing on the screen.
+#[test]
+fn an_event_or_a_card_of_a_newer_daemon_shows_nothing() {
+    for wire in [
+        json!({"type": "from_the_future", "tool_call_id": "s1"}),
+        json!({"type": "tool_progress", "tool_call_id": "s1", "progress": {"kind": "fleet"}}),
+    ] {
+        let event: SessionEventKind = serde_json::from_value(wire.clone()).unwrap();
+        let mut t = Translator::new("s1");
+        assert_eq!(map(&mut t, event), Vec::<Value>::new(), "{wire}");
+    }
 }
 
 /// X15: result blocks from the daemon go on as `_meta["pi/blocks"]` of an update, so

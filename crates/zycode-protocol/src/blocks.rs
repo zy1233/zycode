@@ -9,7 +9,7 @@
 //! text of the update stays as before, so a client that does not know the key loses nothing.
 //! A client ignores a block of a kind that it does not know.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// The `_meta` key of a `tool_call_update` that holds a list of [`ResultBlock`].
@@ -145,6 +145,12 @@ pub fn blocks_from_value(value: &Value) -> Vec<ResultBlock> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Deserialize a list of blocks and skip those of an unknown kind (see [`blocks_from_value`]):
+/// one new kind must not make a whole event or snapshot of a newer daemon unreadable.
+pub(crate) fn known_blocks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<ResultBlock>, D::Error> {
+    Value::deserialize(d).map(|value| blocks_from_value(&value))
 }
 
 fn chars(text: &str) -> usize {

@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// The `_meta` key of a `tool_call_update` that holds a [`ToolProgress`].
@@ -65,6 +65,14 @@ pub enum ToolProgress {
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+/// Deserialize a card; one of an unknown kind is no card (see [`ToolProgress::from_value`]): it
+/// must not make a whole event or snapshot of a newer daemon unreadable.
+pub(crate) fn known_progress<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ToolProgress>, D::Error> {
+    Value::deserialize(d).map(|value| ToolProgress::from_value(&value))
 }
 
 /// The statuses of a board in the order that a summary names them.

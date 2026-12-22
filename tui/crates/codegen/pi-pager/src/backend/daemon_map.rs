@@ -137,7 +137,7 @@ impl Translator {
             // X14: the card goes on as the agent sent it, with the text so far.
             SessionEventKind::ToolProgress {
                 tool_call_id,
-                progress,
+                progress: Some(progress),
             } => {
                 let mut value = json!({
                     "sessionUpdate": "tool_call_update",
@@ -213,6 +213,10 @@ impl Translator {
             SessionEventKind::SteerCleared { steer_id, reason } => {
                 self.steers.retain(|s| &s.steer_id != steer_id);
                 vec![self.queue_update(reason == "aborted", vec![steer_id.clone()])]
+            }
+            // The daemon is newer than `zypi`: there is nothing to show for this event or card.
+            SessionEventKind::Unknown | SessionEventKind::ToolProgress { progress: None, .. } => {
+                Vec::new()
             }
             SessionEventKind::BtwDelta { btw_id, delta } => vec![Out::Ext(
                 btw::BTW_UPDATE_NOTIFICATION,

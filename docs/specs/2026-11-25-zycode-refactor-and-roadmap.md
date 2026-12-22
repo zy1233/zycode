@@ -375,6 +375,7 @@ flowchart TB
    - 按需拉起模式下，仅当上述活动全部清零且连续空闲超过宽限期（默认 10 分钟，可在 `agent.toml` 配置）时优雅退出；系统服务模式下禁用空闲自动退出。同时提供显式 `zycode daemon stop` 与桌面托盘菜单「停止后台服务」。
 5. **版本不一致处理**：
    - 客户端连接时调用 `zycode/daemon/handshake` 交换 `protocol_version`（semver）与 `daemon_version`。
+   - `PROTOCOL_VERSION` 的升级规则（2026-12-22，Phase 4 A6）：增加事件、方法或可选字段，升 patch 版本，旧客户端忽略它不认识的事件；改变或删除已有的内容，升 minor 版本，握手拒绝这一对。规则写在 `crates/zycode-protocol/src/rpc.rs`，由 `tests/forward_compat.rs` 固定。1.9.0 及更早的客户端不能跳过新的事件。
    - 主版本一致且能力向后兼容时直接复用运行中实例；若发现不兼容或应用升级带来了新版 daemon 二进制，客户端发送 `zycode/daemon/drain_and_restart`：若当前无活跃 turn/审批，daemon 立即优雅退出并由新版接管；若有活跃 turn/审批，则先在 UI 提示用户等待当前 turn 结束或显式确认排空重启。重启后会生成全新的 `daemon_epoch`，所有在线客户端按 §3.2.3 自动完成快照重同步。
 
 #### 3.2.3 事件重放、`daemon_epoch` 纪元与 `gap: true` 快照重同步协议（RM-1）

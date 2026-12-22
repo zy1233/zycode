@@ -263,7 +263,7 @@ impl ClientSessionProjection {
                     .iter_mut()
                     .find(|t| t.tool_call_id == *tool_call_id)
                 {
-                    rec.progress = Some(progress.clone());
+                    rec.progress = progress.clone();
                 }
             }
             SessionEventKind::ToolBlocks {
@@ -381,7 +381,10 @@ impl ClientSessionProjection {
                     meta.last_error = Some(message.clone());
                 }
             }
-            SessionEventKind::BtwDelta { .. } | SessionEventKind::BtwDone { .. } => {}
+            // `Unknown`: the daemon is newer than this client. Its `seq` counts, nothing else.
+            SessionEventKind::BtwDelta { .. }
+            | SessionEventKind::BtwDone { .. }
+            | SessionEventKind::Unknown => {}
         }
         Ok(())
     }

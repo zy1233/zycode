@@ -509,7 +509,10 @@ impl SessionProjection {
             SessionEventKind::ToolProgress {
                 tool_call_id,
                 progress,
-            } => self.on_tool_progress(tool_call_id, progress, now),
+            } => match progress {
+                Some(progress) => self.on_tool_progress(tool_call_id, progress, now),
+                None => Vec::new(),
+            },
             SessionEventKind::ToolBlocks {
                 tool_call_id,
                 blocks,
@@ -568,7 +571,8 @@ impl SessionProjection {
             SessionEventKind::SessionStatusChanged { .. }
             | SessionEventKind::ContextUsageUpdated { .. }
             | SessionEventKind::BtwDelta { .. }
-            | SessionEventKind::BtwDone { .. } => Vec::new(),
+            | SessionEventKind::BtwDone { .. }
+            | SessionEventKind::Unknown => Vec::new(),
         };
         if !out.is_empty() {
             self.modified_ms = now.max(self.modified_ms);
