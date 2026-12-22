@@ -38,6 +38,8 @@ CHILD_SCRIPT = ROOT / "pi_agent_core/sandbox/child.py"
 PROGRAM = "zycode-agent"
 # The Rust agent that a bundle carries next to ``zypi`` (``--rust-agent-binary``).
 RUST_PROGRAM = "pi-rust"
+# The daemon that ``zypi attach`` starts (``--daemon-binary``).
+DAEMON_PROGRAM = "zycode-daemon"
 # The name of the program inside an agent archive (``pack`` writes the second one on Windows).
 PROGRAM_FILES = (PROGRAM, PROGRAM + ".exe")
 _EXECUTABLE_NAMES = frozenset((*PROGRAM_FILES, "pi-sandbox-child", "pi-sandbox-child.exe"))
@@ -204,13 +206,15 @@ def pack_bundle(
     target: str,
     version: str,
     rust_agent_program: Path | None = None,
+    daemon_program: Path | None = None,
 ) -> Path:
-    """Pack ``zypi``, the Python agent and, when given, the Rust agent ``pi-rust``.
+    """Pack ``zypi``, the Python agent and, when given, ``pi-rust`` and ``zycode-daemon``.
 
     ``pi-rust`` is the engine of an interactive ``zypi`` session from the release after 1.5.0;
     ``zycode-agent`` stays in the bundle for ``zypi -p``, ``zypi --setup`` and
-    ``ZYCODE_ENGINE=python``. ``zypi`` looks for both next to itself under these names
-    (tui/.../acp/spawn.rs).
+    ``ZYCODE_ENGINE=python``. ``zypi attach`` starts ``zycode-daemon`` (in the bundle from the
+    release after 1.9.0). ``zypi`` looks for each of them next to itself under these names
+    (tui/.../acp/spawn.rs, tui/.../backend/daemon.rs).
     """
     out.mkdir(parents=True, exist_ok=True)
     is_windows = target.startswith("windows-")
@@ -220,17 +224,19 @@ def pack_bundle(
     else:
         agent_arc = "zycode-agent.exe" if is_windows else "zycode-agent"
         agent_items = [(agent_path, agent_arc, 0o755)]
-    if rust_agent_program is not None:
-        if not rust_agent_program.is_file():
-            raise FileNotFoundError(f"pi-rust program not found: {rust_agent_program}")
-        rust_arc = RUST_PROGRAM + (".exe" if is_windows else "")
-        if any(arcname == rust_arc for _, arcname, _ in agent_items):
-            raise ValueError(f"The agent archive already holds {rust_arc}")
-        agent_items = [*agent_items, (rust_agent_program, rust_arc, 0o755)]
+    for name, program in ((RUST_PROGRAM, rust_agent_program), (DAEMON_PROGRAM, daemon_program)):
+        if program is None:
+            continue
+        if not program.is_file():
+            raise FileNotFoundError(f"{name} program not found: {program}")
+        arc = name + (".exe" if is_windows else "")
+        if any(arcname == arc for _, arcname, _ in agent_items):
+            raise ValueError(f"The agent archive already holds {arc}")
+        agent_items = [*agent_items, (program, arc, 0o755)]
 
     if is_windows:
         # A Windows bundle is a .zip of `zypi.exe`, `zycode-agent.exe`, `_internal/` (when
-        # present) and `pi-rust.exe` (when given), and Explorer opens a zip.
+        # present), `pi-rust.exe` and `zycode-daemon.exe` (when given), and Explorer opens a zip.
         archive = out / f"zycode-{target}-{version}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
             _write_zip_member(zf, tui_program, tui_arc, 0o755)
@@ -252,6 +258,7 @@ def bundle_from_agent_archive(
     target: str,
     version: str,
     rust_agent_program: Path | None = None,
+    daemon_program: Path | None = None,
 ) -> Path:
     import tempfile
 
@@ -299,7 +306,9 @@ def bundle_from_agent_archive(
             p.name not in PROGRAM_FILES for p in agent_dir.iterdir()
         )
         agent_input = agent_dir if has_extra_files else extracted_program
-        return pack_bundle(tui_program, agent_input, out, target, version, rust_agent_program)
+        return pack_bundle(
+            tui_program, agent_input, out, target, version, rust_agent_program, daemon_program
+        )
 
 
 def main() -> None:
@@ -324,6 +333,12 @@ def main() -> None:
         default=None,
         help="Path to the pi-rust program for the combined bundle (the default zypi engine)",
     )
+    parser.add_argument(
+        "--daemon-binary",
+        type=Path,
+        default=None,
+        help="Path to the zycode-daemon program for the combined bundle (zypi attach starts it)",
+    )
     parser.add_argument("--target", type=str, default=None, help="Target name (e.g. linux-x86_64)")
     parser.add_argument("--version", type=str, default=None, help="Version string (e.g. 1.0.0)")
     args = parser.parse_args()
@@ -340,6 +355,7 @@ def main() -> None:
             target,
             version,
             args.rust_agent_binary,
+            args.daemon_binary,
         )
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         print(f"target:  {target}")

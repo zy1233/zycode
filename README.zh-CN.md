@@ -114,7 +114,7 @@ zypi --setup
 zypi
 ```
 
-独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.9.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。自 1.6.0 起，独立包还包含 `pi-rust`，交互式 `zypi` 默认运行它；自 1.7.0 起，`zypi` 在自己的进程内运行它，只有设了 `ZYCODE_AGENT_TRANSPORT=acp` 才启动 `pi-rust` 程序；`zypi -p` 与 `zypi --setup` 仍运行 `zycode-agent`。
+独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.9.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。自 1.6.0 起，独立包还包含 `pi-rust`，交互式 `zypi` 默认运行它；自 1.7.0 起，`zypi` 在自己的进程内运行它，只有设了 `ZYCODE_AGENT_TRANSPORT=acp` 才启动 `pi-rust` 程序；`zypi -p` 与 `zypi --setup` 仍运行 `zycode-agent`。1.9.0 之后的独立包还包含 `zycode-daemon`，`zypi attach` 会启动它；如果使用较早的独立包，请从同一个 Release 下载 `zycode-daemon-<平台>`，改名为 `zycode-daemon`，放在 `zypi` 旁边。
 
 ```bash
 # 方式二：单独使用 zypi 二进制 + pip 安装的 Python 智能体

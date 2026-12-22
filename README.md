@@ -112,7 +112,7 @@ zypi --setup
 zypi
 ```
 
-The bundle file name holds the version, so the URL names the tag (`v1.9.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first). From 1.6.0, the bundle also has `pi-rust`, which an interactive `zypi` runs by default; from 1.7.0, `zypi` runs it in its own process and starts the `pi-rust` program only with `ZYCODE_AGENT_TRANSPORT=acp`. `zypi -p` and `zypi --setup` still run `zycode-agent`.
+The bundle file name holds the version, so the URL names the tag (`v1.9.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first). From 1.6.0, the bundle also has `pi-rust`, which an interactive `zypi` runs by default; from 1.7.0, `zypi` runs it in its own process and starts the `pi-rust` program only with `ZYCODE_AGENT_TRANSPORT=acp`. `zypi -p` and `zypi --setup` still run `zycode-agent`. The bundles after 1.9.0 also have `zycode-daemon`, which `zypi attach` starts; with an earlier bundle, download `zycode-daemon-<target>` from the same release and put it next to `zypi` with the name `zycode-daemon`.
 
 ```bash
 # Option 2: zypi binary alone with the Python pip package

@@ -31,6 +31,8 @@ gh release upload "$TAG" archives/zycode-agent-* --clobber
 # gets no bundle, because this step is also the way to repair the release of an old tag.
 # The build.py of a tag from before pi-rust became the default (1.5.0 and older) has no
 # --rust-agent-binary, and its zypi starts zycode-agent: that bundle gets no pi-rust.
+# From the release after 1.9.0 a bundle also holds the zycode-daemon file of the release, which
+# `zypi attach` starts. The build.py of an older tag has no --daemon-binary.
 help_text="$(python3 packaging/agent/build.py --help)"
 case "$help_text" in
   *--bundle-from-archive*) bundles=yes ;;
@@ -43,6 +45,10 @@ case "$help_text" in
   *--rust-agent-binary*) with_rust=yes ;;
   *) with_rust=no ;;
 esac
+case "$help_text" in
+  *--daemon-binary*) with_daemon=yes ;;
+  *) with_daemon=no ;;
+esac
 
 if [ "$bundles" = yes ]; then
   mkdir -p tui-downloads
@@ -51,8 +57,9 @@ if [ "$bundles" = yes ]; then
   # Without a bundle, the download links in the README and on the web site give a 404,
   # and the run would still be green.
   # Windows: the agent archive and the bundle are .zip files (build.py), and the
-  # bundle holds zypi.exe, zycode-agent.exe and pi-rust.exe.
-  # Each entry: the zypi file, the target of the agent archive, the pi-rust file.
+  # bundle holds zypi.exe, zycode-agent.exe, pi-rust.exe and zycode-daemon.exe.
+  # Each entry: the zypi file, the target of the agent archive, the pi-rust file. The name of the
+  # zycode-daemon file ends as that of the pi-rust file does.
   for entry in "zypi-linux-x86_64:linux-x86_64:pi-rust-linux-x86_64" "zypi-linux-aarch64:linux-aarch64:pi-rust-linux-aarch64" "zypi-macos-arm64:darwin-aarch64:pi-rust-macos-arm64" "zypi-windows-x86_64.exe:windows-x86_64:pi-rust-windows-x86_64.exe"; do
     asset="${entry%%:*}"
     rest="${entry#*:}"
@@ -81,6 +88,14 @@ if [ "$bundles" = yes ]; then
       [ -f "tui-downloads/$rust_asset" ] || { echo "::error::The release $TAG has no file $rust_asset."; exit 1; }
       chmod +x "tui-downloads/$rust_asset"
       rust_args=(--rust-agent-binary "tui-downloads/$rust_asset")
+    fi
+    if [ "$with_daemon" = yes ]; then
+      # Without it, `zypi attach` of the bundle would not start: a missing file stops the step.
+      daemon_asset="zycode-daemon-${rust_asset#pi-rust-}"
+      gh release download "$TAG" -p "$daemon_asset" -D tui-downloads
+      [ -f "tui-downloads/$daemon_asset" ] || { echo "::error::The release $TAG has no file $daemon_asset."; exit 1; }
+      chmod +x "tui-downloads/$daemon_asset"
+      rust_args+=(--daemon-binary "tui-downloads/$daemon_asset")
     fi
     python3 packaging/agent/build.py \
       --bundle-from-archive "$agent_archive" \

@@ -634,7 +634,8 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: python3 scripts/publish_crates.py --tag "$GITHUB_REF_NAME"
 
-  # The agent archives and the bundles (zypi + agent + pi-rust) go on the release after it exists.
+  # The agent archives and the bundles (zypi + agent + pi-rust + zycode-daemon) go on the release
+  # after it exists.
   # Like publish-crates, a failure here does not undo the other uploads; a re-run of this job, or
   # a run of agent-binaries.yml by hand with the tag, repairs it.
   attach-agent:
