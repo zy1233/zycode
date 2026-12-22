@@ -33,6 +33,9 @@ const CONTENT_MAX_BYTES: usize = 32 * 1024 * 1024;
 const EDIT_TOOL: &str = "edit";
 /// The agent's shell tool (`pi_agent_core.coding_tools.bash`).
 const BASH_TOOL: &str = "bash";
+/// The sub-agent tool. VS Code shows a call of a tool with this name as a sub-agent card
+/// (by the name), titled with `_meta.subagentDescription`.
+const TASK_TOOL: &str = "task";
 /// Shortest time between two sends of a running tool's output, in milliseconds.
 const TOOL_OUTPUT_INTERVAL_MS: u64 = 250;
 /// Most tool output kept for the completed tool call, in bytes (the tail is kept).
@@ -147,6 +150,19 @@ impl ToolTrack {
 
 /// The most task rows of a progress card in the Agents window (as in the other clients).
 const PROGRESS_SHOWN_TASKS: usize = 8;
+
+/// The one-line progress of a running sub-agent tool: the card's summary, and for a `task`
+/// its last step (`3 tool calls · ▸ read a.rs`).
+fn progress_line(progress: &ToolProgress) -> String {
+    let mut line = progress.summary();
+    if let ToolProgress::Task { .. } = progress
+        && let Some(step) = progress.rows(1).into_iter().next()
+    {
+        line.push_str(" · ");
+        line.push_str(&step);
+    }
+    line
+}
 
 /// One file that the agent changed: the text before its first change and after its last
 /// change, as `zycode-content:` URIs.
@@ -1064,6 +1080,16 @@ impl SessionProjection {
                 "vscode.terminalWorkingDirectory": self.meta.cwd,
             });
         }
+        // VS Code's sub-agent card has the title "Running subagent" when the call gives no
+        // description: give it the one the model wrote for the sub-agent.
+        if name == TASK_TOOL
+            && let Some(description) = raw_input
+                .and_then(|i| i.get("description"))
+                .and_then(Value::as_str)
+                .filter(|d| !d.is_empty())
+        {
+            start["_meta"] = json!({ "subagentDescription": description });
+        }
         self.emit_chat(start)
     }
 
@@ -1172,11 +1198,31 @@ impl SessionProjection {
         }
         tool.shown_ms = Some(now);
         let text = tool.shown_text();
+        // VS Code shows the text content of a call only when the user opens the call, and
+        // not at all for a `task` call while it runs. `_meta.progressMessage` is its line
+        // for the progress of a running call, which shows without a click. The action's
+        // `_meta` replaces the call's `_meta`, so the description of a `task` goes again.
+        let mut meta = json!({ "progressMessage": progress_line(progress) });
+        if tool.name == TASK_TOOL
+            && let Some(description) = tool
+                .input
+                .as_deref()
+                .and_then(|i| serde_json::from_str::<Value>(i).ok())
+                .and_then(|i| {
+                    i.get("description")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .filter(|d| !d.is_empty())
+        {
+            meta["subagentDescription"] = json!(description);
+        }
         out.extend(self.emit_chat(json!({
             "type": "chat/toolCallContentChanged",
             "turnId": turn_id,
             "toolCallId": tool_call_id,
             "content": [{ "type": "text", "text": text }],
+            "_meta": meta,
         })));
         out
     }
@@ -3210,6 +3256,67 @@ mod tests {
             .unwrap()
             .to_owned();
         assert_eq!(text, "Board\nTask  Status\nt1 a  done\n\nSwarm finished.");
+    }
+
+    #[test]
+    fn a_task_call_gets_its_description_and_a_progress_line() {
+        // VS Code shows `task` as a sub-agent card: its title comes from
+        // `_meta.subagentDescription`, and `_meta.progressMessage` is the line that shows
+        // while the call runs (the text content shows only when the user opens a call).
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(
+            json!({ "type": "tool_start", "tool_call_id": "k1", "name": "task: find",
+            "tool_name": "task",
+            "raw_input": { "description": "Find the parser", "prompt": "..." } }),
+        );
+        let start = h
+            .log
+            .iter()
+            .map(|e| serde_json::to_value(&e.action).unwrap())
+            .find(|a| a["type"] == "chat/toolCallStart")
+            .unwrap();
+        assert_eq!(start["_meta"]["subagentDescription"], "Find the parser");
+        h.event(json!({ "type": "tool_progress", "tool_call_id": "k1",
+            "progress": { "kind": "task", "description": "Find the parser",
+                "toolCalls": 3, "last": "read a.rs" } }));
+        let changed = h
+            .log
+            .iter()
+            .rev()
+            .map(|e| serde_json::to_value(&e.action).unwrap())
+            .find(|a| a["type"] == "chat/toolCallContentChanged")
+            .unwrap();
+        assert_eq!(
+            changed["_meta"],
+            json!({ "progressMessage": "3 tool calls · ▸ read a.rs",
+                "subagentDescription": "Find the parser" })
+        );
+        assert_eq!(changed["content"][0]["text"], "3 tool calls\n▸ read a.rs");
+    }
+
+    #[test]
+    fn a_swarm_call_shows_the_board_summary_as_its_progress_line() {
+        let mut h = Harness::new(snapshot(json!({})));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(
+            json!({ "type": "tool_start", "tool_call_id": "s1", "name": "swarm g",
+            "tool_name": "swarm" }),
+        );
+        h.event(json!({ "type": "tool_progress", "tool_call_id": "s1",
+            "progress": { "kind": "swarm", "goal": "g", "counts": { "done": 1, "doing": 1 },
+                "tasks": [] } }));
+        let changed = h
+            .log
+            .iter()
+            .rev()
+            .map(|e| serde_json::to_value(&e.action).unwrap())
+            .find(|a| a["type"] == "chat/toolCallContentChanged")
+            .unwrap();
+        assert_eq!(
+            changed["_meta"],
+            json!({ "progressMessage": "1/2 done · 1 doing" })
+        );
     }
 
     #[test]

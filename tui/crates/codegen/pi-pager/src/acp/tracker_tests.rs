@@ -4559,45 +4559,56 @@ fn a_sub_agent_tools_result_blocks_stay_on_its_block() {
     assert_eq!(blocks.len(), 1, "the unknown kind is left out");
     assert_eq!(blocks[0].text_lines(), ["Sub-agent", "Agent: explore"]);
 }
-/// X15 (Q3): the replay of a stored call (a `tool_call` that is already completed, then its
-/// result as an update with the blocks) draws the blocks.
+/// X14 and X15 (Q3): the replay of a stored call (a `tool_call` that is already completed, then
+/// its result as an update with the card and the blocks) draws them. The agents put `isReplay`
+/// on the update, not on the notification, so the notification here has no replay mark, as in
+/// `zypi -c` (a goal card had no body and a swarm card lost its counts in the 1.9.0 test).
 #[test]
-fn a_replayed_call_draws_its_result_blocks() {
+fn a_replayed_call_draws_its_card_and_result_blocks() {
     let mut tracker = AcpUpdateTracker::new();
     let mut scrollback = ScrollbackState::new();
-    let replay = NotificationMeta {
-        is_replay: true,
-        ..Default::default()
-    };
     tracker.handle_update(
-        tool_call_completed("task-1", acp::ToolKind::Other, "task find it"),
-        &replay,
+        tool_call_completed("swarm-1", acp::ToolKind::Other, "swarm g"),
+        &meta(),
         &mut scrollback,
     );
     let mut m = serde_json::Map::new();
     m.insert("isReplay".into(), serde_json::json!(true));
     m.insert(
+        "pi/progress".into(),
+        serde_json::json!({"kind": "swarm", "goal": "g", "counts": {"done": 1},
+            "tasks": [{"id": "t1", "title": "a", "status": "done"}]}),
+    );
+    m.insert(
         "pi/blocks".into(),
-        serde_json::json!([{"kind": "facts", "title": "Sub-agent",
-            "items": [{"label": "Agent", "value": "explore"}]}]),
+        serde_json::json!([{"kind": "checklist", "title": "Goal",
+            "items": [{"text": "write", "status": "done"}]}]),
     );
     tracker.handle_update(
         acp::SessionUpdate::ToolCallUpdate(
             acp::ToolCallUpdate::new(
-                acp::ToolCallId::new(Arc::<str>::from("task-1")),
+                acp::ToolCallId::new(Arc::<str>::from("swarm-1")),
                 acp::ToolCallUpdateFields::new().status(Some(acp::ToolCallStatus::Completed)),
             )
             .meta(Some(m)),
         ),
-        &replay,
+        &meta(),
         &mut scrollback,
     );
     let blocks: Vec<_> = (0..scrollback.len())
         .filter_map(|i| match &scrollback.get(i)?.block {
-            RenderBlock::ToolCall(ToolCallBlock::Other(b)) => Some(b.blocks.clone()),
+            RenderBlock::ToolCall(ToolCallBlock::Other(b)) => Some(b.clone()),
             _ => None,
         })
         .collect();
     assert_eq!(blocks.len(), 1, "one tool block");
-    assert_eq!(blocks[0].len(), 1, "{blocks:?}");
+    assert_eq!(blocks[0].blocks.len(), 1);
+    assert_eq!(
+        blocks[0].progress.as_ref().map(|p| p.summary()).as_deref(),
+        Some("1/1 done")
+    );
+    assert!(
+        tracker.orphan_updates.is_empty(),
+        "the result is not an orphan"
+    );
 }

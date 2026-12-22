@@ -443,7 +443,8 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
         </View>
       ) : null}
 
-      {tc.progress_lines && tc.progress_lines.length > 0 && progress?.kind !== "task" ? (
+      {/* The result blocks already say what the call found: no copy of the end of its text. */}
+      {blocks.length === 0 && tc.progress_lines && tc.progress_lines.length > 0 && progress?.kind !== "task" ? (
         <View class="w-full min-w-0 pl-4 gap-0.5 overflow-hidden">
           {tc.progress_lines.slice(progress ? -2 : -4).map((line) => (
             <Text class="w-full min-w-0 line-clamp-2 text-xs text-muted-foreground">{line}</Text>
@@ -494,7 +495,7 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
             </View>
           ))}
         </View>
-      ) : !tc.progress_lines?.length && tc.output?.trim() ? (
+      ) : blocks.length === 0 && !tc.progress_lines?.length && tc.output?.trim() ? (
         <Text class="w-full min-w-0 line-clamp-2 pl-4 text-xs text-muted-foreground">
           {tc.output.trim()}
         </Text>
