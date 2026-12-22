@@ -1,6 +1,6 @@
 # zycode 全平台重构方案与 Roadmap
 
-> **状态**（2026-12-18，1.7.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11），已在 1.6.0 发布（见 §4.1）；完整对比报告还没有完成。Phase 3：结束（用户，2026-12-18），在 1.7.0 中发布：`zypi` 默认在进程内运行 `pi-rust`，旧支持层删到只剩 `pi-tools` 等少数 crate；`zypi attach` 移到 Phase 4，`/tree` 移到 backlog；见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md) §6.5.2。Phase 4 还没有开始。各阶段的进展见 §5.2。  
+> **状态**（2026-12-18，1.7.0）：Pre-Refactor（`steer` + `/btw`）与审计代码修复（C1–C3、C5）已在 1.2.0 发布；GitHub 仓库改名（`zy1233/zycode`）已在 `9ae0db8` 完成（见 §2.5.1）。Phase 0：RM-7 配置目录与 `tests/conformance/` 已在 1.3.0 发布，PyPI Trusted Publishing 还没有做。Phase 1：`zycode-daemon` 与桌面应用自 1.3.0 起以 alpha 版发布。Phase 2：`pi-rust` v1 自 1.3.0 起以 alpha 版发布；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io（`zycode-pi`）；已定，路线 B（用户，2026-12-09，见 §4.1）；已定，TUI（`zypi`）的默认引擎换成 `pi-rust`；桌面应用与 VS Code 插件待定（用户，2026-12-11），已在 1.6.0 发布（见 §4.1）；完整对比报告还没有完成。Phase 3：结束（用户，2026-12-18），在 1.7.0 中发布：`zypi` 默认在进程内运行 `pi-rust`，旧支持层删到只剩 `pi-tools` 等少数 crate；`zypi attach` 移到 Phase 4，`/tree` 移到 backlog；见 [`2026-12-15-phase3-in-process-pi-rust.md`](2026-12-15-phase3-in-process-pi-rust.md) §6.5.2。Phase 4：交付 3（`zypi attach`，本机）已在 1.8.0 发布；远程连接与移动端 App 只有执行计划草稿（2026-12-22），见 [`2026-12-22-phase4-remote-and-mobile-plan.md`](2026-12-22-phase4-remote-and-mobile-plan.md)。各阶段的进展见 §5.2。  
 > **日期**：2026-11-25（2026-11-27 修订：按 [AUDIT-ROADMAP-2026-11-27.md](../AUDIT/AUDIT-ROADMAP-2026-11-27.md) 闭环 **RM-1 ~ RM-8**，并将跨平台桌面/移动 App 框架切换为 **`longbridge/nsh`（TSX UI + Rust `nshm`）**；2026-12-10 修订：状态与基线事实更新到 1.5.0；2026-12-14 修订：更新到 1.6.0）  
 > **基线事实**（2026-12-18）：版本 `1.7.0`（tag `v1.7.0`，在发布 PR 合并后推送）：Python 包、`zycode-agent`、`zypi`、`zycode-daemon` 与 `pi-rust` 为 `1.7.0`；VS Code 插件 `zycode.zycode` 为 `1.24.0`（内置 agent 与 daemon `1.7.0`）。上一个版本：发布提交 `aaa921d`（tag `v1.6.0`，2026-12-14），VS Code 插件 `1.22.0`。本文最初的基线（2026-11-25）：`main` @ `9ae0db8`（Python 包与 `zycode-agent` `1.1.0`，VS Code 插件 `1.12.0`，`zypi` `1.1.0`）。  
 > **目标范围**：
@@ -766,6 +766,8 @@ flowchart LR
 
 #### Phase 4：远程 E2EE Relay 与同一 NSH 工程移动端 App（iOS / Android）
 
+- **状态**（2026-12-22）：交付 3 的本机部分（`zypi attach`）已在 1.8.0 发布。交付 1 与交付 2 没有代码。执行计划是草稿，有 7 个问题待用户决定：[`2026-12-22-phase4-remote-and-mobile-plan.md`](2026-12-22-phase4-remote-and-mobile-plan.md)。
+- **更正**（2026-12-22）：NSH 0.10.1 的 `camera` 只拍照，不扫码；在查过的 5 个 NSH crate 的源码里，没有生物识别与密钥存储的接口；Android 的推送要 App 自己接 FCM。下面交付 2 的写法按计划的 §1.2 处理。
 - **核心交付**：
   1. **`zycode-daemon` 远程传输与推送**：Direct WSS（LAN / Tailscale / WireGuard）+ 零知识 E2EE Relay（Noise/X25519 + ChaCha20-Poly1305）+ APNs/FCM 脱敏推送网关。
   2. **zycode App Mobile v0.1（同一 `apps/zycode-app/` NSH 工程直出）**：

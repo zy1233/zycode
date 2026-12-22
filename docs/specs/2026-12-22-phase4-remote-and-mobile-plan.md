@@ -1,0 +1,205 @@
+# Phase 4：远程连接与移动端 App（执行计划草稿）
+
+> **状态**（2026-12-22）：草稿。§2 的 7 个问题都待用户决定。交付 3（`zypi attach`，本机）已在 1.8.0 发布；其余没有代码。
+>
+> 来源：[路线图](2026-11-25-zycode-refactor-and-roadmap.md) §3.2、§3.3.3、§5.2 Phase 4；[2026-11-28 审计](../AUDIT/AUDIT-ROADMAP-2026-11-28.md) RM-11、RM-17、RM-19；[聊天网关设计](2026-11-28-chat-gateway-design.md) CG-D7、§13。代码的事实读自 `main` `172aefa`。
+
+## 0. 摘要
+
+1. **顺序**：先做安全通道与直连，再做中继，最后做手机 App。每一步都可以单独使用。
+2. **先用 `zypi` 当远程客户端。** `zypi attach --remote` 在 Linux CI 里就能测完整个通道。手机 App 不用等通道，通道也不用等手机 App。
+3. **手机 App 前有一个 Spike 门禁。** 路线图假设 NSH 提供扫码、生物识别和密钥存储。我们在 NSH 0.10.1 的源码里没有找到这三项（§1.2）。
+4. **不影响 1.9。** 在 tag `v1.9.0` 推送之前，Phase 4 不合并任何东西到 `main`（§3）。
+
+## 1. 现状
+
+### 1.1 仓库里已有的
+
+| 项 | 事实 | 对 Phase 4 的意义 |
+|---|---|---|
+| 远程客户端的权限 | daemon 对 `client_scope: "remote"` 的连接执行方法白名单；不能回答项目信任；不能选 `allow_always`；默认不能进入 `always-approve`（`crates/zycode-daemon/src/transport.rs`，测试 `g4_remote_client.rs`） | 手机直接沿用。规则已由用户决定（2026-12-10） |
+| 缺口快照（RM-1） | 环形缓冲与 `gap: true` 快照已实现。`rm1_overflow.rs` 直接测 `SessionBus`，不经过网络 | 退出门禁还要一个经过远程通道的测试 |
+| 传输层的接口 | `ZycodeClient::from_stream` 与 `serve_ipc_stream` 接受任何 `AsyncRead + AsyncWrite` | 远程通道只要提供这样一个流，两端的协议代码不变 |
+| 常驻服务 | `zycode daemon install-service` 已有（systemd、launchd、Windows 计划任务） | 手机离线审批需要它 |
+| `zypi attach` | `DaemonClientBackend` 已有，只走本机 IPC | 换一个连接函数（`ConnectFn`）就能连远程 |
+| 移动端编译 | `zycode-client` 与 `zycode-nshm` 对 `aarch64-linux-android`、`aarch64-apple-ios` 的 `cargo check` 通过（2026-12-22，Linux 容器）。没有链接，没有在设备上运行 | Rust 客户端核没有已知的移动端编译障碍 |
+
+### 1.2 与路线图不同的事实
+
+| 路线图写的 | 核对的结果 | 计划怎样处理 |
+|---|---|---|
+| `nsh-extra` 的 `camera` 用于扫码配对 | `camera` 只调用系统相机拍一张照片，没有扫码接口（NSH 文档与 0.10.1 源码） | 拍照后在 Rust 里解码二维码，并提供手输配对码（M4.4） |
+| 系统生物识别确认审批 | `nsh-core`、`nsh-base`、`nsh-extra` 与两个移动平台 crate 的 0.10.1 源码里没有 Face ID 或 `BiometricPrompt` | 在 `zycode-nshm` 里写平台代码（M4.4） |
+| （没有写设备密钥存在哪里） | 同一批源码里没有 iOS Keychain 或 Android Keystore 接口 | 同上 |
+| `push` 覆盖 APNs 与 FCM | iOS 由系统提供。Android 要 App 自己实现 `PushProvider` | Android 的 FCM 绑定单独成一步（M4.6） |
+| 推送文字含仓库名 | 审计 RM-19：推送服务商能看到这段文字 | 只发固定文字（Q5） |
+| 直连用 `wss://` | daemon 只监听 `127.0.0.1`，并拒绝非本机的 `Host`。所以反向代理若保留原来的 `Host`，会得到 403（读代码得出，没有运行） | 加单独的远程监听口，不放宽现有的本机端口（M4.2） |
+
+### 1.3 通道之前要补的缺口
+
+1. **没有上限的队列。** daemon 每条连接的写队列、`zycode-client` 的事件通道都是 `unbounded_channel`。手机网络慢时，daemon 的内存会一直增长。
+2. **没有设备身份。** 现在只有一个 `daemon.token`。拿到它的进程可以声明 `local`，得到全部权限。这个令牌不能给手机。
+3. **`zypi attach` 的已知限制**（`CHANGELOG.md` 1.8.0）：别的客户端回答了审批后，`zypi` 仍显示这个问题；发布包没有把 `zycode-daemon` 和 `zypi` 放在一起；没有用真实 agent 测过，也没有在 Windows 与 macOS 的终端里测过。
+4. **RM-19 的远程部分没有写。** 审计要求 Phase 4 开始前写完：设备、权限范围、撤销、元数据、托管。
+
+## 2. 待用户决定
+
+| # | 问题 | 推荐 | 备选与代价 | 何时要定 |
+|---|---|---|---|---|
+| Q1 | 手机 App 做不做（CG-D7：Phase 1 之后按使用情况再定） | **待定。推荐：先做通道；M4.4 Spike 通过后再做 App v0.1** | 不做 App：手机上只用聊天网关。省去 M4.4 至 M4.6，但办公软件能看到明文 | M4.4 之前 |
+| Q2 | 平台先后与 Apple 账号 | **待定。推荐：Android 先，iOS 后**。Android 可以直接安装 APK。iOS 的 TestFlight 与 APNs 要付费的 Apple Developer Program（查到 99 美元/年，二手来源） | iOS 先：要先买账号。两个一起：Spike 的工作量加倍 | M4.4 之前 |
+| Q3 | 直连怎样加密 | **待定。推荐：直连与中继都用同一个 Noise 通道，监听口不做 TLS**。只有一套加密代码，没有证书要管理 | 直连用 WSS 加自签证书（路线图的写法）：多一套证书的生成、固定与轮换 | M4.1 之前 |
+| Q4 | 中继由谁运营 | **待定。推荐：用户把中继部署到自己的 Cloudflare 账号；项目不运营公共中继**。限制：推送密钥属于 App 的发布者，所以 App 给别人用时，这个方案不能给他们发推送 | 项目运营公共中继：要处理费用、滥用与隐私说明（RM-19 第 4 点）。Rust 自托管中继：要一台有公网地址的机器 | M4.3 之前 |
+| Q5 | 推送写什么 | **待定。推荐：固定文字"zycode：有一个审批在等待"**，不含仓库名、命令与会话标题 | 含仓库名：更好认，但 Apple 与 Google 能看到 | M4.6 之前 |
+| Q6 | "E2EE 安全审计通过"怎样算 | **待定。推荐：威胁模型 + 负面测试全绿 + 一次由非实现者做的独立审查**。文档写明"没有外部审计" | 付费外部审计：更可信，费用没有查 | M4.1 之前 |
+| Q7 | `zypi attach --remote` 是否加进 Phase 4（路线图没有写） | **待定。推荐：加**。它是通道的第一个客户端，也让用户在另一台电脑上接着用同一个会话 | 不加：通道只能用测试客户端验证，第一个真实客户端是手机 App | M4.2 之前 |
+
+不需要再决定：手机的权限沿用 2026-12-10 的规则（§1.1 第一行）。`[daemon] remote_always_approve` 打开时，手机也能进入 `always-approve`。
+
+## 3. 与 1.9 发布的关系
+
+[`RELEASING.md`](../RELEASING.md) 第 1 步要求：发布 PR 合并后、推送 tag 前，尽量不向 `main` 推别的提交。发布 PR #252 还改了 `crates/Cargo.toml`、三个 `Cargo.lock`、`nsh.json`、`nsh.lock`、`CHANGELOG.md` 与两份 README。
+
+| 时间 | 可以做 | 不要做 |
+|---|---|---|
+| tag `v1.9.0` 推送之前 | 决定 Q3、Q6；在分支上写威胁模型与协议设计；决定是否申请 Apple 账号 | 合并 Phase 4 的任何 PR；在分支上改 #252 也改的文件 |
+| tag 推送、发布检查完成之后 | 合并本计划；同一个 PR 里更新 README 的 Phase 4 状态与 `web/`；开始 M4.0 | — |
+
+## 4. 里程碑
+
+每一步是一个或几个 PR。每个 PR 单独可回滚，CI 全绿才合并。合并与发版由用户定。没有日期。
+
+```mermaid
+flowchart LR
+    R["1.9.0 发布"] --> M0["M4.0 准入<br/>威胁模型 + 补缺口 + NSH 0.10.1"]
+    M0 --> M1["M4.1 安全通道与设备"]
+    M1 --> M2["M4.2 直连<br/>zypi attach --remote"]
+    M2 --> M3["M4.3 中继"]
+    M0 --> M4{"M4.4 移动端 Spike"}
+    M4 -->|通过| M5["M4.5 App v0.1"]
+    M4 -.->|不通过| X["停下；手机继续用聊天网关"]
+    M2 --> M5
+    M3 --> M6["M4.6 推送"]
+    M5 --> M6
+    M6 --> M7["M4.7 退出门禁"]
+```
+
+M4.4 与 M4.1 至 M4.3 可以并行。
+
+### M4.0 准入
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| A1 | 远程威胁模型：资产、攻击者、设备配对与撤销、手机丢失、中继与推送能看到的元数据、中继被滥用。每个威胁对应一个对策和一个测试 | 用户确认；审计 RM-19 标为已处理 |
+| A2 | 协议设计：配对、通道的帧格式、设备记录、错误码、`zycode/remote/*` 方法。写进路线图 §3.2.1 | 用户确认 Q3、Q6 |
+| A3 | 给队列加上限：daemon 的写队列与 `zycode-client` 的事件通道。队列满时丢弃订阅，客户端用 `attach` 重新同步（`gap` 规则） | 一个不读数据的客户端不让 daemon 的队列超过上限；它恢复后，状态与全程在线的客户端相同 |
+| A4 | `zypi attach` 的遗留：别处已回答的审批自动关闭；发布包带上 `zycode-daemon`；用真实的 `pi-rust` 与 Python agent（mock 模型）各测一遍 | 新测试全绿；Windows 与 macOS 终端各做一次手工检查 |
+| A5 | NSH 0.9.0 升到 0.10.1，单独一个 PR。0.10.0 有破坏性改动 | 三个平台的 `desktop-app.yml` 全绿；桌面应用手工检查一次 |
+
+### M4.1 安全通道与设备身份
+
+这一步不打开任何网络端口。
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| B1 | 新 crate `crates/zycode-remote`：用 `snow` 做 Noise 通道，对外是 `AsyncRead + AsyncWrite`。候选模式：配对用 `XKpsk3`，之后用 `XK`（A2 定）。Noise 一条消息最多 65,535 字节，所以长帧要分块 | 固定的测试向量；属性测试（任意长度与边界长度，用 `proptest`，新的开发依赖）；篡改、重放、截断都使连接关闭 |
+| B2 | 设备记录 `<home>/daemon/devices.json`（权限 `0600`）：设备名、公钥、配对时间、最后连接时间 | 文件损坏时拒绝全部远程设备（失败时关闭） |
+| B3 | 本机方法 `zycode/remote/pair_start`、`devices`、`revoke`。配对码一次有效，10 分钟过期。CLI 与桌面设置页各有入口 | 远程连接调用这些方法得到 `-32060`；过期或用过的配对码被拒绝；撤销设备时，它的现有连接立即断开 |
+| B4 | 经这个通道进来的连接，daemon 强制为 `remote`，不看客户端声明的范围 | 设备声明 `local` 时，仍不能调用白名单外的方法；去掉强制后测试失败 |
+
+### M4.2 直连
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| C1 | daemon 的远程监听口，默认关闭。`agent.toml` 的 `[daemon.remote]` 打开它，并写明绑定的地址。现有的本机端口与规则不变 | 没有配置时，daemon 只监听 `127.0.0.1`；未配对的连接在握手阶段被关闭；握手有超时与并发上限 |
+| C2 | `zycode-client` 加远程连接：地址加 daemon 的公钥。远程连接不会启动 daemon | 公钥不符时拒绝连接 |
+| C3 | `zypi attach --remote <设备名>`（Q7）。远程连接不能用的功能（删除会话、`/context`）显示原因 | PTY 测试：远程连接上完成一轮对话、一次审批、一次断线重连 |
+| C4 | 经过真实 socket 的 RM-1 测试：断线期间注入超过 2,500 条事件、一个审批、一个 `steer` | 重连得到 `gap: true`；状态与全程在线的客户端逐字段一致；审批不遗漏、不重复 |
+| C5 | 用户文档：局域网与 Tailscale 或 WireGuard 的步骤 | 在两台真实机器上走一遍 |
+
+### M4.3 中继
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| D1 | `relay/`：Cloudflare Worker 加一个 Durable Object。它只转发密文，不存消息。用 WebSocket Hibernation，空闲时不计时长 | 在本机的 Workers 运行时里测；限制房间的连接数、消息大小与速率 |
+| D2 | daemon 主动连到中继，断线后重连。中继启用时，daemon 不因空闲退出 | 中继重启后自动恢复；daemon 不打开入站端口 |
+| D3 | 客户端先试直连，失败再走中继 | 切换路径后会话状态一致 |
+| D4 | 把多个文字增量合并成一帧再发 | 合并窗口最多 50 毫秒（建议值）；测出每分钟的消息数 |
+| D5 | 明文检查：在提示、命令、路径与回答里放标记字符串，记录中继收到的全部字节 | 中继的记录里没有任何标记 |
+
+**费用估算**：Durable Objects 免费额度是每天 100,000 个请求，收到的 WebSocket 消息按 20:1 计算，发出的不计。所以每天约 200 万条收到的消息。每秒 60 条时约 9 小时。D4 会降低这个数字。
+
+### M4.4 移动端 Spike（门禁）
+
+在真实手机上做，先做 Q2 选定的平台。阈值在开始前锁定；下面是建议值。
+
+| # | 验证 | 通过标准（建议值，待用户确认） |
+|---|---|---|
+| S1 | `zycode-nshm` 带 `zycode-remote` 在设备上构建、安装、连到 daemon | 能完成一轮对话 |
+| S2 | 单栏的流式时间线 | 每秒 60 个增量、2,000 行，滚动不卡，内存不持续增长 |
+| S3 | 设备私钥存进 Android Keystore 或 iOS Keychain；生物识别解锁 | 重启 App 后仍能连接；取消识别时不能回答审批 |
+| S4 | 拍照后在 Rust 里解码二维码；手输配对码作为后备 | 普通光线下一次成功；手输可用 |
+| S5 | App 进后台再回前台 | 回到前台后 3 秒内（直连）或 5 秒内（中继）显示当前状态 |
+| S6 | 中文输入法 | 组字时不误发送 |
+
+**不通过时**：停止 M4.5 与 M4.6，向用户报告。M4.1 至 M4.3 的成果保留，手机上继续用聊天网关。
+
+### M4.5 zycode App Mobile v0.1
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| E1 | 拆分界面：`App.tsx` 按平台选桌面布局或移动布局。`store.ts` 与文字、审批、工具卡片的组件共用。移动端不包含更新、托盘、启动 daemon 的代码 | 桌面测试全绿；移动布局的 `nsh test` 全绿 |
+| E2 | 四个页面：配对、会话列表、会话（对话、`steer`、`/btw`、停止）、审批 | 用 mock 引擎走完全部流程 |
+| E3 | 审批页显示完整的命令与 diff，再给按钮。项目信任只显示"在等本机回答" | 远程规则的每一条都有一个界面测试 |
+| E4 | CI 构建：Android APK；iOS（有账号时）IPA 与 TestFlight | 产物能在真实设备上安装 |
+
+**v0.1 不做**：在手机上编辑配置、管理信任、Git 操作、独立的 diff 工作台（`workspace/*` 不在远程白名单里；diff 来自工具卡片与审批）。
+
+### M4.6 推送
+
+| 步 | 内容 | 退出条件 |
+|---|---|---|
+| F1 | 设备把推送 token 经加密通道交给 daemon；daemon 让中继发推送。APNs 与 FCM 的密钥只放在中继的 secret 里，所以推送要先部署中继。App 在前台时不发 | 没有审批时不发；同一个审批只发一次；撤销设备后不再发 |
+| F2 | Android：`PushProvider` 的 FCM 绑定。没有 Google Play 服务的设备收不到推送 | 真实设备在锁屏时收到 |
+| F3 | iOS：APNs。先确认 Worker 能连到 APNs（要求 HTTP/2，没有核实） | TestFlight 版本在锁屏时收到 |
+| F4 | 点推送后打开 App，`attach` 会话，显示完整内容，再确认 | 审批在别处已回答时，显示"已处理" |
+
+### M4.7 退出门禁
+
+| 门禁 | 怎样测 | 来源 |
+|---|---|---|
+| 退出桌面应用后，手机收到推送、完成审批，任务继续 | 自动：假推送服务 + mock 引擎。手工：每个平台一次 | 路线图 RM-2 |
+| 断线超过 2,500 条事件后恢复一致 | 自动：C4，直连与中继各一次 | 路线图 RM-1 |
+| 手机不能回答项目信任、不能选"总是允许"、默认不能进入 `always-approve`；声明 `local` 也不行 | 自动：B4 | RM-11、RM-19、用户 2026-12-10 |
+| 撤销设备立即生效 | 自动：B3 | RM-19 |
+| 中继与推送看不到明文 | 自动：D5；检查推送的完整内容 | 路线图 |
+| E2EE 审计 | 按 Q6 | 路线图 |
+| Android 内部测试与 iOS TestFlight 闭环 | 手工清单 | 路线图 |
+
+Q1 选"不做 App"时，去掉第 1 行的推送部分与最后一行，用 `zypi attach --remote` 完成其余门禁。
+
+## 5. 主要风险
+
+| 风险 | 对策 |
+|---|---|
+| 手机丢失等于远程执行的钥匙丢失 | 撤销立即生效；私钥在系统密钥存储里；审批前生物识别；默认没有 `always-approve` |
+| 自己组合加密出错 | 只用 `snow` 的标准模式（Trail of Bits 审计过一次）；不自己设计原语；A1 的负面测试 |
+| NSH 移动端不够成熟 | M4.4 门禁；逻辑留在 `zycode-client` 与 `zycode-remote`，不进 TSX |
+| 远程口增加攻击面 | 默认关闭；配对前只有握手代码可达；握手限时限量 |
+| 开发机睡眠或关机时手机连不上 | 不解决；App 显示"电脑离线"；文档写明 |
+| 版本不一致：手机 App 与 daemon 分开升级 | 握手已有 `protocol_version`；`PROTOCOL_VERSION` 现在是 0.x，次版本不同就不兼容。A2 要定远程协议的兼容规则 |
+
+## 6. 没有核实
+
+- NSH 的移动端在真实设备上的表现。本文只查了文档与源码，并做了 `cargo check`。
+- `rustls` 与 `ring` 在 iOS、Android 上的构建（S1 会测）。
+- Cloudflare Worker 到 APNs 的连接（F3）。
+- Tailscale Serve 是否保留原来的 `Host`。推荐方案不依赖它。
+- Apple 账号的费用与限制来自二手来源。决定 Q2 前要看 Apple 的官方页面。
+
+## 参考
+
+- NSH：<https://github.com/longbridge/nsh/releases>、[`nshm.md`](https://github.com/longbridge/nsh/blob/main/website/docs/nshm.md)、[`publish.md`](https://github.com/longbridge/nsh/blob/main/website/docs/publish.md)
+- `snow`：<https://github.com/mcginty/snow>
+- Durable Objects：[价格](https://developers.cloudflare.com/durable-objects/platform/pricing/)、[限制](https://developers.cloudflare.com/durable-objects/platform/limits/)、[WebSocket](https://developers.cloudflare.com/durable-objects/best-practices/websockets/)
+- iOS 本地网络权限：[TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
