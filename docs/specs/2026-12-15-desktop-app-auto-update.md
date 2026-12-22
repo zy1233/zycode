@@ -43,6 +43,8 @@
 
 > 2026-12-20 更新：项目改为锁定 NSH v0.9.0。`nsh-updater` 0.9.0 的清单结构（`latest.json`）与 0.7.2 相同；新增的只有 `nsh.json` 的可选项（`source`、`allowHttp`）和安装时暂存目录的命名。所以已安装的 1.7.0（用 0.7.2）可以读 NSH 0.9.0 写的清单。这一点只比对了源码，没有实际运行。
 
+> 2026-12-22 更新：项目改为锁定 NSH v0.10.1。对同一组包和同一个密钥，NSH 0.9.0 与 0.10.1 的 `nsh update-manifest` 写出的 `latest.json` 与 `latest.json.sig` 逐字节相同（在 Linux 上运行过），所以已安装的 1.9.0（用 0.9.0）可以读新的清单。从 0.10.0 起，`nsh package --target macos` 只在有 `--sign` 时签名，所以构建加上 `--sign -`。
+
 | 项 | NSH v0.7.2 的行为 |
 |---|---|
 | 配置 | `nsh.json` 的 `"updater"`：`url`（自己的主机）与 `publicKey`。`url` 必须有 `publicKey`。`nsh package` 把它写进应用的 `nsh/assets/nsh-updater.json` |

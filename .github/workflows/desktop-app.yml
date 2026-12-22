@@ -113,11 +113,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  NSH_VERSION: v0.9.0
-  NSH_SHA256_LINUX_X86_64: d6fd87bed647299bafbe81da9b1f5d65a035e4c8af420a237c285cbd632cd200
-  NSH_SHA256_MACOS_ARM64: eed54ce5bdcafee33fcc99d63203b5bfcae478cb805c72df35c8b65aa27a9913
-  NSH_SHA256_MACOS_X86_64: e27d99b9fc0570549ad4589099aa2162baebabd48396e5487ceb6a462c3ee061
-  NSH_SHA256_WINDOWS_X86_64: 2fded0e8d9634a81e4d9cabba297a7e1a17786664f318eb19851c873e856a8c4
+  NSH_VERSION: v0.10.1
+  NSH_SHA256_LINUX_X86_64: 2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6
+  NSH_SHA256_MACOS_ARM64: cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678
+  NSH_SHA256_MACOS_X86_64: c30785be36c32b79ab788fd0aa60a2b316a4bb188a43daf3311490b36f7835e3
+  NSH_SHA256_WINDOWS_X86_64: 85f8fd4be215834b92863a0fe882bab6fd4a35873017730331e6d3f253d0b896
   CARGO_INCREMENTAL: "0"
 
 jobs:
@@ -317,8 +317,12 @@ jobs:
         if: ${{ !inputs.skip_tests }}
         run: nsh test apps/zycode-app -v
 
+      # Since NSH 0.10.0 a macOS app is signed only with --sign; "-" is the ad hoc signature.
       - name: Package standalone native app (${{ matrix.target }})
-        run: nsh package apps/zycode-app --target ${{ matrix.target }} -o apps/zycode-app/dist/${{ matrix.target }}
+        run: >-
+          nsh package apps/zycode-app --target ${{ matrix.target }}
+          ${{ matrix.target == 'macos' && '--sign -' || '' }}
+          -o apps/zycode-app/dist/${{ matrix.target }}
 
       - name: Build release zycode-daemon for desktop bundle
         working-directory: crates

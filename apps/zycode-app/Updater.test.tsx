@@ -12,7 +12,7 @@ const UPDATE = {
   canInstall: true,
   shell: false,
 };
-const SHELL = { version: "1.6.0", build: 1, nshVersion: "0.9.0", packages: false };
+const SHELL = { version: "1.6.0", build: 1, nshVersion: "0.10.1", packages: false };
 
 function stopped(): DaemonStopOutcome {
   return { was_running: true, drained: true, exited: true, active_turns: 0, pending_approvals: 0 };
@@ -42,7 +42,7 @@ describe("App updates", () => {
   test("a build without an update source says so and offers no check", async () => {
     const app = await open(HARNESS, {
       ...SIZE,
-      modules: updaterModule({ shellInfo: { version: null, nshVersion: "0.9.0", packages: false } }),
+      modules: updaterModule({ shellInfo: { version: null, nshVersion: "0.10.1", packages: false } }),
     });
     expect(textIncludes(app, "Automatic updates are not available in this build.")).toBe(true);
     expect(app.shows("id:settings-updates-check-btn")).toBe(false);

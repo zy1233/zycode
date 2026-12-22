@@ -1,6 +1,6 @@
 # zycode App (`apps/zycode-app`)
 
-Cross-platform desktop & mobile Agent Development Environment (ADE) built with [`longbridge/nsh`](https://github.com/longbridge/nsh) (`v0.9.0`, TSX UI + thin Rust `ext/zycode-nshm` bridge over zero-UI `crates/zycode-client` and `crates/zycode-protocol`).
+Cross-platform desktop & mobile Agent Development Environment (ADE) built with [`longbridge/nsh`](https://github.com/longbridge/nsh) (`v0.10.1`, TSX UI + thin Rust `ext/zycode-nshm` bridge over zero-UI `crates/zycode-client` and `crates/zycode-protocol`).
 
 ## Architecture & Phase 1 Desktop ADE Views
 
@@ -19,7 +19,7 @@ Cross-platform desktop & mobile Agent Development Environment (ADE) built with [
 
 ## Commands
 
-Requires `nsh 0.9.0`, Rust, and platform SDKs (on Ubuntu 24.04+: `libgtk-4-dev clang`).
+Requires `nsh 0.10.1`, Rust, and platform SDKs (on Ubuntu 24.04+: `libgtk-4-dev clang`).
 
 ```bash
 # Build standalone zycode-daemon first (required for live ADE E2E tests and desktop connection)
@@ -35,7 +35,7 @@ nsh test apps/zycode-app -v
 nsh run apps/zycode-app --fps
 
 # Package a standalone native app for the current desktop OS
-nsh package apps/zycode-app --target linux   # or --target macos / --target windows
+nsh package apps/zycode-app --target linux   # or --target windows / --target macos --sign -
 ```
 
 See [`docs/specs/2026-11-29-phase1-nsh-spike-report.md`](../../docs/specs/2026-11-29-phase1-nsh-spike-report.md) for Phase 1.0 Spike measurements and platform sign-off status.
