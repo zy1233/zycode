@@ -324,8 +324,25 @@ mod tests {
         PathBuf::from("/work/project")
     }
 
+    /// [`load`], tried again when the fake program was "busy": a test that runs at the same
+    /// time can fork while this one still has the script open for writing, and an `exec` of
+    /// the script then fails with ETXTBSY until that child has started its own program.
+    #[cfg(unix)]
+    async fn load_in_test(config: &PddKitConfig, cwd: &Path) -> Result<Loaded, String> {
+        for _ in 0..20 {
+            match load(config, cwd).await {
+                Err(why) if why.contains("os error 26") => {
+                    tokio::time::sleep(Duration::from_millis(50)).await
+                }
+                other => return other,
+            }
+        }
+        load(config, cwd).await
+    }
+
     /// The output of `pdd-kit tool env --shell sh` on the owner's Mac (2026-12-22, PDD Kit
     /// 0.0.14), with the home folder renamed.
+    #[cfg(unix)]
     const REAL: &str = "export PATH='/Users/me/.pdd-kit/tools/verus/0.2026.11.29.f823b28/.verus/verus-arm64-macos':'/Users/me/.pdd-kit/app/packages/core/bin':\"$PATH\"\n\
                         export VERUS_Z3_PATH='/Users/me/.pdd-kit/tools/verus/0.2026.11.29.f823b28/.verus/verus-arm64-macos/z3'\n";
 
@@ -495,7 +512,7 @@ mod tests {
             command: fake.to_string_lossy().into_owned(),
             timeout_seconds: 10.0,
         };
-        let loaded = load(&config, &project).await.unwrap();
+        let loaded = load_in_test(&config, &project).await.unwrap();
         assert_eq!(
             loaded.env.path_prepend,
             vec![tools.to_string_lossy().into_owned()]
@@ -503,7 +520,7 @@ mod tests {
         assert_eq!(loaded.status, PddStatus::VerusNotInstalled);
 
         std::fs::write(&fake, "#!/bin/sh\nexit 3\n").unwrap();
-        let why = load(&config, &project).await.unwrap_err();
+        let why = load_in_test(&config, &project).await.unwrap_err();
         assert!(why.contains("pdd-kit tool env ended with"), "{why}");
 
         let missing = PddKitConfig {
@@ -536,7 +553,7 @@ mod tests {
             timeout_seconds: 1.0,
         };
         let started = std::time::Instant::now();
-        let why = load(&config, dir.path()).await.unwrap_err();
+        let why = load_in_test(&config, dir.path()).await.unwrap_err();
         assert!(why.contains("did not finish in 1 seconds"), "{why}");
         assert!(started.elapsed() < Duration::from_secs(10));
         // What it started is stopped too.
