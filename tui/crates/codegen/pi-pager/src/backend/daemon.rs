@@ -30,16 +30,21 @@
 //! shows in the pager as it runs; at its end the pump rebuilds the view from a snapshot, so the
 //! pager shows the turn as done.
 //!
+//! # Approvals
+//!
+//! Each client of a session gets the same question, and the first answer counts. When another
+//! client answers, or a snapshot no longer has the question, the pump stops waiting for the
+//! pager's answer and sends [`QUESTIONS_WITHDRAWN`]: the pager takes the question away.
+//!
 //! # Limits
 //!
-//! - An approval question that another client answers stays in the pager until the user
-//!   answers it or the turn ends (the pager has no way to take a question back). The daemon
-//!   ignores the late answer.
+//! - When a question goes while the user presses a key, the key reaches what stands there next:
+//!   the next question, or the prompt.
 //! - While a foreign turn runs, the pager does not show it as running.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -61,6 +66,12 @@ use zycode_protocol::{
 use super::daemon_map::{self, Out, Translator};
 use super::in_process::{IN_FLIGHT, RESYNC_BEGIN, RESYNC_END};
 use super::{BackendKind, DeleteSessionRequest, PermissionModeChanged, SessionBackend};
+use crate::acp::spawn::program_next_to_exe;
+
+/// `{sessionId}`: the pump no longer waits for the answer to some of the session's permission
+/// questions (another client answered, or the question is gone). The pager drops each question
+/// whose answer nobody waits for. It stays in this process, as [`RESYNC_BEGIN`] does.
+pub const QUESTIONS_WITHDRAWN: &str = "zypi/session/questions_withdrawn";
 
 /// How long a pump tries to reach the daemon again after the connection closed.
 pub const RECONNECT_WINDOW: Duration = Duration::from_secs(60);
@@ -510,7 +521,7 @@ impl DaemonClientBackend {
             translator: Translator::new(session_id),
             epoch: None,
             last_seq: 0,
-            asked: HashSet::new(),
+            asked: HashMap::new(),
             own: VecDeque::new(),
             advertised: false,
             commands: commands_rx,
@@ -976,6 +987,14 @@ enum Again {
     Rebuild,
 }
 
+/// A question that went to the pager: a task waits for the answer.
+struct Asked {
+    /// Ends the wait.
+    withdraw: oneshot::Sender<()>,
+    /// Closes when the task no longer waits, so when the pager sees that nobody does.
+    waits: oneshot::Receiver<()>,
+}
+
 /// Moves one session's events and questions to the pager (see the module's documentation).
 struct Pump {
     session_id: String,
@@ -987,8 +1006,8 @@ struct Pump {
     epoch: Option<String>,
     /// The number of the last event that the pump has.
     last_seq: u64,
-    /// The approval questions that went to the pager.
-    asked: HashSet<String>,
+    /// The approval questions that went to the pager and are open in the daemon.
+    asked: HashMap<String, Asked>,
     /// The pager's prompts whose turns did not end yet, oldest first.
     own: VecDeque<(u64, oneshot::Sender<TurnEnd>)>,
     /// Whether the command list went to the pager after it knew the session.
@@ -1100,7 +1119,7 @@ impl Pump {
                 }
                 self.send_queue(snapshot).await;
                 self.advertised = !snapshot.session_meta.commands.is_empty();
-                self.ask_pending(snapshot);
+                self.ask_pending(snapshot).await;
             }
         }
         Ok(snapshot.session_meta.clone())
@@ -1204,7 +1223,7 @@ impl Pump {
             }
         }
         if let SessionEventKind::ApprovalResolved { request_id, .. } = &envelope.event {
-            self.asked.remove(request_id);
+            self.keep_questions(|asked| asked != request_id).await;
         }
         Ok(())
     }
@@ -1225,18 +1244,28 @@ impl Pump {
     }
 
     fn ask(&mut self, approval: PendingApproval) {
-        if !self.asked.insert(approval.request_id.clone()) {
+        if self.asked.contains_key(&approval.request_id) {
             return;
         }
+        let (withdraw, withdrawn) = oneshot::channel();
+        let (waiting, waits) = oneshot::channel::<()>();
+        self.asked
+            .insert(approval.request_id.clone(), Asked { withdraw, waits });
         let request = daemon_map::permission_request(&self.session_id, &approval);
         let answered = self.sink.ask(request);
         let api = self.api.clone();
         let session_id = self.session_id.clone();
         tokio::spawn(async move {
-            let decision = match answered.await {
-                Ok(Ok(answer)) => daemon_map::decision(&answer.outcome),
-                _ => "cancelled".to_owned(),
+            let decision = tokio::select! {
+                // An answer that is there already goes to the daemon, which knows if it is late.
+                biased;
+                answer = answered => match answer {
+                    Ok(Ok(answer)) => daemon_map::decision(&answer.outcome),
+                    _ => "cancelled".to_owned(),
+                },
+                _ = withdrawn => return,
             };
+            drop(waiting);
             let request_id = approval.request_id;
             match api
                 .respond_approval(ApprovalRespondRequest {
@@ -1257,10 +1286,34 @@ impl Pump {
         });
     }
 
-    /// Ask the questions of a snapshot that the pager does not have yet.
-    fn ask_pending(&mut self, snapshot: &SessionStateSnapshot) {
-        for approval in &snapshot.pending_approvals {
+    /// Ask the questions of a snapshot that the pager does not have yet, and take back those
+    /// that the snapshot does not have.
+    async fn ask_pending(&mut self, snapshot: &SessionStateSnapshot) {
+        let pending = &snapshot.pending_approvals;
+        self.keep_questions(|asked| pending.iter().any(|p| p.request_id == asked))
+            .await;
+        for approval in pending {
             self.ask(approval.clone());
+        }
+    }
+
+    /// Take back the pager's questions that `open` does not name.
+    async fn keep_questions(&mut self, open: impl Fn(&str) -> bool) {
+        let (kept, closed) = std::mem::take(&mut self.asked)
+            .into_iter()
+            .partition::<HashMap<_, _>, _>(|(asked, _)| open(asked));
+        self.asked = kept;
+        let mut withdrawn = false;
+        for Asked { withdraw, waits } in closed.into_values() {
+            // An error: the pager answered this one, and has taken it away.
+            if withdraw.send(()).is_ok() {
+                withdrawn = true;
+                let _ = waits.await;
+            }
+        }
+        if withdrawn {
+            let params = json!({"sessionId": self.session_id});
+            self.sink.ext(QUESTIONS_WITHDRAWN, &params).await;
         }
     }
 
@@ -1378,7 +1431,7 @@ impl Pump {
         let end = json!({"sessionId": self.session_id, "running": running});
         self.sink.ext(RESYNC_END, &end).await;
         self.advertised = true;
-        self.ask_pending(snapshot);
+        self.ask_pending(snapshot).await;
         if !running {
             // The pager's turns ended while the pump was away.
             let stop_reason = snapshot
@@ -1403,20 +1456,17 @@ fn ext_notification(method: &str, params: &Value) -> acp::ExtNotification {
 }
 
 /// Where `zypi attach` finds `zycode-daemon`: `ZYCODE_DAEMON_BIN`, then next to the `zypi`
-/// executable, then `PATH`.
+/// executable (or next to the target of a link to it), then `PATH`.
 pub fn daemon_binary() -> PathBuf {
     if let Some(path) = std::env::var_os("ZYCODE_DAEMON_BIN").filter(|p| !p.is_empty()) {
         return PathBuf::from(path);
     }
+    daemon_program(std::env::current_exe().ok().as_deref())
+}
+
+fn daemon_program(zypi: Option<&Path>) -> PathBuf {
     let name = format!("zycode-daemon{}", std::env::consts::EXE_SUFFIX);
-    if let Some(sibling) = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
-        .filter(|path| path.is_file())
-    {
-        return sibling;
-    }
-    PathBuf::from(name)
+    program_next_to_exe(zypi, &name).into()
 }
 
 /// The connection of `zypi attach`: the running daemon of the zycode home, or a new one.

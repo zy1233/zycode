@@ -97,6 +97,90 @@
         );
     }
 
+    /// A question in `app` as an agent sends it. The agent waits for the answer until the
+    /// receiver goes.
+    fn ask(
+        app: &mut AppView,
+        session: &str,
+        call: &str,
+    ) -> tokio::sync::oneshot::Receiver<pi_acp_lib::AcpResult<acp::RequestPermissionResponse>> {
+        let (response_tx, answered) = tokio::sync::oneshot::channel();
+        let request = acp::RequestPermissionRequest::new(
+            acp::SessionId::new(session),
+            acp::ToolCallUpdate::new(
+                acp::ToolCallId::new(call),
+                acp::ToolCallUpdateFields::default(),
+            ),
+            vec![acp::PermissionOption::new(
+                acp::PermissionOptionId::new("allow-once"),
+                "Allow once",
+                acp::PermissionOptionKind::AllowOnce,
+            )],
+        );
+        assert!(handle_permission_request(pi_acp_lib::AcpArgs { request, response_tx }, app));
+        answered
+    }
+
+    fn withdrawn(session: &str) -> acp::ExtNotification {
+        let params = serde_json::json!({ "sessionId": session });
+        let raw = serde_json::value::to_raw_value(&params).unwrap();
+        acp::ExtNotification::new(crate::backend::daemon::QUESTIONS_WITHDRAWN, raw.into())
+    }
+
+    fn asked(app: &AppView) -> Vec<String> {
+        app.agents[&AgentId(0)]
+            .permission_queue
+            .iter()
+            .map(|q| q.request.request.tool_call.tool_call_id.0.to_string())
+            .collect()
+    }
+
+    /// `zypi attach`: another client answered. The question goes, and the user has the draft
+    /// back that the question put aside.
+    #[test]
+    fn a_question_that_nobody_waits_for_goes_and_the_draft_comes_back() {
+        let mut app = make_app_with_agent("s-w");
+        app.agents.get_mut(&AgentId(0)).unwrap().prompt.set_text("my draft");
+        let first = ask(&mut app, "s-w", "call-1");
+        let second = ask(&mut app, "s-w", "call-2");
+        assert_eq!(asked(&app), ["call-1", "call-2"]);
+
+        // Another session's questions are not this view's, and an open question stays.
+        assert!(!handle_ext_notification(&withdrawn("s-other"), &mut app));
+        assert!(!handle_ext_notification(&withdrawn("s-w"), &mut app));
+        assert_eq!(asked(&app), ["call-1", "call-2"]);
+
+        drop(first);
+        assert!(handle_ext_notification(&withdrawn("s-w"), &mut app));
+        assert_eq!(asked(&app), ["call-2"]);
+        assert_eq!(app.agents[&AgentId(0)].prompt.text(), "");
+
+        drop(second);
+        assert!(handle_ext_notification(&withdrawn("s-w"), &mut app));
+        assert!(asked(&app).is_empty());
+        assert_eq!(app.agents[&AgentId(0)].prompt.text(), "my draft");
+    }
+
+    /// The user types an answer to the first question while the second one goes.
+    #[test]
+    fn a_question_behind_the_first_goes_without_touching_what_the_user_types() {
+        use crate::views::permission_view::PermissionFocus;
+        let mut app = make_app_with_agent("s-w");
+        let _first = ask(&mut app, "s-w", "call-1");
+        let second = ask(&mut app, "s-w", "call-2");
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.permission_queue.front_mut().unwrap().focus = PermissionFocus::FollowupInput;
+        agent.prompt.set_text("use the other");
+
+        drop(second);
+        assert!(handle_ext_notification(&withdrawn("s-w"), &mut app));
+
+        assert_eq!(asked(&app), ["call-1"]);
+        let agent = &app.agents[&AgentId(0)];
+        assert_eq!(agent.prompt.text(), "use the other");
+        assert_eq!(agent.permission_queue[0].focus, PermissionFocus::FollowupInput);
+    }
+
     /// Manual recap with an uncommitted in-flight spinner: filled in place
     /// (no second block), animation stopped.
     #[test]

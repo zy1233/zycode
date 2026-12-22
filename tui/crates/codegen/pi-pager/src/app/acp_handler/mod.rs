@@ -495,10 +495,13 @@ fn handle_ext_notification(notif: &acp::ExtNotification, app: &mut AppView) -> b
     if method == crate::backend::in_process::RESYNC_END {
         return handle_resync_end(notif, app);
     }
+    if method == crate::backend::daemon::QUESTIONS_WITHDRAWN {
+        return handle_questions_withdrawn(notif, app);
+    }
     false
 }
 
-/// The parameters of the resync notifications of pi-rust in this process.
+/// The parameters of the notifications of a backend in this process.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ResyncParams {
@@ -555,6 +558,28 @@ fn handle_resync_end(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
         agent.session.finish_turn(&mut agent.scrollback);
         agent.scrollback.finish_all_running();
     }
+    true
+}
+
+/// `zypi attach`: another client answered a question of the session, or the question is gone
+/// (`backend::daemon`). Take away each question whose answer nobody waits for.
+fn handle_questions_withdrawn(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
+    let Some((agent, _)) = resync_agent(notif, app) else {
+        return false;
+    };
+    let before = agent.permission_queue.len();
+    let front = agent.permission_queue.front().map(|question| question.id);
+    agent
+        .permission_queue
+        .retain(|question| !question.request.response_tx.is_closed());
+    if agent.permission_queue.len() == before {
+        return false;
+    }
+    if agent.permission_queue.front().map(|question| question.id) != front {
+        // The question on the screen went: show the next one, or give the draft back.
+        crate::app::dispatch::resolve_permission_queue_transition(agent);
+    }
+    agent.show_toast("A question was closed: another client answered it, or it is gone");
     true
 }
 

@@ -449,7 +449,10 @@ fn sibling_binary(exe: &std::path::Path, name: &str) -> Option<std::path::PathBu
 
 /// The program `name` next to `zypi` (also next to the target of a symlink to `zypi`), else the
 /// bare name, which the OS looks up on `PATH`.
-fn program_next_to_exe(current_exe: Option<&std::path::Path>, name: &str) -> std::ffi::OsString {
+pub(crate) fn program_next_to_exe(
+    current_exe: Option<&std::path::Path>,
+    name: &str,
+) -> std::ffi::OsString {
     if let Some(sibling) = current_exe.and_then(|exe| sibling_binary(exe, name)) {
         return sibling.into_os_string();
     }

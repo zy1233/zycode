@@ -2,7 +2,6 @@
 //! view of a session, its turns and approvals, a hole in the event numbers, a turn of another
 //! client, a daemon that stops and starts again, and a quit that leaves the session running.
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use pi_acp_lib::AcpClientRx;
@@ -231,10 +230,14 @@ fn describe(message: AcpClientMessage) -> String {
     }
 }
 
+type Question = AcpArgs<acp::RequestPermissionRequest>;
+
 /// The pager's side: it records each message before it answers it.
 struct Pager {
     seen: Arc<Mutex<Vec<String>>>,
     got: mpsc::UnboundedReceiver<String>,
+    /// Questions that wait for the user, once a test asks for them ([`Pager::hold_questions`]).
+    held: Arc<Mutex<Option<Vec<Question>>>>,
 }
 
 impl Pager {
@@ -242,16 +245,39 @@ impl Pager {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let (tell, got) = mpsc::unbounded_channel();
         let record = seen.clone();
+        let held = Arc::new(Mutex::new(None::<Vec<Question>>));
+        let hold = held.clone();
         tokio::spawn(async move {
             while let Some(message) = rx.recv().await {
-                let text = describe(message);
+                let text = match (message, hold.lock().unwrap().as_mut()) {
+                    (AcpClientMessage::RequestPermission(args), Some(held)) => {
+                        let text = format!("held {}", args.request.tool_call.tool_call_id);
+                        held.push(args);
+                        text
+                    }
+                    (message, _) => describe(message),
+                };
                 record.lock().unwrap().push(text.clone());
                 if tell.send(text).is_err() {
                     break;
                 }
             }
         });
-        Self { seen, got }
+        Self { seen, got, held }
+    }
+
+    /// From now on the user looks at a question and does not answer it.
+    fn hold_questions(&self) {
+        *self.held.lock().unwrap() = Some(Vec::new());
+    }
+
+    /// Of each question that waits for the user: whether the backend still waits for the answer.
+    fn questions_open(&self) -> Vec<bool> {
+        let held = self.held.lock().unwrap();
+        held.iter()
+            .flatten()
+            .map(|question| !question.response_tx.is_closed())
+            .collect()
     }
 
     /// Wait for a message that contains `part`.
@@ -405,6 +431,107 @@ async fn an_approval_goes_to_the_pager_and_its_answer_to_the_daemon() {
     h.pager
         .wait_for("text Approved (allow_once) and ran `echo hi`.")
         .await;
+}
+
+#[tokio::test]
+async fn a_question_that_another_client_answers_is_taken_back() {
+    let mut h = Harness::start().await;
+    h.pager.hold_questions();
+    let id = h.new_session("attach-elsewhere").await;
+    let phone = ZycodeClient::connect_home(&h.home, "phone")
+        .await
+        .expect("connect the other client");
+    let request = acp::PromptRequest::new(
+        id.clone(),
+        vec![acp::ContentBlock::Text(acp::TextContent::new(
+            "/approve echo hi",
+        ))],
+    );
+    let backend = h.backend.clone();
+    let turn = tokio::spawn(async move { backend.prompt(request).await });
+    h.pager.wait_for("held ").await;
+    assert_eq!(h.pager.questions_open(), [true]);
+    let bus = h.server().state().get_session_bus(&id).await.expect("bus");
+    let pending = bus.snapshot().await.pending_approvals;
+    assert_eq!(pending.len(), 1, "{pending:#?}");
+
+    let answer = phone
+        .respond_approval(ApprovalRespondRequest {
+            session_id: id.clone(),
+            request_id: pending[0].request_id.clone(),
+            decision: "allow_once".to_owned(),
+        })
+        .await
+        .expect("answer of the other client");
+
+    assert!(answer.claimed);
+    let told = h.pager.wait_for(QUESTIONS_WITHDRAWN).await;
+    assert!(told.contains(&id), "{told}");
+    assert_eq!(h.pager.questions_open(), [false]);
+    let answer = tokio::time::timeout(WAIT, turn)
+        .await
+        .expect("the turn did not end")
+        .expect("join")
+        .expect("prompt");
+    assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
+}
+
+/// The daemon that asked is gone, and the new one does not know the question.
+#[tokio::test]
+async fn a_question_that_a_snapshot_does_not_have_is_taken_back() {
+    let mut h = Harness::start().await;
+    h.pager.hold_questions();
+    let id = h.new_session("attach-gone").await;
+    let phone = ZycodeClient::connect_home(&h.home, "phone")
+        .await
+        .expect("connect the other client");
+    // The turn of another client: its end does not empty the pager's queue of questions.
+    let foreign = id.clone();
+    let turn = tokio::spawn(async move {
+        let _ = phone
+            .prompt_with_attachments(&foreign, "/approve echo hi", Vec::new())
+            .await;
+    });
+    h.pager.wait_for("held ").await;
+
+    h.api.cut();
+    h.server.take().expect("the daemon runs").shutdown().await;
+    h.server = Some(
+        DaemonServer::start(config(&h.home))
+            .await
+            .expect("start the daemon again"),
+    );
+
+    h.pager.wait_for(RESYNC_END).await;
+    let told = h.pager.wait_for(QUESTIONS_WITHDRAWN).await;
+    assert!(told.contains(&id), "{told}");
+    assert_eq!(h.pager.questions_open(), [false]);
+    turn.abort();
+}
+
+/// The install guide of the bundle makes a link to `zypi` in `/usr/local/bin`. On macOS the
+/// path of the running program is then the path of the link.
+#[cfg(unix)]
+#[test]
+fn the_daemon_of_a_bundle_is_found_through_a_link_to_zypi() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let bundle = tmp.path().canonicalize().expect("real path").join("lib");
+    let bin = tmp.path().join("bin");
+    std::fs::create_dir_all(&bundle).expect("bundle dir");
+    std::fs::create_dir_all(&bin).expect("bin dir");
+    std::fs::write(bundle.join("zypi"), "").expect("zypi");
+    let link = bin.join("zypi");
+    std::os::unix::fs::symlink(bundle.join("zypi"), &link).expect("link");
+
+    // No daemon there: the name alone, for `PATH`.
+    assert_eq!(daemon_program(Some(&link)), Path::new("zycode-daemon"));
+
+    std::fs::write(bundle.join("zycode-daemon"), "").expect("daemon");
+    assert_eq!(daemon_program(Some(&link)), bundle.join("zycode-daemon"));
+    assert_eq!(
+        daemon_program(Some(&bundle.join("zypi"))),
+        bundle.join("zycode-daemon")
+    );
 }
 
 #[tokio::test]
@@ -574,7 +701,7 @@ async fn the_pager_gets_the_end_of_its_turn_after_it_handled_the_turn_events() {
         translator: Translator::new("s1"),
         epoch: None,
         last_seq: 0,
-        asked: HashSet::new(),
+        asked: HashMap::new(),
         own: VecDeque::new(),
         advertised: true,
         commands,
