@@ -10,8 +10,9 @@
 //!
 //! The daemon gives each event of a session a number (`seq`) and an epoch (one per daemon
 //! process). The pump checks that the numbers follow each other with no hole. When a number is
-//! missing (the daemon dropped events for a slow client), the epoch changed, or the connection
-//! closed, the pump attaches again with the last number that it has. The daemon then sends the
+//! missing (the daemon dropped events for a slow client), the epoch changed, the connection
+//! closed, or `zycode-client` ended the event channel (the pump was 4,096 events behind), the
+//! pump attaches again with the last number that it has. The daemon then sends the
 //! missing events, or a snapshot of the session when it no longer has them. The pump rebuilds
 //! the pager's view from a snapshot as the in-process backend does: [`RESYNC_BEGIN`], the
 //! snapshot's history and session data, the steer queue, then [`RESYNC_END`].
@@ -35,7 +36,6 @@
 //!   answers it or the turn ends (the pager has no way to take a question back). The daemon
 //!   ignores the late answer.
 //! - While a foreign turn runs, the pager does not show it as running.
-//! - The client's event channel has no bound (the in-process backend bounds its channel, RM-6).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -126,7 +126,7 @@ pub trait DaemonApi: Send + Sync {
     async fn attach(
         &self,
         req: AttachRequest,
-    ) -> Result<(AttachResponse, mpsc::UnboundedReceiver<EventEnvelope>), ClientError>;
+    ) -> Result<(AttachResponse, mpsc::Receiver<EventEnvelope>), ClientError>;
     async fn detach(&self, session_id: &str) -> Result<(), ClientError>;
     async fn respond_approval(
         &self,
@@ -280,7 +280,7 @@ impl DaemonApi for IpcDaemon {
     async fn attach(
         &self,
         req: AttachRequest,
-    ) -> Result<(AttachResponse, mpsc::UnboundedReceiver<EventEnvelope>), ClientError> {
+    ) -> Result<(AttachResponse, mpsc::Receiver<EventEnvelope>), ClientError> {
         self.client().attach(req).await
     }
 
@@ -994,7 +994,7 @@ struct Pump {
     /// Whether the command list went to the pager after it knew the session.
     advertised: bool,
     commands: mpsc::UnboundedReceiver<Command>,
-    events: Option<mpsc::UnboundedReceiver<EventEnvelope>>,
+    events: Option<mpsc::Receiver<EventEnvelope>>,
 }
 
 impl Pump {

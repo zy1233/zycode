@@ -24,11 +24,11 @@ use zycode_client::{
 };
 use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, BtwRequest,
-    ComputerUseConfigRequest, CreateSessionRequest, HandoffOpenRequest, InitialConfigRequest,
-    McpServerConfig, PromptAttachment, SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest,
-    WorkspaceRevertRequest, daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config,
-    migrate_legacy_home, resolve_home, save_computer_use_config, save_initial_agent_config,
-    trust_store_path,
+    ComputerUseConfigRequest, CreateSessionRequest, EventEnvelope, HandoffOpenRequest,
+    InitialConfigRequest, McpServerConfig, PromptAttachment, SkillsConfigSummary, SteerRequest,
+    WorkspaceCreatePrRequest, WorkspaceRevertRequest, daemon_discovery_path, daemon_ipc_endpoint,
+    inspect_agent_config, migrate_legacy_home, resolve_home, save_computer_use_config,
+    save_initial_agent_config, trust_store_path,
 };
 
 /// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
@@ -1124,6 +1124,18 @@ impl ZycodeNativeClient {
             }
         });
 
+        // An attach ends the channel of the attach before it. The pump of that channel must know
+        // that it is replaced: it would tell of missing events, and the TSX side would attach
+        // again, without end.
+        let generation = this.with_mut(|state| {
+            let current = state
+                .pump_generations
+                .entry(session_id.clone())
+                .or_insert(0);
+            *current = current.wrapping_add(1);
+            *current
+        });
+
         let sid_req = session_id.clone();
         let client_for_attach = Arc::clone(&client);
         let (mut attach_resp, mut rx) = run_on_rt(async move {
@@ -1169,24 +1181,19 @@ impl ZycodeNativeClient {
             });
         }
 
-        let (snapshot, generation) = this.with_mut(|state| {
-            let proj = state
+        let snapshot = this.with_mut(|state| {
+            state
                 .projections
                 .entry(session_id.clone())
-                .or_insert_with(ClientSessionProjection::empty);
-            let snap = proj.to_snapshot();
-            let gen_entry = state
-                .pump_generations
-                .entry(session_id.clone())
-                .or_insert(0);
-            *gen_entry = gen_entry.wrapping_add(1);
-            (snap, *gen_entry)
+                .or_insert_with(ClientSessionProjection::empty)
+                .to_snapshot()
         });
 
         let this_pump = this.clone();
         let sid_pump = session_id.clone();
         spawn(async move {
-            while let Some(envelope) = rx.recv().await {
+            loop {
+                let item = rx.recv().await;
                 let mut should_stop = false;
                 let mut outbound: Option<(Vec<Callback<String>>, String)> = None;
                 this_pump.with_mut(|state| {
@@ -1199,24 +1206,17 @@ impl ZycodeNativeClient {
                         .projections
                         .entry(sid_pump.clone())
                         .or_insert_with(ClientSessionProjection::empty);
-                    let gap_detected = proj.apply_event(&envelope).is_err();
-                    let snap = proj.to_snapshot();
-                    if let Ok(payload) = serde_json::to_string(&json!({
-                        "kind": if gap_detected { "gap" } else { "event" },
-                        "session_id": sid_pump,
-                        "envelope": envelope,
-                        "snapshot": snap,
-                    })) {
-                        outbound = Some((state.listeners.clone(), payload));
-                    }
+                    let message = pump_message(&sid_pump, proj, item.as_ref());
+                    should_stop = message["kind"] == "gap";
+                    outbound = Some((state.listeners.clone(), message.to_string()));
                 });
-                if should_stop {
-                    break;
-                }
                 if let Some((listeners, payload)) = outbound {
                     for cb in listeners {
                         cb.post(payload.clone());
                     }
+                }
+                if should_stop {
+                    break;
                 }
             }
         });
@@ -1919,7 +1919,63 @@ async fn connect_inner(
     serde_json::to_string(&hs).map_err(|e| JsError::Error(e.to_string()))
 }
 
+/// What the pump of a session tells the TSX side about the next item of its channel.
+///
+/// `{ kind: "gap", session_id }` says that events are missing: there is a hole in their numbers,
+/// or the channel ended (`ZycodeClient::attach`: the app fell too far behind, or the connection is
+/// gone). It is the last message of a pump. The TSX side attaches again, which starts a new one.
+fn pump_message(
+    session_id: &str,
+    proj: &mut ClientSessionProjection,
+    item: Option<&EventEnvelope>,
+) -> Value {
+    match item {
+        Some(envelope) if proj.apply_event(envelope).is_ok() => json!({
+            "kind": "event",
+            "session_id": session_id,
+            "envelope": envelope,
+            "snapshot": proj.to_snapshot(),
+        }),
+        _ => json!({ "kind": "gap", "session_id": session_id }),
+    }
+}
+
 fn require_client(this: &Instance<ZycodeNativeClient>) -> Result<Arc<ZycodeClient>, JsError> {
     this.with(|state| state.client.clone())
         .ok_or_else(|| JsError::Error("not connected to zycode-daemon".to_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zycode_protocol::SessionEventKind;
+
+    fn event(seq: u64) -> EventEnvelope {
+        EventEnvelope {
+            session_id: "s".to_owned(),
+            daemon_epoch: "e".to_owned(),
+            seq,
+            timestamp_ms: 0,
+            event: SessionEventKind::TextDelta {
+                delta: "x".to_owned(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_pump_tells_of_missing_events_once_and_names_the_session() {
+        let gap = json!({ "kind": "gap", "session_id": "s" });
+        let mut proj = ClientSessionProjection::empty();
+        let first = pump_message("s", &mut proj, Some(&event(1)));
+        assert_eq!(first["kind"], "event", "{first}");
+        assert_eq!(first["envelope"]["seq"], 1, "{first}");
+
+        // Event 2 is missing.
+        assert_eq!(pump_message("s", &mut proj, Some(&event(3))), gap);
+        // The cursor for the next attach is the last event that the app has.
+        assert_eq!(proj.last_seq, 1);
+
+        // The channel ended.
+        assert_eq!(pump_message("s", &mut proj, None), gap);
+    }
 }

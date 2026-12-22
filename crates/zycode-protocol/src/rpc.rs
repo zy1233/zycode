@@ -38,6 +38,9 @@ pub mod error_codes {
     /// A remote client (`client_scope: "remote"`) asked for something only a local client may
     /// do. `data.reason` is [`super::REMOTE_CLIENT_FORBIDDEN_REASON`].
     pub const REMOTE_CLIENT_FORBIDDEN: i32 = -32060;
+    /// The connection already has as many turns in progress as the daemon allows. Clients show the
+    /// message of a code that they do not know, so a new code needs no new protocol version.
+    pub const TOO_MANY_REQUESTS: i32 = -32070;
 }
 
 /// `data.reason` of [`error_codes::REMOTE_CLIENT_FORBIDDEN`].

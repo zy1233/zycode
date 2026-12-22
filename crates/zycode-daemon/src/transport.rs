@@ -10,7 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{
@@ -37,6 +37,65 @@ use crate::workspace::WorkspaceError;
 const MAX_PRE_AUTH_LINE_BYTES: usize = 64 * 1024;
 /// Maximum IPC JSON-RPC line size allowed after authentication (16 MiB).
 const MAX_AUTH_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Frames that wait for one connection's socket. When they are all in use, whatever sends to this
+/// connection waits, and its reader takes no more requests. A session goes on without the
+/// connection: its live channel drops the oldest events, the client sees a hole in their numbers
+/// and attaches again (`gap: true` when the ring buffer does not have them).
+const OUT_QUEUE_FRAMES: usize = 256;
+/// Requests of one connection that run at a time, without the turns. The next one waits in the
+/// socket.
+const MAX_REQUESTS: usize = 64;
+/// Turns (`is_turn`) of one connection that run at a time. The next one gets an error: if it
+/// waited in the socket, the answer to an approval behind it could not come in, and a turn can
+/// wait for that answer.
+const MAX_TURNS: usize = 256;
+
+/// The places for the requests of one connection.
+struct Places {
+    requests: Arc<Semaphore>,
+    turns: Arc<Semaphore>,
+}
+
+impl Places {
+    fn new() -> Self {
+        Self {
+            requests: Arc::new(Semaphore::new(MAX_REQUESTS)),
+            turns: Arc::new(Semaphore::new(MAX_TURNS)),
+        }
+    }
+
+    /// A place for a request of `method`, held until its reply is in the queue.
+    async fn take(&self, method: &str) -> Result<OwnedSemaphorePermit, RpcError> {
+        let place = if is_turn(method) {
+            Arc::clone(&self.turns).try_acquire_owned().ok()
+        } else {
+            Arc::clone(&self.requests).acquire_owned().await.ok()
+        };
+        place.ok_or_else(|| {
+            RpcError::new(
+                error_codes::TOO_MANY_REQUESTS,
+                format!("this connection already has {MAX_TURNS} turns in progress"),
+            )
+        })
+    }
+}
+
+/// A request whose reply comes at the end of the agent's work: it can take hours.
+fn is_turn(method: &str) -> bool {
+    matches!(
+        method,
+        methods::SESSION_PROMPT | methods::SESSION_COMPACT | methods::SESSION_BTW
+    )
+}
+
+/// Put `frame` into the connection's queue, waiting for a place. `false`: the connection is gone.
+async fn send_frame<T: serde::Serialize>(out_tx: &mpsc::Sender<String>, frame: &T) -> bool {
+    match serde_json::to_string(frame) {
+        Ok(line) => out_tx.send(line).await.is_ok(),
+        Err(_) => true,
+    }
+}
 
 #[derive(Debug)]
 enum LineReadError {
@@ -216,7 +275,7 @@ where
 {
     state.attached_clients.fetch_add(1, Ordering::SeqCst);
     let (read_half, mut write_half) = tokio::io::split(stream);
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let (out_tx, mut out_rx) = mpsc::channel::<String>(OUT_QUEUE_FRAMES);
 
     let writer_task = tokio::spawn(async move {
         while let Some(mut line) = out_rx.recv().await {
@@ -234,6 +293,7 @@ where
 
     let conn = Arc::new(Mutex::new(ConnectionState::new(false)));
     let changes = forward_sessions_changed(&state, &conn, &out_tx);
+    let places = Places::new();
     let mut reader = BufReader::new(read_half);
     loop {
         let max_bytes = if conn.lock().await.authenticated {
@@ -251,7 +311,7 @@ where
         if line.trim().is_empty() {
             continue;
         }
-        if !handle_incoming_frame(line, &state, &conn, &out_tx).await {
+        if !handle_incoming_frame(line, &state, &conn, &places, &out_tx).await {
             break;
         }
     }
@@ -364,7 +424,7 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
 
     state.attached_clients.fetch_add(1, Ordering::SeqCst);
     let (mut ws_write, mut ws_read) = ws_stream.split();
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let (out_tx, mut out_rx) = mpsc::channel::<String>(OUT_QUEUE_FRAMES);
 
     let writer_task = tokio::spawn(async move {
         while let Some(text) = out_rx.recv().await {
@@ -377,10 +437,11 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
     // WS connection already proved `daemon.token` in HTTP Authorization header.
     let conn = Arc::new(Mutex::new(ConnectionState::new(true)));
     let changes = forward_sessions_changed(&state, &conn, &out_tx);
+    let places = Places::new();
     while let Some(Ok(msg)) = ws_read.next().await {
         match msg {
             WsMessage::Text(text) => {
-                if !handle_incoming_frame(text.to_string(), &state, &conn, &out_tx).await {
+                if !handle_incoming_frame(text.to_string(), &state, &conn, &places, &out_tx).await {
                     break;
                 }
             }
@@ -402,7 +463,7 @@ pub async fn serve_ws_stream(tcp: TcpStream, state: Arc<DaemonState>) {
 fn forward_sessions_changed(
     state: &Arc<DaemonState>,
     conn: &Arc<Mutex<ConnectionState>>,
-    out_tx: &mpsc::UnboundedSender<String>,
+    out_tx: &mpsc::Sender<String>,
 ) -> JoinHandle<()> {
     let mut changes = state.subscribe_sessions_changed();
     let conn = Arc::clone(conn);
@@ -418,9 +479,7 @@ fn forward_sessions_changed(
                         methods::DAEMON_SESSIONS_CHANGED,
                         serde_json::to_value(&change).unwrap_or(Value::Null),
                     );
-                    if let Ok(line) = serde_json::to_string(&notif)
-                        && out_tx.send(line).is_err()
-                    {
+                    if !send_frame(&out_tx, &notif).await {
                         break;
                     }
                 }
@@ -437,12 +496,13 @@ fn forward_sessions_changed(
 /// Handshake and unauthenticated checks execute inline so authentication settles before pipelined
 /// frames; authenticated requests spawn concurrently so long-running turns (`session/prompt`)
 /// never block `approval/respond`, `session/steer`, `session/btw`, or `session/cancel` on the
-/// same connection (and survive client disconnect per RM-2).
+/// same connection (and survive client disconnect per RM-2). `places` limits how many run.
 async fn handle_incoming_frame(
     raw: String,
     state: &Arc<DaemonState>,
     conn: &Arc<Mutex<ConnectionState>>,
-    out_tx: &mpsc::UnboundedSender<String>,
+    places: &Places,
+    out_tx: &mpsc::Sender<String>,
 ) -> bool {
     let req: RpcRequest = match serde_json::from_str(&raw) {
         Ok(r) => r,
@@ -451,9 +511,7 @@ async fn handle_incoming_frame(
                 Value::Null,
                 RpcError::new(error_codes::PARSE_ERROR, format!("invalid JSON-RPC: {err}")),
             );
-            return serde_json::to_string(&resp)
-                .map(|enc| out_tx.send(enc).is_ok())
-                .unwrap_or(true);
+            return send_frame(out_tx, &resp).await;
         }
     };
 
@@ -461,9 +519,7 @@ async fn handle_incoming_frame(
 
     if req.method == methods::DAEMON_HANDSHAKE {
         let resp = handle_handshake(id, req.params, state, conn).await;
-        return serde_json::to_string(&resp)
-            .map(|enc| out_tx.send(enc).is_ok())
-            .unwrap_or(true);
+        return send_frame(out_tx, &resp).await;
     }
 
     if !conn.lock().await.authenticated {
@@ -471,11 +527,13 @@ async fn handle_incoming_frame(
             id,
             RpcError::unauthorized("must complete zycode/daemon/handshake with valid daemon.token"),
         );
-        return serde_json::to_string(&resp)
-            .map(|enc| out_tx.send(enc).is_ok())
-            .unwrap_or(true);
+        return send_frame(out_tx, &resp).await;
     }
 
+    let place = match places.take(&req.method).await {
+        Ok(place) => place,
+        Err(error) => return send_frame(out_tx, &RpcResponse::err(id, error)).await,
+    };
     let remote = conn.lock().await.remote;
     let state = Arc::clone(state);
     let conn = Arc::clone(conn);
@@ -493,9 +551,8 @@ async fn handle_incoming_frame(
                 Err(error) => RpcResponse::err(id, error),
             },
         };
-        if let Ok(encoded) = serde_json::to_string(&resp) {
-            let _ = out_tx.send(encoded);
-        }
+        send_frame(&out_tx, &resp).await;
+        drop(place);
     });
     true
 }
@@ -564,7 +621,7 @@ async fn dispatch_authenticated(
     req: RpcRequest,
     state: &Arc<DaemonState>,
     conn: &Arc<Mutex<ConnectionState>>,
-    out_tx: &mpsc::UnboundedSender<String>,
+    out_tx: &mpsc::Sender<String>,
 ) -> Result<Value, RpcError> {
     match req.method.as_str() {
         methods::DAEMON_STATUS => {
@@ -640,14 +697,13 @@ async fn dispatch_authenticated(
                                 methods::DAEMON_EVENT,
                                 serde_json::to_value(&*env).unwrap_or(Value::Null),
                             );
-                            if let Ok(line) = serde_json::to_string(&notif)
-                                && tx_clone.send(line).is_err()
-                            {
+                            if !send_frame(&tx_clone, &notif).await {
                                 break;
                             }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            // Client will detect sequence discontinuity or re-attach with gap:true.
+                            // The client read too slowly. The next event shows it the hole in the
+                            // numbers, and it attaches again.
                             continue;
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

@@ -1004,6 +1004,64 @@ describe("Sessions that another client opens (zycode/daemon/sessions_changed)", 
   );
 });
 
+describe("Event pump of the native client", () => {
+  test(
+    "ADE E2E 13: a new attach replaces the event pump of a session and tells of no missing events",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      const client = new ZycodeNativeClient();
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Online (mock)")),
+          { timeout: 15000 },
+        );
+        // The sandbox's home, as the settings show it.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.texts().some((t) => t.startsWith("home=")), {
+          timeout: 5000,
+        });
+        const homeLine = app.texts().find((t) => t.startsWith("home=")) ?? "";
+        const home = homeLine.slice("home=".length).replace(/ \(source=.*\)$/, "");
+
+        await client.connect(home, null, true, "e2e-pump-client", 120, false);
+        const { session_id: sid } = JSON.parse(
+          await client.createSession(home, null, "mock", "ask"),
+        ) as { session_id: string };
+        const seen: { kind: string; session_id: string; envelope?: { seq: number; event: { type: string } } }[] =
+          [];
+        client.onEvent((raw: string) => {
+          seen.push(JSON.parse(raw));
+        });
+
+        // As the app does when the user goes from one session to another and back.
+        for (let i = 0; i < 3; i++) await client.attachSession(sid, null, null);
+        await client.prompt(sid, "hello");
+        await app.waitUntil(
+          () => seen.some((m) => m.session_id === sid && m.envelope?.event.type === "turn_finished"),
+          { timeout: 10000 },
+        );
+
+        // A pump that reports a gap makes the app attach again, which ends the next pump: a loop.
+        expect(seen.filter((m) => m.kind === "gap")).toEqual([]);
+        const seqs = seen.filter((m) => m.kind === "event").map((m) => m.envelope?.seq);
+        expect(seqs.length).toBe(new Set(seqs).size);
+      } finally {
+        client.disconnect();
+        // Cleanly drain & stop the test sandbox daemon.
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(
+          () => app.texts().some((t) => t.includes("Daemon Offline")),
+          { timeout: 5000 },
+        );
+      }
+    },
+    40000,
+  );
+});
+
 describe("Detailed usage card (/context, ACP X13 through zycode/session/context)", () => {
   test("the card logic: grid, legend, notes and the /context argument", () => {
     const raw = {

@@ -45,6 +45,7 @@ import type {
   LoadSessionResponse,
   McpServerConfig,
   NativeEventMessage,
+  NativeGapMessage,
   PendingApproval,
   PersistedSessionSummary,
   PromptAttachment,
@@ -266,15 +267,22 @@ export function createAdeStore() {
   };
 
   native.onEvent((raw: string) => {
-    let parsed: NativeEventMessage | SessionsChangedMessage;
+    let parsed: NativeEventMessage | NativeGapMessage | SessionsChangedMessage;
     try {
-      parsed = JSON.parse(raw) as NativeEventMessage | SessionsChangedMessage;
+      parsed = JSON.parse(raw) as NativeEventMessage | NativeGapMessage | SessionsChangedMessage;
     } catch {
       return;
     }
     if (parsed.kind === "sessions_changed") {
       pushLog(`sessions changed: ${parsed.change} ${parsed.session_id}`);
       void refreshListsForChange();
+      return;
+    }
+    if (parsed.kind === "gap") {
+      pushLog(`events of ${parsed.session_id} are missing; attaching again`);
+      void reattachSession(parsed.session_id);
+      // The end of a tool call that changed files can be among them.
+      scheduleTrustedGitRefresh();
       return;
     }
     const msg = parsed;
@@ -334,10 +342,6 @@ export function createAdeStore() {
     }
 
     scheduleSnapshot(msg.session_id, msg.snapshot, immediate);
-
-    if (msg.kind === "gap") {
-      void reattachSession(msg.session_id);
-    }
   });
 
   const refreshEnvInfo = (overridePath?: string) => {

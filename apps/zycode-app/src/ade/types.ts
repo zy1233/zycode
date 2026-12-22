@@ -242,10 +242,16 @@ export interface AttachPayload {
 }
 
 export interface NativeEventMessage {
-  kind: "event" | "gap";
+  kind: "event";
   session_id: string;
   envelope: EventEnvelope;
   snapshot: SessionStateSnapshot;
+}
+
+/** Events of the session are missing, and the bridge sends no more of them: attach again. */
+export interface NativeGapMessage {
+  kind: "gap";
+  session_id: string;
 }
 
 /** `zycode/daemon/sessions_changed`: a session opened in or left the daemon (any client's). */

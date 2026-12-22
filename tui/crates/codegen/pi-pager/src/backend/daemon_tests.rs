@@ -15,12 +15,15 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// The daemon's calls, through a real connection, with faults on request:
 /// - when `hole` is set, the next live text event does not reach the pump;
+/// - when `full` is set, the event stream ends before the next live text event, as the stream of
+///   a pump that fell too far behind does, and the connection goes on;
 /// - [`Faulty::cut`] closes the connection as a daemon process that stops does: the event
 ///   streams end and the calls fail until the pump connects again. (A daemon in this process
 ///   keeps its connections open after `shutdown`.)
 struct Faulty {
     inner: IpcDaemon,
     hole: Arc<AtomicBool>,
+    full: Arc<AtomicBool>,
     attaches: Mutex<Vec<AttachRequest>>,
     cut: Mutex<CancellationToken>,
     dead: Mutex<Option<u64>>,
@@ -142,24 +145,28 @@ impl DaemonApi for Faulty {
     async fn attach(
         &self,
         req: AttachRequest,
-    ) -> Result<(AttachResponse, mpsc::UnboundedReceiver<EventEnvelope>), ClientError> {
+    ) -> Result<(AttachResponse, mpsc::Receiver<EventEnvelope>), ClientError> {
         self.attaches.lock().unwrap().push(req.clone());
         self.alive()?;
         let (response, mut events) = self.inner.attach(req).await?;
-        let (forward, forwarded) = mpsc::unbounded_channel();
+        let (forward, forwarded) = mpsc::channel(4096);
         let hole = self.hole.clone();
+        let full = self.full.clone();
         let cut = self.cut.lock().unwrap().clone();
         tokio::spawn(async move {
             while let Some(envelope) = tokio::select! {
                 envelope = events.recv() => envelope,
                 () = cut.cancelled() => None,
             } {
-                if matches!(envelope.event, SessionEventKind::TextDelta { .. })
-                    && hole.swap(false, Ordering::SeqCst)
-                {
-                    continue;
+                if matches!(envelope.event, SessionEventKind::TextDelta { .. }) {
+                    if full.swap(false, Ordering::SeqCst) {
+                        break;
+                    }
+                    if hole.swap(false, Ordering::SeqCst) {
+                        continue;
+                    }
                 }
-                if forward.send(envelope).is_err() {
+                if forward.send(envelope).await.is_err() {
                     break;
                 }
             }
@@ -320,6 +327,7 @@ impl Harness {
         let api = Arc::new(Faulty {
             inner,
             hole: Arc::new(AtomicBool::new(false)),
+            full: Arc::new(AtomicBool::new(false)),
             attaches: Mutex::new(Vec::new()),
             cut: Mutex::new(CancellationToken::new()),
             dead: Mutex::new(None),
@@ -438,6 +446,36 @@ async fn a_hole_in_the_event_numbers_attaches_again_after_the_last_event() {
     assert!(again[0].after_seq.is_some_and(|seq| seq > 0), "{again:#?}");
     assert!(again[0].last_epoch.is_some(), "{again:#?}");
     h.pager.wait_for("text mock-echo: hello").await;
+}
+
+/// `zycode-client` ends the event stream of a pump that fell too far behind and keeps the
+/// connection. The pump attaches again on it, and the turn goes on.
+#[tokio::test]
+async fn an_event_stream_that_ends_attaches_again_on_the_same_connection() {
+    let mut h = Harness::start().await;
+    let id = h.new_session("attach-full").await;
+    let first_attaches = h.api.attaches.lock().unwrap().len();
+    let connection = h.api.generation();
+
+    h.api.full.store(true, Ordering::SeqCst);
+    let answer = h.prompt(&id, "hello").await;
+
+    assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
+    h.pager.wait_for("text mock-echo: hello").await;
+    assert_eq!(
+        h.pager.count("text mock-echo: hello"),
+        1,
+        "{:#?}",
+        h.pager.seen()
+    );
+    let attaches = h.api.attaches.lock().unwrap().clone();
+    assert_eq!(attaches.len(), first_attaches + 1, "{attaches:#?}");
+    assert!(
+        attaches[first_attaches]
+            .after_seq
+            .is_some_and(|seq| seq > 0)
+    );
+    assert_eq!(h.api.generation(), connection, "the connection was good");
 }
 
 #[tokio::test]

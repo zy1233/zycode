@@ -23,7 +23,12 @@ use crate::ClientError;
 use crate::discovery::read_discovery;
 
 type PendingRpcMap = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>;
-type EventSinkMap = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<EventEnvelope>>>>;
+type EventSinkMap = Arc<Mutex<HashMap<String, mpsc::Sender<EventEnvelope>>>>;
+
+/// Events of one session that wait for the program that uses this library. At the limit the
+/// channel of [`ZycodeClient::attach`] closes. The reader does not wait for a place in it: the
+/// replies come through the same socket.
+const EVENT_QUEUE: usize = 4096;
 
 /// Live authenticated connection to `zycode-daemon`.
 pub struct ZycodeClient {
@@ -214,8 +219,10 @@ impl ZycodeClient {
                 {
                     let mut sinks = reader_sinks.lock().await;
                     if let Some(tx) = sinks.get(&env.session_id)
-                        && tx.send(env.clone()).is_err()
+                        && let Err(error) = tx.try_send(env)
                     {
+                        let (mpsc::error::TrySendError::Full(env)
+                        | mpsc::error::TrySendError::Closed(env)) = error;
                         sinks.remove(&env.session_id);
                     }
                 }
@@ -447,10 +454,15 @@ impl ZycodeClient {
     /// When the reply to a cursor (`last_epoch`, `after_seq`) is not readable, for example because
     /// a newer daemon replays an event that this version cannot read, this attaches once more
     /// without the cursor: the snapshot (`gap: true`) gives the same state another way.
+    ///
+    /// The channel ends when the connection ends, and also when the caller falls 4,096 events
+    /// behind (the connection goes on then). In both cases take the events that are left and
+    /// attach again with the last cursor. A second `attach` of the session on this connection
+    /// ends the channel too, and the new one takes its place.
     pub async fn attach(
         &self,
         req: AttachRequest,
-    ) -> Result<(AttachResponse, mpsc::UnboundedReceiver<EventEnvelope>), ClientError> {
+    ) -> Result<(AttachResponse, mpsc::Receiver<EventEnvelope>), ClientError> {
         let full = AttachRequest {
             session_id: req.session_id.clone(),
             last_epoch: None,
@@ -466,8 +478,8 @@ impl ZycodeClient {
     async fn attach_once(
         &self,
         req: AttachRequest,
-    ) -> Result<(AttachResponse, mpsc::UnboundedReceiver<EventEnvelope>), ClientError> {
-        let (tx, rx) = mpsc::unbounded_channel();
+    ) -> Result<(AttachResponse, mpsc::Receiver<EventEnvelope>), ClientError> {
+        let (tx, rx) = mpsc::channel(EVENT_QUEUE);
         self.event_sinks
             .lock()
             .await
