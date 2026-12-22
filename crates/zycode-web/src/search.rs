@@ -213,6 +213,32 @@ pub fn format_results(query: &str, results: &[SearchResult]) -> String {
     lines.join("\n")
 }
 
+/// The results as a `table` block (X15): the title and the site of each, as `pi-python`.
+pub fn results_table(results: &[SearchResult]) -> Value {
+    use zycode_tools::blocks::{BLOCK_MAX_ROWS, block_cell, site_of};
+    let rows: Vec<Value> = results
+        .iter()
+        .take(BLOCK_MAX_ROWS)
+        .map(|r| {
+            json!([
+                block_cell(&py_str(&r.title)),
+                block_cell(&site_of(&py_str(&r.url)))
+            ])
+        })
+        .collect();
+    let mut table = json!({
+        "kind": "table",
+        "title": "Search results",
+        "columns": [{"name": "Title"}, {"name": "Site"}],
+        "rows": rows,
+    });
+    let more = results.len().saturating_sub(BLOCK_MAX_ROWS);
+    if more > 0 {
+        table["more"] = json!(more);
+    }
+    table
+}
+
 /// httpx `Response.raise_for_status`: the text of the error for an answer that is not 2xx.
 pub fn status_error(status: u16, url: &str, location: Option<&str>) -> String {
     let kind = match status / 100 {
@@ -482,6 +508,7 @@ impl AgentTool for WebSearchTool {
                 Ok(results) => text(format_results(&query, &results)).with_details(json!({
                     "provider": provider.name(),
                     "resultCount": results.len(),
+                    "blocks": [results_table(&results)],
                 })),
                 Err(e) => text(format!("Search failed ({}): {e}", provider.name())),
             },

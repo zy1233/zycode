@@ -716,6 +716,28 @@ mod progress_tests {
         );
     }
 
+    /// X15: a goal's checklist shows under the title of `goal_update`.
+    #[test]
+    fn a_checklist_shows_its_items() {
+        use pi_acp_lib::extensions::blocks::{CheckItem, ResultBlock};
+        let mut block = OtherToolCallBlock::new("goal_update", "");
+        block.set_blocks(vec![ResultBlock::Checklist {
+            title: "Build X".into(),
+            items: vec![
+                CheckItem {
+                    text: "write".into(),
+                    status: "done".into(),
+                },
+                CheckItem {
+                    text: "ship".into(),
+                    status: "doing".into(),
+                },
+            ],
+        }]);
+        let open = rendered(&block, DisplayMode::Expanded);
+        assert_eq!(&open[1..4], ["  Build X", "  ✓ write", "  ▸ ship"]);
+    }
+
     #[test]
     fn a_block_with_no_card_is_as_before() {
         let mut block = OtherToolCallBlock::new("read", "");

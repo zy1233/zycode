@@ -7,6 +7,16 @@ from typing import Any, Literal
 
 StepStatus = Literal["pending", "in_progress", "done", "blocked"]
 
+#: The most items of a goal's ``checklist`` block (``BLOCK_MAX_CHECKLIST`` of X15).
+CHECKLIST_MAX_ITEMS = 30
+_CELL_CHARS = 80
+
+
+def _cell(text: str) -> str:
+    """One line of at most 80 characters (``block_cell`` of ``pi_agent_core``)."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= _CELL_CHARS else text[: _CELL_CHARS - 3] + "..."
+
 
 @dataclass
 class GoalStep:
@@ -137,6 +147,20 @@ class GoalState:
             completed=d.get("completed", False),
             summary=d.get("summary"),
         )
+
+    def checklist(self) -> dict[str, Any]:
+        """The steps as a ``checklist`` block (ACP extension X15): the goal as its title, each
+        step with its status (``pending`` is ``todo``, ``in_progress`` is ``doing``). ``pi-rust``
+        makes the same block (``GoalState::checklist``)."""
+        status_of = {"in_progress": "doing", "done": "done", "blocked": "blocked"}
+        return {
+            "kind": "checklist",
+            "title": _cell(self.description or ""),
+            "items": [
+                {"text": _cell(step.description), "status": status_of.get(step.status, "todo")}
+                for step in self.steps[:CHECKLIST_MAX_ITEMS]
+            ],
+        }
 
     def format_status(self) -> str:
         """Format current goal status for prompt injection."""

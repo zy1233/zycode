@@ -5,7 +5,7 @@ import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
-import { knownBlocks, tableLines } from "./resultBlocks";
+import { checklistMark, fileLines, knownBlocks, tableLines } from "./resultBlocks";
 import { progressRows, progressSummary } from "./toolProgress";
 import type {
   CommittedMessage,
@@ -410,11 +410,18 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
                       <Text class="min-w-0 line-clamp-1 text-xs text-foreground">{item.value}</Text>
                     </View>
                   ))
-                : tableLines(block).map((line) => (
-                    <Text class="w-full min-w-0 line-clamp-1 font-mono text-xs text-muted-foreground">
-                      {line}
-                    </Text>
-                  ))}
+                : block.kind === "checklist"
+                  ? (block.items ?? []).map((item) => (
+                      <View class="flex-row gap-2 min-w-0">
+                        <Text class="text-xs text-muted-foreground">{checklistMark(item.status)}</Text>
+                        <Text class="min-w-0 line-clamp-1 text-xs text-foreground">{item.text}</Text>
+                      </View>
+                    ))
+                  : (block.kind === "files" ? fileLines(block) : tableLines(block)).map((line) => (
+                      <Text class="w-full min-w-0 line-clamp-1 font-mono text-xs text-muted-foreground">
+                        {line}
+                      </Text>
+                    ))}
             </View>
           ))}
         </View>

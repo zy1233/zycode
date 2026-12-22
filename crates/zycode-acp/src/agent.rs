@@ -809,7 +809,7 @@ impl Agent {
             // X15: result blocks in `_meta["pi/blocks"]`, of the kinds listed.
             "_meta": {"pi/capabilities": {
                 "steer": true, "btw": true, "singleWriter": true, "toolName": true,
-                "contextBreakdown": true, "progress": true, "blocks": ["facts", "table"],
+                "contextBreakdown": true, "progress": true, "blocks": zycode_protocol::BLOCK_KINDS,
             }},
         })
     }

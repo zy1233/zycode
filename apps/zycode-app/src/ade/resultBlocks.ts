@@ -1,12 +1,14 @@
 // The result blocks of a tool call: ACP extension X15, `_meta["pi/blocks"]`, which the daemon keeps
-// as `ToolCallRecord.blocks`. This version knows two kinds: `facts` (the final result of `task`)
-// and `table` (the final board of `swarm`). The card draws them in place of the progress card.
+// as `ToolCallRecord.blocks`. This version knows four kinds: `facts` (the final result of `task`),
+// `table` (the final board of `swarm`, the results of `web_search`), `files` (`grep`, `find`)
+// and `checklist` (the steps of a goal). The card draws them in place of the progress card.
 // The text lines are the ones of `ResultBlock::text_lines` in `crates/zycode-protocol/src/blocks.rs`.
 import type { ResultBlock } from "./types";
 
 /** The blocks of a record that this app knows; a block of another kind is left out. */
 export function knownBlocks(blocks: ResultBlock[] | null | undefined): ResultBlock[] {
-  return (blocks ?? []).filter((block) => block.kind === "facts" || block.kind === "table");
+  const known = ["facts", "table", "files", "checklist"];
+  return (blocks ?? []).filter((block) => known.includes(block.kind));
 }
 
 /**
@@ -30,4 +32,32 @@ export function tableLines(block: Extract<ResultBlock, { kind: "table" }>): stri
   const lines = [line(columns.map((c) => c.name)), ...rows.map(line)];
   if ((block.more ?? 0) > 0) lines.push(`+${block.more} more rows`);
   return lines;
+}
+
+/** A `files` block as text lines: `path:line  (count)`, then `+N more files`. No title line. */
+export function fileLines(block: Extract<ResultBlock, { kind: "files" }>): string[] {
+  const lines = (block.items ?? []).map((item) => {
+    let line = item.path;
+    if (item.line) line += `:${item.line}`;
+    if (item.count) line += `  (${item.count})`;
+    return line;
+  });
+  if ((block.more ?? 0) > 0) lines.push(`+${block.more} more files`);
+  return lines;
+}
+
+/** The mark of a checklist item, as `checklist_mark` in zycode-protocol. */
+export function checklistMark(status: string | undefined): string {
+  switch (status) {
+    case "done":
+      return "✓";
+    case "doing":
+      return "▸";
+    case "blocked":
+      return "!";
+    case "failed":
+      return "✗";
+    default:
+      return "·";
+  }
 }

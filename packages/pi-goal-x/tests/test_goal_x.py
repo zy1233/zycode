@@ -138,6 +138,34 @@ class TestGoalUpdateTool:
         )
         assert state.steps[0].status == "done"
 
+    async def test_goal_tools_send_a_checklist(self) -> None:
+        """X15: the steps as a checklist, as pi-rust's ``GoalState::checklist``."""
+        state = GoalState()
+        state.start("Build X")
+        tool = create_goal_update_tool(state)
+        await tool.execute("tc-1", GoalUpdateParams(description="a", status="done"))
+        await tool.execute("tc-2", GoalUpdateParams(description="b", status="in_progress"))
+        result = await tool.execute("tc-3", GoalUpdateParams(description="c"))
+        assert result.details == {
+            "blocks": [
+                {
+                    "kind": "checklist",
+                    "title": "Build X",
+                    "items": [
+                        {"text": "a", "status": "done"},
+                        {"text": "b", "status": "doing"},
+                        {"text": "c", "status": "todo"},
+                    ],
+                }
+            ]
+        }
+        state.update_step(1, status="blocked")
+        assert state.checklist()["items"][1] == {"text": "b", "status": "blocked"}
+        done = await create_goal_complete_tool(state).execute(
+            "tc-4", GoalCompleteParams(summary="ok")
+        )
+        assert [i["status"] for i in done.details["blocks"][0]["items"]] == ["done"] * 3
+
 
 # ---------------------------------------------------------------------------
 # goal_complete tool

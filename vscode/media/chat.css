@@ -1202,3 +1202,33 @@ mark.match {
 .tool-table .tool-cell-right {
   text-align: right;
 }
+.tool-file {
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.tool-file-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tool-file-line,
+.tool-file-count {
+  color: var(--vscode-descriptionForeground);
+}
+.tool-check {
+  display: flex;
+  gap: 6px;
+}
+.tool-check-mark {
+  width: 1em;
+  text-align: center;
+  color: var(--vscode-descriptionForeground);
+}
+.tool-check-done .tool-check-text {
+  color: var(--vscode-descriptionForeground);
+}
+.tool-check-blocked .tool-check-mark,
+.tool-check-failed .tool-check-mark {
+  color: var(--vscode-errorForeground);
+}

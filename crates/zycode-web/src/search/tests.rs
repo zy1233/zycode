@@ -218,9 +218,12 @@ async fn brave_is_asked_with_its_key_and_its_answer_listed() {
         text_of(&result),
         "Search results for: a b&c\n\n1. Result 1\n   https://example.com\n   Snippet 1\n\n2. Result 2\n   https://example.org\n"
     );
+    assert_eq!(result.details["provider"], "brave");
+    assert_eq!(result.details["resultCount"], 2);
+    // X15: the results as a table, title and site.
     assert_eq!(
-        result.details,
-        json!({"provider": "brave", "resultCount": 2})
+        result.details["blocks"][0]["rows"],
+        json!([["Result 1", "example.com"], ["Result 2", "example.org"]])
     );
     let head = seen.lock_ignore_poison()[0].head.to_lowercase();
     assert!(
@@ -246,10 +249,8 @@ async fn tavily_is_sent_its_key_in_the_body() {
         text_of(&result),
         "Search results for: q\n\n1. T\n   https://t.example\n   C\n"
     );
-    assert_eq!(
-        result.details,
-        json!({"provider": "tavily", "resultCount": 1})
-    );
+    assert_eq!(result.details["provider"], "tavily");
+    assert_eq!(result.details["resultCount"], 1);
     let request = seen.lock_ignore_poison()[0].clone();
     assert!(
         request.head.starts_with("POST /search HTTP/1.1\r\n"),
@@ -278,10 +279,8 @@ async fn searxng_is_asked_for_json_on_the_instance_given() {
     let result = search(&tool, json!({"query": "q", "max_results": 2}))
         .await
         .unwrap();
-    assert_eq!(
-        result.details,
-        json!({"provider": "searxng", "resultCount": 2})
-    );
+    assert_eq!(result.details["provider"], "searxng");
+    assert_eq!(result.details["resultCount"], 2);
     assert!(!text_of(&result).contains("S3"));
     let head = seen.lock_ignore_poison()[0].head.clone();
     assert!(

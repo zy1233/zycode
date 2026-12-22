@@ -1674,7 +1674,7 @@ async fn the_context_breakdown_reaches_the_client() {
     );
     assert_eq!(
         init["result"]["_meta"]["pi/capabilities"]["blocks"],
-        json!(["facts", "table"])
+        json!(["facts", "table", "files", "checklist"])
     );
     let new = client
         .call("session/new", json!({"cwd": work, "mcpServers": []}))

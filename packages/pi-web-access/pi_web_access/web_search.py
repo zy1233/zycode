@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from pi_agent_core.coding_tools.blocks import BLOCK_MAX_ROWS, block_cell, site_of
 from pi_agent_core.types import AgentToolResult
 
 
@@ -117,12 +118,32 @@ async def web_search_execute(
 
         return AgentToolResult(
             content=[{"type": "text", "text": "\n".join(lines)}],
-            details={"provider": provider_name, "resultCount": len(results)},
+            details={
+                "provider": provider_name,
+                "resultCount": len(results),
+                "blocks": [_results_table(results)],
+            },
         )
     except Exception as e:
         return AgentToolResult(
             content=[{"type": "text", "text": f"Search failed ({provider_name}): {e}"}]
         )
+
+
+def _results_table(results: list[Any]) -> dict[str, Any]:
+    """The results as a ``table`` block (X15): the title and the site of each, as ``pi-rust``."""
+    table: dict[str, Any] = {
+        "kind": "table",
+        "title": "Search results",
+        "columns": [{"name": "Title"}, {"name": "Site"}],
+        "rows": [
+            [block_cell(str(r.title)), block_cell(site_of(str(r.url)))]
+            for r in results[:BLOCK_MAX_ROWS]
+        ],
+    }
+    if len(results) > BLOCK_MAX_ROWS:
+        table["more"] = len(results) - BLOCK_MAX_ROWS
+    return table
 
 
 def create_web_search_tool() -> dict[str, Any]:

@@ -3,6 +3,7 @@
 //! `pi_agent_core/coding_tools`.
 
 pub mod bash;
+pub mod blocks;
 pub mod difflib;
 pub mod edit;
 pub mod fs_tools;

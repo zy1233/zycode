@@ -1,9 +1,10 @@
 //! ACP extension X15: structured result blocks of a tool call, in `_meta["pi/blocks"]` of a
 //! `tool_call_update` (design `docs/specs/2026-12-21-structured-result-blocks.md`).
 //!
-//! The value is a list of blocks, each with a `kind`. This version has two kinds: `facts`
-//! (label/value pairs; the final result of `task`) and `table` (columns and rows; the final
-//! board of `swarm`). The progress card of X14 keeps its own key, `_meta["pi/progress"]`.
+//! The value is a list of blocks, each with a `kind`. This version has four kinds: `facts`
+//! (label/value pairs; the final result of `task`), `table` (columns and rows; the final board
+//! of `swarm`, the results of `web_search`), `files` (paths with a line and a count; `grep` and
+//! `find`) and `checklist` (items with a status; the steps of a goal). The progress card of X14 keeps its own key, `_meta["pi/progress"]`.
 //! A block is data: a client draws it with its own controls and never runs it. The `content`
 //! text of the update stays as before, so a client that does not know the key loses nothing.
 //! A client ignores a block of a kind that it does not know.
@@ -18,8 +19,13 @@ pub const ACP_BLOCKS_META: &str = "pi/blocks";
 pub const BLOCK_MAX_FACTS: usize = 12;
 /// The most rows of a `table` block. `more` counts the others.
 pub const BLOCK_MAX_ROWS: usize = 50;
-/// The most characters of one cell, label or value. A longer text ends with `...`.
+/// The most characters of one cell, label or value. A longer text ends with `...` (a path
+/// starts with `...` and keeps its end).
 pub const BLOCK_MAX_CELL_CHARS: usize = 80;
+/// The most items of a `checklist` block.
+pub const BLOCK_MAX_CHECKLIST: usize = 30;
+/// The kinds that this version knows, as the capability lists them.
+pub const BLOCK_KINDS: [&str; 4] = ["facts", "table", "files", "checklist"];
 
 /// One label/value pair of a `facts` block.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -41,6 +47,26 @@ impl Column {
     fn right(&self) -> bool {
         self.align.as_deref() == Some("right")
     }
+}
+
+/// One path of a `files` block: the first matching line and the number of matches, when the
+/// tool counts them (`grep`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileItem {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
+}
+
+/// One item of a `checklist` block.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CheckItem {
+    pub text: String,
+    /// `todo`, `doing`, `done`, `blocked` or `failed`; a client shows another as `todo`.
+    #[serde(default)]
+    pub status: String,
 }
 
 /// A structured result block. An unknown `kind` does not parse: a client skips it.
@@ -66,6 +92,34 @@ pub enum ResultBlock {
         #[serde(default, skip_serializing_if = "is_zero")]
         more: u64,
     },
+    /// Paths, at most [`BLOCK_MAX_ROWS`].
+    Files {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
+        #[serde(default)]
+        items: Vec<FileItem>,
+        /// The number of paths that `items` leaves out.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        more: u64,
+    },
+    /// Items with a status, at most [`BLOCK_MAX_CHECKLIST`].
+    Checklist {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
+        #[serde(default)]
+        items: Vec<CheckItem>,
+    },
+}
+
+/// The mark of a checklist item in text.
+pub fn checklist_mark(status: &str) -> &'static str {
+    match status {
+        "done" => "✓",
+        "doing" => "▸",
+        "blocked" => "!",
+        "failed" => "✗",
+        _ => "·",
+    }
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -110,14 +164,19 @@ impl ResultBlock {
     /// The block's title, when it has one.
     pub fn title(&self) -> Option<&str> {
         let title = match self {
-            Self::Facts { title, .. } | Self::Table { title, .. } => title,
+            Self::Facts { title, .. }
+            | Self::Table { title, .. }
+            | Self::Files { title, .. }
+            | Self::Checklist { title, .. } => title,
         };
         (!title.is_empty()).then_some(title.as_str())
     }
 
     /// The block as text lines, for a client that draws text (the pager, the Agents window):
     /// the title, then one `label: value` line for each fact, or a table with its columns
-    /// aligned (two spaces between them) and `+N more rows` for the rows left out.
+    /// aligned (two spaces between them) and `+N more rows` for the rows left out, or one
+    /// `path:line  (count)` line for each path and `+N more files`, or one `mark text` line
+    /// for each checklist item.
     pub fn text_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         match self {
@@ -166,6 +225,32 @@ impl ResultBlock {
                     lines.push(format!("+{more} more rows"));
                 }
             }
+            ResultBlock::Files { title, items, more } => {
+                if !title.is_empty() {
+                    lines.push(title.clone());
+                }
+                for item in items {
+                    let mut line = item.path.clone();
+                    if let Some(n) = item.line {
+                        line.push_str(&format!(":{n}"));
+                    }
+                    if let Some(count) = item.count {
+                        line.push_str(&format!("  ({count})"));
+                    }
+                    lines.push(line);
+                }
+                if *more > 0 {
+                    lines.push(format!("+{more} more files"));
+                }
+            }
+            ResultBlock::Checklist { title, items } => {
+                if !title.is_empty() {
+                    lines.push(title.clone());
+                }
+                for item in items {
+                    lines.push(format!("{} {}", checklist_mark(&item.status), item.text));
+                }
+            }
         }
         lines
     }
@@ -186,16 +271,28 @@ mod tests {
             {"kind": "table", "title": "Board",
              "columns": [{"name": "Task"}, {"name": "Status"}, {"name": "Tokens", "align": "right"}],
              "rows": [["t1 write the note", "done", "27"], ["t2 check", "failed", "1500"]],
-             "more": 3}
+             "more": 3},
+            {"kind": "files", "title": "4 matches in 2 files", "items": [
+                {"path": "src/a.rs", "line": 3, "count": 3},
+                {"path": "b.rs", "line": 9, "count": 1}
+            ], "more": 1},
+            {"kind": "checklist", "title": "Ship it", "items": [
+                {"text": "write", "status": "done"},
+                {"text": "test", "status": "doing"},
+                {"text": "deploy", "status": "blocked"},
+                {"text": "tell", "status": "new"}
+            ]}
         ]})
     }
 
     #[test]
     fn known_blocks_parse_in_order_and_an_unknown_kind_is_skipped() {
         let blocks = blocks_from_meta(Some(&meta()));
-        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks.len(), 4);
         assert!(matches!(blocks[0], ResultBlock::Facts { .. }));
         assert!(matches!(blocks[1], ResultBlock::Table { more: 3, .. }));
+        assert!(matches!(blocks[2], ResultBlock::Files { more: 1, .. }));
+        assert!(matches!(blocks[3], ResultBlock::Checklist { .. }));
         assert!(blocks_from_meta(None).is_empty());
         assert!(blocks_from_meta(Some(&json!({"pi/blocks": "facts"}))).is_empty());
     }
@@ -216,6 +313,14 @@ mod tests {
                 "t2 check           failed    1500",
                 "+3 more rows",
             ]
+        );
+        assert_eq!(
+            blocks[2].text_lines(),
+            ["4 matches in 2 files", "src/a.rs:3  (3)", "b.rs:9  (1)", "+1 more files"]
+        );
+        assert_eq!(
+            blocks[3].text_lines(),
+            ["Ship it", "✓ write", "▸ test", "! deploy", "· tell"]
         );
     }
 }

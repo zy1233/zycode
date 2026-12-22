@@ -91,7 +91,35 @@ pub struct GoalState {
     pub reminders_sent: u32,
 }
 
+/// The most items of a goal's `checklist` block (`BLOCK_MAX_CHECKLIST` of X15).
+const CHECKLIST_MAX_ITEMS: usize = 30;
+
 impl GoalState {
+    /// The steps as a `checklist` block (X15): the goal as its title, each step with its
+    /// status (`pending` is `todo`, `in_progress` is `doing`). `pi_goal_x` makes the same.
+    pub fn checklist(&self) -> Value {
+        use zycode_tools::blocks::block_cell;
+        let items: Vec<Value> = self
+            .steps
+            .iter()
+            .take(CHECKLIST_MAX_ITEMS)
+            .map(|step| {
+                let status = match step.status.as_str() {
+                    "in_progress" => "doing",
+                    "done" => "done",
+                    "blocked" => "blocked",
+                    _ => "todo",
+                };
+                json!({"text": block_cell(&step.description), "status": status})
+            })
+            .collect();
+        json!({
+            "kind": "checklist",
+            "title": block_cell(self.description.as_deref().unwrap_or_default()),
+            "items": items,
+        })
+    }
+
     pub fn active(&self) -> bool {
         self.description.is_some() && !self.completed
     }
@@ -434,7 +462,8 @@ impl AgentTool for UpdateTool {
             step.description,
             step.status,
             state.format_status()
-        )))
+        ))
+        .with_details(json!({"blocks": [state.checklist()]})))
     }
 }
 
@@ -486,7 +515,8 @@ impl AgentTool for CompleteTool {
         let mut result = text(format!(
             "✅ Goal completed: {}\n\nSummary: {summary}",
             state.description.as_deref().unwrap_or_default()
-        ));
+        ))
+        .with_details(json!({"blocks": [state.checklist()]}));
         // The run ends when this is the only call of the turn (Invariant 3).
         result.terminate = Some(true);
         Ok(result)
@@ -555,7 +585,11 @@ mod tests {
         assert_eq!(goal.turn_end().as_deref(), Some(reminder));
         assert_eq!(goal.turn_end(), None, "at most two reminders");
         // A step that is open again starts the count again.
-        call(&tools[0], json!({"step_index": 0, "status": "blocked"})).unwrap();
+        let blocked = call(&tools[0], json!({"step_index": 0, "status": "blocked"})).unwrap();
+        assert_eq!(
+            blocked.details["blocks"][0]["items"],
+            json!([{"text": "a", "status": "blocked"}])
+        );
         assert_eq!(goal.turn_end(), None);
         call(&tools[0], json!({"step_index": 0, "status": "done"})).unwrap();
         assert_eq!(goal.turn_end().as_deref(), Some(reminder));
@@ -565,6 +599,12 @@ mod tests {
             "✅ Goal completed: Build X\n\nSummary: did it"
         );
         assert_eq!(complete.terminate, Some(true));
+        // X15: the steps as a checklist, as `pi_goal_x` (`test_goal_tools_send_a_checklist`).
+        assert_eq!(
+            complete.details,
+            json!({"blocks": [{"kind": "checklist", "title": "Build X",
+                "items": [{"text": "a", "status": "done"}]}]})
+        );
         assert_eq!(goal.turn_end(), None, "a complete goal is not reminded");
         assert_eq!(
             text_of(&call(&tools[1], json!({"summary": "again"})).unwrap()),

@@ -34,6 +34,36 @@ describe("result blocks (ACP extension X15)", () => {
     ]);
   });
 
+  it("reads files and a checklist, with the same lines as zycode-protocol", () => {
+    const blocks = readBlocks({
+      "pi/blocks": [
+        {
+          kind: "files",
+          title: "4 matches in 2 files",
+          items: [
+            { path: "src/a.rs", line: 3, count: 3 },
+            { path: "b.rs", line: 9, count: 1 },
+            { line: 1 },
+          ],
+          more: 1,
+        },
+        {
+          kind: "checklist",
+          title: "Ship it",
+          items: [
+            { text: "write", status: "done" },
+            { text: "test", status: "doing" },
+            { text: "deploy", status: "blocked" },
+            { text: "tell", status: "new" },
+          ],
+        },
+      ],
+    });
+    const [files, checklist] = blocks ?? [];
+    expect(files && blockTextLines(files)).toEqual(["4 matches in 2 files", "src/a.rs:3  (3)", "b.rs:9  (1)", "+1 more files"]);
+    expect(checklist && blockTextLines(checklist)).toEqual(["Ship it", "✓ write", "▸ test", "! deploy", "· tell"]);
+  });
+
   it("keeps the last blocks when an update has no list", () => {
     expect(readBlocks({ "pi/progress": {} })).toBeUndefined();
     expect(readBlocks(undefined)).toBeUndefined();

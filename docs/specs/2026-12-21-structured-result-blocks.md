@@ -1,6 +1,6 @@
 # Structured result blocks: design
 
-Date: 2026-12-21. Status: **decided** (the owner, 2026-12-22, section 8); steps 2 to 4 built. The first block, the progress card of `task` and `swarm`, is ACP extension X14 (`_meta["pi/progress"]`). `facts` and `table` are ACP extension X15 (`_meta["pi/blocks"]`, 2026-12-22), in both engines, the three frontends and the Agents window (`docs/specs/2026-11-05-acp-extension-registry.md`). Replay (step 5) is built too. The other kinds are not built yet.
+Date: 2026-12-21. Status: **decided** (the owner, 2026-12-22, section 8); steps 2 to 4 built. The first block, the progress card of `task` and `swarm`, is ACP extension X14 (`_meta["pi/progress"]`). `facts` and `table` are ACP extension X15 (`_meta["pi/blocks"]`, 2026-12-22), in both engines, the three frontends and the Agents window (`docs/specs/2026-11-05-acp-extension-registry.md`). Replay (step 5) is built too. On the owner's word (2026-12-22, "这三个我感觉挺实用"), `files` (`grep`, `find`), `checklist` (the steps of a goal) and the `web_search` table are built as well.
 
 Research: the Claude Doc "OpenAI Intelligent UI 调研与 zycode 借鉴" (2026-12-21) compares the three frontends with OpenAI's article "How we built Intelligent UI" and recommends this design as item B.
 
@@ -31,10 +31,10 @@ We do not take the part that is expensive and has risk: the model does not write
 | Kind | Shape | First producers (proposal) | Built |
 |---|---|---|---|
 | `progress` | a summary line and rows: a board of tasks with status and worker (`swarm`), or a step count and the last step (`task`) | `task`, `swarm` | yes (X14) |
-| `table` | columns (name, align) and up to 50 rows of short cells | the final board of `swarm` (task, status, worker, time, tokens); `web_search` results (title, site) | yes for `swarm` (X15) |
+| `table` | columns (name, align) and up to 50 rows of short cells | the final board of `swarm` (task, status, worker, time, tokens); `web_search` results (title, site) | yes (X15) |
 | `facts` | up to 12 label/value pairs | the final result of `task` (tool calls, tokens, cost, time); `advisor` (model, tokens) | yes for `task` (X15) |
-| `checklist` | items with `done`, `doing`, `todo`, `failed` | a plan tool, if one is added (the pager already draws a plan view) | no |
-| `files` | paths with an optional line number and a count | `grep` and `find` (path, number of matches) | no |
+| `checklist` | items with `todo`, `doing`, `done`, `blocked`, `failed` | `goal_update` and `goal_complete` (the steps of the goal of `/goal`); no new tool | yes (X15) |
+| `files` | paths with an optional line number and a count | `grep` (path, first line, number of matches) and `find` (path) | yes (X15) |
 
 `progress` already covers a board. `table` and `facts` give the most value next, because two existing tools (`swarm` at its end, `task` at its end) already have the data in `details`.
 

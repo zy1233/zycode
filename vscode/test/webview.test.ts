@@ -1856,6 +1856,28 @@ describe.skipIf(!chrome || !built)("webview: P0 state restore, streaming tools, 
     });
   });
 
+  it("draws files and a checklist as rows (X15)", () => {
+    const out = run(
+      `${state}
+      state({});
+      const blocks = [
+        { kind: "files", title: "3 matches in 2 files", items: [{ path: "a.rs", line: 1, count: 2 }, { path: "b.rs" }], more: 0 },
+        { kind: "checklist", title: "Goal", items: [{ text: "write", status: "done" }, { text: "ship", status: "blocked" }] },
+      ];
+      host({ type: "toolCall", toolCall: { id: "g1", title: "grep x", kind: "search", status: "completed", blocks, text: "a.rs:1: x" } });
+      const card = document.querySelector(".tool-progress");
+      window.__result = {
+        files: [...card.querySelectorAll(".tool-file")].map((f) => [...f.children].map((c) => c.textContent)),
+        checks: [...card.querySelectorAll(".tool-check")].map((c) => [c.className, c.textContent]),
+      };`,
+    );
+    expect(out).toMatchObject({
+      ok: true,
+      files: [["a.rs", ":1", "2"], ["b.rs"]],
+      checks: [["tool-check tool-check-done", "✓write"], ["tool-check tool-check-blocked", "!ship"]],
+    });
+  });
+
   it("restores draft, chips, and open <details> on initial reset and clears transient state on subsequent resets", () => {
     const preseed = `window.__webviewState = ${JSON.stringify({
       draft: "check @src/app.ts ",

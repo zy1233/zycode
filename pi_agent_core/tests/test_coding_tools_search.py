@@ -23,6 +23,11 @@ def _text(result) -> str:
     return result.content[0]["text"]
 
 
+def _rest(details) -> dict:
+    """The details without the result blocks (X15), which other tests check."""
+    return {k: v for k, v in (details or {}).items() if k != "blocks"}
+
+
 @pytest.fixture
 def tree(tmp_path):
     """Small project tree shared by grep/find tests (LF content, no .gitignore)."""
@@ -69,7 +74,18 @@ async def test_grep_fallback_basic_output_format(tree):
     tool = create_grep_tool(str(tree), use_fallback=True)
     result = await tool.execute("t1", GrepParams(pattern="beta"))
     assert _text(result) == "b.txt:1: alpha beta\nsub/c.py:1: beta gamma"
-    assert result.details is None
+    assert _rest(result.details) == {}
+    # X15: the same block as pi-rust's `grep_files_block`.
+    assert result.details["blocks"] == [
+        {
+            "kind": "files",
+            "title": "2 matches in 2 files",
+            "items": [
+                {"path": "b.txt", "line": 1, "count": 1},
+                {"path": "sub/c.py", "line": 1, "count": 1},
+            ],
+        }
+    ]
 
 
 async def test_grep_fallback_ignore_case(tree):
@@ -102,14 +118,14 @@ async def test_grep_fallback_limit_notice_and_details(tmp_path):
         "f.txt:1: hit\nf.txt:2: hit"
         "\n\n[2 matches limit reached. Use limit=4 for more, or refine pattern]"
     )
-    assert result.details == {"matchLimitReached": 2}
+    assert _rest(result.details) == {"matchLimitReached": 2}
 
 
 async def test_grep_fallback_no_matches(tree):
     tool = create_grep_tool(str(tree), use_fallback=True)
     result = await tool.execute("t1", GrepParams(pattern="zzz_nothing"))
     assert _text(result) == "No matches found"
-    assert result.details is None
+    assert _rest(result.details) == {}
 
 
 async def test_grep_fallback_long_line_truncated_with_notice(tmp_path):
@@ -119,7 +135,7 @@ async def test_grep_fallback_long_line_truncated_with_notice(tmp_path):
     text = _text(result)
     assert "... [truncated]" in text
     assert text.endswith("[Some lines truncated to 500 chars. Use read tool to see full lines]")
-    assert result.details == {"linesTruncated": True}
+    assert _rest(result.details) == {"linesTruncated": True}
 
 
 async def test_grep_fallback_prunes_ignored_dirs_and_binaries(tree):
@@ -172,7 +188,7 @@ async def test_grep_rg_basic_output_format(tree):
     tool = create_grep_tool(str(tree))
     result = await tool.execute("t1", GrepParams(pattern="BETA"))
     assert _text(result) == "a.py:2: BETA"
-    assert result.details is None
+    assert _rest(result.details) == {}
 
 
 @pytest.mark.skipif(not HAS_RG, reason="rg not on PATH")
@@ -194,7 +210,7 @@ async def test_grep_rg_limit_notice(tmp_path):
     assert _text(result).endswith(
         "[2 matches limit reached. Use limit=4 for more, or refine pattern]"
     )
-    assert result.details == {"matchLimitReached": 2}
+    assert _rest(result.details) == {"matchLimitReached": 2}
 
 
 @pytest.mark.skipif(not HAS_RG, reason="rg not on PATH")
@@ -211,7 +227,11 @@ async def test_find_basename_pattern_matches_any_depth(tree):
     tool = create_find_tool(str(tree))
     result = await tool.execute("t1", FindParams(pattern="*.py"))
     assert _text(result) == "a.py\nsub/c.py"
-    assert result.details is None
+    assert _rest(result.details) == {}
+    # X15: the same block as pi-rust's `find`.
+    assert result.details["blocks"] == [
+        {"kind": "files", "title": "2 paths", "items": [{"path": "a.py"}, {"path": "sub/c.py"}]}
+    ]
 
 
 async def test_find_path_pattern_auto_prefixed(tree):
@@ -250,14 +270,14 @@ async def test_find_limit_notice_and_details(tmp_path):
     assert _text(result) == (
         "a.py\nb.py\n\n[2 results limit reached. Use limit=4 for more, or refine pattern]"
     )
-    assert result.details == {"resultLimitReached": 2}
+    assert _rest(result.details) == {"resultLimitReached": 2}
 
 
 async def test_find_no_matches(tree):
     tool = create_find_tool(str(tree))
     result = await tool.execute("t1", FindParams(pattern="*.rs"))
     assert _text(result) == "No files found matching pattern"
-    assert result.details is None
+    assert _rest(result.details) == {}
 
 
 async def test_find_path_not_found(tmp_path):

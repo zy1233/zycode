@@ -165,8 +165,62 @@ impl AgentTool for FindTool {
             ));
             details.insert("resultLimitReached".into(), limit.into());
         }
+        // X15: the paths as a `files` block.
+        let entries: Vec<crate::blocks::FileEntry> = results
+            .iter()
+            .map(|path| crate::blocks::FileEntry {
+                path: path.clone(),
+                line: None,
+                count: None,
+            })
+            .collect();
+        let title = crate::blocks::counted(results.len(), "path", "paths");
+        details.insert(
+            "blocks".into(),
+            json!([crate::blocks::files_block(&title, &entries)]),
+        );
         Ok(finish_listing(results, notices, details, None))
     }
+}
+
+/// The `files` block of a `grep` (X15): each file in the order of its first match, with that
+/// line and its number of matches. Paths as in the text rows.
+fn grep_files_block(matches: &[Match], root: &Path, is_dir: bool) -> Value {
+    let mut entries: Vec<crate::blocks::FileEntry> = Vec::new();
+    let mut index: HashMap<PathBuf, usize> = HashMap::new();
+    for m in matches {
+        if let Some(&i) = index.get(&m.file) {
+            if let Some(count) = entries[i].count.as_mut() {
+                *count += 1;
+            }
+            continue;
+        }
+        index.insert(m.file.clone(), entries.len());
+        entries.push(crate::blocks::FileEntry {
+            path: grep_path(&m.file, root, is_dir),
+            line: Some(m.line_number as u64),
+            count: Some(1),
+        });
+    }
+    let title = format!(
+        "{} in {}",
+        crate::blocks::counted(matches.len(), "match", "matches"),
+        crate::blocks::counted(entries.len(), "file", "files")
+    );
+    crate::blocks::files_block(&title, &entries)
+}
+
+/// The path of a match as `grep` shows it: relative to a searched folder, else the file name.
+fn grep_path(file: &Path, root: &Path, is_dir: bool) -> String {
+    if is_dir && let Ok(rel) = file.strip_prefix(root) {
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        if !rel.is_empty() && !rel.starts_with("..") {
+            return rel;
+        }
+    }
+    file.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| relative_slash(file, root))
 }
 
 fn format_matches(
@@ -178,17 +232,7 @@ fn format_matches(
     let mut truncated_any = false;
     let mut out = Vec::new();
     let mut cache: HashMap<PathBuf, Vec<String>> = HashMap::new();
-    let format_path = |file: &Path| -> String {
-        if is_dir && let Ok(rel) = file.strip_prefix(root) {
-            let rel = rel.to_string_lossy().replace('\\', "/");
-            if !rel.is_empty() && !rel.starts_with("..") {
-                return rel;
-            }
-        }
-        file.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| relative_slash(file, root))
-    };
+    let format_path = |file: &Path| grep_path(file, root, is_dir);
     for m in matches {
         let rel = format_path(&m.file);
         if context == 0
@@ -323,6 +367,10 @@ impl AgentTool for GrepTool {
                 "linesTruncated",
             )
         });
+        details.insert(
+            "blocks".into(),
+            json!([grep_files_block(&matches, &root, is_dir)]),
+        );
         let result = finish_listing(rows, notices, details, last);
         Ok(result)
     }
@@ -403,6 +451,65 @@ mod tests {
         assert_eq!(
             r.content[0].as_text(),
             Some("a.txt-1- one\na.txt:2: two needle\na.txt-3- three\na.txt-4- ")
+        );
+    }
+
+    /// X15: `grep` and `find` put a `files` block in `details`, as `pi-python`
+    /// (`test_grep_fallback_basic_output_format`, `test_find_basename_pattern_matches_any_depth`).
+    #[tokio::test]
+    async fn grep_and_find_send_a_files_block() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(
+            dir.path().join("a.txt"),
+            "needle
+x
+needle
+",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("sub/b.txt"),
+            "y needle
+",
+        )
+        .unwrap();
+        let noop: UpdateSink = std::sync::Arc::new(|_| {});
+        let grep = GrepTool {
+            cwd: dir.path().to_path_buf(),
+        };
+        let r = grep
+            .execute(
+                "x",
+                json!({"pattern": "needle"}),
+                CancellationToken::new(),
+                noop.clone(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r.details["blocks"],
+            json!([{"kind": "files", "title": "3 matches in 2 files", "items": [
+                {"path": "a.txt", "line": 1, "count": 2},
+                {"path": "sub/b.txt", "line": 1, "count": 1}
+            ]}])
+        );
+        let find = FindTool {
+            cwd: dir.path().to_path_buf(),
+        };
+        let r = find
+            .execute(
+                "x",
+                json!({"pattern": "*.txt"}),
+                CancellationToken::new(),
+                noop,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            r.details["blocks"],
+            json!([{"kind": "files", "title": "2 paths",
+                "items": [{"path": "a.txt"}, {"path": "sub/b.txt"}]}])
         );
     }
 }

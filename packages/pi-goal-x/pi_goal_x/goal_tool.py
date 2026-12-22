@@ -85,6 +85,7 @@ def _make_goal_update_execute(state: GoalState, on_change: Callable[[], None] | 
                     ),
                 }
             ],
+            details={"blocks": [state.checklist()]},
         )
 
     return goal_update_execute
@@ -129,6 +130,7 @@ def _make_goal_complete_execute(state: GoalState, on_change: Callable[[], None] 
                     "text": f"✅ Goal completed: {state.description}\n\nSummary: {params.summary}",
                 }
             ],
+            details={"blocks": [state.checklist()]},
             terminate=True,
         )
 

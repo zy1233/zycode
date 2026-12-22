@@ -58,7 +58,14 @@ export type ResultBlock =
       columns?: { name: string; align?: string | null }[];
       rows?: string[][];
       more?: number;
-    };
+    }
+  | {
+      kind: "files";
+      title?: string;
+      items?: { path: string; line?: number | null; count?: number | null }[];
+      more?: number;
+    }
+  | { kind: "checklist"; title?: string; items?: { text: string; status?: string }[] };
 
 export interface ToolCallRecord {
   tool_call_id: string;

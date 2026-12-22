@@ -17,6 +17,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from pi_agent_core.coding_tools._base import CodingTool, raise_if_aborted
+from pi_agent_core.coding_tools.blocks import FileEntry, counted, files_block
 from pi_agent_core.coding_tools.path_utils import (
     DEFAULT_IGNORE_DIRS,
     compile_glob,
@@ -121,8 +122,14 @@ def create_find_tool(cwd: str) -> AgentTool:
             details["truncation"] = truncation.to_dict()
         if notices:
             output += "\n\n[" + ". ".join(notices) + "]"
+        # X15: the paths as a ``files`` block.
+        details["blocks"] = [
+            files_block(
+                counted(len(results), "path", "paths"), [FileEntry(path=r) for r in results]
+            )
+        ]
 
-        return AgentToolResult(content=[{"type": "text", "text": output}], details=details or None)
+        return AgentToolResult(content=[{"type": "text", "text": output}], details=details)
 
     return CodingTool(
         name="find",

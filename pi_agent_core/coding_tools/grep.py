@@ -22,6 +22,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from pi_agent_core.coding_tools._base import CodingTool, raise_if_aborted
+from pi_agent_core.coding_tools.blocks import FileEntry, counted, files_block
 from pi_agent_core.coding_tools.path_utils import (
     DEFAULT_IGNORE_DIRS,
     compile_glob,
@@ -223,6 +224,39 @@ def _search_fallback(
 # --- shared output formatting ---
 
 
+def _format_path(file_path: str, search_path: str, is_directory: bool) -> str:
+    """The path of a match as ``grep`` shows it: relative to a searched folder, else the name."""
+    if is_directory:
+        relative = os.path.relpath(file_path, search_path)
+        if relative not in ("", ".") and not relative.startswith(".."):
+            return relative.replace(os.sep, "/").replace("\\", "/")
+    return os.path.basename(file_path)
+
+
+def _files_block(matches: list[_Match], search_path: str, is_directory: bool) -> dict[str, Any]:
+    """The ``files`` block of a ``grep`` (X15): each file in the order of its first match, with
+    that line and its number of matches. ``pi-rust`` makes the same block."""
+    entries: list[FileEntry] = []
+    index: dict[str, int] = {}
+    for match in matches:
+        i = index.get(match.file_path)
+        if i is not None:
+            entries[i].count = (entries[i].count or 0) + 1
+            continue
+        index[match.file_path] = len(entries)
+        entries.append(
+            FileEntry(
+                path=_format_path(match.file_path, search_path, is_directory),
+                line=match.line_number,
+                count=1,
+            )
+        )
+    title = (
+        f"{counted(len(matches), 'match', 'matches')} in {counted(len(entries), 'file', 'files')}"
+    )
+    return files_block(title, entries)
+
+
 def _format_matches(
     matches: list[_Match],
     search_path: str,
@@ -235,11 +269,7 @@ def _format_matches(
     file_cache: dict[str, list[str]] = {}
 
     def format_path(file_path: str) -> str:
-        if is_directory:
-            relative = os.path.relpath(file_path, search_path)
-            if relative not in ("", ".") and not relative.startswith(".."):
-                return relative.replace(os.sep, "/").replace("\\", "/")
-        return os.path.basename(file_path)
+        return _format_path(file_path, search_path, is_directory)
 
     def get_file_lines(file_path: str) -> list[str]:
         lines = file_cache.get(file_path)
@@ -357,8 +387,9 @@ def create_grep_tool(cwd: str, *, use_fallback: bool = False) -> AgentTool:
             details["linesTruncated"] = True
         if notices:
             output += "\n\n[" + ". ".join(notices) + "]"
+        details["blocks"] = [_files_block(matches, search_path, is_directory)]
 
-        return AgentToolResult(content=[{"type": "text", "text": output}], details=details or None)
+        return AgentToolResult(content=[{"type": "text", "text": output}], details=details)
 
     return CodingTool(
         name="grep",

@@ -668,7 +668,35 @@
       "text": "Search results for: a b&c\n\n1. Result 1\n   https://example.com\n   Snippet 1\n\n2. No snippet\n   https://example.org\n\n3. None\n   https://example.net\n",
       "details": {
         "provider": "brave",
-        "resultCount": 3
+        "resultCount": 3,
+        "blocks": [
+          {
+            "kind": "table",
+            "title": "Search results",
+            "columns": [
+              {
+                "name": "Title"
+              },
+              {
+                "name": "Site"
+              }
+            ],
+            "rows": [
+              [
+                "Result 1",
+                "example.com"
+              ],
+              [
+                "No snippet",
+                "example.org"
+              ],
+              [
+                "None",
+                "example.net"
+              ]
+            ]
+          }
+        ]
       }
     },
     {
@@ -693,7 +721,31 @@
       "text": "Search results for: q\n\n1. T\n   https://t.example\n   C\n\n2. True\n   7\n",
       "details": {
         "provider": "tavily",
-        "resultCount": 2
+        "resultCount": 2,
+        "blocks": [
+          {
+            "kind": "table",
+            "title": "Search results",
+            "columns": [
+              {
+                "name": "Title"
+              },
+              {
+                "name": "Site"
+              }
+            ],
+            "rows": [
+              [
+                "T",
+                "t.example"
+              ],
+              [
+                "True",
+                "7"
+              ]
+            ]
+          }
+        ]
       }
     },
     {

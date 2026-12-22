@@ -45,7 +45,7 @@ import {
 } from "../core/protocol.js";
 import { autoModeNoticeTitle, describeContext, folderName, formatCost, formatDuration } from "../core/status-row.js";
 import { throttle, type Scheduler, type Throttled } from "../core/throttle.js";
-import type { ResultBlockView } from "../core/tool-blocks.js";
+import { checklistMark, type ResultBlockView } from "../core/tool-blocks.js";
 import { progressRows, progressSummary } from "../core/tool-progress.js";
 import { copyButton, el, highlightedText, renderBlocks } from "./dom.js";
 
@@ -1231,7 +1231,7 @@ function setAgentText(id: string, text: string, thought: string): void {
 /**
  * Draws the card of a sub-agent tool (`task`, `swarm`; ACP extension X14) under the title: one
  * summary line, then the task rows of a swarm or the last step of a task. When the call has result
- * blocks (X15), they show in place of the card: facts as label/value rows, a table as a `<table>`.
+ * blocks (X15), they show in place of the card (see `resultBlockElement`).
  * Text only, through `textContent`. A call with neither has no element.
  */
 function drawToolProgress(entry: ToolEntry): void {
@@ -1256,7 +1256,9 @@ function drawToolProgress(entry: ToolEntry): void {
   if (!entry.progressEl.isConnected) entry.headerLine.after(entry.progressEl);
 }
 
-/** One result block (X15) as elements, with `textContent` only. */
+/** One result block (X15) as elements, with `textContent` only: facts as label/value rows, a
+ * table as a `<table>`, files as path rows with the line and the count, a checklist as marked
+ * rows. */
 function resultBlockElement(block: ResultBlockView): HTMLElement {
   const box = el("div", { class: `tool-block tool-block-${block.kind}` });
   if (block.title !== "") box.append(el("div", { class: "tool-progress-summary", text: block.title }));
@@ -1268,6 +1270,29 @@ function resultBlockElement(block: ResultBlockView): HTMLElement {
           { class: "tool-fact" },
           el("span", { class: "tool-fact-label", text: item.label }),
           el("span", { class: "tool-fact-value", text: item.value }),
+        ),
+      );
+    }
+    return box;
+  }
+  if (block.kind === "files") {
+    for (const item of block.items) {
+      const row = el("div", { class: "tool-file" }, el("span", { class: "tool-file-path", text: item.path }));
+      if (item.line !== undefined) row.append(el("span", { class: "tool-file-line", text: `:${item.line}` }));
+      if (item.count !== undefined) row.append(el("span", { class: "tool-file-count", text: String(item.count) }));
+      box.append(row);
+    }
+    if (block.more > 0) box.append(el("div", { class: "tool-progress-row", text: `+${block.more} more files` }));
+    return box;
+  }
+  if (block.kind === "checklist") {
+    for (const item of block.items) {
+      box.append(
+        el(
+          "div",
+          { class: `tool-check tool-check-${item.status || "todo"}` },
+          el("span", { class: "tool-check-mark", text: checklistMark(item.status) }),
+          el("span", { class: "tool-check-text", text: item.text }),
         ),
       );
     }
