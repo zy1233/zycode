@@ -103,8 +103,8 @@
 
 ```bash
 # 方式一：完整独立包（内置 zypi 与 zycode-agent，无需安装 Python）
-# 以下为 Linux x86_64 示例；其他平台为 zycode-linux-aarch64-1.8.0.tar.gz 与 zycode-darwin-aarch64-1.8.0.tar.gz。
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.8.0/zycode-linux-x86_64-1.8.0.tar.gz
+# 以下为 Linux x86_64 示例；其他平台为 zycode-linux-aarch64-1.9.0.tar.gz 与 zycode-darwin-aarch64-1.9.0.tar.gz。
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.9.0/zycode-linux-x86_64-1.9.0.tar.gz
 sudo mkdir -p /usr/local/lib/zycode
 sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
 sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
@@ -114,7 +114,7 @@ zypi --setup
 zypi
 ```
 
-独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.8.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。自 1.6.0 起，独立包还包含 `pi-rust`，交互式 `zypi` 默认运行它；自 1.7.0 起，`zypi` 在自己的进程内运行它，只有设了 `ZYCODE_AGENT_TRANSPORT=acp` 才启动 `pi-rust` 程序；`zypi -p` 与 `zypi --setup` 仍运行 `zycode-agent`。
+独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.9.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。自 1.6.0 起，独立包还包含 `pi-rust`，交互式 `zypi` 默认运行它；自 1.7.0 起，`zypi` 在自己的进程内运行它，只有设了 `ZYCODE_AGENT_TRANSPORT=acp` 才启动 `pi-rust` 程序；`zypi -p` 与 `zypi --setup` 仍运行 `zycode-agent`。
 
 ```bash
 # 方式二：单独使用 zypi 二进制 + pip 安装的 Python 智能体
@@ -266,7 +266,7 @@ cd vscode && npm run check
 
 ## 路线图
 
-核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.8.0` 稳定版，VS Code 扩展 `1.26.0`（内置 agent 与 daemon `1.8.0`）已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
+核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.9.0` 稳定版，VS Code 扩展 `1.28.0`（内置 agent 与 daemon `1.9.0`）已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
 
 完整计划见 [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md)。所有步骤都没有时间表。在第 2 阶段的对比结论出来之前，Python 版 agent 持续维护。
 

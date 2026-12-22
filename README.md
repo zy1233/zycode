@@ -101,8 +101,8 @@ Download the standalone bundle (contains both `zypi` and `zycode-agent`; no Pyth
 
 ```bash
 # Option 1: Standalone bundle (zypi + zycode-agent; no Python required)
-# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.8.0.tar.gz, zycode-darwin-aarch64-1.8.0.tar.gz.
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.8.0/zycode-linux-x86_64-1.8.0.tar.gz
+# Linux x86_64 shown. Other targets: zycode-linux-aarch64-1.9.0.tar.gz, zycode-darwin-aarch64-1.9.0.tar.gz.
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.9.0/zycode-linux-x86_64-1.9.0.tar.gz
 sudo mkdir -p /usr/local/lib/zycode
 sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
 sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
@@ -112,7 +112,7 @@ zypi --setup
 zypi
 ```
 
-The bundle file name holds the version, so the URL names the tag (`v1.8.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first). From 1.6.0, the bundle also has `pi-rust`, which an interactive `zypi` runs by default; from 1.7.0, `zypi` runs it in its own process and starts the `pi-rust` program only with `ZYCODE_AGENT_TRANSPORT=acp`. `zypi -p` and `zypi --setup` still run `zycode-agent`.
+The bundle file name holds the version, so the URL names the tag (`v1.9.0`), not `latest`. From 1.4.0, `zycode-agent` is a one-folder build and needs `_internal/` next to it (`zypi` follows the symlink to find `zycode-agent`; remove any older `/usr/local/bin/zycode-agent` first). From 1.6.0, the bundle also has `pi-rust`, which an interactive `zypi` runs by default; from 1.7.0, `zypi` runs it in its own process and starts the `pi-rust` program only with `ZYCODE_AGENT_TRANSPORT=acp`. `zypi -p` and `zypi --setup` still run `zycode-agent`.
 
 ```bash
 # Option 2: zypi binary alone with the Python pip package
@@ -264,7 +264,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 
 ## Roadmap
 
-Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.8.0`, and the VS Code extension `1.26.0` (with agent and daemon `1.8.0`) is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
+Core runtime, `AgentHarness`, coding tools, ACP CLI, `zypi` TUI, and extension packages are released at `1.9.0`, and the VS Code extension `1.28.0` (with agent and daemon `1.9.0`) is stable on VS Code Marketplace and Open VSX (see [`CHANGELOG.md`](CHANGELOG.md) and [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md) for the full history).
 
 The plan is in [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md) (in Chinese). No step has a date. The Python agent stays maintained until the Phase 2 comparison decides what comes next.
 
