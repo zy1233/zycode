@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **`zypi attach`: a question that another client answered stayed on the screen (`pi-pager`)**: when the desktop app or another `zypi` answers an approval, `zypi` now closes its question, shows a short message and gives back the draft that the question put aside. A question that is gone after a reconnect (a daemon that started again) closes too. **Known limit:** a key that the user presses at the moment when a question closes reaches the next question, or the prompt. Phase 4, step A4.
+- **`zypi attach`: a question that another client answered stayed on the screen (`pi-pager`)**: when the desktop app or another `zypi` answers an approval, `zypi` now closes its question, shows a short message and gives back the draft that the question put aside. A question that is gone after a reconnect (a daemon that started again) closes too. Checked on Linux with real programs and both engines (`scripts/tui_pty/attach_probe.py`): 1.9.0 fails the check, this version passes. **Known limit:** a key that the user presses at the moment when a question closes reaches the next question, or the prompt. Phase 4, step A4.
 
 - **`zypi attach` did not find the `zycode-daemon` next to the target of a symbolic link to `zypi` (`pi-pager`)**: the install guide makes such a link, and on macOS the path of the running program can be that of the link. `zypi attach` now follows the link, as `zypi` does for `zycode-agent` and `pi-rust`. Not tested on macOS by hand.
 
