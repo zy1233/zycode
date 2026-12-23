@@ -257,6 +257,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 | [**ACP CLI package**](packages/pi-agent-cli/README.md) | `pi-agent-cli-lc` entry points, headless flags, config, and setup |
 | [**Core runtime & coding tools**](pi_agent_core/README.md) | `pi-agent-core-lc`: agent loop, LangChain adapter, structured output, guardrails, coding tools, events, pi concept mapping |
 | [**AgentHarness runtime**](packages/pi-agent-harness/README.md) | `pi-agent-harness-lc`: sessions, compaction, custom messages, skills, `LocalExecutionEnv` |
+| [**PDD Kit**](docs/PDD-KIT.md) | Plan, write and prove code with PDD Kit: install, `agent.toml`, Plan mode, reviewer sub-agents, limits |
 | [**DeepSeek Harness guide**](docs/DEEPSEEK-HARNESS.md) | Running zycode in DeepSeek Harness (subagent and community ACP adapter) |
 | [Windows notes](docs/WINDOWS.md) | Windows setup, WSL2 TUI build, spawn/config notes |
 | [Benchmark report](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30-task evaluation & Pi comparison |

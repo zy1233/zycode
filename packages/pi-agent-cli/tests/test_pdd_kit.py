@@ -124,6 +124,19 @@ def test_the_mcp_server_is_on_and_pldb_off_unless_set(tmp_path: Path):
 
 
 @unix_only
+def test_the_agent_toml_of_the_pdd_kit_page_reads_with_no_note(tmp_path: Path):
+    """``docs/PDD-KIT.md`` gives one ``agent.toml``; pi-rust's ``multi_agent.rs`` reads it too."""
+    page = (Path(__file__).resolve().parents[3] / "docs" / "PDD-KIT.md").read_text(encoding="utf-8")
+    toml = page.split("```toml\n")[1].split("\n```")[0]
+    (tmp_path / "agent.toml").write_text(toml, encoding="utf-8")
+    config = load_config(tmp_path, environ={})
+    assert config.auto.notes == ()
+    assert len(config.skills_dirs) == 3
+    assert len(config.disabled_skills) == 14
+    assert config.pdd_kit.enabled and config.pdd_kit.mcp and not config.pdd_kit.pldb
+    assert config.auto.bash_timeout_seconds == 1200.0
+
+
 def test_the_session_gets_pdd_kit_mcp_and_pldb_when_asked(tmp_path: Path):
     program = tmp_path / "pdd-kit"
     program.write_text("", encoding="utf-8")
