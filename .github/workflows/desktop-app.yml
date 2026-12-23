@@ -125,7 +125,10 @@ jobs:
     name: ${{ matrix.os }} (${{ matrix.target }})
     # A manual run with sync_r2_tag only copies an existing release to R2 (job sync-r2).
     if: github.event_name != 'workflow_dispatch' || github.event.inputs.sync_r2_tag == ''
-    runs-on: ${{ matrix.os }}
+    # The repository variable MAC_ARM64_RUNNER can move the macOS app to a self-hosted runner, only for
+    # a pull request from a branch of this repository (see `platform-tests` in agent-binaries.yml).
+    # A release calls this workflow for a tag or by hand, so it always builds on a GitHub runner.
+    runs-on: ${{ (matrix.target == 'macos' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.MAC_ARM64_RUNNER) || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
