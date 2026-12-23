@@ -20,6 +20,13 @@ jobs:
     runs-on: [self-hosted, zycode-vm-test]
     timeout-minutes: 30
     steps:
+      # The VM sends HTTPS through a proxy. Print the names of the proxy and certificate settings
+      # (no values) and who signed the certificate of pypi.org, to see a certificate problem at once.
+      - name: Proxy and certificates of the VM
+        shell: bash
+        run: |
+          env | cut -d= -f1 | grep -iE '^(https?_proxy|no_proxy|pip_cert|ssl_cert_file|requests_ca_bundle|node_extra_ca_certs)$' || true
+          curl -sv -o /dev/null https://pypi.org/simple/pip/ 2>&1 | grep -iE 'issuer|SSL certificate' || true
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
         with:
