@@ -425,9 +425,14 @@ async def test_the_budget_of_a_decision_includes_the_time_of_the_model_step(
     world: _World,
 ) -> None:
     _, with_model, _ = _session(world, Script(), auto=AutoConfig(timeout_seconds=30.0))
+    _, by_default, _ = _session(world, Script(), auto=AutoConfig())
+    _, long, _ = _session(world, Script(), auto=AutoConfig(timeout_seconds=60.0))
     _, rules_only, _ = _session(world, Script(), auto=AutoConfig(classifier="rules"))
 
     assert with_model._decision_budget() == 20.0 + 30.0
+    # A model that thinks has 30 seconds when the file names no time.
+    assert by_default._decision_budget() == 20.0 + 30.0
+    assert long._decision_budget() == 20.0 + 60.0
     assert rules_only._decision_budget() == 20.0
 
 

@@ -218,6 +218,9 @@ pub struct AutoConfig {
     pub model: String,
     /// The seconds that the model has to answer.
     pub timeout_seconds: f64,
+    /// The same for a model that thinks before it answers. It is no key of the file: a
+    /// `timeout_seconds` in the file sets both.
+    pub thinking_timeout_seconds: f64,
     /// Folders that count like the project folder.
     pub extra_roots: Vec<String>,
     /// Globs that always ask, on top of the built-in list.
@@ -233,6 +236,7 @@ impl Default for AutoConfig {
             classifier: AutoClassifier::Model,
             model: String::new(),
             timeout_seconds: zycode_safety::classifier::DEFAULT_TIMEOUT_SECONDS,
+            thinking_timeout_seconds: zycode_safety::classifier::DEFAULT_THINKING_TIMEOUT_SECONDS,
             extra_roots: Vec::new(),
             protected: Vec::new(),
             bash_timeout_seconds: DEFAULT_AUTO_BASH_TIMEOUT_SECONDS,
@@ -324,6 +328,7 @@ fn read_auto(value: Option<&Toml>, notes: &mut Vec<String>) -> AutoConfig {
         match toml_number(raw) {
             Some(seconds) if seconds > 0.0 && seconds <= MAX_TIMEOUT_SECONDS => {
                 config.timeout_seconds = seconds;
+                config.thinking_timeout_seconds = seconds;
             }
             _ => notes.push(format!(
                 "timeout_seconds in [auto] must be a number above 0 and not above {}. Auto uses {} seconds.",
@@ -1860,6 +1865,7 @@ tokenizer = "llama"
         assert_eq!(auto.classifier, AutoClassifier::Rules);
         assert_eq!(auto.model, "judge");
         assert_eq!(auto.timeout_seconds, 30.0);
+        assert_eq!(auto.thinking_timeout_seconds, 30.0);
         assert_eq!(auto.extra_roots, ["/srv/data"]);
         assert_eq!(auto.protected, ["*.pem"]);
         assert_eq!(auto.bash_timeout_seconds, 60.5);

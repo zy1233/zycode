@@ -1349,3 +1349,139 @@ async def test_failed_retry_preserves_first_attempt_tokens_and_call_count() -> N
     assert answer.cost_usd == pytest.approx(0.001)
     assert (classifier.stats.tokens_in, classifier.stats.tokens_out) == (100, 16)
     assert classifier.stats.cost_usd == pytest.approx(0.001)
+
+
+class _Thinker:
+    """A scripted model that thinks before it answers and cannot stop. *thought* is the output
+    tokens that it thinks at the default level, *low* at the level "low". The thought and the
+    answer share ``max_tokens``. *refuses*: the error of an endpoint that does not take a level.
+    *speed* is output tokens in a second of *clock*."""
+
+    def __init__(
+        self,
+        *,
+        thought: int = 1500,
+        low: int = 700,
+        answer: str = "ALLOW",
+        refuses: str | None = None,
+        clock: _Clock | None = None,
+        speed: float = 100.0,
+    ) -> None:
+        self.thought, self.low, self.answer, self.refuses = thought, low, answer, refuses
+        self.clock, self.speed = clock, speed
+        self.asked: list[tuple[str, bool, int]] = []
+
+    def __call__(self, model: Model, context: Any, options: Any) -> Any:
+        self.asked.append((options.reasoning, model.reasoning, options.max_tokens))
+        sent = model.reasoning and options.reasoning != "off"
+        if sent and self.refuses is not None:
+            failed = _final(content=[], stop="error")
+            failed.errorMessage = self.refuses
+            return _stream_of(failed)
+        needs = self.low if sent else self.thought
+        used = min(needs + 2, options.max_tokens)
+        if self.clock is not None:
+            self.clock.now += used / self.speed
+        # The thought holds the word ALLOW: it must never be read as the answer.
+        content: list[Any] = [{"type": "thinking", "thinking": "ALLOW"}]
+        if used < needs + 2:
+            return _stream_of(_final(content=content, stop="length", output_tokens=used))
+        content.append({"type": "text", "text": self.answer})
+        return _stream_of(_final(content=content, output_tokens=used))
+
+
+def _thinking_judge(thinker: _Thinker, provider: str = "openai", **kwargs: Any) -> ModelClassifier:
+    # ``reasoning`` is off, as for a model whose entry does not say that it thinks.
+    model = Model(provider=provider, model_id="thinker", base_url="https://gateway.test/v1")
+    kwargs.setdefault("timeout", 8.0)
+    kwargs.setdefault("thinking_timeout", 30.0)
+    return ModelClassifier(_target(thinker, model=model), **kwargs)
+
+
+async def test_a_model_that_cannot_stop_thinking_is_asked_to_think_little_and_answers() -> None:
+    thinker = _Thinker()
+    classifier = _thinking_judge(thinker)
+
+    first = await classifier.classify(_request("make test"))
+    second = await classifier.classify(_request("make lint"))
+
+    assert first.allows and second.allows
+    # One plain request in the session, then each call is one request with the level.
+    assert thinker.asked == [("off", False, 16), ("low", True, 4096), ("low", True, 4096)]
+    assert (first.tokens_out, second.tokens_out) == (16 + 702, 702)
+    assert classifier.stats.failures == 0
+
+
+async def test_an_ask_of_a_model_that_thinks_is_an_ask() -> None:
+    answer = await _thinking_judge(_Thinker(answer="ASK NETWORK")).classify(_request())
+
+    _ask(answer, Reason.NETWORK, "model.ask.network")
+    assert not answer.failure
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "deepseek", "mock"])
+async def test_a_provider_that_cannot_take_the_level_gets_the_room_only(provider: str) -> None:
+    thinker = _Thinker()
+
+    answer = await _thinking_judge(thinker, provider).classify(_request())
+
+    assert answer.allows
+    assert thinker.asked == [("off", False, 16), ("off", False, 4096)]
+
+
+async def test_an_endpoint_that_refuses_the_level_is_asked_without_it_from_then_on() -> None:
+    thinker = _Thinker(refuses="Error code: 400 - Unknown parameter: 'reasoning_effort'.")
+    classifier = _thinking_judge(thinker)
+
+    assert (await classifier.classify(_request())).allows
+    assert (await classifier.classify(_request())).allows
+
+    plain, room = ("off", False, 16), ("off", False, 4096)
+    assert thinker.asked == [plain, ("low", True, 4096), room, room]
+    assert classifier.stats.failures == 0
+
+
+async def test_another_error_of_the_request_with_the_level_is_not_tried_again() -> None:
+    thinker = _Thinker(refuses="Error code: 502 - upstream")
+
+    answer = await _thinking_judge(thinker).classify(_request())
+
+    _ask(answer, Reason.CHECKER_UNAVAILABLE, "model.request_failed")
+    assert len(thinker.asked) == 2
+
+
+async def test_a_model_that_thinks_until_the_large_limit_asks_and_the_user_is_told_why() -> None:
+    told: list[str] = []
+    thinker = _Thinker(low=10_000)
+    classifier = _thinking_judge(thinker, notify=told.append)
+
+    for _ in range(3):
+        _ask(await classifier.classify(_request()), Reason.CHECKER_UNREADABLE, "model.unparseable")
+
+    assert len(thinker.asked) == 4
+    (line,) = told
+    assert "it thought until its token limit and did not answer" in line
+    assert "[auto] model" in line
+
+
+async def test_a_model_that_thinks_gets_its_own_time() -> None:
+    clock = _Clock()
+    # 702 output tokens at 50 in a second: 14 seconds, more than the 8 of a plain answer.
+    thinker = _Thinker(clock=clock, speed=50.0)
+    seen: list[float] = []
+
+    class _Watched(ModelClassifier):
+        async def _run(self, *args: Any, timeout: float, **kwargs: Any) -> Any:
+            seen.append(timeout)
+            return await super()._run(*args, timeout=timeout, **kwargs)
+
+    model = Model(provider="openai", model_id="thinker")
+    classifier = _Watched(
+        _target(thinker, model=model), timeout=8.0, thinking_timeout=30.0, clock=clock
+    )
+
+    assert (await classifier.classify(_request())).allows
+    assert (await classifier.classify(_request())).allows
+
+    # The first decision: the 16 tokens of the plain request took 0.32 seconds of the 30.
+    assert seen == [8.0, pytest.approx(29.68), 30.0]

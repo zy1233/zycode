@@ -288,6 +288,7 @@ def test_without_an_auto_table_the_defaults_are_used(tmp_path: Path):
     assert config.auto.classifier == "model"
     assert config.auto.model == ""
     assert config.auto.timeout_seconds == DEFAULT_AUTO_MODEL_TIMEOUT_SECONDS == 8.0
+    assert config.auto.thinking_timeout_seconds == 30.0
     assert config.auto.bash_timeout_seconds == DEFAULT_AUTO_BASH_TIMEOUT_SECONDS == 300.0
     assert config.auto.bash_max_output_mb == DEFAULT_AUTO_BASH_MAX_OUTPUT_MB == 64
     assert config.auto.notes == ()
@@ -316,6 +317,7 @@ id = "judge-small"
         classifier="rules",
         model="judge-small",
         timeout_seconds=3.5,
+        thinking_timeout_seconds=3.5,
         extra_roots=("/srv/shared", "/data/work"),
         protected=("secrets/*", "*.pem"),
         bash_timeout_seconds=90.0,
@@ -453,6 +455,7 @@ def test_the_time_for_the_model_step_is_read(tmp_path: Path, value: str):
     config = _load(tmp_path, f"[auto]\ntimeout_seconds = {value}\n")
 
     assert config.auto.timeout_seconds == float(value)
+    assert config.auto.thinking_timeout_seconds == float(value)
     assert config.auto.notes == ()
 
 
@@ -465,6 +468,7 @@ def test_a_time_for_the_model_step_that_cannot_be_used_is_dropped_with_a_note(
     config = _load(tmp_path, f"[auto]\ntimeout_seconds = {value}\n")
 
     assert config.auto.timeout_seconds == DEFAULT_AUTO_MODEL_TIMEOUT_SECONDS
+    assert config.auto.thinking_timeout_seconds == 30.0
     (note,) = config.auto.notes
     assert "timeout_seconds in [auto]" in note
     assert "not above 120" in note

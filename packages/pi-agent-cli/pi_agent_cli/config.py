@@ -204,6 +204,8 @@ DEFAULT_AUTO_BASH_MAX_OUTPUT_MB = 64
 # The model step (``[auto] timeout_seconds``): the seconds that one question to the model may
 # take. A model that does not answer in this time is an ASK.
 DEFAULT_AUTO_MODEL_TIMEOUT_SECONDS = 8.0
+# The same for a model that thinks before it answers, when ``timeout_seconds`` is not set.
+DEFAULT_AUTO_THINKING_TIMEOUT_SECONDS = 30.0
 MAX_AUTO_MODEL_TIMEOUT_SECONDS = 120.0
 
 
@@ -216,7 +218,9 @@ class AutoConfig:
     ``"rules"``: with ``"model"`` a ``bash`` command that the rules cannot prove is judged by a
     model; with ``"rules"`` no model is called and such a command asks. ``model`` is the ``id`` of
     the ``[model]`` or ``[[models]]`` entry that judges (empty: the model of the session) and
-    ``timeout_seconds`` is the time that it has to answer. ``extra_roots`` are folders that count
+    ``timeout_seconds`` is the time that it has to answer. ``thinking_timeout_seconds`` is that
+    time for a model that thinks before it answers; it is no key of the file: a
+    ``timeout_seconds`` in the file sets both. ``extra_roots`` are folders that count
     like the project folder; ``protected`` are globs that always ask, on top of the built-in
     list. A folder that is not absolute is kept as it is, so that Auto can see it is wrong and
     ask about every call. ``notes`` are values of ``agent.toml`` that were read and not used
@@ -228,6 +232,7 @@ class AutoConfig:
     classifier: AutoClassifier = "model"
     model: str = ""
     timeout_seconds: float = DEFAULT_AUTO_MODEL_TIMEOUT_SECONDS
+    thinking_timeout_seconds: float = DEFAULT_AUTO_THINKING_TIMEOUT_SECONDS
     extra_roots: tuple[str, ...] = ()
     protected: tuple[str, ...] = ()
     bash_timeout_seconds: float = DEFAULT_AUTO_BASH_TIMEOUT_SECONDS
@@ -1077,6 +1082,7 @@ def _auto_config(value: object) -> AutoConfig:
             )
 
     model_timeout = DEFAULT_AUTO_MODEL_TIMEOUT_SECONDS
+    thinking_timeout = DEFAULT_AUTO_THINKING_TIMEOUT_SECONDS
     raw_model_timeout = value.get("timeout_seconds")
     if raw_model_timeout is not None:
         if (
@@ -1084,7 +1090,7 @@ def _auto_config(value: object) -> AutoConfig:
             and not isinstance(raw_model_timeout, bool)
             and 0 < raw_model_timeout <= MAX_AUTO_MODEL_TIMEOUT_SECONDS
         ):
-            model_timeout = float(raw_model_timeout)
+            model_timeout = thinking_timeout = float(raw_model_timeout)
         else:
             notes.append(
                 "timeout_seconds in [auto] must be a number above 0 and not above "
@@ -1149,6 +1155,7 @@ def _auto_config(value: object) -> AutoConfig:
         classifier=classifier,
         model=judge,
         timeout_seconds=model_timeout,
+        thinking_timeout_seconds=thinking_timeout,
         extra_roots=tuple(extra_roots),
         protected=tuple(protected),
         bash_timeout_seconds=timeout,
