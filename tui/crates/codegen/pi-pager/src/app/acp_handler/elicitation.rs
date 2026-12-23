@@ -231,16 +231,20 @@ pub(super) fn handle_elicitation(
         AskUserQuestionMode::Default,
     ));
     agent.prompt.set_text("");
-    // The view answers in its own form; the agent gets the ACP result.
+    // The view answers in its own form; the agent gets the ACP result. A view that goes with no
+    // answer (the user quits) gives none: with `zypi attach` the question stays open in the
+    // daemon, for the other clients and for the next attach.
     tokio::spawn(async move {
-        let result = match view_rx.await {
-            Ok(Ok(response)) => {
-                serde_json::from_str::<AskUserQuestionExtResponse>(response.0.get())
-                    .map(|answer| result_from_answer(&answer, &questions))
-                    .unwrap_or_else(|_| json!({"action": "cancel"}))
-            }
-            _ => json!({"action": "cancel"}),
+        let Ok(answer) = view_rx.await else {
+            return;
         };
+        let result = answer
+            .ok()
+            .and_then(|response| {
+                serde_json::from_str::<AskUserQuestionExtResponse>(response.0.get()).ok()
+            })
+            .map(|answer| result_from_answer(&answer, &questions))
+            .unwrap_or_else(|| json!({"action": "cancel"}));
         send(ext, &result);
     });
     true

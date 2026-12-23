@@ -977,13 +977,15 @@ impl AgentView {
             .unwrap_or("");
         self.prompt.set_text_preserving(new_text);
     }
-    /// Dismiss (hide) the question view without submitting answers.
+    /// Dismiss (hide) the question view without submitting answers: the agent gets `Cancelled`.
     ///
     /// Restores the original prompt text that was stashed when the question
     /// view opened, so typed "additional context" doesn't leak into the
     /// main prompt. Also clears any stashed (tab-hidden) question view.
     fn dismiss_question_view(&mut self) -> InputOutcome {
-        if let Some(qv) = self.question_view.take() {
+        if let Some(mut qv) = self.question_view.take() {
+            use pi_tools::implementations::grok_build::ask_user_question::AskUserQuestionExtResponse;
+            qv.send_ext_response(AskUserQuestionExtResponse::Cancelled);
             self.record_question_pause(&qv);
             self.restore_card_prompt(qv.stashed_prompt);
         }

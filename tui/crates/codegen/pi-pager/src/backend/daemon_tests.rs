@@ -265,7 +265,21 @@ fn describe(message: AcpClientMessage) -> String {
     }
 }
 
-type Question = AcpArgs<acp::RequestPermissionRequest>;
+/// A question that waits for the user.
+enum Question {
+    Approval(AcpArgs<acp::RequestPermissionRequest>),
+    Form(AcpArgs<acp::ExtRequest>),
+}
+
+impl Question {
+    /// Whether the backend still waits for the answer.
+    fn is_open(&self) -> bool {
+        match self {
+            Self::Approval(args) => !args.response_tx.is_closed(),
+            Self::Form(args) => !args.response_tx.is_closed(),
+        }
+    }
+}
 
 /// The pager's side: it records each message before it answers it.
 struct Pager {
@@ -287,7 +301,12 @@ impl Pager {
                 let text = match (message, hold.lock().unwrap().as_mut()) {
                     (AcpClientMessage::RequestPermission(args), Some(held)) => {
                         let text = format!("held {}", args.request.tool_call.tool_call_id);
-                        held.push(args);
+                        held.push(Question::Approval(args));
+                        text
+                    }
+                    (AcpClientMessage::ExtMethod(args), Some(held)) => {
+                        let text = format!("held form {}", args.request.params);
+                        held.push(Question::Form(args));
                         text
                     }
                     (message, _) => describe(message),
@@ -309,10 +328,7 @@ impl Pager {
     /// Of each question that waits for the user: whether the backend still waits for the answer.
     fn questions_open(&self) -> Vec<bool> {
         let held = self.held.lock().unwrap();
-        held.iter()
-            .flatten()
-            .map(|question| !question.response_tx.is_closed())
-            .collect()
+        held.iter().flatten().map(Question::is_open).collect()
     }
 
     /// Wait for a message that contains `part`.
@@ -606,6 +622,126 @@ fn the_daemon_of_a_bundle_is_found_through_a_link_to_zypi() {
     );
 }
 
+/// The client that answers in the place of the pager, and says that it shows form questions.
+async fn other_client(h: &Harness) -> ZycodeClient {
+    let phone = ZycodeClient::connect_home(&h.home, "phone")
+        .await
+        .expect("connect the other client");
+    phone
+        .declare_capabilities(ClientCapabilitiesRequest { questions: true })
+        .await
+        .expect("declare questions");
+    phone
+}
+
+fn yes(session_id: &str, request_id: &str) -> QuestionRespondRequest {
+    QuestionRespondRequest {
+        session_id: session_id.to_owned(),
+        request_id: request_id.to_owned(),
+        result: json!({"action": "accept", "content": {"q1": "Yes"}}),
+    }
+}
+
+#[tokio::test]
+async fn a_form_question_that_another_client_answers_is_taken_back() {
+    let mut h = Harness::start().await;
+    h.pager.hold_questions();
+    let id = h.new_session("form-elsewhere").await;
+    let phone = other_client(&h).await;
+    let request = acp::PromptRequest::new(
+        id.clone(),
+        vec![acp::ContentBlock::Text(acp::TextContent::new(
+            "/ask Ship it?",
+        ))],
+    );
+    let backend = h.backend.clone();
+    let turn = tokio::spawn(async move { backend.prompt(request).await });
+    let shown = h.pager.wait_for("held form ").await;
+    assert_eq!(h.pager.questions_open(), [true]);
+    let open = phone.list_questions(&id).await.expect("open questions");
+    assert_eq!(open.len(), 1, "{open:#?}");
+    let call = open[0].params["toolCallId"].as_str().expect("tool call");
+    assert!(shown.contains(call), "{shown}");
+
+    let answer = phone
+        .respond_question(yes(&id, &open[0].request_id))
+        .await
+        .expect("answer of the other client");
+
+    assert!(answer.claimed);
+    // The question view has the name of the tool call.
+    let told = h.pager.wait_for(QUESTIONS_WITHDRAWN).await;
+    assert!(told.contains(&id) && told.contains(call), "{told}");
+    assert_eq!(h.pager.questions_open(), [false]);
+    let answer = tokio::time::timeout(WAIT, turn)
+        .await
+        .expect("the turn did not end")
+        .expect("join")
+        .expect("prompt");
+    assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
+    h.pager.wait_for("text The user answered \"Yes\".").await;
+}
+
+/// The user quits `zypi` and answers in the desktop app: a quit is no answer.
+#[tokio::test]
+async fn a_quit_leaves_an_open_form_question_to_the_other_clients() {
+    let mut h = Harness::start().await;
+    h.pager.hold_questions();
+    let id = h.new_session("form-quit").await;
+    let phone = other_client(&h).await;
+    let request = acp::PromptRequest::new(
+        id.clone(),
+        vec![acp::ContentBlock::Text(acp::TextContent::new(
+            "/ask Ship it?",
+        ))],
+    );
+    let backend = h.backend.clone();
+    tokio::spawn(async move { backend.prompt(request).await });
+    h.pager.wait_for("held form ").await;
+    let open = phone.list_questions(&id).await.expect("open questions");
+    assert_eq!(open.len(), 1, "{open:#?}");
+
+    // The event loop of the pager ends first, with its questions; then the backend.
+    drop(h.pager.held.lock().unwrap().take());
+    h.backend.detach_all().await;
+
+    let answer = phone
+        .respond_question(yes(&id, &open[0].request_id))
+        .await
+        .expect("answer of the other client");
+    assert!(answer.claimed, "the quit answered the question");
+}
+
+/// The daemon that asked is gone, and the new one does not know the question.
+#[tokio::test]
+async fn a_form_question_that_the_daemon_does_not_have_is_taken_back() {
+    let mut h = Harness::start().await;
+    h.pager.hold_questions();
+    let id = h.new_session("form-gone").await;
+    let phone = other_client(&h).await;
+    let foreign = id.clone();
+    let turn = tokio::spawn(async move {
+        let _ = phone
+            .prompt_with_attachments(&foreign, "/ask Ship it?", Vec::new())
+            .await;
+    });
+    h.pager.wait_for("held form ").await;
+
+    h.api.cut();
+    h.server.take().expect("the daemon runs").shutdown().await;
+    h.server = Some(
+        DaemonServer::start(config(&h.home))
+            .await
+            .expect("start the daemon again"),
+    );
+
+    h.pager.wait_for(RESYNC_END).await;
+    let told = h.pager.wait_for(QUESTIONS_WITHDRAWN).await;
+    assert!(told.contains(&id), "{told}");
+    assert_eq!(h.pager.questions_open(), [false]);
+    turn.abort();
+}
+
 #[tokio::test]
 async fn a_form_question_goes_to_the_pager_and_its_answer_to_the_daemon() {
     let mut h = Harness::start().await;
@@ -788,7 +924,7 @@ async fn the_pager_gets_the_end_of_its_turn_after_it_handled_the_turn_events() {
         epoch: None,
         last_seq: 0,
         asked: HashMap::new(),
-        asked_forms: Default::default(),
+        asked_forms: HashMap::new(),
         own: VecDeque::new(),
         advertised: true,
         commands,

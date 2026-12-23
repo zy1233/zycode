@@ -30,12 +30,13 @@
 //! shows in the pager as it runs; at its end the pump rebuilds the view from a snapshot, so the
 //! pager shows the turn as done.
 //!
-//! # Approvals
+//! # Questions
 //!
-//! Each client of a session gets the same question, and the first answer counts. When another
-//! client answers, or a snapshot no longer has the question, the pump stops waiting for the
-//! pager's answer and sends [`QUESTIONS_WITHDRAWN`]: the pager takes the question away. A quit
-//! is no answer: the question stays open in the daemon.
+//! Each client of a session gets the same question (an approval, or a form question of
+//! `ask_user_question`), and the first answer counts. When another client answers, or the daemon
+//! no longer has the question after an attach, the pump stops waiting for the pager's answer and
+//! sends [`QUESTIONS_WITHDRAWN`]: the pager takes the question away. A quit is no answer: the
+//! question stays open in the daemon.
 //!
 //! # Limits
 //!
@@ -70,9 +71,10 @@ use super::in_process::{ELICITATION_EXT, IN_FLIGHT, RESYNC_BEGIN, RESYNC_END};
 use super::{BackendKind, DeleteSessionRequest, PermissionModeChanged, SessionBackend};
 use crate::acp::spawn::program_next_to_exe;
 
-/// `{sessionId}`: the pump no longer waits for the answer to some of the session's permission
-/// questions (another client answered, or the question is gone). The pager drops each question
-/// whose answer nobody waits for. It stays in this process, as [`RESYNC_BEGIN`] does.
+/// `{sessionId, toolCallIds?}`: the pump no longer waits for the answer to some of the session's
+/// questions (another client answered, or the question is gone). The pager drops each permission
+/// question whose answer nobody waits for, and the form questions of the tool calls
+/// `toolCallIds`. It stays in this process, as [`RESYNC_BEGIN`] does.
 pub const QUESTIONS_WITHDRAWN: &str = "zypi/session/questions_withdrawn";
 
 /// How long a pump tries to reach the daemon again after the connection closed.
@@ -573,7 +575,7 @@ impl DaemonClientBackend {
             epoch: None,
             last_seq: 0,
             asked: HashMap::new(),
-            asked_forms: HashSet::new(),
+            asked_forms: HashMap::new(),
             own: VecDeque::new(),
             advertised: false,
             commands: commands_rx,
@@ -1047,6 +1049,44 @@ struct Asked {
     waits: oneshot::Receiver<()>,
 }
 
+impl Asked {
+    /// Take the question back. `false`: the pager answered it, and has taken it away.
+    async fn withdraw(self) -> bool {
+        let waited = self.withdraw.send(()).is_ok();
+        if waited {
+            let _ = self.waits.await;
+        }
+        waited
+    }
+}
+
+/// Remove the questions that `open` does not name.
+fn take_closed<T>(asked: &mut HashMap<String, T>, open: impl Fn(&str) -> bool) -> Vec<T> {
+    let (kept, closed) = std::mem::take(asked)
+        .into_iter()
+        .partition::<HashMap<_, _>, _>(|(id, _)| open(id));
+    *asked = kept;
+    closed.into_values().collect()
+}
+
+/// Wait for the pager's answer to a question ([`Asked`]). `None`: the question was taken back,
+/// or the pager is gone (the user quit). A quit is no answer: the question stays open for the
+/// other clients and for the next `zypi attach`.
+async fn answer_of<T>(
+    answered: oneshot::Receiver<AcpResult<T>>,
+    withdrawn: oneshot::Receiver<()>,
+    waiting: oneshot::Sender<()>,
+) -> Option<AcpResult<T>> {
+    let answer = tokio::select! {
+        // An answer that is there already goes to the daemon, which knows if it is late.
+        biased;
+        answer = answered => answer.ok(),
+        _ = withdrawn => None,
+    };
+    drop(waiting);
+    answer
+}
+
 /// Moves one session's events and questions to the pager (see the module's documentation).
 struct Pump {
     session_id: String,
@@ -1060,8 +1100,9 @@ struct Pump {
     last_seq: u64,
     /// The approval questions that went to the pager and are open in the daemon.
     asked: HashMap<String, Asked>,
-    /// The form questions that went to the pager.
-    asked_forms: HashSet<String>,
+    /// The form questions that went to the pager and are open in the daemon, each with the
+    /// tool call that the pager's question view has as its name.
+    asked_forms: HashMap<String, (String, Asked)>,
     /// The pager's prompts whose turns did not end yet, oldest first.
     own: VecDeque<(u64, oneshot::Sender<TurnEnd>)>,
     /// Whether the command list went to the pager after it knew the session.
@@ -1293,7 +1334,7 @@ impl Pump {
             self.keep_questions(|asked| asked != request_id).await;
         }
         if let SessionEventKind::QuestionResolved { request_id, .. } = &envelope.event {
-            self.asked_forms.remove(request_id);
+            self.keep_forms(|asked| asked != request_id).await;
         }
         Ok(())
     }
@@ -1326,19 +1367,11 @@ impl Pump {
         let api = self.api.clone();
         let session_id = self.session_id.clone();
         tokio::spawn(async move {
-            let decision = tokio::select! {
-                // An answer that is there already goes to the daemon, which knows if it is late.
-                biased;
-                answer = answered => match answer {
-                    Ok(Ok(answer)) => daemon_map::decision(&answer.outcome),
-                    Ok(Err(_)) => "cancelled".to_owned(),
-                    // The pager is gone (the user quit). That is no answer: the question stays
-                    // open for the other clients and for the next `zypi attach`.
-                    Err(_) => return,
-                },
-                _ = withdrawn => return,
+            let decision = match answer_of(answered, withdrawn, waiting).await {
+                Some(Ok(answer)) => daemon_map::decision(&answer.outcome),
+                Some(Err(_)) => "cancelled".to_owned(),
+                None => return,
             };
-            drop(waiting);
             let request_id = approval.request_id;
             match api
                 .respond_approval(ApprovalRespondRequest {
@@ -1362,22 +1395,39 @@ impl Pump {
     /// Show a form question in the pager and send its answer to the daemon. The pager's
     /// session id goes in the request (the agent's own session id may differ).
     fn ask_question(&mut self, question: PendingQuestion) {
-        if !self.asked_forms.insert(question.request_id.clone()) {
+        let request_id = question.request_id;
+        if self.asked_forms.contains_key(&request_id) {
             return;
         }
         let mut params = question.params;
         if let Some(object) = params.as_object_mut() {
             object.insert("sessionId".to_owned(), json!(self.session_id));
         }
+        // The name of the question view, to take it back. A question of no tool call gets one.
+        let call = match params.get("toolCallId").and_then(Value::as_str) {
+            Some(call) => call.to_owned(),
+            None => {
+                if let Some(object) = params.as_object_mut() {
+                    object.insert("toolCallId".to_owned(), json!(request_id));
+                }
+                request_id.clone()
+            }
+        };
+        let (withdraw, withdrawn) = oneshot::channel();
+        let (waiting, waits) = oneshot::channel::<()>();
+        self.asked_forms
+            .insert(request_id.clone(), (call, Asked { withdraw, waits }));
         let answered = self.sink.elicit(&params);
         let api = self.api.clone();
         let session_id = self.session_id.clone();
-        let request_id = question.request_id;
         tokio::spawn(async move {
-            let result = match answered.await {
-                Ok(Ok(response)) => serde_json::from_str::<Value>(response.0.get())
-                    .unwrap_or_else(|_| json!({"action": "cancel"})),
-                _ => json!({"action": "cancel"}),
+            let cancel = || json!({"action": "cancel"});
+            let result = match answer_of(answered, withdrawn, waiting).await {
+                Some(Ok(response)) => {
+                    serde_json::from_str::<Value>(response.0.get()).unwrap_or_else(|_| cancel())
+                }
+                Some(Err(_)) => cancel(),
+                None => return,
             };
             match api
                 .respond_question(QuestionRespondRequest {
@@ -1398,11 +1448,14 @@ impl Pump {
         });
     }
 
-    /// The open form questions that the pager does not show yet (a question asked before
-    /// this attach is in no event that the pager gets).
+    /// Ask the open form questions that the pager does not have yet (a question asked before
+    /// this attach is in no event that the pager gets), and take back those that the daemon
+    /// does not have.
     async fn ask_open_questions(&mut self) {
         match self.api.list_questions(&self.session_id).await {
             Ok(questions) => {
+                self.keep_forms(|asked| questions.iter().any(|q| q.request_id == asked))
+                    .await;
                 for question in questions {
                     self.ask_question(question);
                 }
@@ -1424,22 +1477,28 @@ impl Pump {
         }
     }
 
-    /// Take back the pager's questions that `open` does not name.
+    /// Take back the pager's approval questions that `open` does not name.
     async fn keep_questions(&mut self, open: impl Fn(&str) -> bool) {
-        let (kept, closed) = std::mem::take(&mut self.asked)
-            .into_iter()
-            .partition::<HashMap<_, _>, _>(|(asked, _)| open(asked));
-        self.asked = kept;
         let mut withdrawn = false;
-        for Asked { withdraw, waits } in closed.into_values() {
-            // An error: the pager answered this one, and has taken it away.
-            if withdraw.send(()).is_ok() {
-                withdrawn = true;
-                let _ = waits.await;
-            }
+        for asked in take_closed(&mut self.asked, open) {
+            withdrawn |= asked.withdraw().await;
         }
         if withdrawn {
             let params = json!({"sessionId": self.session_id});
+            self.sink.ext(QUESTIONS_WITHDRAWN, &params).await;
+        }
+    }
+
+    /// Take back the pager's form questions that `open` does not name.
+    async fn keep_forms(&mut self, open: impl Fn(&str) -> bool) {
+        let mut calls = Vec::new();
+        for (call, asked) in take_closed(&mut self.asked_forms, open) {
+            if asked.withdraw().await {
+                calls.push(call);
+            }
+        }
+        if !calls.is_empty() {
+            let params = json!({"sessionId": self.session_id, "toolCallIds": calls});
             self.sink.ext(QUESTIONS_WITHDRAWN, &params).await;
         }
     }

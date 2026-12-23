@@ -509,6 +509,8 @@ struct ResyncParams {
     session_id: String,
     #[serde(default)]
     running: bool,
+    #[serde(default)]
+    tool_call_ids: Vec<String>,
 }
 
 fn resync_agent<'a>(
@@ -565,15 +567,20 @@ fn handle_resync_end(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
 /// `zypi attach`: another client answered a question of the session, or the question is gone
 /// (`backend::daemon`). Take away each question whose answer nobody waits for.
 fn handle_questions_withdrawn(notif: &acp::ExtNotification, app: &mut AppView) -> bool {
-    let Some((agent, _)) = resync_agent(notif, app) else {
+    let Some((agent, params)) = resync_agent(notif, app) else {
         return false;
     };
+    let mut closed = false;
+    for call in &params.tool_call_ids {
+        closed |= agent.dismiss_resolved_interaction(call);
+    }
     let before = agent.permission_queue.len();
     let front = agent.permission_queue.front().map(|question| question.id);
     agent
         .permission_queue
         .retain(|question| !question.request.response_tx.is_closed());
-    if agent.permission_queue.len() == before {
+    closed |= agent.permission_queue.len() != before;
+    if !closed {
         return false;
     }
     if agent.permission_queue.front().map(|question| question.id) != front {
