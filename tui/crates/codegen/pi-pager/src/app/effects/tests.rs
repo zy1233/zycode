@@ -1734,7 +1734,7 @@ fn session_requests_carry_the_servers_of_mcp_json() {
 /// A record that the ACP library cannot read is left out; the others stay.
 #[test]
 fn an_unreadable_mcp_record_is_left_out() {
-    let servers = mcp_servers_from_json(vec![
+    let servers = crate::backend::user_mcp::mcp_servers_from_json(vec![
         serde_json::json!({"name": "ok", "command": "x", "args": [], "env": []}),
         serde_json::json!({"name": "bad", "type": "http"}),
     ]);

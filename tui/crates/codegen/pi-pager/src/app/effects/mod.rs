@@ -17,6 +17,7 @@ pub(crate) use helpers::{
     persist_permission_mode_and_notify, persist_setting, sanitize_user_error,
 };
 use helpers::*;
+use crate::backend::user_mcp::user_mcp_servers;
 use std::path::Path;
 use agent_client_protocol as acp;
 use tokio::task::JoinSet;
