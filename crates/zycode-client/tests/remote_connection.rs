@@ -460,6 +460,43 @@ async fn another_version(protocol: &'static str) -> (String, Keypair) {
     (address, keys)
 }
 
+/// The system must not go on to send what did not go out: after a loss the user sends the message
+/// again, and the daemon would get both. So the connection ends with a reset, which drops it.
+#[tokio::test]
+async fn a_connection_that_ends_drops_what_did_not_go_out() {
+    let keys = Keypair::generate().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let computer = Computer {
+        name: "desk".into(),
+        key: *keys.public(),
+        addresses: vec![listener.local_addr().unwrap().to_string()],
+    };
+    let daemon = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let Ok(Accepted::Connect { mut stream, .. }) =
+            zycode_remote::accept(stream, &keys, None).await
+        else {
+            panic!("no connection");
+        };
+        let answer = json!({"jsonrpc": "2.0", "id": 1, "result": {
+            "daemon_epoch": "e1", "daemon_version": "1", "engine_default": "mock",
+            "protocol_version": PROTOCOL_VERSION, "compatible": true, "client_scope": "remote",
+        }});
+        stream
+            .write_all(format!("{answer}\n").as_bytes())
+            .await
+            .unwrap();
+        stream.flush().await.unwrap();
+        tokio::io::copy(&mut stream, &mut tokio::io::sink()).await
+    });
+    let device = Keypair::generate().unwrap();
+    let client = in_time(remote::connect(&computer, &device, "laptop-test")).await;
+    drop(client.expect("connect"));
+    let end = in_time(daemon).await.unwrap();
+    let kind = end.expect_err("a normal end sends what is left").kind();
+    assert_eq!(kind, std::io::ErrorKind::ConnectionReset);
+}
+
 #[tokio::test]
 async fn a_daemon_of_another_protocol_is_named_as_such() {
     let (address, keys) = another_version("99.0.0").await;

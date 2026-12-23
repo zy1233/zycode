@@ -95,6 +95,30 @@ impl RemoteError {
     fn is_about_the_address(&self) -> bool {
         matches!(self, Self::Unreachable { .. } | Self::NotProven { .. })
     }
+
+    /// The same connection can work later, with nothing that the user has to do: the network can
+    /// come back. [`Self::NotProven`] is one of them. In another network, another computer can
+    /// have the address, and a network that goes can cut a handshake.
+    pub fn can_pass(&self) -> bool {
+        match self {
+            Self::Client(error) => {
+                matches!(
+                    error,
+                    ClientError::Closed | ClientError::Interrupted | ClientError::Io(_)
+                )
+            }
+            other => other.is_about_the_address(),
+        }
+    }
+}
+
+impl From<RemoteError> for ClientError {
+    fn from(error: RemoteError) -> Self {
+        match error {
+            RemoteError::Client(error) => error,
+            other => Self::Remote(Box::new(other)),
+        }
+    }
 }
 
 fn known_names(known: &[String]) -> String {
@@ -227,6 +251,10 @@ async fn connect_at(
             address: address.to_owned(),
             why,
         })?;
+    // What did not go out when the connection ends must never arrive. Without this, the system goes
+    // on for minutes to send it into a network that is gone. The user was told that a message did
+    // not arrive, sends it again on a new connection, and then the daemon gets both.
+    let _ = socket2::SockRef::from(stream.get_ref()).set_linger(Some(Duration::ZERO));
     // The daemon proved its key. From here on, it gets requests.
     let client = ZycodeClient::from_stream(stream, Scope::Remote, client_name, true);
     match timeout(ANSWER_TIME, client).await {

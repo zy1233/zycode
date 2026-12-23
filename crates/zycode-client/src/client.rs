@@ -2,14 +2,18 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader, ReadBuf};
+use tokio::sync::{Mutex, broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep_until, timeout_at};
 use zycode_protocol::{
     ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest, AttachResponse, BtwRequest,
     BtwResponse, ClientCapabilitiesRequest, CreateSessionRequest, CreateSessionResponse,
@@ -33,12 +37,62 @@ type EventSinkMap = Arc<Mutex<HashMap<String, mpsc::Sender<EventEnvelope>>>>;
 /// replies come through the same socket.
 const EVENT_QUEUE: usize = 4096;
 
+/// A network can go away and tell nobody: then a connection to another computer stays open, and
+/// nothing comes. After this long with nothing from the daemon, the client asks for its status.
+const QUIET: Duration = Duration::from_secs(15);
+/// The time for something to come after that question. Then the connection counts as ended.
+const ANSWER: Duration = Duration::from_secs(10);
+/// The id of that question. The other calls count from 1, and nobody waits for this answer.
+const QUIET_ID: i64 = 0;
+
 /// How a client proves itself to the daemon.
 pub(crate) enum Scope<'a> {
     /// A program on the same computer, with `daemon.token`.
     Local { token: &'a str },
     /// A paired device. Its key proved it already, on the encrypted channel.
     Remote,
+}
+
+/// Notes the time of each byte that comes. A line can take longer than [`QUIET`] on a slow
+/// network, so a whole line is not the sign of life.
+struct Heard<R> {
+    inner: R,
+    last: watch::Sender<Instant>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Heard<R> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        let read = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            self.last.send_replace(Instant::now());
+        }
+        read
+    }
+}
+
+/// Ends when the daemon does not answer any more (see [`QUIET`]).
+async fn silence(mut heard: watch::Receiver<Instant>, out: mpsc::UnboundedSender<String>) {
+    loop {
+        let last = *heard.borrow_and_update();
+        sleep_until(last + QUIET).await;
+        if heard.has_changed().unwrap_or(false) {
+            continue;
+        }
+        let ask = RpcRequest::new(QUIET_ID, methods::DAEMON_STATUS, Value::Null);
+        let Ok(line) = serde_json::to_string(&ask) else {
+            return;
+        };
+        let asked = Instant::now();
+        // Whatever comes is an answer: a part of a long line too.
+        if out.send(line).is_err() || timeout_at(asked + ANSWER, heard.changed()).await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Live authenticated connection to `zycode-daemon`.
@@ -202,7 +256,15 @@ impl ZycodeClient {
         let reader_changes = sessions_changed.clone();
         let refusal = Arc::new(OnceLock::new());
         let reader_refusal = Arc::clone(&refusal);
-        let reader = tokio::spawn(async move {
+        let remote = matches!(scope, Scope::Remote);
+        let (last, heard) = watch::channel(Instant::now());
+        let silent = silence(heard, out_tx.clone());
+        let writing = writer.abort_handle();
+        let read = async move {
+            let read_half = Heard {
+                inner: read_half,
+                last,
+            };
             let mut lines = BufReader::new(read_half).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 if line.trim().is_empty() {
@@ -264,13 +326,20 @@ impl ZycodeClient {
                     }
                 }
             }
-
-            // Fail all pending requests on EOF, and every later one (`raw_call`).
-            let waiting = reader_pending.lock().await.take();
-            for (_, tx) in waiting.into_iter().flatten() {
-                let _ = tx.send(Err(RpcError::new(-32000, "daemon connection closed")));
+        };
+        let end_pending = Arc::clone(&pending);
+        let end_sinks = Arc::clone(&event_sinks);
+        let reader = tokio::spawn(async move {
+            tokio::select! {
+                () = read => {}
+                () = silent, if remote => {}
             }
-            reader_sinks.lock().await.clear();
+            // The writer can wait for a network that is gone. Without it, the socket closes.
+            writing.abort();
+            // The calls that wait get no answer (`ClientError::Interrupted`), and a later one does
+            // not start (`ClientError::Closed`).
+            end_pending.lock().await.take();
+            end_sinks.lock().await.clear();
         });
 
         let mut client = Self {
@@ -326,6 +395,11 @@ impl ZycodeClient {
         &self.handshake
     }
 
+    /// Whether the connection ended. A call then fails with [`ClientError::Closed`].
+    pub async fn is_closed(&self) -> bool {
+        self.pending.lock().await.is_none()
+    }
+
     pub async fn raw_call(&self, method: &str, params: Value) -> Result<Value, ClientError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
@@ -341,7 +415,7 @@ impl ZycodeClient {
             }
             return Err(ClientError::Closed);
         }
-        let result = rx.await.map_err(|_| ClientError::Closed)?;
+        let result = rx.await.map_err(|_| ClientError::Interrupted)?;
         result.map_err(ClientError::Rpc)
     }
 
@@ -1075,6 +1149,122 @@ impl Drop for ZycodeClient {
         for task in &self.tasks {
             task.abort();
         }
+    }
+}
+
+/// A connection to another computer that ends without a word (Phase 4 step C3). The daemon here is
+/// a script on an in-memory stream, and the clock is the test's own.
+#[cfg(test)]
+mod silence_tests {
+    use super::*;
+
+    /// What the daemon does after the handshake.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Then {
+        /// It reads, and it says nothing: as a network that is gone.
+        Silent,
+        /// It answers each call.
+        Answers,
+        /// It answers no call, and it sends a part of a line every 14 seconds.
+        SendsParts,
+    }
+
+    /// The methods that the daemon got after the handshake, each with its time.
+    type Got = Arc<std::sync::Mutex<Vec<(String, Instant)>>>;
+
+    async fn connect(scope: Scope<'_>, then: Then) -> (ZycodeClient, Got) {
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        let got = Got::default();
+        let calls = Arc::clone(&got);
+        tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(theirs);
+            let mut lines = BufReader::new(read).lines();
+            loop {
+                let line = tokio::select! {
+                    line = lines.next_line() => line,
+                    () = tokio::time::sleep(Duration::from_secs(14)), if then == Then::SendsParts => {
+                        write.write_all(b" ").await.expect("send a part");
+                        continue;
+                    }
+                };
+                let Ok(Some(line)) = line else { return };
+                let request: Value = serde_json::from_str(&line).unwrap();
+                let method = request["method"].as_str().unwrap().to_owned();
+                let result = if method == methods::DAEMON_HANDSHAKE {
+                    json!({
+                        "daemon_epoch": "e1", "daemon_version": "1", "engine_default": "mock",
+                        "protocol_version": PROTOCOL_VERSION, "compatible": true,
+                    })
+                } else {
+                    calls.lock().unwrap().push((method, Instant::now()));
+                    if then != Then::Answers {
+                        continue;
+                    }
+                    json!({})
+                };
+                let answer = json!({"jsonrpc": "2.0", "id": request["id"], "result": result});
+                write
+                    .write_all(format!("{answer}\n").as_bytes())
+                    .await
+                    .expect("answer");
+            }
+        });
+        let client = ZycodeClient::from_stream(ours, scope, "test", true).await;
+        (client.expect("connect"), got)
+    }
+
+    fn methods_of(got: &Got) -> Vec<String> {
+        let got = got.lock().unwrap();
+        got.iter().map(|(method, _)| method.clone()).collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_that_goes_silent_ends_the_connection_after_25_seconds() {
+        let (client, got) = connect(Scope::Remote, Then::Silent).await;
+        let start = Instant::now();
+        let error = client.raw_call("zycode/session/prompt", json!({})).await;
+        let error = error.expect_err("the daemon did not answer");
+        assert!(matches!(error, ClientError::Interrupted), "{error}");
+        assert_eq!(start.elapsed().as_secs(), 25);
+        // The question went out after 15 seconds, once.
+        assert_eq!(
+            methods_of(&got),
+            ["zycode/session/prompt", methods::DAEMON_STATUS]
+        );
+        let asked = got.lock().unwrap()[1].1;
+        assert_eq!((asked - start).as_secs(), 15);
+        // Everything that waited on the connection knows it.
+        assert!(client.is_closed().await);
+        let error = client.status().await.expect_err("no connection");
+        assert!(matches!(error, ClientError::Closed), "{error}");
+        assert!(client.event_sinks.lock().await.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_quiet_daemon_that_answers_keeps_its_connection() {
+        let (client, got) = connect(Scope::Remote, Then::Answers).await;
+        tokio::time::sleep(Duration::from_secs(3601)).await;
+        assert!(!client.is_closed().await, "an hour of quiet is no loss");
+        let asked = methods_of(&got);
+        assert!(asked.iter().all(|m| m == methods::DAEMON_STATUS));
+        assert_eq!(asked.len(), 240, "one question each 15 seconds");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_part_of_a_line_is_a_sign_of_life() {
+        let (client, got) = connect(Scope::Remote, Then::SendsParts).await;
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        assert!(!client.is_closed().await, "a slow line is no loss");
+        assert_eq!(methods_of(&got), Vec::<String>::new());
+    }
+
+    /// A daemon on this computer closes its socket when it ends, so nobody has to ask.
+    #[tokio::test(start_paused = true)]
+    async fn a_local_connection_can_be_quiet() {
+        let (client, got) = connect(Scope::Local { token: "t" }, Then::Silent).await;
+        tokio::time::sleep(Duration::from_secs(3600)).await;
+        assert!(!client.is_closed().await, "a local connection has no limit");
+        assert_eq!(methods_of(&got), Vec::<String>::new());
     }
 }
 

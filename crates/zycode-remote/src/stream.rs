@@ -57,6 +57,11 @@ impl<S> SecureStream<S> {
         }
     }
 
+    /// The stream below, for its socket options. Bytes that go around the channel break it.
+    pub fn get_ref(&self) -> &S {
+        &self.inner
+    }
+
     fn fail(&mut self, kind: io::ErrorKind, why: &'static str) -> io::Error {
         self.broken = true;
         self.plain.clear();

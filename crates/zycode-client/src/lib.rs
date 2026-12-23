@@ -31,8 +31,12 @@ pub enum ClientError {
     SpawnFailed(String),
     #[error("timed out waiting {0:?} for zycode-daemon to become ready")]
     SpawnTimeout(Duration),
+    /// The connection ended before this call, so the daemon did not get it.
     #[error("daemon connection closed")]
     Closed,
+    /// The connection ended before the answer came. The daemon may have done what was asked.
+    #[error("the connection to the daemon ended before its answer came")]
+    Interrupted,
     #[error(
         "incompatible daemon protocol version {daemon_protocol} (daemon {daemon_version}; client requires {client_protocol})"
     )]
@@ -53,4 +57,7 @@ pub enum ClientError {
     Io(#[from] std::io::Error),
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
+    /// There is no connection to the daemon of another computer.
+    #[error(transparent)]
+    Remote(Box<RemoteError>),
 }
