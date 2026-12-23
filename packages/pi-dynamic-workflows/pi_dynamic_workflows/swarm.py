@@ -396,7 +396,14 @@ def verifier_prompt(board: Board, verify: str) -> str:
     )
 
 
-def _make_board_tool(board: Board, worker: str, on_change: Callable[[str], None]) -> Any:
+def _make_board_tool(
+    board: Board,
+    worker: str,
+    on_change: Callable[[str], None],
+    *,
+    task_id: str | None = None,
+    on_status: Callable[[str, str | None, str, str | None], None] | None = None,
+) -> Any:
     from pi_agent_core.coding_tools._base import CodingTool
 
     async def execute(
@@ -408,8 +415,12 @@ def _make_board_tool(board: Board, worker: str, on_change: Callable[[str], None]
             if not params.text or not params.text.strip():
                 text = "The note was not added: give `text`."
             else:
-                text = board.note(worker, params.text) or "The note is on the board."
-                on_change(f"{worker} note: {_first_line(params.text)}")
+                refused = board.note(worker, params.text)
+                summary = _first_line(params.text)
+                if refused is None and on_status is not None:
+                    on_status(worker, task_id, "note", _clip_output(summary))
+                text = refused or "The note is on the board."
+                on_change(f"{worker} note: {summary}")
         else:
             if not (
                 params.title and params.title.strip() and params.prompt and params.prompt.strip()
@@ -425,6 +436,13 @@ def _make_board_tool(board: Board, worker: str, on_change: Callable[[str], None]
                 if isinstance(added, str):
                     text = added
                 else:
+                    if on_status is not None:
+                        on_status(
+                            worker,
+                            task_id,
+                            "task_added",
+                            _clip_output(f"{added.id}: {added.title}"),
+                        )
                     text = f"The task {added.id} is on the board."
                     on_change(f"{worker} added {added.id}: {added.title}")
         return AgentToolResult(content=[{"type": "text", "text": text}], details={})
@@ -441,6 +459,151 @@ def _make_board_tool(board: Board, worker: str, on_change: Callable[[str], None]
     )
 
 
+MAX_SUBAGENT_EVENT_TEXT_BYTES = 4096
+DELTA_FLUSH_BYTES = 256
+DELTA_FLUSH_SECONDS = 0.120
+TRUNCATED_SUFFIX = "\n…[truncated]"
+
+_DeltaKey = tuple[str, str | None, str]
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _clip_output(text: str) -> str:
+    if len(text.encode("utf-8")) <= MAX_SUBAGENT_EVENT_TEXT_BYTES:
+        return text
+    suffix_bytes = len(TRUNCATED_SUFFIX.encode("utf-8"))
+    keep = max(0, MAX_SUBAGENT_EVENT_TEXT_BYTES - suffix_bytes)
+    return f"{_truncate_utf8(text, keep)}{TRUNCATED_SUFFIX}"
+
+
+def _tool_result_text(result: Any) -> str:
+    content = getattr(result, "content", None)
+    if content is None and isinstance(result, Mapping):
+        content = result.get("content")
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, Mapping):
+            if block.get("type") == "text" and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+        else:
+            b_type = getattr(block, "type", None)
+            b_text = getattr(block, "text", None)
+            if b_type == "text" and isinstance(b_text, str):
+                parts.append(b_text)
+    return "\n".join(parts)
+
+
+class _SubagentStreamState:
+    """Coalescing X16 event buffer mirroring ``crates/zycode-acp/src/swarm.rs``."""
+
+    def __init__(self) -> None:
+        self._next_seq = 1
+        self._pending_events: list[dict[str, Any]] = []
+        self._pending_deltas: list[tuple[_DeltaKey, list[str], float]] = []
+        self._usage_totals: dict[tuple[str, str | None], dict[str, Any]] = {}
+
+    def _take_seq(self) -> int:
+        seq = self._next_seq
+        self._next_seq += 1
+        return seq
+
+    def _base(self, actor: str, task_id: str | None, kind: str) -> dict[str, Any]:
+        ev: dict[str, Any] = {"seq": self._take_seq(), "actor": actor, "kind": kind}
+        if task_id is not None:
+            ev["taskId"] = task_id
+        return ev
+
+    def _flush_matching(self, predicate: Callable[[_DeltaKey, int, float], bool]) -> None:
+        now = time.monotonic()
+        kept: list[tuple[_DeltaKey, list[str], float]] = []
+        pending = self._pending_deltas
+        self._pending_deltas = []
+        for key, chunks, started_at in pending:
+            joined = "".join(chunks)
+            byte_len = len(joined.encode("utf-8"))
+            if predicate(key, byte_len, now - started_at):
+                if joined:
+                    ev = self._base(key[0], key[1], key[2])
+                    ev["text"] = joined
+                    self._pending_events.append(ev)
+            else:
+                kept.append((key, chunks, started_at))
+        self._pending_deltas = kept
+
+    def push_delta(self, actor: str, task_id: str | None, kind: str, delta: str) -> bool:
+        if not delta:
+            return False
+        # Preserve strict thought/text ordering within the same actor/task.
+        self._flush_matching(lambda k, _n, _e: k[0] == actor and k[1] == task_id and k[2] != kind)
+        target_key: _DeltaKey = (actor, task_id, kind)
+        for key, chunks, _started in self._pending_deltas:
+            if key == target_key:
+                chunks.append(delta)
+                break
+        else:
+            self._pending_deltas.append((target_key, [delta], time.monotonic()))
+        self._flush_matching(
+            lambda _k, n, elapsed: n >= DELTA_FLUSH_BYTES or elapsed >= DELTA_FLUSH_SECONDS
+        )
+        return bool(self._pending_events)
+
+    def push_event(
+        self, actor: str, task_id: str | None, kind: str, fields: dict[str, Any]
+    ) -> None:
+        self._flush_matching(lambda k, _n, _e: k[0] == actor and k[1] == task_id)
+        ev = self._base(actor, task_id, kind)
+        ev.update(fields)
+        self._pending_events.append(ev)
+
+    def record_cumulative_usage(
+        self,
+        actor: str,
+        task_id: str | None,
+        inp: int,
+        out: int,
+        total: int,
+        cost_total: float,
+    ) -> None:
+        key = (actor, task_id)
+        totals = self._usage_totals.setdefault(
+            key, {"input": 0, "output": 0, "totalTokens": 0, "costTotal": 0.0}
+        )
+        totals["input"] += inp
+        totals["output"] += out
+        totals["totalTokens"] += total if total > 0 else inp + out
+        if cost_total > 0.0:
+            totals["costTotal"] += cost_total
+        fields: dict[str, Any] = {
+            "input": totals["input"],
+            "output": totals["output"],
+            "totalTokens": totals["totalTokens"],
+        }
+        if totals["costTotal"] > 0.0:
+            fields["costTotal"] = totals["costTotal"]
+        self.push_event(actor, task_id, "usage", fields)
+
+    def drain_for_update(self, flush_all_deltas: bool) -> list[dict[str, Any]]:
+        if flush_all_deltas:
+            self._flush_matching(lambda _k, _n, _e: True)
+        else:
+            self._flush_matching(
+                lambda _k, n, elapsed: n >= DELTA_FLUSH_BYTES or elapsed >= DELTA_FLUSH_SECONDS
+            )
+        events = self._pending_events
+        self._pending_events = []
+        return events
+
+
 class SwarmRun:
     """One ``swarm`` call: the board, the scheduler and the verifier."""
 
@@ -450,10 +613,13 @@ class SwarmRun:
         params: SwarmParams,
         settings: SwarmSettings,
         on_update: Callable[[AgentToolResult], None] | None,
+        *,
+        tool_call_id: str = "",
     ) -> None:
         self.executor = executor
         self.params = params
         self.settings = settings
+        self.tool_call_id = tool_call_id
         self.workers = params.workers or settings.workers
         self.board = Board(goal=params.goal)
         for spec in params.tasks:
@@ -466,23 +632,120 @@ class SwarmRun:
         self.verdicts: list[dict[str, Any]] = []
         self.dropped_findings: list[str] = []
         self.model: str | None = None
+        self._stream = _SubagentStreamState()
 
-    def log(self, line: str) -> None:
-        self.progress.append(line)
-        if self._on_update is None:
-            return
+    def _progress_text(self) -> str:
         shown = self.progress[-MAX_PROGRESS_LINES:]
         hidden = len(self.progress) - len(shown)
         text = "\n".join(shown)
         if hidden:
             text = f"[{hidden} earlier lines]\n{text}"
+        return text
+
+    def _send_update(self, text: str, events: list[dict[str, Any]]) -> None:
+        if self._on_update is None:
+            return
         card = self.board.progress()
+        details: dict[str, Any] = {"board": card["counts"], "progress": card}
+        if events:
+            details["subagentEvents"] = events
         self._on_update(
             AgentToolResult(
                 content=[{"type": "text", "text": text}],
-                details={"board": card["counts"], "progress": card},
+                details=details,
             )
         )
+
+    def log(self, line: str) -> None:
+        self.progress.append(line)
+        if self._on_update is None:
+            return
+        events = self._stream.drain_for_update(flush_all_deltas=True)
+        self._send_update(self._progress_text(), events)
+
+    def _emit_pending(self, *, flush_all_deltas: bool) -> None:
+        if self._on_update is None:
+            return
+        events = self._stream.drain_for_update(flush_all_deltas=flush_all_deltas)
+        if events:
+            self._send_update(self._progress_text(), events)
+
+    def _push_status(
+        self, actor: str, task_id: str | None, state: str, detail: str | None = None
+    ) -> None:
+        fields: dict[str, Any] = {"state": state}
+        if detail is not None:
+            fields["detail"] = _clip_output(detail)
+        self._stream.push_event(actor, task_id, "status", fields)
+
+    def _handle_agent_event(self, actor: str, task_id: str | None, event: Any) -> None:
+        ev_type = getattr(event, "type", None)
+        if ev_type == "message_update":
+            assistant_ev = getattr(event, "assistant_message_event", None)
+            a_type = getattr(assistant_ev, "type", None)
+            delta = getattr(assistant_ev, "delta", "")
+            delta_kind = (
+                "thought_delta"
+                if a_type == "thinking_delta"
+                else "text_delta"
+                if a_type == "text_delta"
+                else None
+            )
+            if (
+                delta_kind is not None
+                and isinstance(delta, str)
+                and delta
+                and self._stream.push_delta(actor, task_id, delta_kind, delta)
+            ):
+                self._emit_pending(flush_all_deltas=False)
+        elif ev_type == "message_end":
+            message = getattr(event, "message", None)
+            if getattr(message, "role", None) != "assistant":
+                return
+            usage = getattr(message, "usage", None)
+            if usage is None:
+                return
+            inp = int(getattr(usage, "input", 0) or 0)
+            out = int(getattr(usage, "output", 0) or 0)
+            total = int(getattr(usage, "totalTokens", 0) or 0)
+            cost_obj = getattr(usage, "cost", None)
+            cost_total = float(getattr(cost_obj, "total", 0) or 0)
+            if inp > 0 or out > 0 or total > 0 or cost_total > 0.0:
+                self._stream.record_cumulative_usage(actor, task_id, inp, out, total, cost_total)
+                self._emit_pending(flush_all_deltas=False)
+        elif ev_type == "tool_execution_start":
+            tool_call_id = str(getattr(event, "tool_call_id", ""))
+            tool_name = str(getattr(event, "tool_name", ""))
+            args = getattr(event, "args", None)
+            self._stream.push_event(
+                actor,
+                task_id,
+                "tool_start",
+                {
+                    "toolCallId": tool_call_id,
+                    "toolName": tool_name,
+                    "summary": _clip_output(progress_line(tool_name, args)),
+                },
+            )
+            if tool_name == "board":
+                self._emit_pending(flush_all_deltas=False)
+        elif ev_type == "tool_execution_end":
+            tool_call_id = str(getattr(event, "tool_call_id", ""))
+            tool_name = str(getattr(event, "tool_name", ""))
+            is_error = bool(getattr(event, "is_error", False))
+            raw_text = _tool_result_text(getattr(event, "result", None))
+            self._stream.push_event(
+                actor,
+                task_id,
+                "tool_end",
+                {
+                    "toolCallId": tool_call_id,
+                    "toolName": tool_name,
+                    "isError": is_error,
+                    "output": _clip_output(raw_text),
+                },
+            )
+            self._emit_pending(flush_all_deltas=False)
 
     def _record(self, result: AgentResult) -> None:
         _add_usage(self.usage, result.usage)
@@ -494,22 +757,38 @@ class SwarmRun:
             if tool_name != "board":
                 self.log(f"{worker} {progress_line(tool_name, args)}")
 
+        origin_extra: dict[str, Any] = {"actor": worker, "taskId": task.id}
+        if self.tool_call_id:
+            origin_extra["parentToolCallId"] = self.tool_call_id
         result = await self.executor.run_agent(
             worker_prompt(self.board, task, worker),
             label=f"swarm {worker}: {task.title}",
             timeout_ms=self.settings.timeout_seconds * 1000,
             on_tool_start=on_tool_start,
-            local_tools=[_make_board_tool(self.board, worker, self.log)],
+            on_event=lambda ev: self._handle_agent_event(worker, task.id, ev),
+            origin_extra=origin_extra,
+            local_tools=[
+                _make_board_tool(
+                    self.board,
+                    worker,
+                    self.log,
+                    task_id=task.id,
+                    on_status=self._push_status,
+                )
+            ],
         )
         self._record(result)
         task.usage = result.usage
         task.duration_ms = result.duration_ms
+        detail: str | None = None
         if result.error:
             task.status = "failed"
-            task.error = f"the worker failed: {result.error}"
+            detail = f"the worker failed: {result.error}"
+            task.error = detail
         else:
             task.status = "done"
             task.result = result.text or "(no text)"
+        self._push_status(worker, task.id, task.status, detail)
         self.log(f"{worker} {task.status} {task.id}")
 
     async def _run_board(self) -> None:
@@ -526,6 +805,7 @@ class SwarmRun:
                     worker = free.pop(0)
                     task.status = "doing"
                     task.worker = worker
+                    self._push_status(worker, task.id, "started", task.title)
                     self.log(f"{worker} start {task.id}: {task.title}")
                     running[asyncio.ensure_future(self._run_task(task, worker))] = (task, worker)
                 if not running:
@@ -536,7 +816,9 @@ class SwarmRun:
                     error = finished.exception()
                     if error is not None:
                         task.status = "failed"
-                        task.error = f"the worker failed: {error}"
+                        msg = f"the worker failed: {error}"
+                        task.error = msg
+                        self._push_status(worker, task.id, "failed", msg)
                         self.log(f"{worker} failed {task.id}")
         finally:
             for pending in running:
@@ -545,17 +827,23 @@ class SwarmRun:
                 await asyncio.gather(*running, return_exceptions=True)
 
     async def _verify(self, round_number: int) -> tuple[str, list[str]]:
+        self._push_status("verifier", None, "verifier_start", f"round {round_number}")
         self.log(f"verifier start (round {round_number})")
 
         def on_tool_start(tool_name: str, args: Any) -> None:
             self.log(f"verifier {progress_line(tool_name, args)}")
 
+        origin_extra: dict[str, Any] = {"actor": "verifier"}
+        if self.tool_call_id:
+            origin_extra["parentToolCallId"] = self.tool_call_id
         result = await self.executor.run_agent(
             verifier_prompt(self.board, self.params.verify),
             label="swarm verifier",
             timeout_ms=self.settings.timeout_seconds * 1000,
             tools=list(VERIFIER_TOOLS),
             on_tool_start=on_tool_start,
+            on_event=lambda ev: self._handle_agent_event("verifier", None, ev),
+            origin_extra=origin_extra,
         )
         self._record(result)
         if result.error:
@@ -573,6 +861,7 @@ class SwarmRun:
                 "durationMs": round(result.duration_ms),
             }
         )
+        self._push_status("verifier", None, "verifier_done", verdict)
         self.log(f"verifier {verdict}")
         return verdict, findings
 
@@ -721,11 +1010,12 @@ def create_swarm_tool(
                 content=[{"type": "text", "text": "The swarm was cancelled before it started."}],
                 details={"cancelled": True},
             )
-        run = SwarmRun(executor, params, swarm_settings, on_update)
+        run = SwarmRun(executor, params, swarm_settings, on_update, tool_call_id=tool_call_id)
         start = time.monotonic()
         try:
             await _abortable(run.run, signal)
         except _Aborted:
+            run._emit_pending(flush_all_deltas=True)
             details = run.details((time.monotonic() - start) * 1000)
             details["cancelled"] = True
             return AgentToolResult(
@@ -734,6 +1024,7 @@ def create_swarm_tool(
                 ],
                 details=details,
             )
+        run._emit_pending(flush_all_deltas=True)
         details = run.details((time.monotonic() - start) * 1000)
         text, truncation = _cut(run.result_text())
         if truncation is not None:

@@ -448,6 +448,7 @@ describe("Vector button icons", () => {
     const requiredIds = [
       "icon-titlebar-sidebar",
       "icon-nav-chat",
+      "icon-nav-swarm",
       "icon-nav-diff",
       "icon-nav-approvals",
       "icon-nav-settings",
@@ -463,6 +464,89 @@ describe("Vector button icons", () => {
     }
     expect(app.texts().some((t) => t.includes("◧"))).toBe(false);
     expect(app.texts().some((t) => t.includes("🗑"))).toBe(false);
+  });
+
+  test("hides redundant toolbar text labels and shows tooltips on hover", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, clock: {} });
+    await app.waitFor("id:titlebar-cmd-palette-btn");
+    await app.waitFor("id:titlebar-sidebar-btn");
+    await app.waitFor("id:chat-send-btn");
+
+    // Old visible labels on icon-only toolbar/header buttons should no longer render statically.
+    expect(app.texts()).not.toContain("Commands");
+    expect(app.texts()).not.toContain("Add Image");
+    expect(app.texts()).not.toContain("Path");
+    expect(app.texts()).not.toContain("Send");
+    expect(app.texts()).not.toContain("Refresh");
+
+    // Hovering command palette button shows its tooltip after the delay.
+    await app.hover("id:titlebar-cmd-palette-btn");
+    await app.clock!.runFor(500);
+    await app.waitUntil(() => app.texts().includes("Open Command Palette"), { timeout: 5000 });
+
+    // Hovering sidebar toggle shows Collapse sidebar when expanded, Expand sidebar when collapsed.
+    await app.hover("id:titlebar-sidebar-btn");
+    await app.clock!.runFor(500);
+    await app.waitUntil(() => app.texts().includes("Collapse sidebar"), { timeout: 5000 });
+
+    await app.press("id:titlebar-sidebar-btn");
+    await app.waitUntil(() => !app.shows("id:workspaces-section"), { timeout: 5000 });
+    await app.hover("id:titlebar-cmd-palette-btn");
+    await app.hover("id:titlebar-sidebar-btn");
+    await app.clock!.runFor(500);
+    await app.waitUntil(() => app.texts().includes("Expand sidebar"), { timeout: 5000 });
+  });
+});
+
+describe("Collapsible left sidebar (Ctrl+B)", () => {
+  test("collapses and expands via Ctrl+B even when chat input is focused, via titlebar button, and persists state", async () => {
+    const app = await open("./App.tsx", { ...DESKTOP, clock: {} });
+    await app.waitFor("id:workspaces-section");
+    await app.waitFor("id:main-detail-panel");
+
+    // Toggle button sits on the left side of the titlebar (before command palette button).
+    const sidebarBtn = app.layout("id:titlebar-sidebar-btn");
+    const cmdBtn = app.layout("id:titlebar-cmd-palette-btn");
+    expect(sidebarBtn).not.toBeNull();
+    expect(cmdBtn).not.toBeNull();
+    expect(sidebarBtn!.x).toBeLessThan(cmdBtn!.x);
+
+    const detailBefore = app.layout("id:main-detail-panel")!;
+    expect(detailBefore.x).toBeGreaterThanOrEqual(180);
+
+    // Focus the chat composer and press Ctrl+B (mod+b).
+    await app.type("id:chat-composer", "draft");
+    await app.keyboard.press("mod+b");
+    await app.waitUntil(() => !app.shows("id:workspaces-section"), { timeout: 5000 });
+    const detailAfter = app.layout("id:main-detail-panel")!;
+    expect(detailAfter.x).toBeLessThanOrEqual(4);
+    expect(detailAfter.width).toBeGreaterThan(detailBefore.width + 150);
+    await app.waitUntil(() => app.storage()["zycode.sidebarCollapsed"] === "true", {
+      timeout: 5000,
+    });
+
+    // Press Ctrl+B again to restore.
+    await app.keyboard.press("mod+b");
+    await app.waitUntil(() => app.shows("id:workspaces-section"), { timeout: 5000 });
+    await app.waitUntil(() => app.storage()["zycode.sidebarCollapsed"] === "false", {
+      timeout: 5000,
+    });
+
+    // Titlebar toggle button also collapses and expands.
+    await app.press("id:titlebar-sidebar-btn");
+    await app.waitUntil(() => !app.shows("id:workspaces-section"), { timeout: 5000 });
+    await app.press("id:titlebar-sidebar-btn");
+    await app.waitUntil(() => app.shows("id:workspaces-section"), { timeout: 5000 });
+
+    // Restores collapsed state from storage on launch.
+    const restored = await open("./App.tsx", {
+      ...DESKTOP,
+      storage: { "zycode.sidebarCollapsed": "true" },
+    });
+    await restored.waitFor("id:main-detail-panel");
+    expect(restored.shows("id:workspaces-section")).toBe(false);
+    await restored.keyboard.press("mod+b");
+    await restored.waitUntil(() => restored.shows("id:workspaces-section"), { timeout: 5000 });
   });
 });
 

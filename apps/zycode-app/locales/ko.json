@@ -12,6 +12,11 @@
       "title": "에이전트 채팅",
       "subtitle": "대화 및 사이드 채팅"
     },
+    "swarm": {
+      "label": "Swarm 보드",
+      "title": "Swarm 보드",
+      "subtitle": "실시간 멀티 에이전트 작업 보드, 워커 및 검증기"
+    },
     "diff": {
       "label": "변경사항",
       "title": "변경사항 검토",
@@ -83,11 +88,13 @@
     },
     "session": {
       "agentChat": "에이전트 채팅",
+      "swarmBoard": "Swarm 보드",
       "toggleBtw": "/btw 사이드 채팅 전환",
       "cancelTurn": "현재 턴 취소",
       "permissionMode": "권한 모드",
       "alwaysApproveTrustRequired": "always-approve (신뢰 필요)",
-      "thinkingLevel": "사고 수준"
+      "thinkingLevel": "사고 수준",
+      "toggleSwarmPanel": "라이브 Swarm 패널 전환"
     },
     "workspace": {
       "diffReviewer": "변경사항 검토",
@@ -140,7 +147,9 @@
     "setupModelBtn": "모델 설정",
     "commandsBtn": "명령",
     "openCommandPalette": "명령 팔레트 열기",
-    "toggleSidebar": "사이드바 전환"
+    "toggleSidebar": "사이드바 전환",
+    "collapseSidebar": "사이드바 접기",
+    "expandSidebar": "사이드바 펼치기"
   },
   "statusbar": {
     "daemonStatusA11y": "데몬 연결 상태",
@@ -161,7 +170,10 @@
     "ctxLabel": "컨텍스트 %{pct}%",
     "approvalsA11y": "대기 중인 도구 승인",
     "approvalsPending": "⚠ 대기 승인: %{count}",
-    "approvalsZero": "대기 승인: 0"
+    "approvalsZero": "대기 승인: 0",
+    "swarmA11y": "실행 중인 Swarm 보드 열기",
+    "swarmRunning": "Swarm %{done}/%{total}",
+    "swarmRunningCount": "Swarm: %{count}"
   },
   "palette": {
     "title": "명령 팔레트",
@@ -181,6 +193,7 @@
     },
     "items": {
       "navChat": "에이전트 채팅으로 이동",
+      "navSwarm": "Swarm 보드로 이동",
       "navDiff": "변경사항 검토로 이동",
       "navApprovals": "HITL 승인으로 이동 (%{count})",
       "navSettings": "설정 및 구성으로 이동",
@@ -202,7 +215,8 @@
       "langFr": "언어: Français",
       "langEs": "언어: Español",
       "daemonRefresh": "데몬 상태 새로고침",
-      "switchSession": "세션 %{id}(으)로 전환 (%{status})"
+      "switchSession": "세션 %{id}(으)로 전환 (%{status})",
+      "toggleSwarmPanel": "라이브 Swarm 사이드 패널 전환"
     }
   },
   "sidebar": {
@@ -375,6 +389,39 @@
       "otherA11y": "다음 질문에 대한 답: %{question}",
       "send": "답 보내기",
       "skip": "건너뛰기"
+    },
+    "openSwarmBoard": "보드 열기",
+    "openSwarmSide": "사이드",
+    "swarmPanel": {
+      "title": "라이브 Swarm",
+      "toggleA11y": "라이브 Swarm 사이드 패널 전환",
+      "fullBoard": "전체 보드",
+      "closeA11y": "Swarm 사이드 패널 닫기",
+      "emptyTitle": "활성 Swarm이 없습니다.",
+      "emptyBody": "여기나 채팅 입력창에서 /swarm 작업을 시작해 대화 옆에서 병렬 워커를 실시간으로 확인하세요.",
+      "otherSessionHint": "다른 세션의 Swarm 표시 중: %{session}",
+      "tabTasks": "작업 (%{count})",
+      "tabFeed": "피드 (%{count})",
+      "tabTranscript": "실시간 기록"
+    },
+    "anchors": {
+      "toggleA11y": "대화 개요",
+      "railA11y": "대화 앵커",
+      "title": "개요",
+      "count": "(%{count})",
+      "jumpTop": "맨 위로 이동",
+      "jumpLatest": "최신으로 이동",
+      "filterAll": "전체",
+      "filterUser": "질문",
+      "filterKey": "핵심",
+      "empty": "일치하는 앵커가 없습니다.",
+      "attachmentFallback": "이미지 첨부",
+      "kindSwarm": "스웜",
+      "kindError": "오류",
+      "kindDiff": "변경",
+      "kindCode": "코드",
+      "kindTools": "도구 %{count}개",
+      "kindNotice": "알림"
     }
   },
   "context": {
@@ -662,7 +709,8 @@
       "envVarPlaceholder": "ENV_VAR_NAME (예: OPENAI_API_KEY)",
       "secretValue": "비밀 값",
       "secretValuePlaceholder": "비밀 값 (표시되지 않음)",
-      "saveSecret": "보안 키 저장"
+      "saveSecret": "보안 키 저장",
+      "confirmDeleteSecret": "이 시크릿을 삭제하시겠습니까?"
     },
     "mcp": {
       "title": "MCP 서버 (%{count})",
@@ -925,5 +973,176 @@
       "plan": "계획",
       "always-approve": "항상 승인"
     }
+  },
+  "swarm": {
+    "empty": {
+      "title": "아직 실행된 Swarm이 없습니다.",
+      "body": "Swarm을 시작하면 작업을 공유 보드의 병렬 워커에 나누고 검증기가 결과를 확인합니다.",
+      "costNote": "Swarm은 단일 에이전트보다 더 많은 토큰과 시간이 소요됩니다(한 테스트 기준 약 2배 비용, 3배 시간). 채팅에서 /swarm off로 끌 수 있습니다."
+    },
+    "launcher": {
+      "title": "Swarm 시작 (/swarm)",
+      "placeholder": "병렬 워커가 처리할 복합 작업을 입력하세요...",
+      "inputA11y": "Swarm 작업 설명",
+      "launchBtn": "Swarm 실행",
+      "modeOnBtn": "/swarm on 켜기",
+      "connectBtn": "데몬 연결",
+      "busyHint": "현재 세션이 실행 중입니다. 완료를 기다리거나 새 세션을 만들어 시작하세요.",
+      "newSessionBtn": "새 세션",
+      "modeOffBtn": "스웜 모드 끄기 (/swarm off)",
+      "costHint": "단일 에이전트보다 더 많은 토큰과 시간이 소요됩니다. /swarm off로 끌 수 있습니다."
+    },
+    "toolbar": {
+      "newSwarm": "새 Swarm",
+      "stop": "중지",
+      "openChat": "채팅 열기"
+    },
+    "status": {
+      "running": "실행 중",
+      "completed": "완료됨",
+      "failed": "실패",
+      "cancelled": "취소됨"
+    },
+    "taskStatus": {
+      "todo": "대기",
+      "doing": "진행 중",
+      "done": "완료",
+      "failed": "실패",
+      "skipped": "건너뜀"
+    },
+    "origin": {
+      "worker": "추가",
+      "verifier": "수정"
+    },
+    "verifier": {
+      "label": "검증기",
+      "pending": "대기 중",
+      "running": "검증 중",
+      "PASS": "PASS",
+      "FAIL": "FAIL",
+      "ERROR": "ERROR",
+      "UNCLEAR": "UNCLEAR",
+      "NONE": "없음",
+      "rounds": "%{count}회 검사",
+      "instructions": "검증 지침",
+      "answer": "마지막 검증 결과",
+      "droppedFindings": "보드에 추가되지 못한 항목",
+      "emptyAnswer": "아직 검증 보고서가 없습니다."
+    },
+    "overview": {
+      "workersMeta": "워커 %{active}/%{total} 활성",
+      "tokensMeta": "%{tokens} tok",
+      "doneCount": "%{done}/%{total} 완료",
+      "doingCount": "%{count} 진행 중",
+      "todoCount": "%{count} 대기",
+      "failedCount": "%{count} 실패",
+      "skippedCount": "%{count} 건너뜀",
+      "moreTasks": "+%{count} 더 있음",
+      "cancelledNotice": "이 Swarm은 취소되었으며 실행 중인 워커가 중지되었습니다."
+    },
+    "workers": {
+      "heading": "워커 및 검증기",
+      "working": "작업 중",
+      "idle": "유휴",
+      "done": "완료",
+      "failed": "실패",
+      "stats": "✓%{done} ✗%{failed}"
+    },
+    "columns": {
+      "todo": "대기",
+      "doing": "진행 중",
+      "done": "완료",
+      "issues": "실패 / 건너뜀",
+      "empty": "작업 없음"
+    },
+    "card": {
+      "after": "선행: %{deps}"
+    },
+    "inspector": {
+      "prompt": "작업 프롬프트",
+      "dependsOn": "선행 작업:",
+      "liveAction": "최근 동작",
+      "summary": "요약 / 오류",
+      "result": "워커 결과",
+      "noDetails": "이 작업에 기록된 추가 세부 정보가 없습니다.",
+      "taskHeading": "작업 상세",
+      "workerHeading": "워커 상세",
+      "verifierHeading": "검증기 상세",
+      "unblocks": "후속 작업:",
+      "inspectActiveTask": "진행 중인 작업 보기 (%{id})",
+      "assignedTasks": "할당된 작업 (%{count})",
+      "workerActivity": "활동 로그 (%{count})"
+    },
+    "tabs": {
+      "activity": "활동 (%{count})",
+      "notes": "메모 (%{count})",
+      "verifier": "검증기 (%{state})",
+      "output": "원본 출력",
+      "feed": "보드 피드 (%{count})"
+    },
+    "activity": {
+      "all": "전체",
+      "empty": "필터와 일치하는 활동 기록이 없습니다."
+    },
+    "notes": {
+      "empty": "아직 공유 메모가 없습니다."
+    },
+    "dep": {
+      "upstreamBadge": "상위",
+      "downstreamBadge": "하위",
+      "chainHint": "%{id} 의존성 체인: 상위 %{up} · 하위 %{down}"
+    },
+    "filters": {
+      "all": "전체 (%{count})",
+      "extra": "추가 / 수정 (%{count})"
+    },
+    "feed": {
+      "all": "전체",
+      "milestones": "마일스톤",
+      "notes": "메모",
+      "empty": "이 필터와 일치하는 보드 피드 항목이 없습니다.",
+      "kind": {
+        "plan": "계획",
+        "note": "메모",
+        "start": "시작",
+        "add": "작업 추가",
+        "done": "완료",
+        "failed": "실패",
+        "verifier": "검증",
+        "tool": "도구",
+        "other": "이벤트"
+      }
+    },
+    "approval": {
+      "badge": "%{count} 승인 대기",
+      "unknownOrigin": "출처 불명"
+    },
+    "transcript": {
+      "heading": "실시간 트랜스크립트",
+      "empty": "아직 수집된 실시간 이벤트가 없습니다.",
+      "thinking": "사고 과정",
+      "showOutput": "보기",
+      "hideOutput": "숨기기",
+      "trimmed": "메모리 제한 유지를 위해 이전 실시간 이벤트 %{count}건이 잘렸습니다.",
+      "status": {
+        "started": "시작됨",
+        "done": "완료",
+        "failed": "실패",
+        "note": "메모",
+        "task_added": "작업 추가됨",
+        "verifier_start": "검증 시작",
+        "verifier_done": "검증 완료"
+      }
+    }
+  },
+  "inputMenu": {
+    "ariaLabel": "텍스트 편집 메뉴",
+    "undo": "실행 취소",
+    "redo": "다시 실행",
+    "cut": "잘라내기",
+    "copy": "복사",
+    "paste": "붙여넣기",
+    "selectAll": "모두 선택",
+    "clear": "지우기"
   }
 }

@@ -12,6 +12,11 @@
       "title": "智能体对话",
       "subtitle": "主对话与侧边提问"
     },
+    "swarm": {
+      "label": "蜂群看板",
+      "title": "蜂群看板",
+      "subtitle": "多智能体并行任务看板、工作节点与验证器"
+    },
     "diff": {
       "label": "差异审查",
       "title": "差异审查",
@@ -83,11 +88,13 @@
     },
     "session": {
       "agentChat": "智能体对话",
+      "swarmBoard": "蜂群看板",
       "toggleBtw": "切换 /btw 侧边对话",
       "cancelTurn": "取消当前回合",
       "permissionMode": "权限模式",
       "alwaysApproveTrustRequired": "always-approve（需要信任工作区）",
-      "thinkingLevel": "思考深度"
+      "thinkingLevel": "思考深度",
+      "toggleSwarmPanel": "切换实时蜂群侧边栏"
     },
     "workspace": {
       "diffReviewer": "差异审查",
@@ -140,7 +147,9 @@
     "setupModelBtn": "配置模型",
     "commandsBtn": "命令",
     "openCommandPalette": "打开命令面板",
-    "toggleSidebar": "切换侧边栏"
+    "toggleSidebar": "切换侧边栏",
+    "collapseSidebar": "收起侧边栏",
+    "expandSidebar": "展开侧边栏"
   },
   "statusbar": {
     "daemonStatusA11y": "守护进程连接状态",
@@ -161,7 +170,10 @@
     "ctxLabel": "上下文 %{pct}%",
     "approvalsA11y": "待处理工具审批",
     "approvalsPending": "⚠ 待审批：%{count}",
-    "approvalsZero": "待审批：0"
+    "approvalsZero": "待审批：0",
+    "swarmA11y": "打开运行中的蜂群看板",
+    "swarmRunning": "蜂群 %{done}/%{total}",
+    "swarmRunningCount": "蜂群：%{count}"
   },
   "palette": {
     "title": "命令面板",
@@ -181,6 +193,7 @@
     },
     "items": {
       "navChat": "前往智能体对话",
+      "navSwarm": "前往蜂群看板",
       "navDiff": "前往差异审查",
       "navApprovals": "前往人工审批（%{count}）",
       "navSettings": "前往设置与配置",
@@ -202,7 +215,8 @@
       "langJa": "语言：日本語",
       "langKo": "语言：한국어",
       "langFr": "语言：Français",
-      "langEs": "语言：Español"
+      "langEs": "语言：Español",
+      "toggleSwarmPanel": "切换实时蜂群侧边栏"
     }
   },
   "sidebar": {
@@ -375,6 +389,39 @@
       "otherA11y": "你对此问题的回答：%{question}",
       "send": "发送回答",
       "skip": "跳过"
+    },
+    "openSwarmBoard": "打开看板",
+    "openSwarmSide": "侧栏",
+    "swarmPanel": {
+      "title": "实时蜂群",
+      "toggleA11y": "切换实时蜂群侧边栏",
+      "fullBoard": "完整看板",
+      "closeA11y": "关闭蜂群侧边栏",
+      "emptyTitle": "暂无运行中的蜂群。",
+      "emptyBody": "在此处或聊天输入框发起 /swarm 任务，即可在对话旁实时查看并行 worker 进展。",
+      "otherSessionHint": "当前展示其他会话的蜂群：%{session}",
+      "tabTasks": "任务 (%{count})",
+      "tabFeed": "动态 (%{count})",
+      "tabTranscript": "实时记录"
+    },
+    "anchors": {
+      "toggleA11y": "会话大纲与锚点",
+      "railA11y": "会话锚点导航",
+      "title": "会话大纲",
+      "count": "（%{count}）",
+      "jumpTop": "回到顶部",
+      "jumpLatest": "跳到最新",
+      "filterAll": "全部",
+      "filterUser": "提问",
+      "filterKey": "关键",
+      "empty": "暂无匹配的锚点。",
+      "attachmentFallback": "图片附件",
+      "kindSwarm": "蜂群",
+      "kindError": "错误",
+      "kindDiff": "变更",
+      "kindCode": "代码",
+      "kindTools": "%{count} 个工具",
+      "kindNotice": "提示"
     }
   },
   "context": {
@@ -662,7 +709,8 @@
       "envVarPlaceholder": "ENV_VAR_NAME（例如 OPENAI_API_KEY）",
       "secretValue": "密钥值",
       "secretValuePlaceholder": "密钥值（绝不回显）",
-      "saveSecret": "保存密钥"
+      "saveSecret": "保存密钥",
+      "confirmDeleteSecret": "确认删除此密钥？"
     },
     "mcp": {
       "title": "MCP 服务器（%{count}）",
@@ -925,5 +973,176 @@
       "plan": "计划",
       "always-approve": "始终批准"
     }
+  },
+  "swarm": {
+    "empty": {
+      "title": "暂无蜂群任务。",
+      "body": "启动蜂群可将复杂任务拆分为共享看板上的多个并行子任务，并由独立验证器检查结果。",
+      "costNote": "蜂群模式比单个智能体消耗更多 token 和时间（某次测试中约为 2 倍成本、3 倍耗时）。可在对话中输入 /swarm off 切回单智能体模式。"
+    },
+    "launcher": {
+      "title": "启动蜂群（/swarm）",
+      "placeholder": "描述一个可拆分为并行子任务的复杂工作...",
+      "inputA11y": "蜂群任务描述",
+      "launchBtn": "运行蜂群",
+      "modeOnBtn": "启用 /swarm on",
+      "connectBtn": "连接守护进程",
+      "busyHint": "当前会话正在运行。请等待当前回合结束，或新建会话后再启动蜂群。",
+      "newSessionBtn": "新建会话",
+      "modeOffBtn": "关闭 swarm 模式（/swarm off）",
+      "costHint": "比单代理消耗更多令牌与时间；可通过 /swarm off 关闭。"
+    },
+    "toolbar": {
+      "newSwarm": "新建蜂群",
+      "stop": "停止",
+      "openChat": "打开对话"
+    },
+    "status": {
+      "running": "运行中",
+      "completed": "已完成",
+      "failed": "失败",
+      "cancelled": "已取消"
+    },
+    "taskStatus": {
+      "todo": "待处理",
+      "doing": "进行中",
+      "done": "已完成",
+      "failed": "失败",
+      "skipped": "已跳过"
+    },
+    "origin": {
+      "worker": "追加",
+      "verifier": "修复"
+    },
+    "verifier": {
+      "label": "验证器",
+      "pending": "等待中",
+      "running": "检查中",
+      "PASS": "PASS",
+      "FAIL": "FAIL",
+      "ERROR": "ERROR",
+      "UNCLEAR": "UNCLEAR",
+      "NONE": "无",
+      "rounds": "%{count} 次检查",
+      "instructions": "验证指令",
+      "answer": "最新验证结果",
+      "droppedFindings": "未能放入看板的发现",
+      "emptyAnswer": "暂无验证报告。"
+    },
+    "overview": {
+      "workersMeta": "%{active}/%{total} 个工作节点活跃",
+      "tokensMeta": "%{tokens} tok",
+      "doneCount": "%{done}/%{total} 完成",
+      "doingCount": "%{count} 进行中",
+      "todoCount": "%{count} 待处理",
+      "failedCount": "%{count} 失败",
+      "skippedCount": "%{count} 已跳过",
+      "moreTasks": "另有 %{count} 项",
+      "cancelledNotice": "此蜂群已取消，运行中的工作节点已停止。"
+    },
+    "workers": {
+      "heading": "工作节点与验证器",
+      "working": "工作中",
+      "idle": "空闲",
+      "done": "已完成",
+      "failed": "失败",
+      "stats": "✓%{done} ✗%{failed}"
+    },
+    "columns": {
+      "todo": "待处理",
+      "doing": "进行中",
+      "done": "已完成",
+      "issues": "失败 / 已跳过",
+      "empty": "暂无任务"
+    },
+    "card": {
+      "after": "前置：%{deps}"
+    },
+    "inspector": {
+      "prompt": "任务提示",
+      "dependsOn": "依赖：",
+      "liveAction": "最新动作",
+      "summary": "摘要 / 错误",
+      "result": "工作结果",
+      "noDetails": "此任务暂无更多详情。",
+      "taskHeading": "任务详情",
+      "workerHeading": "WORKER 详情",
+      "verifierHeading": "验证器详情",
+      "unblocks": "阻塞下游：",
+      "inspectActiveTask": "查看当前任务 (%{id})",
+      "assignedTasks": "分配的任务 (%{count})",
+      "workerActivity": "执行记录 (%{count})"
+    },
+    "tabs": {
+      "activity": "动态（%{count}）",
+      "notes": "便签（%{count}）",
+      "verifier": "验证器（%{state}）",
+      "output": "原始输出",
+      "feed": "共享动态 (%{count})"
+    },
+    "activity": {
+      "all": "全部",
+      "empty": "当前筛选下暂无动态记录。"
+    },
+    "notes": {
+      "empty": "暂无共享看板便签。"
+    },
+    "dep": {
+      "upstreamBadge": "上游",
+      "downstreamBadge": "下游",
+      "chainHint": "%{id} 的依赖链：上游 %{up} 项 · 下游 %{down} 项"
+    },
+    "filters": {
+      "all": "全部 (%{count})",
+      "extra": "追加 / 修复 (%{count})"
+    },
+    "feed": {
+      "all": "全部",
+      "milestones": "关键节点",
+      "notes": "备注",
+      "empty": "当前筛选下没有共享动态。",
+      "kind": {
+        "plan": "计划",
+        "note": "备注",
+        "start": "开始",
+        "add": "新增任务",
+        "done": "完成",
+        "failed": "失败",
+        "verifier": "验收",
+        "tool": "工具",
+        "other": "事件"
+      }
+    },
+    "approval": {
+      "badge": "%{count} 待审批",
+      "unknownOrigin": "来源未知"
+    },
+    "transcript": {
+      "heading": "实时运行记录",
+      "empty": "暂未收到实时运行事件。",
+      "thinking": "思考过程",
+      "showOutput": "展开",
+      "hideOutput": "收起",
+      "trimmed": "较早的 %{count} 条实时事件已裁剪以控制内存占用。",
+      "status": {
+        "started": "已开始",
+        "done": "已完成",
+        "failed": "失败",
+        "note": "备注",
+        "task_added": "新增任务",
+        "verifier_start": "验证器已开始",
+        "verifier_done": "验证器已完成"
+      }
+    }
+  },
+  "inputMenu": {
+    "ariaLabel": "文本编辑菜单",
+    "undo": "撤销",
+    "redo": "重做",
+    "cut": "剪切",
+    "copy": "复制",
+    "paste": "粘贴",
+    "selectAll": "全选",
+    "clear": "清空"
   }
 }

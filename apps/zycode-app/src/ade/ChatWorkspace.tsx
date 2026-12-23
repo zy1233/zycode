@@ -1,13 +1,38 @@
-import { effect, List, type ListRef, Scroll, type ScrollEvent, signal, Text, View } from "nsh";
-import { Button, Collapsible, Input, TextView } from "nsh/base";
+import {
+  computed,
+  effect,
+  linkedSignal,
+  List,
+  type ListRef,
+  Scroll,
+  type ScrollEvent,
+  signal,
+  Text,
+  View,
+} from "nsh";
+import { Button, Collapsible, Popover, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
+import {
+  type ChatAnchor,
+  type ChatAnchorFilter,
+  extractChatAnchors,
+  filterChatAnchors,
+  findActiveAnchorId,
+  selectRailAnchors,
+} from "./chatAnchors";
+import { ChatSwarmPanel } from "./ChatSwarmPanel";
 import type { ContextCardView } from "./contextBreakdown";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
+import { MENU_POPUP_ENDING, MENU_POPUP_STARTING } from "./menuStyles";
 import { optionName, planQuestion } from "./planApproval";
 import { QuestionCard } from "./QuestionCard";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
+import { AppTooltip } from "./tooltip";
 import { checklistMark, fileLines, knownBlocks, tableLines } from "./resultBlocks";
+import { isSwarmToolCall } from "./swarmModel";
+import { LivePulseDot } from "./swarmUi";
 import { progressRows, progressSummary } from "./toolProgress";
 import type {
   CommittedMessage,
@@ -189,11 +214,11 @@ function ContextCardPanel(props: { state: ContextCardState; onClose: () => void 
         <Button
           testID="context-card-close-btn"
           accessibilityLabel={t("context.closeA11y")}
+          tooltip={<AppTooltip label={t("context.closeA11y")} />}
           onPress={props.onClose}
-          class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         >
           <AppIcon name="x" size={12} class="tint-foreground" />
-          <Text class="text-xs font-medium text-foreground">{t("common.close")}</Text>
         </Button>
       </View>
       {st.loading ? (
@@ -302,7 +327,12 @@ function ThinkingDisclosure(props: { text: () => string }) {
   );
 }
 
-export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean }) {
+export function ToolCallCard(props: {
+  tc: ToolCallRecord;
+  persisted?: boolean;
+  onOpenSwarmBoard?: (toolCallId: string) => void;
+  onOpenSwarmSidePanel?: (toolCallId: string) => void;
+}) {
   const expanded = signal(false);
   const { tc } = props;
   // X14: the card of a sub-agent tool (`task`, `swarm`), when the agent sent one.
@@ -380,22 +410,47 @@ export function ToolCallCard(props: { tc: ToolCallRecord; persisted?: boolean })
             </View>
           </View>
         </View>
-        {hasDetails ? (
-          <Button
-            testID={toggleId}
-            onPress={() => expanded.update((v) => !v)}
-            class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <AppIcon
-              name={expanded() ? "chevron-up" : "chevron-down"}
-              size={12}
-              class="tint-muted-foreground"
-            />
-            <Text class="text-xs text-muted-foreground">
-              {expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
-            </Text>
-          </Button>
-        ) : null}
+        <View class="shrink-0 flex-row items-center gap-1.5">
+          {isSwarmToolCall(tc) && props.onOpenSwarmSidePanel ? (
+            <Button
+              testID={`${cardId}-open-side`}
+              accessibilityLabel={t("chat.openSwarmSide")}
+              tooltip={<AppTooltip label={t("chat.openSwarmSide")} />}
+              onPress={() => props.onOpenSwarmSidePanel?.(tc.tool_call_id)}
+              class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="columns-2" size={12} class="tint-foreground" />
+            </Button>
+          ) : null}
+          {isSwarmToolCall(tc) && props.onOpenSwarmBoard ? (
+            <Button
+              testID={`${cardId}-open-board`}
+              accessibilityLabel={t("chat.openSwarmBoard")}
+              tooltip={<AppTooltip label={t("chat.openSwarmBoard")} />}
+              onPress={() => props.onOpenSwarmBoard?.(tc.tool_call_id)}
+              class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-primary/40 bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="kanban" size={12} class="tint-primary" />
+            </Button>
+          ) : null}
+          {hasDetails ? (
+            <Button
+              testID={toggleId}
+              accessibilityLabel={expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
+              tooltip={
+                <AppTooltip label={expanded() ? t("chat.toolHide") : t("chat.toolInspect")} />
+              }
+              onPress={() => expanded.update((v) => !v)}
+              class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon
+                name={expanded() ? "chevron-up" : "chevron-down"}
+                size={12}
+                class="tint-muted-foreground"
+              />
+            </Button>
+          ) : null}
+        </View>
       </View>
 
       {blocks.length > 0 ? (
@@ -518,6 +573,26 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const attachments = signal<PromptAttachment[]>([]);
   const fileSuggestions = signal<string[]>([]);
   const copiedMsgId = signal<string | null>(null);
+  const anchorsOpen = linkedSignal<boolean>(() => {
+    void store.activeSessionId();
+    return false;
+  });
+  const anchorFilter = linkedSignal<ChatAnchorFilter>(() => {
+    void store.activeSessionId();
+    return "all";
+  });
+  const visibleTopIndex = linkedSignal<number | null>(() => {
+    void store.activeSessionId();
+    return null;
+  });
+  const isScrolledUp = linkedSignal<boolean>(() => {
+    void store.activeSessionId();
+    return false;
+  });
+  const tailFollowing = linkedSignal<boolean>(() => {
+    void store.activeSessionId();
+    return true;
+  });
 
   const snap = () => store.activeSnapshot();
   const status = () => snap()?.session_meta.status ?? "idle";
@@ -528,6 +603,66 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const runningTools = () => snap()?.running_tools ?? [];
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
+
+  const anchors = computed(() => extractChatAnchors(committed()));
+  const hasMilestones = computed(() => anchors().some((a) => a.isMilestone));
+  const filteredAnchors = computed(() =>
+    filterChatAnchors(anchors(), hasMilestones() ? anchorFilter() : "all"),
+  );
+  const activeAnchorId = computed(() =>
+    findActiveAnchorId(anchors(), visibleTopIndex(), tailFollowing()),
+  );
+  const railAnchors = computed(() => selectRailAnchors(anchors(), activeAnchorId(), 20));
+
+  const anchorKindLabel = (a: ChatAnchor): string => {
+    switch (a.kind) {
+      case "user":
+        return `#${a.turnNumber ?? 1}`;
+      case "swarm":
+        return t("chat.anchors.kindSwarm");
+      case "error":
+        return t("chat.anchors.kindError");
+      case "diff":
+        return t("chat.anchors.kindDiff");
+      case "code":
+        return t("chat.anchors.kindCode");
+      case "tools":
+        return t("chat.anchors.kindTools", { count: a.toolCount });
+      case "notice":
+        return t("chat.anchors.kindNotice");
+    }
+  };
+
+  const anchorPreviewText = (a: ChatAnchor): string => {
+    if (a.title) return a.title;
+    if (a.hasAttachment) return t("chat.anchors.attachmentFallback");
+    return anchorKindLabel(a);
+  };
+
+  const anchorSummaryLabel = (a: ChatAnchor): string => {
+    const preview = anchorPreviewText(a);
+    const kind = anchorKindLabel(a);
+    return preview === kind ? kind : `${kind} · ${preview}`;
+  };
+
+  const anchorTickBarClass = (a: ChatAnchor, active: boolean): string => {
+    const size = active
+      ? "h-1.5 w-3 rounded-full"
+      : a.isMilestone
+        ? "h-0.5 w-1.5 rounded-full"
+        : "h-1 w-2.5 rounded-full";
+    if (active) return `${size} bg-primary`;
+    switch (a.kind) {
+      case "error":
+        return `${size} bg-destructive`;
+      case "swarm":
+        return `${size} bg-primary/70`;
+      case "diff":
+        return `${size} bg-ok`;
+      default:
+        return `${size} bg-muted-foreground/55`;
+    }
+  };
 
   // The timeline follows its tail while the reader is at the end. A scroll up pauses it; sending a
   // message or switching session resumes it.
@@ -540,7 +675,51 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const onTimelineScroll = (e: ScrollEvent) => {
     if (e.offset.y === lastScrollY) return;
     lastScrollY = e.offset.y;
-    followTail = e.contentSize.height - (e.offset.y + e.size.height) <= TAIL_FOLLOW_THRESHOLD;
+    const distanceFromBottom = e.contentSize.height - (e.offset.y + e.size.height);
+    followTail = distanceFromBottom <= TAIL_FOLLOW_THRESHOLD;
+    tailFollowing.set(followTail);
+    isScrolledUp.set(e.contentSize.height > e.size.height + 80 && !followTail);
+  };
+
+  const onTimelineViewableChange = (info: {
+    viewableItems: { index: number; isViewable: boolean }[];
+  }) => {
+    let minIdx: number | null = null;
+    for (const v of info.viewableItems) {
+      if (v.isViewable && (minIdx === null || v.index < minIdx)) {
+        minIdx = v.index;
+      }
+    }
+    if (minIdx !== null) {
+      visibleTopIndex.set(minIdx);
+    }
+  };
+
+  const jumpToAnchor = (anchor: ChatAnchor) => {
+    followTail = false;
+    tailFollowing.set(false);
+    visibleTopIndex.set(anchor.messageIndex);
+    isScrolledUp.set(anchor.messageIndex < Math.max(0, committed().length - 1));
+    timelineRef?.scrollToIndex({ index: anchor.messageIndex, animated: true, viewPosition: 0 });
+    anchorsOpen.set(false);
+  };
+
+  const jumpToTop = () => {
+    followTail = false;
+    tailFollowing.set(false);
+    visibleTopIndex.set(0);
+    isScrolledUp.set(committed().length > 1);
+    timelineRef?.scrollToOffset({ offset: 0, animated: true });
+    anchorsOpen.set(false);
+  };
+
+  const jumpToLatest = () => {
+    followTail = true;
+    tailFollowing.set(true);
+    isScrolledUp.set(false);
+    visibleTopIndex.set(committed().length > 0 ? committed().length - 1 : null);
+    timelineRef?.scrollToEnd({ animated: true });
+    anchorsOpen.set(false);
   };
 
   effect(() => {
@@ -665,6 +844,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     attachments.set([]);
     attachError.set(null);
     fileSuggestions.set([]);
+    tailFollowing.set(true);
     void store.sendPromptOrSteer(trimmed, atts);
   };
 
@@ -701,10 +881,21 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     return t("chat.contextEmpty");
   };
 
+  const headerSwarmRun = () => {
+    const activeRunning = store.activeSessionSwarmRuns().find((r) => r.status === "running");
+    if (activeRunning) return activeRunning;
+    return store.runningSwarmRuns()[0] ?? null;
+  };
+
   return (
-    <View class="flex-1 flex-row bg-background min-w-0">
+    <ResizablePanelGroup
+      axis="horizontal"
+      class="flex-1 bg-background min-w-0"
+      handleClass="bg-border group-hover:bg-primary/60 group-active:bg-primary"
+      handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-60 transition"
+    >
       {/* Main Conversation Column */}
-      <View class="flex-1 min-w-0 flex-col overflow-hidden">
+      <ResizablePanel minSize={380} class="flex-col min-w-0 overflow-hidden bg-background">
         {/* Single Contextual Session Header */}
         <View class="border-b border-border bg-card px-5 py-2.5 gap-2 min-w-0 overflow-hidden">
           <View class="flex-row flex-wrap items-center justify-between gap-2 min-w-0">
@@ -761,6 +952,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   testID="chat-context-btn"
                   role="button"
                   accessibilityLabel={t("chat.contextBtnA11y")}
+                  tooltip={<AppTooltip label={t("chat.contextBtnA11y")} placement="bottom" />}
                   onPress={() => void store.showContext("local")}
                   class="flex-row items-center gap-1 rounded px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -774,41 +966,253 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 <Button
                   testID="chat-compact-btn"
                   accessibilityLabel={t("chat.compactA11y")}
+                  tooltip={<AppTooltip label={t("chat.compactA11y")} placement="bottom" />}
                   onPress={() => void store.compactActiveSession()}
-                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <AppIcon name="minimize-2" size={12} class="tint-foreground" />
-                  <Text class="text-xs font-medium text-foreground">{t("chat.compact")}</Text>
+                  <AppIcon name="minimize-2" size={13} class="tint-foreground" />
                 </Button>
               ) : null}
               {isBusy() ? (
                 <Button
                   testID="chat-cancel-btn"
                   accessibilityLabel={t("chat.cancelA11y")}
+                  tooltip={
+                    <AppTooltip
+                      label={t("chat.cancelA11y")}
+                      shortcut="mod+."
+                      placement="bottom"
+                    />
+                  }
                   onPress={() => void store.cancelActiveTurn()}
-                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 min-w-8 items-center justify-center rounded-lg bg-destructive px-2 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <AppIcon name="square" size={12} class="tint-destructive-foreground" />
-                  <Text class="text-xs font-medium text-destructive-foreground">
-                    {t("chat.cancel")}
-                  </Text>
                 </Button>
+              ) : null}
+              <Button
+                testID="chat-swarm-toggle-btn"
+                selected={store.chatSwarmPanelOpen()}
+                accessibilityLabel={t("chat.swarmPanel.toggleA11y")}
+                tooltip={
+                  <AppTooltip
+                    label={t("chat.swarmPanel.toggleA11y")}
+                    shortcut="mod+shift+s"
+                    placement="bottom"
+                  />
+                }
+                onPress={() => store.toggleChatSwarmPanel()}
+                class={
+                  store.chatSwarmPanelOpen()
+                    ? "min-h-8 min-w-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-2 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "min-h-8 min-w-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                }
+              >
+                <AppIcon
+                  name="kanban"
+                  size={13}
+                  class={headerSwarmRun() ? "tint-primary" : "tint-foreground"}
+                />
+                {(() => {
+                  const run = headerSwarmRun();
+                  if (!run) return null;
+                  return (
+                    <View class="flex-row items-center gap-1">
+                      <LivePulseDot
+                        running={() => true}
+                        activeClass="text-xs font-semibold text-primary"
+                        idleClass="text-xs font-semibold text-primary"
+                        glyph="●"
+                      />
+                      <Text class="font-mono text-xs font-semibold text-primary">
+                        {`${run.counts.done}/${run.counts.total}`}
+                      </Text>
+                    </View>
+                  );
+                })()}
+              </Button>
+              {anchors().length > 0 ? (
+                <Popover
+                  open={anchorsOpen()}
+                  onOpenChange={({ open }) => anchorsOpen.set(open)}
+                  placement="bottom"
+                  align="end"
+                  offset={6}
+                  margin={12}
+                  popupClass="w-80 max-w-80 rounded-xl border border-border bg-popover p-2 gap-1.5 shadow-lg transition-all duration-150"
+                  popupStartingClass={MENU_POPUP_STARTING}
+                  popupEndingClass={MENU_POPUP_ENDING}
+                  trigger={
+                    <Button
+                      testID="chat-anchors-toggle-btn"
+                      selected={anchorsOpen()}
+                      accessibilityLabel={t("chat.anchors.toggleA11y")}
+                      tooltip={<AppTooltip label={t("chat.anchors.toggleA11y")} placement="bottom" />}
+                      class={
+                        anchorsOpen()
+                          ? "min-h-8 min-w-8 flex-row items-center justify-center gap-1 rounded-lg bg-secondary px-2 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          : "min-h-8 min-w-8 flex-row items-center justify-center gap-1 rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      }
+                    >
+                      <AppIcon name="list-tree" size={13} class="tint-foreground" />
+                      <Text class="font-mono text-xs text-muted-foreground">
+                        {String(anchors().length)}
+                      </Text>
+                    </Button>
+                  }
+                >
+                  <View testID="chat-anchors-popover" class="w-full min-w-0 gap-1.5 bg-popover">
+                    <View class="flex-row items-center justify-between gap-2 px-1">
+                      <View class="flex-row items-center gap-1.5 min-w-0">
+                        <Text class="text-xs font-semibold text-popover-foreground">
+                          {t("chat.anchors.title")}
+                        </Text>
+                        <Text class="text-xs text-muted-foreground">
+                          {t("chat.anchors.count", { count: anchors().length })}
+                        </Text>
+                      </View>
+                      <View class="shrink-0 flex-row items-center gap-1">
+                        <Button
+                          testID="chat-anchor-top-btn"
+                          accessibilityLabel={t("chat.anchors.jumpTop")}
+                          tooltip={<AppTooltip label={t("chat.anchors.jumpTop")} placement="bottom" />}
+                          onPress={jumpToTop}
+                          class="min-h-6 min-w-6 items-center justify-center rounded-md border border-border bg-background px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <AppIcon name="arrow-up" size={12} class="tint-foreground" />
+                        </Button>
+                        <Button
+                          testID="chat-anchor-bottom-btn"
+                          accessibilityLabel={t("chat.anchors.jumpLatest")}
+                          tooltip={<AppTooltip label={t("chat.anchors.jumpLatest")} placement="bottom" />}
+                          onPress={jumpToLatest}
+                          class="min-h-6 min-w-6 items-center justify-center rounded-md border border-border bg-background px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <AppIcon name="arrow-down" size={12} class="tint-foreground" />
+                        </Button>
+                      </View>
+                    </View>
+                    {hasMilestones() ? (
+                      <View class="flex-row items-center gap-1 px-1">
+                        <Button
+                          testID="chat-anchors-filter-all"
+                          selected={anchorFilter() === "all"}
+                          onPress={() => anchorFilter.set("all")}
+                          class={
+                            anchorFilter() === "all"
+                              ? "min-h-6 justify-center rounded-md bg-secondary px-2 py-0.5 border border-primary/40"
+                              : "min-h-6 justify-center rounded-md border border-border bg-background px-2 py-0.5 hover:bg-accent"
+                          }
+                        >
+                          <Text class="text-xs text-popover-foreground">
+                            {t("chat.anchors.filterAll")}
+                          </Text>
+                        </Button>
+                        <Button
+                          testID="chat-anchors-filter-user"
+                          selected={anchorFilter() === "user"}
+                          onPress={() => anchorFilter.set("user")}
+                          class={
+                            anchorFilter() === "user"
+                              ? "min-h-6 justify-center rounded-md bg-secondary px-2 py-0.5 border border-primary/40"
+                              : "min-h-6 justify-center rounded-md border border-border bg-background px-2 py-0.5 hover:bg-accent"
+                          }
+                        >
+                          <Text class="text-xs text-popover-foreground">
+                            {t("chat.anchors.filterUser")}
+                          </Text>
+                        </Button>
+                        <Button
+                          testID="chat-anchors-filter-key"
+                          selected={anchorFilter() === "key"}
+                          onPress={() => anchorFilter.set("key")}
+                          class={
+                            anchorFilter() === "key"
+                              ? "min-h-6 justify-center rounded-md bg-secondary px-2 py-0.5 border border-primary/40"
+                              : "min-h-6 justify-center rounded-md border border-border bg-background px-2 py-0.5 hover:bg-accent"
+                          }
+                        >
+                          <Text class="text-xs text-popover-foreground">
+                            {t("chat.anchors.filterKey")}
+                          </Text>
+                        </Button>
+                      </View>
+                    ) : null}
+                    <Scroll
+                      testID="chat-anchors-list"
+                      class="max-h-72 w-full min-w-0"
+                      contentClass="gap-1 pr-2"
+                    >
+                      {filteredAnchors().length === 0 ? (
+                        <Text class="px-2 py-3 text-xs text-muted-foreground">
+                          {t("chat.anchors.empty")}
+                        </Text>
+                      ) : (
+                        filteredAnchors().map((a) => {
+                          const isActive = () => activeAnchorId() === a.id;
+                          return (
+                            <Button
+                              testID={`chat-anchor-item-${a.id}`}
+                              selected={isActive()}
+                              onPress={() => jumpToAnchor(a)}
+                              class={
+                                isActive()
+                                  ? `w-full min-w-0 flex-row items-center gap-2 rounded-md border border-primary/50 bg-accent py-1.5 pr-2 ${a.isMilestone ? "pl-3" : "px-2"}`
+                                  : `w-full min-w-0 flex-row items-center gap-2 rounded-md border border-transparent py-1.5 pr-2 hover:bg-accent ${a.isMilestone ? "pl-3" : "px-2"}`
+                              }
+                            >
+                              <Text
+                                class={
+                                  a.kind === "error"
+                                    ? "shrink-0 font-mono text-xs font-semibold text-destructive"
+                                    : a.kind === "swarm"
+                                      ? "shrink-0 font-mono text-xs font-semibold text-primary"
+                                      : a.kind === "diff"
+                                        ? "shrink-0 font-mono text-xs font-semibold text-ok"
+                                        : "shrink-0 font-mono text-xs text-muted-foreground"
+                                }
+                              >
+                                {anchorKindLabel(a)}
+                              </Text>
+                              <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-popover-foreground">
+                                {anchorPreviewText(a)}
+                              </Text>
+                              {a.steered ? (
+                                <Text class="shrink-0 text-xs font-medium text-primary">
+                                  {t("chat.steered")}
+                                </Text>
+                              ) : null}
+                            </Button>
+                          );
+                        })
+                      )}
+                    </Scroll>
+                  </View>
+                </Popover>
               ) : null}
               <Button
                 testID="btw-toggle-btn"
                 selected={store.btwOpen()}
                 accessibilityLabel={t("chat.btwA11y")}
-                onPress={() => store.btwOpen.update((v) => !v)}
+                tooltip={
+                  <AppTooltip
+                    label={store.btwOpen() ? t("chat.btwClose") : t("chat.btwOpen")}
+                    shortcut="mod+/"
+                    placement="bottom"
+                  />
+                }
+                onPress={() => {
+                  const next = !store.btwOpen();
+                  if (next) store.chatSwarmPanelOpen.set(false);
+                  store.btwOpen.set(next);
+                }}
                 class={
                   store.btwOpen()
-                    ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    ? "min-h-8 min-w-8 items-center justify-center rounded-lg bg-secondary px-2 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
                 <AppIcon name="panel-right" size={13} class="tint-foreground" />
-                <Text class="text-xs font-medium text-foreground">
-                  {store.btwOpen() ? t("chat.btwClose") : t("chat.btwOpen")}
-                </Text>
               </Button>
             </View>
           </View>
@@ -918,11 +1322,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             </Text>
             <Button
               accessibilityLabel={t("chat.dismissErrorA11y")}
+              tooltip={<AppTooltip label={t("chat.dismissErrorA11y")} />}
               onPress={() => store.sessionError.set(null)}
-              class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AppIcon name="x" size={12} class="tint-foreground" />
-              <Text class="text-xs text-foreground">{t("common.dismiss")}</Text>
             </Button>
           </View>
         ) : null}
@@ -1068,18 +1472,20 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           </View>
         ) : null}
 
-        {/* Virtualized Message Timeline */}
-        <List<CommittedMessage>
-          testID="chat-timeline"
-          each={committed()}
-          keyExtractor={(m) => m.id}
-          ref={(r) => {
-            timelineRef = r;
-          }}
-          onScroll={onTimelineScroll}
-          initialScrollAtEnd
-          class="flex-1 min-w-0 bg-background"
-          contentClass="px-5 py-5 gap-3.5"
+        {/* Virtualized Message Timeline with floating key-content anchor rail */}
+        <View class="relative flex-1 min-w-0 overflow-hidden bg-background">
+          <List<CommittedMessage>
+            testID="chat-timeline"
+            each={committed()}
+            keyExtractor={(m) => m.id}
+            ref={(r) => {
+              timelineRef = r;
+            }}
+            onScroll={onTimelineScroll}
+            onViewableItemsChange={onTimelineViewableChange}
+            initialScrollAtEnd
+            class="flex-1 min-w-0 bg-background"
+            contentClass="px-5 py-5 gap-3.5"
           header={
             store.activeHasMoreHistory() ? (
               <View class="w-full max-w-3xl self-center pb-2 items-center">
@@ -1159,7 +1565,17 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
               {/* Live tool executions (U2: immediate running -> completed transition mid-turn) */}
               {activeToolCalls().length > 0
-                ? activeToolCalls().map((tc) => <ToolCallCard tc={tc} />)
+                ? activeToolCalls().map((tc) => (
+                    <ToolCallCard
+                      tc={tc}
+                      onOpenSwarmBoard={(toolCallId) =>
+                        store.openSwarmBoard(store.activeSessionId(), toolCallId)
+                      }
+                      onOpenSwarmSidePanel={(toolCallId) =>
+                        store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
+                      }
+                    />
+                  ))
                 : runningTools().map((tool) => (
                     <View
                       testID={`chat-tool-${tool.tool_call_id}`}
@@ -1235,17 +1651,26 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       {item().role === "assistant" && firstCode() ? (
                         <Button
                           testID={`chat-copy-code-${item().id}`}
+                          accessibilityLabel={
+                            copiedMsgId() === item().id ? t("chat.copiedCode") : t("chat.copyCode")
+                          }
+                          tooltip={
+                            <AppTooltip
+                              label={
+                                copiedMsgId() === item().id
+                                  ? t("chat.copiedCode")
+                                  : t("chat.copyCode")
+                              }
+                            />
+                          }
                           onPress={() => void copyCode(item().id, firstCode()!)}
-                          class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                          class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <AppIcon
                             name={copiedMsgId() === item().id ? "check" : "copy"}
                             size={12}
                             class={copiedMsgId() === item().id ? "tint-ok" : "tint-muted-foreground"}
                           />
-                          <Text class="text-xs text-muted-foreground">
-                            {copiedMsgId() === item().id ? t("chat.copiedCode") : t("chat.copyCode")}
-                          </Text>
                         </Button>
                       ) : null}
                     </View>
@@ -1273,7 +1698,16 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       </View>
                     ) : null}
                     {(item().tool_calls ?? []).map((tc) => (
-                      <ToolCallCard tc={tc} persisted />
+                      <ToolCallCard
+                        tc={tc}
+                        persisted
+                        onOpenSwarmBoard={(toolCallId) =>
+                          store.openSwarmBoard(store.activeSessionId(), toolCallId)
+                        }
+                        onOpenSwarmSidePanel={(toolCallId) =>
+                          store.openChatSwarmPanel(store.activeSessionId(), toolCallId)
+                        }
+                      />
                     ))}
                     <TextView
                       markdown={item().text}
@@ -1286,6 +1720,60 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             );
           }}
         </List>
+
+          {anchors().length >= 2 ? (
+            <View
+              style={{ pointerEvents: "box-none" }}
+              class="absolute inset-y-4 right-3.5 justify-center items-end"
+            >
+              <View
+                testID="chat-anchor-rail"
+                accessibilityLabel={t("chat.anchors.railA11y")}
+                class="rounded-full border border-border/80 bg-popover/90 px-1 py-1.5 gap-1 shadow-sm items-center"
+              >
+                {railAnchors().map((a) => {
+                  const isActive = () => activeAnchorId() === a.id;
+                  return (
+                    <Button
+                      testID={`chat-anchor-tick-${a.id}`}
+                      selected={isActive()}
+                      accessibilityLabel={anchorSummaryLabel(a)}
+                      tooltip={
+                        <AppTooltip label={anchorSummaryLabel(a)} placement="left" delay={150} />
+                      }
+                      onPress={() => jumpToAnchor(a)}
+                      class="h-3 w-4 items-center justify-center rounded-full hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <View class={anchorTickBarClass(a, isActive())} />
+                    </Button>
+                  );
+                })}
+                <View class="my-0.5 h-px w-2.5 bg-border" />
+                <Button
+                  testID="chat-anchor-rail-outline-btn"
+                  accessibilityLabel={t("chat.anchors.toggleA11y")}
+                  tooltip={<AppTooltip label={t("chat.anchors.toggleA11y")} placement="left" />}
+                  onPress={() => anchorsOpen.update((v) => !v)}
+                  class="h-5 w-5 items-center justify-center rounded-full hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <AppIcon name="list-tree" size={11} class="tint-muted-foreground" />
+                </Button>
+              </View>
+            </View>
+          ) : null}
+
+          {isScrolledUp() ? (
+            <Button
+              testID="chat-scroll-bottom-btn"
+              accessibilityLabel={t("chat.anchors.jumpLatest")}
+              tooltip={<AppTooltip label={t("chat.anchors.jumpLatest")} placement="left" />}
+              onPress={jumpToLatest}
+              class="absolute bottom-3 right-11 min-h-8 min-w-8 items-center justify-center rounded-full border border-border bg-popover/95 px-2 py-1.5 shadow-md hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="arrow-down" size={13} class="tint-foreground" />
+            </Button>
+          ) : null}
+        </View>
 
         {/* Elevated IME-Safe Composer Card */}
         <View class="border-t border-border bg-background px-5 py-3 gap-2 min-w-0">
@@ -1355,10 +1843,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       {`🖼 ${att.name ?? att.mime_type}`}
                     </Text>
                     <Button
+                      accessibilityLabel={t("common.remove")}
+                      tooltip={<AppTooltip label={t("common.remove")} />}
                       onPress={() =>
                         attachments.update((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      class="shrink-0 items-center justify-center px-1"
+                      class="shrink-0 min-h-5 min-w-5 items-center justify-center rounded px-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <AppIcon name="x" size={12} class="tint-muted-foreground" />
                     </Button>
@@ -1370,9 +1860,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             {/* Inline Image Path Attachment Picker */}
             {attachOpen() ? (
               <View class="flex-row flex-wrap items-center gap-2 rounded-lg border border-border bg-background p-2">
-                <Input
-                  autoCapitalize="none"
-                  autoCorrect={false}
+                <ThemedInput
                   testID="chat-attach-path-input"
                   accessibilityLabel={t("chat.attachPathA11y")}
                   value={attachPath()}
@@ -1383,13 +1871,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 />
                 <Button
                   testID="chat-attach-add-btn"
+                  accessibilityLabel={t("chat.attachBtn")}
+                  tooltip={<AppTooltip label={t("chat.attachBtn")} />}
                   onPress={handleAttachImage}
-                  class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded bg-primary px-2.5 py-1"
+                  class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded bg-primary px-1.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <AppIcon name="plus" size={12} class="tint-primary-foreground" />
-                  <Text class="text-xs font-medium text-primary-foreground">
-                    {t("chat.attachBtn")}
-                  </Text>
                 </Button>
               </View>
             ) : null}
@@ -1400,9 +1887,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               </Text>
             ) : null}
 
-            <Input
-              autoCapitalize="none"
-              autoCorrect={false}
+            <ThemedInput
               testID="chat-composer"
               accessibilityLabel={t("chat.composerA11y")}
               multiline
@@ -1424,6 +1909,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               <View class="shrink-0 flex-row items-center gap-1.5">
                 <Button
                   testID="chat-attach-toggle-btn"
+                  accessibilityLabel={t("chat.addImageBtn")}
+                  tooltip={<AppTooltip label={t("chat.addImageBtn")} />}
                   onPress={() => {
                     void store.pickImageAttachments().then((res) => {
                       if (!res.available) {
@@ -1440,19 +1927,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       }
                     });
                   }}
-                  class="min-h-7 flex-row items-center justify-center gap-1.5 rounded border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                  class="min-h-7 min-w-7 items-center justify-center rounded border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <AppIcon name="image" size={12} class="tint-foreground" />
-                  <Text class="text-xs text-foreground">{t("chat.addImageBtn")}</Text>
+                  <AppIcon name="image" size={13} class="tint-foreground" />
                 </Button>
                 <Button
                   testID="chat-attach-path-toggle-btn"
                   accessibilityLabel={t("chat.pathToggleA11y")}
+                  tooltip={<AppTooltip label={t("chat.pathToggleA11y")} />}
                   onPress={() => attachOpen.update((v) => !v)}
-                  class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+                  class="min-h-7 min-w-7 items-center justify-center rounded border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <AppIcon name="paperclip" size={12} class="tint-muted-foreground" />
-                  <Text class="text-xs text-muted-foreground">{t("chat.pathBtn")}</Text>
+                  <AppIcon name="paperclip" size={13} class="tint-muted-foreground" />
                 </Button>
               </View>
               <Text
@@ -1468,125 +1954,156 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 testID="chat-send-btn"
                 busy={store.creatingSession()}
                 accessibilityLabel={isBusy() ? t("chat.sendSteerA11y") : t("chat.sendA11y")}
+                tooltip={
+                  <AppTooltip
+                    label={
+                      store.creatingSession()
+                        ? t("chat.sendStarting")
+                        : isBusy()
+                          ? t("chat.sendSteerA11y")
+                          : t("chat.sendA11y")
+                    }
+                  />
+                }
                 onPress={() => handleComposerSubmit(draft())}
-                class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+                class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg bg-primary px-2 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <AppIcon testID="icon-chat-send" name="send" size={13} class="tint-primary-foreground" />
-                <Text class="text-xs font-semibold text-primary-foreground">
-                  {store.creatingSession()
-                    ? t("chat.sendStarting")
-                    : isBusy()
-                      ? t("chat.sendSteer")
-                      : t("chat.send")}
-                </Text>
+                <AppIcon testID="icon-chat-send" name="send" size={14} class="tint-primary-foreground" />
               </Button>
             </View>
           </View>
         </View>
-      </View>
+      </ResizablePanel>
+
+      {/* Live Swarm Side Panel (mutually exclusive with /btw) */}
+      <ResizablePanel
+        visible={store.chatSwarmPanelOpen() && !store.btwOpen()}
+        size={store.swarmSideWidth()}
+        minSize={300}
+        maxSize={620}
+        fixed
+        onResize={({ size }) => store.swarmSideWidth.set(Math.round(size))}
+        class="flex-col min-w-0 overflow-hidden bg-sidebar"
+      >
+        <If when={store.chatSwarmPanelOpen() && !store.btwOpen()}>
+          {() => <ChatSwarmPanel store={store} />}
+        </If>
+      </ResizablePanel>
 
       {/* Ephemeral /btw Side Drawer */}
-      {store.btwOpen() ? (
-        <View
-          testID="btw-drawer"
-          class="w-80 shrink-0 border-l border-border bg-sidebar flex-col min-w-0 overflow-hidden"
-        >
-          <View class="flex-row items-center justify-between gap-2 border-b border-sidebar-border px-3.5 py-2.5">
-            <View class="flex-1 min-w-0 gap-0.5">
-              <Text class="text-sm font-semibold text-sidebar-foreground">
-                {t("chat.btw.title")}
-              </Text>
-              <Text class="text-xs text-muted-foreground">{t("chat.btw.subtitle")}</Text>
-            </View>
-            <Button
-              testID="btw-close-btn"
-              accessibilityLabel={t("chat.btw.closeA11y")}
-              onPress={() => {
-                btwComposing.set(false);
-                store.btwComposing.set(false);
-                store.btwOpen.set(false);
-              }}
-              class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <AppIcon name="x" size={12} class="tint-foreground" />
-              <Text class="text-xs text-foreground">{t("common.close")}</Text>
-            </Button>
-          </View>
-
-          <Scroll testID="btw-turns" class="flex-1 min-w-0" contentClass="p-3 gap-2.5">
-            {store.btwTurns().length === 0 ? (
-              <View class="rounded-lg border border-sidebar-border bg-card p-3">
-                <Text class="text-xs text-muted-foreground">{t("chat.btw.empty")}</Text>
-              </View>
-            ) : (
-              store.btwTurns().map((turn) => (
-                <View
-                  testID={`btw-turn-${turn.id}`}
-                  class="w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card p-3 gap-1.5"
-                >
-                  <Text class="w-full min-w-0 text-xs font-semibold text-foreground">
-                    {t("chat.btw.questionPrefix", { question: turn.question })}
+      <ResizablePanel
+        visible={store.btwOpen()}
+        size={320}
+        minSize={260}
+        maxSize={480}
+        fixed
+        class="flex-col min-w-0 overflow-hidden bg-sidebar"
+      >
+        <If when={store.btwOpen()}>
+          {() => (
+            <View testID="btw-drawer" class="flex-1 flex-col min-w-0 overflow-hidden">
+              <View class="flex-row items-center justify-between gap-2 border-b border-sidebar-border px-3.5 py-2.5">
+                <View class="flex-1 min-w-0 gap-0.5">
+                  <Text class="text-sm font-semibold text-sidebar-foreground">
+                    {t("chat.btw.title")}
                   </Text>
-                  <TextView
-                    markdown={
-                      turn.answer || (turn.status === "streaming" ? t("chat.btw.thinking") : "")
-                    }
-                    selectable
-                    options={{ streaming: turn.status === "streaming" }}
-                    class="w-full min-w-0 text-xs text-foreground"
+                  <Text class="text-xs text-muted-foreground">{t("chat.btw.subtitle")}</Text>
+                </View>
+                <Button
+                  testID="btw-close-btn"
+                  accessibilityLabel={t("chat.btw.closeA11y")}
+                  tooltip={
+                    <AppTooltip
+                      label={t("chat.btw.closeA11y")}
+                      shortcut="escape"
+                      placement="bottom"
+                    />
+                  }
+                  onPress={() => {
+                    btwComposing.set(false);
+                    store.btwComposing.set(false);
+                    store.btwOpen.set(false);
+                  }}
+                  class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <AppIcon name="x" size={12} class="tint-foreground" />
+                </Button>
+              </View>
+
+              <Scroll testID="btw-turns" class="flex-1 min-w-0" contentClass="p-3 gap-2.5">
+                {store.btwTurns().length === 0 ? (
+                  <View class="rounded-lg border border-sidebar-border bg-card p-3">
+                    <Text class="text-xs text-muted-foreground">{t("chat.btw.empty")}</Text>
+                  </View>
+                ) : (
+                  store.btwTurns().map((turn) => (
+                    <View
+                      testID={`btw-turn-${turn.id}`}
+                      class="w-full min-w-0 overflow-hidden rounded-lg border border-sidebar-border bg-card p-3 gap-1.5"
+                    >
+                      <Text class="w-full min-w-0 text-xs font-semibold text-foreground">
+                        {t("chat.btw.questionPrefix", { question: turn.question })}
+                      </Text>
+                      <TextView
+                        markdown={
+                          turn.answer || (turn.status === "streaming" ? t("chat.btw.thinking") : "")
+                        }
+                        selectable
+                        options={{ streaming: turn.status === "streaming" }}
+                        class="w-full min-w-0 text-xs text-foreground"
+                      />
+                      {turn.error ? (
+                        <Text class="w-full min-w-0 text-xs text-destructive">{`⚠ ${turn.error}`}</Text>
+                      ) : null}
+                    </View>
+                  ))
+                )}
+              </Scroll>
+
+              <View class="border-t border-sidebar-border p-3 gap-2">
+                <View class="flex-row items-center gap-1.5">
+                  <ThemedInput
+                    testID="btw-input"
+                    accessibilityLabel={t("chat.btw.inputA11y")}
+                    value={btwDraft()}
+                    placeholder={t("chat.btw.placeholder")}
+                    onChange={({ value }) => btwDraft.set(value)}
+                    onCompositionChange={({ composing: c }) => {
+                      btwComposing.set(c);
+                      store.btwComposing.set(c);
+                    }}
+                    onSubmit={({ text }) => handleBtwSubmit(text)}
+                    class="flex-1 min-w-0 rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground focus:border-ring"
                   />
-                  {turn.error ? (
-                    <Text class="w-full min-w-0 text-xs text-destructive">{`⚠ ${turn.error}`}</Text>
+                  <Button
+                    testID="btw-send-btn"
+                    busy={store.btwBusy()}
+                    accessibilityLabel={store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")}
+                    tooltip={
+                      <AppTooltip label={store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")} />
+                    }
+                    onPress={() => handleBtwSubmit(btwDraft())}
+                    class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg bg-primary px-2 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <AppIcon name="send" size={13} class="tint-primary-foreground" />
+                  </Button>
+                  {store.btwBusy() ? (
+                    <Button
+                      testID="btw-cancel-btn"
+                      accessibilityLabel={t("chat.cancel")}
+                      tooltip={<AppTooltip label={t("chat.cancel")} />}
+                      onPress={() => void store.cancelBtw()}
+                      class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg bg-destructive px-2 py-1.5 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <AppIcon name="square" size={12} class="tint-destructive-foreground" />
+                    </Button>
                   ) : null}
                 </View>
-              ))
-            )}
-          </Scroll>
-
-          <View class="border-t border-sidebar-border p-3 gap-2">
-            <Input
-              autoCapitalize="none"
-              autoCorrect={false}
-              testID="btw-input"
-              accessibilityLabel={t("chat.btw.inputA11y")}
-              value={btwDraft()}
-              placeholder={t("chat.btw.placeholder")}
-              onChange={({ value }) => btwDraft.set(value)}
-              onCompositionChange={({ composing: c }) => {
-                btwComposing.set(c);
-                store.btwComposing.set(c);
-              }}
-              onSubmit={({ text }) => handleBtwSubmit(text)}
-              class="rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground focus:border-ring"
-            />
-            <View class="flex-row gap-2">
-              <Button
-                testID="btw-send-btn"
-                busy={store.btwBusy()}
-                onPress={() => handleBtwSubmit(btwDraft())}
-                class="flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <AppIcon name="send" size={12} class="tint-primary-foreground" />
-                <Text class="text-xs font-semibold text-primary-foreground">
-                  {store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")}
-                </Text>
-              </Button>
-              {store.btwBusy() ? (
-                <Button
-                  testID="btw-cancel-btn"
-                  onPress={() => void store.cancelBtw()}
-                  class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90"
-                >
-                  <AppIcon name="square" size={12} class="tint-destructive-foreground" />
-                  <Text class="text-xs font-semibold text-destructive-foreground">
-                    {t("chat.cancel")}
-                  </Text>
-                </Button>
-              ) : null}
+              </View>
             </View>
-          </View>
-        </View>
-      ) : null}
-    </View>
+          )}
+        </If>
+      </ResizablePanel>
+    </ResizablePanelGroup>
   );
 }

@@ -16,7 +16,7 @@ use serde_json::Value;
 ///   client cannot read it, and [`crate::protocol_versions_compatible`] refuses the pair.
 ///
 /// `tests/forward_compat.rs` records the events of the current version.
-pub const PROTOCOL_VERSION: &str = "0.2.1";
+pub const PROTOCOL_VERSION: &str = "0.2.3";
 
 /// JSON-RPC 2.0 version literal.
 pub const JSONRPC_VERSION: &str = "2.0";
@@ -118,7 +118,7 @@ pub mod methods {
     pub const HANDOFF_OPEN: &str = "zycode/handoff/open";
 
     /// Make a pairing link ([`crate::PairStartResponse`]). The three `zycode/remote/*` requests
-    /// are for a local client only; added in 0.2.1.
+    /// are for a local client only; added in 0.2.3.
     pub const REMOTE_PAIR_START: &str = "zycode/remote/pair_start";
     /// The paired devices ([`crate::RemoteDevicesResponse`]).
     pub const REMOTE_DEVICES: &str = "zycode/remote/devices";

@@ -2,7 +2,8 @@
 // each question, a field for the user's own answer, and Send / Skip. Skip sends `cancel`, and
 // the agent goes on without an answer.
 import { signal, Text, View } from "nsh";
-import { Button, Input } from "nsh/base";
+import { Button } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
 import {
   acceptResult,
   allAnswered,
@@ -74,9 +75,7 @@ export function QuestionCard(props: { store: AdeStore; question: PendingQuestion
                 );
               })}
             </View>
-            <Input
-              autoCapitalize="none"
-              autoCorrect={false}
+            <ThemedInput
               testID={`chat-question-other-${q.key}`}
               accessibilityLabel={t("chat.question.otherA11y", { question: q.question })}
               value={answers()[q.key]?.other ?? ""}

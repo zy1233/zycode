@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from typing import Any
@@ -70,6 +71,7 @@ _CUA_READ_TOOLS: frozenset[str] = frozenset(
 
 _terminal_stream_offsets: dict[str, int] = {}
 _tool_call_args: dict[str, Any] = {}
+_last_tool_progress: dict[str, str] = {}
 _MAX_TRACKED_TOOL_CALL_ARGS = 512
 
 
@@ -82,11 +84,16 @@ TOOL_NAME_META = "pi/toolName"
 #: ``swarm``): the ``details["progress"]`` of its partial or final result (ACP extension X14).
 PROGRESS_META = "pi/progress"
 BLOCKS_META = "pi/blocks"
+#: ``_meta`` key of a ``tool_call_update`` carrying live sub-agent events (ACP extension X16).
+SUBAGENT_EVENTS_META = "pi/subagentEvents"
+#: ``_meta`` key of a permission request's ``toolCall`` carrying runtime attribution (X16).
+ORIGIN_META = "pi/origin"
 
 
 def _progress_meta(result: Any) -> dict[str, Any] | None:
-    """X14 and X15: ``{"pi/progress": card, "pi/blocks": [...]}`` from the result's details
-    (a card and a list of result blocks), each only when present; ``None`` when neither is."""
+    """X14, X15 and X16: ``{"pi/progress": card, "pi/blocks": [...], "pi/subagentEvents": [...]}``
+    from the result's details, each only when present (and non-empty for ``subagentEvents``);
+    ``None`` when none are."""
     details = getattr(result, "details", None)
     if details is None and isinstance(result, dict):
         details = result.get("details")
@@ -99,6 +106,9 @@ def _progress_meta(result: Any) -> dict[str, Any] | None:
     blocks = details.get("blocks")
     if isinstance(blocks, list):
         meta[BLOCKS_META] = blocks
+    subagent_events = details.get("subagentEvents")
+    if isinstance(subagent_events, list) and subagent_events:
+        meta[SUBAGENT_EVENTS_META] = subagent_events
     return meta or None
 
 
@@ -269,6 +279,7 @@ def project_event(
         return
 
     if etype == "tool_execution_start":
+        _last_tool_progress.pop(event.tool_call_id, None)
         name = event.tool_name
         title = tool_title(name, event.args)
         if name.startswith("cua_") and callable(cua_target_resolver):
@@ -325,6 +336,15 @@ def project_event(
         else:
             content = _partial_content(event.partial_result)
             field_meta = _progress_meta(event.partial_result)
+            if field_meta and PROGRESS_META in field_meta:
+                encoded = json.dumps(field_meta[PROGRESS_META], sort_keys=True, ensure_ascii=False)
+                if _last_tool_progress.get(event.tool_call_id) == encoded:
+                    field_meta = {k: v for k, v in field_meta.items() if k != PROGRESS_META} or None
+                else:
+                    if event.tool_call_id not in _last_tool_progress:
+                        while len(_last_tool_progress) >= _MAX_TRACKED_TOOL_CALL_ARGS:
+                            _last_tool_progress.pop(next(iter(_last_tool_progress)))
+                    _last_tool_progress[event.tool_call_id] = encoded
 
         prog = update_tool_call(
             event.tool_call_id,
@@ -337,6 +357,7 @@ def project_event(
         return
 
     if etype == "tool_execution_end":
+        _last_tool_progress.pop(event.tool_call_id, None)
         name = event.tool_name
         status = "failed" if event.is_error else "completed"
         args = getattr(event, "args", None) or _tool_call_args.pop(event.tool_call_id, None)

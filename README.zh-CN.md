@@ -90,7 +90,7 @@
   - **`ask`（默认）：** 按声明授权——除非工具通过 `ToolAnnotations` 声明无害（如只读），否则执行前均会询问；未作声明的工具一律询问。
   - **`auto`：** 只读及规则明确允许范围内的操作自动放行，规则未决的 `bash` 命令交由模型步骤复核（失败闭环为 `ask`；设置 `[auto] classifier = "rules"` 可关闭模型步骤）。
   - **`always-approve`：** 跳过全部工具调用确认（无界面 `-p` 模式亦采用此策略）。
-  - **Plan 模式（`plan`）** 叠加在这三种模式之上：agent 只读代码和写计划，你批准计划之后才写代码。用 `zypi` 的 `Shift+Tab`、VS Code 的模式菜单或 `/plan` 打开；改动较大时，agent 也可以自己进入。它不是沙箱：你允许的 shell 命令仍然可以写文件。见 [`docs/specs/2026-12-23-plan-mode.md`](docs/specs/2026-12-23-plan-mode.md)。
+  - **Plan 模式（`plan`）** 叠加在这三种模式之上：agent 只读代码和写计划，你批准计划之后才写代码。用 `zypi` 的 `Shift+Tab`、VS Code 或桌面应用的模式菜单，或 `/plan` 打开；改动较大时，agent 也可以自己进入。它不是沙箱：你允许的 shell 命令仍然可以写文件。见 [`docs/specs/2026-12-23-plan-mode.md`](docs/specs/2026-12-23-plan-mode.md)。
   - **Auto 不是沙箱。** Auto 只约束调用写入或执行的内容，不约束调用读取或外发的内容（`read`、`grep`、`find`、`ls`、`fetch_url`、`web_search` 以及 `bash` 中的递归读取均不询问）。如需隔离边界，请使用沙箱（`zypi --sandbox`、容器或虚拟机）。
 - **项目信任机制**
   - 项目自带的扩展（`<project>/.pi-python/extensions`）、保存的工作流（`<project>/.pi-python/workflows`）、`.pi/SYSTEM.md`、`.pi/APPEND_SYSTEM.md`、项目相对路径技能、`<git_status>` 快照（会在仓库中执行 `git`）以及 `workflow` 的 `isolation` worktree 仅在项目受信任后启用。
@@ -104,8 +104,8 @@
 
 ```bash
 # 方式一：完整独立包（内置 zypi 与 zycode-agent，无需安装 Python）
-# 以下为 Linux x86_64 示例；其他平台为 zycode-linux-aarch64-1.9.0.tar.gz 与 zycode-darwin-aarch64-1.9.0.tar.gz。
-curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.9.0/zycode-linux-x86_64-1.9.0.tar.gz
+# 以下为 Linux x86_64 示例；其他平台为 zycode-linux-aarch64-1.10.0.tar.gz 与 zycode-darwin-aarch64-1.10.0.tar.gz。
+curl -L -o zycode.tar.gz https://github.com/zy1233/zycode/releases/download/v1.10.0/zycode-linux-x86_64-1.10.0.tar.gz
 sudo mkdir -p /usr/local/lib/zycode
 sudo tar -xzf zycode.tar.gz -C /usr/local/lib/zycode
 sudo ln -sf /usr/local/lib/zycode/zypi /usr/local/bin/zypi
@@ -115,7 +115,7 @@ zypi --setup
 zypi
 ```
 
-独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.9.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。自 1.6.0 起，独立包还包含 `pi-rust`，交互式 `zypi` 默认运行它；自 1.7.0 起，`zypi` 在自己的进程内运行它，只有设了 `ZYCODE_AGENT_TRANSPORT=acp` 才启动 `pi-rust` 程序；`zypi -p` 与 `zypi --setup` 仍运行 `zycode-agent`。1.9.0 之后的独立包还包含 `zycode-daemon`，`zypi attach` 会启动它；如果使用较早的独立包，请从同一个 Release 下载 `zycode-daemon-<平台>`，改名为 `zycode-daemon`，放在 `zypi` 旁边。
+独立包文件名带有版本号，因此下载链接需使用具体 tag（`v1.10.0`），而非 `latest`。自 1.4.0 起，`zycode-agent` 改为单目录打包，必须与同目录下的 `_internal/` 放在一起（`zypi` 会跟随软链接找到旁边的 `zycode-agent`；请先删除旧版遗留的 `/usr/local/bin/zycode-agent`）。自 1.6.0 起，独立包还包含 `pi-rust`，交互式 `zypi` 默认运行它；自 1.7.0 起，`zypi` 在自己的进程内运行它，只有设了 `ZYCODE_AGENT_TRANSPORT=acp` 才启动 `pi-rust` 程序；`zypi -p` 与 `zypi --setup` 仍运行 `zycode-agent`。自 1.10.0 起，独立包还包含 `zycode-daemon`，`zypi attach` 会启动它；如果使用较早的独立包，请从同一个 Release 下载 `zycode-daemon-<平台>`，改名为 `zycode-daemon`，放在 `zypi` 旁边。
 
 ```bash
 # 方式二：单独使用 zypi 二进制 + pip 安装的 Python 智能体
@@ -268,7 +268,7 @@ cd vscode && npm run check
 
 ## 路线图
 
-核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.9.0` 稳定版，VS Code 扩展 `1.28.0`（内置 agent 与 daemon `1.9.0`）已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
+核心运行时、`AgentHarness`、编程工具、ACP CLI、`zypi` TUI 及扩展包均已发布 `1.10.0` 稳定版，VS Code 扩展 `1.30.0`（内置 agent 与 daemon `1.10.0`）已在 VS Code Marketplace 与 Open VSX 发布稳定版（完整演进记录见 [`CHANGELOG.md`](CHANGELOG.md) 与 [`vscode/CHANGELOG.md`](vscode/CHANGELOG.md)）。
 
 完整计划见 [`docs/specs/2026-11-25-zycode-refactor-and-roadmap.md`](docs/specs/2026-11-25-zycode-refactor-and-roadmap.md)。所有步骤都没有时间表。在第 2 阶段的对比结论出来之前，Python 版 agent 持续维护。
 

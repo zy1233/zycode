@@ -5,18 +5,10 @@ import {
   keymap,
   mount,
   platform,
-  signal,
   Text,
   View,
 } from "nsh";
-import {
-  type ColumnVisibility,
-  createNavStack,
-  NavPage,
-  NavStack,
-  Scrollbar,
-  SplitView,
-} from "nsh/base";
+import { ResizablePanel, ResizablePanelGroup, Scrollbar } from "nsh/base";
 import {
   Application,
   isAvailable as desktopAvailable,
@@ -45,12 +37,10 @@ import { SetupWizard } from "./src/ade/SetupWizard";
 import { Sidebar } from "./src/ade/Sidebar";
 import { SpikeLab } from "./src/ade/SpikeLab";
 import { createAdeStore } from "./src/ade/store";
+import { SwarmBoard } from "./src/ade/SwarmBoard";
 import type { AdeTab } from "./src/ade/types";
 import { createUpdater } from "./src/ade/updater";
 import { UpdateBanner } from "./src/ade/UpdatePanel";
-
-const sidebarNav = createNavStack(["sidebar"]);
-const detailNav = createNavStack(["detail"]);
 
 function HeaderBar(props: { title: string; subtitle?: string }) {
   return (
@@ -71,7 +61,6 @@ function ZycodeAdeRoot() {
   const store = createAdeStore();
   // App updates: the daemon is stopped before the files are replaced (updater.ts).
   const updater = createUpdater({ stopDaemon: (force) => store.stopDaemonForUpdate(force) });
-  const visibility = signal<ColumnVisibility>("automatic");
   let mainWindowRef: WindowRef | null = null;
   let quitting = false;
 
@@ -91,7 +80,7 @@ function ZycodeAdeRoot() {
   };
 
   const toggleSidebar = () => {
-    visibility.update((cur) => (cur === "detailOnly" ? "all" : "detailOnly"));
+    store.toggleSidebar();
   };
 
   const quitApp = () => {
@@ -152,24 +141,37 @@ function ZycodeAdeRoot() {
   };
 
   try {
-    keymap.bind({
-      "mod+k": () => store.commandPaletteOpen.update((v) => !v),
-      "mod+b": () => toggleSidebar(),
-      "mod+1": () => switchTab("chat"),
-      "mod+2": () => switchTab("diff"),
-      "mod+3": () => switchTab("approvals"),
-      "mod+4": () => switchTab("settings"),
-      "mod+,": () => switchTab("settings"),
-      "mod+n": () => {
-        switchTab("chat");
-        void store.createSession();
+    keymap.bind(
+      {
+        "mod+k": () => store.commandPaletteOpen.update((v) => !v),
+        "mod+b": () => toggleSidebar(),
+        "mod+1": () => switchTab("chat"),
+        "mod+2": () => switchTab("swarm"),
+        "mod+3": () => switchTab("diff"),
+        "mod+4": () => switchTab("approvals"),
+        "mod+5": () => switchTab("settings"),
+        "mod+,": () => switchTab("settings"),
+        "mod+n": () => {
+          switchTab("chat");
+          void store.createSession();
+        },
+        "mod+/": () => {
+          switchTab("chat");
+          const next = !store.btwOpen();
+          if (next) store.chatSwarmPanelOpen.set(false);
+          store.btwOpen.set(next);
+        },
+        "mod+shift+s": () => {
+          switchTab("chat");
+          store.toggleChatSwarmPanel();
+        },
+        "mod+.": () => void store.cancelActiveTurn(),
       },
-      "mod+/": () => {
-        switchTab("chat");
-        store.btwOpen.update((v) => !v);
-      },
-      "mod+.": () => void store.cancelActiveTurn(),
-    });
+      { when: "always", overFocused: true },
+    );
+    if (platform.os === "macos") {
+      keymap.bind("ctrl+b", () => toggleSidebar(), { when: "notEditing" });
+    }
   } catch {
     // Headless or restricted test hosts may omit global shortcut registration.
   }
@@ -252,24 +254,27 @@ function ZycodeAdeRoot() {
     void updater.start();
   }
 
-  // Configure adaptive, uncluttered scrollbars across every scroll view and list.
+  // Configure Paper & Ink scrollbars across every scroll view, list, and multiline input.
+  // NSH `Scrollbar` sizes thumbs only along the scroll axis; `w-full` / `h-full` keeps cross-axis
+  // thickness visible. `mode: "always"` automatically stays hidden while content fits the viewport.
   Scrollbar.setTheme({
-    mode: "hover",
-    motion: { idle: 1200, enter: 120, exit: 240, entrance: "fade" },
-    minThumbLength: 40,
+    mode: "always",
+    minThumbLength: 36,
     vertical: {
-      class: "w-2.5 p-0.5 bg-transparent",
-      thumbClass: "rounded-full bg-muted-foreground/40 hover:bg-muted-foreground/70",
+      class: "absolute inset-y-0 right-0 w-3 p-0.5 group bg-transparent",
+      thumbClass:
+        "w-full rounded-full bg-muted-foreground/40 group-hover:bg-muted-foreground/70 active:bg-foreground/75 transition-colors",
     },
     horizontal: {
-      class: "h-2.5 p-0.5 bg-transparent",
-      thumbClass: "rounded-full bg-muted-foreground/40 hover:bg-muted-foreground/70",
+      class: "absolute inset-x-0 bottom-0 h-3 p-0.5 group bg-transparent",
+      thumbClass:
+        "h-full rounded-full bg-muted-foreground/40 group-hover:bg-muted-foreground/70 active:bg-foreground/75 transition-colors",
     },
   });
 
   const handleNavigate = () => {
     if (horizontalSizeClass() === "compact") {
-      visibility.set("detailOnly");
+      store.setSidebarCollapsed(true);
     }
   };
 
@@ -310,53 +315,56 @@ function ZycodeAdeRoot() {
         <DesktopTitleBar store={store} actions={actions} />
         <UpdateBanner updater={updater} />
 
-        <View class="flex-1">
-          <SplitView
-            class="flex-1 bg-background"
-            columnVisibility={visibility()}
-            onColumnVisibilityChange={({ columnVisibility }) => visibility.set(columnVisibility)}
-            sidebar={
-              <NavStack state={sidebarNav} class="flex-1">
-                {() => (
-                  <NavPage title={t("app.brand")}>
-                    <Sidebar store={store} onNavigate={handleNavigate} />
-                  </NavPage>
+        <View class="flex-1 min-w-0">
+          <ResizablePanelGroup
+            axis="horizontal"
+            class="flex-1 min-w-0 bg-background"
+            handleClass="bg-transparent group-hover:bg-primary/60 group-active:bg-primary"
+            handleThumbClass="h-8 w-[3px] rounded-full bg-muted-foreground opacity-0 group-hover:opacity-60 transition"
+          >
+            <ResizablePanel
+              testID="main-sidebar-panel"
+              visible={!store.sidebarCollapsed()}
+              size={store.sidebarWidth()}
+              minSize={200}
+              maxSize={420}
+              fixed
+              onResize={({ size }) => store.setSidebarWidth(size)}
+              class="flex-col min-w-0 overflow-hidden bg-sidebar"
+            >
+              <If when={!store.sidebarCollapsed()}>
+                {() => <Sidebar store={store} onNavigate={handleNavigate} />}
+              </If>
+            </ResizablePanel>
+
+            <ResizablePanel
+              testID="main-detail-panel"
+              minSize={420}
+              class="flex-col min-w-0 overflow-hidden bg-background"
+            >
+              {showDetailHeader() ? (
+                <HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />
+              ) : null}
+              <View class="flex-1 min-w-0 bg-background overflow-hidden">
+                {showingWizard() ? (
+                  <SetupWizard store={store} />
+                ) : (
+                  <>
+                    {store.activeTab() === "chat" ? <ChatWorkspace store={store} /> : null}
+                    {store.activeTab() === "swarm" ? <SwarmBoard store={store} /> : null}
+                    {store.activeTab() === "diff" ? <DiffWorkbench store={store} /> : null}
+                    {store.activeTab() === "approvals" ? (
+                      <ApprovalCenter store={store} />
+                    ) : null}
+                    {store.activeTab() === "settings" ? (
+                      <SettingsPanel store={store} updater={updater} />
+                    ) : null}
+                    {store.activeTab() === "spike" ? <SpikeLab /> : null}
+                  </>
                 )}
-              </NavStack>
-            }
-            detail={
-              <NavStack state={detailNav} class="flex-1">
-                {() => (
-                  <NavPage
-                    title={tabMeta().title}
-                    header={
-                      showDetailHeader() ? (
-                        <HeaderBar title={tabMeta().title} subtitle={tabMeta().subtitle} />
-                      ) : undefined
-                    }
-                  >
-                    <View class="flex-1 bg-background">
-                      {showingWizard() ? (
-                        <SetupWizard store={store} />
-                      ) : (
-                        <>
-                          {store.activeTab() === "chat" ? <ChatWorkspace store={store} /> : null}
-                          {store.activeTab() === "diff" ? <DiffWorkbench store={store} /> : null}
-                          {store.activeTab() === "approvals" ? (
-                            <ApprovalCenter store={store} />
-                          ) : null}
-                          {store.activeTab() === "settings" ? (
-                            <SettingsPanel store={store} updater={updater} />
-                          ) : null}
-                          {store.activeTab() === "spike" ? <SpikeLab /> : null}
-                        </>
-                      )}
-                    </View>
-                  </NavPage>
-                )}
-              </NavStack>
-            }
-          />
+              </View>
+            </ResizablePanel>
+          </ResizablePanelGroup>
         </View>
 
         <DesktopStatusBar store={store} />

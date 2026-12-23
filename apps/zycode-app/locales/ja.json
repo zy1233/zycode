@@ -12,6 +12,11 @@
       "title": "エージェントチャット",
       "subtitle": "メイン会話とサイドチャット"
     },
+    "swarm": {
+      "label": "Swarm ボード",
+      "title": "Swarm ボード",
+      "subtitle": "マルチエージェントの並列タスクボード・ワーカー・検証"
+    },
     "diff": {
       "label": "差分レビュー",
       "title": "差分レビュー",
@@ -83,11 +88,13 @@
     },
     "session": {
       "agentChat": "エージェントチャット",
+      "swarmBoard": "Swarm ボード",
       "toggleBtw": "/btw サイドチャットを切り替え",
       "cancelTurn": "現在のターンをキャンセル",
       "permissionMode": "権限モード",
       "alwaysApproveTrustRequired": "always-approve（信頼が必要）",
-      "thinkingLevel": "思考レベル"
+      "thinkingLevel": "思考レベル",
+      "toggleSwarmPanel": "ライブ Swarm パネルを切り替え"
     },
     "workspace": {
       "diffReviewer": "差分レビュー",
@@ -140,7 +147,9 @@
     "setupModelBtn": "モデル設定",
     "commandsBtn": "コマンド",
     "openCommandPalette": "コマンドパレットを開く",
-    "toggleSidebar": "サイドバーを切り替え"
+    "toggleSidebar": "サイドバーを切り替え",
+    "collapseSidebar": "サイドバーを折りたたむ",
+    "expandSidebar": "サイドバーを展開"
   },
   "statusbar": {
     "daemonStatusA11y": "デーモン接続状態",
@@ -161,7 +170,10 @@
     "ctxLabel": "コンテキスト %{pct}%",
     "approvalsA11y": "承認待ちのツール",
     "approvalsPending": "⚠ 承認待ち：%{count}",
-    "approvalsZero": "承認待ち：0"
+    "approvalsZero": "承認待ち：0",
+    "swarmA11y": "実行中の Swarm ボードを開く",
+    "swarmRunning": "Swarm %{done}/%{total}",
+    "swarmRunningCount": "Swarm: %{count}"
   },
   "palette": {
     "title": "コマンドパレット",
@@ -181,6 +193,7 @@
     },
     "items": {
       "navChat": "エージェントチャットへ移動",
+      "navSwarm": "Swarm ボードへ移動",
       "navDiff": "差分レビューへ移動",
       "navApprovals": "HITL 承認へ移動（%{count}）",
       "navSettings": "設定へ移動",
@@ -202,7 +215,8 @@
       "langFr": "言語：Français",
       "langEs": "言語：Español",
       "daemonRefresh": "デーモンの状態を更新",
-      "switchSession": "セッション %{id} に切り替え（%{status}）"
+      "switchSession": "セッション %{id} に切り替え（%{status}）",
+      "toggleSwarmPanel": "ライブ Swarm サイドパネルを切り替え"
     }
   },
   "sidebar": {
@@ -375,6 +389,39 @@
       "otherA11y": "次の質問への回答: %{question}",
       "send": "回答を送信",
       "skip": "スキップ"
+    },
+    "openSwarmBoard": "ボードを開く",
+    "openSwarmSide": "サイド",
+    "swarmPanel": {
+      "title": "ライブ Swarm",
+      "toggleA11y": "ライブ Swarm サイドパネルを切り替え",
+      "fullBoard": "全画面ボード",
+      "closeA11y": "Swarm サイドパネルを閉じる",
+      "emptyTitle": "実行中の Swarm はありません。",
+      "emptyBody": "ここまたはチャット入力欄から /swarm ジョブを開始し、会話の横で並列ワーカーを確認できます。",
+      "otherSessionHint": "別セッションの Swarm を表示中: %{session}",
+      "tabTasks": "タスク (%{count})",
+      "tabFeed": "フィード (%{count})",
+      "tabTranscript": "ライブ記録"
+    },
+    "anchors": {
+      "toggleA11y": "会話アウトライン",
+      "railA11y": "会話アンカー",
+      "title": "アウトライン",
+      "count": "（%{count}）",
+      "jumpTop": "先頭へ移動",
+      "jumpLatest": "最新へ移動",
+      "filterAll": "すべて",
+      "filterUser": "質問",
+      "filterKey": "重要",
+      "empty": "一致するアンカーがありません。",
+      "attachmentFallback": "画像添付",
+      "kindSwarm": "スウォーム",
+      "kindError": "エラー",
+      "kindDiff": "差分",
+      "kindCode": "コード",
+      "kindTools": "%{count} ツール",
+      "kindNotice": "通知"
     }
   },
   "context": {
@@ -662,7 +709,8 @@
       "envVarPlaceholder": "ENV_VAR_NAME（例：OPENAI_API_KEY）",
       "secretValue": "シークレット値",
       "secretValuePlaceholder": "シークレット値（表示されません）",
-      "saveSecret": "シークレットを保存"
+      "saveSecret": "シークレットを保存",
+      "confirmDeleteSecret": "このシークレットを削除しますか？"
     },
     "mcp": {
       "title": "MCP サーバー（%{count}）",
@@ -925,5 +973,176 @@
       "plan": "計画",
       "always-approve": "常に許可"
     }
+  },
+  "swarm": {
+    "empty": {
+      "title": "Swarm の実行はまだありません。",
+      "body": "Swarm を開始すると、複数の作業を共有ボード上の並列ワーカーに分割し、最後に検証エージェントが結果を確認します。",
+      "costNote": "Swarm は単一エージェントより多くのトークンと時間を使用します（あるテストでは約2倍のコスト、3倍の時間）。チャットで /swarm off を入力すると通常モードに戻ります。"
+    },
+    "launcher": {
+      "title": "Swarm を開始 (/swarm)",
+      "placeholder": "並列ワーカーに任せる作業内容を入力...",
+      "inputA11y": "Swarm 作業内容",
+      "launchBtn": "Swarm 実行",
+      "modeOnBtn": "/swarm on を有効化",
+      "connectBtn": "デーモンに接続",
+      "busyHint": "現在のセッションは実行中です。完了を待つか新しいセッションを作成してから開始してください。",
+      "newSessionBtn": "新規セッション",
+      "modeOffBtn": "スウォームモードをオフ（/swarm off）",
+      "costHint": "単一エージェントより多くのトークンと時間を使用します。/swarm off で無効にできます。"
+    },
+    "toolbar": {
+      "newSwarm": "新規 Swarm",
+      "stop": "停止",
+      "openChat": "チャットを開く"
+    },
+    "status": {
+      "running": "実行中",
+      "completed": "完了",
+      "failed": "失敗",
+      "cancelled": "キャンセル"
+    },
+    "taskStatus": {
+      "todo": "未着手",
+      "doing": "実行中",
+      "done": "完了",
+      "failed": "失敗",
+      "skipped": "スキップ"
+    },
+    "origin": {
+      "worker": "追加",
+      "verifier": "修正"
+    },
+    "verifier": {
+      "label": "検証",
+      "pending": "待機中",
+      "running": "検証中",
+      "PASS": "PASS",
+      "FAIL": "FAIL",
+      "ERROR": "ERROR",
+      "UNCLEAR": "UNCLEAR",
+      "NONE": "なし",
+      "rounds": "%{count} 回検証",
+      "instructions": "検証指示",
+      "answer": "最新の検証結果",
+      "droppedFindings": "ボードに収まらなかった指摘",
+      "emptyAnswer": "検証レポートはまだありません。"
+    },
+    "overview": {
+      "workersMeta": "%{active}/%{total} ワーカー稼働中",
+      "tokensMeta": "%{tokens} tok",
+      "doneCount": "%{done}/%{total} 完了",
+      "doingCount": "%{count} 実行中",
+      "todoCount": "%{count} 未着手",
+      "failedCount": "%{count} 失敗",
+      "skippedCount": "%{count} スキップ",
+      "moreTasks": "+%{count} 件",
+      "cancelledNotice": "この Swarm はキャンセルされ、ワーカーは停止しました。"
+    },
+    "workers": {
+      "heading": "ワーカーと検証",
+      "working": "作業中",
+      "idle": "待機",
+      "done": "完了",
+      "failed": "失敗",
+      "stats": "✓%{done} ✗%{failed}"
+    },
+    "columns": {
+      "todo": "未着手",
+      "doing": "実行中",
+      "done": "完了",
+      "issues": "失敗 / スキップ",
+      "empty": "タスクなし"
+    },
+    "card": {
+      "after": "依存: %{deps}"
+    },
+    "inspector": {
+      "prompt": "タスク指示",
+      "dependsOn": "依存先:",
+      "liveAction": "最新アクション",
+      "summary": "概要 / エラー",
+      "result": "ワーカー結果",
+      "noDetails": "このタスクの詳細はまだありません。",
+      "taskHeading": "タスク詳細",
+      "workerHeading": "ワーカー詳細",
+      "verifierHeading": "検証器詳細",
+      "unblocks": "後続タスク:",
+      "inspectActiveTask": "実行中のタスクを表示 (%{id})",
+      "assignedTasks": "担当タスク (%{count})",
+      "workerActivity": "アクティビティ (%{count})"
+    },
+    "tabs": {
+      "activity": "履歴 (%{count})",
+      "notes": "メモ (%{count})",
+      "verifier": "検証 (%{state})",
+      "output": "生出力",
+      "feed": "ボードフィード (%{count})"
+    },
+    "activity": {
+      "all": "すべて",
+      "empty": "該当する履歴はありません。"
+    },
+    "notes": {
+      "empty": "共有メモはまだありません。"
+    },
+    "dep": {
+      "upstreamBadge": "上流",
+      "downstreamBadge": "下流",
+      "chainHint": "%{id} の依存チェーン: 上流 %{up} · 下流 %{down}"
+    },
+    "filters": {
+      "all": "すべて (%{count})",
+      "extra": "追加 / 修正 (%{count})"
+    },
+    "feed": {
+      "all": "すべて",
+      "milestones": "マイルストーン",
+      "notes": "メモ",
+      "empty": "条件に一致するフィード項目はありません。",
+      "kind": {
+        "plan": "計画",
+        "note": "メモ",
+        "start": "開始",
+        "add": "タスク追加",
+        "done": "完了",
+        "failed": "失敗",
+        "verifier": "検証",
+        "tool": "ツール",
+        "other": "イベント"
+      }
+    },
+    "approval": {
+      "badge": "%{count} 承認待ち",
+      "unknownOrigin": "送信元不明"
+    },
+    "transcript": {
+      "heading": "ライブトランスクリプト",
+      "empty": "ライブイベントはまだ記録されていません。",
+      "thinking": "思考",
+      "showOutput": "表示",
+      "hideOutput": "隠す",
+      "trimmed": "メモリ上限内に収めるため、以前の %{count} 件のライブイベントは省略されました。",
+      "status": {
+        "started": "開始",
+        "done": "完了",
+        "failed": "失敗",
+        "note": "メモ",
+        "task_added": "タスク追加",
+        "verifier_start": "検証開始",
+        "verifier_done": "検証完了"
+      }
+    }
+  },
+  "inputMenu": {
+    "ariaLabel": "テキスト編集メニュー",
+    "undo": "取り消す",
+    "redo": "やり直す",
+    "cut": "切り取り",
+    "copy": "コピー",
+    "paste": "貼り付け",
+    "selectAll": "すべて選択",
+    "clear": "クリア"
   }
 }

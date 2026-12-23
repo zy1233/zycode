@@ -12,6 +12,11 @@
       "title": "Agent Chat",
       "subtitle": "Conversation & Side Chat"
     },
+    "swarm": {
+      "label": "Swarm Board",
+      "title": "Swarm Board",
+      "subtitle": "Live multi-agent task board, workers & verifier"
+    },
     "diff": {
       "label": "Diff Reviewer",
       "title": "Diff Reviewer",
@@ -83,11 +88,13 @@
     },
     "session": {
       "agentChat": "Agent Chat",
+      "swarmBoard": "Swarm Board",
       "toggleBtw": "Toggle /btw Side Chat",
       "cancelTurn": "Cancel Active Turn",
       "permissionMode": "Permission Mode",
       "alwaysApproveTrustRequired": "always-approve (trust required)",
-      "thinkingLevel": "Thinking Level"
+      "thinkingLevel": "Thinking Level",
+      "toggleSwarmPanel": "Toggle Live Swarm Panel"
     },
     "workspace": {
       "diffReviewer": "Diff Reviewer",
@@ -140,7 +147,9 @@
     "setupModelBtn": "Setup Model",
     "commandsBtn": "Commands",
     "openCommandPalette": "Open Command Palette",
-    "toggleSidebar": "Toggle sidebar"
+    "toggleSidebar": "Toggle sidebar",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar"
   },
   "statusbar": {
     "daemonStatusA11y": "Daemon connection status",
@@ -161,7 +170,10 @@
     "ctxLabel": "Ctx %{pct}%",
     "approvalsA11y": "Pending tool approvals",
     "approvalsPending": "⚠ Approvals: %{count}",
-    "approvalsZero": "Approvals: 0"
+    "approvalsZero": "Approvals: 0",
+    "swarmA11y": "Open running Swarm Board",
+    "swarmRunning": "Swarm %{done}/%{total}",
+    "swarmRunningCount": "Swarms: %{count}"
   },
   "palette": {
     "title": "Command Palette",
@@ -181,6 +193,7 @@
     },
     "items": {
       "navChat": "Go to Agent Chat",
+      "navSwarm": "Go to Swarm Board",
       "navDiff": "Go to Diff Reviewer",
       "navApprovals": "Go to HITL Approvals (%{count})",
       "navSettings": "Go to Settings & Configuration",
@@ -202,7 +215,8 @@
       "langJa": "Language: 日本語",
       "langKo": "Language: 한국어",
       "langFr": "Language: Français",
-      "langEs": "Language: Español"
+      "langEs": "Language: Español",
+      "toggleSwarmPanel": "Toggle Live Swarm Side Panel"
     }
   },
   "sidebar": {
@@ -375,6 +389,39 @@
       "otherA11y": "Your own answer to: %{question}",
       "send": "Send answer",
       "skip": "Skip"
+    },
+    "openSwarmBoard": "Open Board",
+    "openSwarmSide": "Side Panel",
+    "swarmPanel": {
+      "title": "Live Swarm",
+      "toggleA11y": "Toggle live Swarm side panel",
+      "fullBoard": "Full Board",
+      "closeA11y": "Close Swarm side panel",
+      "emptyTitle": "No swarm active yet.",
+      "emptyBody": "Launch a /swarm job here or from the chat composer to watch parallel workers alongside this conversation.",
+      "otherSessionHint": "Showing swarm from session: %{session}",
+      "tabTasks": "Tasks (%{count})",
+      "tabFeed": "Feed (%{count})",
+      "tabTranscript": "Transcript"
+    },
+    "anchors": {
+      "toggleA11y": "Conversation outline",
+      "railA11y": "Conversation anchors",
+      "title": "Outline",
+      "count": "(%{count})",
+      "jumpTop": "Jump to top",
+      "jumpLatest": "Jump to latest",
+      "filterAll": "All",
+      "filterUser": "Prompts",
+      "filterKey": "Key",
+      "empty": "No matching anchors.",
+      "attachmentFallback": "Image attachment",
+      "kindSwarm": "Swarm",
+      "kindError": "Error",
+      "kindDiff": "Diff",
+      "kindCode": "Code",
+      "kindTools": "%{count} tools",
+      "kindNotice": "Notice"
     }
   },
   "context": {
@@ -662,7 +709,8 @@
       "envVarPlaceholder": "ENV_VAR_NAME (e.g. OPENAI_API_KEY)",
       "secretValue": "Secret Value",
       "secretValuePlaceholder": "Secret value (never shown)",
-      "saveSecret": "Save Secret"
+      "saveSecret": "Save Secret",
+      "confirmDeleteSecret": "Delete this secret?"
     },
     "mcp": {
       "title": "MCP Servers (%{count})",
@@ -925,5 +973,176 @@
       "plan": "plan",
       "always-approve": "always-approve"
     }
+  },
+  "swarm": {
+    "empty": {
+      "title": "No swarm runs yet.",
+      "body": "Start a swarm to split a multi-part job across parallel workers on a shared board, followed by an independent verifier check.",
+      "costNote": "A swarm uses more tokens and more time than one agent (in one test, about 2x cost and 3x time). Use /swarm off in chat to return to single-agent mode."
+    },
+    "launcher": {
+      "title": "Start a Swarm (/swarm)",
+      "placeholder": "Describe a multi-part job for parallel workers...",
+      "inputA11y": "Swarm job description",
+      "launchBtn": "Run Swarm",
+      "modeOnBtn": "Enable /swarm on",
+      "connectBtn": "Connect Daemon",
+      "busyHint": "The active session is busy. Wait for the current turn to finish or start a new session to launch a swarm.",
+      "newSessionBtn": "New Session",
+      "modeOffBtn": "Disable swarm mode (/swarm off)",
+      "costHint": "Uses more tokens and time than single-agent mode. Use /swarm off to turn it off."
+    },
+    "toolbar": {
+      "newSwarm": "New Swarm",
+      "stop": "Stop",
+      "openChat": "Open Chat"
+    },
+    "status": {
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "taskStatus": {
+      "todo": "Todo",
+      "doing": "Doing",
+      "done": "Done",
+      "failed": "Failed",
+      "skipped": "Skipped"
+    },
+    "origin": {
+      "worker": "added",
+      "verifier": "fix"
+    },
+    "verifier": {
+      "label": "Verifier",
+      "pending": "Pending",
+      "running": "Checking",
+      "PASS": "PASS",
+      "FAIL": "FAIL",
+      "ERROR": "ERROR",
+      "UNCLEAR": "UNCLEAR",
+      "NONE": "None",
+      "rounds": "%{count} check(s)",
+      "instructions": "Verification instructions",
+      "answer": "Last verifier answer",
+      "droppedFindings": "Findings that did not fit on the board",
+      "emptyAnswer": "No verifier report yet."
+    },
+    "overview": {
+      "workersMeta": "%{active}/%{total} workers active",
+      "tokensMeta": "%{tokens} tok",
+      "doneCount": "%{done}/%{total} done",
+      "doingCount": "%{count} doing",
+      "todoCount": "%{count} todo",
+      "failedCount": "%{count} failed",
+      "skippedCount": "%{count} skipped",
+      "moreTasks": "+%{count} more",
+      "cancelledNotice": "This swarm was cancelled; running workers were stopped."
+    },
+    "workers": {
+      "heading": "WORKERS & VERIFIER",
+      "working": "working",
+      "idle": "idle",
+      "done": "done",
+      "failed": "failed",
+      "stats": "✓%{done} ✗%{failed}"
+    },
+    "columns": {
+      "todo": "Todo",
+      "doing": "Doing",
+      "done": "Done",
+      "issues": "Failed / Skipped",
+      "empty": "No tasks"
+    },
+    "card": {
+      "after": "after: %{deps}"
+    },
+    "inspector": {
+      "prompt": "Task prompt",
+      "dependsOn": "Depends on:",
+      "liveAction": "Latest action",
+      "summary": "Summary / error",
+      "result": "Worker result",
+      "noDetails": "No extra details recorded for this task yet.",
+      "taskHeading": "TASK INSPECTOR",
+      "workerHeading": "WORKER INSPECTOR",
+      "verifierHeading": "VERIFIER INSPECTOR",
+      "unblocks": "Unblocks:",
+      "inspectActiveTask": "Inspect active task (%{id})",
+      "assignedTasks": "Assigned tasks (%{count})",
+      "workerActivity": "Activity log (%{count})"
+    },
+    "tabs": {
+      "activity": "Activity (%{count})",
+      "notes": "Notes (%{count})",
+      "verifier": "Verifier (%{state})",
+      "output": "Raw Output",
+      "feed": "Board Feed (%{count})"
+    },
+    "activity": {
+      "all": "All",
+      "empty": "No activity lines captured for this filter."
+    },
+    "notes": {
+      "empty": "No shared board notes yet."
+    },
+    "dep": {
+      "upstreamBadge": "upstream",
+      "downstreamBadge": "downstream",
+      "chainHint": "Dependency chain for %{id}: %{up} upstream · %{down} downstream"
+    },
+    "filters": {
+      "all": "All (%{count})",
+      "extra": "Added / Fix (%{count})"
+    },
+    "feed": {
+      "all": "All",
+      "milestones": "Milestones",
+      "notes": "Notes",
+      "empty": "No board feed entries match this filter.",
+      "kind": {
+        "plan": "Plan",
+        "note": "Note",
+        "start": "Started",
+        "add": "Added Task",
+        "done": "Done",
+        "failed": "Failed",
+        "verifier": "Verifier",
+        "tool": "Tool",
+        "other": "Event"
+      }
+    },
+    "approval": {
+      "badge": "%{count} approval",
+      "unknownOrigin": "Origin unknown"
+    },
+    "transcript": {
+      "heading": "LIVE TRANSCRIPT",
+      "empty": "No live transcript events captured yet.",
+      "thinking": "Thinking",
+      "showOutput": "Show",
+      "hideOutput": "Hide",
+      "trimmed": "Earlier %{count} live events were trimmed to stay within memory limits.",
+      "status": {
+        "started": "Started",
+        "done": "Done",
+        "failed": "Failed",
+        "note": "Note",
+        "task_added": "Added Task",
+        "verifier_start": "Verifier Started",
+        "verifier_done": "Verifier Done"
+      }
+    }
+  },
+  "inputMenu": {
+    "ariaLabel": "Text editing actions",
+    "undo": "Undo",
+    "redo": "Redo",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select All",
+    "clear": "Clear"
   }
 }

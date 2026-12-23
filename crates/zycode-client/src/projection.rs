@@ -74,6 +74,7 @@ impl ClientSessionProjection {
         while self.committed_messages.len() > MAX_RETAINED_CLIENT_MESSAGES {
             self.committed_messages.pop_front();
         }
+        zycode_protocol::trim_committed_swarm_transcripts(self.committed_messages.iter_mut());
         self.total_messages = self.committed_messages.len().max(self.total_messages + 1);
         self.history_start_index = self.total_messages.saturating_sub(DEFAULT_COMMITTED_WINDOW);
         self.has_more_history = self.history_start_index > 0;
@@ -231,6 +232,9 @@ impl ClientSessionProjection {
                         progress_lines: Vec::new(),
                         progress: None,
                         blocks: Vec::new(),
+                        subagent_events: Vec::new(),
+                        subagent_usage: Vec::new(),
+                        subagent_events_dropped: 0,
                         started_at_ms: env.timestamp_ms,
                         finished_at_ms: None,
                     });
@@ -276,6 +280,23 @@ impl ClientSessionProjection {
                     .find(|t| t.tool_call_id == *tool_call_id)
                 {
                     rec.blocks = blocks.clone();
+                }
+            }
+            SessionEventKind::SubagentEvents {
+                tool_call_id,
+                events,
+            } => {
+                if let Some(rec) = self
+                    .active_tool_calls
+                    .iter_mut()
+                    .find(|t| t.tool_call_id == *tool_call_id)
+                {
+                    zycode_protocol::apply_subagent_events(
+                        &mut rec.subagent_events,
+                        &mut rec.subagent_usage,
+                        &mut rec.subagent_events_dropped,
+                        events,
+                    );
                 }
             }
             SessionEventKind::ToolEnd {
@@ -511,5 +532,139 @@ mod tests {
         let recovered = proj.to_snapshot().expect("recovered");
         assert_eq!(recovered.committed_messages.len(), 1);
         assert_eq!(recovered.committed_messages[0].text, "hello");
+    }
+
+    #[test]
+    fn swarm_projection_keeps_progress_lines_clean_and_trims_older_transcripts() {
+        let mut proj = ClientSessionProjection::empty();
+        proj.apply_attach(&AttachResponse {
+            gap: true,
+            current_epoch: "ep-1".to_owned(),
+            snapshot_seq: Some(0),
+            events: None,
+            snapshot: Some(SessionStateSnapshot {
+                snapshot_seq: 0,
+                daemon_epoch: "ep-1".to_owned(),
+                committed_messages: Vec::new(),
+                has_more_history: false,
+                total_messages: 0,
+                history_start_index: 0,
+                in_flight_assistant: None,
+                running_tools: Vec::new(),
+                active_tool_calls: Vec::new(),
+                pending_approvals: Vec::new(),
+                pending_steers: Vec::new(),
+                session_meta: SessionMeta {
+                    session_id: "s1".to_owned(),
+                    permission_mode: "ask".to_owned(),
+                    ..Default::default()
+                },
+            }),
+        })
+        .expect("attach");
+
+        let mut seq = 0u64;
+        let mut push = |event: SessionEventKind| {
+            seq += 1;
+            proj.apply_event(&EventEnvelope {
+                session_id: "s1".to_owned(),
+                daemon_epoch: "ep-1".to_owned(),
+                seq,
+                timestamp_ms: 1000 + seq,
+                event,
+            })
+            .expect("apply");
+        };
+
+        // Run 1: raw swarm text lines have no ▸/✓/✗ prefix, so progress_lines stay empty while X16
+        // events carry structured activity and cumulative usage.
+        push(SessionEventKind::ToolStart {
+            tool_call_id: "sw-1".to_owned(),
+            name: "swarm one".to_owned(),
+            tool_name: Some("swarm".to_owned()),
+            raw_input: None,
+        });
+        push(SessionEventKind::ToolUpdate {
+            tool_call_id: "sw-1".to_owned(),
+            chunk: "w1 start t1: a\nw1 note: owns foo.rs\nw1 bash ls\nverifier start (round 0)\n"
+                .to_owned(),
+        });
+        push(SessionEventKind::SubagentEvents {
+            tool_call_id: "sw-1".to_owned(),
+            events: vec![
+                zycode_protocol::SubagentEvent {
+                    seq: 1,
+                    end_seq: None,
+                    actor: "w1".to_owned(),
+                    task_id: Some("t1".to_owned()),
+                    kind: zycode_protocol::SubagentEventKind::Status {
+                        state: "note".to_owned(),
+                        detail: Some("owns foo.rs".to_owned()),
+                    },
+                },
+                zycode_protocol::SubagentEvent {
+                    seq: 2,
+                    end_seq: None,
+                    actor: "w1".to_owned(),
+                    task_id: Some("t1".to_owned()),
+                    kind: zycode_protocol::SubagentEventKind::Usage {
+                        input: 800,
+                        output: 200,
+                        total_tokens: 1000,
+                        cost_total: Some(0.01),
+                    },
+                },
+            ],
+        });
+        push(SessionEventKind::ToolEnd {
+            tool_call_id: "sw-1".to_owned(),
+            status: "completed".to_owned(),
+            diffs: Vec::new(),
+            exit_code: None,
+            output: Some("Swarm finished.".to_owned()),
+        });
+        push(SessionEventKind::TurnFinished {
+            stop_reason: "end_turn".to_owned(),
+        });
+
+        // Run 2: committing a second swarm keeps only Run 2's transcript while keeping Run 1 usage.
+        push(SessionEventKind::ToolStart {
+            tool_call_id: "sw-2".to_owned(),
+            name: "swarm two".to_owned(),
+            tool_name: Some("swarm".to_owned()),
+            raw_input: None,
+        });
+        push(SessionEventKind::SubagentEvents {
+            tool_call_id: "sw-2".to_owned(),
+            events: vec![zycode_protocol::SubagentEvent {
+                seq: 1,
+                end_seq: None,
+                actor: "w1".to_owned(),
+                task_id: Some("t1".to_owned()),
+                kind: zycode_protocol::SubagentEventKind::TextDelta {
+                    text: "second run".to_owned(),
+                },
+            }],
+        });
+        push(SessionEventKind::ToolEnd {
+            tool_call_id: "sw-2".to_owned(),
+            status: "completed".to_owned(),
+            diffs: Vec::new(),
+            exit_code: None,
+            output: Some("Swarm finished.".to_owned()),
+        });
+        push(SessionEventKind::TurnFinished {
+            stop_reason: "end_turn".to_owned(),
+        });
+
+        let snap = proj.to_snapshot().expect("snapshot");
+        let run1 = &snap.committed_messages[0].tool_calls[0];
+        let run2 = &snap.committed_messages[1].tool_calls[0];
+        assert!(run1.progress_lines.is_empty());
+        assert!(run1.subagent_events.is_empty());
+        assert_eq!(run1.subagent_events_dropped, 2);
+        assert_eq!(run1.subagent_usage.len(), 1);
+        assert_eq!(run1.subagent_usage[0].total_tokens, 1000);
+        assert_eq!(run2.subagent_events.len(), 1);
     }
 }
