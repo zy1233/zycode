@@ -803,3 +803,87 @@ async def test_swarm_streams_x16_events_and_origin_without_persisting_transcript
         and ev["detail"] == "PASS"
         for ev in streamed
     )
+
+
+async def test_swarm_emits_cumulative_usage_and_board_status_events(tmp_path: Path) -> None:
+    """H1/H2: worker board notes/adds emit X16 status events and usage is cumulative per task."""
+
+    def _usage_stream(model: Any, content: list[Any], stop: str, inp: int, out: int) -> Any:
+        partial = _base_partial(model, content)
+        partial.stopReason = stop
+        partial.usage = Usage(input=inp, output=out, totalTokens=inp + out)
+        events = AssistantMessageEventStream()
+        events.push(StartEvent(partial=partial.model_copy(deep=True)))
+        events.push(DoneEvent(partial=partial.model_copy(deep=True), reason=stop))
+        events.set_final_message(partial)
+        events.end()
+        return events
+
+    async def llm(model: Any, context: Any, options: Any = None) -> Any:
+        prompt = _prompt_of(context)
+        role = _role(prompt)
+        turn = sum(1 for m in context.messages if getattr(m, "role", None) == "toolResult")
+        if role == "t1" and turn == 0:
+            return _usage_stream(
+                model,
+                [_call("board", {"action": "note", "text": "found entry point"})],
+                "toolUse",
+                10,
+                5,
+            )
+        if role == "t1" and turn == 1:
+            return _usage_stream(
+                model,
+                [
+                    _call(
+                        "board",
+                        {
+                            "action": "add",
+                            "title": "follow up",
+                            "prompt": "do follow up",
+                        },
+                    )
+                ],
+                "toolUse",
+                20,
+                7,
+            )
+        if role == "t1":
+            return _usage_stream(model, [{"type": "text", "text": "done t1"}], "stop", 30, 8)
+        if role == "a1":
+            return _usage_stream(model, [{"type": "text", "text": "done a1"}], "stop", 15, 4)
+        return _usage_stream(model, [{"type": "text", "text": "PASS"}], "stop", 5, 2)
+
+    updates: list[dict[str, Any]] = []
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+    await tool.execute(
+        "swarm_h1_h2",
+        _params(("t1", [])),
+        None,
+        lambda r: updates.append(dict(r.details or {})),
+    )
+
+    streamed = [ev for d in updates for ev in d.get("subagentEvents", [])]
+    assert any(
+        ev["kind"] == "status"
+        and ev["actor"] == "w1"
+        and ev.get("taskId") == "t1"
+        and ev["state"] == "note"
+        and "found entry point" in (ev.get("detail") or "")
+        for ev in streamed
+    )
+    assert any(
+        ev["kind"] == "status"
+        and ev["actor"] == "w1"
+        and ev.get("taskId") == "t1"
+        and ev["state"] == "task_added"
+        and "a1" in (ev.get("detail") or "")
+        and "follow up" in (ev.get("detail") or "")
+        for ev in streamed
+    )
+    t1_usages = [ev for ev in streamed if ev["kind"] == "usage" and ev.get("taskId") == "t1"]
+    assert t1_usages
+    # Cumulative across 3 LLM calls: (10+20+30, 5+7+8) = (60, 20)
+    assert t1_usages[-1]["input"] == 60
+    assert t1_usages[-1]["output"] == 20
+    assert t1_usages[-1]["totalTokens"] == 80

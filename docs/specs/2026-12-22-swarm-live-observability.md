@@ -28,7 +28,8 @@ A non-empty JSON array of `SubagentEvent` objects, ordered by monotonic per-call
 
 Common fields on every item:
 
-- `seq`: positive integer, monotonic within the parent `swarm` tool call (used for idempotent deduplication).
+- `seq`: positive integer, monotonic within the parent `swarm` tool call (preserved at the first merged chunk when adjacent deltas coalesce).
+- `endSeq` (optional): highest merged sequence number when adjacent `thought_delta`/`text_delta` events are coalesced (used for monotonic deduplication without changing UI block keys).
 - `actor`: runtime-assigned identifier (`"w1"`, `"w2"`, ..., `"verifier"`).
 - `taskId` (optional): board task id (e.g. `"t2"`), omitted for verifier events.
 
@@ -36,10 +37,10 @@ Variants by `kind`:
 
 - `{"kind": "thought_delta", "text": string}`
 - `{"kind": "text_delta", "text": string}`
-- `{"kind": "tool_start", "toolCallId": string, "toolName": string, "summary": string}`
+- `{"kind": "tool_start", "toolCallId": string, "toolName": string, "summary": string}` (`summary` bounded to `MAX_SUBAGENT_EVENT_TEXT_BYTES`)
 - `{"kind": "tool_end", "toolCallId": string, "toolName": string, "isError": bool, "output": string}`
-- `{"kind": "usage", "input": u64, "output": u64, "totalTokens": u64, "costTotal"?: f64}`
-- `{"kind": "status", "state": string, "detail"?: string}`
+- `{"kind": "usage", "input": u64, "output": u64, "totalTokens": u64, "costTotal"?: f64}` (cumulative per-`(actor, taskId)` totals across completed model calls, merged with per-field max)
+- `{"kind": "status", "state": string, "detail"?: string}` (states include `"started"`, `"done"`, `"failed"`, `"note"`, `"task_added"`, `"verifier_start"`, `"verifier_done"`; `detail` bounded to `MAX_SUBAGENT_EVENT_TEXT_BYTES`)
 
 ### `_meta["pi/origin"]` on `session/request_permission` `toolCall`
 
@@ -61,9 +62,11 @@ Normal parent-session calls and workflow sub-agents without runtime `actor` / `p
 - **Coalescing**: adjacent `thought_delta` and `text_delta` chunks for the same `(actor, taskId, kind)` are buffered and flushed when buffered size reaches `>= 256` bytes, elapsed time since the first buffered chunk reaches `>= 120ms`, or any structured event (`tool_start`, `tool_end`, `usage`, `status`, or `log()`) arrives for that run.
 - **Bounds** (defined once in `crates/zycode-protocol/src/subagent.rs`):
   - `MAX_SUBAGENT_EVENTS_PER_CALL = 600`
-  - `MAX_SUBAGENT_EVENT_TEXT_BYTES = 4096` (UTF-8 char-boundary safe truncation; producers append `\n…[truncated]` when tool output is clipped)
-  - `MAX_SUBAGENT_TRANSCRIPT_BYTES = 262144` (oldest events dropped from the front when exceeded)
-- **Adjacent delta merging on storage**: `append_bounded_subagent_events` merges consecutive `text_delta` or `thought_delta` events for the same `(actor, taskId)` while combined text fits within `MAX_SUBAGENT_EVENT_TEXT_BYTES`, advancing `seq` to the newer event so deduplication stays monotonic.
+  - `MAX_SUBAGENT_EVENT_TEXT_BYTES = 4096` (UTF-8 char-boundary safe truncation across `text`, `summary`, `output`, and `detail`; producers append `\n…[truncated]` when clipped)
+  - `MAX_SUBAGENT_TRANSCRIPT_BYTES = 262144` (oldest events dropped from the front when exceeded, counted in `ToolCallRecord.subagent_events_dropped`)
+  - `MAX_COMMITTED_SWARM_TRANSCRIPTS_PER_SESSION = 1` (older committed swarm calls keep `subagent_usage`, `progress`, `blocks`, and `output`, recording evicted transcript events in `subagent_events_dropped`)
+- **Adjacent delta merging & cumulative usage on storage**: `apply_subagent_events` merges consecutive `text_delta` or `thought_delta` events for the same `(actor, taskId)` while combined text fits within `MAX_SUBAGENT_EVENT_TEXT_BYTES`, preserving the first event's `seq` (so expanded UI blocks stay open) and advancing `end_seq` for monotonic deduplication. Cumulative per-`(actor, taskId)` `usage` is aggregated with per-field max outside the ring buffer in `ToolCallRecord.subagent_usage` so evictions never lose token or cost totals.
+- **Snapshot & ACP wire efficiency**: ACP projection (`crates/zycode-acp/src/projection.rs` and `packages/pi-agent-cli/pi_agent_cli/events.py`) and daemon (`crates/zycode-daemon/src/engine.rs`) omit unchanged intermediate `pi/progress` / `tool_progress` updates while streaming `pi/subagentEvents` (retaining `pi/progress` on `tool_execution_end`). The desktop native bridge (`apps/zycode-app/ext/zycode-nshm/src/client_bridge.rs`) omits committed `subagent_events` from intermediate streaming snapshots (`committed_transcripts_omitted: true`) and hydrates them in `store.ts`.
 - **No JSONL bloat (rule R5)**: final `ToolResult.details` returned by `swarm` does **not** carry the `subagentEvents` transcript array; engines flush any buffered tail events via one final partial `on_update` before returning the final result. `zycode-daemon` retains the bounded transcript on `ToolCallRecord.subagent_events` in memory across `ToolEnd` and snapshots so clients can still inspect finished transcripts during the daemon session.
 
 ## 4. Security Boundary

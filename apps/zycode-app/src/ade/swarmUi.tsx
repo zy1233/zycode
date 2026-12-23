@@ -381,6 +381,16 @@ export function InlineApprovalCard(props: {
             </View>
           )
         ) : null}
+        {!actor && !taskId ? (
+          <View
+            testID={`${props.testID}-unknown-origin`}
+            class="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5"
+          >
+            <Text class="text-xs font-medium text-muted-foreground">
+              {t("swarm.approval.unknownOrigin")}
+            </Text>
+          </View>
+        ) : null}
       </View>
 
       <Text class="w-full min-w-0 text-xs text-foreground">{ap.summary}</Text>
@@ -425,6 +435,27 @@ export function InlineApprovalCard(props: {
   );
 }
 
+function statusStateLabel(state: string): string {
+  switch (state) {
+    case "started":
+      return t("swarm.transcript.status.started");
+    case "done":
+      return t("swarm.transcript.status.done");
+    case "failed":
+      return t("swarm.transcript.status.failed");
+    case "note":
+      return t("swarm.transcript.status.note");
+    case "task_added":
+      return t("swarm.transcript.status.task_added");
+    case "verifier_start":
+      return t("swarm.transcript.status.verifier_start");
+    case "verifier_done":
+      return t("swarm.transcript.status.verifier_done");
+    default:
+      return state;
+  }
+}
+
 /**
  * Live X16 transcript renderer for a single worker, task, or verifier.
  * Keeps collapse state keyed by block id so streaming refreshes do not snap blocks shut.
@@ -432,6 +463,7 @@ export function InlineApprovalCard(props: {
 export function SubagentTranscriptView(props: {
   testID: string;
   blocks: () => SwarmTranscriptBlock[];
+  droppedCount?: () => number;
   emptyText?: string;
 }) {
   const expandedThoughts = signal<Record<string, boolean>>({});
@@ -447,6 +479,19 @@ export function SubagentTranscriptView(props: {
 
   return (
     <View testID={props.testID} class="w-full min-w-0 gap-1.5">
+      {(() => {
+        const dropped = props.droppedCount?.() ?? 0;
+        return dropped > 0 ? (
+          <View
+            testID={`${props.testID}-trimmed`}
+            class="w-full min-w-0 rounded-md border border-border bg-secondary/50 px-2 py-1"
+          >
+            <Text class="text-xs text-muted-foreground">
+              {t("swarm.transcript.trimmed", { count: dropped })}
+            </Text>
+          </View>
+        ) : null;
+      })()}
       {(() => {
         const list = props.blocks();
         if (list.length === 0) {
@@ -503,12 +548,14 @@ export function SubagentTranscriptView(props: {
           if (block.kind === "tool") {
             const hasOutput = Boolean(block.output && block.output.trim().length > 0);
             const open = Boolean(expandedOutputs()[block.key]);
-            const glyph = block.done ? (block.isError ? "✕" : "✓") : "●";
-            const glyphClass = block.done
-              ? block.isError
-                ? "shrink-0 font-mono text-xs font-semibold text-destructive"
-                : "shrink-0 font-mono text-xs font-semibold text-ok"
-              : "shrink-0 font-mono text-xs font-semibold text-primary";
+            const glyph = block.interrupted ? "⊘" : block.done ? (block.isError ? "✕" : "✓") : "●";
+            const glyphClass = block.interrupted
+              ? "shrink-0 font-mono text-xs font-semibold text-muted-foreground"
+              : block.done
+                ? block.isError
+                  ? "shrink-0 font-mono text-xs font-semibold text-destructive"
+                  : "shrink-0 font-mono text-xs font-semibold text-ok"
+                : "shrink-0 font-mono text-xs font-semibold text-primary";
             const labelText = block.summary || block.toolName;
             return (
               <View class="w-full min-w-0 overflow-hidden rounded-lg border border-border bg-card">
@@ -550,10 +597,11 @@ export function SubagentTranscriptView(props: {
             );
           }
 
+          const stateLabel = statusStateLabel(block.state);
           return (
             <View class="w-full min-w-0 flex-row flex-wrap items-center gap-1.5 rounded-md bg-secondary/60 px-2 py-1">
               <Text class="shrink-0 font-mono text-xs font-semibold text-primary">
-                {block.state}
+                {stateLabel}
               </Text>
               {block.detail ? (
                 <Text class="flex-1 min-w-0 text-xs text-muted-foreground">{block.detail}</Text>

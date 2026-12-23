@@ -394,9 +394,7 @@
     "openSwarmSide": "Panneau",
     "swarmPanel": {
       "title": "Swarm en direct",
-      "toggleBtn": "Swarm",
       "toggleA11y": "Afficher ou masquer le panneau Swarm en direct",
-      "toggleRunning": "Swarm %{done}/%{total}",
       "fullBoard": "Tableau complet",
       "closeA11y": "Fermer le panneau Swarm",
       "emptyTitle": "Aucun swarm actif.",
@@ -692,7 +690,8 @@
       "envVarPlaceholder": "ENV_VAR_NAME (ex. : OPENAI_API_KEY)",
       "secretValue": "Valeur secrète",
       "secretValuePlaceholder": "Valeur secrète (jamais affichée)",
-      "saveSecret": "Enregistrer le secret"
+      "saveSecret": "Enregistrer le secret",
+      "confirmDeleteSecret": "Supprimer ce secret ?"
     },
     "mcp": {
       "title": "Serveurs MCP (%{count})",
@@ -950,7 +949,9 @@
       "modeOnBtn": "Activer /swarm on",
       "connectBtn": "Connecter le démon",
       "busyHint": "La session active est occupée. Attendez la fin du tour ou créez une nouvelle session.",
-      "newSessionBtn": "Nouvelle session"
+      "newSessionBtn": "Nouvelle session",
+      "modeOffBtn": "Désactiver /swarm off",
+      "costHint": "Consomme plus de jetons et de temps qu’un seul agent. Utilisez /swarm off pour désactiver."
     },
     "toolbar": {
       "newSwarm": "Nouveau Swarm",
@@ -982,7 +983,7 @@
       "FAIL": "FAIL",
       "ERROR": "ERROR",
       "UNCLEAR": "UNCLEAR",
-      "NONE": "NONE",
+      "NONE": "Aucun",
       "rounds": "%{count} vérification(s)",
       "instructions": "Instructions de vérification",
       "answer": "Dernier rapport du vérificateur",
@@ -1074,14 +1075,25 @@
       }
     },
     "approval": {
-      "badge": "%{count} validation"
+      "badge": "%{count} validation",
+      "unknownOrigin": "Origine inconnue"
     },
     "transcript": {
       "heading": "TRANSCRIPTION EN DIRECT",
       "empty": "Aucun événement en direct capturé pour le moment.",
       "thinking": "Réflexion",
       "showOutput": "Afficher",
-      "hideOutput": "Masquer"
+      "hideOutput": "Masquer",
+      "trimmed": "Les %{count} événements en direct les plus anciens ont été tronqués pour limiter la mémoire.",
+      "status": {
+        "started": "Démarré",
+        "done": "Terminé",
+        "failed": "Échec",
+        "note": "Note",
+        "task_added": "Tâche ajoutée",
+        "verifier_start": "Vérificateur démarré",
+        "verifier_done": "Vérificateur terminé"
+      }
     }
   }
 }

@@ -92,6 +92,10 @@ function makeLiveSwarmRecord(): ToolCallRecord {
       { seq: 13, actor: "verifier", kind: "thought_delta", text: "Verifying auth test suite." },
       { seq: 14, actor: "verifier", kind: "tool_start", toolCallId: "tc-v-1", toolName: "bash", summary: "bash pytest tests/auth -q" },
       { seq: 15, actor: "verifier", kind: "usage", input: 250, output: 50, totalTokens: 300, costTotal: 0.0008 },
+      { seq: 16, actor: "w1", taskId: "t1", kind: "status", state: "note", detail: "I own src/auth/types.py; do not edit it" },
+      { seq: 17, actor: "w2", taskId: "t2", kind: "status", state: "task_added", detail: "a1: Document token expiry" },
+      { seq: 18, actor: "w3", taskId: "t4", kind: "status", state: "started", detail: "Migrate legacy config" },
+      { seq: 19, actor: "w3", taskId: "t4", kind: "status", state: "failed" },
     ],
   };
 }

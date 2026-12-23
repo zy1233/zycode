@@ -1877,3 +1877,75 @@ def test_project_event_forwards_subagent_events_in_meta():
     )
     [other] = list(project_event(empty))
     assert other.field_meta is None
+
+
+def test_project_event_omits_unchanged_intermediate_progress_but_keeps_final():
+    """H3: unchanged intermediate ``pi/progress`` is dropped while ``pi/subagentEvents`` streams;
+    ``tool_execution_end`` still carries ``pi/progress``."""
+    from pi_agent_core.types import (
+        AgentToolResult,
+        ToolExecutionEndEvent,
+        ToolExecutionStartEvent,
+        ToolExecutionUpdateEvent,
+    )
+
+    card = {
+        "kind": "swarm",
+        "counts": {"doing": 1},
+        "tasks": [{"id": "t1", "title": "a", "status": "doing", "worker": "w1"}],
+    }
+    ev_stream = [{"seq": 1, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "hi"}]
+    list(project_event(ToolExecutionStartEvent(tool_call_id="s_dedup", tool_name="swarm", args={})))
+
+    first_upd = ToolExecutionUpdateEvent(
+        tool_call_id="s_dedup",
+        tool_name="swarm",
+        partial_result=AgentToolResult(
+            content=[{"type": "text", "text": "w1 start t1"}],
+            details={"progress": card},
+        ),
+        args={},
+    )
+    [u1] = list(project_event(first_upd))
+    assert u1.field_meta == {"pi/progress": card}
+
+    second_upd = ToolExecutionUpdateEvent(
+        tool_call_id="s_dedup",
+        tool_name="swarm",
+        partial_result=AgentToolResult(
+            content=[{"type": "text", "text": "w1 start t1"}],
+            details={"progress": dict(card), "subagentEvents": ev_stream},
+        ),
+        args={},
+    )
+    [u2] = list(project_event(second_upd))
+    assert u2.field_meta == {"pi/subagentEvents": ev_stream}
+
+    changed_card = {
+        "kind": "swarm",
+        "counts": {"done": 1},
+        "tasks": [{"id": "t1", "title": "a", "status": "done", "worker": "w1"}],
+    }
+    third_upd = ToolExecutionUpdateEvent(
+        tool_call_id="s_dedup",
+        tool_name="swarm",
+        partial_result=AgentToolResult(
+            content=[{"type": "text", "text": "w1 done t1"}],
+            details={"progress": changed_card},
+        ),
+        args={},
+    )
+    [u3] = list(project_event(third_upd))
+    assert u3.field_meta == {"pi/progress": changed_card}
+
+    end = ToolExecutionEndEvent(
+        tool_call_id="s_dedup",
+        tool_name="swarm",
+        result=AgentToolResult(
+            content=[{"type": "text", "text": "Swarm finished."}],
+            details={"progress": changed_card},
+        ),
+        is_error=False,
+    )
+    [final] = list(project_event(end))
+    assert final.field_meta == {"pi/progress": changed_card}

@@ -87,6 +87,13 @@ function SwarmLauncher(props: {
     });
   };
 
+  const disableMode = () => {
+    if (!store.connected() || activeBusy()) return;
+    void store.sendSwarmMode(false).then((sent) => {
+      if (sent) props.onSubmitted?.();
+    });
+  };
+
   return (
     <View class="rounded-xl border border-border bg-card p-3.5 gap-2.5 min-w-0 overflow-hidden">
       <Text class="text-xs font-semibold text-foreground">{t("swarm.launcher.title")}</Text>
@@ -154,7 +161,20 @@ function SwarmLauncher(props: {
             >
               <AppIcon name="users" size={13} class="tint-foreground" />
             </Button>
+            <Button
+              testID="swarm-mode-off-btn"
+              accessibilityLabel={t("swarm.launcher.modeOffBtn")}
+              tooltip={<AppTooltip label={t("swarm.launcher.modeOffBtn")} />}
+              disabled={activeBusy()}
+              onPress={disableMode}
+              class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="power" size={13} class="tint-muted-foreground" />
+            </Button>
           </View>
+          <Text testID="swarm-launcher-cost-hint" class="w-full min-w-0 text-xs text-muted-foreground">
+            {t("swarm.launcher.costHint")}
+          </Text>
         </>
       )}
     </View>
@@ -414,7 +434,12 @@ function SwarmInspectorPanel(props: {
             const taskApprovals = matched.byTaskId[selectedTask.id] ?? [];
             const taskTranscript = () =>
               selectedTask.worker
-                ? buildActorTranscript(run.subagentEvents, selectedTask.worker, selectedTask.id)
+                ? buildActorTranscript(
+                    run.subagentEvents,
+                    selectedTask.worker,
+                    selectedTask.id,
+                    run.status,
+                  )
                 : [];
 
             return (
@@ -605,6 +630,7 @@ function SwarmInspectorPanel(props: {
                     <SubagentTranscriptView
                       testID="swarm-task-transcript"
                       blocks={taskTranscript}
+                      droppedCount={() => run.subagentEventsDropped}
                     />
                   </View>
                 ) : !selectedTask.prompt && !selectedTask.summary && !selectedTask.lastAction ? (
@@ -719,7 +745,10 @@ function SwarmInspectorPanel(props: {
                   </Text>
                   <SubagentTranscriptView
                     testID="swarm-worker-transcript"
-                    blocks={() => buildActorTranscript(run.subagentEvents, detail.worker.name)}
+                    droppedCount={() => run.subagentEventsDropped}
+                    blocks={() =>
+                      buildActorTranscript(run.subagentEvents, detail.worker.name, null, run.status)
+                    }
                   />
                 </View>
 
@@ -849,7 +878,10 @@ function SwarmInspectorPanel(props: {
                 </Text>
                 <SubagentTranscriptView
                   testID="swarm-verifier-transcript"
-                  blocks={() => buildActorTranscript(run.subagentEvents, "verifier")}
+                  droppedCount={() => run.subagentEventsDropped}
+                  blocks={() =>
+                    buildActorTranscript(run.subagentEvents, "verifier", null, run.status)
+                  }
                 />
               </View>
 
@@ -1282,7 +1314,18 @@ export function SwarmBoard(props: { store: AdeStore }) {
                                         </Button>
                                       ) : null}
                                     </View>
-                                  ) : null}
+                                  ) : (
+                                    <View class="flex-row flex-wrap items-center gap-1.5">
+                                      <View
+                                        testID="swarm-approval-origin-unknown"
+                                        class="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5"
+                                      >
+                                        <Text class="text-xs font-medium text-muted-foreground">
+                                          {t("swarm.approval.unknownOrigin")}
+                                        </Text>
+                                      </View>
+                                    </View>
+                                  )}
                                   <Text class="w-full min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
                                     {t("chat.pendingApproval", {
                                       count: matchedApprovals.relevant.length,

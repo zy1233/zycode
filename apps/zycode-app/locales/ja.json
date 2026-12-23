@@ -394,9 +394,7 @@
     "openSwarmSide": "サイド",
     "swarmPanel": {
       "title": "ライブ Swarm",
-      "toggleBtn": "Swarm",
       "toggleA11y": "ライブ Swarm サイドパネルを切り替え",
-      "toggleRunning": "Swarm %{done}/%{total}",
       "fullBoard": "全画面ボード",
       "closeA11y": "Swarm サイドパネルを閉じる",
       "emptyTitle": "実行中の Swarm はありません。",
@@ -692,7 +690,8 @@
       "envVarPlaceholder": "ENV_VAR_NAME（例：OPENAI_API_KEY）",
       "secretValue": "シークレット値",
       "secretValuePlaceholder": "シークレット値（表示されません）",
-      "saveSecret": "シークレットを保存"
+      "saveSecret": "シークレットを保存",
+      "confirmDeleteSecret": "このシークレットを削除しますか？"
     },
     "mcp": {
       "title": "MCP サーバー（%{count}）",
@@ -950,7 +949,9 @@
       "modeOnBtn": "/swarm on を有効化",
       "connectBtn": "デーモンに接続",
       "busyHint": "現在のセッションは実行中です。完了を待つか新しいセッションを作成してから開始してください。",
-      "newSessionBtn": "新規セッション"
+      "newSessionBtn": "新規セッション",
+      "modeOffBtn": "/swarm off を無効化",
+      "costHint": "単一エージェントより多くのトークンと時間を使用します。/swarm off で無効にできます。"
     },
     "toolbar": {
       "newSwarm": "新規 Swarm",
@@ -982,7 +983,7 @@
       "FAIL": "FAIL",
       "ERROR": "ERROR",
       "UNCLEAR": "UNCLEAR",
-      "NONE": "NONE",
+      "NONE": "なし",
       "rounds": "%{count} 回検証",
       "instructions": "検証指示",
       "answer": "最新の検証結果",
@@ -1074,14 +1075,25 @@
       }
     },
     "approval": {
-      "badge": "%{count} 承認待ち"
+      "badge": "%{count} 承認待ち",
+      "unknownOrigin": "送信元不明"
     },
     "transcript": {
       "heading": "ライブトランスクリプト",
       "empty": "ライブイベントはまだ記録されていません。",
       "thinking": "思考",
       "showOutput": "表示",
-      "hideOutput": "隠す"
+      "hideOutput": "隠す",
+      "trimmed": "メモリ上限内に収めるため、以前の %{count} 件のライブイベントは省略されました。",
+      "status": {
+        "started": "開始",
+        "done": "完了",
+        "failed": "失敗",
+        "note": "メモ",
+        "task_added": "タスク追加",
+        "verifier_start": "検証開始",
+        "verifier_done": "検証完了"
+      }
     }
   }
 }

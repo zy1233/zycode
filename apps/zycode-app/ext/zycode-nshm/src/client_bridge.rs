@@ -1974,12 +1974,28 @@ fn pump_message(
     item: Option<&EventEnvelope>,
 ) -> Value {
     match item {
-        Some(envelope) if proj.apply_event(envelope).is_ok() => json!({
-            "kind": "event",
-            "session_id": session_id,
-            "envelope": envelope,
-            "snapshot": proj.to_snapshot(),
-        }),
+        Some(envelope) if proj.apply_event(envelope).is_ok() => {
+            let omit_committed_transcripts = !matches!(
+                envelope.event,
+                zycode_protocol::SessionEventKind::MessageCommitted { .. }
+                    | zycode_protocol::SessionEventKind::TurnFinished { .. }
+            );
+            let mut snapshot = proj.to_snapshot();
+            if omit_committed_transcripts && let Some(ref mut snap) = snapshot {
+                for msg in &mut snap.committed_messages {
+                    for tc in &mut msg.tool_calls {
+                        tc.subagent_events.clear();
+                    }
+                }
+            }
+            json!({
+                "kind": "event",
+                "session_id": session_id,
+                "envelope": envelope,
+                "snapshot": snapshot,
+                "committed_transcripts_omitted": omit_committed_transcripts,
+            })
+        }
         _ => json!({ "kind": "gap", "session_id": session_id }),
     }
 }
@@ -1992,7 +2008,9 @@ fn require_client(this: &Instance<ZycodeNativeClient>) -> Result<Arc<ZycodeClien
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zycode_protocol::SessionEventKind;
+    use zycode_protocol::{
+        CommittedMessage, SessionEventKind, SubagentEvent, SubagentEventKind, ToolCallRecord,
+    };
 
     fn event(seq: u64) -> EventEnvelope {
         EventEnvelope {
@@ -2021,5 +2039,104 @@ mod tests {
 
         // The channel ended.
         assert_eq!(pump_message("s", &mut proj, None), gap);
+    }
+
+    #[test]
+    fn a_pump_omits_committed_swarm_transcripts_on_streaming_events_only() {
+        let mut proj = ClientSessionProjection::empty();
+        proj.apply_attach(&zycode_protocol::AttachResponse {
+            gap: true,
+            current_epoch: "e".to_owned(),
+            snapshot_seq: Some(0),
+            events: None,
+            snapshot: Some(zycode_protocol::SessionStateSnapshot {
+                snapshot_seq: 0,
+                daemon_epoch: "e".to_owned(),
+                committed_messages: Vec::new(),
+                has_more_history: false,
+                total_messages: 0,
+                history_start_index: 0,
+                in_flight_assistant: None,
+                running_tools: Vec::new(),
+                active_tool_calls: Vec::new(),
+                pending_approvals: Vec::new(),
+                pending_steers: Vec::new(),
+                session_meta: zycode_protocol::SessionMeta {
+                    session_id: "s".to_owned(),
+                    permission_mode: "ask".to_owned(),
+                    ..Default::default()
+                },
+            }),
+        })
+        .expect("apply attach");
+        let committed = EventEnvelope {
+            session_id: "s".to_owned(),
+            daemon_epoch: "e".to_owned(),
+            seq: 1,
+            timestamp_ms: 1,
+            event: SessionEventKind::MessageCommitted {
+                message: CommittedMessage {
+                    id: "m1".to_owned(),
+                    role: "assistant".to_owned(),
+                    text: "done".to_owned(),
+                    tool_calls: vec![ToolCallRecord {
+                        tool_call_id: "swarm_1".to_owned(),
+                        title: "swarm".to_owned(),
+                        tool_name: Some("swarm".to_owned()),
+                        status: "completed".to_owned(),
+                        subagent_events: vec![SubagentEvent {
+                            seq: 1,
+                            end_seq: None,
+                            actor: "w1".to_owned(),
+                            task_id: Some("t1".to_owned()),
+                            kind: SubagentEventKind::TextDelta {
+                                text: "hello".to_owned(),
+                            },
+                        }],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            },
+        };
+        let commit_msg = pump_message("s", &mut proj, Some(&committed));
+        assert_eq!(commit_msg["committed_transcripts_omitted"], false);
+        assert_eq!(
+            commit_msg["snapshot"]["committed_messages"][0]["tool_calls"][0]["subagent_events"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+
+        let delta_msg = pump_message("s", &mut proj, Some(&event(2)));
+        assert_eq!(delta_msg["committed_transcripts_omitted"], true);
+        let omitted_tc = &delta_msg["snapshot"]["committed_messages"][0]["tool_calls"][0];
+        assert!(omitted_tc.get("subagent_events").is_none());
+
+        // Underlying projection retains the transcript intact for attach/TurnFinished.
+        assert_eq!(
+            proj.to_snapshot().expect("snapshot").committed_messages[0].tool_calls[0]
+                .subagent_events
+                .len(),
+            1
+        );
+
+        let finished = EventEnvelope {
+            session_id: "s".to_owned(),
+            daemon_epoch: "e".to_owned(),
+            seq: 3,
+            timestamp_ms: 3,
+            event: SessionEventKind::TurnFinished {
+                stop_reason: "end_turn".to_owned(),
+            },
+        };
+        let fin_msg = pump_message("s", &mut proj, Some(&finished));
+        assert_eq!(fin_msg["committed_transcripts_omitted"], false);
+        assert_eq!(
+            fin_msg["snapshot"]["committed_messages"][0]["tool_calls"][0]["subagent_events"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
     }
 }

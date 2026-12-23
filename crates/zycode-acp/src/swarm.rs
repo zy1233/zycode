@@ -619,10 +619,20 @@ struct DeltaBuf {
 
 type DeltaKey = (String, Option<String>, &'static str);
 
+#[derive(Default, Clone)]
+struct CumulativeUsage {
+    input: u64,
+    output: u64,
+    total_tokens: u64,
+    cost_total: f64,
+}
+
 struct SubagentStreamState {
     next_seq: u64,
     pending_events: Vec<SubagentEvent>,
     pending_deltas: Vec<(DeltaKey, DeltaBuf)>,
+    usage_totals: HashMap<(String, Option<String>), CumulativeUsage>,
+    last_progress_text: String,
 }
 
 impl SubagentStreamState {
@@ -631,6 +641,8 @@ impl SubagentStreamState {
             next_seq: 1,
             pending_events: Vec::new(),
             pending_deltas: Vec::new(),
+            usage_totals: HashMap::new(),
+            last_progress_text: String::new(),
         }
     }
 
@@ -655,6 +667,7 @@ impl SubagentStreamState {
         };
         self.pending_events.push(SubagentEvent {
             seq,
+            end_seq: None,
             actor,
             task_id,
             kind: payload,
@@ -714,10 +727,46 @@ impl SubagentStreamState {
         let seq = self.take_seq();
         self.pending_events.push(SubagentEvent {
             seq,
+            end_seq: None,
             actor: actor.to_string(),
             task_id: task_id.map(str::to_string),
             kind,
         });
+    }
+
+    fn record_cumulative_usage(
+        &mut self,
+        actor: &str,
+        task_id: Option<&str>,
+        input: u64,
+        output: u64,
+        total_tokens: u64,
+        cost_total: f64,
+    ) {
+        let key = (actor.to_string(), task_id.map(str::to_string));
+        let entry = self.usage_totals.entry(key).or_default();
+        entry.input = entry.input.saturating_add(input);
+        entry.output = entry.output.saturating_add(output);
+        let added_total = if total_tokens > 0 {
+            total_tokens
+        } else {
+            input.saturating_add(output)
+        };
+        entry.total_tokens = entry.total_tokens.saturating_add(added_total);
+        if cost_total.is_finite() && cost_total > 0.0 {
+            entry.cost_total += cost_total;
+        }
+        let snapshot = entry.clone();
+        self.push_event(
+            actor,
+            task_id,
+            SubagentEventKind::Usage {
+                input: snapshot.input,
+                output: snapshot.output,
+                total_tokens: snapshot.total_tokens,
+                cost_total: (snapshot.cost_total > 0.0).then_some(snapshot.cost_total),
+            },
+        );
     }
 
     fn drain_for_update(&mut self, flush_all_deltas: bool) -> Vec<SubagentEvent> {
@@ -748,18 +797,20 @@ struct Shared {
 }
 
 impl Shared {
-    fn progress_text(&self) -> String {
-        let progress = self.progress.lock_ignore_poison();
-        let start = progress.len().saturating_sub(MAX_PROGRESS_LINES);
-        let shown = progress[start..].join("\n");
-        if start > 0 {
-            format!("[{start} earlier lines]\n{shown}")
-        } else {
-            shown
+    /// Emits queued X16 events while keeping the `stream` lock held across drain + `on_update`,
+    /// guaranteeing strict monotonic `seq` ordering across concurrent worker tasks (H4).
+    /// Lock order invariant: never lock `progress` or `stream` while holding `board` or
+    /// `progress`; `emit_locked` briefly locks `board` only.
+    fn emit_locked(
+        &self,
+        stream: &mut SubagentStreamState,
+        flush_all_deltas: bool,
+        always_send: bool,
+    ) {
+        let events = stream.drain_for_update(flush_all_deltas);
+        if !always_send && events.is_empty() {
+            return;
         }
-    }
-
-    fn send_update(&self, text: String, events: Vec<SubagentEvent>) {
         let progress = self.board.lock_ignore_poison().progress();
         let counts = progress["counts"].clone();
         let mut details = json!({"board": counts, "progress": progress});
@@ -768,7 +819,7 @@ impl Shared {
         {
             details["subagentEvents"] = encoded;
         }
-        (self.on_update)(ToolResult::text(text).with_details(details));
+        (self.on_update)(ToolResult::text(stream.last_progress_text.clone()).with_details(details));
     }
 
     fn log(&self, line: String) {
@@ -783,18 +834,14 @@ impl Shared {
                 shown
             }
         };
-        let events = self.stream.lock_ignore_poison().drain_for_update(true);
-        self.send_update(text, events);
+        let mut stream = self.stream.lock_ignore_poison();
+        stream.last_progress_text = text;
+        self.emit_locked(&mut stream, true, true);
     }
 
     fn emit_pending(&self, flush_all_deltas: bool) {
-        let events = self
-            .stream
-            .lock_ignore_poison()
-            .drain_for_update(flush_all_deltas);
-        if !events.is_empty() {
-            self.send_update(self.progress_text(), events);
-        }
+        let mut stream = self.stream.lock_ignore_poison();
+        self.emit_locked(&mut stream, flush_all_deltas, false);
     }
 
     fn push_status(&self, actor: &str, task_id: Option<&str>, state: &str, detail: Option<String>) {
@@ -803,7 +850,7 @@ impl Shared {
             task_id,
             SubagentEventKind::Status {
                 state: state.to_string(),
-                detail,
+                detail: detail.map(|d| clip_output(&d)),
             },
         );
     }
@@ -814,19 +861,18 @@ impl Shared {
                 assistant_message_event,
                 ..
             } => {
+                let mut stream = self.stream.lock_ignore_poison();
                 let should_flush = match &assistant_message_event.kind {
-                    AssistantEventKind::ThinkingDelta { delta, .. } => self
-                        .stream
-                        .lock_ignore_poison()
-                        .push_delta(actor, task_id, "thought_delta", delta),
-                    AssistantEventKind::TextDelta { delta, .. } => self
-                        .stream
-                        .lock_ignore_poison()
-                        .push_delta(actor, task_id, "text_delta", delta),
+                    AssistantEventKind::ThinkingDelta { delta, .. } => {
+                        stream.push_delta(actor, task_id, "thought_delta", delta)
+                    }
+                    AssistantEventKind::TextDelta { delta, .. } => {
+                        stream.push_delta(actor, task_id, "text_delta", delta)
+                    }
                     _ => false,
                 };
                 if should_flush {
-                    self.emit_pending(false);
+                    self.emit_locked(&mut stream, false, false);
                 }
             }
             AgentEventKind::MessageEnd {
@@ -834,17 +880,16 @@ impl Shared {
             } => {
                 let u = &message.usage;
                 if u.input > 0 || u.output > 0 || u.total_tokens > 0 || u.cost.total > 0.0 {
-                    self.stream.lock_ignore_poison().push_event(
+                    let mut stream = self.stream.lock_ignore_poison();
+                    stream.record_cumulative_usage(
                         actor,
                         task_id,
-                        SubagentEventKind::Usage {
-                            input: u.input,
-                            output: u.output,
-                            total_tokens: u.total_tokens,
-                            cost_total: (u.cost.total > 0.0).then_some(u.cost.total),
-                        },
+                        u.input,
+                        u.output,
+                        u.total_tokens,
+                        u.cost.total,
                     );
-                    self.emit_pending(false);
+                    self.emit_locked(&mut stream, false, false);
                 }
             }
             AgentEventKind::ToolExecutionStart {
@@ -852,17 +897,18 @@ impl Shared {
                 tool_name,
                 args,
             } => {
-                self.stream.lock_ignore_poison().push_event(
+                let mut stream = self.stream.lock_ignore_poison();
+                stream.push_event(
                     actor,
                     task_id,
                     SubagentEventKind::ToolStart {
                         tool_call_id: tool_call_id.clone(),
                         tool_name: tool_name.clone(),
-                        summary: progress_line(tool_name, args),
+                        summary: clip_output(&progress_line(tool_name, args)),
                     },
                 );
                 if tool_name == "board" {
-                    self.emit_pending(false);
+                    self.emit_locked(&mut stream, false, false);
                 }
             }
             AgentEventKind::ToolExecutionEnd {
@@ -877,7 +923,8 @@ impl Shared {
                     .filter_map(ContentBlock::as_text)
                     .collect::<Vec<_>>()
                     .join("\n");
-                self.stream.lock_ignore_poison().push_event(
+                let mut stream = self.stream.lock_ignore_poison();
+                stream.push_event(
                     actor,
                     task_id,
                     SubagentEventKind::ToolEnd {
@@ -887,7 +934,7 @@ impl Shared {
                         output: clip_output(&raw),
                     },
                 );
-                self.emit_pending(false);
+                self.emit_locked(&mut stream, false, false);
             }
             _ => {}
         }
@@ -906,6 +953,7 @@ impl Shared {
 struct BoardTool {
     shared: Arc<Shared>,
     worker: String,
+    task_id: String,
 }
 
 #[async_trait]
@@ -967,8 +1015,16 @@ impl AgentTool for BoardTool {
                         .board
                         .lock_ignore_poison()
                         .note(&self.worker, note);
-                    self.shared
-                        .log(format!("{} note: {}", self.worker, first_line(Some(note))));
+                    let summary = first_line(Some(note));
+                    if refused.is_none() {
+                        self.shared.push_status(
+                            &self.worker,
+                            Some(&self.task_id),
+                            "note",
+                            Some(summary.clone()),
+                        );
+                    }
+                    self.shared.log(format!("{} note: {summary}", self.worker));
                     refused.unwrap_or_else(|| "The note is on the board.".into())
                 }
             },
@@ -985,6 +1041,12 @@ impl AgentTool for BoardTool {
                     );
                     match added {
                         Ok(id) => {
+                            self.shared.push_status(
+                                &self.worker,
+                                Some(&self.task_id),
+                                "task_added",
+                                Some(format!("{id}: {title}")),
+                            );
                             self.shared
                                 .log(format!("{} added {id}: {title}", self.worker));
                             format!("The task {id} is on the board.")
@@ -1103,6 +1165,7 @@ impl SwarmRun {
                 run.local_tools = vec![Arc::new(BoardTool {
                     shared: self.shared.clone(),
                     worker: worker.clone(),
+                    task_id: id.clone(),
                 }) as ToolRef];
                 let signal = signal.clone();
                 let (task_id, worker_name) = (id.clone(), worker.clone());
@@ -1629,5 +1692,86 @@ mod tests {
         assert_eq!(total["input"], json!(40));
         assert_eq!(total["output"], json!(14));
         assert_eq!(total["costTotal"], json!(0.75));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_stream_emits_strict_monotonic_seq_and_cumulative_usage() {
+        let captured: Arc<Mutex<Vec<SubagentEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let cap_sink = captured.clone();
+        let on_update: UpdateSink = Arc::new(move |res: ToolResult| {
+            let events = zycode_protocol::subagent_events_from_meta(
+                res.details
+                    .get("subagentEvents")
+                    .map(|v| json!({"pi/subagentEvents": v}))
+                    .as_ref(),
+            );
+            if !events.is_empty() {
+                cap_sink.lock_ignore_poison().extend(events);
+            }
+        });
+        let shared = Arc::new(Shared {
+            tool_call_id: "sw-stress".into(),
+            board: Mutex::new(Board::default()),
+            progress: Mutex::new(Vec::new()),
+            usage: Mutex::new(Map::new()),
+            verdicts: Mutex::new(Vec::new()),
+            dropped: Mutex::new(Vec::new()),
+            model: Mutex::new(None),
+            stream: Mutex::new(SubagentStreamState::new()),
+            on_update,
+        });
+
+        let mut tasks = JoinSet::new();
+        for w in 1..=4usize {
+            let sh = shared.clone();
+            tasks.spawn(async move {
+                let actor = format!("w{w}");
+                let task_id = format!("t{w}");
+                for i in 0..125u64 {
+                    sh.push_status(&actor, Some(&task_id), "note", Some(format!("n{i}")));
+                    let mut msg = zycode_core::AssistantMessage::empty("mock", "mock", "mock");
+                    msg.usage = zycode_core::Usage {
+                        input: 10,
+                        output: 5,
+                        total_tokens: 15,
+                        ..Default::default()
+                    };
+                    sh.handle_agent_event(
+                        &actor,
+                        Some(&task_id),
+                        &AgentEvent {
+                            run_id: "r1".into(),
+                            turn_id: 1,
+                            kind: AgentEventKind::MessageEnd {
+                                message: Message::Assistant(msg),
+                            },
+                        },
+                    );
+                    if i % 5 == 0 {
+                        sh.log(format!("{actor} note: n{i}"));
+                    }
+                }
+            });
+        }
+        while tasks.join_next().await.is_some() {}
+        shared.emit_pending(true);
+
+        let seen = captured.lock_ignore_poison().clone();
+        assert!(!seen.is_empty());
+        let mut prev_seq = 0u64;
+        for ev in &seen {
+            assert!(
+                ev.seq > prev_seq,
+                "out-of-order seq: saw {} after {prev_seq}",
+                ev.seq
+            );
+            prev_seq = ev.seq;
+        }
+        let mut target = Vec::new();
+        let mut usage = Vec::new();
+        let mut dropped = 0u64;
+        zycode_protocol::apply_subagent_events(&mut target, &mut usage, &mut dropped, &seen);
+        let total_tokens: u64 = usage.iter().map(|u| u.total_tokens).sum();
+        assert_eq!(total_tokens, 4 * 125 * 15);
     }
 }

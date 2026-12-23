@@ -77,10 +77,25 @@ export interface ApprovalOrigin {
 
 /** One live event streamed by a running sub-agent (`w1`, `w2`, ..., `verifier`): ACP extension X16. */
 export type SubagentEvent =
-  | { seq: number; actor: string; taskId?: string | null; kind: "thought_delta"; text: string }
-  | { seq: number; actor: string; taskId?: string | null; kind: "text_delta"; text: string }
   | {
       seq: number;
+      endSeq?: number;
+      actor: string;
+      taskId?: string | null;
+      kind: "thought_delta";
+      text: string;
+    }
+  | {
+      seq: number;
+      endSeq?: number;
+      actor: string;
+      taskId?: string | null;
+      kind: "text_delta";
+      text: string;
+    }
+  | {
+      seq: number;
+      endSeq?: number;
       actor: string;
       taskId?: string | null;
       kind: "tool_start";
@@ -90,6 +105,7 @@ export type SubagentEvent =
     }
   | {
       seq: number;
+      endSeq?: number;
       actor: string;
       taskId?: string | null;
       kind: "tool_end";
@@ -100,6 +116,7 @@ export type SubagentEvent =
     }
   | {
       seq: number;
+      endSeq?: number;
       actor: string;
       taskId?: string | null;
       kind: "usage";
@@ -110,12 +127,23 @@ export type SubagentEvent =
     }
   | {
       seq: number;
+      endSeq?: number;
       actor: string;
       taskId?: string | null;
       kind: "status";
       state: string;
       detail?: string | null;
     };
+
+/** Cumulative token and cost totals per `(actor, taskId)` retained outside the event ring. */
+export interface SubagentUsageEntry {
+  actor: string;
+  taskId?: string | null;
+  input: number;
+  output: number;
+  totalTokens: number;
+  costTotal?: number | null;
+}
 
 export interface ToolCallRecord {
   tool_call_id: string;
@@ -133,6 +161,10 @@ export interface ToolCallRecord {
   blocks?: ResultBlock[] | null;
   /** Bounded live sub-agent event stream retained in memory by daemon (ACP extension X16). */
   subagent_events?: SubagentEvent[];
+  /** Cumulative per-`(actor, taskId)` usage retained outside the bounded event ring. */
+  subagent_usage?: SubagentUsageEntry[];
+  /** Number of older sub-agent events evicted from the bounded ring buffer. */
+  subagent_events_dropped?: number;
   started_at_ms: number;
   finished_at_ms?: number | null;
 }
@@ -319,6 +351,7 @@ export interface NativeEventMessage {
   session_id: string;
   envelope: EventEnvelope;
   snapshot: SessionStateSnapshot;
+  committed_transcripts_omitted?: boolean;
 }
 
 /** Events of the session are missing, and the bridge sends no more of them: attach again. */

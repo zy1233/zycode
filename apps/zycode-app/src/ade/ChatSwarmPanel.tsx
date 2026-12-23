@@ -232,6 +232,16 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                     </Text>
                   </Button>
                   <Button
+                    testID="chat-swarm-mode-off-btn"
+                    disabled={activeBusy()}
+                    onPress={() => void store.sendSwarmMode(false)}
+                    class="flex-1 min-h-7 flex-row items-center justify-center gap-1 rounded-lg border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent disabled:opacity-50"
+                  >
+                    <Text class="text-xs font-medium text-muted-foreground">
+                      {t("swarm.launcher.modeOffBtn")}
+                    </Text>
+                  </Button>
+                  <Button
                     testID="chat-swarm-launch-btn"
                     accessibilityLabel={t("swarm.launcher.launchBtn")}
                     tooltip={<AppTooltip label={t("swarm.launcher.launchBtn")} />}
@@ -242,6 +252,12 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                     <AppIcon name="send" size={12} class="tint-primary-foreground" />
                   </Button>
                 </View>
+                <Text
+                  testID="chat-swarm-cost-hint"
+                  class="w-full min-w-0 text-xs text-muted-foreground"
+                >
+                  {t("swarm.launcher.costHint")}
+                </Text>
               </View>
             )}
           </View>
@@ -359,6 +375,16 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                           >
                             <Text class="font-mono text-xs font-medium text-primary">{apTask}</Text>
                           </Button>
+                        ) : null}
+                        {!apActor && !apTask ? (
+                          <View
+                            testID="chat-swarm-approval-origin-unknown"
+                            class="shrink-0 rounded border border-border bg-muted px-1.5 py-0.5"
+                          >
+                            <Text class="text-xs font-medium text-muted-foreground">
+                              {t("swarm.approval.unknownOrigin")}
+                            </Text>
+                          </View>
                         ) : null}
                       </View>
                       <Text class="w-full min-w-0 line-clamp-2 text-xs font-semibold text-foreground">
@@ -936,7 +962,10 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                         ) : null}
                         <SubagentTranscriptView
                           testID="chat-swarm-transcript"
-                          blocks={() => buildActorTranscript(cur.subagentEvents, activeActor)}
+                          droppedCount={() => cur.subagentEventsDropped}
+                          blocks={() =>
+                            buildActorTranscript(cur.subagentEvents, activeActor, null, cur.status)
+                          }
                         />
                       </View>
                     );

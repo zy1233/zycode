@@ -1,7 +1,7 @@
 // Reactive ADE store backed by ext/zycode-nshm (crates/zycode-client + crates/zycode-protocol).
 // Keeps UI state synchronized with zycode-daemon using RM-1 gap:true snapshots and rAF coalescing.
 
-import { batch, Clipboard, platform, setColorScheme, signal, Storage } from "nsh";
+import { batch, Clipboard, computed, platform, setColorScheme, signal, Storage } from "nsh";
 import { AlertDialog } from "nsh/base";
 import { ZycodeEnv, ZycodeNativeClient } from "zycode-nshm";
 import {
@@ -61,6 +61,7 @@ import type {
   SkillsConfigSummary,
   SkillsListResponse,
   SteerResponse,
+  SubagentEvent,
   WorkspaceCreatePrResponse,
   WorkspaceRecord,
   WorktreeInfo,
@@ -229,6 +230,51 @@ export function createAdeStore() {
     }, 250);
   };
 
+  const committedTranscripts = new Map<string, Map<string, SubagentEvent[]>>();
+
+  const syncAndHydrateSnapshot = (
+    sessionId: string,
+    snap: SessionStateSnapshot,
+    omitted: boolean,
+  ): SessionStateSnapshot => {
+    if (!omitted) {
+      const nextMap = new Map<string, SubagentEvent[]>();
+      for (const msg of snap.committed_messages) {
+        for (const tc of msg.tool_calls ?? []) {
+          if (tc.subagent_events && tc.subagent_events.length > 0) {
+            nextMap.set(tc.tool_call_id, tc.subagent_events);
+          }
+        }
+      }
+      if (nextMap.size === 0) {
+        committedTranscripts.delete(sessionId);
+      } else {
+        committedTranscripts.set(sessionId, nextMap);
+      }
+      return snap;
+    }
+
+    const cached = committedTranscripts.get(sessionId);
+    if (!cached || cached.size === 0) return snap;
+
+    let anyMsgChanged = false;
+    const hydratedMessages = snap.committed_messages.map((msg) => {
+      if (!msg.tool_calls || msg.tool_calls.length === 0) return msg;
+      let anyTcChanged = false;
+      const hydratedTcs = msg.tool_calls.map((tc) => {
+        if (tc.subagent_events && tc.subagent_events.length > 0) return tc;
+        const saved = cached.get(tc.tool_call_id);
+        if (!saved || saved.length === 0) return tc;
+        anyTcChanged = true;
+        return { ...tc, subagent_events: saved };
+      });
+      if (!anyTcChanged) return msg;
+      anyMsgChanged = true;
+      return { ...msg, tool_calls: hydratedTcs };
+    });
+    return anyMsgChanged ? { ...snap, committed_messages: hydratedMessages } : snap;
+  };
+
   const flushSnapshots = () => {
     flushScheduled = false;
     if (pendingSnapshots.size === 0) return;
@@ -341,7 +387,6 @@ export function createAdeStore() {
       ev.type === "context_usage_updated" ||
       ev.type === "turn_usage" ||
       ev.type === "tool_start" ||
-      ev.type === "tool_progress" ||
       ev.type === "tool_blocks" ||
       ev.type === "tool_end" ||
       ev.type === "steer_queued" ||
@@ -366,7 +411,12 @@ export function createAdeStore() {
       scheduleTrustedGitRefresh();
     }
 
-    scheduleSnapshot(msg.session_id, msg.snapshot, immediate);
+    const hydrated = syncAndHydrateSnapshot(
+      msg.session_id,
+      msg.snapshot,
+      Boolean(msg.committed_transcripts_omitted),
+    );
+    scheduleSnapshot(msg.session_id, hydrated, immediate);
   });
 
   const refreshEnvInfo = (overridePath?: string) => {
@@ -454,7 +504,8 @@ export function createAdeStore() {
       );
       const parsed = JSON.parse(raw) as AttachPayload;
       if (parsed.snapshot) {
-        scheduleSnapshot(sessionId, parsed.snapshot, true);
+        const synced = syncAndHydrateSnapshot(sessionId, parsed.snapshot, false);
+        scheduleSnapshot(sessionId, synced, true);
       }
       await refreshQuestions(sessionId);
     } catch (err) {
@@ -701,6 +752,7 @@ export function createAdeStore() {
 
   const disconnectDaemon = () => {
     clearGitRefreshTimer();
+    committedTranscripts.clear();
     native.disconnect();
     batch(() => {
       connected.set(false);
@@ -1062,6 +1114,7 @@ export function createAdeStore() {
     if (!connected() || !sessionId) return false;
     try {
       const ok = await native.closeSession(sessionId);
+      committedTranscripts.delete(sessionId);
       await Promise.all([refreshSessions(), refreshDaemonStatus(), refreshSessionHistory()]);
       lastSteerStatus.set(null);
       batch(() => {
@@ -1104,6 +1157,7 @@ export function createAdeStore() {
     if (confirm.action !== "delete") return false;
     try {
       const ok = await native.deleteSession(sessionId);
+      committedTranscripts.delete(sessionId);
       lastSteerStatus.set(null);
       await Promise.all([refreshSessions(), refreshSessionHistory(), refreshDaemonStatus()]);
       batch(() => {
@@ -1667,22 +1721,24 @@ export function createAdeStore() {
   const pendingApprovalCountForSession = (sessionId: string): number =>
     snapshots()[sessionId]?.pending_approvals.length ?? 0;
 
-  const allSwarmRuns = (): SwarmRunView[] =>
+  const allSwarmRuns = computed<SwarmRunView[]>(() =>
     collectSwarmRuns(
       snapshots(),
       olderMessages(),
       sessions(),
       historySessions(),
       activeSessionId(),
-    );
+    ),
+  );
 
-  const runningSwarmRuns = (): SwarmRunView[] =>
-    allSwarmRuns().filter((r) => r.status === "running");
+  const runningSwarmRuns = computed<SwarmRunView[]>(() =>
+    allSwarmRuns().filter((r) => r.status === "running"),
+  );
 
-  const activeSessionSwarmRuns = (): SwarmRunView[] => {
+  const activeSessionSwarmRuns = computed<SwarmRunView[]>(() => {
     const sid = activeSessionId();
     return sid ? allSwarmRuns().filter((r) => r.sessionId === sid) : [];
-  };
+  });
 
   const openSwarmBoard = (sessionId?: string, toolCallId?: string) => {
     setupWizardOpen.set(false);
@@ -2042,10 +2098,17 @@ export function createAdeStore() {
     setSidebarCollapsed(!sidebarCollapsed());
   };
 
+  let sidebarWidthTimer: ReturnType<typeof setTimeout> | null = null;
   const setSidebarWidth = (width: number) => {
     const clamped = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)));
     sidebarWidth.set(clamped);
-    void Storage.setItem(SIDEBAR_WIDTH_KEY, String(clamped)).catch(() => {});
+    if (sidebarWidthTimer !== null) {
+      clearTimeout(sidebarWidthTimer);
+    }
+    sidebarWidthTimer = setTimeout(() => {
+      sidebarWidthTimer = null;
+      void Storage.setItem(SIDEBAR_WIDTH_KEY, String(clamped)).catch(() => {});
+    }, 200);
   };
 
   void Storage.getItem(SIDEBAR_COLLAPSED_KEY)

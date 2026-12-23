@@ -16,6 +16,7 @@ import {
   matchSwarmApprovals,
   parseBoardTableBlock,
   parseSwarmActivity,
+  parseSwarmActivityFromEvents,
   parseSwarmOutput,
   taskDependencyRole,
 } from "./src/ade/swarmModel";
@@ -847,20 +848,21 @@ describe("swarmBoard Tier B (ACP X16) helpers and UI", () => {
     expect(formatCostUsd(1.234)).toBe("$1.23");
   });
 
-  test("matchSwarmApprovals filters by parentToolCallId and groups by actor and taskId", () => {
-    const run = buildSwarmRunView({
-      sessionId: "s",
-      sessionLabel: "S",
-      workspaceLabel: "w",
-      isActiveSession: true,
-      record: {
-        tool_call_id: "swarm-1",
-        tool_name: "swarm",
-        title: "swarm One",
-        status: "running",
-        started_at_ms: 1,
-      },
-    });
+  test("matchSwarmApprovals filters by parentToolCallId and restricts no-origin approvals to running runs", () => {
+    const mkRun = (status: ToolCallRecord["status"]) =>
+      buildSwarmRunView({
+        sessionId: "s",
+        sessionLabel: "S",
+        workspaceLabel: "w",
+        isActiveSession: true,
+        record: {
+          tool_call_id: "swarm-1",
+          tool_name: "swarm",
+          title: "swarm One",
+          status,
+          started_at_ms: 1,
+        },
+      });
     const base: Omit<PendingApproval, "request_id" | "origin"> = {
       session_id: "s",
       tool_name: "bash",
@@ -869,18 +871,126 @@ describe("swarmBoard Tier B (ACP X16) helpers and UI", () => {
       requested_at_ms: 1,
       seq: 1,
     };
-    const matched = matchSwarmApprovals(
-      [
-        { ...base, request_id: "a1", origin: { kind: "subagent", actor: "w2", taskId: "t2", parentToolCallId: "swarm-1" } },
-        { ...base, request_id: "a2", origin: { kind: "subagent", actor: "w1", taskId: "t1", parentToolCallId: "other-swarm" } },
-        { ...base, request_id: "a3", origin: undefined },
-      ],
-      run,
+    const approvals: PendingApproval[] = [
+      { ...base, request_id: "a1", origin: { kind: "subagent", actor: "w2", taskId: "t2", parentToolCallId: "swarm-1" } },
+      { ...base, request_id: "a2", origin: { kind: "subagent", actor: "w1", taskId: "t1", parentToolCallId: "other-swarm" } },
+      { ...base, request_id: "a3", origin: undefined },
+    ];
+    const running = matchSwarmApprovals(approvals, mkRun("running"));
+    expect(running.relevant.map((a) => a.request_id)).toEqual(["a1", "a3"]);
+    expect(running.byActor.w2?.map((a) => a.request_id)).toEqual(["a1"]);
+    expect(running.byTaskId.t2?.map((a) => a.request_id)).toEqual(["a1"]);
+    expect(running.unattributed.map((a) => a.request_id)).toEqual(["a3"]);
+
+    const completed = matchSwarmApprovals(approvals, mkRun("completed"));
+    expect(completed.relevant.map((a) => a.request_id)).toEqual(["a1"]);
+    expect(completed.unattributed).toEqual([]);
+
+    const cancelled = matchSwarmApprovals(approvals, mkRun("cancelled"));
+    expect(cancelled.relevant.map((a) => a.request_id)).toEqual(["a1"]);
+    expect(cancelled.unattributed).toEqual([]);
+  });
+
+  test("H1: empty progress_lines still populates activity, notes, added tasks, and feed from X16 events", () => {
+    const view = buildSwarmRunView({
+      sessionId: "s",
+      sessionLabel: "S",
+      workspaceLabel: "w",
+      isActiveSession: true,
+      record: {
+        tool_call_id: "h1-1",
+        tool_name: "swarm",
+        title: "swarm H1",
+        status: "running",
+        started_at_ms: 1,
+        progress_lines: [],
+        raw_input: { goal: "Build feature", tasks: [{ id: "t1", title: "Part 1" }] },
+        progress: {
+          kind: "swarm",
+          goal: "Build feature",
+          counts: { done: 1, doing: 1 },
+          tasks: [
+            { id: "t1", title: "Part 1", status: "done", worker: "w1" },
+            { id: "a1", title: "Follow up", status: "doing", worker: "w1" },
+          ],
+        },
+        subagent_events: [
+          { seq: 1, actor: "w1", taskId: "t1", kind: "status", state: "started", detail: "Part 1" },
+          { seq: 2, actor: "w1", taskId: "t1", kind: "tool_start", toolCallId: "tc1", toolName: "bash", summary: "bash pytest" },
+          { seq: 3, actor: "w1", taskId: "t1", kind: "status", state: "note", detail: "API is stable" },
+          { seq: 4, actor: "w1", taskId: "t1", kind: "status", state: "task_added", detail: "a1: Follow up" },
+          { seq: 5, actor: "w1", taskId: "t1", kind: "status", state: "done", detail: "finished" },
+          { seq: 6, actor: "verifier", kind: "status", state: "verifier_start", detail: "round 0" },
+          { seq: 7, actor: "verifier", kind: "status", state: "verifier_done", detail: "PASS" },
+        ],
+      },
+    });
+    const parsed = parseSwarmActivityFromEvents(view.subagentEvents);
+    expect(parsed.workerNotes).toEqual([{ author: "w1", text: "API is stable" }]);
+    expect(parsed.addedByWorker.has("a1")).toBe(true);
+    expect(parsed.verifierVerdict).toBe("PASS");
+    expect(view.notes).toEqual([{ author: "w1", text: "API is stable" }]);
+    expect(view.tasks.find((tk) => tk.id === "a1")?.origin).toBe("worker");
+    const feed = buildSwarmFeed(view);
+    expect(feed.some((item) => item.kind === "note" && item.text === "API is stable")).toBe(true);
+    expect(feed.some((item) => item.kind === "add" && item.taskId === "a1")).toBe(true);
+    expect(feed.some((item) => item.kind === "verifier" && item.text === "PASS")).toBe(true);
+  });
+
+  test("H2: cumulative usage takes per-(actor, taskId) max and keeps subagent_usage and dropped count", () => {
+    const view = buildSwarmRunView({
+      sessionId: "s",
+      sessionLabel: "S",
+      workspaceLabel: "w",
+      isActiveSession: true,
+      record: {
+        tool_call_id: "h2-1",
+        tool_name: "swarm",
+        title: "swarm H2",
+        status: "running",
+        started_at_ms: 1,
+        subagent_events_dropped: 12,
+        subagent_usage: [
+          { actor: "w1", taskId: "t1", input: 100, output: 20, totalTokens: 120, costTotal: 0.002 },
+          { actor: "w2", taskId: "t2", input: 50, output: 10, totalTokens: 60, costTotal: 0.001 },
+        ],
+        subagent_events: [
+          { seq: 1, actor: "w1", taskId: "t1", kind: "usage", input: 150, output: 40, totalTokens: 190, costTotal: 0.004 },
+          { seq: 2, actor: "w1", taskId: "t1", kind: "usage", input: 120, output: 30, totalTokens: 150, costTotal: 0.003 },
+        ],
+      },
+    });
+    expect(view.subagentEventsDropped).toBe(12);
+    expect(view.totalTokens).toBe(250);
+    expect(formatCostUsd(view.totalCost)).toBe("$0.0050");
+    expect(view.workers.find((w) => w.name === "w1")?.liveTokens).toBe(190);
+    expect(view.workers.find((w) => w.name === "w2")?.liveTokens).toBe(60);
+  });
+
+  test("M2 and interrupted tools: coalesced thinking keeps seq key and cancelled run marks unfinished tools interrupted", () => {
+    const initial = buildActorTranscript(
+      [{ seq: 1, actor: "w1", taskId: "t1", kind: "thought_delta", text: "Think " }],
+      "w1",
+      "t1",
+      "running",
     );
-    expect(matched.relevant.map((a) => a.request_id)).toEqual(["a1", "a3"]);
-    expect(matched.byActor.w2?.map((a) => a.request_id)).toEqual(["a1"]);
-    expect(matched.byTaskId.t2?.map((a) => a.request_id)).toEqual(["a1"]);
-    expect(matched.unattributed.map((a) => a.request_id)).toEqual(["a3"]);
+    const coalesced = buildActorTranscript(
+      [
+        { seq: 1, endSeq: 2, actor: "w1", taskId: "t1", kind: "thought_delta", text: "Think more." },
+        { seq: 3, actor: "w1", taskId: "t1", kind: "tool_start", toolCallId: "tc-open", toolName: "bash", summary: "sleep 10" },
+      ],
+      "w1",
+      "t1",
+      "cancelled",
+    );
+    expect(initial[0].key).toBe("t-1");
+    expect(coalesced[0].key).toBe("t-1");
+    const tool = coalesced[1];
+    expect(tool.kind).toBe("tool");
+    if (tool.kind === "tool") {
+      expect(tool.done).toBe(true);
+      expect(tool.interrupted).toBe(true);
+    }
   });
 
   test("SwarmBoard renders live transcripts, thinking/tool toggles, live tokens, and attributed approvals", async () => {

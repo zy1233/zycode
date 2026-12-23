@@ -94,6 +94,7 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
   const primaryTimeoutError = signal<string | null>(null);
   const extraTimeoutError = signal<string | null>(null);
   const secretEnvName = signal("");
+  const confirmDeleteSecret = signal<string | null>(null);
   const secretEnvValue = signal("");
 
   // MCP form state
@@ -981,15 +982,44 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                         : t("settings.models.secretMissing", { env: s.env_name })}
                     </Text>
                     {s.configured ? (
-                      <Button
-                        testID={`settings-secret-delete-${s.env_name}`}
-                        accessibilityLabel={t("common.delete")}
-                        tooltip={<AppTooltip label={t("common.delete")} />}
-                        onPress={() => void store.deleteSecret(s.env_name)}
-                        class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        <AppIcon name="trash-2" size={12} class="tint-destructive" />
-                      </Button>
+                      confirmDeleteSecret() === s.env_name ? (
+                        <View class="shrink-0 flex-row items-center gap-1.5">
+                          <Text class="text-xs text-destructive">
+                            {t("settings.models.confirmDeleteSecret")}
+                          </Text>
+                          <Button
+                            testID={`settings-secret-delete-confirm-${s.env_name}`}
+                            onPress={() => {
+                              confirmDeleteSecret.set(null);
+                              void store.deleteSecret(s.env_name);
+                            }}
+                            class="min-h-6 rounded bg-destructive px-2 py-0.5 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Text class="text-xs font-medium text-destructive-foreground">
+                              {t("common.delete")}
+                            </Text>
+                          </Button>
+                          <Button
+                            testID={`settings-secret-delete-cancel-${s.env_name}`}
+                            onPress={() => confirmDeleteSecret.set(null)}
+                            class="min-h-6 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Text class="text-xs font-medium text-foreground">
+                              {t("common.cancel")}
+                            </Text>
+                          </Button>
+                        </View>
+                      ) : (
+                        <Button
+                          testID={`settings-secret-delete-${s.env_name}`}
+                          accessibilityLabel={t("common.delete")}
+                          tooltip={<AppTooltip label={t("common.delete")} />}
+                          onPress={() => confirmDeleteSecret.set(s.env_name)}
+                          class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <AppIcon name="trash-2" size={12} class="tint-destructive" />
+                        </Button>
+                      )
                     ) : null}
                   </View>
                 ))}

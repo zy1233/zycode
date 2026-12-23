@@ -290,6 +290,8 @@ pub struct Projector {
     terminal_offsets: HashMap<String, usize>,
     /// Arguments of running `edit` and `write` calls: their end shows a diff of the path.
     file_args: HashMap<String, Value>,
+    /// Last emitted `pi/progress` card per running tool call so unchanged updates omit it (H3).
+    last_progress: HashMap<String, Value>,
 }
 
 impl Projector {
@@ -378,12 +380,26 @@ impl Projector {
                     )]
                 } else {
                     let content = (!text.is_empty()).then(|| vec![tool_content(&text)]);
+                    let mut meta = progress_meta(&partial_result.details);
+                    if let Some(Value::Object(map)) = &mut meta
+                        && let Some(card) = map.get(ACP_PROGRESS_META)
+                    {
+                        if self.last_progress.get(tool_call_id) == Some(card) {
+                            map.remove(ACP_PROGRESS_META);
+                        } else {
+                            self.last_progress
+                                .insert(tool_call_id.clone(), card.clone());
+                        }
+                        if map.is_empty() {
+                            meta = None;
+                        }
+                    }
                     vec![tool_call_update(
                         tool_call_id,
                         "in_progress",
                         content,
                         None,
-                        progress_meta(&partial_result.details),
+                        meta,
                     )]
                 }
             }
@@ -394,6 +410,7 @@ impl Projector {
                 is_error,
             } => {
                 let status = if *is_error { "failed" } else { "completed" };
+                self.last_progress.remove(tool_call_id);
                 if tool_name == "bash" {
                     let text = result_text(&result.content);
                     let offset = self.terminal_offsets.remove(tool_call_id).unwrap_or(0);
@@ -700,7 +717,38 @@ mod tests {
             },
             "/w",
         );
+        assert_eq!(updates[0]["_meta"]["pi/progress"], card);
         assert_eq!(updates[0]["_meta"]["pi/subagentEvents"], stream_events);
+
+        // Second update with identical progress card omits pi/progress but keeps subagentEvents.
+        let stream_events_2 =
+            json!([{"seq": 2, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "!"}]);
+        let live_2 = ToolResult::text("w1 start t1")
+            .with_details(json!({"progress": card, "subagentEvents": stream_events_2}));
+        let updates_2 = projector.project(
+            &AgentEventKind::ToolExecutionUpdate {
+                tool_call_id: "s1".into(),
+                tool_name: "swarm".into(),
+                args: json!({}),
+                partial_result: live_2,
+            },
+            "/w",
+        );
+        assert!(updates_2[0]["_meta"].get("pi/progress").is_none());
+        assert_eq!(updates_2[0]["_meta"]["pi/subagentEvents"], stream_events_2);
+
+        // End event always includes final pi/progress even when equal to the last card.
+        let end_same = ToolResult::text("done").with_details(json!({"progress": card}));
+        let end_updates = projector.project(
+            &AgentEventKind::ToolExecutionEnd {
+                tool_call_id: "s1".into(),
+                tool_name: "swarm".into(),
+                result: end_same,
+                is_error: false,
+            },
+            "/w",
+        );
+        assert_eq!(end_updates[0]["_meta"]["pi/progress"], card);
     }
 
     /// X14 and X15 (owner's decision Q3, 2026-12-22): the replay of a stored `swarm` result

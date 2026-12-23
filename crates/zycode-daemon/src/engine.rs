@@ -2158,8 +2158,10 @@ async fn handle_acp_notification(
                                 rec.blocks = blocks;
                             }
                             if !subagent_events.is_empty() {
-                                zycode_protocol::append_bounded_subagent_events(
+                                zycode_protocol::apply_subagent_events(
                                     &mut rec.subagent_events,
+                                    &mut rec.subagent_usage,
+                                    &mut rec.subagent_events_dropped,
                                     &subagent_events,
                                 );
                             }
@@ -2176,9 +2178,13 @@ async fn handle_acp_notification(
                             rec.finished_at_ms = Some(now_unix_ms());
                         } else {
                             let mut retained_events = Vec::new();
+                            let mut retained_usage = Vec::new();
+                            let mut retained_dropped = 0u64;
                             if !subagent_events.is_empty() {
-                                zycode_protocol::append_bounded_subagent_events(
+                                zycode_protocol::apply_subagent_events(
                                     &mut retained_events,
+                                    &mut retained_usage,
+                                    &mut retained_dropped,
                                     &subagent_events,
                                 );
                             }
@@ -2192,6 +2198,8 @@ async fn handle_acp_notification(
                                 progress,
                                 blocks,
                                 subagent_events: retained_events,
+                                subagent_usage: retained_usage,
+                                subagent_events_dropped: retained_dropped,
                                 started_at_ms: now_unix_ms(),
                                 finished_at_ms: Some(now_unix_ms()),
                                 ..Default::default()
@@ -2202,14 +2210,13 @@ async fn handle_acp_notification(
                     if !active_turn {
                         return;
                     }
+                    let finished = status == "completed" || status == "failed";
                     // X14: the card of a sub-agent tool goes out before its text, so the
-                    // snapshot that the text brings already holds it.
+                    // snapshot that the text brings already holds it. Unchanged intermediate cards
+                    // are suppressed so high-rate X16 streams do not double every frame.
                     if let Some(progress) = zycode_protocol::ToolProgress::from_meta(meta) {
-                        bus.emit(SessionEventKind::ToolProgress {
-                            tool_call_id: id.clone(),
-                            progress: Some(progress),
-                        })
-                        .await;
+                        bus.emit_tool_progress_if_changed(id.clone(), progress, finished)
+                            .await;
                     }
                     // X15: the result blocks, before the end of the call.
                     let blocks = zycode_protocol::blocks_from_meta(meta);
@@ -2229,7 +2236,6 @@ async fn handle_acp_notification(
                         })
                         .await;
                     }
-                    let finished = status == "completed" || status == "failed";
                     // The progress text of a tool that is not `bash` (the lines of `task` and
                     // `swarm`): each update holds the whole text, so only its new lines go out.
                     let streamed = if finished {

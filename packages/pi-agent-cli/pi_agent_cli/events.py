@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from typing import Any
@@ -70,6 +71,7 @@ _CUA_READ_TOOLS: frozenset[str] = frozenset(
 
 _terminal_stream_offsets: dict[str, int] = {}
 _tool_call_args: dict[str, Any] = {}
+_last_tool_progress: dict[str, str] = {}
 _MAX_TRACKED_TOOL_CALL_ARGS = 512
 
 
@@ -277,6 +279,7 @@ def project_event(
         return
 
     if etype == "tool_execution_start":
+        _last_tool_progress.pop(event.tool_call_id, None)
         name = event.tool_name
         title = tool_title(name, event.args)
         if name.startswith("cua_") and callable(cua_target_resolver):
@@ -333,6 +336,15 @@ def project_event(
         else:
             content = _partial_content(event.partial_result)
             field_meta = _progress_meta(event.partial_result)
+            if field_meta and PROGRESS_META in field_meta:
+                encoded = json.dumps(field_meta[PROGRESS_META], sort_keys=True, ensure_ascii=False)
+                if _last_tool_progress.get(event.tool_call_id) == encoded:
+                    field_meta = {k: v for k, v in field_meta.items() if k != PROGRESS_META} or None
+                else:
+                    if event.tool_call_id not in _last_tool_progress:
+                        while len(_last_tool_progress) >= _MAX_TRACKED_TOOL_CALL_ARGS:
+                            _last_tool_progress.pop(next(iter(_last_tool_progress)))
+                    _last_tool_progress[event.tool_call_id] = encoded
 
         prog = update_tool_call(
             event.tool_call_id,
@@ -345,6 +357,7 @@ def project_event(
         return
 
     if etype == "tool_execution_end":
+        _last_tool_progress.pop(event.tool_call_id, None)
         name = event.tool_name
         status = "failed" if event.is_error else "completed"
         args = getattr(event, "args", None) or _tool_call_args.pop(event.tool_call_id, None)

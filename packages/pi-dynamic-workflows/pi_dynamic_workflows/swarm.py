@@ -396,7 +396,14 @@ def verifier_prompt(board: Board, verify: str) -> str:
     )
 
 
-def _make_board_tool(board: Board, worker: str, on_change: Callable[[str], None]) -> Any:
+def _make_board_tool(
+    board: Board,
+    worker: str,
+    on_change: Callable[[str], None],
+    *,
+    task_id: str | None = None,
+    on_status: Callable[[str, str | None, str, str | None], None] | None = None,
+) -> Any:
     from pi_agent_core.coding_tools._base import CodingTool
 
     async def execute(
@@ -408,8 +415,12 @@ def _make_board_tool(board: Board, worker: str, on_change: Callable[[str], None]
             if not params.text or not params.text.strip():
                 text = "The note was not added: give `text`."
             else:
-                text = board.note(worker, params.text) or "The note is on the board."
-                on_change(f"{worker} note: {_first_line(params.text)}")
+                refused = board.note(worker, params.text)
+                summary = _first_line(params.text)
+                if refused is None and on_status is not None:
+                    on_status(worker, task_id, "note", _clip_output(summary))
+                text = refused or "The note is on the board."
+                on_change(f"{worker} note: {summary}")
         else:
             if not (
                 params.title and params.title.strip() and params.prompt and params.prompt.strip()
@@ -425,6 +436,13 @@ def _make_board_tool(board: Board, worker: str, on_change: Callable[[str], None]
                 if isinstance(added, str):
                     text = added
                 else:
+                    if on_status is not None:
+                        on_status(
+                            worker,
+                            task_id,
+                            "task_added",
+                            _clip_output(f"{added.id}: {added.title}"),
+                        )
                     text = f"The task {added.id} is on the board."
                     on_change(f"{worker} added {added.id}: {added.title}")
         return AgentToolResult(content=[{"type": "text", "text": text}], details={})
@@ -492,6 +510,7 @@ class _SubagentStreamState:
         self._next_seq = 1
         self._pending_events: list[dict[str, Any]] = []
         self._pending_deltas: list[tuple[_DeltaKey, list[str], float]] = []
+        self._usage_totals: dict[tuple[str, str | None], dict[str, Any]] = {}
 
     def _take_seq(self) -> int:
         seq = self._next_seq
@@ -545,6 +564,33 @@ class _SubagentStreamState:
         ev = self._base(actor, task_id, kind)
         ev.update(fields)
         self._pending_events.append(ev)
+
+    def record_cumulative_usage(
+        self,
+        actor: str,
+        task_id: str | None,
+        inp: int,
+        out: int,
+        total: int,
+        cost_total: float,
+    ) -> None:
+        key = (actor, task_id)
+        totals = self._usage_totals.setdefault(
+            key, {"input": 0, "output": 0, "totalTokens": 0, "costTotal": 0.0}
+        )
+        totals["input"] += inp
+        totals["output"] += out
+        totals["totalTokens"] += total if total > 0 else inp + out
+        if cost_total > 0.0:
+            totals["costTotal"] += cost_total
+        fields: dict[str, Any] = {
+            "input": totals["input"],
+            "output": totals["output"],
+            "totalTokens": totals["totalTokens"],
+        }
+        if totals["costTotal"] > 0.0:
+            fields["costTotal"] = totals["costTotal"]
+        self.push_event(actor, task_id, "usage", fields)
 
     def drain_for_update(self, flush_all_deltas: bool) -> list[dict[str, Any]]:
         if flush_all_deltas:
@@ -629,7 +675,7 @@ class SwarmRun:
     ) -> None:
         fields: dict[str, Any] = {"state": state}
         if detail is not None:
-            fields["detail"] = detail
+            fields["detail"] = _clip_output(detail)
         self._stream.push_event(actor, task_id, "status", fields)
 
     def _handle_agent_event(self, actor: str, task_id: str | None, event: Any) -> None:
@@ -665,14 +711,7 @@ class SwarmRun:
             cost_obj = getattr(usage, "cost", None)
             cost_total = float(getattr(cost_obj, "total", 0) or 0)
             if inp > 0 or out > 0 or total > 0 or cost_total > 0.0:
-                fields: dict[str, Any] = {
-                    "input": inp,
-                    "output": out,
-                    "totalTokens": total,
-                }
-                if cost_total > 0.0:
-                    fields["costTotal"] = cost_total
-                self._stream.push_event(actor, task_id, "usage", fields)
+                self._stream.record_cumulative_usage(actor, task_id, inp, out, total, cost_total)
                 self._emit_pending(flush_all_deltas=False)
         elif ev_type == "tool_execution_start":
             tool_call_id = str(getattr(event, "tool_call_id", ""))
@@ -685,7 +724,7 @@ class SwarmRun:
                 {
                     "toolCallId": tool_call_id,
                     "toolName": tool_name,
-                    "summary": progress_line(tool_name, args),
+                    "summary": _clip_output(progress_line(tool_name, args)),
                 },
             )
             if tool_name == "board":
@@ -728,7 +767,15 @@ class SwarmRun:
             on_tool_start=on_tool_start,
             on_event=lambda ev: self._handle_agent_event(worker, task.id, ev),
             origin_extra=origin_extra,
-            local_tools=[_make_board_tool(self.board, worker, self.log)],
+            local_tools=[
+                _make_board_tool(
+                    self.board,
+                    worker,
+                    self.log,
+                    task_id=task.id,
+                    on_status=self._push_status,
+                )
+            ],
         )
         self._record(result)
         task.usage = result.usage

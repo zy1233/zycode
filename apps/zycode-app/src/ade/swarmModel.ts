@@ -11,6 +11,7 @@ import type {
   SessionMeta,
   SessionStateSnapshot,
   SubagentEvent,
+  SubagentUsageEntry,
   ToolCallRecord,
 } from "./types";
 
@@ -106,6 +107,7 @@ export interface SwarmRunView {
   notes: SwarmNoteEntry[];
   activity: SwarmActivityEntry[];
   subagentEvents: SubagentEvent[];
+  subagentEventsDropped: number;
   totalTokens: number | null;
   totalCost: number | null;
   refusal: string | null;
@@ -493,6 +495,120 @@ export function parseSwarmActivity(progressLines: string[] | undefined): ParsedS
   return parsed;
 }
 
+/**
+ * Extracts structured activity, worker notes, added task IDs, per-worker live actions, and
+ * verifier state directly from X16 `SubagentEvent[]` so the Board Feed stays populated even
+ * when daemon `progress_lines` omits raw swarm lines.
+ */
+export function parseSwarmActivityFromEvents(events: SubagentEvent[]): ParsedSwarmActivity {
+  const parsed: ParsedSwarmActivity = {
+    entries: [],
+    workerNotes: [],
+    addedByWorker: new Set<string>(),
+    workerLastAction: new Map<string, string>(),
+    workerNames: new Set<string>(),
+    verifierRunning: false,
+    verifierRound: null,
+    verifierVerdict: null,
+    verifierLastAction: null,
+  };
+  if (events.length === 0) return parsed;
+
+  for (const ev of events) {
+    if (ev.actor === "verifier") {
+      if (ev.kind === "status") {
+        if (ev.state === "verifier_start") {
+          parsed.verifierRunning = true;
+          const detail = (ev.detail ?? "").trim();
+          const roundMatch = /round\s+(\d+)/i.exec(detail);
+          if (roundMatch) {
+            parsed.verifierRound = Number.parseInt(roundMatch[1], 10);
+          } else if (/^\d+$/.test(detail)) {
+            parsed.verifierRound = Number.parseInt(detail, 10);
+          }
+          parsed.verifierLastAction = null;
+          parsed.entries.push({
+            actor: "verifier",
+            text: detail ? `start (${detail})` : "start",
+            kind: "verifier",
+          });
+        } else if (ev.state === "verifier_done") {
+          parsed.verifierRunning = false;
+          const detail = (ev.detail ?? "").trim();
+          const verdict = normalizeVerdict(detail);
+          if (verdict) parsed.verifierVerdict = verdict;
+          parsed.verifierLastAction = null;
+          parsed.entries.push({
+            actor: "verifier",
+            text: detail || "done",
+            kind: "verifier",
+          });
+        }
+      } else if (ev.kind === "tool_start") {
+        const summary = ev.summary.trim() || ev.toolName;
+        parsed.verifierLastAction = summary;
+        parsed.entries.push({ actor: "verifier", text: summary, kind: "tool" });
+      }
+      continue;
+    }
+
+    if (!/^w\d+$/.test(ev.actor)) continue;
+    parsed.workerNames.add(ev.actor);
+
+    if (ev.kind === "status") {
+      const detail = (ev.detail ?? "").trim();
+      const tid = ev.taskId?.trim() || null;
+      if (ev.state === "started") {
+        parsed.workerLastAction.delete(ev.actor);
+        const text = tid
+          ? detail
+            ? `start ${tid}: ${detail}`
+            : `start ${tid}`
+          : detail || "started";
+        parsed.entries.push({ actor: ev.actor, text, kind: "start" });
+      } else if (ev.state === "note") {
+        if (detail) {
+          parsed.workerNotes.push({ author: ev.actor, text: detail });
+          parsed.entries.push({ actor: ev.actor, text: `note: ${detail}`, kind: "note" });
+        }
+      } else if (ev.state === "task_added") {
+        const addedMatch = /^([A-Za-z0-9][A-Za-z0-9_-]*)(?::|\s|$)/.exec(detail);
+        if (addedMatch) {
+          parsed.addedByWorker.add(addedMatch[1]);
+        }
+        parsed.entries.push({
+          actor: ev.actor,
+          text: detail ? `added ${detail}` : "added",
+          kind: "add",
+        });
+      } else if (ev.state === "done") {
+        parsed.workerLastAction.delete(ev.actor);
+        parsed.entries.push({
+          actor: ev.actor,
+          text: tid ? `done ${tid}` : detail || "done",
+          kind: "done",
+        });
+      } else if (ev.state === "failed") {
+        parsed.workerLastAction.delete(ev.actor);
+        parsed.entries.push({
+          actor: ev.actor,
+          text: tid ? `failed ${tid}` : detail || "failed",
+          kind: "failed",
+        });
+      }
+      continue;
+    }
+
+    if (ev.kind === "tool_start") {
+      const summary = ev.summary.trim() || ev.toolName;
+      parsed.workerLastAction.set(ev.actor, summary);
+      parsed.entries.push({ actor: ev.actor, text: summary, kind: "tool" });
+    }
+  }
+
+  return parsed;
+}
+
 /** Parses the X15 `Board` table block for per-task duration and token counts. */
 export function parseBoardTableBlock(
   blocks: ResultBlock[] | null | undefined,
@@ -597,33 +713,70 @@ export function buildSwarmRunView(input: {
   const progress = tc.progress?.kind === "swarm" ? tc.progress : null;
   const table = parseBoardTableBlock(tc.blocks);
   const parsedOutput = parseSwarmOutput(tc.output);
-  const activity = parseSwarmActivity(tc.progress_lines);
   const subagentEvents = tc.subagent_events ?? [];
+  const subagentUsageEntries: SubagentUsageEntry[] = tc.subagent_usage ?? [];
+  const activity =
+    subagentEvents.length > 0
+      ? parseSwarmActivityFromEvents(subagentEvents)
+      : parseSwarmActivity(tc.progress_lines);
   const runStatus = resolveRunStatus(tc, parsedOutput);
 
-  const usageByActor = new Map<string, { tokens: number; cost: number; hasCost: boolean }>();
-  const usageByTask = new Map<string, { tokens: number; cost: number; hasCost: boolean }>();
-  const liveToolByActor = new Map<string, string>();
-  const liveWorkerNames = new Set<string>();
-  let liveTotalTokens = 0;
-  let liveTotalCost = 0;
-  let hasLiveUsage = false;
-  let hasLiveCost = false;
-
-  const addLiveUsage = (
-    map: Map<string, { tokens: number; cost: number; hasCost: boolean }>,
-    key: string,
-    tokens: number,
+  const usageByActorTask = new Map<
+    string,
+    {
+      actor: string;
+      taskId: string | null;
+      input: number;
+      output: number;
+      totalTokens: number;
+      cost: number | null;
+    }
+  >();
+  const mergeActorTaskUsage = (
+    actor: string,
+    taskId: string | null,
+    inp: number,
+    out: number,
+    tot: number,
     cost: number | null,
   ) => {
-    const prev = map.get(key) ?? { tokens: 0, cost: 0, hasCost: false };
-    prev.tokens += tokens;
-    if (cost !== null) {
-      prev.cost += cost;
-      prev.hasCost = true;
+    const cleanInp = Number.isFinite(inp) && inp > 0 ? inp : 0;
+    const cleanOut = Number.isFinite(out) && out > 0 ? out : 0;
+    const cleanTot = Number.isFinite(tot) && tot > 0 ? tot : 0;
+    const cleanCost =
+      cost !== null && Number.isFinite(cost) && cost > 0 ? cost : null;
+    if (cleanInp === 0 && cleanOut === 0 && cleanTot === 0 && cleanCost === null) return;
+    const key = `${actor}\0${taskId ?? ""}`;
+    const prev = usageByActorTask.get(key) ?? {
+      actor,
+      taskId,
+      input: 0,
+      output: 0,
+      totalTokens: 0,
+      cost: null,
+    };
+    prev.input = Math.max(prev.input, cleanInp);
+    prev.output = Math.max(prev.output, cleanOut);
+    prev.totalTokens = Math.max(prev.totalTokens, cleanTot, prev.input + prev.output);
+    if (cleanCost !== null) {
+      prev.cost = prev.cost === null ? cleanCost : Math.max(prev.cost, cleanCost);
     }
-    map.set(key, prev);
+    usageByActorTask.set(key, prev);
   };
+
+  for (const entry of subagentUsageEntries) {
+    mergeActorTaskUsage(
+      entry.actor,
+      entry.taskId ?? null,
+      entry.input ?? 0,
+      entry.output ?? 0,
+      entry.totalTokens ?? 0,
+      entry.costTotal ?? null,
+    );
+  }
+
+  const liveToolByActor = new Map<string, string>();
+  const liveWorkerNames = new Set<string>();
 
   for (const ev of subagentEvents) {
     if (/^w\d+$/.test(ev.actor)) {
@@ -640,28 +793,54 @@ export function buildSwarmRunView(input: {
         liveToolByActor.delete(ev.actor);
       }
     } else if (ev.kind === "usage") {
-      const inp = typeof ev.input === "number" && Number.isFinite(ev.input) ? ev.input : 0;
-      const out = typeof ev.output === "number" && Number.isFinite(ev.output) ? ev.output : 0;
-      const tot =
-        typeof ev.totalTokens === "number" && Number.isFinite(ev.totalTokens)
-          ? ev.totalTokens
-          : 0;
-      const tok = inp + out > 0 ? inp + out : tot;
-      const cost =
-        typeof ev.costTotal === "number" && Number.isFinite(ev.costTotal) && ev.costTotal > 0
-          ? ev.costTotal
-          : null;
-      if (tok > 0 || cost !== null) {
-        hasLiveUsage = true;
-        liveTotalTokens += tok;
-        addLiveUsage(usageByActor, ev.actor, tok, cost);
-        if (ev.taskId) {
-          addLiveUsage(usageByTask, ev.taskId, tok, cost);
-        }
-        if (cost !== null) {
-          hasLiveCost = true;
-          liveTotalCost += cost;
-        }
+      mergeActorTaskUsage(
+        ev.actor,
+        ev.taskId ?? null,
+        ev.input ?? 0,
+        ev.output ?? 0,
+        ev.totalTokens ?? 0,
+        ev.costTotal ?? null,
+      );
+    }
+  }
+
+  const usageByActor = new Map<string, { tokens: number; cost: number; hasCost: boolean }>();
+  const usageByTask = new Map<string, { tokens: number; cost: number; hasCost: boolean }>();
+  let liveTotalTokens = 0;
+  let liveTotalCost = 0;
+  let hasLiveUsage = false;
+  let hasLiveCost = false;
+
+  const addAggregatedUsage = (
+    map: Map<string, { tokens: number; cost: number; hasCost: boolean }>,
+    key: string,
+    tokens: number,
+    cost: number | null,
+  ) => {
+    const prev = map.get(key) ?? { tokens: 0, cost: 0, hasCost: false };
+    prev.tokens += tokens;
+    if (cost !== null) {
+      prev.cost += cost;
+      prev.hasCost = true;
+    }
+    map.set(key, prev);
+  };
+
+  for (const entry of usageByActorTask.values()) {
+    const tok = Math.max(entry.totalTokens, entry.input + entry.output);
+    if (tok > 0 || entry.cost !== null) {
+      hasLiveUsage = true;
+      liveTotalTokens += tok;
+      if (/^w\d+$/.test(entry.actor)) {
+        liveWorkerNames.add(entry.actor);
+      }
+      addAggregatedUsage(usageByActor, entry.actor, tok, entry.cost);
+      if (entry.taskId) {
+        addAggregatedUsage(usageByTask, entry.taskId, tok, entry.cost);
+      }
+      if (entry.cost !== null) {
+        hasLiveCost = true;
+        liveTotalCost += entry.cost;
       }
     }
   }
@@ -875,6 +1054,10 @@ export function buildSwarmRunView(input: {
     notes,
     activity: activity.entries,
     subagentEvents,
+    subagentEventsDropped:
+      typeof tc.subagent_events_dropped === "number" && Number.isFinite(tc.subagent_events_dropped)
+        ? Math.max(0, Math.floor(tc.subagent_events_dropped))
+        : 0,
     totalTokens,
     totalCost,
     refusal: parsedOutput.refusal,
@@ -1274,6 +1457,7 @@ export type SwarmTranscriptBlock =
       output: string | null;
       isError: boolean;
       done: boolean;
+      interrupted?: boolean;
     }
   | { kind: "status"; key: string; state: string; detail: string | null };
 
@@ -1285,6 +1469,7 @@ export function buildActorTranscript(
   events: SubagentEvent[],
   actor: string,
   taskId?: string | null,
+  runStatus?: SwarmRunStatus,
 ): SwarmTranscriptBlock[] {
   if (!actor || events.length === 0) return [];
   const blocks: SwarmTranscriptBlock[] = [];
@@ -1367,6 +1552,15 @@ export function buildActorTranscript(
     }
   }
 
+  if (runStatus && runStatus !== "running") {
+    for (const block of blocks) {
+      if (block.kind === "tool" && !block.done) {
+        block.done = true;
+        block.interrupted = true;
+      }
+    }
+  }
+
   return blocks;
 }
 
@@ -1378,8 +1572,9 @@ export interface SwarmMatchedApprovals {
 }
 
 /**
- * Attributes pending session approvals to a specific `SwarmRunView` using X16 `origin`,
- * ignoring approvals explicitly stamped with another `parentToolCallId`.
+ * Attributes pending session approvals to a specific `SwarmRunView` using X16 `origin`.
+ * Matches `parentToolCallId === run.toolCallId` strictly; approvals with no origin are only
+ * shown while `run.status === "running"` so finished swarms never display unrelated requests.
  */
 export function matchSwarmApprovals(
   approvals: PendingApproval[],
@@ -1391,8 +1586,10 @@ export function matchSwarmApprovals(
   const unattributed: PendingApproval[] = [];
 
   for (const ap of approvals) {
-    const parentId = ap.origin?.parentToolCallId;
-    if (parentId && parentId !== run.toolCallId) {
+    const parentId = ap.origin?.parentToolCallId || null;
+    if (parentId) {
+      if (parentId !== run.toolCallId) continue;
+    } else if (run.status !== "running") {
       continue;
     }
     relevant.push(ap);

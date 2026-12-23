@@ -22,10 +22,23 @@ pub const MAX_SUBAGENT_EVENT_TEXT_BYTES: usize = 4 * 1024;
 /// Maximum total UTF-8 text/output bytes retained across a call's transcript buffer.
 pub const MAX_SUBAGENT_TRANSCRIPT_BYTES: usize = 256 * 1024;
 
+/// Maximum number of completed swarm calls per session whose `subagent_events` transcript stays
+/// in the live snapshot (`subagent_usage`, `progress`, `blocks`, and `output` remain on all).
+pub const MAX_COMMITTED_SWARM_TRANSCRIPTS_PER_SESSION: usize = 1;
+
 /// One live event emitted by a running sub-agent (`w1`, `w2`, ..., `verifier`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SubagentEvent {
     pub seq: u64,
+    /// When adjacent delta chunks were coalesced into this event, the highest merged `seq`.
+    /// `seq` stays fixed at the first merged chunk so UI collapse keys remain stable.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "endSeq",
+        alias = "end_seq"
+    )]
+    pub end_seq: Option<u64>,
     pub actor: String,
     #[serde(
         default,
@@ -36,6 +49,33 @@ pub struct SubagentEvent {
     pub task_id: Option<String>,
     #[serde(flatten)]
     pub kind: SubagentEventKind,
+}
+
+/// Cumulative live token/cost metering snapshot for one `(actor, task_id)` pair, kept outside
+/// the bounded `subagent_events` ring so trimming older transcript events never lowers totals.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct SubagentUsageEntry {
+    pub actor: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "taskId",
+        alias = "task_id"
+    )]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub input: u64,
+    #[serde(default)]
+    pub output: u64,
+    #[serde(default, rename = "totalTokens", alias = "total_tokens")]
+    pub total_tokens: u64,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "costTotal",
+        alias = "cost_total"
+    )]
+    pub cost_total: Option<f64>,
 }
 
 /// Payload variants of [`SubagentEvent`]. Unknown `kind` values are skipped on deserialization.
@@ -165,19 +205,68 @@ fn event_text_bytes(ev: &SubagentEvent) -> usize {
     }
 }
 
-/// Appends incoming X16 events into `target` with monotonic `seq` deduplication, adjacent delta
-/// coalescing for the same `(actor, task_id, kind)`, and count/byte bounds.
-pub fn append_bounded_subagent_events(target: &mut Vec<SubagentEvent>, incoming: &[SubagentEvent]) {
+fn event_high_seq(ev: &SubagentEvent) -> u64 {
+    ev.end_seq.unwrap_or(ev.seq)
+}
+
+fn upsert_usage(
+    usage: &mut Vec<SubagentUsageEntry>,
+    actor: &str,
+    task_id: Option<&str>,
+    input: u64,
+    output: u64,
+    total_tokens: u64,
+    cost_total: Option<f64>,
+) {
+    let cost = cost_total.filter(|c| c.is_finite() && *c > 0.0);
+    if let Some(entry) = usage
+        .iter_mut()
+        .find(|u| u.actor == actor && u.task_id.as_deref() == task_id)
+    {
+        entry.input = entry.input.max(input);
+        entry.output = entry.output.max(output);
+        entry.total_tokens = entry.total_tokens.max(total_tokens);
+        entry.cost_total = match (entry.cost_total, cost) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+    } else {
+        usage.push(SubagentUsageEntry {
+            actor: actor.to_owned(),
+            task_id: task_id.map(str::to_owned),
+            input,
+            output,
+            total_tokens,
+            cost_total: cost,
+        });
+    }
+}
+
+/// Applies incoming X16 events into `target`, maintaining cumulative per-`(actor, task_id)` usage
+/// in `usage` (outside the bounded transcript ring) and counting evicted events in `dropped`.
+///
+/// - Deduplicates monotonically by `seq` / `end_seq`.
+/// - Truncates all text fields (`text`, `summary`, `output`, `detail`) to 4 KB UTF-8 safely.
+/// - Coalesces adjacent `text_delta` / `thought_delta` events per `(actor, task_id)` even when
+///   other actors interleave, keeping `seq` fixed at the first merged chunk and advancing `end_seq`.
+/// - Replaces an actor/task's existing `usage` event in `target` instead of filling the ring.
+pub fn apply_subagent_events(
+    target: &mut Vec<SubagentEvent>,
+    usage: &mut Vec<SubagentUsageEntry>,
+    dropped: &mut u64,
+    incoming: &[SubagentEvent],
+) {
     if incoming.is_empty() {
         return;
     }
-    let mut max_seq = target.iter().map(|e| e.seq).max().unwrap_or(0);
+    let mut max_seq = target.iter().map(event_high_seq).max().unwrap_or(0);
     for raw in incoming {
+        let high_seq = event_high_seq(raw);
         if raw.seq > 0 && raw.seq <= max_seq {
             continue;
         }
-        if raw.seq > max_seq {
-            max_seq = raw.seq;
+        if high_seq > max_seq {
+            max_seq = high_seq;
         }
         let mut ev = raw.clone();
         match &mut ev.kind {
@@ -186,36 +275,107 @@ pub fn append_bounded_subagent_events(target: &mut Vec<SubagentEvent>, incoming:
             {
                 *text = truncate_utf8(text, MAX_SUBAGENT_EVENT_TEXT_BYTES);
             }
+            SubagentEventKind::ToolStart { summary, .. }
+                if summary.len() > MAX_SUBAGENT_EVENT_TEXT_BYTES =>
+            {
+                *summary = truncate_utf8(summary, MAX_SUBAGENT_EVENT_TEXT_BYTES);
+            }
             SubagentEventKind::ToolEnd { output, .. }
                 if output.len() > MAX_SUBAGENT_EVENT_TEXT_BYTES =>
             {
                 *output = truncate_utf8(output, MAX_SUBAGENT_EVENT_TEXT_BYTES);
             }
+            SubagentEventKind::Status {
+                detail: Some(detail),
+                ..
+            } if detail.len() > MAX_SUBAGENT_EVENT_TEXT_BYTES => {
+                *detail = truncate_utf8(detail, MAX_SUBAGENT_EVENT_TEXT_BYTES);
+            }
             _ => {}
         }
 
-        let merged = if let Some(last) = target.last_mut()
-            && last.actor == ev.actor
-            && last.task_id == ev.task_id
+        if let SubagentEventKind::Usage {
+            input,
+            output,
+            total_tokens,
+            cost_total,
+        } = &ev.kind
         {
-            match (&mut last.kind, &ev.kind) {
-                (
-                    SubagentEventKind::TextDelta { text: prev },
-                    SubagentEventKind::TextDelta { text: next },
-                ) if prev.len() + next.len() <= MAX_SUBAGENT_EVENT_TEXT_BYTES => {
-                    prev.push_str(next);
-                    last.seq = last.seq.max(ev.seq);
-                    true
+            upsert_usage(
+                usage,
+                &ev.actor,
+                ev.task_id.as_deref(),
+                *input,
+                *output,
+                *total_tokens,
+                *cost_total,
+            );
+            if let Some(prev) = target.iter_mut().rev().find(|e| {
+                e.actor == ev.actor
+                    && e.task_id == ev.task_id
+                    && matches!(e.kind, SubagentEventKind::Usage { .. })
+            }) {
+                let merged_high = event_high_seq(prev).max(high_seq);
+                if merged_high > prev.seq {
+                    prev.end_seq = Some(merged_high);
                 }
-                (
-                    SubagentEventKind::ThoughtDelta { text: prev },
-                    SubagentEventKind::ThoughtDelta { text: next },
-                ) if prev.len() + next.len() <= MAX_SUBAGENT_EVENT_TEXT_BYTES => {
-                    prev.push_str(next);
-                    last.seq = last.seq.max(ev.seq);
-                    true
+                if let SubagentEventKind::Usage {
+                    input: pi,
+                    output: po,
+                    total_tokens: pt,
+                    cost_total: pc,
+                } = &mut prev.kind
+                {
+                    *pi = (*pi).max(*input);
+                    *po = (*po).max(*output);
+                    *pt = (*pt).max(*total_tokens);
+                    let next_cost = cost_total.filter(|c| c.is_finite() && *c > 0.0);
+                    *pc = match (*pc, next_cost) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (a, b) => a.or(b),
+                    };
                 }
-                _ => false,
+            } else {
+                target.push(ev);
+            }
+            continue;
+        }
+
+        let merged = if matches!(
+            ev.kind,
+            SubagentEventKind::TextDelta { .. } | SubagentEventKind::ThoughtDelta { .. }
+        ) {
+            if let Some(last_for_actor) = target
+                .iter_mut()
+                .rev()
+                .find(|e| e.actor == ev.actor && e.task_id == ev.task_id)
+            {
+                let did_merge = match (&mut last_for_actor.kind, &ev.kind) {
+                    (
+                        SubagentEventKind::TextDelta { text: prev },
+                        SubagentEventKind::TextDelta { text: next },
+                    ) if prev.len() + next.len() <= MAX_SUBAGENT_EVENT_TEXT_BYTES => {
+                        prev.push_str(next);
+                        true
+                    }
+                    (
+                        SubagentEventKind::ThoughtDelta { text: prev },
+                        SubagentEventKind::ThoughtDelta { text: next },
+                    ) if prev.len() + next.len() <= MAX_SUBAGENT_EVENT_TEXT_BYTES => {
+                        prev.push_str(next);
+                        true
+                    }
+                    _ => false,
+                };
+                if did_merge {
+                    let merged_high = event_high_seq(last_for_actor).max(high_seq);
+                    if merged_high > last_for_actor.seq {
+                        last_for_actor.end_seq = Some(merged_high);
+                    }
+                }
+                did_merge
+            } else {
+                false
             }
         } else {
             false
@@ -228,12 +388,22 @@ pub fn append_bounded_subagent_events(target: &mut Vec<SubagentEvent>, incoming:
 
     while target.len() > MAX_SUBAGENT_EVENTS_PER_CALL {
         target.remove(0);
+        *dropped = dropped.saturating_add(1);
     }
     let mut total_bytes: usize = target.iter().map(event_text_bytes).sum();
     while total_bytes > MAX_SUBAGENT_TRANSCRIPT_BYTES && target.len() > 1 {
         let removed = target.remove(0);
         total_bytes = total_bytes.saturating_sub(event_text_bytes(&removed));
+        *dropped = dropped.saturating_add(1);
     }
+}
+
+/// Appends incoming X16 events into `target` with monotonic `seq` deduplication, per-actor delta
+/// coalescing, and count/byte bounds.
+pub fn append_bounded_subagent_events(target: &mut Vec<SubagentEvent>, incoming: &[SubagentEvent]) {
+    let mut usage = Vec::new();
+    let mut dropped = 0u64;
+    apply_subagent_events(target, &mut usage, &mut dropped, incoming);
 }
 
 #[cfg(test)]
@@ -294,12 +464,14 @@ mod tests {
         let batch1 = vec![
             SubagentEvent {
                 seq: 1,
+                end_seq: None,
                 actor: "w1".into(),
                 task_id: Some("t1".into()),
                 kind: SubagentEventKind::TextDelta { text: "hel".into() },
             },
             SubagentEvent {
                 seq: 2,
+                end_seq: None,
                 actor: "w1".into(),
                 task_id: Some("t1".into()),
                 kind: SubagentEventKind::TextDelta { text: "lo".into() },
@@ -307,7 +479,8 @@ mod tests {
         ];
         append_bounded_subagent_events(&mut target, &batch1);
         assert_eq!(target.len(), 1);
-        assert_eq!(target[0].seq, 2);
+        assert_eq!(target[0].seq, 1);
+        assert_eq!(target[0].end_seq, Some(2));
         assert_eq!(
             target[0].kind,
             SubagentEventKind::TextDelta {
@@ -318,12 +491,35 @@ mod tests {
         // Replaying older or equal seq is ignored.
         append_bounded_subagent_events(&mut target, &batch1);
         assert_eq!(target.len(), 1);
-        assert_eq!(target[0].seq, 2);
+        assert_eq!(target[0].seq, 1);
+        assert_eq!(target[0].end_seq, Some(2));
 
-        // Exceeding MAX_SUBAGENT_EVENTS_PER_CALL drops oldest.
-        let flood: Vec<SubagentEvent> = (3..=(MAX_SUBAGENT_EVENTS_PER_CALL as u64 + 25))
+        // Seq 3 merges into the same block while preserving seq=1 as the stable key (M2).
+        append_bounded_subagent_events(
+            &mut target,
+            &[SubagentEvent {
+                seq: 3,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::TextDelta { text: "!".into() },
+            }],
+        );
+        assert_eq!(target.len(), 1);
+        assert_eq!(target[0].seq, 1);
+        assert_eq!(target[0].end_seq, Some(3));
+        assert_eq!(
+            target[0].kind,
+            SubagentEventKind::TextDelta {
+                text: "hello!".into()
+            }
+        );
+
+        // Exceeding MAX_SUBAGENT_EVENTS_PER_CALL drops oldest and tracks dropped count.
+        let flood: Vec<SubagentEvent> = (4..=(MAX_SUBAGENT_EVENTS_PER_CALL as u64 + 25))
             .map(|seq| SubagentEvent {
                 seq,
+                end_seq: None,
                 actor: "w1".into(),
                 task_id: Some("t1".into()),
                 kind: SubagentEventKind::Status {
@@ -332,8 +528,11 @@ mod tests {
                 },
             })
             .collect();
-        append_bounded_subagent_events(&mut target, &flood);
+        let mut usage = Vec::new();
+        let mut dropped = 0u64;
+        apply_subagent_events(&mut target, &mut usage, &mut dropped, &flood);
         assert_eq!(target.len(), MAX_SUBAGENT_EVENTS_PER_CALL);
+        assert!(dropped >= 23);
         assert_eq!(
             target.last().unwrap().seq,
             MAX_SUBAGENT_EVENTS_PER_CALL as u64 + 25
@@ -346,6 +545,7 @@ mod tests {
         let big_batch: Vec<SubagentEvent> = (1..=big_count as u64)
             .map(|seq| SubagentEvent {
                 seq,
+                end_seq: None,
                 actor: format!("w{seq}"),
                 task_id: None,
                 kind: SubagentEventKind::TextDelta {
@@ -357,6 +557,111 @@ mod tests {
         let total: usize = byte_target.iter().map(event_text_bytes).sum();
         assert!(total <= MAX_SUBAGENT_TRANSCRIPT_BYTES);
         assert_eq!(byte_target.last().unwrap().seq, big_count as u64);
+    }
+
+    #[test]
+    fn interleaved_workers_coalesce_and_preserve_cumulative_usage_and_4kb_bounds() {
+        let mut target = Vec::new();
+        let mut usage = Vec::new();
+        let mut dropped = 0u64;
+        let mut seq = 1u64;
+        // Simulate 3 workers, 20 model calls each, 40 interleaved deltas per call, plus cumulative
+        // usage of 1000 tokens / $0.01 per call (60_000 tokens / $0.60 total).
+        for call in 1..=20u64 {
+            for _chunk in 0..40u64 {
+                for w in 1..=3u64 {
+                    apply_subagent_events(
+                        &mut target,
+                        &mut usage,
+                        &mut dropped,
+                        &[SubagentEvent {
+                            seq,
+                            end_seq: None,
+                            actor: format!("w{w}"),
+                            task_id: Some(format!("t{w}")),
+                            kind: SubagentEventKind::TextDelta {
+                                text: "abcdef".into(),
+                            },
+                        }],
+                    );
+                    seq += 1;
+                }
+            }
+            for w in 1..=3u64 {
+                apply_subagent_events(
+                    &mut target,
+                    &mut usage,
+                    &mut dropped,
+                    &[SubagentEvent {
+                        seq,
+                        end_seq: None,
+                        actor: format!("w{w}"),
+                        task_id: Some(format!("t{w}")),
+                        kind: SubagentEventKind::Usage {
+                            input: call * 800,
+                            output: call * 200,
+                            total_tokens: call * 1000,
+                            cost_total: Some(call as f64 * 0.01),
+                        },
+                    }],
+                );
+                seq += 1;
+            }
+        }
+        let sum_tokens: u64 = usage.iter().map(|u| u.total_tokens).sum();
+        let sum_cost: f64 = usage.iter().filter_map(|u| u.cost_total).sum();
+        assert_eq!(usage.len(), 3);
+        assert_eq!(sum_tokens, 60_000);
+        assert!((sum_cost - 0.60).abs() < 1e-9, "got {sum_cost}");
+        // Because interleaved deltas coalesce per worker, buffer stays well below 600 events.
+        assert!(target.len() < MAX_SUBAGENT_EVENTS_PER_CALL);
+
+        // Status detail and tool_start summary are capped at MAX_SUBAGENT_EVENT_TEXT_BYTES.
+        let oversized = "你好".repeat(MAX_SUBAGENT_EVENT_TEXT_BYTES);
+        apply_subagent_events(
+            &mut target,
+            &mut usage,
+            &mut dropped,
+            &[
+                SubagentEvent {
+                    seq,
+                    end_seq: None,
+                    actor: "w1".into(),
+                    task_id: Some("t1".into()),
+                    kind: SubagentEventKind::ToolStart {
+                        tool_call_id: "c1".into(),
+                        tool_name: "bash".into(),
+                        summary: oversized.clone(),
+                    },
+                },
+                SubagentEvent {
+                    seq: seq + 1,
+                    end_seq: None,
+                    actor: "w1".into(),
+                    task_id: Some("t1".into()),
+                    kind: SubagentEventKind::Status {
+                        state: "note".into(),
+                        detail: Some(oversized),
+                    },
+                },
+            ],
+        );
+        let tail = &target[target.len() - 2..];
+        match &tail[0].kind {
+            SubagentEventKind::ToolStart { summary, .. } => {
+                assert!(summary.len() <= MAX_SUBAGENT_EVENT_TEXT_BYTES);
+            }
+            other => panic!("expected tool_start, got {other:?}"),
+        }
+        match &tail[1].kind {
+            SubagentEventKind::Status {
+                detail: Some(detail),
+                ..
+            } => {
+                assert!(detail.len() <= MAX_SUBAGENT_EVENT_TEXT_BYTES);
+            }
+            other => panic!("expected status, got {other:?}"),
+        }
     }
 
     #[test]

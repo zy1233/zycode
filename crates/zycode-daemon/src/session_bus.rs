@@ -71,6 +71,7 @@ impl SessionState {
         while self.committed_messages.len() > MAX_RETAINED_MESSAGES {
             self.committed_messages.pop_front();
         }
+        zycode_protocol::trim_committed_swarm_transcripts(self.committed_messages.iter_mut());
     }
 
     fn drain_finished_tool_calls(&mut self) -> Vec<ToolCallRecord> {
@@ -158,6 +159,8 @@ impl SessionState {
                         progress: None,
                         blocks: Vec::new(),
                         subagent_events: Vec::new(),
+                        subagent_usage: Vec::new(),
+                        subagent_events_dropped: 0,
                         started_at_ms: timestamp_ms,
                         finished_at_ms: None,
                     });
@@ -214,8 +217,10 @@ impl SessionState {
                     .iter_mut()
                     .find(|t| t.tool_call_id == *tool_call_id)
                 {
-                    zycode_protocol::append_bounded_subagent_events(
+                    zycode_protocol::apply_subagent_events(
                         &mut rec.subagent_events,
+                        &mut rec.subagent_usage,
+                        &mut rec.subagent_events_dropped,
                         events,
                     );
                 }
@@ -446,6 +451,43 @@ impl SessionBus {
             event,
         };
         self.publish_locked(&mut guard, env)
+    }
+
+    /// Emits `ToolProgress` only when `force` is true or the card differs from what the active
+    /// tool call already holds, preventing duplicate card broadcasts during high-rate X16 streams.
+    pub async fn emit_tool_progress_if_changed(
+        &self,
+        tool_call_id: String,
+        progress: zycode_protocol::ToolProgress,
+        force: bool,
+    ) -> Option<EventEnvelope> {
+        let mut guard = self.state.lock().await;
+        if !force
+            && guard
+                .active_tool_calls
+                .iter()
+                .find(|t| t.tool_call_id == tool_call_id)
+                .and_then(|t| t.progress.as_ref())
+                == Some(&progress)
+        {
+            return None;
+        }
+        guard.latest_seq += 1;
+        let seq = guard.latest_seq;
+        let ts = now_unix_ms();
+        let event = SessionEventKind::ToolProgress {
+            tool_call_id,
+            progress: Some(progress),
+        };
+        guard.apply_projection(seq, ts, &event);
+        let env = EventEnvelope {
+            session_id: guard.meta.session_id.clone(),
+            daemon_epoch: guard.daemon_epoch.clone(),
+            seq,
+            timestamp_ms: ts,
+            event,
+        };
+        Some(self.publish_locked(&mut guard, env))
     }
 
     /// Register a pending HITL tool approval in the authoritative `ApprovalBroker`.
@@ -1090,6 +1132,7 @@ mod tests {
             tool_call_id: "sw-1".into(),
             events: vec![zycode_protocol::SubagentEvent {
                 seq: 1,
+                end_seq: None,
                 actor: "w2".into(),
                 task_id: Some("t2".into()),
                 kind: zycode_protocol::SubagentEventKind::TextDelta {
