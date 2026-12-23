@@ -546,8 +546,8 @@ pub(super) fn active_agent_plan_nudge_state(app: &AppView) -> (bool, bool) {
 /// `plan_mode_active` (confirmed by ACP). This prevents double-sends when
 /// the user presses Shift+Tab faster than the ACP round-trip.
 ///
-/// When Plan is not offered (`plan_mode_gate` off, the case for `zypi attach`) the
-/// ring is [`dispatch_cycle_mode_without_plan`] instead.
+/// When Plan is not offered (`plan_mode_gate` off) the ring is
+/// [`dispatch_cycle_mode_without_plan`] instead.
 fn dispatch_cycle_mode_inner(app: &mut AppView) -> Vec<Effect> {
     if !app.plan_mode_gate {
         return dispatch_cycle_mode_without_plan(app);

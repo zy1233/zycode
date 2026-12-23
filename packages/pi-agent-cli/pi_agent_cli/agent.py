@@ -330,6 +330,9 @@ class PiAcpAgent(Agent):
         self._mode_lock = asyncio.Lock()
         # Plan mode of each open session (``plan_mode``), on top of its permission mode.
         self._plans: dict[str, PlanState] = {}
+        # The sessions that a client opened with ``_meta.planMode: false``: no Plan mode (the
+        # daemon, for a remote client).
+        self._no_plan: set[str] = set()
         # In-flight ephemeral ``/btw`` side-chat tasks keyed by ``(session_id, btw_id)``.
         self._btw_tasks: dict[
             tuple[str, str], tuple[asyncio.Task[Any] | None, BtwAbortController]
@@ -1208,6 +1211,7 @@ class PiAcpAgent(Agent):
     def _forget_mode(self, session_id: str) -> None:
         self._session_modes.pop(session_id, None)
         self._plans.pop(session_id, None)
+        self._no_plan.discard(session_id)
         self._autos.pop(session_id, None)
         self._auto_from_config.discard(session_id)
 
@@ -1243,7 +1247,9 @@ class PiAcpAgent(Agent):
     def _offers_plan(self, session_id: str) -> bool:
         """Whether the session has Plan mode: its mode, tools and command. A session that is in
         it keeps them with any client, or it could not leave it."""
-        return self._client_has_plan() or self._plan_on(session_id)
+        return (self._client_has_plan() and session_id not in self._no_plan) or self._plan_on(
+            session_id
+        )
 
     def _mode_state(self, session_id: str) -> SessionModeState:
         return session_mode_state(
@@ -1777,7 +1783,8 @@ class PiAcpAgent(Agent):
         *mcp_servers* is what the client passed with the request. They go to the harness as data
         (``client_mcp``), before the extensions load; an extension may connect them. This agent
         connects none itself. *meta* is the ``_meta`` of the request: the TUI pager sets the
-        permission mode of the session there (``autoMode``, ``yoloMode``).
+        permission mode of the session there (``autoMode``, ``yoloMode``), and the daemon says there
+        that a session has no Plan mode (``planMode: false``).
         """
         cwd = normalize_host_path(cwd)
 
@@ -1800,6 +1807,8 @@ class PiAcpAgent(Agent):
         # A session that is bound again keeps the state it has here: its last change may not be
         # in the file yet.
         plan = self._plans.get(session_id) or PlanState.restored(await session.get_entries())
+        no_plan = meta is not None and meta.get("planMode") is False
+        has_plan = self._client_has_plan() and not no_plan
         plan_host = PlanHost(
             state=plan,
             enter=lambda reason: self._enter_plan(session_id, reason),
@@ -1825,7 +1834,7 @@ class PiAcpAgent(Agent):
             ask_user_question=(
                 self._elicit if _client_supports_form_questions(self._client_capabilities) else None
             ),
-            plan=plan_host if self._client_has_plan() or plan.on else None,
+            plan=plan_host if has_plan or plan.on else None,
         )
         # The client's servers, then those of ``[pdd_kit]`` that it did not pass (as pi-rust).
         servers = client_mcp_servers(mcp_servers)
@@ -1918,6 +1927,10 @@ class PiAcpAgent(Agent):
         self._autos[session_id] = auto
         self._session_modes[session_id] = mode
         self._plans[session_id] = plan
+        if no_plan:
+            self._no_plan.add(session_id)
+        else:
+            self._no_plan.discard(session_id)
         self._harnesses[session_id] = harness
         self._session_cwds[session_id] = cwd
         self._context_used.pop(session_id, None)  # the number of an earlier harness is gone

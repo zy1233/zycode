@@ -903,6 +903,7 @@
     "mode": {
       "ask": "逐次询问",
       "auto": "自动",
+      "plan": "计划",
       "always-approve": "始终批准"
     }
   }

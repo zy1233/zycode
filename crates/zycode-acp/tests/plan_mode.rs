@@ -410,6 +410,23 @@ async fn the_chat_gateway_has_no_plan_mode() {
     assert!(names.contains(&"write".to_string()));
 }
 
+/// `_meta.planMode: false` (register item X7): this session has no Plan mode, whatever the client.
+#[tokio::test]
+async fn a_session_that_is_opened_without_plan_mode_has_none() {
+    let mut run = Run::start("ask", "", vec![text_reply("a")]).await;
+    let meta = json!({"planMode": false});
+    let params = json!({"cwd": run.work, "mcpServers": [], "_meta": meta});
+    let new = run.client.call("session/new", params).await;
+    let modes = new["result"]["modes"]["availableModes"].to_string();
+    assert!(!modes.contains("plan"), "{modes}");
+    run.session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let answer = run.mode("plan").await;
+    assert_eq!(answer["error"]["data"]["reason"], "unknown mode");
+    run.prompt("/plan a thing").await;
+    let names = tools(&run.requests()[0]);
+    assert!(!names.iter().any(|n| n.ends_with("_plan")), "{names:?}");
+}
+
 /// Shell commands in Plan mode under `always-approve`: a command that only reads runs, any
 /// other is asked about.
 #[tokio::test]

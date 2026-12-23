@@ -903,6 +903,7 @@
     "mode": {
       "ask": "preguntar",
       "auto": "auto",
+      "plan": "planificar",
       "always-approve": "aprobar siempre"
     }
   }

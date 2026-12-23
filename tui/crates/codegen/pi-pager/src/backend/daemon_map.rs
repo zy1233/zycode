@@ -353,6 +353,7 @@ fn mode_list(current: &str) -> Vec<Value> {
     let mut list = vec![
         json!({"id": "ask", "name": "Ask", "description": "Ask before every action that is not read-only."}),
         json!({"id": "auto", "name": "Auto", "description": "Run safe actions. Ask about the rest."}),
+        json!({"id": "plan", "name": "Plan", "description": "Plan first. Write code only after you approve the plan."}),
     ];
     if current == "always-approve" {
         list.push(json!({

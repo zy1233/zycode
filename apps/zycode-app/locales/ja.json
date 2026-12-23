@@ -903,6 +903,7 @@
     "mode": {
       "ask": "毎回確認",
       "auto": "自動",
+      "plan": "計画",
       "always-approve": "常に許可"
     }
   }

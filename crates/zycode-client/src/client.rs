@@ -412,11 +412,23 @@ impl ZycodeClient {
         session_id: &str,
         mode: &str,
     ) -> Result<String, ClientError> {
+        self.change_permission_mode(session_id, mode, false).await
+    }
+
+    /// Change the permission mode of a session. With `keep_plan`, a session in Plan mode stays
+    /// in it and `mode` is the mode under it. Returns the mode that the session is in now.
+    pub async fn change_permission_mode(
+        &self,
+        session_id: &str,
+        mode: &str,
+        keep_plan: bool,
+    ) -> Result<String, ClientError> {
+        let mut params = json!({ "session_id": session_id, "mode": mode });
+        if keep_plan {
+            params["keep_plan"] = json!(true);
+        }
         let val = self
-            .raw_call(
-                methods::SESSION_SET_PERMISSION_MODE,
-                json!({ "session_id": session_id, "mode": mode }),
-            )
+            .raw_call(methods::SESSION_SET_PERMISSION_MODE, params)
             .await?;
         Ok(val
             .get("mode")

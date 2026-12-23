@@ -152,7 +152,7 @@ export function buildMenuSections(
         {
           label: t("menu.session.permissionMode"),
           disabled: !activeSnap,
-          submenu: (["ask", "auto", "always-approve"] as const).map((mode) => ({
+          submenu: (["ask", "auto", "plan", "always-approve"] as const).map((mode) => ({
             label:
               mode === "always-approve" && !activeSessionTrusted
                 ? t("menu.session.alwaysApproveTrustRequired")

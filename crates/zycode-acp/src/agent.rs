@@ -97,6 +97,9 @@ struct SessionState {
     /// Plan mode ([`crate::plan`]), on top of `mode`: taken back from the file when the session
     /// opens.
     plan: crate::plan::Plan,
+    /// The client opened the session with `_meta.planMode: false`: no Plan mode (the daemon, for
+    /// a remote client).
+    no_plan: bool,
     /// X9: the steers of the running prompt, and where that prompt is.
     steers: Mutex<SteerState>,
     /// Auto for this session (`AutoSession`): on while the mode is `auto`.
@@ -1093,6 +1096,10 @@ impl Agent {
             commands_advertised: AtomicBool::new(false),
             swarm_mode: AtomicBool::new(false),
             plan,
+            no_plan: meta
+                .and_then(|m| m.get("planMode"))
+                .and_then(Value::as_bool)
+                == Some(false),
             steers: Mutex::new(SteerState::default()),
             auto,
             mcp,
@@ -1167,7 +1174,7 @@ impl Agent {
     }
 
     /// Make a session (`session/new`). Of `meta`, `sessionId` (a UUID the client chose),
-    /// `yoloMode` and `autoMode` are read.
+    /// `yoloMode`, `autoMode` and `planMode` are read.
     pub async fn create_session(
         &self,
         cwd: String,
@@ -1475,7 +1482,7 @@ impl Agent {
     /// Whether the session has Plan mode: its mode, tools and command. A session that is in it
     /// keeps them with any client, or it could not leave it.
     fn offers_plan(&self, state: &SessionState) -> bool {
-        self.client_plan.load(Ordering::SeqCst) || state.plan.on()
+        (self.client_plan.load(Ordering::SeqCst) && !state.no_plan) || state.plan.on()
     }
 
     /// Turn Plan mode on or off (`_set_plan`); `true` when that changed it. The change is kept

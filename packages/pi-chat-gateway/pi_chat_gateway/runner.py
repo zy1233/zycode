@@ -56,6 +56,8 @@ NOTICE_DELAY = 0.8
 ALWAYS_APPROVE = "always-approve"
 # What a user may type for it (the names that other clients use).
 ALWAYS_APPROVE_NAMES = (ALWAYS_APPROVE, "yolo", "bypasspermissions")
+# Plan mode of the agent (``docs/specs/2026-12-23-plan-mode.md``).
+PLAN_MODE = "plan"
 # The options that a choice of the owner changes in a session (``/model``, ``/thinking``).
 CARRIED_OPTIONS = ("model", "thought_level")
 BTW_WINDOW_SECONDS = 600.0
@@ -345,7 +347,10 @@ class SessionRunner:
         another mode, or in one that is not known, and could not be moved; it is not prompted."""
         if self.desired_mode == ALWAYS_APPROVE and not self.may_always_approve:
             self.desired_mode = "ask"  # not reached while the checks of ``set_mode`` hold
-        if self.mode == self.desired_mode:
+        if self.mode in (self.desired_mode, PLAN_MODE):
+            # Plan mode: the owner turned it on in another client of the same session. It is
+            # stricter than each mode of a chat, so the chat does not end it. When it ends, the
+            # session tells its mode again (``current_mode_update``), and that comes here.
             return True
         assert self.agent is not None
         if self.desired_mode == ALWAYS_APPROVE:

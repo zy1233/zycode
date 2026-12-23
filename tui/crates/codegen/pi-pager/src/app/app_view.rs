@@ -674,7 +674,7 @@ pub struct AppView {
     /// remote settings). When `false`, the Shift+Tab cycle skips Auto and the settings picker
     /// hides it. See `pi_shell::util::config::resolve_auto_permission_mode_enabled`.
     pub auto_mode_gate: bool,
-    /// Whether Plan is offered (`agent_modes::plan_gate`). When `false` the Shift+Tab cycle has no
+    /// Whether Plan is offered (`agent_modes::PLAN`). When `false` the Shift+Tab cycle has no
     /// Plan stop, the `plan_mode` setting and its hint toggle are hidden and the plan nudge never
     /// shows.
     pub plan_mode_gate: bool,
@@ -1106,7 +1106,7 @@ impl AppView {
             permission_mode_from_soft_default: true,
             auto_mode_gate: crate::app::agent_modes::AUTO
                 && pi_shell::util::config::auto_permission_mode_enabled_from_disk(),
-            plan_mode_gate: crate::app::agent_modes::plan_gate(),
+            plan_mode_gate: crate::app::agent_modes::PLAN,
             default_mode_gate: crate::app::agent_modes::DEFAULT,
             yolo_policy_block: None,
             yolo_launch_block_notice: None,

@@ -28,8 +28,8 @@ use zycode_protocol::{
 };
 
 use crate::engine::{
-    Engine, EngineError, MockWorker, PreparedPythonChild, PythonAcpWorker, PythonWorkerConfig,
-    SessionWorker, validate_initial_permission_mode,
+    Engine, EngineError, MockWorker, OpenOptions, PreparedPythonChild, PythonAcpWorker,
+    PythonWorkerConfig, SessionWorker, validate_initial_permission_mode,
 };
 #[cfg(unix)]
 use crate::lifecycle::restrict_socket_permissions;
@@ -343,6 +343,16 @@ impl DaemonState {
         &self,
         req: CreateSessionRequest,
     ) -> Result<CreateSessionResponse, RpcError> {
+        self.create_session_for(req, false).await
+    }
+
+    /// `remote`: a remote client (the chat gateway) opens the session, so it has no Plan mode:
+    /// other people than the owner can write in the chat that would approve a plan.
+    pub async fn create_session_for(
+        &self,
+        req: CreateSessionRequest,
+        remote: bool,
+    ) -> Result<CreateSessionResponse, RpcError> {
         let session_id = req
             .session_id
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
@@ -398,7 +408,10 @@ impl DaemonState {
                 session_id.clone(),
                 Arc::clone(&bus),
                 requested_permission_mode.as_deref(),
-                false,
+                OpenOptions {
+                    load_existing: false,
+                    no_plan: remote,
+                },
             )
             .await;
             // The standby was taken: make the next one also when the session failed.
@@ -456,6 +469,15 @@ impl DaemonState {
     pub async fn load_session(
         &self,
         req: zycode_protocol::LoadSessionRequest,
+    ) -> Result<zycode_protocol::LoadSessionResponse, RpcError> {
+        self.load_session_for(req, false).await
+    }
+
+    /// `remote`: as in [`Self::create_session_for`]. A chat that is in Plan mode keeps it.
+    pub async fn load_session_for(
+        &self,
+        req: zycode_protocol::LoadSessionRequest,
+        remote: bool,
     ) -> Result<zycode_protocol::LoadSessionResponse, RpcError> {
         let session_id = req.session_id.trim().to_owned();
         if session_id.is_empty() {
@@ -566,7 +588,10 @@ impl DaemonState {
                     session_id.clone(),
                     Arc::clone(&bus),
                     requested_permission_mode.as_deref(),
-                    true,
+                    OpenOptions {
+                        load_existing: true,
+                        no_plan: remote,
+                    },
                 )
                 .await;
                 // The standby was taken: make the next one also when the load failed.
@@ -755,11 +780,27 @@ impl DaemonState {
         session_id: &str,
         mode: String,
     ) -> Result<String, RpcError> {
+        self.change_permission_mode(session_id, mode, false).await
+    }
+
+    /// `keep_plan`: a session in Plan mode stays in it, and `mode` is the permission mode under
+    /// it. Returns the mode that the session is in now.
+    pub async fn change_permission_mode(
+        &self,
+        session_id: &str,
+        mode: String,
+        keep_plan: bool,
+    ) -> Result<String, RpcError> {
         let (bus, worker) = self.clone_session(session_id).await?;
         let cwd = bus.snapshot().await.session_meta.cwd;
         self.check_permission_mode_allowed(Some(&mode), &cwd)
             .await?;
-        worker.set_permission_mode(mode).await.map_err(|e| match e {
+        let changed = if keep_plan {
+            worker.set_base_permission_mode(mode).await
+        } else {
+            worker.set_permission_mode(mode).await
+        };
+        changed.map_err(|e| match e {
             crate::engine::EngineError::Rpc { code, message } => RpcError::new(code, message),
             other => RpcError::new(error_codes::ENGINE_ERROR, other.to_string()),
         })

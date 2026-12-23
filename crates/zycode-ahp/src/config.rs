@@ -13,7 +13,8 @@
 use serde_json::{Map, Value, json};
 use zycode_protocol::SessionMeta;
 
-/// Property id of the permission mode (`ask`, `auto`, `always-approve`).
+/// Property id of the permission mode (`ask`, `auto`, `always-approve`), or `plan`: Plan mode is
+/// on top of a permission mode, and the user sees one picker.
 pub const PERMISSION_MODE_KEY: &str = "zycode.permissionMode";
 /// Property id of the thinking level (`off`, `low`, ... as the agent offers them).
 pub const THINKING_LEVEL_KEY: &str = "zycode.thinkingLevel";
@@ -29,6 +30,11 @@ const PERMISSION_MODES: &[(&str, &str, &str)] = &[
         "auto",
         "Auto",
         "A classifier judges each call that writes or runs something, when it runs, and asks when it is not sure. It does not guard what a call reads or sends. It is not a sandbox.",
+    ),
+    (
+        "plan",
+        "Plan",
+        "The agent plans first and writes no code until you approve the plan. A command that you allow can still write files. It is not a sandbox.",
     ),
     (
         "always-approve",
@@ -183,6 +189,18 @@ mod tests {
             .unwrap();
         assert!(text.contains("not a sandbox"));
         assert!(text.contains("reads or sends"));
+    }
+
+    /// Plan mode is one of the values, and its text promises no sandbox.
+    #[test]
+    fn plan_mode_is_offered() {
+        let s = schema(&[]);
+        let mode = &s["properties"][PERMISSION_MODE_KEY];
+        let values = mode["enum"].as_array().unwrap();
+        let i = values.iter().position(|v| v == "plan").unwrap();
+        let text = mode["enumDescriptions"][i].as_str().unwrap();
+        assert!(text.contains("until you approve the plan"), "{text}");
+        assert!(text.contains("not a sandbox"), "{text}");
     }
 
     #[test]

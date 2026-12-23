@@ -33,7 +33,7 @@ In Plan mode the agent plans first. Use it for a change that touches several fil
 
 Plan mode also applies when the mode under it is Always-approve. It is not a sandbox: the agent asks before a shell command that can change something, and a command that you allow can write files.
 
-`zypi attach` does not have Plan mode in the `Shift+Tab` order yet. `/plan` works there.
+`zypi attach` has Plan mode too. A session that a chat opened (`zycode-chat`) does not have it.
 
 ## When the agent asks
 

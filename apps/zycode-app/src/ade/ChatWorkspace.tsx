@@ -3,6 +3,7 @@ import { Button, Collapsible, Input, TextView } from "nsh/base";
 import type { ContextCardView } from "./contextBreakdown";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
+import { optionName, planQuestion } from "./planApproval";
 import { QuestionCard } from "./QuestionCard";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
@@ -942,15 +943,34 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             {(() => {
               const ap = pendingApprovals()[0];
               const isTrust = isProjectTrustApproval(ap);
+              // The question of Plan mode: the user reads the plan here, and the buttons have
+              // the names that the agent gives them.
+              const plan = planQuestion(ap);
+              const planAuto = plan ? optionName(ap, "allow_always") : null;
               return (
                 <View class="w-full max-w-3xl self-center gap-2 min-w-0 overflow-hidden">
                   <Text class="w-full min-w-0 line-clamp-3 text-xs font-semibold text-foreground">
-                    {t("chat.pendingApproval", {
-                      count: pendingApprovals().length,
-                      tool: ap.tool_name,
-                      summary: ap.summary,
-                    })}
+                    {plan
+                      ? plan.title
+                      : t("chat.pendingApproval", {
+                          count: pendingApprovals().length,
+                          tool: ap.tool_name,
+                          summary: ap.summary,
+                        })}
                   </Text>
+                  {plan ? (
+                    <Scroll
+                      class="max-h-80 w-full min-w-0 rounded-lg border border-border bg-background"
+                      contentClass="p-3"
+                    >
+                      <TextView
+                        testID="chat-plan"
+                        markdown={plan.plan}
+                        selectable
+                        class="w-full min-w-0 text-sm text-foreground"
+                      />
+                    </Scroll>
+                  ) : null}
                   <View class="flex-row flex-wrap gap-2">
                     {isTrust ? (
                       <Button
@@ -985,10 +1005,33 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       >
                         <AppIcon name="check" size={12} class="tint-primary-foreground" />
                         <Text class="text-xs font-medium text-primary-foreground">
-                          {t("chat.allowOnce")}
+                          {(plan && optionName(ap, "allow_once")) || t("chat.allowOnce")}
                         </Text>
                       </Button>
                     )}
+                    {planAuto ? (
+                      <Button
+                        testID="chat-plan-auto-btn"
+                        onPress={() =>
+                          void store.respondApproval(
+                            ap.session_id,
+                            ap.request_id,
+                            ap.tool_name,
+                            "allow_always",
+                          )
+                        }
+                        class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-secondary px-3 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <AppIcon
+                          name="check-check"
+                          size={12}
+                          class="tint-secondary-foreground"
+                        />
+                        <Text class="text-xs font-medium text-secondary-foreground">
+                          {planAuto}
+                        </Text>
+                      </Button>
+                    ) : null}
                     <Button
                       testID="chat-quick-reject-btn"
                       onPress={() =>
@@ -1003,7 +1046,9 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     >
                       <AppIcon name="x" size={12} class="tint-destructive-foreground" />
                       <Text class="text-xs font-medium text-destructive-foreground">
-                        {isTrust ? t("chat.dontTrust") : t("chat.reject")}
+                        {isTrust
+                          ? t("chat.dontTrust")
+                          : (plan && optionName(ap, "reject_once")) || t("chat.reject")}
                       </Text>
                     </Button>
                     <Button

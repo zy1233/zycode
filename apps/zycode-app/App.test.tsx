@@ -688,6 +688,52 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
   );
 
   test(
+    "ADE E2E: Plan mode is in the menu, and the plan is shown as text with the agent's choices",
+    async () => {
+      const app = await open("./App.tsx", DESKTOP);
+      const line = (part: string) => app.texts().some((t) => t.includes(part));
+
+      try {
+        await app.press("id:ade-sandbox-btn");
+        await app.waitUntil(() => line("Daemon Online (mock)"), { timeout: 15000 });
+        await app.waitUntil(() => app.texts().some((t) => t.startsWith("status=idle |")), {
+          timeout: 10000,
+        });
+
+        await app.press("id:menubar-session");
+        await app.waitUntil(() => line("Permission Mode"), { timeout: 5000 });
+        await app.press("text:Permission Mode");
+        await app.waitUntil(() => app.texts().some((t) => t === "plan"), { timeout: 5000 });
+        await app.press("text:plan");
+        await app.waitUntil(() => line("plan · think:") && !line("Permission Mode"), {
+          timeout: 5000,
+        });
+
+        await app.press("id:nav-ade-chat");
+        await app.waitUntil(() => app.shows("id:chat-composer"), { timeout: 5000 });
+        await app.type("id:chat-composer", "/plan-approve Add a cache");
+        await app.press("id:chat-send-btn");
+        await app.waitUntil(() => app.shows("id:chat-plan"), { timeout: 10000 });
+        expect(app.texts().some((t) => t === "Plan: Add a cache")).toBe(true);
+        expect(line("Start implementing")).toBe(true);
+        expect(line("Keep planning")).toBe(true);
+        expect(line("rawInput")).toBe(false);
+
+        await app.press("id:chat-plan-auto-btn");
+        await app.waitUntil(() => line("The plan is approved (auto).") && line("auto · think:"), {
+          timeout: 10000,
+        });
+      } finally {
+        await app.press("id:nav-ade-settings");
+        await app.waitUntil(() => app.shows("id:settings-force-drain-btn"), { timeout: 5000 });
+        await app.press("id:settings-force-drain-btn");
+        await app.waitUntil(() => line("Daemon Offline"), { timeout: 5000 });
+      }
+    },
+    30000,
+  );
+
+  test(
     "ADE E2E 9: Command Palette navigates views and RM-11 discriminates ProjectTrust approvals",
     async () => {
       const app = await open("./App.tsx", DESKTOP);

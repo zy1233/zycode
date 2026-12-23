@@ -739,6 +739,11 @@ impl SessionBus {
         (guard.oldest_seq(), guard.latest_seq, guard.ring.len())
     }
 
+    /// The mode of the session: the permission mode, or `plan` while Plan mode is on.
+    pub async fn permission_mode(&self) -> String {
+        self.state.lock().await.meta.permission_mode.clone()
+    }
+
     pub async fn set_permission_mode(&self, mode: String) {
         let mut guard = self.state.lock().await;
         if guard.meta.permission_mode == mode {

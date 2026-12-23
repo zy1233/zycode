@@ -12,7 +12,7 @@
 //! - **Plan** is on top of those three: the pager turns it on and off with `session/set_mode`
 //!   (`plan`, `default`), and the agent says with `current_mode_update` that it is on or off. The
 //!   agent refuses edits until the user approves the plan of `submit_plan`; that question opens the
-//!   plan view (`views::plan_approval_view`). `zypi attach` does not offer it yet ([`plan_gate`]).
+//!   plan view (`views::plan_approval_view`).
 //! - **Default** is dropped by the agent (`default` is not one of the three values it recognises in
 //!   `pi/yolo_mode_changed`): after Always-Approve it shows Default and the agent still never asks.
 //!
@@ -35,12 +35,6 @@ pub(crate) const AUTO: bool = true;
 /// The agent tells "Default" from Ask. Until it does, Default is a second name for Ask that Python
 /// drops on the floor.
 pub(crate) const DEFAULT: bool = false;
-
-/// Whether this process offers Plan. The daemon does not pass the mode on yet, so a session of
-/// `zypi attach` has no Plan stop.
-pub(crate) fn plan_gate() -> bool {
-    PLAN && !crate::acp::spawn::is_daemon_attach()
-}
 
 /// The values `--permission-mode` takes: the ones the agent can act on at the start.
 ///

@@ -127,6 +127,12 @@ pub trait DaemonApi: Send + Sync {
         session_id: &str,
         mode: &str,
     ) -> Result<String, ClientError>;
+    /// Change the permission mode and stay in Plan mode, if the session is in it.
+    async fn set_base_permission_mode(
+        &self,
+        session_id: &str,
+        mode: &str,
+    ) -> Result<String, ClientError>;
     async fn set_model(&self, session_id: &str, model: &str) -> Result<String, ClientError>;
     async fn set_thinking_level(
         &self,
@@ -289,6 +295,16 @@ impl DaemonApi for IpcDaemon {
         mode: &str,
     ) -> Result<String, ClientError> {
         self.client().set_permission_mode(session_id, mode).await
+    }
+
+    async fn set_base_permission_mode(
+        &self,
+        session_id: &str,
+        mode: &str,
+    ) -> Result<String, ClientError> {
+        self.client()
+            .change_permission_mode(session_id, mode, true)
+            .await
     }
 
     async fn set_model(&self, session_id: &str, model: &str) -> Result<String, ClientError> {
@@ -1008,7 +1024,7 @@ impl SessionBackend for DaemonClientBackend {
         for id in ids {
             if let Err(error) = self
                 .api
-                .set_permission_mode(&id, &change.permission_mode)
+                .set_base_permission_mode(&id, &change.permission_mode)
                 .await
             {
                 tracing::warn!(session_id = %id, %error, "the daemon did not take the mode");

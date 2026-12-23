@@ -299,6 +299,18 @@ async def test_the_chat_gateway_has_no_plan_mode(tmp_path: Path):
     assert "write" in tools and not [t for t in tools if t.endswith("_plan")]
 
 
+async def test_a_session_that_is_opened_without_plan_mode_has_none(tmp_path: Path):
+    """``_meta.planMode: false`` (register item X7), whatever the client."""
+    run = await _Run(tmp_path, [], "ask").open()
+    new = await run.agent.new_session(cwd=str(run.work), planMode=False)
+    assert "plan" not in [m.id for m in new.modes.available_modes]
+    run.session = new.session_id
+    with pytest.raises(RequestError):
+        await run.mode("plan")
+    await run.prompt("/plan a thing")
+    assert not [t for t in run.model.contexts[0][2] if t.endswith("_plan")]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="the shell of Windows is another one")
 async def test_a_shell_command_that_can_write_is_asked_about(tmp_path: Path):
     steps = [("bash", {"command": "ls"}), ("bash", {"command": "touch a.txt"}), None]

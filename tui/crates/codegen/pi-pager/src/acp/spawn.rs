@@ -702,17 +702,12 @@ pub fn use_daemon_attach() {
     let _ = DAEMON_ATTACH.set(());
 }
 
-/// Whether [`use_daemon_attach`] was called.
-pub fn is_daemon_attach() -> bool {
-    DAEMON_ATTACH.get().is_some()
-}
-
 /// How an interactive session runs its agent: a configured command and the Python engine run as
 /// a child process; `pi-rust` runs in this process unless the transport is `acp`
 /// ([`agent_transport`]).
 pub fn interactive_agent_launch() -> Result<AgentLaunch, String> {
     let command = interactive_agent_command()?;
-    if is_daemon_attach() {
+    if DAEMON_ATTACH.get().is_some() {
         return Ok(AgentLaunch::Daemon {
             engine: command.engine,
         });
