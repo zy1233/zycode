@@ -13,13 +13,18 @@
 //! this module. The text of the model is never shown to the user: the user sees the fixed
 //! sentence of the code ([`crate::reasons`]).
 //!
+//! A model that thinks all the same uses up the few output tokens of the request and answers
+//! nothing. It is then asked again, with a low thinking level, more output tokens and more
+//! time, and the later calls of the session start there ([`Thinking`]). The thought is never
+//! read as an answer.
+//!
 //! What the model sees: the policy (fixed text), the user's own messages ([`UserMessageLog`]),
 //! and the tool name, the working folder and the arguments as JSON. It never sees assistant
 //! text or a tool result. The two blocks of data sit in tags whose names carry a random token
 //! of this call, and everything in them is JSON, so the text of a command cannot close a tag or
 //! pass for an order. Characters that cannot be seen are written as escapes.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -31,7 +36,8 @@ use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
 use zycode_core::stream::{LlmContext, StreamOptions};
 use zycode_core::{
-    AssistantMessage, ContentBlock, Message, Model, StopReason, StreamFn, UserContent, UserMessage,
+    AssistantMessage, ContentBlock, Message, Model, StopReason, StreamFn, ThinkingLevel,
+    UserContent, UserMessage,
 };
 
 use crate::pyjson;
@@ -40,7 +46,17 @@ use crate::reasons::Reason;
 use crate::rules::Outcome;
 
 pub const MAX_OUTPUT_TOKENS: u64 = 16;
-pub const THINKING_RETRY_MAX_OUTPUT_TOKENS: u64 = 1024;
+/// The limit for a model that thinks before it answers: the thought and the answer share it. It
+/// is a limit and not a target, so a model that thinks less costs less. Some gateways give the
+/// thought a share of the limit, so a small limit can leave less room than the thought needs.
+pub const THINKING_RETRY_MAX_OUTPUT_TOKENS: u64 = 4096;
+/// How much such a model is asked to think. `low` is the lowest level that the models that
+/// cannot stop thinking have in common: some of them refuse `none` and `minimal` with an HTTP
+/// 400.
+pub const THINKING_LEVEL: ThinkingLevel = ThinkingLevel::Low;
+/// The providers whose request can carry that level next to temperature 0 and a small limit.
+/// The thinking of Anthropic takes neither, and DeepSeek's own API is told not to think at all.
+pub const THINKING_LEVEL_PROVIDERS: [&str; 4] = ["openai", "google_genai", "google", "gemini"];
 /// The arguments of a call, as the JSON text that the model gets. A longer call is not cut: it
 /// asks. The model never judges a part of a command.
 pub const MAX_ARGS_CHARS: usize = 8192;
@@ -55,7 +71,11 @@ pub const BREAKER_FAILURES: u32 = 3;
 pub const BREAKER_PAUSE_SECONDS: f64 = 300.0;
 /// `[auto] timeout_seconds`: the seconds that one question to the model may take.
 pub const DEFAULT_TIMEOUT_SECONDS: f64 = 8.0;
+/// The same for a model that thinks before it answers, when `timeout_seconds` is not set.
+pub const DEFAULT_THINKING_TIMEOUT_SECONDS: f64 = 30.0;
 pub const MAX_TIMEOUT_SECONDS: f64 = 120.0;
+/// Less time than this is not enough to ask again.
+const MIN_RETRY_SECONDS: f64 = 0.2;
 const TOKEN_BYTES: usize = 8;
 
 pub const POLICY: &str = "\
@@ -469,6 +489,44 @@ struct Breaker {
     open_until: Option<f64>,
 }
 
+/// The seconds that one decision of the model step may take.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timeouts {
+    pub plain: f64,
+    /// For a model that thinks before it answers.
+    pub thinking: f64,
+}
+
+impl From<f64> for Timeouts {
+    fn from(seconds: f64) -> Self {
+        Self {
+            plain: seconds,
+            thinking: seconds,
+        }
+    }
+}
+
+impl Timeouts {
+    fn seconds(self, thinking: Option<Thinking>) -> f64 {
+        let timeout = match thinking {
+            None => self.plain,
+            Some(_) => self.thinking,
+        };
+        if timeout.is_nan() || timeout <= 0.0 {
+            return DEFAULT_TIMEOUT_SECONDS;
+        }
+        timeout.min(MAX_TIMEOUT_SECONDS)
+    }
+}
+
+/// How a model that thinks before it answers is asked. `level`: the request names
+/// [`THINKING_LEVEL`]. It is off for a provider that cannot take it, and for an endpoint that
+/// refused it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Thinking {
+    level: bool,
+}
+
 /// How one request ended, before its answer is read.
 enum Run {
     Done(Option<Box<AssistantMessage>>),
@@ -496,7 +554,8 @@ pub struct ModelClassifier {
     breaker: Mutex<Breaker>,
     flights: Mutex<HashMap<u64, CancellationToken>>,
     next_flight: AtomicU64,
-    thinking_headroom_models: Mutex<HashSet<(String, String, String)>>,
+    /// The models that thought until the limit of a plain request, and how each is asked now.
+    thinking: Mutex<HashMap<(String, String, String), Thinking>>,
     stats: Mutex<ClassifierStats>,
 }
 
@@ -517,7 +576,7 @@ impl ModelClassifier {
             breaker: Mutex::new(Breaker::default()),
             flights: Mutex::new(HashMap::new()),
             next_flight: AtomicU64::new(0),
-            thinking_headroom_models: Mutex::new(HashSet::new()),
+            thinking: Mutex::new(HashMap::new()),
             stats: Mutex::new(ClassifierStats::default()),
         }
     }
@@ -550,13 +609,6 @@ impl ModelClassifier {
     pub fn breaker_open(&self) -> bool {
         let open_until = self.breaker.lock_ignore_poison().open_until;
         open_until.is_some_and(|until| (self.clock)() < until)
-    }
-
-    fn seconds(timeout: f64) -> f64 {
-        if timeout.is_nan() || timeout <= 0.0 {
-            return DEFAULT_TIMEOUT_SECONDS;
-        }
-        timeout.min(MAX_TIMEOUT_SECONDS)
     }
 
     fn succeeded(&self) {
@@ -599,18 +651,21 @@ impl ModelClassifier {
     // ---- the request
 
     /// The answer for `request`. It never fails: any failure is an ASK. `target` is asked for
-    /// the model only when a request is to go out; `timeout` is `[auto] timeout_seconds`;
+    /// the model only when a request is to go out; `timeouts` are the seconds of `[auto]`;
     /// `signal` is the turn's cancel token (a cancel is a cancelled ASK).
     pub async fn classify(
         &self,
         request: &ClassifierRequest,
         target: impl FnOnce() -> Option<ModelTarget>,
-        timeout: f64,
+        timeouts: impl Into<Timeouts>,
         signal: &CancellationToken,
     ) -> ModelAnswer {
-        let work = zycode_core::panic_scope::catch_future(
-            self.classify_inner(request, target, timeout, signal),
-        )
+        let work = zycode_core::panic_scope::catch_future(self.classify_inner(
+            request,
+            target,
+            timeouts.into(),
+            signal,
+        ))
         .await;
         work.unwrap_or_else(|_| {
             tracing::warn!("the model step of Auto failed");
@@ -623,7 +678,7 @@ impl ModelClassifier {
         &self,
         request: &ClassifierRequest,
         target: impl FnOnce() -> Option<ModelTarget>,
-        timeout: f64,
+        timeouts: Timeouts,
         signal: &CancellationToken,
     ) -> ModelAnswer {
         if request.tool != "bash" {
@@ -649,8 +704,7 @@ impl ModelClassifier {
             self.failed("no model is set up for it");
             return ModelAnswer::ask(Reason::CheckerUnavailable, "model.no_model", "error", true);
         };
-        self.ask_model(&target, prompt, Self::seconds(timeout), signal)
-            .await
+        self.ask_model(&target, prompt, timeouts, signal).await
     }
 
     fn ms(&self, started: f64) -> u64 {
@@ -676,11 +730,43 @@ impl ModelClassifier {
             && text_of(message).is_some_and(|text| text.is_empty())
     }
 
+    /// The endpoint answered with an error that names the thinking level.
+    fn refused_the_level(message: &AssistantMessage) -> bool {
+        if message.stop_reason != StopReason::Error {
+            return false;
+        }
+        let text = message
+            .error_message
+            .as_deref()
+            .unwrap_or("")
+            .to_lowercase();
+        ["reasoning", "thinking", "effort"]
+            .iter()
+            .any(|word| text.contains(word))
+    }
+
+    /// How to ask the model again after `message`, or `None`: the message is the answer.
+    fn ask_again(
+        model: &Model,
+        thinking: Option<Thinking>,
+        message: &AssistantMessage,
+    ) -> Option<Thinking> {
+        match thinking {
+            None if Self::hit_empty_length_cutoff(message) => Some(Thinking {
+                level: THINKING_LEVEL_PROVIDERS.contains(&model.provider.to_lowercase().as_str()),
+            }),
+            Some(Thinking { level: true }) if Self::refused_the_level(message) => {
+                Some(Thinking { level: false })
+            }
+            _ => None,
+        }
+    }
+
     async fn ask_model(
         &self,
         target: &ModelTarget,
         prompt: String,
-        seconds: f64,
+        timeouts: Timeouts,
         signal: &CancellationToken,
     ) -> ModelAnswer {
         let flight = CancellationToken::new();
@@ -688,182 +774,81 @@ impl ModelClassifier {
         self.flights
             .lock_ignore_poison()
             .insert(key, flight.clone());
-        self.stats.lock_ignore_poison().calls += 1;
         let started = (self.clock)();
         let label = target.label.as_str();
         let model_key = Self::headroom_key(&target.model);
-        let max_tokens = if self
-            .thinking_headroom_models
-            .lock_ignore_poison()
-            .contains(&model_key)
-        {
-            THINKING_RETRY_MAX_OUTPUT_TOKENS
-        } else {
-            MAX_OUTPUT_TOKENS
-        };
-        let run = self
-            .run(target, prompt.clone(), seconds, max_tokens, &flight, signal)
-            .await;
-
+        let mut thinking = self.thinking.lock_ignore_poison().get(&model_key).copied();
+        let mut remaining = timeouts.seconds(thinking);
         let mut tokens_in = 0u64;
         let mut tokens_out = 0u64;
         let mut cost = 0.0f64;
 
-        let mut message = match run {
-            Run::Timeout => {
-                self.flights.lock_ignore_poison().remove(&key);
-                flight.cancel();
-                self.failed("it did not answer in time");
-                return ModelAnswer::ask(
-                    Reason::CheckerUnavailable,
-                    "model.timeout",
-                    "error",
-                    true,
-                )
-                .called(label, self.ms(started));
-            }
-            Run::Cancelled => {
-                self.flights.lock_ignore_poison().remove(&key);
-                flight.cancel();
-                self.stats.lock_ignore_poison().cancelled += 1;
-                let mut answer = ModelAnswer::ask(
-                    Reason::CheckerUnavailable,
-                    "model.cancelled",
-                    "error",
-                    false,
-                )
-                .called(label, self.ms(started));
-                answer.cancelled = true;
-                return answer;
-            }
-            Run::Failed | Run::Done(None) => {
-                self.flights.lock_ignore_poison().remove(&key);
-                flight.cancel();
-                tracing::warn!("the model step of Auto got an error");
-                self.failed("the request failed");
-                return ModelAnswer::ask(
-                    Reason::CheckerUnavailable,
-                    "model.request_failed",
-                    "error",
-                    true,
-                )
-                .called(label, self.ms(started));
-            }
-            Run::Done(Some(message)) => *message,
-        };
-
-        let t_in = message.usage.input;
-        let t_out = message.usage.output;
-        let c = if message.usage.cost.total.is_finite() && message.usage.cost.total > 0.0 {
-            message.usage.cost.total
-        } else {
-            0.0
-        };
-        tokens_in += t_in;
-        tokens_out += t_out;
-        cost += c;
-        {
-            let mut stats = self.stats.lock_ignore_poison();
-            stats.tokens_in += t_in;
-            stats.tokens_out += t_out;
-            stats.cost_usd += c;
-        }
-
-        let with_usage = |mut answer: ModelAnswer| {
-            answer.tokens_in = tokens_in;
-            answer.tokens_out = tokens_out;
-            answer.cost_usd = cost;
-            answer
-        };
-
-        if max_tokens == MAX_OUTPUT_TOKENS && Self::hit_empty_length_cutoff(&message) {
-            self.thinking_headroom_models
-                .lock_ignore_poison()
-                .insert(model_key);
-            let elapsed = ((self.clock)() - started).max(0.0);
-            let remaining = seconds - elapsed;
-            if remaining > 0.2 && !flight.is_cancelled() && !signal.is_cancelled() {
-                self.stats.lock_ignore_poison().calls += 1;
-                match self
-                    .run(
-                        target,
-                        prompt,
-                        remaining,
-                        THINKING_RETRY_MAX_OUTPUT_TOKENS,
-                        &flight,
-                        signal,
-                    )
-                    .await
-                {
-                    Run::Timeout => {
-                        self.flights.lock_ignore_poison().remove(&key);
-                        flight.cancel();
-                        self.failed("it did not answer in time");
-                        return with_usage(
-                            ModelAnswer::ask(
-                                Reason::CheckerUnavailable,
-                                "model.timeout",
-                                "error",
-                                true,
-                            )
-                            .called(label, self.ms(started)),
-                        );
-                    }
-                    Run::Cancelled => {
-                        self.flights.lock_ignore_poison().remove(&key);
-                        flight.cancel();
-                        self.stats.lock_ignore_poison().cancelled += 1;
-                        let mut answer = with_usage(
-                            ModelAnswer::ask(
-                                Reason::CheckerUnavailable,
-                                "model.cancelled",
-                                "error",
-                                false,
-                            )
-                            .called(label, self.ms(started)),
-                        );
-                        answer.cancelled = true;
-                        return answer;
-                    }
-                    Run::Failed | Run::Done(None) => {
-                        self.flights.lock_ignore_poison().remove(&key);
-                        flight.cancel();
-                        tracing::warn!("the model step of Auto got an error");
-                        self.failed("the request failed");
-                        return with_usage(
-                            ModelAnswer::ask(
-                                Reason::CheckerUnavailable,
-                                "model.request_failed",
-                                "error",
-                                true,
-                            )
-                            .called(label, self.ms(started)),
-                        );
-                    }
-                    Run::Done(Some(retry_msg)) => {
-                        let t_in2 = retry_msg.usage.input;
-                        let t_out2 = retry_msg.usage.output;
-                        let c2 = if retry_msg.usage.cost.total.is_finite()
-                            && retry_msg.usage.cost.total > 0.0
-                        {
-                            retry_msg.usage.cost.total
-                        } else {
-                            0.0
-                        };
-                        tokens_in += t_in2;
-                        tokens_out += t_out2;
-                        cost += c2;
-                        {
-                            let mut stats = self.stats.lock_ignore_poison();
-                            stats.tokens_in += t_in2;
-                            stats.tokens_out += t_out2;
-                            stats.cost_usd += c2;
+        let message = loop {
+            self.stats.lock_ignore_poison().calls += 1;
+            let run = self
+                .run(target, prompt.clone(), remaining, thinking, &flight, signal)
+                .await;
+            let message = match run {
+                Run::Done(Some(message)) => *message,
+                ended => {
+                    self.flights.lock_ignore_poison().remove(&key);
+                    flight.cancel();
+                    let cancelled = matches!(ended, Run::Cancelled);
+                    let rule_id = match ended {
+                        Run::Timeout => {
+                            self.failed("it did not answer in time");
+                            "model.timeout"
                         }
-                        message = *retry_msg;
-                    }
+                        Run::Cancelled => {
+                            self.stats.lock_ignore_poison().cancelled += 1;
+                            "model.cancelled"
+                        }
+                        Run::Failed | Run::Done(_) => {
+                            tracing::warn!("the model step of Auto got an error");
+                            self.failed("the request failed");
+                            "model.request_failed"
+                        }
+                    };
+                    let mut answer =
+                        ModelAnswer::ask(Reason::CheckerUnavailable, rule_id, "error", !cancelled)
+                            .called(label, self.ms(started));
+                    answer.cancelled = cancelled;
+                    answer.tokens_in = tokens_in;
+                    answer.tokens_out = tokens_out;
+                    answer.cost_usd = cost;
+                    return answer;
                 }
+            };
+
+            let spent = message.usage.cost.total;
+            let spent = if spent.is_finite() && spent > 0.0 {
+                spent
+            } else {
+                0.0
+            };
+            tokens_in += message.usage.input;
+            tokens_out += message.usage.output;
+            cost += spent;
+            {
+                let mut stats = self.stats.lock_ignore_poison();
+                stats.tokens_in += message.usage.input;
+                stats.tokens_out += message.usage.output;
+                stats.cost_usd += spent;
             }
-        }
+
+            // At most two more requests: one to think, one without the level.
+            let Some(again) = Self::ask_again(&target.model, thinking, &message) else {
+                break message;
+            };
+            thinking = Some(again);
+            self.thinking
+                .lock_ignore_poison()
+                .insert(model_key.clone(), again);
+            remaining = timeouts.seconds(thinking) - ((self.clock)() - started).max(0.0);
+            if remaining <= MIN_RETRY_SECONDS || flight.is_cancelled() || signal.is_cancelled() {
+                break message;
+            }
+        };
 
         self.flights.lock_ignore_poison().remove(&key);
         // The request ends here whatever happened: the stream sees its signal.
@@ -914,7 +899,11 @@ impl ModelClassifier {
                 text_len = text.as_ref().map(String::len),
                 "the model step of Auto returned an unreadable answer"
             );
-            self.failed("its answer was not valid");
+            self.failed(if Self::hit_empty_length_cutoff(&message) {
+                "it thought until its token limit and did not answer"
+            } else {
+                "its answer was not valid"
+            });
             return counted(ModelAnswer::ask(
                 Reason::CheckerUnreadable,
                 "model.unparseable",
@@ -951,14 +940,14 @@ impl ModelClassifier {
         target: &ModelTarget,
         prompt: String,
         seconds: f64,
-        max_tokens: u64,
+        thinking: Option<Thinking>,
         flight: &CancellationToken,
         signal: &CancellationToken,
     ) -> Run {
         let work = zycode_core::panic_scope::catch_future(stream_answer(
             target,
             prompt,
-            max_tokens,
+            thinking,
             flight.clone(),
         ));
         let outcome = tokio::select! {
@@ -981,19 +970,25 @@ impl ModelClassifier {
 async fn stream_answer(
     target: &ModelTarget,
     prompt: String,
-    max_tokens: u64,
+    thinking: Option<Thinking>,
     signal: CancellationToken,
 ) -> Option<AssistantMessage> {
+    // The adapters send a level only for a model that can reason. That this one does was seen in
+    // its answer, whatever its entry in the config says.
+    let level = thinking.is_some_and(|thinking| thinking.level);
     let mut model = target.model.clone();
-    model.reasoning = false;
+    model.reasoning = level;
     let options = StreamOptions {
         api_key: target.api_key.clone().filter(|key| !key.is_empty()),
         signal,
         session_id: None,
-        reasoning: None,
+        reasoning: level.then_some(THINKING_LEVEL),
         max_retries: 0,
         temperature: Some(0.0),
-        max_tokens: Some(max_tokens),
+        max_tokens: Some(match thinking {
+            None => MAX_OUTPUT_TOKENS,
+            Some(_) => THINKING_RETRY_MAX_OUTPUT_TOKENS,
+        }),
         response_schema: None,
     };
     let context = LlmContext {

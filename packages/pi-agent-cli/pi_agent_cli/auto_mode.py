@@ -483,6 +483,7 @@ class AutoSession:
             else ModelClassifier(
                 self._model_target,
                 timeout=lambda: self._get_config().auto.timeout_seconds,
+                thinking_timeout=lambda: self._get_config().auto.thinking_timeout_seconds,
                 notify=self._tell,
             )
         )
@@ -698,7 +699,8 @@ class AutoSession:
         auto = self._get_config().auto
         if auto.classifier != "model":
             return DECISION_TIMEOUT_SECONDS
-        return DECISION_TIMEOUT_SECONDS + min(auto.timeout_seconds, MAX_AUTO_MODEL_TIMEOUT_SECONDS)
+        model_seconds = max(auto.timeout_seconds, auto.thinking_timeout_seconds)
+        return DECISION_TIMEOUT_SECONDS + min(model_seconds, MAX_AUTO_MODEL_TIMEOUT_SECONDS)
 
     def put_limits(self, call_id: str) -> None:
         """Give a ``bash`` call that runs with no question in Auto its limits."""

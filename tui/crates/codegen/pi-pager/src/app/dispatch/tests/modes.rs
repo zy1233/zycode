@@ -2126,8 +2126,8 @@ fn set_plan_mode_idempotency_uses_pending_over_active() {
 // ── The modes the agent behind the pager honours (`app::agent_modes`) ────────
 //
 // The fixtures above offer every mode (`test_app` turns all three gates on) so the Default tests
-// keep running; the tests below turn gates off: Default as a real launch has it, Plan as
-// `zypi attach` has it, and Auto as it is while its gate is closed by configuration.
+// keep running; the tests below turn gates off: Default as a real launch has it, Plan for an
+// agent that does not honour it, and Auto as it is while its gate is closed by configuration.
 
 /// A freshly built app — what a launch starts from — offers Plan and Auto, and not Default.
 #[test]
@@ -2139,7 +2139,7 @@ fn a_new_app_offers_plan_and_auto_and_not_default() {
     assert!(!app.default_mode_gate, "Default hidden");
 }
 
-/// The test fixture with Plan hidden (`zypi attach`), Default hidden and the Auto gate closed, as it is while `[auto_mode] enabled = false` or the remote kill switch says so.
+/// The test fixture with Plan hidden, Default hidden and the Auto gate closed, as it is while `[auto_mode] enabled = false` or the remote kill switch says so.
 fn app_without_plan() -> AppView {
     let mut app = test_app_with_agent();
     app.plan_mode_gate = false;
@@ -2148,7 +2148,7 @@ fn app_without_plan() -> AppView {
     app
 }
 
-/// The test fixture with the gates of `zypi attach`: Auto offered, Plan and Default hidden.
+/// The test fixture with Auto offered, Plan and Default hidden.
 fn app_as_launched() -> AppView {
     let mut app = app_without_plan();
     app.auto_mode_gate = crate::app::agent_modes::AUTO;

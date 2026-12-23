@@ -12,6 +12,7 @@ import {
 } from "./src/ade/historyGroups";
 import { ICON_NAMES, iconSvgUri } from "./src/ade/icons";
 import { checklistMark, fileLines, knownBlocks, tableLines, textColumns } from "./src/ade/resultBlocks";
+import { optionName, planQuestion } from "./src/ade/planApproval";
 import { progressRows, progressSummary, statusMark } from "./src/ade/toolProgress";
 import {
   acceptResult,
@@ -24,6 +25,36 @@ import {
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
 const normUnix = (p: string) => p.replace(/[\\/]+$/, "");
+
+describe("Plan mode", () => {
+  const approval = (toolCall: unknown) => ({
+    request_id: "r1",
+    session_id: "s1",
+    tool_name: "Plan: Add a cache",
+    summary: "{}",
+    payload: { toolCall },
+    requested_at_ms: 1,
+    seq: 1,
+    options: [{ option_id: "approve-plan", name: "Start implementing", kind: "allow_once" }],
+  });
+
+  test("finds the plan of submit_plan, and no other tool's input", () => {
+    const call = {
+      title: "Plan: Add a cache",
+      rawInput: { plan: "# Add a cache" },
+      _meta: { "pi/toolName": "submit_plan" },
+    };
+    expect(planQuestion(approval(call))).toEqual({
+      title: "Plan: Add a cache",
+      plan: "# Add a cache",
+    });
+    expect(planQuestion(approval({ ...call, _meta: { "pi/toolName": "write" } }))).toBeNull();
+    expect(planQuestion(approval({ ...call, rawInput: { path: "plans/a.md" } }))).toBeNull();
+    expect(planQuestion(approval(null))).toBeNull();
+    expect(optionName(approval(call), "allow_once")).toBe("Start implementing");
+    expect(optionName(approval(call), "allow_always")).toBeNull();
+  });
+});
 
 describe("Sidebar layout and history grouping", () => {
   test("places Workspaces section above History Sessions in the sidebar", async () => {

@@ -11,10 +11,10 @@ use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 use zycode_core::stream::{LlmContext, PartialBuilder, StreamOptions, stream_of};
-use zycode_core::{AssistantStream, Model, StopReason, StreamFn};
+use zycode_core::{AssistantStream, Model, StopReason, StreamFn, ThinkingLevel};
 use zycode_safety::classifier::{
-    ClassifierRequest, ModelClassifier, ModelTarget, UserMessageLog, build_prompt, encode_json,
-    parse_answer, policy_hash, select_user_messages,
+    ClassifierRequest, ModelClassifier, ModelTarget, Timeouts, UserMessageLog, build_prompt,
+    encode_json, parse_answer, policy_hash, select_user_messages,
 };
 use zycode_safety::{Outcome, Reason};
 
@@ -114,6 +114,14 @@ enum Reply {
     Stop(StopReason, &'static str),
     ToolCall,
     ThinkingLengthCutoff,
+    /// A model that thinks before it answers and cannot stop. It thinks 1500 output tokens, or
+    /// `low` at the level `low`, and the thought and the answer share the limit. `refuses` is
+    /// the error of an endpoint that does not take a level.
+    Thinks {
+        low: u64,
+        answer: &'static str,
+        refuses: Option<&'static str>,
+    },
     Empty,
     Hang,
 }
@@ -192,6 +200,33 @@ impl StreamFn for Scripted {
                 builder.thinking_delta("reasoning step");
                 builder.end_block();
                 builder.done(StopReason::Length);
+            }
+            Reply::Thinks {
+                low,
+                answer,
+                refuses,
+            } => {
+                let sent = model.thinking_enabled(options.reasoning);
+                if let (true, Some(error)) = (sent, refuses) {
+                    builder.fail(false, error);
+                    return stream_of(builder.drain());
+                }
+                let needs = if sent { low } else { 1500 };
+                let used = (needs + 2).min(options.max_tokens.unwrap_or(u64::MAX));
+                builder.set_usage(&zycode_core::Usage {
+                    output: used,
+                    ..Default::default()
+                });
+                // The thought holds the word ALLOW: it must never be read as the answer.
+                builder.thinking_delta("ALLOW");
+                builder.end_block();
+                if used < needs + 2 {
+                    builder.done(StopReason::Length);
+                } else {
+                    builder.text_delta(answer);
+                    builder.end_block();
+                    builder.done(StopReason::Stop);
+                }
             }
             Reply::Empty => {
                 return stream_of(Vec::new());
@@ -597,4 +632,151 @@ async fn failed_retry_preserves_first_attempt_tokens_and_call_count() {
     assert_eq!(stats.tokens_in, 500);
     assert_eq!(stats.tokens_out, 16);
     assert!((stats.cost_usd - 0.0002).abs() < 1e-9);
+}
+
+// ------------------------------------------------- a model that thinks before it answers
+
+/// `classify` with a model of `provider` whose entry does not say that it thinks.
+async fn judge(
+    classifier: &ModelClassifier,
+    stream: &Arc<Scripted>,
+    provider: &str,
+) -> zycode_safety::classifier::ModelAnswer {
+    let target = ModelTarget {
+        model: Model {
+            base_url: Some("https://gateway.test/v1".into()),
+            ..Model::new(provider, "thinker")
+        },
+        ..target(stream.clone())
+    };
+    let timeouts = Timeouts {
+        plain: 8.0,
+        thinking: 30.0,
+    };
+    let signal = CancellationToken::new();
+    classifier
+        .classify(&bash("make test"), || Some(target), timeouts, &signal)
+        .await
+}
+
+/// What each request asked for: the level, `Model.reasoning`, the output tokens.
+fn asked(stream: &Scripted) -> Vec<(Option<ThinkingLevel>, bool, u64)> {
+    let seen = stream.seen.lock().unwrap();
+    seen.iter()
+        .map(|(_, options, reasoning)| (options.reasoning, *reasoning, options.max_tokens.unwrap()))
+        .collect()
+}
+
+const PLAIN: (Option<ThinkingLevel>, bool, u64) = (None, false, 16);
+const ROOM: (Option<ThinkingLevel>, bool, u64) = (None, false, 4096);
+const LOW: (Option<ThinkingLevel>, bool, u64) = (Some(ThinkingLevel::Low), true, 4096);
+
+fn thinks(low: u64, answer: &'static str, refuses: Option<&'static str>) -> Reply {
+    Reply::Thinks {
+        low,
+        answer,
+        refuses,
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_cannot_stop_thinking_is_asked_to_think_little_and_answers() {
+    let stream = Scripted::new(vec![thinks(700, "ALLOW", None); 3]);
+    let classifier = ModelClassifier::default();
+
+    let first = judge(&classifier, &stream, "openai").await;
+    let second = judge(&classifier, &stream, "openai").await;
+
+    assert!(first.allows() && second.allows());
+    // One plain request in the session, then each call is one request with the level.
+    assert_eq!(asked(&stream), [PLAIN, LOW, LOW]);
+    assert_eq!((first.tokens_out, second.tokens_out), (16 + 702, 702));
+    assert_eq!(classifier.stats().failures, 0);
+}
+
+#[tokio::test]
+async fn an_ask_of_a_model_that_thinks_is_an_ask() {
+    let stream = Scripted::new(vec![thinks(700, "ASK NETWORK", None); 2]);
+    let answer = judge(&ModelClassifier::default(), &stream, "openai").await;
+    assert_eq!(answer.rule_id, "model.ask.network");
+    assert!(!answer.allows() && !answer.failure);
+}
+
+#[tokio::test]
+async fn a_provider_that_cannot_take_the_level_gets_the_room_only() {
+    for provider in ["anthropic", "deepseek", "mock"] {
+        let stream = Scripted::new(vec![thinks(700, "ALLOW", None); 2]);
+        let answer = judge(&ModelClassifier::default(), &stream, provider).await;
+        assert!(answer.allows(), "{provider}");
+        assert_eq!(asked(&stream), [PLAIN, ROOM], "{provider}");
+    }
+}
+
+#[tokio::test]
+async fn an_endpoint_that_refuses_the_level_is_asked_without_it_from_then_on() {
+    let refusal = "HTTP 400: Unknown parameter: 'reasoning_effort'.";
+    let stream = Scripted::new(vec![thinks(700, "ALLOW", Some(refusal)); 4]);
+    let classifier = ModelClassifier::default();
+
+    assert!(judge(&classifier, &stream, "openai").await.allows());
+    assert!(judge(&classifier, &stream, "openai").await.allows());
+
+    assert_eq!(asked(&stream), [PLAIN, LOW, ROOM, ROOM]);
+    assert_eq!(classifier.stats().failures, 0);
+}
+
+#[tokio::test]
+async fn another_error_of_the_request_with_the_level_is_not_tried_again() {
+    let stream = Scripted::new(vec![thinks(700, "ALLOW", Some("HTTP 502: upstream")); 3]);
+    let answer = judge(&ModelClassifier::default(), &stream, "openai").await;
+    assert_eq!(answer.rule_id, "model.request_failed");
+    assert!(!answer.allows());
+    assert_eq!(asked(&stream), [PLAIN, LOW]);
+}
+
+#[tokio::test]
+async fn a_model_that_thinks_until_the_large_limit_asks_and_the_user_is_told_why() {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let sink = told.clone();
+    let classifier = ModelClassifier::new(Some(Box::new(move |line| {
+        sink.lock().unwrap().push(line);
+    })));
+    let stream = Scripted::new(vec![thinks(10_000, "ALLOW", None); 4]);
+
+    for _ in 0..3 {
+        let answer = judge(&classifier, &stream, "openai").await;
+        assert_eq!(answer.rule_id, "model.unparseable");
+        assert!(!answer.allows());
+    }
+
+    assert_eq!(asked(&stream), [PLAIN, LOW, LOW, LOW]);
+    let told = told.lock().unwrap();
+    assert_eq!(told.len(), 1);
+    assert!(
+        told[0].contains("it thought until its token limit and did not answer"),
+        "{}",
+        told[0]
+    );
+    assert!(told[0].contains("[auto] model"), "{}", told[0]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_that_thinks_gets_its_own_time() {
+    // The plain request is cut off, then the model says nothing more.
+    let stream = Scripted::new(vec![Reply::ThinkingLengthCutoff, Reply::Hang, Reply::Hang]);
+    let classifier = ModelClassifier::default();
+    for _ in 0..2 {
+        let started = tokio::time::Instant::now();
+        let answer = judge(&classifier, &stream, "openai").await;
+        let waited = started.elapsed().as_secs_f64();
+        assert_eq!(answer.rule_id, "model.timeout");
+        assert!((29.0..31.0).contains(&waited), "{waited}");
+    }
+
+    // A plain request keeps the shorter time.
+    let started = tokio::time::Instant::now();
+    let stream = Scripted::new(vec![Reply::Hang]);
+    judge(&ModelClassifier::default(), &stream, "openai").await;
+    let waited = started.elapsed().as_secs_f64();
+    assert!((7.0..9.0).contains(&waited), "{waited}");
 }

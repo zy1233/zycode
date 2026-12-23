@@ -10,8 +10,8 @@ use zycode_client::ZycodeClient;
 use zycode_daemon::engine::{Engine, PythonWorkerConfig};
 use zycode_daemon::{DaemonConfig, DaemonServer};
 use zycode_protocol::{
-    AttachRequest, BtwRequest, CreateSessionRequest, LoadSessionRequest, SessionEventKind,
-    SteerRequest,
+    ApprovalRespondRequest, AttachRequest, BtwRequest, CreateSessionRequest, LoadSessionRequest,
+    PendingApproval, SessionEventKind, SteerRequest,
 };
 
 /// `pi-rust` of this build, as `cargo build` gives its path. The test does not derive the path
@@ -263,4 +263,174 @@ async fn the_daemon_drives_pi_rust_and_pi_python_continues_the_chat() {
 
     drop(client);
     server.shutdown().await;
+}
+
+const PLAN: &str = "# Add a cache\n\n1. Read `store.rs`.";
+
+/// A daemon whose agents call `submit_plan` in each turn that has no tool result yet.
+async fn planning_daemon(home: &Path, engine: Engine) -> DaemonServer {
+    let call = serde_json::json!({"name": "submit_plan", "arguments": {"plan": PLAN}});
+    let env = |mut env: Vec<(String, String)>| {
+        env.push(("PI_TEST_TOOL_CALL".to_owned(), call.to_string()));
+        env.push(("PI_TEST_PERMISSION".to_owned(), "ask".to_owned()));
+        env
+    };
+    let tool_agent = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/pi-agent-cli/tests/_tool_agent.py");
+    DaemonServer::start(DaemonConfig {
+        home: Some(home.to_path_buf()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: false,
+        default_engine: engine,
+        python_worker: PythonWorkerConfig {
+            program: venv_python()
+                .unwrap_or_else(|| "no-python-for-this-test".into())
+                .to_string_lossy()
+                .into_owned(),
+            args: vec![tool_agent.to_string_lossy().into_owned()],
+            extra_env: env(mock_env()),
+        },
+        rust_worker: PythonWorkerConfig {
+            program: pi_rust().to_string_lossy().into_owned(),
+            args: Vec::new(),
+            extra_env: env(mock_env()),
+        },
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon")
+}
+
+async fn mode_of(client: &ZycodeClient, session_id: &str) -> String {
+    let sessions = client.list_sessions().await.expect("sessions");
+    let meta = sessions.iter().find(|m| m.session_id == session_id);
+    meta.expect("the session is open").permission_mode.clone()
+}
+
+/// Plan mode through the daemon: on, the permission mode under it, the approval of the plan, a
+/// session that was planning and is opened again, and a session of a remote client.
+async fn plan_mode_through_the_daemon(engine: Engine) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let work = tmp.path().join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let request = |mode: &str| CreateSessionRequest {
+        cwd: work.to_string_lossy().into_owned(),
+        permission_mode: Some(mode.to_owned()),
+        ..Default::default()
+    };
+
+    let server = planning_daemon(&home, engine).await;
+    let client = ZycodeClient::connect_home(&home, "e2e-plan").await;
+    let client = std::sync::Arc::new(client.unwrap());
+    let id = client
+        .create_session(request("ask"))
+        .await
+        .expect("create a session")
+        .session_id;
+    let (_, mut rx) = client
+        .attach(AttachRequest {
+            session_id: id.clone(),
+            last_epoch: None,
+            after_seq: None,
+        })
+        .await
+        .expect("attach");
+
+    // On; `auto` under it; off gives `auto`; on again.
+    let plan = client.set_permission_mode(&id, "plan").await;
+    assert_eq!(plan.expect("plan"), "plan");
+    let under = client.change_permission_mode(&id, "auto", true).await;
+    assert_eq!(under.expect("auto under Plan mode"), "plan");
+    assert_eq!(mode_of(&client, &id).await, "plan");
+    client
+        .set_permission_mode(&id, "default")
+        .await
+        .expect("leave Plan mode");
+    // The change under Plan mode is a notification with no answer: `pi-python` can end it after
+    // the next request, and then tells the mode again.
+    let changed = tokio::time::timeout(Duration::from_secs(20), async {
+        while mode_of(&client, &id).await != "auto" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+    changed.await.expect("the mode under Plan mode is back");
+    client.set_permission_mode(&id, "plan").await.unwrap();
+
+    // The plan is a permission question with the whole text, and the yes gives `auto` back.
+    let turn = {
+        let (client, id) = (client.clone(), id.clone());
+        tokio::spawn(async move { client.prompt(&id, "add a cache").await })
+    };
+    let asked: PendingApproval = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            let env = rx.recv().await.expect("the events go on");
+            if let SessionEventKind::ApprovalRequested { approval } = env.event {
+                break approval;
+            }
+        }
+    })
+    .await
+    .expect("a question for the plan");
+    let call = &asked.payload["toolCall"];
+    assert_eq!(call["_meta"]["pi/toolName"], "submit_plan", "{call}");
+    assert_eq!(call["rawInput"]["plan"], PLAN);
+    let kinds: Vec<_> = asked.options.iter().map(|o| o.kind.as_str()).collect();
+    assert_eq!(kinds, ["allow_once", "reject_once"]);
+    let answer = ApprovalRespondRequest {
+        session_id: id.clone(),
+        request_id: asked.request_id.clone(),
+        decision: "allow_once".to_owned(),
+    };
+    assert!(client.respond_approval(answer).await.unwrap().claimed);
+    assert_eq!(turn.await.unwrap().expect("the turn ends"), "end_turn");
+    assert_eq!(mode_of(&client, &id).await, "auto");
+
+    // A session of a remote client has no Plan mode.
+    let remote = server
+        .state()
+        .create_session_for(request("ask"), true)
+        .await
+        .expect("a session of a remote client")
+        .session_id;
+    assert!(client.set_permission_mode(&remote, "plan").await.is_err());
+    assert_eq!(mode_of(&client, &remote).await, "ask");
+
+    // Opened again, the session goes on planning, also when the caller asks for a mode.
+    client.set_permission_mode(&id, "plan").await.unwrap();
+    drop(client);
+    server.shutdown().await;
+    let server = planning_daemon(&home, engine).await;
+    let client = ZycodeClient::connect_home(&home, "e2e-plan-2")
+        .await
+        .unwrap();
+    client
+        .load_session(LoadSessionRequest {
+            session_id: id.clone(),
+            cwd: Some(work.to_string_lossy().into_owned()),
+            permission_mode: Some("ask".to_owned()),
+            engine: None,
+        })
+        .await
+        .expect("load");
+    assert_eq!(mode_of(&client, &id).await, "plan");
+    let left = client.set_permission_mode(&id, "default").await;
+    assert_eq!(left.expect("leave Plan mode"), "ask");
+    drop(client);
+    server.shutdown().await;
+}
+
+#[tokio::test]
+async fn plan_mode_of_pi_rust() {
+    plan_mode_through_the_daemon(Engine::Rust).await;
+}
+
+#[tokio::test]
+async fn plan_mode_of_pi_python() {
+    if venv_python().is_none() {
+        eprintln!("no Python agent: Plan mode of pi-python is not tested");
+        return;
+    }
+    plan_mode_through_the_daemon(Engine::Python).await;
 }

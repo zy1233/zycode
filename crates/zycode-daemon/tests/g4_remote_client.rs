@@ -8,7 +8,8 @@
 //!    unless `[daemon] remote_always_approve = true` in the daemon's `agent.toml` (the user,
 //!    2026-12-10).
 //! 3. A remote client cannot choose an `allow_always` option; it can allow once.
-//! 4. Methods outside the remote list are refused; a remote connection stays remote.
+//! 4. A remote client cannot turn on Plan mode, and a session that it opens has none.
+//! 5. Methods outside the remote list are refused; a remote connection stays remote.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -335,6 +336,28 @@ async fn g4_remote_client_cannot_turn_on_always_approve_unless_the_daemon_allows
             )
             .await,
     );
+    d.server.shutdown().await;
+}
+
+/// Plan mode (`docs/specs/2026-12-23-plan-mode.md`): a remote client does not turn it on. The
+/// owner can, in a session that the chat uses too.
+#[tokio::test]
+async fn g4_remote_client_cannot_turn_on_plan_mode() {
+    let d = Daemon::start().await;
+    let mut local = d.client(None).await;
+    let mut remote = d.client(Some("remote")).await;
+    let sid = d.session("planning").await;
+    let set = "zycode/session/set_permission_mode";
+    let plan = json!({"session_id": sid, "mode": "plan"});
+    assert_forbidden(remote.call(set, plan.clone()).await);
+    let create = json!({"cwd": d.project, "engine": "mock", "permission_mode": "Plan"});
+    assert_forbidden(remote.call("zycode/session/create", create).await);
+
+    local.call(set, plan).await.expect("the owner may");
+    // The mode under Plan mode, and Plan mode stays.
+    let under = json!({"session_id": sid, "mode": "auto", "keep_plan": true});
+    let changed = local.call(set, under).await.expect("a change under it");
+    assert_eq!(changed["mode"], json!("plan"));
     d.server.shutdown().await;
 }
 

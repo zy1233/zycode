@@ -279,6 +279,31 @@ async def test_a_mode_flip_in_a_turn_that_cannot_be_undone_stops_the_turn(
     assert not (project / "flipped.txt").exists()
 
 
+async def test_plan_mode_that_the_owner_turned_on_elsewhere_stays(
+    home: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The chat and a terminal can have the same session. Plan mode is stricter than each mode of
+    the chat, so the chat does not put the session back; the mode after it is checked."""
+    asked: list[str] = []
+
+    async def set_mode(self, session_id: str, mode: str) -> None:
+        asked.append(mode)
+
+    config = make_config(home, project)
+    async with running_gateway(config, command=mock_agent_command(), agent_env=MOCK) as (
+        gateway,
+        platform,
+    ):
+        await platform.say("hello")
+        await platform.wait_for(lambda: finished_turn(platform) is not None, 120)
+        (runner,) = gateway.runners.values()
+        monkeypatch.setattr(AgentProcess, "set_mode", set_mode)
+        for mode, wanted in (("plan", []), ("auto", ["ask"])):
+            update = SimpleNamespace(session_update="current_mode_update", current_mode_id=mode)
+            await runner.on_update(update)
+            assert asked == wanted
+
+
 async def test_strangers_are_not_heard_and_pairing_works(home: Path, project: Path):
     config = make_config(home, project)
     async with running_gateway(

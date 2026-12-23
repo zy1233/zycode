@@ -88,7 +88,7 @@ Website: [zycode.dev](https://zycode.dev) ([中文](https://zycode.dev/zh/))
   - **`ask` (default):** asks before any tool call unless the tool declares itself harmless (`ToolAnnotations`: `readOnlyHint`, or neither destructive nor open-world). Undeclared tools always ask.
   - **`auto`:** runs read-only and clearly in-scope calls by rules and checks undecided `bash` calls with a model step (fails closed to `ask`; `[auto] classifier = "rules"` disables the model step).
   - **`always-approve`:** runs tool calls without prompting (also used by headless `-p` runs).
-  - **Plan mode (`plan`)** is on top of these three: the agent reads and plans, and it writes no code until you approve the plan. Turn it on with `Shift+Tab` in `zypi`, the mode menu in VS Code, or `/plan`; the agent can turn it on by itself for a large change. It is not a sandbox: a shell command that you allow can still write files. See [`docs/specs/2026-12-23-plan-mode.md`](docs/specs/2026-12-23-plan-mode.md).
+  - **Plan mode (`plan`)** is on top of these three: the agent reads and plans, and it writes no code until you approve the plan. Turn it on with `Shift+Tab` in `zypi`, the mode menu in VS Code or the desktop app, or `/plan`; the agent can turn it on by itself for a large change. It is not a sandbox: a shell command that you allow can still write files. See [`docs/specs/2026-12-23-plan-mode.md`](docs/specs/2026-12-23-plan-mode.md).
   - **Auto is not a sandbox.** Auto guards what a call writes or runs; it does not guard what a call reads or sends (`read`, `grep`, `find`, `ls`, `fetch_url`, `web_search`, and recursive reads in `bash` run without asking). Use a sandbox (`zypi --sandbox`, a container, or a VM) if you need an isolation boundary.
 - **Project trust**
   - Project-supplied extensions (`<project>/.pi-python/extensions`), saved workflows (`<project>/.pi-python/workflows`), `.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md`, project-relative skills, the `<git_status>` snapshot (which runs `git` in the repository), and `workflow` `isolation` worktrees load only for trusted projects.
@@ -257,6 +257,7 @@ For real-LLM regression tests, the weekly provider matrix, and smoke scripts, se
 | [**ACP CLI package**](packages/pi-agent-cli/README.md) | `pi-agent-cli-lc` entry points, headless flags, config, and setup |
 | [**Core runtime & coding tools**](pi_agent_core/README.md) | `pi-agent-core-lc`: agent loop, LangChain adapter, structured output, guardrails, coding tools, events, pi concept mapping |
 | [**AgentHarness runtime**](packages/pi-agent-harness/README.md) | `pi-agent-harness-lc`: sessions, compaction, custom messages, skills, `LocalExecutionEnv` |
+| [**PDD Kit**](docs/PDD-KIT.md) | Plan, write and prove code with PDD Kit: install, `agent.toml`, Plan mode, reviewer sub-agents, limits |
 | [**DeepSeek Harness guide**](docs/DEEPSEEK-HARNESS.md) | Running zycode in DeepSeek Harness (subagent and community ACP adapter) |
 | [Windows notes](docs/WINDOWS.md) | Windows setup, WSL2 TUI build, spawn/config notes |
 | [Benchmark report](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30-task evaluation & Pi comparison |

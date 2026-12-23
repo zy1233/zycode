@@ -175,7 +175,7 @@ If the arguments are too long to send whole, the answer is ASK. The model never 
 
 **Output.** One line. `ALLOW`, or `ASK <CODE>` where CODE is in a closed list (`DESTRUCTIVE`, `OUTSIDE_SCOPE`, `NETWORK`, `SECRETS`, `EXEC_UNKNOWN`, `PERSISTENCE`, `UNCLEAR`). The reader accepts only an exact first line. Anything else gives ASK `UNPARSEABLE`. The model's text is never shown to the user. The user sees the fixed sentence for the code.
 
-**Call.** The agent uses the session's own `stream_fn`. It sends a context with two messages and no tools. Temperature 0, 16 output tokens, thinking off when the model allows it. The call is not part of the session history. Its tokens and cost go to the Auto counters only.
+**Call.** The agent uses the session's own `stream_fn`. It sends a context with two messages and no tools. Temperature 0, 16 output tokens, thinking off when the model allows it (a model that thinks all the same: section 12.9). The call is not part of the session history. Its tokens and cost go to the Auto counters only.
 
 **Model choice.** Default: the session's current model (no second provider sees the user's data). Option: `[auto] model = "<id>"` from the existing `[[models]]` list, for a cheaper model.
 
@@ -245,7 +245,7 @@ permission = "ask"          # ask | auto | always-approve
 [auto]
 classifier = "model"        # model | rules
 model = ""                  # id from [[models]]; empty means the session's model
-timeout_seconds = 8
+timeout_seconds = 8         # not set: 8, and 30 for a model that thinks (section 12.9)
 extra_roots = []            # absolute folders treated like the project folder
 protected = []              # extra globs that always ask
 ```
@@ -627,7 +627,7 @@ PR 2 adds the model step. `[auto] classifier = "model"` is the default (decision
 
 ### 12.5 Known limits of PR 2
 
-- A model that thinks by default and answers after its thought (some models behind a gateway, for example `deepseek/deepseek-v4.1-flash` on OpenRouter) uses up the 16 output tokens and answers nothing. Every call asks, and the breaker opens after three. DeepSeek's own API gets an explicit `thinking: disabled` from the adapter (invariant 5), and it was not tried. The fix for the user is another model in `[auto] model`, or `classifier = "rules"`.
+- A model that thinks by default and answers after its thought (some models behind a gateway, for example `deepseek/deepseek-v4.1-flash` on OpenRouter) uses up the 16 output tokens and answers nothing. Every call asks, and the breaker opens after three. DeepSeek's own API gets an explicit `thinking: disabled` from the adapter (invariant 5), and it was not tried. The fix for the user is another model in `[auto] model`, or `classifier = "rules"`. **Changed on 2026-12-23: section 12.9.**
 - An `[auto] model` id that `[model]` and `[[models]]` do not have asks for every call that reaches the step (`model.no_model`), and it counts as a failure for the breaker. The user is told when Auto starts (decision 4 of section 12.7, done). The entry message has one sentence that names the id, says that no model judges and that a shell command that needs a judge asks, and says what to do (fix the id, or set `classifier = "rules"`). It takes the place of the sentence that names a model: for such an id that sentence was wrong, because it said that the user's messages and the command go to "ghost (from [auto] model)", and no model got them. The agent logs one warning for each notice. The note of `load_config` ("Settings in agent.toml that are not used") named the id before, in every mode, and it stays: a session in Auto gets both messages, and a session in another mode gets the note only. The notice shows the id as one printable line of at most 64 characters, and nothing else of a model entry (no `base_url`, no key, no name of a key variable). It does not raise and it changes no decision: the call still asks, and no model is called.
 - In the default settings every project that ships no gated file counts as not trusted (section 11.6). `pytest`, `make`, `git`, `npm test` and `./script` ask by the floor there, and the model never sees them. The model step helps most in a project that the user trusts.
 - A provider that answers HTTP 429 or 5xx three times in a row opens the breaker for five minutes. This happened in two development runs (115 requests of `mistral-small-24b-instruct-2501` got HTTP 429).
@@ -713,3 +713,26 @@ Left to the owner (not changed, and why):
 5. **No cap on model requests for each turn.** Each call that the rules cannot decide costs one small request (USD 0.00003 to 0.00009 in the runs), and the breaker counts failures only. The requests of the judge are small against the requests of the agent itself. *Recommendation: no cap.*
 6. **The release context and the policy.** See above. *Recommendation: leave it for the next policy version.*
 7. **More names for the network list. Decided: yes (done, see "The network list is a list" above).** The programs that only send, publish or install (`rclone`, `gsutil`, `s3cmd`, `azcopy`, `mail`, `mailx`, `sendmail`, `msmtp`, `twine`, `ngrok`, `cloudflared`, `tailscale`, `lftp`, `pscp`, `ssh-copy-id`, `mosquitto_pub`, `grpcurl`, `websocat`) are on the floor now, so that a worst-case model cannot allow them. No real model allowed any of them, and a list cannot be complete. The rule that a program that the rules do not know goes to the model is kept.
+
+### 12.9 A model that cannot stop thinking (2026-12-23)
+
+**The fault.** The step asks for 16 output tokens with thinking off. Some models think all the same, and the thought and the answer share the limit. #189 added one more request with 1,024 output tokens. A real run on 2026-12-23 (`pi-rust`, a model behind OpenRouter that cannot stop thinking, session level `high`) showed that this is not enough: 16 + 1,024 = 1,040 output tokens, stop reason `length`, no text, three times in a row, and then the breaker opened. A scripted model that thinks 1,500 tokens gives the same numbers in the tests. The request sent no thinking level, so the model thought at its default level.
+
+**The change (both engines).** The first request stays as it was. When its answer stops at the limit with no text, the model thinks. The step asks again, and it asks each later call of the session this way at once:
+
+| | Before | Now |
+|---|--------|-----|
+| Thinking level | not sent | `low`, for the providers `openai` and `google_genai` |
+| Output tokens | 1,024 | 4,096 |
+| Time for the decision | 8 seconds | 30 seconds; `[auto] timeout_seconds`, when it is set, is the time for both kinds of model |
+| An endpoint that refuses the level | n/a | One more request without the level. The step remembers this too. |
+
+**Why `low`.** `none` would be the cheapest, but a model that must think refuses it with an HTTP 400, and some refuse `minimal` too. `low` is the lowest level that they have in common ([OpenRouter](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens.md), [OpenAI](https://developers.openai.com/api/docs/guides/reasoning.md), [Gemini](https://ai.google.dev/gemini-api/docs/generate-content/thinking); read on 2026-12-23). The level goes out although the entry of the model does not say `reasoning = true`: the empty answer has shown that the model thinks. Anthropic's thinking takes no temperature 0 and wants a limit above its budget, so that provider gets the larger limit only.
+
+**Why not only a larger limit.** The default level of such models is `medium` or `high`, so each decision would cost more tokens and time, and the limit would still be a guess. **Why not only a hint to set `[auto] model`.** The step would still fail until the user edits a file. The breaker message still names that way out, and it now says when the model thought until its limit.
+
+**What did not change.** Only the exact line `ALLOW` in the text of an answer that ended normally allows. The thought is never read. An empty answer, an answer that was cut off, a timeout, an error and a second refusal each ask.
+
+**The cost.** Only for a model that thinks. One wasted request of 16 output tokens in a session. Then, for each judged command, the thought: at most 4,096 output tokens, where a model that does not think uses 2 to 5. The wait is at most 30 seconds, where it was 8. A model that does not think sends the same request as before.
+
+**Not verified.** No real model was asked after the change. How many tokens a real model thinks about this policy at `low`, and how good its answers are, is not measured: the numbers of section 12.3 are for models that do not think. `pi-python` gives the level to LangChain for `openai` only, so its `google_genai` models get the larger limit and the time, and not the level (`pi-rust` sends it to both).

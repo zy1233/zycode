@@ -41,7 +41,7 @@ use zycode_core::stream::ToolSpec;
 use zycode_core::tool::{ToolResult, UpdateSink};
 use zycode_core::{AgentTool, ExecutionMode, ToolAnnotations};
 use zycode_safety::classifier::{
-    ClassifierRequest, MAX_TIMEOUT_SECONDS, ModelClassifier, ModelTarget, UserMessageLog,
+    ClassifierRequest, MAX_TIMEOUT_SECONDS, ModelClassifier, ModelTarget, Timeouts, UserMessageLog,
     policy_hash,
 };
 use zycode_safety::{
@@ -838,7 +838,15 @@ impl AutoSession {
         };
         let answer = self
             .classifier
-            .classify(&request, target, inputs.config.auto.timeout_seconds, signal)
+            .classify(
+                &request,
+                target,
+                Timeouts {
+                    plain: inputs.config.auto.timeout_seconds,
+                    thinking: inputs.config.auto.thinking_timeout_seconds,
+                },
+                signal,
+            )
             .await;
         AutoVerdict {
             outcome: answer.outcome,
@@ -958,7 +966,11 @@ fn decision_budget(config: &AgentConfig) -> f64 {
     if config.auto.classifier != AutoClassifier::Model {
         return DECISION_TIMEOUT_SECONDS;
     }
-    DECISION_TIMEOUT_SECONDS + config.auto.timeout_seconds.min(MAX_TIMEOUT_SECONDS)
+    let model_seconds = config
+        .auto
+        .timeout_seconds
+        .max(config.auto.thinking_timeout_seconds);
+    DECISION_TIMEOUT_SECONDS + model_seconds.min(MAX_TIMEOUT_SECONDS)
 }
 
 /// What is read again before every call. The values of `[auto]` are in it: the agent reads

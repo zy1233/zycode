@@ -121,6 +121,14 @@ impl DaemonApi for Faulty {
         self.inner.set_permission_mode(session_id, mode).await
     }
 
+    async fn set_base_permission_mode(
+        &self,
+        session_id: &str,
+        mode: &str,
+    ) -> Result<String, ClientError> {
+        self.inner.set_base_permission_mode(session_id, mode).await
+    }
+
     async fn set_model(&self, session_id: &str, model: &str) -> Result<String, ClientError> {
         self.inner.set_model(session_id, model).await
     }
@@ -872,6 +880,36 @@ async fn a_daemon_that_starts_again_gets_the_session_again() {
     let answer = h.prompt(&id, "after").await;
     assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
     h.pager.wait_for("text mock-echo: after").await;
+}
+
+/// Shift+Tab to Plan and back: the daemon's session is in Plan mode, a change of the permission
+/// mode under it keeps it, and the pager is told each time.
+#[tokio::test]
+async fn plan_mode_goes_to_the_daemon_and_back() {
+    let mut h = Harness::start().await;
+    let session = h.new_session("plan-1").await;
+    let set = |mode: &'static str| acp::SetSessionModeRequest::new(session.clone(), mode);
+    let mode_of = |list: Vec<SessionMeta>| list[0].permission_mode.clone();
+
+    h.backend.set_session_mode(set("plan")).await.expect("plan");
+    h.pager.wait_for(r#""currentModeId":"plan""#).await;
+    let change = PermissionModeChanged {
+        yolo_mode: false,
+        auto_mode: true,
+        permission_mode: "auto".into(),
+    };
+    h.backend
+        .permission_mode_changed(change)
+        .await
+        .expect("the mode under Plan mode");
+    assert_eq!(mode_of(h.api.live_sessions().await.unwrap()), "plan");
+
+    h.backend
+        .set_session_mode(set("default"))
+        .await
+        .expect("leave Plan mode");
+    h.pager.wait_for(r#""currentModeId":"ask""#).await;
+    assert_eq!(mode_of(h.api.live_sessions().await.unwrap()), "ask");
 }
 
 #[tokio::test]

@@ -951,6 +951,7 @@
     "mode": {
       "ask": "demander",
       "auto": "auto",
+      "plan": "planifier",
       "always-approve": "toujours approuver"
     }
   },

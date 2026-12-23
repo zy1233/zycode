@@ -242,52 +242,159 @@ fn upsert_usage(
     }
 }
 
-fn choose_eviction_index(target: &[SubagentEvent]) -> usize {
+fn is_tool_pair_match(start: &SubagentEvent, end: &SubagentEvent) -> bool {
+    match (&start.kind, &end.kind) {
+        (
+            SubagentEventKind::ToolStart {
+                tool_call_id: s_id, ..
+            },
+            SubagentEventKind::ToolEnd {
+                tool_call_id: e_id, ..
+            },
+        ) => start.actor == end.actor && start.task_id == end.task_id && s_id == e_id,
+        _ => false,
+    }
+}
+
+fn clear_oldest_tool_end_output(target: &mut [SubagentEvent]) -> usize {
+    for ev in target.iter_mut() {
+        if let SubagentEventKind::ToolEnd { output, .. } = &mut ev.kind
+            && !output.is_empty()
+        {
+            let freed = output.len();
+            output.clear();
+            return freed;
+        }
+    }
+    0
+}
+
+fn pair_tool_events(target: &[SubagentEvent]) -> Vec<Option<usize>> {
+    let mut paired_with = vec![None; target.len()];
+    let mut open_starts: Vec<usize> = Vec::new();
+    for (idx, ev) in target.iter().enumerate() {
+        match &ev.kind {
+            SubagentEventKind::ToolStart { .. } => {
+                open_starts.push(idx);
+            }
+            SubagentEventKind::ToolEnd { .. } => {
+                if let Some(pos) = open_starts
+                    .iter()
+                    .rposition(|&start_idx| is_tool_pair_match(&target[start_idx], ev))
+                {
+                    let start_idx = open_starts.remove(pos);
+                    paired_with[idx] = Some(start_idx);
+                    paired_with[start_idx] = Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    paired_with
+}
+
+/// Removes one eviction unit (either a single event or a completed `(ToolStart, ToolEnd)` pair
+/// atomically so completed tools never remain stuck as running/interrupted in UI transcripts).
+/// Returns `(bytes_removed, events_evicted)`.
+fn evict_one_unit(target: &mut Vec<SubagentEvent>, require_non_zero_bytes: bool) -> (usize, u64) {
+    if target.is_empty() {
+        return (0, 0);
+    }
+    let paired_with = pair_tool_events(target);
+
     // Priority order (evict first -> last):
-    // 1. Oldest ToolEnd (large tool outputs are the primary cause of hitting the 256 KB cap).
+    // 1. Oldest completed ToolEnd (together with its paired ToolStart if present).
     // 2. Oldest TextDelta / ThoughtDelta that is NOT the latest delta for its (actor, task_id).
-    // 3. Oldest ToolStart.
+    // 3. Oldest unfinished ToolStart (no ToolEnd in buffer yet).
     // 4. Oldest TextDelta / ThoughtDelta (even if it is the latest for its actor/task).
     // 5. Oldest Usage (cumulative usage lives outside the ring in `usage`).
     // 6. Oldest Status (last resort, preserving notes, task_added, and verifier state).
-    let mut oldest_tool_end: Option<usize> = None;
+    let mut oldest_tool_end: Option<(usize, Option<usize>)> = None;
     let mut oldest_older_delta: Option<usize> = None;
-    let mut oldest_tool_start: Option<usize> = None;
+    let mut oldest_unfinished_tool_start: Option<usize> = None;
     let mut oldest_delta: Option<usize> = None;
     let mut oldest_usage: Option<usize> = None;
+    let mut oldest_status: Option<usize> = None;
 
     let mut seen_latest_delta: Vec<(&str, Option<&str>)> = Vec::new();
     for idx in (0..target.len()).rev() {
         let ev = &target[idx];
+        let unit_bytes = match (&ev.kind, paired_with[idx]) {
+            (SubagentEventKind::ToolEnd { .. }, Some(start_idx)) => {
+                event_text_bytes(ev) + event_text_bytes(&target[start_idx])
+            }
+            _ => event_text_bytes(ev),
+        };
+        let eligible = !require_non_zero_bytes || unit_bytes > 0;
+
         match ev.kind {
             SubagentEventKind::ToolEnd { .. } => {
-                oldest_tool_end = Some(idx);
+                if eligible {
+                    oldest_tool_end = Some((idx, paired_with[idx]));
+                }
             }
             SubagentEventKind::ToolStart { .. } => {
-                oldest_tool_start = Some(idx);
+                if paired_with[idx].is_none() && eligible {
+                    oldest_unfinished_tool_start = Some(idx);
+                }
             }
             SubagentEventKind::TextDelta { .. } | SubagentEventKind::ThoughtDelta { .. } => {
-                oldest_delta = Some(idx);
                 let key = (ev.actor.as_str(), ev.task_id.as_deref());
-                if seen_latest_delta.contains(&key) {
-                    oldest_older_delta = Some(idx);
-                } else {
+                let is_older = seen_latest_delta.contains(&key);
+                if !is_older {
                     seen_latest_delta.push(key);
+                }
+                if eligible {
+                    oldest_delta = Some(idx);
+                    if is_older {
+                        oldest_older_delta = Some(idx);
+                    }
                 }
             }
             SubagentEventKind::Usage { .. } => {
-                oldest_usage = Some(idx);
+                if eligible {
+                    oldest_usage = Some(idx);
+                }
             }
-            SubagentEventKind::Status { .. } => {}
+            SubagentEventKind::Status { .. } => {
+                if eligible {
+                    oldest_status = Some(idx);
+                }
+            }
         }
     }
 
-    oldest_tool_end
-        .or(oldest_older_delta)
-        .or(oldest_tool_start)
+    if let Some((end_idx, start_opt)) = oldest_tool_end {
+        if let Some(start_idx) = start_opt {
+            let (hi, lo) = if end_idx > start_idx {
+                (end_idx, start_idx)
+            } else {
+                (start_idx, end_idx)
+            };
+            let removed_hi = target.remove(hi);
+            let removed_lo = target.remove(lo);
+            return (
+                event_text_bytes(&removed_hi) + event_text_bytes(&removed_lo),
+                2,
+            );
+        }
+        let removed = target.remove(end_idx);
+        return (event_text_bytes(&removed), 1);
+    }
+
+    let single_idx = oldest_older_delta
+        .or(oldest_unfinished_tool_start)
         .or(oldest_delta)
         .or(oldest_usage)
-        .unwrap_or(0)
+        .or(oldest_status);
+
+    match single_idx {
+        Some(idx) => {
+            let removed = target.remove(idx);
+            (event_text_bytes(&removed), 1)
+        }
+        None => (0, 0),
+    }
 }
 
 /// Applies incoming X16 events into `target`, maintaining cumulative per-`(actor, task_id)` usage
@@ -298,7 +405,9 @@ fn choose_eviction_index(target: &[SubagentEvent]) -> usize {
 /// - Coalesces adjacent `text_delta` / `thought_delta` events per `(actor, task_id)` even when
 ///   other actors interleave, keeping `seq` fixed at the first merged chunk and advancing `end_seq`.
 /// - Replaces an actor/task's existing `usage` event in `target` instead of filling the ring.
-/// - Evicts `tool_end` outputs, older deltas, `tool_start`, and `usage` before `status` events (N1).
+/// - Preserves tool pairing on eviction (N3) and keeps `status` events ahead of tool outputs (N1):
+///   count overflows evict completed `(tool_start, tool_end)` pairs together; byte overflows clear
+///   oldest `tool_end.output` payloads first before falling back to event eviction.
 pub fn apply_subagent_events(
     target: &mut Vec<SubagentEvent>,
     usage: &mut Vec<SubagentUsageEntry>,
@@ -436,16 +545,28 @@ pub fn apply_subagent_events(
     }
 
     while target.len() > MAX_SUBAGENT_EVENTS_PER_CALL {
-        let idx = choose_eviction_index(target);
-        target.remove(idx);
-        *dropped = dropped.saturating_add(1);
+        let (_, evicted) = evict_one_unit(target, false);
+        if evicted == 0 {
+            break;
+        }
+        *dropped = dropped.saturating_add(evicted);
     }
     let mut total_bytes: usize = target.iter().map(event_text_bytes).sum();
-    while total_bytes > MAX_SUBAGENT_TRANSCRIPT_BYTES && target.len() > 1 {
-        let idx = choose_eviction_index(target);
-        let removed = target.remove(idx);
-        total_bytes = total_bytes.saturating_sub(event_text_bytes(&removed));
+    while total_bytes > MAX_SUBAGENT_TRANSCRIPT_BYTES {
+        let freed = clear_oldest_tool_end_output(target);
+        if freed == 0 {
+            break;
+        }
+        total_bytes = total_bytes.saturating_sub(freed);
         *dropped = dropped.saturating_add(1);
+    }
+    while total_bytes > MAX_SUBAGENT_TRANSCRIPT_BYTES && target.len() > 1 {
+        let (freed, evicted) = evict_one_unit(target, true);
+        if evicted == 0 || freed == 0 {
+            break;
+        }
+        total_bytes = total_bytes.saturating_sub(freed);
+        *dropped = dropped.saturating_add(evicted);
     }
 }
 
@@ -793,6 +914,281 @@ mod tests {
             matches!(
                 &e.kind,
                 SubagentEventKind::TextDelta { text } if text == "still writing answer"
+            )
+        }));
+    }
+
+    #[test]
+    fn long_tool_outputs_keep_tool_end_paired_and_clear_oldest_outputs() {
+        let mut target = Vec::new();
+        let mut usage = Vec::new();
+        let mut dropped = 0u64;
+        let big_output = "z".repeat(MAX_SUBAGENT_EVENT_TEXT_BYTES);
+
+        let mut batch = vec![
+            SubagentEvent {
+                seq: 1,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::Status {
+                    state: "note".into(),
+                    detail: Some("important decision".into()),
+                },
+            },
+            SubagentEvent {
+                seq: 2,
+                end_seq: None,
+                actor: "verifier".into(),
+                task_id: None,
+                kind: SubagentEventKind::Status {
+                    state: "verifier_start".into(),
+                    detail: Some("round 1".into()),
+                },
+            },
+        ];
+        let mut seq = 3u64;
+        for idx in 0..100 {
+            batch.push(SubagentEvent {
+                seq,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::ToolStart {
+                    tool_call_id: format!("c{idx}"),
+                    tool_name: "read".into(),
+                    summary: format!("file_{idx}"),
+                },
+            });
+            seq += 1;
+            batch.push(SubagentEvent {
+                seq,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::ToolEnd {
+                    tool_call_id: format!("c{idx}"),
+                    tool_name: "read".into(),
+                    is_error: false,
+                    output: big_output.clone(),
+                },
+            });
+            seq += 1;
+        }
+
+        apply_subagent_events(&mut target, &mut usage, &mut dropped, &batch);
+        let total: usize = target.iter().map(event_text_bytes).sum();
+        assert!(
+            total <= MAX_SUBAGENT_TRANSCRIPT_BYTES,
+            "total bytes {total} exceeded limit {MAX_SUBAGENT_TRANSCRIPT_BYTES}"
+        );
+        assert!(
+            dropped > 0,
+            "expected dropped counter > 0 when stripping outputs"
+        );
+
+        let starts: Vec<_> = target
+            .iter()
+            .filter_map(|e| match &e.kind {
+                SubagentEventKind::ToolStart { tool_call_id, .. } => {
+                    Some((e.actor.as_str(), tool_call_id.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        let ends: Vec<_> = target
+            .iter()
+            .filter_map(|e| match &e.kind {
+                SubagentEventKind::ToolEnd { tool_call_id, .. } => {
+                    Some((e.actor.as_str(), tool_call_id.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(starts.len(), 100, "all completed ToolStarts should remain");
+        assert_eq!(
+            ends.len(),
+            100,
+            "all completed ToolEnds should remain paired"
+        );
+        for pair in &starts {
+            assert!(
+                ends.contains(pair),
+                "completed tool {:?} lost its ToolEnd",
+                pair
+            );
+        }
+
+        let oldest_end = target.iter().find_map(|e| match &e.kind {
+            SubagentEventKind::ToolEnd {
+                tool_call_id,
+                output,
+                ..
+            } if tool_call_id == "c0" => Some(output.as_str()),
+            _ => None,
+        });
+        assert_eq!(
+            oldest_end,
+            Some(""),
+            "oldest ToolEnd output should be cleared"
+        );
+
+        let newest_end = target.iter().find_map(|e| match &e.kind {
+            SubagentEventKind::ToolEnd {
+                tool_call_id,
+                output,
+                ..
+            } if tool_call_id == "c99" => Some(output.as_str()),
+            _ => None,
+        });
+        assert!(
+            newest_end.is_some_and(|out| !out.is_empty()),
+            "newest ToolEnd output should be retained"
+        );
+        assert!(target.iter().any(|e| {
+            matches!(
+                &e.kind,
+                SubagentEventKind::Status { state, .. } if state == "note"
+            )
+        }));
+        assert!(target.iter().any(|e| {
+            matches!(
+                &e.kind,
+                SubagentEventKind::Status { state, .. } if state == "verifier_start"
+            )
+        }));
+    }
+
+    #[test]
+    fn short_tool_flood_evicts_tool_start_and_end_pairs_together() {
+        let mut target = Vec::new();
+        let mut usage = Vec::new();
+        let mut dropped = 0u64;
+
+        let mut batch = vec![
+            SubagentEvent {
+                seq: 1,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::Status {
+                    state: "note".into(),
+                    detail: Some("important decision".into()),
+                },
+            },
+            SubagentEvent {
+                seq: 2,
+                end_seq: None,
+                actor: "verifier".into(),
+                task_id: None,
+                kind: SubagentEventKind::Status {
+                    state: "verifier_start".into(),
+                    detail: Some("round 1".into()),
+                },
+            },
+        ];
+        let mut seq = 3u64;
+        for idx in 0..400 {
+            batch.push(SubagentEvent {
+                seq,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::ToolStart {
+                    tool_call_id: format!("c{idx}"),
+                    tool_name: "grep".into(),
+                    summary: format!("q{idx}"),
+                },
+            });
+            seq += 1;
+            batch.push(SubagentEvent {
+                seq,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::ToolEnd {
+                    tool_call_id: format!("c{idx}"),
+                    tool_name: "grep".into(),
+                    is_error: false,
+                    output: "ok".into(),
+                },
+            });
+            seq += 1;
+        }
+        batch.push(SubagentEvent {
+            seq,
+            end_seq: None,
+            actor: "w1".into(),
+            task_id: Some("t1".into()),
+            kind: SubagentEventKind::ToolStart {
+                tool_call_id: "c_running".into(),
+                tool_name: "bash".into(),
+                summary: "running check".into(),
+            },
+        });
+
+        apply_subagent_events(&mut target, &mut usage, &mut dropped, &batch);
+        assert!(
+            target.len() <= MAX_SUBAGENT_EVENTS_PER_CALL,
+            "target len {} exceeded limit {MAX_SUBAGENT_EVENTS_PER_CALL}",
+            target.len()
+        );
+        assert!(
+            dropped > 0,
+            "expected dropped counter > 0 after count eviction"
+        );
+
+        let starts: Vec<_> = target
+            .iter()
+            .filter_map(|e| match &e.kind {
+                SubagentEventKind::ToolStart { tool_call_id, .. } => {
+                    Some((e.actor.as_str(), tool_call_id.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        let ends: Vec<_> = target
+            .iter()
+            .filter_map(|e| match &e.kind {
+                SubagentEventKind::ToolEnd { tool_call_id, .. } => {
+                    Some((e.actor.as_str(), tool_call_id.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+
+        assert!(
+            starts.contains(&("w1", "c_running")),
+            "active running ToolStart should survive"
+        );
+        assert!(
+            ends.contains(&("w1", "c399")) && starts.contains(&("w1", "c399")),
+            "latest completed tool pair c399 should survive"
+        );
+        for &(actor, id) in &starts {
+            if id != "c_running" {
+                assert!(
+                    ends.contains(&(actor, id)),
+                    "completed ToolStart ({actor}, {id}) missing paired ToolEnd"
+                );
+            }
+        }
+        for &(actor, id) in &ends {
+            assert!(
+                starts.contains(&(actor, id)),
+                "orphaned ToolEnd ({actor}, {id}) missing paired ToolStart"
+            );
+        }
+        assert!(target.iter().any(|e| {
+            matches!(
+                &e.kind,
+                SubagentEventKind::Status { state, .. } if state == "note"
+            )
+        }));
+        assert!(target.iter().any(|e| {
+            matches!(
+                &e.kind,
+                SubagentEventKind::Status { state, .. } if state == "verifier_start"
             )
         }));
     }

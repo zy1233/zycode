@@ -259,6 +259,7 @@ cd vscode && npm run check
 | [**ACP CLI 包文档**](packages/pi-agent-cli/README.md) | `pi-agent-cli-lc` 入口、无界面参数、配置与向导 |
 | [**核心运行时与编程工具**](pi_agent_core/README.md) | `pi-agent-core-lc`：Agent Loop、LangChain 适配、结构化输出、护栏、编程工具、事件契约与 pi 概念映射 |
 | [**AgentHarness 运行时**](packages/pi-agent-harness/README.md) | `pi-agent-harness-lc`：会话树、上下文压缩、自定义消息、技能模板与 `LocalExecutionEnv` |
+| [**PDD Kit**](docs/PDD-KIT.md)（英文） | 用 PDD Kit 计划、编写并证明代码：安装、`agent.toml`、Plan 模式、审阅子代理、限制 |
 | [**DeepSeek Harness 集成指南**](docs/DEEPSEEK-HARNESS.md) | 在 DeepSeek Harness 中运行 zycode（子智能体与社区 ACP 适配器） |
 | [Windows 使用说明](docs/WINDOWS.md) | Windows 配置、WSL2 下 TUI 构建与启动说明 |
 | [基准评估报告](docs/benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30 任务评测与 Pi 对比 |

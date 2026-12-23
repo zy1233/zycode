@@ -200,7 +200,7 @@ fn is_always_approve(mode: Option<&str>) -> bool {
 /// may: not call a method outside [`REMOTE_CLIENT_METHODS`]; not answer a project-trust
 /// question at all; not choose an `allow_always` option; not put a session in
 /// `always-approve` unless `[daemon] remote_always_approve = true` in the daemon's own
-/// `agent.toml` (the user, 2026-12-10).
+/// `agent.toml` (the user, 2026-12-10); not turn on Plan mode (`docs/specs/2026-12-23-plan-mode.md`).
 async fn check_remote_client(req: &RpcRequest, state: &Arc<DaemonState>) -> Result<(), RpcError> {
     if !REMOTE_CLIENT_METHODS.contains(&req.method.as_str()) {
         return Err(RpcError::remote_client_forbidden(format!(
@@ -219,6 +219,11 @@ async fn check_remote_client(req: &RpcRequest, state: &Arc<DaemonState>) -> Resu
         return Err(RpcError::remote_client_forbidden(
             "a remote client may not turn on always-approve \
              (the daemon's [daemon] remote_always_approve is off)",
+        ));
+    }
+    if mode.is_some_and(|m| m.trim().eq_ignore_ascii_case(crate::engine::PLAN_MODE)) {
+        return Err(RpcError::remote_client_forbidden(
+            "a remote client may not turn on Plan mode",
         ));
     }
     if req.method == methods::APPROVAL_RESPOND {
@@ -779,7 +784,9 @@ async fn dispatch_authenticated(
 
         methods::SESSION_CREATE => {
             let parsed: CreateSessionRequest = parse_params(req.params)?;
-            let created: CreateSessionResponse = state.create_session(parsed).await?;
+            // Not in the call: the lock of the connection would stay taken while the agent starts.
+            let remote = conn.lock().await.remote;
+            let created: CreateSessionResponse = state.create_session_for(parsed, remote).await?;
             Ok(serde_json::to_value(created).unwrap())
         }
 
@@ -797,7 +804,8 @@ async fn dispatch_authenticated(
 
         methods::SESSION_LOAD => {
             let parsed: zycode_protocol::LoadSessionRequest = parse_params(req.params)?;
-            let loaded = state.load_session(parsed).await?;
+            let remote = conn.lock().await.remote;
+            let loaded = state.load_session_for(parsed, remote).await?;
             Ok(serde_json::to_value(loaded).unwrap())
         }
 
@@ -887,7 +895,11 @@ async fn dispatch_authenticated(
         methods::SESSION_SET_PERMISSION_MODE => {
             let session_id = req_string(&req.params, "session_id")?;
             let mode = req_string(&req.params, "mode")?;
-            let applied = state.set_permission_mode(&session_id, mode).await?;
+            // Optional: change the mode under Plan mode and stay in Plan mode.
+            let keep_plan = req.params.get("keep_plan").and_then(Value::as_bool) == Some(true);
+            let applied = state
+                .change_permission_mode(&session_id, mode, keep_plan)
+                .await?;
             Ok(json!({ "session_id": session_id, "mode": applied }))
         }
 
