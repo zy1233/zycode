@@ -54,6 +54,70 @@ pub struct PlanComment {
     pub text: String,
 }
 
+/// The agent's question about the plan of `submit_plan` (`session/request_permission`, tool name
+/// in `_meta["pi/toolName"]`): the options of the question and the channel for the answer.
+pub struct PlanPermission {
+    response_tx: tokio::sync::oneshot::Sender<AcpResult<acp::RequestPermissionResponse>>,
+    /// The one `allow_once` option. Its name says what a yes means ("Prove this plan",
+    /// "Implement it, do not prove it").
+    pub approve: acp::PermissionOption,
+    /// The `allow_always` option: approve, and use Auto after that.
+    pub approve_auto: Option<acp::PermissionOption>,
+    reject: Option<acp::PermissionOptionId>,
+}
+
+/// The name of the agent's tool that gives a plan.
+const SUBMIT_PLAN_TOOL: &str = "submit_plan";
+
+/// The plan text of a `submit_plan` question; `None` for any other question.
+pub fn submitted_plan(request: &acp::RequestPermissionRequest) -> Option<String> {
+    let call = &request.tool_call;
+    let tool = call.meta.as_ref()?.get("pi/toolName")?.as_str()?;
+    if tool != SUBMIT_PLAN_TOOL {
+        return None;
+    }
+    let plan = call.fields.raw_input.as_ref()?.get("plan")?.as_str()?;
+    (!plan.trim().is_empty()).then(|| plan.to_owned())
+}
+
+impl PlanPermission {
+    /// Take the question over, or give it back when it has no option for a yes.
+    pub fn new(
+        perm: pi_acp_lib::AcpArgs<acp::RequestPermissionRequest>,
+    ) -> Result<Self, pi_acp_lib::AcpArgs<acp::RequestPermissionRequest>> {
+        let of = |kind: acp::PermissionOptionKind| {
+            perm.request
+                .options
+                .iter()
+                .find(|o| o.kind == kind)
+                .cloned()
+        };
+        let Some(approve) = of(acp::PermissionOptionKind::AllowOnce) else {
+            return Err(perm);
+        };
+        let approve_auto = of(acp::PermissionOptionKind::AllowAlways);
+        let reject = of(acp::PermissionOptionKind::RejectOnce).map(|o| o.option_id);
+        Ok(Self {
+            response_tx: perm.response_tx,
+            approve,
+            approve_auto,
+            reject,
+        })
+    }
+
+    fn answer(self, option: Option<acp::PermissionOptionId>) {
+        let outcome = match option {
+            Some(id) => {
+                acp::RequestPermissionOutcome::Selected(acp::SelectedPermissionOutcome::new(id))
+            }
+            None => acp::RequestPermissionOutcome::Cancelled,
+        };
+        self.response_tx
+            .send(Ok(acp::RequestPermissionResponse::new(outcome)))
+            .ok();
+    }
+}
+
 pub struct PlanApprovalViewState {
     pub tool_call_id: String,
     pub has_plan: bool,
@@ -61,6 +125,11 @@ pub struct PlanApprovalViewState {
     pub source: PlanReviewSource,
     pub stashed_prompt: StashedPrompt,
     pub response_tx: Option<tokio::sync::oneshot::Sender<AcpResult<acp::ExtResponse>>>,
+    /// Set for a plan of `submit_plan`: the answer goes here and not to `response_tx`. The text
+    /// of a change request is no part of it; it is the user's next message.
+    pub permission: Option<PlanPermission>,
+    /// A yes also turns Auto on (`PlanPermission::approve_auto`).
+    pub with_auto: bool,
 
     pub focus: PlanApprovalFocus,
     pub comments: Vec<PlanComment>,
@@ -100,6 +169,8 @@ impl PlanApprovalViewState {
             source,
             stashed_prompt,
             response_tx: Some(response_tx),
+            permission: None,
+            with_auto: false,
             focus: PlanApprovalFocus::Preview,
             comments: Vec::new(),
             next_comment_id: 0,
@@ -107,6 +178,45 @@ impl PlanApprovalViewState {
             commenting_range: None,
             stashed_feedback_prompt: None,
         }
+    }
+
+    /// The view for the question of `submit_plan`.
+    pub fn for_permission(
+        tool_call_id: String,
+        plan: String,
+        stashed_prompt: StashedPrompt,
+        permission: PlanPermission,
+    ) -> Self {
+        Self {
+            tool_call_id,
+            has_plan: true,
+            plan_content: Some(plan),
+            source: PlanReviewSource::Inline,
+            stashed_prompt,
+            response_tx: None,
+            permission: Some(permission),
+            with_auto: false,
+            focus: PlanApprovalFocus::Preview,
+            comments: Vec::new(),
+            next_comment_id: 0,
+            editing_comment_id: None,
+            commenting_range: None,
+            stashed_feedback_prompt: None,
+        }
+    }
+
+    /// What the approve key does, in the agent's words.
+    pub fn approve_label(&self) -> &str {
+        self.permission
+            .as_ref()
+            .map_or("approve", |p| p.approve.name.as_str())
+    }
+
+    /// Whether the user can approve and use Auto after that.
+    pub fn offers_auto(&self) -> bool {
+        self.permission
+            .as_ref()
+            .is_some_and(|p| p.approve_auto.is_some())
     }
 
     pub fn format_feedback(&self, freeform: Option<&str>) -> String {
@@ -175,18 +285,46 @@ fn send_ext_response(
 
 impl PlanApprovalViewState {
     pub fn send_approved(&mut self) -> bool {
+        if let Some(permission) = self.permission.take() {
+            let option = match &permission.approve_auto {
+                Some(auto) if self.with_auto => auto.option_id.clone(),
+                _ => permission.approve.option_id.clone(),
+            };
+            permission.answer(Some(option));
+            return true;
+        }
         send_ext_response(&mut self.response_tx, "approved", None)
     }
 
     pub fn send_abandoned(&mut self) -> bool {
+        if self.reject_permission() {
+            return true;
+        }
         send_ext_response(&mut self.response_tx, "abandoned", None)
     }
 
+    /// "Keep planning" for a plan of `submit_plan`.
+    fn reject_permission(&mut self) -> bool {
+        let Some(permission) = self.permission.take() else {
+            return false;
+        };
+        let reject = permission.reject.clone();
+        permission.answer(reject);
+        true
+    }
+
     pub fn send_cancelled(&mut self, feedback: Option<String>) -> bool {
+        if self.reject_permission() {
+            return true;
+        }
         send_ext_response(&mut self.response_tx, "cancelled", feedback)
     }
 
     pub fn send_stale_cancel(&mut self) -> bool {
+        if let Some(permission) = self.permission.take() {
+            permission.answer(None);
+            return true;
+        }
         self.send_cancelled(None)
     }
 }
@@ -275,6 +413,101 @@ mod tests {
             tx,
         );
         (state, rx)
+    }
+
+    fn plan_question() -> (
+        pi_acp_lib::AcpArgs<acp::RequestPermissionRequest>,
+        tokio::sync::oneshot::Receiver<AcpResult<acp::RequestPermissionResponse>>,
+    ) {
+        let request = serde_json::from_value(serde_json::json!({
+            "sessionId": "s1",
+            "toolCall": {
+                "toolCallId": "c1",
+                "title": "Plan ready",
+                "kind": "switch_mode",
+                "rawInput": {"plan": "# The plan"},
+                "_meta": {"pi/toolName": "submit_plan"},
+            },
+            "options": [
+                {"optionId": "approve-plan", "name": "Start implementing", "kind": "allow_once"},
+                {"optionId": "approve-plan-auto", "name": "Start implementing, and use Auto",
+                 "kind": "allow_always"},
+                {"optionId": "reject-plan", "name": "Keep planning", "kind": "reject_once"},
+            ],
+        }))
+        .unwrap();
+        let (response_tx, rx) = tokio::sync::oneshot::channel();
+        (
+            pi_acp_lib::AcpArgs {
+                request,
+                response_tx,
+            },
+            rx,
+        )
+    }
+
+    fn plan_state(
+        perm: pi_acp_lib::AcpArgs<acp::RequestPermissionRequest>,
+    ) -> PlanApprovalViewState {
+        let plan = submitted_plan(&perm.request).expect("a plan");
+        let Ok(permission) = PlanPermission::new(perm) else {
+            panic!("the question has a yes");
+        };
+        PlanApprovalViewState::for_permission(
+            "c1".into(),
+            plan,
+            StashedPrompt::default(),
+            permission,
+        )
+    }
+
+    fn answered(
+        mut rx: tokio::sync::oneshot::Receiver<AcpResult<acp::RequestPermissionResponse>>,
+    ) -> Option<String> {
+        let response = rx.try_recv().expect("an answer").expect("Ok");
+        match response.outcome {
+            acp::RequestPermissionOutcome::Selected(s) => Some(s.option_id.0.to_string()),
+            _ => None,
+        }
+    }
+
+    /// The answer to a `submit_plan` question is one of its own options.
+    #[test]
+    fn a_submitted_plan_is_answered_with_the_options_of_the_question() {
+        type Decide = fn(&mut PlanApprovalViewState);
+        let cases: [(Decide, Option<&str>); 5] = [
+            (|s| assert!(s.send_approved()), Some("approve-plan")),
+            (
+                |s| {
+                    s.with_auto = true;
+                    assert!(s.send_approved());
+                },
+                Some("approve-plan-auto"),
+            ),
+            (|s| assert!(s.send_abandoned()), Some("reject-plan")),
+            (
+                |s| assert!(s.send_cancelled(Some("x".into()))),
+                Some("reject-plan"),
+            ),
+            (|s| assert!(s.send_stale_cancel()), None),
+        ];
+        for (decide, expected) in cases {
+            let (perm, rx) = plan_question();
+            let mut state = plan_state(perm);
+            assert_eq!(state.approve_label(), "Start implementing");
+            assert!(state.offers_auto());
+            decide(&mut state);
+            assert_eq!(answered(rx).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn another_question_is_no_plan() {
+        let (mut perm, _rx) = plan_question();
+        if let Some(meta) = perm.request.tool_call.meta.as_mut() {
+            meta.insert("pi/toolName".into(), "bash".into());
+        }
+        assert!(submitted_plan(&perm.request).is_none());
     }
 
     #[test]

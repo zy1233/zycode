@@ -113,12 +113,12 @@ async def test_every_response_that_opens_a_session_carries_the_mode(tmp_path: Pa
         response = await agent.resume_session(session_id=created.session_id, cwd=cwd)
 
     assert response.modes.current_mode_id == "ask"
-    assert [mode.id for mode in response.modes.available_modes] == ["ask", "auto"]
+    assert [mode.id for mode in response.modes.available_modes] == ["ask", "auto", "plan"]
     option = _mode_option(response.config_options)
     assert option.category == "mode"
     assert option.type == "select"
     assert option.current_value == "ask"
-    assert _values(option) == ["ask", "auto"]
+    assert _values(option) == ["ask", "auto", "plan"]
 
 
 async def test_the_model_option_is_still_there_beside_the_mode_option(tmp_path: Path):
@@ -147,7 +147,7 @@ async def test_always_approve_is_shown_as_the_current_value_but_not_offered(tmp_
     option = _mode_option(created.config_options)
     assert option.current_value == "always-approve"
     # The current value is one of the listed ones; a session in ``ask`` is not offered it.
-    assert _values(option) == ["ask", "auto", "always-approve"]
+    assert _values(option) == ["ask", "auto", "plan", "always-approve"]
     other, _ = _agent(tmp_path / "other")
     plain = await other.new_session(cwd=_project(tmp_path, "other-project"))
     assert "always-approve" not in _values(_mode_option(plain.config_options))
@@ -201,7 +201,7 @@ async def test_the_entry_message_is_sent_each_time_auto_is_entered_and_not_when_
     assert entry_messages() == 2
 
 
-@pytest.mark.parametrize("value", ["always-approve", "plan", "bogus", "", "AUTO"])
+@pytest.mark.parametrize("value", ["always-approve", "PLAN", "bogus", "", "AUTO"])
 async def test_the_mode_option_refuses_what_it_does_not_offer(tmp_path: Path, value: str):
     agent, _ = _agent(tmp_path)
     created = await agent.new_session(cwd=_project(tmp_path))
@@ -258,7 +258,7 @@ async def test_session_set_mode_is_the_same_state_as_the_option(tmp_path: Path):
     assert _mode_option(again.config_options).current_value == "auto"
 
 
-@pytest.mark.parametrize("mode_id", ["always-approve", "plan", "bogus", "acceptEdits"])
+@pytest.mark.parametrize("mode_id", ["always-approve", "bogus", "acceptEdits"])
 async def test_session_set_mode_refuses_what_it_does_not_offer(tmp_path: Path, mode_id: str):
     agent, _ = _agent(tmp_path)
     created = await agent.new_session(cwd=_project(tmp_path))

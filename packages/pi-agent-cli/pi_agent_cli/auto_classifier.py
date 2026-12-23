@@ -21,7 +21,10 @@ order. Characters that cannot be seen (zero width, bidi marks, control codes) ar
 escapes.
 
 The call is one request with two messages (the policy and the data), no tools, temperature 0,
-a few output tokens and the thinking of the model off. It is not part of the session history.
+a few output tokens and the thinking of the model off. A model that thinks all the same uses up
+those tokens and answers nothing. It is then asked again, with a low thinking level, more output
+tokens and more time, and the later calls of the session start there (``_Thinking``). The thought
+is never read as an answer. The call is not part of the session history.
 Its tokens and cost go to the counters of Auto only. A decision is for one call: nothing is
 cached.
 """
@@ -49,12 +52,21 @@ from pi_agent_cli.config import (
     MAX_AUTO_MODEL_TIMEOUT_SECONDS,
 )
 from pi_agent_core.messages import UserMessage
-from pi_agent_core.types import LlmContext, Model, StreamFn, StreamOptions
+from pi_agent_core.types import LlmContext, Model, StreamFn, StreamOptions, ThinkingLevel
 
 logger = logging.getLogger(__name__)
 
 MAX_OUTPUT_TOKENS = 16
-THINKING_RETRY_MAX_OUTPUT_TOKENS = 1024
+# The limit for a model that thinks before it answers: the thought and the answer share it. It is
+# a limit and not a target, so a model that thinks less costs less. Some gateways give the thought
+# a share of the limit, so a small limit can leave less room than the thought needs.
+THINKING_RETRY_MAX_OUTPUT_TOKENS = 4096
+# How much such a model is asked to think. "low" is the lowest level that the models that cannot
+# stop thinking have in common: some of them refuse "none" and "minimal" with an HTTP 400.
+THINKING_LEVEL: ThinkingLevel = "low"
+# The providers whose request can carry that level next to temperature 0 and a small limit. The
+# thinking of Anthropic takes neither, and DeepSeek's own API is told not to think at all.
+THINKING_LEVEL_PROVIDERS = frozenset({"openai", "google_genai", "google", "gemini"})
 # The arguments of a call, as the JSON text that the model gets. A longer call is not cut: it
 # asks. The model never judges a part of a command.
 MAX_ARGS_CHARS = 8192
@@ -68,6 +80,8 @@ BREAKER_FAILURES = 3
 BREAKER_PAUSE_SECONDS = 300.0
 # The time that a request that was ended is given to stop before it is left behind.
 CANCEL_GRACE_SECONDS = 1.0
+# Less time than this is not enough to ask again.
+MIN_RETRY_SECONDS = 0.2
 TOKEN_BYTES = 8
 
 POLICY = """\
@@ -394,13 +408,24 @@ class _Flight:
         self.cancelled = False
 
 
+@dataclass(frozen=True)
+class _Thinking:
+    """How a model that thinks before it answers is asked. *level*: the request names
+    ``THINKING_LEVEL``. It is off for a provider that cannot take it, and for an endpoint that
+    refused it."""
+
+    level: bool
+
+
 class ModelClassifier:
     """The model step for one session.
 
     *target* gives the model to ask, each time (the session's model can change): ``None`` means
     that there is none, and the answer is an ASK. *timeout* is the seconds for one request, as a
-    number or a function that gives it (the config can be read again). *notify* is told, once for
-    each time, when the circuit breaker opens. *clock* and *token* are for tests.
+    number or a function that gives it (the config can be read again). *thinking_timeout* is the
+    same for a decision of a model that thinks before it answers (``None``: *timeout*). *notify*
+    is told, once for each time, when the circuit breaker opens. *clock* and *token* are for
+    tests.
 
     The breaker: after ``BREAKER_FAILURES`` failures in a row (a timeout, a failed request, an
     answer that cannot be read, no model) no request is sent for ``BREAKER_PAUSE_SECONDS``, and
@@ -413,6 +438,7 @@ class ModelClassifier:
         target: Callable[[], ModelTarget | None],
         *,
         timeout: Callable[[], float] | float = DEFAULT_AUTO_MODEL_TIMEOUT_SECONDS,
+        thinking_timeout: Callable[[], float] | float | None = None,
         notify: Callable[[str], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         token: Callable[[], str] = new_token,
@@ -421,6 +447,7 @@ class ModelClassifier:
     ) -> None:
         self._target = target
         self._timeout = timeout
+        self._thinking_timeout = timeout if thinking_timeout is None else thinking_timeout
         self._notify = notify
         self._clock = clock
         self._token = token
@@ -429,7 +456,8 @@ class ModelClassifier:
         self._failures = 0
         self._open_until: float | None = None
         self._flights: set[_Flight] = set()
-        self._thinking_headroom_models: set[tuple[str, str, str]] = set()
+        # The models that thought until the limit of a plain request, and how each is asked now.
+        self._thinking: dict[tuple[str, str, str], _Thinking] = {}
         self.stats = ClassifierStats()
 
     # ---- the circuit breaker
@@ -438,8 +466,9 @@ class ModelClassifier:
     def breaker_open(self) -> bool:
         return self._open_until is not None and self._clock() < self._open_until
 
-    def _seconds(self) -> float:
-        value = self._timeout() if callable(self._timeout) else self._timeout
+    def _seconds(self, thinking: _Thinking | None = None) -> float:
+        source = self._timeout if thinking is None else self._thinking_timeout
+        value = source() if callable(source) else source
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not value > 0:
             return DEFAULT_AUTO_MODEL_TIMEOUT_SECONDS
         return min(float(value), MAX_AUTO_MODEL_TIMEOUT_SECONDS)
@@ -523,62 +552,66 @@ class ModelClassifier:
     def _hit_empty_length_cutoff(message: Any) -> bool:
         return getattr(message, "stopReason", None) == "length" and _text_of(message) == ""
 
+    @staticmethod
+    def _refused_the_level(message: Any) -> bool:
+        """The endpoint answered with an error that names the thinking level."""
+        if getattr(message, "stopReason", None) != "error":
+            return False
+        text = str(getattr(message, "errorMessage", None) or "").lower()
+        return any(word in text for word in ("reasoning", "thinking", "effort"))
+
+    def _ask_again(
+        self, target: ModelTarget, thinking: _Thinking | None, message: Any
+    ) -> _Thinking | None:
+        """How to ask the model again after *message*, or ``None``: the message is the answer."""
+        if thinking is None and self._hit_empty_length_cutoff(message):
+            provider = (target.model.provider or "").lower()
+            return _Thinking(level=provider in THINKING_LEVEL_PROVIDERS)
+        if thinking is not None and thinking.level and self._refused_the_level(message):
+            return _Thinking(level=False)
+        return None
+
     async def _ask_model(self, target: ModelTarget, prompt: str) -> ModelAnswer:
         flight = _Flight()
         self._flights.add(flight)
-        self.stats.calls += 1
         started = self._clock()
         label = target.label
         key = self._headroom_key(target.model)
-        timeout_budget = self._seconds()
-        max_tokens = (
-            THINKING_RETRY_MAX_OUTPUT_TOKENS
-            if key in self._thinking_headroom_models
-            else MAX_OUTPUT_TOKENS
-        )
+        thinking = self._thinking.get(key)
+        remaining = self._seconds(thinking)
         tokens_in = 0
         tokens_out = 0
         cost = 0.0
         try:
-            message = await self._run(
-                target, prompt, flight, max_tokens=max_tokens, timeout=timeout_budget
-            )
-            usage = getattr(message, "usage", None)
-            t_in = _whole(getattr(usage, "input", 0))
-            t_out = _whole(getattr(usage, "output", 0))
-            c = _money(getattr(getattr(usage, "cost", None), "total", 0.0))
-            tokens_in += t_in
-            tokens_out += t_out
-            cost += c
-            self.stats.tokens_in += t_in
-            self.stats.tokens_out += t_out
-            self.stats.cost_usd += c
+            while True:
+                self.stats.calls += 1
+                message = await self._run(
+                    target, prompt, flight, thinking=thinking, timeout=remaining
+                )
+                usage = getattr(message, "usage", None)
+                t_in = _whole(getattr(usage, "input", 0))
+                t_out = _whole(getattr(usage, "output", 0))
+                c = _money(getattr(getattr(usage, "cost", None), "total", 0.0))
+                tokens_in += t_in
+                tokens_out += t_out
+                cost += c
+                self.stats.tokens_in += t_in
+                self.stats.tokens_out += t_out
+                self.stats.cost_usd += c
 
-            if max_tokens == MAX_OUTPUT_TOKENS and self._hit_empty_length_cutoff(message):
-                self._thinking_headroom_models.add(key)
-                remaining = timeout_budget - max(self._clock() - started, 0.0)
-                if remaining > 0.2 and not flight.cancelled:
-                    self._flights.discard(flight)
-                    flight = _Flight()
-                    self._flights.add(flight)
-                    self.stats.calls += 1
-                    message = await self._run(
-                        target,
-                        prompt,
-                        flight,
-                        max_tokens=THINKING_RETRY_MAX_OUTPUT_TOKENS,
-                        timeout=remaining,
-                    )
-                    usage2 = getattr(message, "usage", None)
-                    t_in2 = _whole(getattr(usage2, "input", 0))
-                    t_out2 = _whole(getattr(usage2, "output", 0))
-                    c2 = _money(getattr(getattr(usage2, "cost", None), "total", 0.0))
-                    tokens_in += t_in2
-                    tokens_out += t_out2
-                    cost += c2
-                    self.stats.tokens_in += t_in2
-                    self.stats.tokens_out += t_out2
-                    self.stats.cost_usd += c2
+                # At most two more requests: one to think, one without the level.
+                again = self._ask_again(target, thinking, message)
+                if again is None:
+                    break
+                thinking = again
+                self._thinking[key] = again
+                remaining = self._seconds(again) - max(self._clock() - started, 0.0)
+                if remaining <= MIN_RETRY_SECONDS or flight.cancelled:
+                    break
+                # ``_run`` ended the signal of the flight, so the next request needs its own.
+                self._flights.discard(flight)
+                flight = _Flight()
+                self._flights.add(flight)
         except TimeoutError:
             self._failed("it did not answer in time")
             return _ask(
@@ -653,7 +686,10 @@ class ModelClassifier:
                 has_thinking,
                 len(text) if text is not None else None,
             )
-            self._failed("its answer was not valid")
+            why = "its answer was not valid"
+            if self._hit_empty_length_cutoff(message):
+                why = "it thought until its token limit and did not answer"
+            self._failed(why)
             return _ask(Reason.CHECKER_UNREADABLE, "model.unparseable", failure=True, **counted)
         self._succeeded()
         if parsed.allow:
@@ -679,18 +715,17 @@ class ModelClassifier:
         prompt: str,
         flight: _Flight,
         *,
-        max_tokens: int = MAX_OUTPUT_TOKENS,
-        timeout: float | None = None,
+        thinking: _Thinking | None,
+        timeout: float,
     ) -> Any:
         """The final message of the request. ``TimeoutError`` when it takes too long, and
         ``_Cancelled`` when ``cancel`` ended it. The request is also ended when the caller is
         cancelled: it never runs on after this returns."""
-        work = asyncio.ensure_future(self._stream(target, prompt, flight, max_tokens=max_tokens))
+        work = asyncio.ensure_future(self._stream(target, prompt, flight, thinking))
         stop = asyncio.ensure_future(flight.signal.wait_aborted())
-        wait_timeout = self._seconds() if timeout is None else timeout
         try:
             done, _ = await asyncio.wait(
-                {work, stop}, timeout=wait_timeout, return_when=asyncio.FIRST_COMPLETED
+                {work, stop}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED
             )
             if flight.cancelled:
                 raise _Cancelled
@@ -712,10 +747,12 @@ class ModelClassifier:
         target: ModelTarget,
         prompt: str,
         flight: _Flight,
-        *,
-        max_tokens: int = MAX_OUTPUT_TOKENS,
+        thinking: _Thinking | None,
     ) -> Any:
-        model = dataclasses.replace(target.model, reasoning=False)
+        # The adapters send a level only for a model that can reason. That this one does was seen
+        # in its answer, whatever its entry in the config says.
+        level = thinking is not None and thinking.level
+        model = dataclasses.replace(target.model, reasoning=level)
         api_key = None
         if target.get_api_key is not None:
             api_key = target.get_api_key(model.provider)
@@ -724,10 +761,10 @@ class ModelClassifier:
         options = StreamOptions(
             api_key=api_key or None,
             signal=flight.signal,
-            reasoning="off",
+            reasoning=THINKING_LEVEL if level else "off",
             max_retries=0,
             temperature=0.0,
-            max_tokens=max_tokens,
+            max_tokens=MAX_OUTPUT_TOKENS if thinking is None else THINKING_RETRY_MAX_OUTPUT_TOKENS,
         )
         context = LlmContext(
             system_prompt=POLICY,

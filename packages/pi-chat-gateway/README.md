@@ -466,6 +466,11 @@ these rules on that connection, whatever the gateway does (design doc, section 1
    not in a project) has `[daemon] remote_always_approve = true`. The chat cannot set that. The
    gateway's own `allow_always_approve` and the group rules (rule 1) still apply, and the
    daemon also wants the folder to be trusted.
+4. A remote client cannot turn on Plan mode, and a session that it opens has none
+   ([design](https://github.com/zy1233/zycode/blob/main/docs/specs/2026-12-23-plan-mode.md)). When you turn it on in another client
+   of a session that the chat uses too, the chat does not turn it off: until the plan is
+   approved the session is in Plan mode, and the question of the plan comes to the chat as any
+   other question does. `/mode ask` or `/mode auto` in the chat ends it.
 
 These rules stop a fault in the gateway and requests that come through the chat. They are not
 a wall against another program of the same user: any program that can read `daemon.token` can

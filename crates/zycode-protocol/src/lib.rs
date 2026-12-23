@@ -4,11 +4,13 @@
 pub mod blocks;
 pub mod daemon;
 pub mod home;
+pub mod keychain;
 pub mod progress;
 pub mod questions;
 pub mod remote;
 pub mod rpc;
 pub mod snapshot;
+pub mod user_mcp;
 pub mod workspace;
 
 pub use blocks::*;
@@ -18,4 +20,5 @@ pub use progress::*;
 pub use remote::*;
 pub use rpc::*;
 pub use snapshot::*;
+pub use user_mcp::{acp_mcp_servers, expand_env_placeholders};
 pub use workspace::*;

@@ -74,6 +74,8 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         crate::advisor::NAME => (crate::advisor::SNIPPET, &[crate::advisor::GUIDELINE]),
         crate::swarm::NAME => (crate::swarm::SNIPPET, &[crate::swarm::GUIDELINE]),
         crate::ask::NAME => (crate::ask::SNIPPET, &[crate::ask::GUIDELINE]),
+        crate::plan::ENTER_NAME => (crate::plan::ENTER_SNIPPET, &[crate::plan::ENTER_GUIDELINE]),
+        crate::plan::SUBMIT_NAME => (crate::plan::SUBMIT_SNIPPET, &[]),
         _ => return None,
     })
 }
@@ -181,6 +183,8 @@ pub struct PromptOptions {
     pub agents_guideline: Option<String>,
     /// Swarm mode is on (`/swarm`): the second guideline of `swarm` (`MODE_GUIDELINE`).
     pub swarm_mode: bool,
+    /// Plan mode is on (`MODE_GUIDELINE` of [`crate::plan`]); `Some(true)`: with PDD Kit.
+    pub plan_mode: Option<bool>,
     /// The PDD Kit bridge loaded this session's environment ([`crate::pdd_kit::prompt_block`]):
     /// its text, after `append_system_prompt`.
     pub pdd_kit: Option<String>,
@@ -281,6 +285,7 @@ pub fn load_prompt_files(
         git_status: None,
         agents_guideline: None,
         swarm_mode: false,
+        plan_mode: None,
         pdd_kit: None,
     })
 }
@@ -344,6 +349,10 @@ pub fn load_session_skills(cwd: &Path, config: &AgentConfig, trusted: bool) -> V
     let mut by_name = BTreeMap::new();
     for skill in load_skills(&paths).skills {
         by_name.insert(skill.name.clone(), skill);
+    }
+    // `[skills] disabled` drops a skill after the merge, as `factory.py` does.
+    for name in &config.disabled_skills {
+        by_name.remove(name);
     }
     by_name.into_values().collect()
 }
@@ -454,6 +463,14 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
             }
             if *name == crate::swarm::NAME && options.swarm_mode {
                 add(crate::swarm::MODE_GUIDELINE);
+            }
+            if *name == crate::plan::SUBMIT_NAME
+                && let Some(pdd) = options.plan_mode
+            {
+                add(crate::plan::MODE_GUIDELINE);
+                if pdd {
+                    add(crate::plan::MODE_GUIDELINE_PDD);
+                }
             }
         }
     }
@@ -790,6 +807,60 @@ mod tests {
         );
         let config = crate::config::load_config(home.path());
         assert!(load_session_skills(project.path(), &config, false).is_empty());
+    }
+
+    #[test]
+    fn disabled_skills_are_left_out_whatever_folder_they_come_from() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for name in ["keep", "drop"] {
+            write(
+                home.path(),
+                &format!("mine/{name}/SKILL.md"),
+                &format!("---\nname: {name}\ndescription: {name}\n---\nBody\n"),
+            );
+        }
+        let mine = posix_path(&home.path().join("mine"));
+        let names = |toml: &str| {
+            write(home.path(), "agent.toml", toml);
+            let config = crate::config::load_config(home.path());
+            let skills = load_session_skills(project.path(), &config, false);
+            (
+                skills.into_iter().map(|s| s.name).collect::<Vec<_>>(),
+                config.notes.clone(),
+            )
+        };
+
+        // A configured skill and a built-in one; names are trimmed; an unknown name is no error.
+        let (got, notes) = names(&format!(
+            "[skills]\npaths = [\"{mine}\"]\ndisabled = [\" drop \", \"correction-to-check\", \"none\"]\n"
+        ));
+        assert_eq!(got, ["keep"]);
+        assert!(notes.iter().all(|n| !n.contains("disabled in [skills]")));
+
+        // An empty list, or a false value, leaves every skill in, with no note.
+        for value in ["[]", "false", "\"\""] {
+            let (got, notes) = names(&format!(
+                "[skills]\npaths = [\"{mine}\"]\ndisabled = {value}\n"
+            ));
+            assert_eq!(got, ["correction-to-check", "drop", "keep"], "{value}");
+            assert!(
+                notes.iter().all(|n| !n.contains("disabled in [skills]")),
+                "{value}"
+            );
+        }
+
+        // Any other value is ignored with a note (`config.py`).
+        let (got, notes) = names(&format!(
+            "[skills]\npaths = [\"{mine}\"]\ndisabled = \"drop\"\n"
+        ));
+        assert_eq!(got, ["correction-to-check", "drop", "keep"]);
+        assert!(
+            notes
+                .iter()
+                .any(|n| n
+                    == "disabled in [skills] must be a list of skill names, and it is ignored.")
+        );
     }
 
     #[test]

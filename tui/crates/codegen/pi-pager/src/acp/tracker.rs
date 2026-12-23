@@ -2280,7 +2280,7 @@ fn tool_call_to_block(tc: &acp::ToolCall, session_cwd: Option<&Path>) -> RenderB
                     .or_else(|| extract_raw_field(tc, "url"))
                     .or_else(|| extract_raw_field(tc, "query"))
                     .unwrap_or_default()
-            } else if tc.kind == acp::ToolKind::Other {
+            } else if matches!(tc.kind, acp::ToolKind::Other | acp::ToolKind::SwitchMode) {
                 String::new()
             } else {
                 format!("{:?}", tc.kind).to_lowercase()

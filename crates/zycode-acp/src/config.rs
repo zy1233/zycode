@@ -136,6 +136,9 @@ pub struct AgentConfig {
     pub skills_dirs: Vec<String>,
     /// `[skills] include_builtin`.
     pub include_builtin_skills: bool,
+    /// `[skills] disabled`: names of skills that the session leaves out, whatever folder
+    /// they come from (`config.py` `disabled_skills`).
+    pub disabled_skills: Vec<String>,
     /// `[prompt]`.
     pub no_context_files: bool,
     pub custom_system_prompt: Option<String>,
@@ -215,6 +218,9 @@ pub struct AutoConfig {
     pub model: String,
     /// The seconds that the model has to answer.
     pub timeout_seconds: f64,
+    /// The same for a model that thinks before it answers. It is no key of the file: a
+    /// `timeout_seconds` in the file sets both.
+    pub thinking_timeout_seconds: f64,
     /// Folders that count like the project folder.
     pub extra_roots: Vec<String>,
     /// Globs that always ask, on top of the built-in list.
@@ -230,6 +236,7 @@ impl Default for AutoConfig {
             classifier: AutoClassifier::Model,
             model: String::new(),
             timeout_seconds: zycode_safety::classifier::DEFAULT_TIMEOUT_SECONDS,
+            thinking_timeout_seconds: zycode_safety::classifier::DEFAULT_THINKING_TIMEOUT_SECONDS,
             extra_roots: Vec::new(),
             protected: Vec::new(),
             bash_timeout_seconds: DEFAULT_AUTO_BASH_TIMEOUT_SECONDS,
@@ -321,6 +328,7 @@ fn read_auto(value: Option<&Toml>, notes: &mut Vec<String>) -> AutoConfig {
         match toml_number(raw) {
             Some(seconds) if seconds > 0.0 && seconds <= MAX_TIMEOUT_SECONDS => {
                 config.timeout_seconds = seconds;
+                config.thinking_timeout_seconds = seconds;
             }
             _ => notes.push(format!(
                 "timeout_seconds in [auto] must be a number above 0 and not above {}. Auto uses {} seconds.",
@@ -1386,6 +1394,18 @@ pub fn load_config(home: &Path) -> AgentConfig {
             true
         }
     };
+    // `disabled`: a list of names; an empty or false value is no list, any other value is
+    // ignored with a note (`skills.get("disabled") or []` in `config.py`).
+    let disabled_skills = match skills.get("disabled") {
+        Some(Toml::Array(_)) => string_list(skills.get("disabled"), true),
+        Some(value) if truthy(value) => {
+            notes.push(
+                "disabled in [skills] must be a list of skill names, and it is ignored.".into(),
+            );
+            Vec::new()
+        }
+        _ => Vec::new(),
+    };
     let default_project_trust = extensions
         .get("default_project_trust")
         .and_then(Toml::as_str)
@@ -1424,6 +1444,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         auto_compact_window,
         skills_dirs,
         include_builtin_skills,
+        disabled_skills,
         no_context_files: as_bool(prompt.get("no_context_files"), false),
         custom_system_prompt: optional_str(prompt.get("custom_system_prompt")),
         custom_system_prompt_file: optional_str(prompt.get("custom_system_prompt_file")),
@@ -1844,6 +1865,7 @@ tokenizer = "llama"
         assert_eq!(auto.classifier, AutoClassifier::Rules);
         assert_eq!(auto.model, "judge");
         assert_eq!(auto.timeout_seconds, 30.0);
+        assert_eq!(auto.thinking_timeout_seconds, 30.0);
         assert_eq!(auto.extra_roots, ["/srv/data"]);
         assert_eq!(auto.protected, ["*.pem"]);
         assert_eq!(auto.bash_timeout_seconds, 60.5);

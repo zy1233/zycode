@@ -2,6 +2,7 @@ import { Scroll, Text, View } from "nsh";
 import { Button, TextView } from "nsh/base";
 import { t } from "./i18n";
 import { AppIcon } from "./icons";
+import { optionName, planQuestion } from "./planApproval";
 import type { AdeStore } from "./store";
 import type { PendingApproval } from "./types";
 
@@ -133,16 +134,13 @@ export function ApprovalCenter(props: { store: AdeStore }) {
               );
             }
 
+            const plan = planQuestion(ap);
             const hasAllowOnce =
               !ap.options?.length || Boolean(ap.options.some((o) => o.kind === "allow_once"));
             const hasAllowAlways = Boolean(ap.options?.some((o) => o.kind === "allow_always"));
-            const onceLabel =
-              ap.options?.find((o) => o.kind === "allow_once")?.name ?? t("approvals.allowOnce");
-            const alwaysLabel =
-              ap.options?.find((o) => o.kind === "allow_always")?.name ??
-              t("approvals.allowAlways");
-            const rejectLabel =
-              ap.options?.find((o) => o.kind === "reject_once")?.name ?? t("approvals.reject");
+            const onceLabel = optionName(ap, "allow_once") ?? t("approvals.allowOnce");
+            const alwaysLabel = optionName(ap, "allow_always") ?? t("approvals.allowAlways");
+            const rejectLabel = optionName(ap, "reject_once") ?? t("approvals.reject");
 
             return (
               <View
@@ -153,7 +151,7 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                   <View class="flex-row items-center gap-2 flex-1 min-w-0">
                     <Text class="shrink-0 text-xs font-semibold text-warn">⚠</Text>
                     <Text class="flex-1 min-w-0 line-clamp-2 text-sm font-semibold text-foreground">
-                      {`${ap.tool_name} · ${ap.request_id}`}
+                      {plan ? plan.title : `${ap.tool_name} · ${ap.request_id}`}
                     </Text>
                   </View>
                   <View class="shrink-0 flex-row items-center gap-2">
@@ -177,20 +175,37 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                   </View>
                 </View>
 
-                <Text class="w-full min-w-0 text-xs font-medium text-foreground">{ap.summary}</Text>
+                {plan ? (
+                  <Scroll
+                    class="max-h-96 w-full min-w-0 rounded-lg border border-border bg-background"
+                    contentClass="p-3"
+                  >
+                    <TextView
+                      testID={`approval-plan-${ap.request_id}`}
+                      markdown={plan.plan}
+                      selectable
+                      class="w-full min-w-0 text-sm text-foreground"
+                    />
+                  </Scroll>
+                ) : (
+                  <View class="w-full gap-3 min-w-0">
+                    <Text class="w-full min-w-0 text-xs font-medium text-foreground">
+                      {ap.summary}
+                    </Text>
+                    <Scroll
+                      class="max-h-56 w-full min-w-0 rounded-lg border border-border bg-background"
+                      contentClass="p-3"
+                    >
+                      <TextView
+                        markdown={`\`\`\`json\n${JSON.stringify(ap.payload, null, 2)}\n\`\`\``}
+                        selectable
+                        class="w-full min-w-0 text-xs text-foreground"
+                      />
+                    </Scroll>
+                  </View>
+                )}
 
-                <Scroll
-                  class="max-h-56 w-full min-w-0 rounded-lg border border-border bg-background"
-                  contentClass="p-3"
-                >
-                  <TextView
-                    markdown={`\`\`\`json\n${JSON.stringify(ap.payload, null, 2)}\n\`\`\``}
-                    selectable
-                    class="w-full min-w-0 text-xs text-foreground"
-                  />
-                </Scroll>
-
-                {!hasAllowAlways ? (
+                {!hasAllowAlways && !plan ? (
                   <Text class="w-full min-w-0 text-xs text-muted-foreground">
                     {t("approvals.onceOnlyHint")}
                   </Text>

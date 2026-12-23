@@ -189,6 +189,20 @@ pub fn render(
         .map(|p| !p.comments.is_empty())
         .unwrap_or(false)
         || !agent.prompt.text().trim().is_empty();
+    // A plan of `submit_plan`: what a yes means, in the agent's words; `q` leaves Plan mode.
+    let submitted = minimal_api::plan_approval_view(agent)
+        .filter(|p| p.permission.is_some())
+        .map(|p| {
+            let auto = if p.offers_auto() {
+                " \u{00b7} A approve + Auto"
+            } else {
+                ""
+            };
+            format!(
+                "a {}{auto} \u{00b7} s request changes \u{00b7} q leave Plan mode",
+                p.approve_label()
+            )
+        });
     // Tab reopens the preview (including the empty-plan placeholder).
     let hint = match foc {
         PlanApprovalFocus::Prompt if has_content => {
@@ -196,6 +210,7 @@ pub fn render(
         }
         PlanApprovalFocus::Prompt => "enter approve \u{00b7} tab plan \u{00b7} esc back",
         PlanApprovalFocus::Commenting => "enter save comment \u{00b7} esc cancel",
+        PlanApprovalFocus::Preview if submitted.is_some() => submitted.as_deref().unwrap_or(""),
         PlanApprovalFocus::Preview => "a approve \u{00b7} s revise \u{00b7} q keep planning",
     };
     let hint_style = theme.dim().bg(Color::Reset);

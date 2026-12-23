@@ -137,6 +137,11 @@ impl AgentView {
             let plan = viewer.plan_mut();
             plan.show_action_buttons = self.plan_approval_view.is_none();
             plan.feedback_active = self.plan_approval_view.is_some();
+            plan.approve_label = self
+                .plan_approval_view
+                .as_ref()
+                .filter(|p| p.permission.is_some())
+                .map(|p| p.approve_label().to_owned());
         }
         if let Some(ref pav) = self.plan_approval_view
             && !pav.comments.is_empty()
@@ -168,14 +173,61 @@ impl AgentView {
         self.line_viewer = Some(viewer);
         self.casual_commenting_range = Some(0..1);
     }
+    /// Whether the session is in Plan mode, as far as the pager knows: the user's last choice,
+    /// else what the agent said.
+    pub(crate) fn in_plan_mode(&self) -> bool {
+        self.plan_mode_pending.unwrap_or(self.plan_mode_active)
+    }
+    /// Open the plan view for a question of `submit_plan`.
+    pub(crate) fn open_submitted_plan(
+        &mut self,
+        tool_call_id: String,
+        plan: String,
+        permission: crate::views::plan_approval_view::PlanPermission,
+    ) {
+        let stashed = self.prompt.stash();
+        self.prompt.set_text("");
+        self.plan_approval_view = Some(PlanApprovalViewState::for_permission(
+            tool_call_id,
+            plan,
+            stashed,
+            permission,
+        ));
+        self.last_active_at = Some(std::time::Instant::now());
+        self.show_plan_preview();
+    }
     pub(crate) fn approve_plan(&mut self) -> InputOutcome {
         let Some(mut pav) = self.plan_approval_view.take() else {
             return InputOutcome::Changed;
         };
+        // The agent takes no text with a yes: the comments on a plan of `submit_plan` are the
+        // user's next message.
+        let comments = (pav.permission.is_some() && !pav.comments.is_empty())
+            .then(|| pav.format_feedback(None));
         Self::merge_live_images_into_stash(&mut self.prompt, &mut pav.stashed_prompt);
         pav.send_approved();
         self.close_plan_review(pav, "build");
-        InputOutcome::Changed
+        self.plan_mode_pending = Some(false);
+        match comments {
+            Some(text) => InputOutcome::Action(Action::SendPrompt(text)),
+            None => InputOutcome::Changed,
+        }
+    }
+    /// Approve the plan and use Auto after that; only where the question offers it.
+    pub(crate) fn approve_plan_with_auto(&mut self) -> InputOutcome {
+        let Some(pav) = self.plan_approval_view.as_mut() else {
+            return InputOutcome::Changed;
+        };
+        if !pav.offers_auto() {
+            return InputOutcome::Changed;
+        }
+        pav.with_auto = true;
+        // The agent is in Auto with this answer; the action makes the pager say so too.
+        let auto = Action::SetPermissionMode(crate::app::actions::PermissionModeKind::Auto);
+        match self.approve_plan() {
+            InputOutcome::Action(comments) => InputOutcome::ActionPair(auto, comments),
+            _ => InputOutcome::Action(auto),
+        }
     }
     /// Fold freeform-only images into the session draft. Prefill clones share
     /// `display_number` *and* payload with the session image and are dropped;
@@ -248,22 +300,26 @@ impl AgentView {
         let Some(mut pav) = self.plan_approval_view.take() else {
             return InputOutcome::Changed;
         };
+        let submitted = pav.permission.is_some();
         pav.send_abandoned();
         self.close_plan_review(pav, "abandon");
+        if submitted {
+            // The answer only says "no"; leaving Plan mode is its own request.
+            return InputOutcome::Action(Action::SetPlanMode(
+                crate::app::actions::PlanModeKind::Off,
+            ));
+        }
+        self.plan_mode_pending = Some(false);
         InputOutcome::Changed
     }
     /// Shared teardown for the two plan-review decisions that end the
-    /// review (approve and abandon). The shell leaves plan mode as a
-    /// result, but its confirming `CurrentModeUpdate("default")` is
-    /// fire-and-forget and only arrives after the exit tool runs — so
-    /// flip the mode indicator optimistically here (a lost update would
-    /// otherwise leave the badge stuck on "plan"), restore the
-    /// pre-review UI, and log the decision.
+    /// review (approve and abandon): restore the pre-review UI and log the
+    /// decision. The caller flips the mode indicator ahead of the agent's
+    /// `CurrentModeUpdate` where the answer itself ends Plan mode.
     ///
-    /// Not for the revision path (`send_plan_feedback`): the shell
-    /// stays in plan mode there, so the indicator must stay on.
+    /// Not for the revision path (`send_plan_feedback`): the agent
+    /// stays in Plan mode there, so the indicator must stay on.
     fn close_plan_review(&mut self, pav: PlanApprovalViewState, action: &'static str) {
-        self.plan_mode_pending = Some(false);
         self.plan_freeform_prefill_deferred = false;
         self.latest_inline_plan_content = None;
         self.plan_next_comment_id = pav.next_comment_id;
@@ -283,13 +339,17 @@ impl AgentView {
         } else {
             Some(formatted)
         };
-        if crate::app::minimal_mode_active()
+        let submitted = pav.permission.is_some();
+        if !submitted
+            && crate::app::minimal_mode_active()
             && let Some(msg) = to_send.as_deref().map(str::trim).filter(|s| !s.is_empty())
         {
             self.scrollback
                 .push_block(crate::scrollback::RenderBlock::user_prompt(msg.to_string()));
         }
         Self::merge_live_images_into_stash(&mut self.prompt, &mut pav.stashed_prompt);
+        // A plan of `submit_plan`: the answer says "keep planning", the text is the next message.
+        let message = submitted.then(|| to_send.clone()).flatten();
         pav.send_cancelled(to_send);
         if pav.source == PlanReviewSource::Inline {
             self.latest_inline_plan_content = None;
@@ -301,7 +361,10 @@ impl AgentView {
         self.prompt.textarea.cancel_undo_group();
         self.show_toast("Plan revision sent.");
         log_plan_submit("revise");
-        InputOutcome::Changed
+        match message {
+            Some(text) => InputOutcome::Action(Action::SendPrompt(text)),
+            None => InputOutcome::Changed,
+        }
     }
     pub(crate) fn reopen_plan_approval(&mut self) {
         if let Some(ref mut pav) = self.plan_approval_view {
@@ -333,7 +396,7 @@ impl AgentView {
     pub(super) fn discard_in_progress_comment(&mut self) {
         self.leave_plan_commenting_restore_freeform();
     }
-    pub(super) fn handle_plan_feedback_key(&mut self, key: &KeyEvent) -> InputOutcome {
+    pub(crate) fn handle_plan_feedback_key(&mut self, key: &KeyEvent) -> InputOutcome {
         let is_commenting = self
             .plan_approval_view
             .as_ref()

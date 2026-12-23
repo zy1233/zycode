@@ -34,6 +34,7 @@ from pi_agent_cli.pdd_kit import (
     make_reload_hook,
     serves_ast_grep,
 )
+from pi_agent_cli.plan_mode import PlanHost, create_plan_tools
 from pi_agent_cli.post_edit_checks import make_post_edit_hook
 from pi_agent_cli.prompt_options import load_system_prompt_options
 from pi_agent_core.coding_tools import create_all_tools
@@ -416,12 +417,17 @@ async def create_session_harness(
     bash_limits: Callable[[str], BashLimits | None] | None = None,
     on_note: Callable[[str], Any] | None = None,
     ask_user_question: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
+    plan: PlanHost | None = None,
 ) -> AgentHarness:
     """Build the harness for one session.
 
     *ask_user_question*: sends a form question to the client and gives back its result. When
     it is given (the client announced ``elicitation.form``), the session has the
     ``ask_user_question`` tool. A workflow sub-agent never has it.
+
+    *plan*: Plan mode of the session (``plan_mode``). When it is given, the session has the tools
+    ``enter_plan`` and ``submit_plan``; a workflow sub-agent never has them. It learns here
+    whether the PDD Kit environment is loaded.
 
     *trust*: whether the project's own extensions, saved workflows, prompt files and skills may
     be used. It is read again whenever the system prompt is built, so an answer given after
@@ -477,6 +483,9 @@ async def create_session_harness(
         from pi_agent_cli.ask_user_question import create_ask_user_question_tool
 
         tools_list = [*tools_list, create_ask_user_question_tool(session_id, ask_user_question)]
+    if plan is not None:
+        plan.state.pdd = pdd is not None
+        tools_list = [*tools_list, *create_plan_tools(plan)]
     resolved_resources = resources or AgentHarnessResources()
     choice = model_choice or config.default_choice()
     level: ThinkingLevel = thinking_level or config.thinking_level

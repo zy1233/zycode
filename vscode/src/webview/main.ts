@@ -14,6 +14,7 @@ import {
 import type { ContextCardView } from "../core/context-breakdown.js";
 import { toolCopyText } from "../core/copy.js";
 import { parseMarkdown } from "../core/markdown.js";
+import { MarkdownStream } from "../core/markdownStream.js";
 import {
   MAX_MENTIONS,
   containsMentionToken,
@@ -26,6 +27,7 @@ import {
   type RankedMention,
 } from "../core/mentions.js";
 import {
+  isMenuMode,
   ALLOWED_IMAGE_MIMES,
   MAX_IMAGES,
   MAX_IMAGE_DATA_CHARS,
@@ -229,6 +231,10 @@ type MessageEntry = {
   raw: { text: string; thought: string };
   /** The text that `text` shows now. */
   drawn: string;
+  /** Keeps the start of `raw.text` that can not change, so that a draw builds only the tail again. */
+  stream: MarkdownStream;
+  /** The number of child nodes of `text` that show the frozen blocks of `stream`. */
+  frozenNodes: number;
   /** The thought text that `thought` shows now. */
   drawnThought: string;
   /** Draws `raw.text` into `text`. */
@@ -672,8 +678,9 @@ function renderHeader(): void {
     }
     select.value = mode.current;
     select.addEventListener("change", () => {
-      if (select.value === "ask" || select.value === "auto" || select.value === "always-approve") {
-        send({ type: "setMode", value: select.value });
+      const value: unknown = select.value;
+      if (isMenuMode(value)) {
+        send({ type: "setMode", value });
       }
     });
     controls.append(el("label", { class: "mode" }, "Mode ", select));
@@ -1122,7 +1129,14 @@ function addUser(id: string, text: string, steered?: boolean): void {
 function drawText(entry: MessageEntry): void {
   if (entry.drawn === entry.raw.text) return;
   entry.drawn = entry.raw.text;
-  fill(entry.text, entry.raw.text);
+  // Only the tail is built again. The nodes of the frozen blocks stay, with a text selection in them.
+  const update = entry.stream.update(entry.raw.text);
+  if (update.reset) entry.frozenNodes = 0;
+  const node = entry.text;
+  while (node.childNodes.length > entry.frozenNodes) node.lastChild?.remove();
+  const frozen = renderBlocks(update.frozen);
+  node.append(...frozen, ...renderBlocks(update.tail));
+  entry.frozenNodes += frozen.length;
   // A draw that waited changed the height after the message that asked for it was handled.
   scrollToEnd();
 }
@@ -1164,6 +1178,8 @@ function agentMessage(id: string): MessageEntry {
       copyBtn,
       raw: { text: "", thought: "" },
       drawn: "",
+      stream: new MarkdownStream(),
+      frozenNodes: 0,
       drawnThought: "",
       draw: throttle(() => drawText(created), DRAW_INTERVAL_MS, scheduler),
       drawThought: throttle(() => drawThoughtText(created), DRAW_INTERVAL_MS, scheduler),

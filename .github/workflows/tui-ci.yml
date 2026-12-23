@@ -295,7 +295,9 @@ jobs:
     # Phase 3, W4 (roadmap section 5.2): zypi with pi-rust inside it under a macOS pty. The deep
     # scripts of scripts/tui_pty/ read /proc and run on Linux only; portable_smoke.py finds
     # processes with psutil instead. `--print` adds `zypi -p`, which uses the Python agent.
-    runs-on: macos-15
+    # The repository variable MAC_ARM64_RUNNER can move this job to a self-hosted runner, only for
+    # a pull request from a branch of this repository (see `platform-tests` in agent-binaries.yml).
+    runs-on: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.MAC_ARM64_RUNNER) || 'macos-15' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7

@@ -21,6 +21,7 @@
 //   FAKE_NO_IMAGES=1        advertise promptCapabilities.image = false
 //   FAKE_NO_MCP_HTTP=1      advertise mcpCapabilities.http = false
 //   FAKE_NO_MCP_SSE=1       advertise mcpCapabilities.sse = false
+//   FAKE_PLAN=1             the mode option lists `plan`, on top of ask, auto and always-approve (as the real agent)
 //   FAKE_CONTEXT=1          advertise and answer `_pi/session/context` (register item X13); `=fail` answers an error
 import { existsSync, appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -50,6 +51,7 @@ if (env.PI_COMPUTER_USE_CONFIG_JSON) record("start computer_use=" + env.PI_COMPU
 let currentThinkingLevel = startLevel;
 
 let mode = "ask";
+let planning = false; // FAKE_PLAN: Plan mode, on top of `mode`
 const parsedModels = env.FAKE_MODELS ? JSON.parse(env.FAKE_MODELS) : [{ value: "fake-model", name: "Fake model" }];
 let currentModel = parsedModels[0]?.value ?? "fake-model";
 const cancelled = new Set();
@@ -85,8 +87,13 @@ function configOptions() {
   ];
   if (!env.FAKE_NO_MODE) {
     options.push({
-      id: "mode", name: "Mode", category: "mode", type: "select", currentValue: mode,
-      options: [{ value: "ask", name: "Ask" }, { value: "auto", name: "Auto" }],
+      id: "mode", name: "Mode", category: "mode", type: "select", currentValue: planning ? "plan" : mode,
+      options: [
+        { value: "ask", name: "Ask" },
+        { value: "auto", name: "Auto" },
+        ...(env.FAKE_PLAN ? [{ value: "plan", name: "Plan" }] : []),
+        ...(env.FAKE_PLAN && mode === "always-approve" ? [{ value: mode, name: "Always approve" }] : []),
+      ],
     });
   }
   if (env.FAKE_LIVE_THINKING === "1") {
@@ -191,6 +198,17 @@ async function runPrompt(ctx, sessionId, prompt) {
     const allowed = outcome.outcome === "selected" && outcome.optionId === "allow-once";
     await notify({ sessionId, update: { sessionUpdate: "tool_call_update", toolCallId: "call_s", status: allowed ? "completed" : "failed", content: [{ type: "content", content: { type: "text", text: allowed ? "ran" : "Permission denied" } }] } });
     await notify(text(sessionId, "agent_message_chunk", allowed ? "ran" : "denied"));
+    return "end_turn";
+  }
+  if (prompt === "tool:plan") {
+    const rawInput = { path: "/home/me/.zycode/plans/s-1.md", plan: "# The plan\n\nWrite a.txt." };
+    const call = { toolCallId: "call_p", title: "Plan ready", kind: "switch_mode", status: "pending", rawInput, _meta: { "pi/toolName": "submit_plan" } };
+    await notify({ sessionId, update: { sessionUpdate: "tool_call", ...call, title: "submit_plan" } });
+    const outcome = await ask(ctx, sessionId, call, [
+      { optionId: "approve-plan", name: "Start implementing", kind: "allow_once" },
+      { optionId: "reject-plan", name: "Keep planning", kind: "reject_once" },
+    ]);
+    await notify(text(sessionId, "agent_message_chunk", outcome.optionId));
     return "end_turn";
   }
   if (prompt === "tool:write") {
@@ -453,7 +471,8 @@ const app = acp
     if (ctx.params.configId === "mode") {
       const value = String(ctx.params.value);
       if (env.FAKE_ONLY_ASK_AUTO && value !== "ask" && value !== "auto") throw new acp.RequestError(-32602, `invalid mode ${value}`);
-      mode = value;
+      planning = Boolean(env.FAKE_PLAN) && value === "plan";
+      if (!planning) mode = value;
     } else if (ctx.params.configId === "model") {
       const value = String(ctx.params.value);
       if (env.FAKE_FAIL_SET_MODEL) throw new acp.RequestError(-32603, "model switch failed");

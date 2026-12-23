@@ -114,6 +114,7 @@ const STATE_LABELS = {
   mode: {
     ask: () => t("states.mode.ask"),
     auto: () => t("states.mode.auto"),
+    plan: () => t("states.mode.plan"),
     "always-approve": () => t("states.mode.always-approve"),
   },
 } as const satisfies Record<string, Record<string, () => string>>;

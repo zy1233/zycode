@@ -31,8 +31,8 @@ describe("parseWebviewMessage", () => {
     }
   });
 
-  it("accepts the three modes and no other", () => {
-    for (const value of ["ask", "auto", "always-approve"]) {
+  it("accepts the modes of the menu and no other", () => {
+    for (const value of ["ask", "auto", "plan", "always-approve"]) {
       expect(parseWebviewMessage({ type: "setMode", value })).toEqual({ type: "setMode", value });
     }
     for (const value of ["yolo", "", 1, undefined]) expect(parseWebviewMessage({ type: "setMode", value })).toBeUndefined();

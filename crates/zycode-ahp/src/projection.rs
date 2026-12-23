@@ -40,6 +40,8 @@ const BASH_TOOL: &str = "bash";
 /// The sub-agent tool. VS Code shows a call of a tool with this name as a sub-agent card
 /// (by the name), titled with `_meta.subagentDescription`.
 const TASK_TOOL: &str = "task";
+/// The tool of Plan mode that asks the user to approve the plan (its `plan` argument).
+const SUBMIT_PLAN_TOOL: &str = "submit_plan";
 /// Shortest time between two sends of a running tool's output, in milliseconds.
 const TOOL_OUTPUT_INTERVAL_MS: u64 = 250;
 /// Most tool output kept for the completed tool call, in bytes (the tail is kept).
@@ -1155,8 +1157,12 @@ impl SessionProjection {
         let title = tool.title.clone();
         let input = tool.input.clone();
         // "setting": the session's permission mode let it run; "not-needed": the tool
-        // needed no question (for example a read-only tool in `ask` mode).
-        let confirmed = if self.permission_mode.eq_ignore_ascii_case("ask") {
+        // needed no question (for example a read-only tool in `ask` mode or in Plan mode,
+        // where only read-only calls run with no question).
+        let confirmed = if ["ask", "plan"]
+            .iter()
+            .any(|m| self.permission_mode.eq_ignore_ascii_case(m))
+        {
             "not-needed"
         } else {
             "setting"
@@ -1440,7 +1446,15 @@ impl SessionProjection {
             "invocationMessage": title,
             "options": ahp_options,
         });
-        if let Some(raw) = payload.pointer("/toolCall/rawInput") {
+        let plan = raw_input
+            .and_then(|i| i.get("plan"))
+            .and_then(Value::as_str)
+            .filter(|_| tool_name.as_deref() == Some(SUBMIT_PLAN_TOOL));
+        if let Some(plan) = plan {
+            // The question of Plan mode: the user reads the plan, not the tool's JSON input.
+            ready["confirmationTitle"] = json!(title);
+            ready["invocationMessage"] = json!({ "markdown": plan });
+        } else if let Some(raw) = raw_input {
             ready["toolInput"] = json!(raw.to_string());
         }
         out.extend(self.emit_chat(ready));
@@ -2890,6 +2904,40 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_is_shown_as_markdown_with_the_choices_of_plan_mode() {
+        let mut h = Harness::new(snapshot(
+            json!({ "session_meta": { "permission_mode": "plan" } }),
+        ));
+        h.client(user_turn("t1", "go")).unwrap();
+        h.event(json!({ "type": "approval_requested", "approval": {
+            "request_id": "r1", "session_id": "s1", "tool_name": "Plan: Add a cache",
+            "summary": "Plan: Add a cache", "requested_at_ms": T0, "seq": 0,
+            "payload": {
+                "toolCall": {
+                    "toolCallId": "p1", "title": "Plan: Add a cache",
+                    "rawInput": { "plan": "# Add a cache\n\n1. Read `store.rs`." },
+                    "_meta": { "pi/toolName": "submit_plan" },
+                },
+                "options": [
+                    { "optionId": "approve", "name": "Approve", "kind": "allow_once" },
+                    { "optionId": "approve-auto", "name": "Approve and use Auto", "kind": "allow_always" },
+                    { "optionId": "keep-planning", "name": "Keep planning", "kind": "reject_once" },
+                ],
+            },
+        } }));
+        let ready = serde_json::to_value(&h.log[h.log.len() - 2].action).unwrap();
+        assert_eq!(ready["type"], "chat/toolCallReady");
+        assert_eq!(ready["confirmationTitle"], "Plan: Add a cache");
+        assert_eq!(
+            ready["invocationMessage"],
+            json!({ "markdown": "# Add a cache\n\n1. Read `store.rs`." })
+        );
+        assert!(ready.get("toolInput").is_none(), "{ready}");
+        assert_eq!(ready["options"][1]["label"], "Approve and use Auto");
+        assert_eq!(ready["options"][2]["kind"], "deny");
+    }
+
+    #[test]
     fn unanswered_question_closes_as_skipped() {
         let mut h = Harness::new(snapshot(json!({})));
         h.client(user_turn("t1", "go")).unwrap();
@@ -2906,7 +2954,11 @@ mod tests {
 
     #[test]
     fn tool_without_question_runs_with_setting_or_not_needed() {
-        for (mode, expected) in [("ask", "not-needed"), ("auto", "setting")] {
+        for (mode, expected) in [
+            ("ask", "not-needed"),
+            ("plan", "not-needed"),
+            ("auto", "setting"),
+        ] {
             let mut h = Harness::new(snapshot(
                 json!({ "session_meta": { "permission_mode": mode } }),
             ));

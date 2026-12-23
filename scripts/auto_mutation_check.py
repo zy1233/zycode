@@ -3305,7 +3305,7 @@ MODEL_MUTATIONS: list[Mutation] = [
     ),
     mc(
         "parser: a stop reason other than stop is read",
-        '        parsed = parse_answer(_text_of(message)) if stop == "stop" else None',
+        '        parsed = parse_answer(text) if stop == "stop" else None',
         "        parsed = parse_answer(_text_of(message))",
     ),
     mc(
@@ -3388,8 +3388,28 @@ MODEL_MUTATIONS: list[Mutation] = [
     # ---- the request
     mc(
         "request: the model thinks",
-        "        model = dataclasses.replace(target.model, reasoning=False)\n",
+        "        model = dataclasses.replace(target.model, reasoning=level)\n",
         "        model = target.model\n",
+    ),
+    mc(
+        "request: a model that thinks is not asked again",
+        "        if thinking is None and self._hit_empty_length_cutoff(message):",
+        "        if False:",
+    ),
+    mc(
+        "request: every provider gets the level",
+        "            return _Thinking(level=provider in THINKING_LEVEL_PROVIDERS)",
+        "            return _Thinking(level=True)",
+    ),
+    mc(
+        "request: a refused level is not left out",
+        "        if thinking is not None and thinking.level and self._refused_the_level(message):",
+        "        if False:",
+    ),
+    mc(
+        "request: a model that thinks is forgotten",
+        "                self._thinking[key] = again\n",
+        "",
     ),
     mc(
         "request: no policy",
@@ -3398,7 +3418,7 @@ MODEL_MUTATIONS: list[Mutation] = [
     ),
     mc(
         "request: the reasoning is not off",
-        '            reasoning="off",\n',
+        '            reasoning=THINKING_LEVEL if level else "off",\n',
         "            reasoning=None,\n",
     ),
     mc(
@@ -3408,7 +3428,7 @@ MODEL_MUTATIONS: list[Mutation] = [
     ),
     mc(
         "request: the answer may be long",
-        "            max_tokens=MAX_OUTPUT_TOKENS,\n",
+        "            max_tokens=MAX_OUTPUT_TOKENS if thinking is None else THINKING_RETRY_MAX_OUTPUT_TOKENS,\n",
         "            max_tokens=None,\n",
     ),
     mc(
@@ -3449,7 +3469,7 @@ MODEL_MUTATIONS: list[Mutation] = [
     # ---- the timeout
     mc(
         "timeout: the request has no time limit",
-        "                {work, stop}, timeout=self._seconds(), return_when=asyncio.FIRST_COMPLETED",
+        "                {work, stop}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED",
         "                {work, stop}, timeout=None, return_when=asyncio.FIRST_COMPLETED",
     ),
     mc(
@@ -3479,7 +3499,7 @@ MODEL_MUTATIONS: list[Mutation] = [
     ),
     mc(
         "timeout: an answer that cannot be read is not a failure",
-        '            self._failed("its answer was not valid")\n',
+        "            self._failed(why)\n",
         "",
     ),
     # ---- the circuit breaker

@@ -922,6 +922,7 @@
     "mode": {
       "ask": "ask",
       "auto": "auto",
+      "plan": "plan",
       "always-approve": "always-approve"
     }
   }
