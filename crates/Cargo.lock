@@ -3141,9 +3141,11 @@ version = "1.9.0"
 dependencies = [
  "dirs",
  "dunce",
+ "hex",
  "libc",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "toml",
  "toml_edit",
