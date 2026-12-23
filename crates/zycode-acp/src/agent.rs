@@ -94,6 +94,9 @@ struct SessionState {
     /// Swarm mode (`/swarm on`, `/swarm <job>`; `/swarm off`): the `swarm` tool and its mode line
     /// in every turn. It lives in this process: a session that is opened again has it off.
     swarm_mode: AtomicBool,
+    /// Plan mode ([`crate::plan`]), on top of `mode`: taken back from the file when the session
+    /// opens.
+    plan: crate::plan::Plan,
     /// X9: the steers of the running prompt, and where that prompt is.
     steers: Mutex<SteerState>,
     /// Auto for this session (`AutoSession`): on while the mode is `auto`.
@@ -352,6 +355,9 @@ pub struct Agent {
     /// Whether the client can show a form question (`clientCapabilities.elicitation.form`,
     /// ACP unstable): then the sessions get `ask_user_question`.
     client_elicitation: AtomicBool,
+    /// Whether the client offers Plan mode: all but the chat gateway, where other people than
+    /// the owner can write in the chat that would approve a plan.
+    client_plan: AtomicBool,
     /// The side chats in flight, by session and `btwId` (X10).
     btw_runs: Mutex<HashMap<(String, String), CancellationToken>>,
     /// One change of a session's mode at a time (`_mode_lock`).
@@ -400,9 +406,25 @@ fn is_mode_notification(method: &str) -> bool {
     )
 }
 
+/// `clientInfo.name` of the chat gateway (`packages/pi-chat-gateway`).
+const CHAT_GATEWAY_CLIENT: &str = "zycode-chat";
+
+/// The mode of a session on the wire: `plan` while Plan mode is on, else the permission mode.
+fn wire_mode(state: &SessionState) -> &'static str {
+    if state.plan.on() {
+        crate::plan::MODE_ID
+    } else {
+        state.mode().as_str()
+    }
+}
+
 /// The modes a session lists: the ones a client can choose, and the current mode when it is
-/// another one, so that a client can show it (Python's `_listed`).
-fn listed_modes(current: PermissionMode) -> Vec<(&'static str, &'static str, &'static str)> {
+/// another one, so that a client can show it (Python's `_listed`). `plan`: Plan mode is one of
+/// them. While Plan mode is on, `current` is the mode under it.
+fn listed_modes(
+    current: PermissionMode,
+    plan: bool,
+) -> Vec<(&'static str, &'static str, &'static str)> {
     let describe = |mode: PermissionMode| match mode {
         PermissionMode::Ask => (
             "ask",
@@ -417,19 +439,26 @@ fn listed_modes(current: PermissionMode) -> Vec<(&'static str, &'static str, &'s
         ),
     };
     let mut modes: Vec<_> = SELECTABLE_MODES.into_iter().map(describe).collect();
+    if plan {
+        modes.push((
+            crate::plan::MODE_ID,
+            crate::plan::MODE_NAME,
+            crate::plan::MODE_DESCRIPTION,
+        ));
+    }
     if !SELECTABLE_MODES.contains(&current) {
         modes.push(describe(current));
     }
     modes
 }
 
-fn modes_json(mode: PermissionMode) -> Value {
-    let available: Vec<Value> = listed_modes(mode)
+fn modes_json(state: &SessionState, plan: bool) -> Value {
+    let available: Vec<Value> = listed_modes(state.mode(), plan)
         .into_iter()
         .map(|(id, name, description)| json!({"id": id, "name": name, "description": description}))
         .collect();
     json!({
-        "currentModeId": mode.as_str(),
+        "currentModeId": wire_mode(state),
         "availableModes": available,
     })
 }
@@ -614,6 +643,7 @@ impl Agent {
             mock,
             client_btw: AtomicBool::new(false),
             client_elicitation: AtomicBool::new(false),
+            client_plan: AtomicBool::new(true),
             btw_runs: Mutex::new(HashMap::new()),
             mode_lock: tokio::sync::Mutex::new(()),
             tokenizers,
@@ -702,6 +732,9 @@ impl Agent {
                     .pointer("/clientCapabilities/elicitation/form")
                     .is_some_and(Value::is_object);
                 self.client_elicitation.store(elicitation, Ordering::SeqCst);
+                let gateway = info.and_then(|i| i.get("name")).and_then(Value::as_str)
+                    == Some(CHAT_GATEWAY_CLIENT);
+                self.client_plan.store(!gateway, Ordering::SeqCst);
                 Ok(self.initialize())
             }
             "authenticate" => Ok(json!({})),
@@ -853,8 +886,8 @@ impl Agent {
                 "id": "model", "name": "Model", "category": "model", "type": "select",
             }),
             json!({
-                "currentValue": state.mode().as_str(),
-                "options": listed_modes(state.mode())
+                "currentValue": wire_mode(state),
+                "options": listed_modes(state.mode(), self.offers_plan(state))
                     .into_iter()
                     .map(|(value, name, description)| json!({"value": value, "name": name, "description": description}))
                     .collect::<Vec<_>>(),
@@ -890,7 +923,7 @@ impl Agent {
         if with_id {
             response.insert("sessionId".into(), state.id.clone().into());
         }
-        response.insert("modes".into(), modes_json(state.mode()));
+        response.insert("modes".into(), modes_json(state, self.offers_plan(state)));
         response.insert("configOptions".into(), self.config_options(state));
         response.insert(
             "_meta".into(),
@@ -1021,6 +1054,7 @@ impl Agent {
         };
         // `session_start` of `pi-goal-x`: the last saved goal, if it is still active.
         let goal = Arc::new(crate::goal::Goal::restored(file.entries()));
+        let plan = crate::plan::Plan::restored(file.entries());
         // The PDD Kit bridge: `pdd-kit tool env` in the session's folder, for this session's
         // commands only. A failure leaves a line for the user and no bridge.
         let pdd = if config.pdd_kit.enabled {
@@ -1058,6 +1092,7 @@ impl Agent {
             context_used: Mutex::new(context_used),
             commands_advertised: AtomicBool::new(false),
             swarm_mode: AtomicBool::new(false),
+            plan,
             steers: Mutex::new(SteerState::default()),
             auto,
             mcp,
@@ -1437,8 +1472,66 @@ impl Agent {
         from_wire(self.config_options(&state))
     }
 
-    /// A client chose a mode with a standard item (`_select_mode`). Only `ask` and `auto` can
-    /// be chosen: `always-approve` comes from `agent.toml` or the pager's own notification
+    /// Whether the session has Plan mode: its mode, tools and command. A session that is in it
+    /// keeps them with any client, or it could not leave it.
+    fn offers_plan(&self, state: &SessionState) -> bool {
+        self.client_plan.load(Ordering::SeqCst) || state.plan.on()
+    }
+
+    /// Turn Plan mode on or off (`_set_plan`); `true` when that changed it. The change is kept
+    /// in the session file, the system prompt is built again (its Plan line comes or goes), and
+    /// the client is told in both standard ways, whoever made the change.
+    async fn set_plan(&self, state: &SessionState, on: bool) -> bool {
+        if !state.plan.set(on) {
+            return false;
+        }
+        {
+            let mut inner = state.inner.lock().await;
+            let mut fields = Map::new();
+            fields.insert("customType".into(), crate::plan::ENTRY_TYPE.into());
+            fields.insert("data".into(), crate::plan::entry_data(on));
+            let written = match hold_for_write(&inner.file).await {
+                Ok(_held) => inner
+                    .file
+                    .append("custom", fields)
+                    .map(|_| ())
+                    .map_err(|e| write_error(&state.id, &e)),
+                Err(e) => Err(e),
+            };
+            if let Err(error) = written {
+                tracing::warn!(session = %state.id, ?error, "Plan mode was not saved in the session file");
+            }
+        }
+        *state.system_prompt.lock().await = None;
+        self.send_current_mode(state);
+        self.update(
+            &state.id,
+            json!({
+                "sessionUpdate": "config_option_update",
+                "configOptions": self.config_options(state),
+            }),
+        );
+        true
+    }
+
+    fn send_current_mode(&self, state: &SessionState) {
+        self.update(
+            &state.id,
+            json!({"sessionUpdate": "current_mode_update", "currentModeId": wire_mode(state)}),
+        );
+    }
+
+    /// The user left Plan mode without a plan: the model may not enter it again in this turn.
+    async fn leave_plan(&self, state: &SessionState) -> bool {
+        if state.plan.on() {
+            state.plan.user_left();
+        }
+        self.set_plan(state, false).await
+    }
+
+    /// A client chose a mode with a standard item (`_select_mode`). `plan` turns Plan mode on;
+    /// any other mode, and `default` (keep the mode under it), turns it off. Only `ask` and
+    /// `auto` can be chosen: `always-approve` comes from `agent.toml` or the pager's own notification
     /// (decision D6 of the Auto design). The mode the session is in already is accepted too,
     /// so that a client that sends the current value back is not refused.
     async fn select_mode(
@@ -1447,15 +1540,26 @@ impl Agent {
         value: &str,
         detail: Value,
     ) -> Result<(), RpcError> {
+        if value == crate::plan::MODE_ID && self.offers_plan(state) {
+            self.set_plan(state, true).await;
+            return Ok(());
+        }
+        if value == crate::plan::LEAVE_MODE_ID && self.offers_plan(state) {
+            self.leave_plan(state).await;
+            return Ok(());
+        }
         let Some(mode) = selectable_mode(value) else {
             if value == state.mode().as_str() {
+                self.leave_plan(state).await;
                 return Ok(());
             }
             let mut data = detail;
             data["reason"] = "unknown mode".into();
             return Err(RpcError::invalid_params(data));
         };
+        // The new mode first: nothing is decided by the old one after Plan mode is off.
         self.switch_mode(state, mode).await;
+        self.leave_plan(state).await;
         Ok(())
     }
 
@@ -1628,6 +1732,11 @@ impl Agent {
     /// servers sent meanwhile (`_open_notices`), the permission mode, unused settings, the
     /// project resources that were left out.
     fn finish_setup(&self, setup: &Setup) {
+        if setup.state.plan.was_restored() {
+            // A session that was planning. The response says so in `modes`, which not every
+            // client reads (`zypi`).
+            self.send_current_mode(&setup.state);
+        }
         self.advertise_commands(&setup.state);
         // The client has taken an update for the session, so it knows the session.
         setup.state.notices.open();
@@ -2324,6 +2433,14 @@ impl Agent {
             "description": crate::swarm::COMMAND_DESCRIPTION,
             "input": {"hint": "<job> | on | off"},
         }));
+        if self.offers_plan(state) {
+            seen.insert(crate::plan::COMMAND.to_string());
+            commands.push(json!({
+                "name": crate::plan::COMMAND,
+                "description": crate::plan::COMMAND_DESCRIPTION,
+                "input": {"hint": "<task> | on | off"},
+            }));
+        }
         for skill in state.skills().iter() {
             let name = format!("skill:{}", skill.name);
             if !seen.insert(name.clone()) {
@@ -2454,6 +2571,9 @@ impl Agent {
         // the tool in this turn (`CommandPrompt`); `on`, `off` and nothing are answered with no
         // model call.
         let mut swarm_job: Option<String> = None;
+        // `/plan`: Plan mode. `/plan <task>` turns it on and gives the task to the model.
+        let mut plan_task: Option<String> = None;
+        state.plan.new_message();
         if let Some((name, args)) = slash_command(&text) {
             let output = match name {
                 LOG_COMMAND => Some(crate::auto::format_log(
@@ -2487,6 +2607,28 @@ impl Agent {
                                 state.notices.notify(format!("{on}\n\n"));
                             }
                             swarm_job = Some(job.to_string());
+                            None
+                        }
+                    }
+                }
+                crate::plan::COMMAND if self.offers_plan(&state) => {
+                    match crate::plan::parse_command(args) {
+                        crate::plan::Command::Usage => Some(crate::plan::COMMAND_USAGE.to_string()),
+                        crate::plan::Command::On => {
+                            self.set_plan(&state, true).await;
+                            Some(crate::plan::COMMAND_ON.to_string())
+                        }
+                        crate::plan::Command::Off => {
+                            self.leave_plan(&state).await;
+                            Some(crate::plan::COMMAND_OFF.to_string())
+                        }
+                        crate::plan::Command::Task(task) => {
+                            if self.set_plan(&state, true).await {
+                                state
+                                    .notices
+                                    .notify(format!("{}\n\n", crate::plan::COMMAND_ON));
+                            }
+                            plan_task = Some(task.to_string());
                             None
                         }
                     }
@@ -2528,6 +2670,10 @@ impl Agent {
         if self.client_elicitation.load(Ordering::SeqCst) {
             tools.push(Arc::new(crate::ask::AskTool::new(bridge.clone())));
         }
+        if self.offers_plan(&state) {
+            tools.push(Arc::new(crate::plan::EnterPlanTool(bridge.clone())));
+            tools.push(Arc::new(crate::plan::SubmitPlanTool(bridge.clone())));
+        }
         // `[task] enabled = false` and `[swarm] enabled = true` (the rows of the swarm
         // comparison), in the order `pi-dynamic-workflows` registers them.
         let config = self.config();
@@ -2561,9 +2707,10 @@ impl Agent {
             .await
             .map_err(|busy| session_in_use_error(busy.holder.as_ref()))?;
         self.take_in_other_writes(&turn.state).await?;
-        let user_text = match &swarm_job {
-            Some(job) => crate::swarm::command_prompt(job),
-            None => expand_skill_command(&turn.text, &state.skills()),
+        let user_text = match (&swarm_job, &plan_task) {
+            (Some(job), _) => crate::swarm::command_prompt(job),
+            (None, Some(task)) => crate::plan::command_prompt(task),
+            (None, None) => expand_skill_command(&turn.text, &state.skills()),
         };
         let user = user_message(user_text, turn.images.clone());
         let (result, calls) = self
@@ -2990,6 +3137,7 @@ impl Agent {
             .as_deref()
             .map(crate::agents::agents_guideline);
         options.swarm_mode = state.swarm_mode.load(Ordering::SeqCst);
+        options.plan_mode = state.plan.on().then(|| state.pdd.is_some());
         options.pdd_kit = state.pdd.as_ref().map(|pdd| {
             crate::pdd_kit::prompt_block(&pdd.status.lock_ignore_poison(), pdd.ast_grep)
         });
@@ -3016,46 +3164,55 @@ impl Agent {
         args: &Value,
         signal: &CancellationToken,
     ) -> Option<BeforeToolCallResult> {
+        let options = json!([
+            {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+            {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+        ]);
+        let answer = self
+            .put_question(
+                state,
+                permission_tool_call(call_id, name, title, args),
+                options,
+                signal,
+            )
+            .await;
+        match answer {
+            Ok(option) if option_allows(option.as_deref()) => None,
+            Ok(_) => Some(blocked("User denied permission")),
+            Err(reason) => Some(blocked(reason)),
+        }
+    }
+
+    /// Send `session/request_permission` and give back the id of the chosen option (`None`: no
+    /// option, or the client failed). `Err`: nobody answered, with the reason for the model.
+    async fn put_question(
+        &self,
+        state: &SessionState,
+        tool_call: Value,
+        options: Value,
+        signal: &CancellationToken,
+    ) -> Result<Option<String>, &'static str> {
         let _one_at_a_time = state.asking.lock().await;
         let request = from_wire::<acp::RequestPermissionRequest>(json!({
-                "sessionId": state.id,
-                "toolCall": {
-                    "toolCallId": call_id,
-                    "title": title,
-                    "kind": tool_kind(name),
-                    "status": "pending",
-                    "rawInput": args,
-                    "_meta": { (zycode_protocol::ACP_TOOL_NAME_META): name },
-                },
-                "options": [
-                    {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
-                    {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
-                ],
+            "sessionId": state.id,
+            "toolCall": tool_call,
+            "options": options,
         }));
         let answer = match request {
             Ok(request) => {
                 let client = self.events.client();
                 tokio::select! {
-                    _ = signal.cancelled() => return Some(BeforeToolCallResult { block: true, reason: Some("Cancelled".into()) }),
+                    _ = signal.cancelled() => return Err("Cancelled"),
                     answer = client.request_permission(request) => answer,
                 }
             }
             Err(error) => Err(error),
         };
-        let allowed = match answer {
-            Err(error) if error.is_client_gone() => {
-                return Some(BeforeToolCallResult {
-                    block: true,
-                    reason: Some("No ACP client connected".into()),
-                });
-            }
-            Ok(result) => option_allows(selected_option(&result)),
-            Err(_) => false,
-        };
-        (!allowed).then(|| BeforeToolCallResult {
-            block: true,
-            reason: Some("User denied permission".into()),
-        })
+        match answer {
+            Err(error) if error.is_client_gone() => Err("No ACP client connected"),
+            Ok(result) => Ok(selected_option(&result).map(str::to_string)),
+            Err(_) => Ok(None),
+        }
     }
 
     /// Write a message of the turn. The message joins the model's history only once it is
@@ -3128,6 +3285,25 @@ pub fn option_allows(option: Option<&str>) -> bool {
     let Some(id) = option else { return false };
     let id = id.trim().to_lowercase();
     !id.is_empty() && !id.starts_with("reject")
+}
+
+fn blocked(reason: &str) -> BeforeToolCallResult {
+    BeforeToolCallResult {
+        block: true,
+        reason: Some(reason.into()),
+    }
+}
+
+/// The `toolCall` of a question about a call (`permission_tool_call`).
+fn permission_tool_call(call_id: &str, name: &str, title: &str, args: &Value) -> Value {
+    json!({
+        "toolCallId": call_id,
+        "title": title,
+        "kind": tool_kind(name),
+        "status": "pending",
+        "rawInput": args,
+        "_meta": { (zycode_protocol::ACP_TOOL_NAME_META): name },
+    })
 }
 
 /// A selected option whose id does not start with `reject` (`permissions.outcome_allows`).
@@ -3328,6 +3504,12 @@ impl Agent {
         call: GateCall<'_>,
         signal: &CancellationToken,
     ) -> Option<BeforeToolCallResult> {
+        // Plan mode answers first: no permission mode skips it.
+        if state.plan.on()
+            && let Some(answer) = self.plan_gate(state, &call, signal).await
+        {
+            return answer;
+        }
         if state.mode() == PermissionMode::AlwaysApprove {
             return None;
         }
@@ -3377,6 +3559,204 @@ impl Agent {
         };
         self.ask_permission(state, call.id, name, &title, call.args, signal)
             .await
+    }
+}
+
+impl Agent {
+    /// The rules of Plan mode for one call (`_plan_gate`). `None`: the permission mode decides,
+    /// as if Plan mode were off. `Some(None)`: run it.
+    async fn plan_gate(
+        &self,
+        state: &SessionState,
+        call: &GateCall<'_>,
+        signal: &CancellationToken,
+    ) -> Option<Option<BeforeToolCallResult>> {
+        use crate::plan::{self, PlanVerdict};
+        let verdict = plan::decide(
+            &plan::PlanCall {
+                name: call.name,
+                args: call.args,
+                harmless: ToolAnnotations::declares_harmless(call.annotations.as_ref()),
+                subagent: call.subagent_cwd.is_some(),
+            },
+            &plan::PlanContext {
+                cwd: &state.cwd,
+                pdd: state.pdd.is_some(),
+                base: state.mode(),
+                allowed: &state.plan.allowed(),
+            },
+        );
+        let (note, file) = match verdict {
+            PlanVerdict::Base => return None,
+            PlanVerdict::Refuse(text) => return Some(Some(blocked(text))),
+            PlanVerdict::Run => {
+                self.note_plan_change(state, call);
+                return Some(None);
+            }
+            PlanVerdict::ReadOnlyShell => {
+                let auto_call = AutoCall {
+                    id: call.id,
+                    name: call.name,
+                    input: call.args,
+                    annotations: None,
+                    builtin: call.builtin,
+                    subagent_cwd: call.subagent_cwd,
+                };
+                let inputs = self.auto_inputs(state);
+                if crate::auto::only_reads(&auto_call, &inputs).await {
+                    if state.mode() == PermissionMode::Auto {
+                        state.auto.put_limits(call.id, &inputs.config);
+                    }
+                    return Some(None);
+                }
+                (plan::NOTE, None)
+            }
+            PlanVerdict::Ask { note, file } => (note, file),
+        };
+        let title = match call.subagent_cwd {
+            Some(cwd) => format!("{} ({note}; workflow sub-agent in {cwd})", call.name),
+            None => format!("{} ({note})", call.name),
+        };
+        let mut options = vec![
+            json!({"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"}),
+            json!({"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}),
+        ];
+        if file.is_some() {
+            options.insert(
+                1,
+                json!({
+                    "optionId": plan::OPTION_ALLOW_FILE,
+                    "name": plan::OPTION_ALLOW_FILE_NAME,
+                    "kind": "allow_always",
+                }),
+            );
+        }
+        let answer = self
+            .put_question(
+                state,
+                permission_tool_call(call.id, call.name, &title, call.args),
+                Value::Array(options),
+                signal,
+            )
+            .await;
+        let option = match answer {
+            Ok(option) => option,
+            Err(reason) => return Some(Some(blocked(reason))),
+        };
+        if !option_allows(option.as_deref()) {
+            return Some(Some(blocked("User denied permission")));
+        }
+        if option.as_deref() == Some(plan::OPTION_ALLOW_FILE)
+            && let Some(file) = file
+        {
+            state.plan.allow_file(file);
+        }
+        self.note_plan_change(state, call);
+        Some(None)
+    }
+
+    /// An `edit` or `write` runs in Plan mode: keep the text that the file has now.
+    fn note_plan_change(&self, state: &SessionState, call: &GateCall<'_>) {
+        if !matches!(call.name, "edit" | "write") {
+            return;
+        }
+        let path = call.args.get("path").and_then(Value::as_str);
+        if let Some(file) = path.and_then(|p| crate::plan::real_target(p, &state.cwd)) {
+            state.plan.note_change(&file);
+        }
+    }
+}
+
+#[async_trait]
+impl crate::plan::PlanHost for SessionBridge {
+    async fn enter_plan(&self, reason: &str) -> Result<String, String> {
+        if self.state.plan.on() {
+            return Ok(crate::plan::ALREADY_ON.into());
+        }
+        if self.state.plan.was_left_by_user() {
+            return Err(crate::plan::USER_LEFT.into());
+        }
+        self.agent.set_plan(&self.state, true).await;
+        tracing::info!(session = %self.state.id, reason, "the model turned Plan mode on");
+        let mut text = crate::plan::ENTERED.to_string();
+        if self.state.pdd.is_some() {
+            text.push(' ');
+            text.push_str(crate::plan::MODE_GUIDELINE_PDD);
+        }
+        Ok(text)
+    }
+
+    async fn submit_plan(
+        &self,
+        tool_call_id: &str,
+        args: Value,
+        signal: &CancellationToken,
+    ) -> Result<zycode_core::ToolResult, String> {
+        use crate::plan;
+        use zycode_core::ToolResult;
+        let state = &self.state;
+        if !state.plan.on() {
+            return Err(plan::NOT_ON.into());
+        }
+        let pdd = state.pdd.is_some();
+        let submitted = plan::read_submission(&args, &state.cwd, pdd)?;
+        let path = match &submitted.pdd_path {
+            Some(path) => Some(path.clone()),
+            None => plan::save_plan(&self.agent.config().home, &state.id, &submitted.text)
+                .map(|p| p.display().to_string()),
+        };
+        let base = state.mode();
+        let question = plan::question(
+            &submitted,
+            path.as_deref(),
+            pdd,
+            base,
+            &state.plan.changes(&state.cwd),
+            state.plan.was_restored(),
+        );
+        let mut tool_call = permission_tool_call(
+            tool_call_id,
+            plan::SUBMIT_NAME,
+            &question.title,
+            &question.raw_input,
+        );
+        tool_call["content"] = json!([
+            {"type": "content", "content": {"type": "text", "text": question.markdown}},
+        ]);
+        let option = self
+            .agent
+            .put_question(state, tool_call, plan::question_options(&question), signal)
+            .await?;
+        let auto = option.as_deref() == Some(plan::OPTION_APPROVE_AUTO) && question.offer_auto;
+        let approved = auto || option.as_deref() == Some(plan::OPTION_APPROVE);
+        // The user can leave Plan mode while the question is open; that is no approval.
+        let left = !state.plan.on();
+        if approved && left {
+            return Err(plan::USER_LEFT.into());
+        }
+        let details = json!({"plan": {
+            "outcome": if approved { "approved" } else { "changes" },
+            "path": path,
+        }});
+        if !approved {
+            let text = if left {
+                plan::NOT_APPROVED_LEFT
+            } else {
+                plan::NOT_APPROVED
+            };
+            let mut result = ToolResult::text(text).with_details(details);
+            result.terminate = Some(true);
+            return Ok(result);
+        }
+        if auto && self.agent.switch_mode(state, PermissionMode::Auto).await {
+            // The text of the model comes after the notice, in the same message.
+            self.agent.say(&state.id, "\n\n");
+        }
+        self.agent.set_plan(state, false).await;
+        Ok(
+            ToolResult::text(plan::approved_text(&submitted, path.as_deref(), pdd))
+                .with_details(details),
+        )
     }
 }
 

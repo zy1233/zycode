@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from pi_agent_cli.cua_targets import CuaElementIndex
 
 from acp import PROTOCOL_VERSION, RequestError
-from acp.helpers import update_agent_message_text
+from acp.helpers import text_block, tool_content, update_agent_message_text
 from acp.interfaces import Agent, Client
 from acp.schema import (
     AgentCapabilities,
@@ -30,6 +30,7 @@ from acp.schema import (
     ClientCapabilities,
     CloseSessionResponse,
     ConfigOptionUpdate,
+    CurrentModeUpdate,
     EmbeddedResourceContentBlock,
     HttpMcpServer,
     ImageContentBlock,
@@ -40,6 +41,7 @@ from acp.schema import (
     McpCapabilities,
     McpServerStdio,
     NewSessionResponse,
+    PermissionOption,
     PromptCapabilities,
     PromptResponse,
     ResourceContentBlock,
@@ -50,15 +52,18 @@ from acp.schema import (
     SessionConfigSelectOption,
     SessionInfo,
     SessionListCapabilities,
+    SessionModeState,
     SessionResumeCapabilities,
     SetSessionConfigOptionResponse,
     SetSessionModeResponse,
     SseMcpServer,
     TextContentBlock,
+    ToolCallUpdate,
     UnstructuredCommandInput,
 )
 from pydantic import ValidationError
 
+from pi_agent_cli import plan_mode
 from pi_agent_cli._version import AGENT_NAME, AGENT_TITLE, DISTRIBUTION, installed_version
 from pi_agent_cli.auth_methods import (
     SETUP_METHOD_ID,
@@ -101,6 +106,7 @@ from pi_agent_cli.context_usage import (
     usage_update,
 )
 from pi_agent_cli.events import (
+    TOOL_NAME_META,
     _user_message_text,
     project_event,
     project_message_replay,
@@ -139,10 +145,13 @@ from pi_agent_cli.permission_modes import (
 )
 from pi_agent_cli.permissions import (
     PERMISSION_OPTIONS,
+    declares_itself_harmless,
     needs_permission,
-    outcome_allows,
+    option_allows,
     permission_tool_call,
+    selected_option,
 )
+from pi_agent_cli.plan_mode import PlanHost, PlanState, SubmitPlanParams
 from pi_agent_cli.token_count import (
     COUNT_LOCAL,
     COUNT_PROVIDER,
@@ -153,7 +162,7 @@ from pi_agent_cli.token_count import (
 from pi_agent_core.coding_tools.path_utils import normalize_host_path
 from pi_agent_core.home import dual_home_notice_text, resolve_home
 from pi_agent_core.messages import ImageContent
-from pi_agent_core.types import MAX_TURNS_MESSAGE, StreamFn, ThinkingLevel
+from pi_agent_core.types import MAX_TURNS_MESSAGE, AgentToolResult, StreamFn, ThinkingLevel
 from pi_agent_harness import (
     AgentHarness,
     AgentHarnessError,
@@ -173,6 +182,10 @@ _LITERAL_BTW_RE = re.compile(r"^\s*/btw(?:\s|$)", re.IGNORECASE)
 _LITERAL_COMPACT_RE = re.compile(
     r"^\s*/compact(?:\s+(?P<instructions>.*))?$", re.DOTALL | re.IGNORECASE
 )
+_PLAN_COMMAND_RE = re.compile(rf"^\s*/\s*{plan_mode.COMMAND}(?:\s+(?P<args>.*))?$", re.DOTALL)
+# ``clientInfo.name`` of the chat gateway (``packages/pi-chat-gateway``). It has no Plan mode:
+# other people than the owner can write in the chat that would approve a plan.
+_CHAT_GATEWAY_CLIENT = "zycode-chat"
 SESSION_LIST_PAGE_SIZE: int | None = None
 
 
@@ -315,6 +328,8 @@ class PiAcpAgent(Agent):
         # meant "no question" before): their entry message says what the setting means now.
         self._auto_from_config: set[str] = set()
         self._mode_lock = asyncio.Lock()
+        # Plan mode of each open session (``plan_mode``), on top of its permission mode.
+        self._plans: dict[str, PlanState] = {}
         # In-flight ephemeral ``/btw`` side-chat tasks keyed by ``(session_id, btw_id)``.
         self._btw_tasks: dict[
             tuple[str, str], tuple[asyncio.Task[Any] | None, BtwAbortController]
@@ -441,7 +456,7 @@ class PiAcpAgent(Agent):
         self._schedule_deferred_setup(session_id)
         return NewSessionResponse(
             session_id=session_id,
-            modes=session_mode_state(self._session_mode(session_id)),
+            modes=self._mode_state(session_id),
             config_options=self._config_options(session_id),
             field_meta=self._session_response_meta(session_id),
         )
@@ -471,7 +486,7 @@ class PiAcpAgent(Agent):
                         await self._conn.session_update(session_id=session_id, update=update)
             self._schedule_deferred_setup(session_id)
         return LoadSessionResponse(
-            modes=session_mode_state(self._session_mode(session_id)),
+            modes=self._mode_state(session_id),
             config_options=self._config_options(session_id),
             field_meta=self._session_response_meta(session_id),
         )
@@ -534,7 +549,7 @@ class PiAcpAgent(Agent):
             # ACP session/resume intentionally does not replay history.
             self._schedule_deferred_setup(session_id)
         return ResumeSessionResponse(
-            modes=session_mode_state(self._session_mode(session_id)),
+            modes=self._mode_state(session_id),
             config_options=self._config_options(session_id),
             field_meta=self._session_response_meta(session_id),
         )
@@ -645,6 +660,21 @@ class PiAcpAgent(Agent):
             auto = self._autos.get(session_id)
             if auto is not None:
                 auto.note_user_message(text)
+            plan = self._plans.get(session_id)
+            if plan is not None:
+                plan.left_by_user = False
+            plan_match = _PLAN_COMMAND_RE.match(text)
+            if (
+                plan_match is not None
+                and self._offers_plan(session_id)
+                and plan_mode.COMMAND not in harness.extension_registry.get_commands()
+            ):
+                answer, text = await self._run_plan_command(
+                    session_id, plan_match.group("args") or ""
+                )
+                if answer is not None:
+                    await self._send_text(session_id, answer)
+                    return PromptResponse(stop_reason="end_turn")
             with _in_use_as_acp_error():
                 message = await self._run_prompt(session_id, harness, text, images)
             usage = prompt_usage(self._prompt_calls.get(session_id, ()))
@@ -768,7 +798,8 @@ class PiAcpAgent(Agent):
         self, session_id: str, mode_id: str, **kwargs: Any
     ) -> SetSessionModeResponse | None:
         """``session/set_mode``: the same state as the ``mode`` config option, for the ACP v1
-        clients that read ``modes``. Any id but ``ask`` and ``auto`` is ``invalid_params``."""
+        clients that read ``modes``. Any id but ``ask``, ``auto``, ``plan`` and ``default``
+        (leave Plan mode) is ``invalid_params``."""
         self._require_harness(session_id)
         await self._select_mode(session_id, mode_id, {"modeId": mode_id})
         return SetSessionModeResponse()
@@ -1176,19 +1207,249 @@ class PiAcpAgent(Agent):
 
     def _forget_mode(self, session_id: str) -> None:
         self._session_modes.pop(session_id, None)
+        self._plans.pop(session_id, None)
         self._autos.pop(session_id, None)
         self._auto_from_config.discard(session_id)
 
     async def _select_mode(self, session_id: str, value: object, detail: dict[str, Any]) -> None:
-        """A client chose a mode with a standard item. Only ``ask`` and ``auto`` can be chosen;
-        the mode that the session is in already is accepted too, so that a client that sends
-        the current value back is not refused."""
-        mode = selectable_mode(value)
-        if mode is None:
-            if value == self._session_mode(session_id):
+        """A client chose a mode with a standard item. ``plan`` turns Plan mode on; any other
+        mode, and ``default`` (keep the mode under it), turns it off. Only ``ask`` and ``auto``
+        can be chosen under it; the mode that the session is in already is accepted too, so that
+        a client that sends the current value back is not refused."""
+        if self._offers_plan(session_id):
+            if value == plan_mode.MODE_ID:
+                await self._set_plan(session_id, True)
                 return
+            if value == plan_mode.LEAVE_MODE_ID:
+                await self._leave_plan(session_id)
+                return
+        mode = selectable_mode(value)
+        if mode is not None:
+            # The new mode first: nothing is decided by the old one after Plan mode is off.
+            await self._switch_mode(session_id, mode)
+        elif value != self._session_mode(session_id):
             raise RequestError.invalid_params({**detail, "reason": "unknown mode"})
-        await self._switch_mode(session_id, mode)
+        await self._leave_plan(session_id)
+
+    # ---- Plan mode
+
+    def _plan_on(self, session_id: str) -> bool:
+        plan = self._plans.get(session_id)
+        return plan is not None and plan.on
+
+    def _client_has_plan(self) -> bool:
+        return getattr(self._client_info, "name", None) != _CHAT_GATEWAY_CLIENT
+
+    def _offers_plan(self, session_id: str) -> bool:
+        """Whether the session has Plan mode: its mode, tools and command. A session that is in
+        it keeps them with any client, or it could not leave it."""
+        return self._client_has_plan() or self._plan_on(session_id)
+
+    def _mode_state(self, session_id: str) -> SessionModeState:
+        return session_mode_state(
+            self._session_mode(session_id),
+            plan=self._offers_plan(session_id),
+            plan_on=self._plan_on(session_id),
+        )
+
+    async def _set_plan(self, session_id: str, on: bool) -> bool:
+        """Turn Plan mode on or off; ``True`` when that changed it. The change is kept in the
+        session file, the system prompt is built again (its Plan line comes or goes), and the
+        client is told in both standard ways, whoever made the change."""
+        plan = self._plans.get(session_id)
+        harness = self._harnesses.get(session_id)
+        if plan is None or harness is None or not plan.set(on):
+            return False
+        harness.invalidate_system_prompt_cache()
+        try:
+            await harness.append_custom_entry(plan_mode.ENTRY_TYPE, plan_mode.entry_data(on))
+        except Exception:
+            logger.warning(
+                "Plan mode was not saved in the file of session %s", session_id, exc_info=True
+            )
+        await self._send_current_mode(session_id)
+        await self._push_mode_option(session_id)
+        return True
+
+    async def _send_current_mode(self, session_id: str) -> None:
+        """``current_mode_update``: the mode of the session on the wire."""
+        if self._conn is None:
+            return
+        mode = plan_mode.MODE_ID if self._plan_on(session_id) else self._session_mode(session_id)
+        try:
+            await self._conn.session_update(
+                session_id=session_id,
+                update=CurrentModeUpdate(
+                    session_update="current_mode_update", current_mode_id=mode
+                ),
+            )
+        except Exception:
+            logger.warning("Could not send the mode of session %s", session_id, exc_info=True)
+
+    async def _leave_plan(self, session_id: str) -> bool:
+        """The user left Plan mode without a plan: the model may not enter it again in this
+        turn."""
+        plan = self._plans.get(session_id)
+        if plan is not None and plan.on:
+            plan.left_by_user = True
+        return await self._set_plan(session_id, False)
+
+    async def _run_plan_command(self, session_id: str, args: str) -> tuple[str | None, str]:
+        """``/plan <args>``: the answer for the user (no model call), or the message for the
+        model."""
+        what, task = plan_mode.parse_command(args)
+        if what == "usage":
+            return plan_mode.COMMAND_USAGE, ""
+        if what == "on":
+            await self._set_plan(session_id, True)
+            return plan_mode.COMMAND_ON, ""
+        if what == "off":
+            await self._leave_plan(session_id)
+            return plan_mode.COMMAND_OFF, ""
+        if await self._set_plan(session_id, True):
+            await self._send_text(session_id, f"{plan_mode.COMMAND_ON}\n\n")
+        return None, plan_mode.command_prompt(task)
+
+    async def _enter_plan(self, session_id: str, reason: str) -> str:
+        """``enter_plan``: the model turns Plan mode on. ``ValueError`` when it may not."""
+        plan = self._plans.get(session_id)
+        if plan is None:
+            raise ValueError(plan_mode.NOT_ON)
+        if plan.on:
+            return plan_mode.ALREADY_ON
+        # A chat gateway session has the tool only when it was opened in Plan mode, to leave it.
+        if plan.left_by_user or not self._client_has_plan():
+            raise ValueError(plan_mode.USER_LEFT)
+        await self._set_plan(session_id, True)
+        logger.info("The model turned Plan mode on in session %s: %s", session_id, reason)
+        lines = [plan_mode.ENTERED, *([plan_mode.MODE_GUIDELINE_PDD] if plan.pdd else [])]
+        return " ".join(lines)
+
+    async def _submit_plan(
+        self, session_id: str, tool_call_id: str, params: SubmitPlanParams
+    ) -> AgentToolResult:
+        """``submit_plan``: put the plan to the user. Only an answer with an option id of this
+        question approves it (a client can add options of its own)."""
+        plan = self._plans.get(session_id)
+        harness = self._harnesses.get(session_id)
+        if plan is None or harness is None or not plan.on:
+            raise ValueError(plan_mode.NOT_ON)
+        if self._conn is None:
+            raise ValueError("No ACP client connected")
+        cwd = harness.env.cwd
+        submitted = await asyncio.to_thread(
+            plan_mode.read_submission, params.plan, params.path, cwd, plan.pdd
+        )
+        path = submitted.pdd_path
+        if path is None:
+            saved = await asyncio.to_thread(
+                plan_mode.save_plan, self._home, session_id, submitted.text
+            )
+            path = str(saved) if saved is not None else None
+        asked = plan_mode.question(
+            submitted,
+            path,
+            plan.pdd,
+            self._session_mode(session_id),
+            await asyncio.to_thread(plan.changes, cwd),
+            plan.was_restored,
+        )
+        option = await self._put_question(
+            session_id,
+            ToolCallUpdate(
+                tool_call_id=tool_call_id,
+                title=asked.title,
+                kind="switch_mode",
+                status="pending",
+                raw_input=asked.raw_input,
+                content=[tool_content(text_block(asked.markdown))],
+                field_meta={TOOL_NAME_META: plan_mode.SUBMIT_NAME},
+            ),
+            [
+                PermissionOption(option_id=option_id, name=name, kind=kind)
+                for option_id, name, kind in plan_mode.question_options(asked)
+            ],
+        )
+        auto = option == plan_mode.OPTION_APPROVE_AUTO and asked.offer_auto
+        approved = auto or option == plan_mode.OPTION_APPROVE
+        # The user can leave Plan mode while the question is open; that is no approval.
+        left = not plan.on
+        if approved and left:
+            raise ValueError(plan_mode.USER_LEFT)
+        details = {"plan": {"outcome": "approved" if approved else "changes", "path": path}}
+        if not approved:
+            text = plan_mode.NOT_APPROVED_LEFT if left else plan_mode.NOT_APPROVED
+            return AgentToolResult(
+                content=[{"type": "text", "text": text}],
+                details=details,
+                terminate=True,
+            )
+        if auto and await self._switch_mode(session_id, "auto"):
+            # The text of the model comes after the notice, in the same message.
+            await self._send_text(session_id, "\n\n")
+        text = plan_mode.approved_text(submitted, path, plan.pdd)
+        await self._set_plan(session_id, False)
+        return AgentToolResult(content=[{"type": "text", "text": text}], details=details)
+
+    async def _plan_gate(
+        self, session_id: str, plan: PlanState, event: Any
+    ) -> tuple[bool, dict[str, Any] | None]:
+        """The rules of Plan mode for one call: whether they decided it, and the answer
+        (``None``: run it). Undecided: the permission mode decides, as if Plan mode were off."""
+        harness = self._require_harness(session_id)
+        cwd = harness.env.cwd
+        name = str(event.toolName)
+        args = dict(event.input or {})
+        origin = getattr(event, "origin", None)
+        call = plan_mode.PlanCall(
+            name=name,
+            args=args,
+            harmless=declares_itself_harmless(getattr(event, "annotations", None)),
+            # An origin that is not known is judged like a sub-agent, the stricter of the two.
+            subagent=bool(origin)
+            and not (isinstance(origin, Mapping) and origin.get("kind") == "codemode"),
+        )
+        context = plan_mode.PlanContext(
+            cwd=cwd, pdd=plan.pdd, base=self._session_mode(session_id), allowed=plan.allowed
+        )
+        verdict = await asyncio.to_thread(plan_mode.decide, call, context)
+        if verdict.kind == "base":
+            return False, None
+        if verdict.kind == "refuse":
+            return True, {"block": True, "reason": verdict.text}
+        allowed = verdict.kind == "run"
+        if verdict.kind == "read_only_shell":
+            auto = self._autos.get(session_id)
+            allowed = auto is not None and await auto.only_reads(event)
+            if allowed and auto is not None and context.base == "auto":
+                auto.put_limits(str(event.toolCallId))
+        if not allowed:
+            options = list(PERMISSION_OPTIONS)
+            if verdict.file is not None:
+                options.insert(
+                    1,
+                    PermissionOption(
+                        option_id=plan_mode.OPTION_ALLOW_FILE,
+                        name=plan_mode.OPTION_ALLOW_FILE_NAME,
+                        kind="allow_always",
+                    ),
+                )
+            if self._conn is None:
+                return True, {"block": True, "reason": "No ACP client connected"}
+            option = await self._put_question(
+                session_id,
+                self._permission_tool_call(session_id, event, plan_note=verdict.note),
+                options,
+            )
+            if not option_allows(option):
+                return True, {"block": True, "reason": "User denied permission"}
+            if option == plan_mode.OPTION_ALLOW_FILE and verdict.file is not None:
+                plan.allow_file(verdict.file)
+        if name in ("edit", "write"):
+            file = await asyncio.to_thread(plan_mode.real_target, args.get("path"), cwd)
+            if file is not None:
+                await asyncio.to_thread(plan.note_change, file)
+        return True, None
 
     async def _switch_mode(self, session_id: str, mode: PermissionMode) -> bool:
         """Put the session in *mode*. ``True`` when that changed it.
@@ -1319,7 +1580,11 @@ class PiAcpAgent(Agent):
                     for choice in choices
                 ],
             ),
-            mode_config_option(self._session_mode(session_id)),
+            mode_config_option(
+                self._session_mode(session_id),
+                plan=self._offers_plan(session_id),
+                plan_on=self._plan_on(session_id),
+            ),
         ]
         if self._config.reasoning is not False:
             harness = self._harnesses.get(session_id)
@@ -1532,6 +1797,14 @@ class PiAcpAgent(Agent):
         choice = await self._restored_choice(session) or self._config.default_choice()
         thinking_level = await self._restored_thinking_level(session)
         limits = BashLimitRegistry()
+        # A session that is bound again keeps the state it has here: its last change may not be
+        # in the file yet.
+        plan = self._plans.get(session_id) or PlanState.restored(await session.get_entries())
+        plan_host = PlanHost(
+            state=plan,
+            enter=lambda reason: self._enter_plan(session_id, reason),
+            submit=lambda call_id, params: self._submit_plan(session_id, call_id, params),
+        )
         # Lines about the setup (the PDD Kit bridge): held like an extension's, see below.
         setup_notes: list[str] = []
         harness = await create_session_harness(
@@ -1552,6 +1825,7 @@ class PiAcpAgent(Agent):
             ask_user_question=(
                 self._elicit if _client_supports_form_questions(self._client_capabilities) else None
             ),
+            plan=plan_host if self._client_has_plan() or plan.on else None,
         )
         # The client's servers, then those of ``[pdd_kit]`` that it did not pass (as pi-rust).
         servers = client_mcp_servers(mcp_servers)
@@ -1643,6 +1917,7 @@ class PiAcpAgent(Agent):
             replaced_auto.cancel()
         self._autos[session_id] = auto
         self._session_modes[session_id] = mode
+        self._plans[session_id] = plan
         self._harnesses[session_id] = harness
         self._session_cwds[session_id] = cwd
         self._context_used.pop(session_id, None)  # the number of an earlier harness is gone
@@ -1703,6 +1978,11 @@ class PiAcpAgent(Agent):
         await asyncio.sleep(0)
         # Before the question about the project: that one can wait for the user for a long time.
         await self._report_stored_context_use(session_id)
+        plan = self._plans.get(session_id)
+        if plan is not None and plan.was_restored:
+            # A session that was planning. The response says so in ``modes``, which not every
+            # client reads (``zypi``).
+            await self._send_current_mode(session_id)
         await self._settle_project_trust(session_id)
         await self._advertise_commands(session_id)
         # The client has taken an update for the session, so it knows the session: the lines
@@ -2053,6 +2333,17 @@ class PiAcpAgent(Agent):
                     ),
                 )
             )
+        if plan_mode.COMMAND not in seen_names and self._offers_plan(session_id):
+            seen_names.add(plan_mode.COMMAND)
+            available.append(
+                AvailableCommand(
+                    name=plan_mode.COMMAND,
+                    description=plan_mode.COMMAND_DESCRIPTION,
+                    input=AvailableCommandInput(
+                        root=UnstructuredCommandInput(hint=plan_mode.COMMAND_HINT),
+                    ),
+                )
+            )
         if "compact" not in commands and "compact" not in seen_names:
             seen_names.add("compact")
             available.append(
@@ -2208,7 +2499,12 @@ class PiAcpAgent(Agent):
         index.record_tool_result(name, getattr(event, "content", None))
 
     async def _handle_tool_call(self, session_id: str, event: Any) -> dict[str, Any] | None:
-        name = event.toolName
+        # Plan mode answers first: no permission mode skips it.
+        plan = self._plans.get(session_id)
+        if plan is not None and plan.on:
+            decided, answer = await self._plan_gate(session_id, plan, event)
+            if decided:
+                return answer
         mode = self._session_mode(session_id)
         if not needs_permission(mode, getattr(event, "annotations", None)):
             return None
@@ -2228,6 +2524,25 @@ class PiAcpAgent(Agent):
                 auto_reason = verdict.reason
         if self._conn is None:
             return {"block": True, "reason": "No ACP client connected"}
+        option = await self._put_question(
+            session_id,
+            self._permission_tool_call(session_id, event, auto_reason=auto_reason),
+            list(PERMISSION_OPTIONS),
+        )
+        if option_allows(option):
+            return None
+        return {"block": True, "reason": "User denied permission"}
+
+    def _permission_tool_call(
+        self,
+        session_id: str,
+        event: Any,
+        *,
+        auto_reason: Reason | None = None,
+        plan_note: str | None = None,
+    ) -> ToolCallUpdate:
+        """The ``toolCall`` of the question about a call."""
+        name = event.toolName
         raw_input = dict(event.input or {})
         cua_index = self._cua_elements.get(session_id)
         target_label = (
@@ -2235,26 +2550,30 @@ class PiAcpAgent(Agent):
             if cua_index is not None and isinstance(name, str) and name.startswith("cua_")
             else None
         )
-        tool_call = permission_tool_call(
+        return permission_tool_call(
             event.toolCallId,
             name,
             raw_input,
             origin=getattr(event, "origin", None),
             auto_reason=auto_reason,
             target_label=target_label,
+            plan_note=plan_note,
         )
+
+    async def _put_question(
+        self, session_id: str, tool_call: ToolCallUpdate, options: list[PermissionOption]
+    ) -> str | None:
+        """Send ``session/request_permission`` and give back the id of the chosen option
+        (``None``: no option was chosen)."""
+        assert self._conn is not None
         # One prompt at a time per session. Parallel workflow sub-agents would otherwise
         # open several at once, and a client that shows a single dialog would leave the
         # rest unanswered, hanging the workflow.
         async with self._permission_locks.setdefault(session_id, asyncio.Lock()):
             response = await self._conn.request_permission(
-                session_id=session_id,
-                tool_call=tool_call,
-                options=list(PERMISSION_OPTIONS),
+                session_id=session_id, tool_call=tool_call, options=options
             )
-        if outcome_allows(response.outcome):
-            return None
-        return {"block": True, "reason": "User denied permission"}
+        return selected_option(response.outcome)
 
 
 def _prompt_to_text_images(

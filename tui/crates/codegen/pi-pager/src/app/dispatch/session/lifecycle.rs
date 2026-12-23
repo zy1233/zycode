@@ -719,10 +719,14 @@ pub(in crate::app::dispatch) fn handle_session_created(
             });
         }
         if let Some(mode) = deferred_mode {
-            effects.push(Effect::SetSessionMode {
-                session_id: session_id_clone.clone(),
-                mode_id: acp::SessionModeId::new(mode.as_id()),
-            });
+            // First: a queued prompt is planned, not implemented.
+            effects.insert(
+                0,
+                Effect::SetSessionMode {
+                    session_id: session_id_clone.clone(),
+                    mode_id: acp::SessionModeId::new(mode.as_id()),
+                },
+            );
         }
         effects.push(Effect::RegisterActiveSession {
             session_id: session_id_clone,

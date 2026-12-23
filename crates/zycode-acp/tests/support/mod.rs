@@ -114,6 +114,8 @@ pub struct Client {
     pub seen: Vec<Value>,
     /// The answer to `session/request_permission`.
     pub permission_answer: Value,
+    /// Answers for the first questions, in order; then `permission_answer`.
+    pub first_answers: std::collections::VecDeque<Value>,
     /// Runs with each `session/request_permission`, before the answer goes out.
     pub before_answer: Option<BeforeAnswer>,
     /// The result for `session/elicitation` (a form question); `None`: "method not found".
@@ -148,6 +150,7 @@ impl Client {
             next_id: 0,
             seen: Vec::new(),
             permission_answer,
+            first_answers: Default::default(),
             before_answer: None,
             elicitation_answer: None,
         }
@@ -176,7 +179,10 @@ impl Client {
                 if let Some(before) = self.before_answer.as_mut() {
                     before(&message);
                 }
-                let answer = json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self.permission_answer}});
+                let outcome = self.first_answers.pop_front();
+                let outcome = outcome.unwrap_or_else(|| self.permission_answer.clone());
+                let answer =
+                    json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": outcome}});
                 self.send(answer).await;
                 continue;
             }

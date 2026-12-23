@@ -2654,6 +2654,10 @@ impl AgentView {
                     .plan_approval_view
                     .as_ref()
                     .is_some_and(|pav| !pav.comments.is_empty());
+            let approval_offers_auto = self
+                .plan_approval_view
+                .as_ref()
+                .is_some_and(|pav| pav.offers_auto());
             let viewer_hints = if in_plan_approval && on_comment {
                 let mut h = vec![
                     HintItem::new(key!(Enter), "edit"),
@@ -2663,6 +2667,9 @@ impl AgentView {
                     h.push(HintItem::new(key!('s'), "send"));
                 } else {
                     h.push(HintItem::new(key!('a'), "approve"));
+                }
+                if approval_offers_auto {
+                    h.push(HintItem::new(key!('A'), "approve + Auto"));
                 }
                 h.push(HintItem::new(key!('y'), "copy plan"));
                 h.push(HintItem::new(key!('q'), "quit plan"));
@@ -2677,6 +2684,9 @@ impl AgentView {
                     h.push(HintItem::new(key!('s'), "send"));
                 } else {
                     h.push(HintItem::new(key!('a'), "approve"));
+                }
+                if approval_offers_auto {
+                    h.push(HintItem::new(key!('A'), "approve + Auto"));
                 }
                 h.push(HintItem::new(key!('q'), "quit plan"));
                 if self.vim_mode {

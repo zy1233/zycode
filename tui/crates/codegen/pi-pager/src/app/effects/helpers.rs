@@ -1090,3 +1090,4 @@ pub(super) fn unregister_active_session_best_effort_in(
         Err(e) => tracing::warn!(?e, "Failed to unregister active session"),
     }
 }
+

@@ -49,6 +49,29 @@ export function parseMarkdown(source: string): Block[] {
   return readBlocks(md.parse(source, {}), 0, "").blocks;
 }
 
+/**
+ * A top-level block and its source lines: from `startLine` up to (not including) `endLine`, 0-based.
+ * Both are -1 when the reader did not get the lines.
+ */
+export interface LocatedBlock {
+  block: Block;
+  startLine: number;
+  endLine: number;
+}
+
+/**
+ * Like `parseMarkdown`, but each top-level block also has the lines it came from
+ * (src/core/markdownStream.ts uses them). The blocks are the same as the ones `parseMarkdown` gives.
+ */
+export function parseLocatedBlocks(source: string): { located: LocatedBlock[]; hasReferences: boolean } {
+  const located: LocatedBlock[] = [];
+  // markdown-it puts each link reference definition (`[x]: url`, also inside a quote or a list) in
+  // `env.references`.
+  const env: Record<string, unknown> = {};
+  readBlocks(md.parse(source, env), 0, "", located);
+  return { located, hasReferences: Object.keys((env.references as object | undefined) ?? {}).length > 0 };
+}
+
 /** The plain text of some inline parts, without markup. A line break is a space. */
 export function inlineText(inline: readonly Inline[]): string {
   let out = "";
@@ -75,13 +98,19 @@ export function inlineText(inline: readonly Inline[]): string {
  * Reads blocks from `start` up to the token of type `closeType` (an empty string: to the end).
  * `next` is the index after that token. A token that this reader does not know is skipped.
  */
-function readBlocks(tokens: readonly Token[], start: number, closeType: string): { blocks: Block[]; next: number } {
+function readBlocks(
+  tokens: readonly Token[],
+  start: number,
+  closeType: string,
+  located?: LocatedBlock[],
+): { blocks: Block[]; next: number } {
   const blocks: Block[] = [];
   let i = start;
   while (i < tokens.length) {
     const token = tokens[i];
     if (!token) break;
     if (closeType !== "" && token.type === closeType) return { blocks, next: i + 1 };
+    const before = blocks.length;
     switch (token.type) {
       case "paragraph_open": {
         const inline = readInline(tokens[i + 1]);
@@ -131,6 +160,11 @@ function readBlocks(tokens: readonly Token[], start: number, closeType: string):
         break;
       default:
         i++;
+    }
+    const added = blocks[before];
+    if (located && added) {
+      // Every top-level token that makes a block has a line range. If one ever has none, -1 says so.
+      located.push({ block: added, startLine: token.map?.[0] ?? -1, endLine: token.map?.[1] ?? -1 });
     }
   }
   return { blocks, next: i };

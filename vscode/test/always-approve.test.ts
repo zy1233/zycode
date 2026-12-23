@@ -243,3 +243,46 @@ describe("always approve in the mode menu", () => {
     expect(modeOf(controller)).toBeUndefined();
   });
 });
+
+describe("Plan mode in the mode menu", () => {
+  it("is chosen with the mode option, and the setting does not end it", async () => {
+    withEnv({ FAKE_PLAN: "1" });
+    const { controller } = setup();
+    await controller.start();
+    expect(modeOf(controller)?.options.map((o) => o.id)).toEqual(["ask", "auto", "plan", "always-approve"]);
+    await controller.applyPermissionMode("plan");
+    expect(modeOf(controller)?.current).toBe("plan");
+    await controller.applyPermissionSettingNow();
+    expect(modeOf(controller)?.current).toBe("plan");
+    await controller.applyPermissionMode("ask");
+    expect(modeOf(controller)?.current).toBe("ask");
+  });
+
+  it("is left for always approve, and an agent with no Plan mode says so", async () => {
+    withEnv({ FAKE_PLAN: "1" });
+    const { controller } = setup({ confirm: true });
+    await controller.start();
+    await controller.applyPermissionMode("plan");
+    await controller.applyPermissionMode("always-approve");
+    expect(modeOf(controller)?.current).toBe("always-approve");
+
+    restoreEnv?.();
+    const old = setup();
+    await old.controller.start();
+    await old.controller.applyPermissionMode("plan");
+    expect(modeOf(old.controller)?.current).toBe("ask");
+    expect(notices(old.messages).some((t) => t.includes("no Plan mode"))).toBe(true);
+  });
+
+  it("over always approve, choosing ask also puts the start mode of the agent back", async () => {
+    const log = path.join(tempDir(dirs, "log-"), "agent.log");
+    withEnv({ FAKE_PLAN: "1", FAKE_LOG: log });
+    const { controller } = setup({ confirm: true });
+    await controller.start();
+    await controller.applyPermissionMode("always-approve");
+    await controller.applyPermissionMode("plan");
+    expect(modeOf(controller)?.current).toBe("plan");
+    await controller.applyPermissionMode("ask");
+    await waitFor(() => readLog(log).at(-1) === "pi/yolo_mode_changed ask", "the reset of the start mode");
+  });
+});

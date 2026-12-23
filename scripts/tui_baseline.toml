@@ -125,6 +125,10 @@ allowed = [
     "codegen/pi-pager/src/backend/in_process.rs",
     "codegen/pi-pager/src/backend/daemon.rs",
     "codegen/pi-pager/src/backend/daemon_map.rs",
+    # Decision E6 of the PDD Kit P1b design: `zypi` reads `<home>/mcp.json` with the daemon's code
+    # (`zycode_protocol::acp_mcp_servers`) to give its own engine the same MCP servers. It reads a
+    # file; it does not reach the agent.
+    "codegen/pi-pager/src/backend/user_mcp.rs",
 ]
 dependency_prefix = "zycode-"
 dependents = ["codegen/pi-pager"]

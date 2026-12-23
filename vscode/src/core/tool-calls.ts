@@ -137,6 +137,12 @@ function toolNameOf(title: string): string {
   return /^[^\s(]*/.exec(title)![0];
 }
 
+/** The plan that the agent asks about (`submit_plan`, named in `_meta["pi/toolName"]`), as Markdown. */
+export function submittedPlan(meta: unknown, rawInput: unknown): string | undefined {
+  if (!isRecord(meta) || meta["pi/toolName"] !== "submit_plan" || !isRecord(rawInput)) return undefined;
+  return typeof rawInput.plan === "string" ? rawInput.plan : undefined;
+}
+
 /**
  * What the permission card shows under the title, whole and never cut. It shows what the agent runs:
  * the command of `bash`, the path of `read`, `write` and `edit`, the script of `codemode` (`code`),

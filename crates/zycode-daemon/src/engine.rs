@@ -16,7 +16,7 @@ use zycode_protocol::{
     ApprovalKind, ApprovalOption, BtwResponse, CommittedMessage, ContextUsage, FileDiff,
     MessageAttachment, ModelChoice, PromptAttachment, SessionEventKind, SessionStatus,
     SlashCommand, SteerResponse, TokenUsage, ToolCallRecord, collect_referenced_secret_envs,
-    load_user_mcp_servers, mcp_config_path,
+    mcp_config_path,
 };
 
 use crate::lifecycle::now_unix_ms;
@@ -1542,98 +1542,10 @@ fn resolve_permission_outcome(decision: &str, params: &Value) -> Value {
     }
 }
 
-fn expand_env_placeholders(raw: &str, lookup: &impl Fn(&str) -> Option<String>) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(start) = rest.find("${") {
-        out.push_str(&rest[..start]);
-        let after_brace = &rest[start + 2..];
-        if let Some(end) = after_brace.find('}') {
-            let var_name = &after_brace[..end];
-            if !var_name.is_empty()
-                && var_name
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
-            {
-                if let Some(val) = lookup(var_name) {
-                    out.push_str(&val);
-                }
-                rest = &after_brace[end + 1..];
-                continue;
-            }
-        }
-        out.push_str("${");
-        rest = after_brace;
-    }
-    out.push_str(rest);
-    out
-}
-
+/// The servers of `<home>/mcp.json` as ACP `mcpServers` ([`zycode_protocol::acp_mcp_servers`]):
+/// `zypi` passes the same list when it starts the engine itself.
 fn build_acp_mcp_servers(home: &Path) -> Vec<Value> {
-    let servers = load_user_mcp_servers(home);
-    let secret_envs = collect_referenced_secret_envs(home);
-    let secrets = crate::keychain::load_secrets_for_env_names(home, &secret_envs);
-    let lookup = |env_name: &str| -> Option<String> {
-        secrets
-            .get(env_name)
-            .cloned()
-            .or_else(|| std::env::var(env_name).ok())
-            .filter(|v| !v.is_empty())
-    };
-    let mut out = Vec::new();
-    for s in servers {
-        if !s.enabled {
-            continue;
-        }
-        let transport = s.transport.trim().to_ascii_lowercase();
-        if transport == "http" || transport == "sse" {
-            let Some(url) = s.url.as_deref().map(str::trim).filter(|u| !u.is_empty()) else {
-                continue;
-            };
-            let headers: Vec<Value> = s
-                .headers
-                .into_iter()
-                .map(|(name, value)| {
-                    json!({
-                        "name": name,
-                        "value": expand_env_placeholders(&value, &lookup),
-                    })
-                })
-                .collect();
-            out.push(json!({
-                "type": transport,
-                "name": s.name,
-                "url": url,
-                "headers": headers,
-            }));
-        } else {
-            let Some(command) = s
-                .command
-                .as_deref()
-                .map(str::trim)
-                .filter(|c| !c.is_empty())
-            else {
-                continue;
-            };
-            let env: Vec<Value> = s
-                .env
-                .into_iter()
-                .map(|(name, value)| {
-                    json!({
-                        "name": name,
-                        "value": expand_env_placeholders(&value, &lookup),
-                    })
-                })
-                .collect();
-            out.push(json!({
-                "name": s.name,
-                "command": command,
-                "args": s.args,
-                "env": env,
-            }));
-        }
-    }
-    out
+    zycode_protocol::acp_mcp_servers(home)
 }
 
 pub(crate) fn validate_initial_permission_mode(mode: Option<&str>) -> Result<(), EngineError> {

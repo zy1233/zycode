@@ -1,0 +1,4313 @@
+{
+ "about": "Plan mode: the rules that pi-rust (crates/zycode-acp/src/plan.rs) and pi-python (pi_agent_cli/plan_mode.py) share. Written from the design, not from the code. Paths are relative to a project with src/lib.rs and plans/.",
+ "rules": [
+  {
+   "name": "read",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "read",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "read",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "grep",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "grep",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "grep",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "find",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "find",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "find",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ls",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ls",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ls",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "web_search",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "web_search",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "web_search",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "fetch_url",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "fetch_url",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "fetch_url",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "mcp__pdd-kit__ast_grep",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "mcp__pdd-kit__ast_grep",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "mcp__pdd-kit__ast_grep",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ask_user_question",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ask_user_question",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ask_user_question",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "goal_update",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "goal_update",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "goal_update",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "enter_plan",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "enter_plan",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "enter_plan",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "submit_plan",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "submit_plan",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "submit_plan",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "swarm",
+   "args": {
+    "goal": "g"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:swarm"
+  },
+  {
+   "name": "swarm",
+   "args": {
+    "goal": "g"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:swarm"
+  },
+  {
+   "name": "swarm",
+   "args": {
+    "goal": "g"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:swarm"
+  },
+  {
+   "name": "task",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "task",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "task",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "workflow",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "workflow",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "workflow",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "codemode",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "codemode",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "codemode",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "advisor",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "advisor",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "advisor",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "mcp__db__write",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "mcp__db__write",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "mcp__db__write",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "cua_click",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "cua_click",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "cua_click",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "unknown_tool",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "unknown_tool",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "unknown_tool",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "read",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "read",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "read",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "grep",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "grep",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "grep",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "find",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "find",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "find",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ls",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ls",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ls",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "web_search",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "web_search",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "web_search",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "fetch_url",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "fetch_url",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "fetch_url",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "mcp__pdd-kit__ast_grep",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "mcp__pdd-kit__ast_grep",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "mcp__pdd-kit__ast_grep",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ask_user_question",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ask_user_question",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "ask_user_question",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "goal_update",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "goal_update",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "goal_update",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "enter_plan",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "enter_plan",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "enter_plan",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "submit_plan",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "submit_plan",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "submit_plan",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": true,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "swarm",
+   "args": {
+    "goal": "g"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:swarm"
+  },
+  {
+   "name": "swarm",
+   "args": {
+    "goal": "g"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:swarm"
+  },
+  {
+   "name": "swarm",
+   "args": {
+    "goal": "g"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:swarm"
+  },
+  {
+   "name": "task",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "task",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "task",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "workflow",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "workflow",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "workflow",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "codemode",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "codemode",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "codemode",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "advisor",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "advisor",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "advisor",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "mcp__db__write",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "mcp__db__write",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "mcp__db__write",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "cua_click",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "cua_click",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "cua_click",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "unknown_tool",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "unknown_tool",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "unknown_tool",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "refuse:subagent_edit"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "ls -la"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "rm -rf build"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "echo x > src/a.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": true,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/refunds/issue.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/refunds/issue.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/refunds/issue.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "research/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "research/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "research/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "./plans/new/deep/x.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "./plans/new/deep/x.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "./plans/new/deep/x.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/../plans/b.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/../plans/b.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/../plans/b.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/../src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/../src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/../src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/missing/../../src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/missing/../../src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/missing/../../src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/new/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/new/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/new/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/new/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/new/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/new/lib.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "planning/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "planning/a.md"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "planning/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "planning/a.md"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "planning/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "planning/a.md"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "plans"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "plans"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "plans"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "Cargo.toml"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "Cargo.toml"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "Cargo.toml"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "Cargo.toml"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "Cargo.toml"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "Cargo.toml"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "run"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/other.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/other.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/other.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/other.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "src/other.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/other.rs"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "../outside.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "../outside.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "../outside.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/../../outside.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/../../outside.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "plans/../../outside.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "edit",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ""
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ""
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": ""
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": 7
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": 7
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": 7
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "a\u0000b"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "a\u0000b"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "edit",
+   "args": {
+    "path": "a\u0000b"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {},
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {},
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {},
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "refuse:edit"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/refunds/issue.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/refunds/issue.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/refunds/issue.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "research/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "research/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "research/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ".pdd-kit/state/progress.json"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "./plans/new/deep/x.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "./plans/new/deep/x.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "./plans/new/deep/x.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/../plans/b.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/../plans/b.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/../plans/b.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/../src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/../src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/../src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/missing/../../src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/missing/../../src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/missing/../../src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/new/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/new/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/new/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/new/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/new/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/new/lib.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "planning/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "planning/a.md"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "planning/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "planning/a.md"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "planning/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "planning/a.md"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "plans"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "plans"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "plans"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "Cargo.toml"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "Cargo.toml"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "Cargo.toml"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "Cargo.toml"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "Cargo.toml"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "Cargo.toml"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/lib.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "run"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/other.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/other.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/other.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/other.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "src/other.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [
+    "src/lib.rs"
+   ],
+   "expect": "ask",
+   "note": "Plan mode: first change of this file",
+   "file": "src/other.rs"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "../outside.rs"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "../outside.rs"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "../outside.rs"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "/etc/hosts"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/../../outside.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/../../outside.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "plans/../../outside.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode: outside the project"
+  },
+  {
+   "name": "write",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {},
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {},
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ""
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ""
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": ""
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": 7
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": 7
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": 7
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "a\u0000b"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "a\u0000b"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "write",
+   "args": {
+    "path": "a\u0000b"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "pdd-kit tool plan check plans/a.md"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "pdd-kit tool plan check plans/a.md"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "pdd-kit tool plan check plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "pdd-kit tool plan check plans/a.md"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "pdd-kit tool plan check plans/a.md"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "pdd-kit tool plan check plans/a.md"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo verus verify"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo verus verify"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo verus verify"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo verus verify"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo verus verify"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo verus verify"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo-verus verus verify"
+   },
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo-verus verus verify"
+   },
+   "base": "auto",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo-verus verus verify"
+   },
+   "base": "always-approve",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "base"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo-verus verus verify"
+   },
+   "base": "ask",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo-verus verus verify"
+   },
+   "base": "auto",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {
+    "command": "cargo-verus verus verify"
+   },
+   "base": "always-approve",
+   "pdd": false,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "read_only_shell"
+  },
+  {
+   "name": "bash",
+   "args": {},
+   "base": "ask",
+   "pdd": true,
+   "harmless": false,
+   "subagent": false,
+   "allowed": [],
+   "expect": "ask",
+   "note": "Plan mode"
+  }
+ ],
+ "pdd_checks": {
+  "yes": [
+   "pdd-kit tool plan check plans/refunds/issue_refund.md",
+   "pdd-kit tool progress record a plan.spec",
+   "pdd-kit tool verus source",
+   "pdd-kit  tool   verus knowledge src/a.rs",
+   "cargo verus verify --package a",
+   "cargo verus",
+   "cargo-verus verus verify"
+  ],
+  "no": [
+   "pdd-kit tool",
+   "pdd-kit tool verus install",
+   "pdd-kit update",
+   "pdd-kit tool update",
+   "pdd-kit mcp",
+   "/tmp/pdd-kit tool plan check a",
+   "cargo test",
+   "cargo verus verify && rm -rf src",
+   "cargo verus verify; ls",
+   "pdd-kit tool plan check $(id)",
+   "pdd-kit tool plan check a > src/lib.rs",
+   "pdd-kit tool plan check a | tee src/lib.rs",
+   "pdd-kit tool plan check a\nrm b",
+   "X=1 cargo verus verify",
+   "sudo cargo verus verify",
+   "",
+   "echo cargo verus"
+  ]
+ },
+ "statuses": [
+  [
+   "Status: ready to prove\n\n# A",
+   "ready"
+  ],
+  [
+   "Status: ready to prove.\n",
+   "ready"
+  ],
+  [
+   "\n\nstatus:\tREADY TO PROVE\n",
+   "ready"
+  ],
+  [
+   "Status: draft\n",
+   "draft"
+  ],
+  [
+   "Status: ready to prove soon\n",
+   "plain"
+  ],
+  [
+   "Status: done",
+   "plain"
+  ],
+  [
+   "# Plan\nStatus: ready to prove",
+   "plain"
+  ],
+  [
+   "",
+   "plain"
+  ],
+  [
+   "计划：先读代码",
+   "plain"
+  ]
+ ],
+ "open_questions": [
+  [
+   "## Decisions\n\n- **Rounding.** Half up or down? The plan assumes half up.\n- **Deadline.** End of day? **Answer:** Yes.\n- **Tool.** Verus, assumed.\n\n# Entrypoints\n- Not a decision?\n",
+   [
+    "**Rounding.** Half up or down? The plan assumes half up."
+   ]
+  ],
+  [
+   "## Decisions\n- First line\n  goes on? Assumes no.\n* Second?\n### Sub\n- Third?\n## Other\n- Fourth?\n",
+   [
+    "First line goes on? Assumes no.",
+    "Second?",
+    "Third?"
+   ]
+  ],
+  [
+   "# Plan\n- What?\n",
+   []
+  ],
+  [
+   "## Decisions\r\n- Windows?\r\n",
+   [
+    "Windows?"
+   ]
+  ]
+ ]
+}

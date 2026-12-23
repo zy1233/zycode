@@ -4,21 +4,36 @@ The agent can run commands and change files on your computer. This page tells yo
 
 ## Permission modes
 
-`zypi` has two permission modes.
+`zypi` has three permission modes, and Plan mode on top of them.
 
 | Mode | What happens |
 | --- | --- |
 | Normal | The agent asks before a tool call, unless the tool is harmless (see below). |
+| Auto | The agent runs the calls that are clearly in scope, and asks about the rest. |
 | Always-approve | The agent runs every tool call without asking. |
+| Plan | The agent reads and plans. It writes no code until you approve the plan (see below). |
 
 Normal is the default. To change the mode:
 
-- Press `Shift+Tab` to switch between Normal and Always-approve.
+- Press `Shift+Tab` to go through Normal, Plan, Auto and Always-approve.
 - Press `Ctrl+O` to switch Always-approve on or off directly.
 - Start `zypi` with `--always-approve`, or with `--permission-mode bypassPermissions`, for Always-approve from the start.
-- Start `zypi` with `--permission-mode default` for Normal. `zypi` rejects every other value of `--permission-mode`, because the agent does not act on them.
+- Start `zypi` with `--permission-mode default` for Normal, or with `--permission-mode auto` for Auto. `zypi` rejects every other value of `--permission-mode`.
 
-`agent.toml` has a third value: `permission = "auto"`. It behaves like `always-approve`. The agent never asks.
+## Plan mode
+
+In Plan mode the agent plans first. Use it for a change that touches several files, or when you want to see the design before the code.
+
+1. Press `Shift+Tab` until the status line shows `plan`, or type `/plan <task>`. The agent can also turn Plan mode on by itself. Then it shows the reason.
+2. The agent reads the project and asks its questions. It cannot use `edit` or `write`.
+3. The agent gives you the plan. Press `a` to approve it. In Normal mode, `A` approves it and also turns on Auto. Press `c` to write a comment, and `s` to send your comments back. Press `q` to leave Plan mode with no approval.
+4. After you approve, the agent is in the mode that it had before Plan mode, and it writes the code.
+
+`/plan off` also leaves Plan mode. A session that was in Plan mode is still in Plan mode when you open it again. `zypi` keeps a copy of each plan in `~/.zycode/plans/`.
+
+Plan mode also applies when the mode under it is Always-approve. It is not a sandbox: the agent asks before a shell command that can change something, and a command that you allow can write files.
+
+`zypi attach` does not have Plan mode in the `Shift+Tab` order yet. `/plan` works there.
 
 ## When the agent asks
 
