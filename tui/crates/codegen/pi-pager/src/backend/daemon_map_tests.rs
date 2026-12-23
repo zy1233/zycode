@@ -11,6 +11,7 @@ fn json_of(out: &Out) -> Value {
         Out::Update(update) => serde_json::to_value(update).unwrap(),
         Out::Ext(method, params) => json!({"ext": method, "params": params}),
         Out::Ask(approval) => json!({"ask": approval.request_id}),
+        Out::Question(question) => json!({"question": question.request_id}),
         Out::TurnFinished(reason) => json!({"turnFinished": reason}),
     }
 }

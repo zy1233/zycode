@@ -165,6 +165,17 @@ pub struct PendingApproval {
     pub options: Vec<ApprovalOption>,
 }
 
+/// A form question that waits for the user's answer (`ask_user_question`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PendingQuestion {
+    pub request_id: String,
+    pub session_id: String,
+    /// The parameters of the agent's ACP `session/elicitation` (`message`, `requestedSchema`,
+    /// `_meta["pi/questions"]`, `toolCallId`).
+    pub params: Value,
+    pub requested_at_ms: u64,
+}
+
 /// Pending mid-turn steer entry (`X9`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PendingSteer {
@@ -392,6 +403,18 @@ pub enum SessionEventKind {
     ApprovalResolved {
         request_id: String,
         decision: String,
+    },
+    /// The agent asks the user a form question (`ask_user_question`, ACP `session/elicitation`).
+    /// Only a client that declared [`crate::ClientCapabilitiesRequest::questions`] gets it: the
+    /// daemon asks none when no such client is attached to the session.
+    QuestionRequested {
+        question: PendingQuestion,
+    },
+    /// The question was answered or closed. `action` is the ACP result's action: `accept`,
+    /// `decline` or `cancel`.
+    QuestionResolved {
+        request_id: String,
+        action: String,
     },
     SteerQueued {
         steer_id: String,

@@ -262,6 +262,31 @@ async fn stop_child(child: &mut tokio::process::Child, grace: Duration) -> StopO
 /// The agent runs out of process. `AuthManager` is still constructed for pager
 /// fields that expect it (voice), but pi login is not performed — LLM
 /// credentials live in the agent's own environment.
+/// The agent's form question (`ask_user_question`) is ACP `session/elicitation` from
+/// `pi-rust` and `elicitation/create` from the Python SDK. The ACP library that reads this
+/// stream knows neither and would answer "method not found", so the request goes on as the
+/// extension request `_pi/elicitation` (`backend::in_process::ELICITATION_EXT`), which the
+/// pager answers with its question view. Any other line stays as it is.
+pub(crate) fn rename_elicitation_request(line: String) -> String {
+    if !line.contains("elicitation") {
+        return line;
+    }
+    let Ok(mut message) = serde_json::from_str::<serde_json::Value>(&line) else {
+        return line;
+    };
+    let is_request = message.get("id").is_some()
+        && matches!(
+            message.get("method").and_then(serde_json::Value::as_str),
+            Some("session/elicitation" | "elicitation/create")
+        );
+    if !is_request {
+        return line;
+    }
+    message["method"] =
+        serde_json::Value::String(format!("_{}", crate::backend::in_process::ELICITATION_EXT));
+    message.to_string()
+}
+
 pub async fn spawn_agent_process(
     grok_com_config: GrokComConfig,
     cancel: &CancellationToken,
@@ -753,6 +778,25 @@ mod pi_agent_command_tests {
     use super::*;
 
     #[test]
+    fn a_form_question_from_either_sdk_becomes_the_extension_request() {
+        for method in ["session/elicitation", "elicitation/create"] {
+            let line = serde_json::json!({"jsonrpc": "2.0", "id": 7, "method": method,
+                "params": {"sessionId": "s1"}})
+            .to_string();
+            let renamed: serde_json::Value =
+                serde_json::from_str(&rename_elicitation_request(line)).unwrap();
+            assert_eq!(renamed["method"], "_pi/elicitation");
+            assert_eq!(renamed["id"], 7);
+            assert_eq!(renamed["params"]["sessionId"], "s1");
+        }
+        // A notification and other lines stay as they are.
+        let other = r#"{"jsonrpc":"2.0","method":"session/elicitation/complete","params":{}}"#;
+        assert_eq!(rename_elicitation_request(other.to_string()), other);
+        let update = r#"{"jsonrpc":"2.0","method":"session/update","params":{"x":"elicitation"}}"#;
+        assert_eq!(rename_elicitation_request(update.to_string()), update);
+    }
+
+    #[test]
     fn agent_command_from_config_prefers_agent_toml() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -875,7 +919,10 @@ mod pi_agent_command_tests {
     #[test]
     fn the_default_transport_is_in_process_and_acp_turns_the_child_process_back_on() {
         assert_eq!(agent_transport(None, None), Ok(AgentTransport::InProcess));
-        assert_eq!(agent_transport(Some(" "), Some("")), Ok(AgentTransport::InProcess));
+        assert_eq!(
+            agent_transport(Some(" "), Some("")),
+            Ok(AgentTransport::InProcess)
+        );
         assert_eq!(agent_transport(Some("ACP"), None), Ok(AgentTransport::Acp));
         assert_eq!(agent_transport(None, Some("acp")), Ok(AgentTransport::Acp));
         assert_eq!(
@@ -1232,6 +1279,7 @@ async fn spawn_python_stdio_bridge(
                         if cancel_r.is_cancelled() {
                             continue;
                         }
+                        let json_line = rename_elicitation_request(json_line);
                         if incoming_write
                             .write_all(json_line.as_bytes())
                             .await

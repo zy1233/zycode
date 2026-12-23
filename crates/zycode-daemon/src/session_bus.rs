@@ -3,14 +3,15 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::sync::{Mutex, broadcast, oneshot};
 use zycode_protocol::{
     ApprovalKind, ApprovalOption, AttachResponse, CommittedMessage, DEFAULT_COMMITTED_WINDOW,
     DEFAULT_RING_MAX_BYTES, DEFAULT_RING_MAX_EVENTS, EventEnvelope, HistoryPageResponse,
-    InFlightAssistant, MAX_RUNNING_TOOL_OUTPUT_BYTES, ModelChoice, PendingApproval, PendingSteer,
-    RunningTool, SessionEventKind, SessionMeta, SessionStateSnapshot, SessionStatus, SlashCommand,
-    ToolCallRecord, attach_needs_snapshot,
+    InFlightAssistant, MAX_RUNNING_TOOL_OUTPUT_BYTES, ModelChoice, PendingApproval,
+    PendingQuestion, PendingSteer, RunningTool, SessionEventKind, SessionMeta,
+    SessionStateSnapshot, SessionStatus, SlashCommand, ToolCallRecord, attach_needs_snapshot,
 };
 
 use crate::lifecycle::now_unix_ms;
@@ -50,6 +51,9 @@ struct SessionState {
     active_tool_calls: Vec<ToolCallRecord>,
     pending_approvals: BTreeMap<String, PendingApproval>,
     approval_waiters: HashMap<String, oneshot::Sender<String>>,
+    /// Open form questions (`ask_user_question`), keyed by their time-ordered id.
+    pending_questions: BTreeMap<String, PendingQuestion>,
+    question_waiters: HashMap<String, oneshot::Sender<serde_json::Value>>,
     pending_steers: Vec<PendingSteer>,
     meta: SessionMeta,
 }
@@ -302,7 +306,10 @@ impl SessionState {
             SessionEventKind::Error { message, .. } => {
                 self.meta.last_error = Some(message.clone());
             }
-            SessionEventKind::BtwDelta { .. }
+            // The bus keeps the open questions itself (`request_question`).
+            SessionEventKind::QuestionRequested { .. }
+            | SessionEventKind::QuestionResolved { .. }
+            | SessionEventKind::BtwDelta { .. }
             | SessionEventKind::BtwDone { .. }
             | SessionEventKind::Unknown => {}
         }
@@ -354,6 +361,24 @@ impl SessionState {
 pub struct SessionBus {
     state: Mutex<SessionState>,
     tx: broadcast::Sender<Arc<EventEnvelope>>,
+    /// Attached clients that show form questions ([`QuestionClientGuard`]).
+    question_clients: Arc<AtomicUsize>,
+}
+
+/// One attached client that shows form questions. The count goes down when the guard is
+/// dropped (the client detaches or its connection closes).
+#[derive(Debug)]
+pub struct QuestionClientGuard(Arc<AtomicUsize>);
+
+impl Drop for QuestionClientGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The ACP result that closes a question nobody answered.
+pub fn question_cancelled() -> serde_json::Value {
+    zycode_protocol::questions::cancel_result()
 }
 
 impl SessionBus {
@@ -372,10 +397,13 @@ impl SessionBus {
                 active_tool_calls: Vec::new(),
                 pending_approvals: BTreeMap::new(),
                 approval_waiters: HashMap::new(),
+                pending_questions: BTreeMap::new(),
+                question_waiters: HashMap::new(),
                 pending_steers: Vec::new(),
                 meta,
             }),
             tx,
+            question_clients: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -534,6 +562,119 @@ impl SessionBus {
             let _ = tx.send(reason.to_owned());
         }
         count
+    }
+
+    /// Count one attached client that shows form questions, while the guard lives.
+    pub fn question_client(&self) -> QuestionClientGuard {
+        self.question_clients.fetch_add(1, Ordering::SeqCst);
+        QuestionClientGuard(Arc::clone(&self.question_clients))
+    }
+
+    /// Whether an attached client shows form questions.
+    pub fn has_question_client(&self) -> bool {
+        self.question_clients.load(Ordering::SeqCst) > 0
+    }
+
+    /// Open a form question, or `None` when no attached client shows questions (the agent
+    /// then hears that the question could not be shown). The receiver resolves with the ACP
+    /// result (`{"action": "accept", "content": {...}}`, or `cancel`).
+    pub async fn request_question(
+        &self,
+        request_id: String,
+        params: serde_json::Value,
+    ) -> Option<(EventEnvelope, oneshot::Receiver<serde_json::Value>)> {
+        if !self.has_question_client() {
+            return None;
+        }
+        let (waiter_tx, waiter_rx) = oneshot::channel();
+        let mut guard = self.state.lock().await;
+        guard.latest_seq += 1;
+        let seq = guard.latest_seq;
+        let ts = now_unix_ms();
+        let question = PendingQuestion {
+            request_id: request_id.clone(),
+            session_id: guard.meta.session_id.clone(),
+            params,
+            requested_at_ms: ts,
+        };
+        guard
+            .pending_questions
+            .insert(request_id.clone(), question.clone());
+        guard.question_waiters.insert(request_id, waiter_tx);
+        let env = EventEnvelope {
+            session_id: guard.meta.session_id.clone(),
+            daemon_epoch: guard.daemon_epoch.clone(),
+            seq,
+            timestamp_ms: ts,
+            event: SessionEventKind::QuestionRequested { question },
+        };
+        let env = self.publish_locked(&mut guard, env);
+        Some((env, waiter_rx))
+    }
+
+    /// Answer an open question. Returns `true` only for the first answer.
+    pub async fn respond_question(&self, request_id: &str, result: serde_json::Value) -> bool {
+        let mut guard = self.state.lock().await;
+        if guard.pending_questions.remove(request_id).is_none() {
+            return false;
+        }
+        let action = result
+            .get("action")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("cancel")
+            .to_owned();
+        if let Some(tx) = guard.question_waiters.remove(request_id) {
+            let _ = tx.send(result);
+        }
+        self.publish_question_resolved(&mut guard, request_id.to_owned(), action);
+        true
+    }
+
+    /// The open questions, oldest first.
+    pub async fn pending_questions(&self) -> Vec<PendingQuestion> {
+        self.state
+            .lock()
+            .await
+            .pending_questions
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    /// Close every open question with `cancel` (the turn was cancelled or the agent exited).
+    pub async fn cancel_pending_questions(&self) -> usize {
+        let mut guard = self.state.lock().await;
+        let ids: Vec<String> = guard.pending_questions.keys().cloned().collect();
+        let count = ids.len();
+        for request_id in ids {
+            guard.pending_questions.remove(&request_id);
+            if let Some(tx) = guard.question_waiters.remove(&request_id) {
+                let _ = tx.send(question_cancelled());
+            }
+            self.publish_question_resolved(&mut guard, request_id, "cancel".to_owned());
+        }
+        for (_, tx) in guard.question_waiters.drain() {
+            let _ = tx.send(question_cancelled());
+        }
+        count
+    }
+
+    fn publish_question_resolved(
+        &self,
+        guard: &mut SessionState,
+        request_id: String,
+        action: String,
+    ) {
+        guard.latest_seq += 1;
+        let seq = guard.latest_seq;
+        let env = EventEnvelope {
+            session_id: guard.meta.session_id.clone(),
+            daemon_epoch: guard.daemon_epoch.clone(),
+            seq,
+            timestamp_ms: now_unix_ms(),
+            event: SessionEventKind::QuestionResolved { request_id, action },
+        };
+        self.publish_locked(guard, env);
     }
 
     /// Execute RM-1 `zycode/daemon/attach` atomically alongside a live broadcast subscription.

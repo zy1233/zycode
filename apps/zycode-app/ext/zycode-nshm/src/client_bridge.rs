@@ -24,11 +24,11 @@ use zycode_client::{
 };
 use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, BtwRequest,
-    ComputerUseConfigRequest, CreateSessionRequest, HandoffOpenRequest, InitialConfigRequest,
-    McpServerConfig, PromptAttachment, SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest,
-    WorkspaceRevertRequest, daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config,
-    migrate_legacy_home, resolve_home, save_computer_use_config, save_initial_agent_config,
-    trust_store_path,
+    ClientCapabilitiesRequest, ComputerUseConfigRequest, CreateSessionRequest, HandoffOpenRequest,
+    InitialConfigRequest, McpServerConfig, PromptAttachment, QuestionRespondRequest,
+    SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest, WorkspaceRevertRequest,
+    daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config, migrate_legacy_home,
+    resolve_home, save_computer_use_config, save_initial_agent_config, trust_store_path,
 };
 
 /// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
@@ -1373,6 +1373,40 @@ impl ZycodeNativeClient {
         serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
     }
 
+    /// The open form questions of a session (`zycode/question/list`) as a JSON list.
+    pub async fn list_questions(
+        this: Instance<Self>,
+        session_id: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let questions = run_on_rt(async move { client.list_questions(&session_id).await }).await?;
+        serde_json::to_string(&questions).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Answers a form question (`zycode/question/respond`) with its ACP result (JSON) and
+    /// returns `{ claimed }` JSON.
+    pub async fn respond_question(
+        this: Instance<Self>,
+        session_id: String,
+        request_id: String,
+        result_json: String,
+    ) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let result: Value =
+            serde_json::from_str(&result_json).map_err(|e| JsError::Error(e.to_string()))?;
+        let resp = run_on_rt(async move {
+            client
+                .respond_question(QuestionRespondRequest {
+                    session_id,
+                    request_id,
+                    result,
+                })
+                .await
+        })
+        .await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
     // ---- RM-3 Workspace & TrustedRepoGate RPCs ----
 
     /// Registers a workspace path (allowed when untrusted, spawns 0 git processes).
@@ -1867,7 +1901,16 @@ async fn connect_inner(
         replace_older_daemon: true,
     };
 
-    let connected = run_on_rt(async move { discover_or_spawn(opts).await }).await?;
+    let connected = run_on_rt(async move {
+        let connected = discover_or_spawn(opts).await?;
+        // The app shows the agent's form questions (`ask_user_question`). It must come
+        // before any attach; an older daemon does not know it, and the app goes on without.
+        let _ = connected
+            .declare_capabilities(ClientCapabilitiesRequest { questions: true })
+            .await;
+        Ok(connected)
+    })
+    .await?;
     let hs = connected.handshake().clone();
     let mut changes = connected.subscribe_sessions_changed();
     let client_arc = Arc::new(connected);

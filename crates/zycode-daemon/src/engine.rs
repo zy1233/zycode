@@ -648,6 +648,14 @@ impl PreparedPythonChild {
                             tokio::spawn(async move {
                                 w_clone.handle_permission_request(req_id, params).await;
                             });
+                        } else if is_elicitation_method(method)
+                            && let Some(w) =
+                                reader_worker.lock().await.as_ref().and_then(Weak::upgrade)
+                        {
+                            let w_clone = Arc::clone(&w);
+                            tokio::spawn(async move {
+                                w_clone.handle_elicitation_request(req_id, params).await;
+                            });
                         }
                     } else if let Some(bus) = reader_bus_slot.lock().await.as_ref().cloned() {
                         handle_acp_notification(
@@ -670,6 +678,7 @@ impl PreparedPythonChild {
             let maybe_bus = reader_bus_slot.lock().await.as_ref().cloned();
             if let Some(bus) = &maybe_bus {
                 bus.cancel_pending_approvals("cancelled").await;
+                bus.cancel_pending_questions().await;
             }
             let had_pending_calls = {
                 let mut map = reader_pending.lock().await;
@@ -714,6 +723,9 @@ impl PreparedPythonChild {
                 json!({
                     "protocolVersion": 1,
                     "clientCapabilities": {
+                        // Form questions (`ask_user_question`): the daemon passes them to the
+                        // attached clients that show them, and answers "not shown" when none is.
+                        "elicitation": { "form": {} },
                         "_meta": {
                             "pi/capabilities": {
                                 "steer": true,
@@ -1013,6 +1025,30 @@ impl PythonAcpWorker {
         let _ = self.send_frame(&resp).await;
     }
 
+    /// A form question from the agent (`ask_user_question`): pass it to the attached clients
+    /// that show questions. With none attached, answer "method not found", so the agent tells
+    /// the model that the question could not be shown.
+    async fn handle_elicitation_request(&self, req_id: Value, params: Value) {
+        let request_id = format!("ask-{}", uuid::Uuid::now_v7());
+        let resp = match self.bus.request_question(request_id, params).await {
+            Some((_env, rx)) => {
+                let result = rx
+                    .await
+                    .unwrap_or_else(|_| crate::session_bus::question_cancelled());
+                json!({ "jsonrpc": "2.0", "id": req_id, "result": result })
+            }
+            None => json!({
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "error": {
+                    "code": zycode_protocol::error_codes::METHOD_NOT_FOUND,
+                    "message": "no attached client shows form questions",
+                },
+            }),
+        };
+        let _ = self.send_frame(&resp).await;
+    }
+
     pub async fn submit_prompt(
         &self,
         text: String,
@@ -1168,6 +1204,7 @@ impl PythonAcpWorker {
         // Per ACP spec, answer all open session/request_permission requests with `cancelled`
         // and clear them from the daemon bus so stale approvals cannot block drain/idle exit.
         self.bus.cancel_pending_approvals("cancelled").await;
+        self.bus.cancel_pending_questions().await;
         self.send_frame(&json!({
             "jsonrpc": "2.0",
             "method": "session/cancel",
@@ -1406,6 +1443,12 @@ fn build_acp_prompt_blocks(text: &str, attachments: &[PromptAttachment]) -> Vec<
         }
     }
     blocks
+}
+
+/// The ACP form question: `session/elicitation` (Rust schema) or `elicitation/create` (Python
+/// SDK); both carry the same parameters.
+fn is_elicitation_method(method: &str) -> bool {
+    matches!(method, "session/elicitation" | "elicitation/create")
 }
 
 fn classify_permission_request(params: &Value) -> (ApprovalKind, Vec<ApprovalOption>) {
@@ -2509,6 +2552,46 @@ impl MockWorker {
             } else {
                 format!("Rejected ({decision}) command `{cmd}`.")
             }
+        } else if let Some(question) = text.strip_prefix("/ask ") {
+            // A form question (`ask_user_question`) with two options, as the agent sends it.
+            let question = question.trim().to_owned();
+            let params = json!({
+                "sessionId": "mock",
+                "toolCallId": format!("tc-{}", uuid::Uuid::now_v7()),
+                "mode": "form",
+                "message": question,
+                "requestedSchema": {
+                    "type": "object",
+                    "properties": { "q1": {
+                        "type": "string", "title": question, "description": "Choice",
+                        "oneOf": [{"const": "Yes", "title": "Yes"}, {"const": "No", "title": "No"}],
+                    }},
+                    "required": ["q1"],
+                },
+                "_meta": { "pi/questions": [{
+                    "question": question, "header": "Choice", "multiSelect": false,
+                    "options": [{"label": "Yes", "description": ""}, {"label": "No", "description": ""}],
+                }]},
+            });
+            match self
+                .bus
+                .request_question(format!("ask-{}", uuid::Uuid::now_v7()), params)
+                .await
+            {
+                None => "The question could not be shown.".to_owned(),
+                Some((_env, rx)) => {
+                    let result = rx
+                        .await
+                        .unwrap_or_else(|_| crate::session_bus::question_cancelled());
+                    match result.get("action").and_then(Value::as_str) {
+                        Some("accept") => format!(
+                            "The user answered {}.",
+                            result.pointer("/content/q1").unwrap_or(&Value::Null)
+                        ),
+                        _ => "The user did not answer.".to_owned(),
+                    }
+                }
+            }
         } else if let Some(path) = text.strip_prefix("/edit ") {
             // A file edit as the agent reports it (ACP `diff` content): `a` becomes `b` on
             // the second line. The file itself is not touched.
@@ -2745,7 +2828,7 @@ impl MockWorker {
                 .await;
             msg
         };
-        if text.starts_with("/approve ") {
+        if text.starts_with("/approve ") || text.starts_with("/ask ") {
             self.bus
                 .emit(SessionEventKind::TextDelta {
                     delta: reply.clone(),
@@ -2790,6 +2873,7 @@ impl MockWorker {
             self.cancel_requested.store(true, Ordering::SeqCst);
         }
         self.bus.cancel_pending_approvals("cancelled").await;
+        self.bus.cancel_pending_questions().await;
         Ok(())
     }
 

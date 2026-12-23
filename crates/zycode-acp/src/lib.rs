@@ -3,6 +3,7 @@
 pub mod advisor;
 pub mod agent;
 pub mod agents;
+pub mod ask;
 pub mod auto;
 pub mod btw;
 pub mod config;

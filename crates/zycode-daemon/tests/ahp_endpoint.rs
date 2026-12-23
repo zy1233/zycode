@@ -2170,3 +2170,66 @@ async fn ahp_f1_changesets_follow_the_edits() {
     );
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn ahp_a_form_question_is_an_input_request_and_its_answer_goes_to_the_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = "ahp-session:/ask";
+    let chat = "ahp-chat:/ask";
+    let (server, _home, mut a) = trusted_server_with_session(&tmp, session).await;
+    let bus = server.state().get_session_bus("ask").await.expect("bus");
+    // The host shows questions only while a connection watches the chat.
+    assert!(!bus.has_question_client());
+    a.call("subscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    assert!(bus.has_question_client());
+
+    a.dispatch(chat, turn_started("t1", "/ask Ship it?")).await;
+    let seen = a.actions_until("chat/inputRequested").await;
+    let request = &seen.last().unwrap()["action"]["request"];
+    assert_eq!(request["message"], "Ship it?");
+    let question = &request["questions"][0];
+    assert_eq!(question["kind"], "single-select");
+    assert_eq!(question["id"], "q1");
+    assert_eq!(question["title"], "Choice");
+    assert_eq!(question["allowFreeformInput"], true);
+    assert_eq!(question["options"][0]["label"], "Yes");
+    let request_id = request["id"].as_str().unwrap().to_owned();
+
+    // A draft first, then the submitted answer: text that the user typed.
+    a.dispatch(
+        chat,
+        json!({
+            "type": "chat/inputAnswerChanged", "requestId": request_id, "questionId": "q1",
+            "answer": { "state": "draft", "value": { "kind": "selected", "value": "No" } },
+        }),
+    )
+    .await;
+    a.dispatch(
+        chat,
+        json!({
+            "type": "chat/inputCompleted", "requestId": request_id, "response": "accept",
+            "answers": { "q1": { "state": "submitted",
+                "value": { "kind": "text", "value": "Only on Friday" } } },
+        }),
+    )
+    .await;
+    a.actions_until("chat/turnComplete").await;
+    let text = bus
+        .snapshot()
+        .await
+        .committed_messages
+        .iter()
+        .rev()
+        .find(|m| m.role == "assistant")
+        .map(|m| m.text.clone())
+        .unwrap_or_default();
+    assert_eq!(text, "The user answered \"Only on Friday\".");
+
+    a.call("unsubscribe", json!({ "channel": chat }))
+        .await
+        .unwrap();
+    assert!(!bus.has_question_client());
+    server.shutdown().await;
+}

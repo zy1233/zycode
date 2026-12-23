@@ -46,8 +46,10 @@ import type {
   McpServerConfig,
   NativeEventMessage,
   PendingApproval,
+  PendingQuestion,
   PersistedSessionSummary,
   PromptAttachment,
+  QuestionRespondResponse,
   ResolvedApprovalLog,
   SecretStatusEntry,
   SessionMeta,
@@ -163,6 +165,8 @@ export function createAdeStore() {
   let pendingCreateSession: Promise<string | null> | null = null;
 
   const resolvedApprovals = signal<ResolvedApprovalLog[]>([]);
+  /** The agent's open form questions (`ask_user_question`), by session id, oldest first. */
+  const pendingQuestions = signal<Record<string, PendingQuestion[]>>({});
   const btwOpen = signal(false);
   const btwTurns = signal<BtwTurn[]>([]);
   const btwBusy = signal(false);
@@ -283,6 +287,14 @@ export function createAdeStore() {
       btwTurns.update((prev) =>
         prev.map((t) => (t.id === ev.btw_id ? { ...t, answer: t.answer + ev.delta } : t)),
       );
+      return;
+    }
+    if (ev.type === "question_requested") {
+      addQuestion(ev.question);
+      return;
+    }
+    if (ev.type === "question_resolved") {
+      removeQuestion(msg.session_id, ev.request_id);
       return;
     }
     if (ev.type === "btw_done") {
@@ -427,10 +439,56 @@ export function createAdeStore() {
       if (parsed.snapshot) {
         scheduleSnapshot(sessionId, parsed.snapshot, true);
       }
+      await refreshQuestions(sessionId);
     } catch (err) {
       pushLog(`attach ${sessionId} failed: ${errorMessage(err)}`);
     }
   };
+
+  const addQuestion = (question: PendingQuestion) => {
+    pendingQuestions.update((prev) => {
+      const list = prev[question.session_id] ?? [];
+      if (list.some((q) => q.request_id === question.request_id)) return prev;
+      return { ...prev, [question.session_id]: [...list, question] };
+    });
+  };
+
+  const removeQuestion = (sessionId: string, requestId: string) => {
+    pendingQuestions.update((prev) => {
+      const list = prev[sessionId];
+      if (!list || !list.some((q) => q.request_id === requestId)) return prev;
+      return { ...prev, [sessionId]: list.filter((q) => q.request_id !== requestId) };
+    });
+  };
+
+  /** The open questions of a session: a question asked before this attach is in no event. */
+  const refreshQuestions = async (sessionId: string) => {
+    try {
+      const raw = await native.listQuestions(sessionId);
+      const list = JSON.parse(raw) as PendingQuestion[];
+      pendingQuestions.update((prev) => ({ ...prev, [sessionId]: list }));
+    } catch (err) {
+      // An older daemon does not know the method: the app shows no questions.
+      pushLog(`question list ${sessionId}: ${errorMessage(err)}`);
+    }
+  };
+
+  /** Send the user's answer (an ACP result: `accept` with `content`, or `cancel`). */
+  const respondQuestion = async (sessionId: string, requestId: string, result: unknown) => {
+    if (!connected()) return null;
+    try {
+      const raw = await native.respondQuestion(sessionId, requestId, JSON.stringify(result));
+      const resp = JSON.parse(raw) as QuestionRespondResponse;
+      removeQuestion(sessionId, requestId);
+      pushLog(`question ${requestId}: claimed=${resp.claimed}`);
+      return resp;
+    } catch (err) {
+      pushLog(`question respond error: ${errorMessage(err)}`);
+      return null;
+    }
+  };
+
+  const activeQuestions = (): PendingQuestion[] => pendingQuestions()[activeSessionId()] ?? [];
 
   const refreshDaemonStatus = async () => {
     if (!connected()) return;
@@ -2022,6 +2080,9 @@ export function createAdeStore() {
     askBtw,
     cancelBtw,
     respondApproval,
+    pendingQuestions,
+    activeQuestions,
+    respondQuestion,
     openActiveWorkspaceInIde,
     openActiveWorkspaceTerminal,
     copyTextToClipboard,

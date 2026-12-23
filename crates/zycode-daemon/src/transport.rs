@@ -19,14 +19,16 @@ use tokio_tungstenite::tungstenite::handshake::server::{
 use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalKind, ApprovalRespondRequest, ApprovalRespondResponse,
     AttachRequest, BtwCancelRequest, BtwRequest, CLIENT_SCOPE_LOCAL, CLIENT_SCOPE_REMOTE,
-    CompactSessionRequest, CreateSessionRequest, CreateSessionResponse, DaemonStatusResponse,
-    DrainAndRestartRequest, DrainAndRestartResponse, HandoffOpenRequest, HandshakeRequest,
-    HandshakeResponse, HistoryPageRequest, McpServerConfig, PROTOCOL_VERSION, PendingApproval,
-    PromptRequest, RpcError, RpcNotification, RpcRequest, RpcResponse, SessionContextRequest,
-    SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest, WorkspaceListFilesRequest,
-    WorkspaceRevertRequest, collect_referenced_secret_envs, discover_skills_metadata, error_codes,
-    inspect_agent_config, inspect_agent_config_document, load_user_mcp_servers, methods,
-    protocol_versions_compatible, save_agent_config_update, save_user_mcp_servers,
+    ClientCapabilitiesRequest, CompactSessionRequest, CreateSessionRequest, CreateSessionResponse,
+    DaemonStatusResponse, DrainAndRestartRequest, DrainAndRestartResponse, HandoffOpenRequest,
+    HandshakeRequest, HandshakeResponse, HistoryPageRequest, McpServerConfig, PROTOCOL_VERSION,
+    PendingApproval, PromptRequest, QuestionListResponse, QuestionRespondRequest,
+    QuestionRespondResponse, RpcError, RpcNotification, RpcRequest, RpcResponse,
+    SessionContextRequest, SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest,
+    WorkspaceListFilesRequest, WorkspaceRevertRequest, collect_referenced_secret_envs,
+    discover_skills_metadata, error_codes, inspect_agent_config, inspect_agent_config_document,
+    load_user_mcp_servers, methods, protocol_versions_compatible, save_agent_config_update,
+    save_user_mcp_servers,
 };
 
 use crate::DaemonState;
@@ -92,6 +94,9 @@ struct ConnectionState {
     /// stays true for this connection.
     remote: bool,
     subscriptions: HashMap<String, JoinHandle<()>>,
+    /// The client shows form questions (`zycode/daemon/capabilities`): the sessions that it
+    /// attaches to after that count it as a question client.
+    questions: bool,
 }
 
 impl ConnectionState {
@@ -100,6 +105,7 @@ impl ConnectionState {
             authenticated: pre_authenticated,
             remote: false,
             subscriptions: HashMap::new(),
+            questions: false,
         }
     }
 }
@@ -629,7 +635,10 @@ async fn dispatch_authenticated(
             };
 
             let tx_clone = out_tx.clone();
+            // A client that shows questions counts for this session while it stays attached.
+            let question_client = conn.lock().await.questions.then(|| bus.question_client());
             let handle = tokio::spawn(async move {
+                let _question_client = question_client;
                 loop {
                     match rx.recv().await {
                         Ok(env) => {
@@ -660,6 +669,47 @@ async fn dispatch_authenticated(
                 old.abort();
             }
             Ok(serde_json::to_value(attach_resp).unwrap())
+        }
+
+        methods::DAEMON_CAPABILITIES => {
+            let parsed: ClientCapabilitiesRequest = parse_params(req.params)?;
+            conn.lock().await.questions = parsed.questions;
+            Ok(json!({ "questions": parsed.questions }))
+        }
+
+        methods::QUESTION_LIST => {
+            let session_id = req_string(&req.params, "session_id")?;
+            let bus = state.get_session_bus(&session_id).await.ok_or_else(|| {
+                RpcError::new(
+                    error_codes::SESSION_NOT_FOUND,
+                    format!("unknown session: {session_id}"),
+                )
+            })?;
+            let resp = QuestionListResponse {
+                questions: bus.pending_questions().await,
+            };
+            Ok(serde_json::to_value(resp).unwrap())
+        }
+
+        methods::QUESTION_RESPOND => {
+            let parsed: QuestionRespondRequest = parse_params(req.params)?;
+            let bus = state
+                .get_session_bus(&parsed.session_id)
+                .await
+                .ok_or_else(|| {
+                    RpcError::new(
+                        error_codes::SESSION_NOT_FOUND,
+                        format!("unknown session: {}", parsed.session_id),
+                    )
+                })?;
+            let claimed = bus
+                .respond_question(&parsed.request_id, parsed.result)
+                .await;
+            let resp = QuestionRespondResponse {
+                claimed,
+                request_id: parsed.request_id,
+            };
+            Ok(serde_json::to_value(resp).unwrap())
         }
 
         methods::DAEMON_DETACH => {

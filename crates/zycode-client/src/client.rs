@@ -12,11 +12,12 @@ use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
     ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest, AttachResponse, BtwRequest,
-    BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonStatusResponse,
-    DrainAndRestartRequest, DrainAndRestartResponse, EventEnvelope, GitStatusSummary,
-    HandshakeRequest, HandshakeResponse, PROTOCOL_VERSION, PromptRequest, RpcError, RpcRequest,
-    SessionMeta, SessionsChangedNotification, SteerRequest, SteerResponse, WorkspaceRecord,
-    WorktreeInfo, methods,
+    BtwResponse, ClientCapabilitiesRequest, CreateSessionRequest, CreateSessionResponse,
+    DaemonStatusResponse, DrainAndRestartRequest, DrainAndRestartResponse, EventEnvelope,
+    GitStatusSummary, HandshakeRequest, HandshakeResponse, PROTOCOL_VERSION, PendingQuestion,
+    PromptRequest, QuestionListResponse, QuestionRespondRequest, QuestionRespondResponse, RpcError,
+    RpcRequest, SessionMeta, SessionsChangedNotification, SteerRequest, SteerResponse,
+    WorkspaceRecord, WorktreeInfo, methods,
 };
 
 use crate::ClientError;
@@ -491,6 +492,47 @@ impl ZycodeClient {
         req: ApprovalRespondRequest,
     ) -> Result<ApprovalRespondResponse, ClientError> {
         self.call(methods::APPROVAL_RESPOND, serde_json::to_value(req)?)
+            .await
+    }
+
+    /// Tell the daemon what this connection can do. Call it before `attach`: a session that
+    /// was attached before does not count the connection. Returns `false` when the daemon is
+    /// older than protocol 0.2.1 and does not know the method.
+    pub async fn declare_capabilities(
+        &self,
+        req: ClientCapabilitiesRequest,
+    ) -> Result<bool, ClientError> {
+        match self
+            .raw_call(methods::DAEMON_CAPABILITIES, serde_json::to_value(req)?)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(ClientError::Rpc(err))
+                if err.code == zycode_protocol::error_codes::METHOD_NOT_FOUND =>
+            {
+                Ok(false)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// The open form questions of a session, oldest first.
+    pub async fn list_questions(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<PendingQuestion>, ClientError> {
+        let resp: QuestionListResponse = self
+            .call(methods::QUESTION_LIST, json!({ "session_id": session_id }))
+            .await?;
+        Ok(resp.questions)
+    }
+
+    /// Answer a form question with an ACP result.
+    pub async fn respond_question(
+        &self,
+        req: QuestionRespondRequest,
+    ) -> Result<QuestionRespondResponse, ClientError> {
+        self.call(methods::QUESTION_RESPOND, serde_json::to_value(req)?)
             .await
     }
 

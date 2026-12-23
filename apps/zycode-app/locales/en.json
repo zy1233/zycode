@@ -367,6 +367,14 @@
       "placeholder": "Ask a /btw side question...",
       "asking": "Asking...",
       "ask": "Ask /btw"
+    },
+    "question": {
+      "title": "The agent asks you",
+      "pickMany": "Pick one or more.",
+      "otherPlaceholder": "Or type your own answer",
+      "otherA11y": "Your own answer to: %{question}",
+      "send": "Send answer",
+      "skip": "Skip"
     }
   },
   "context": {

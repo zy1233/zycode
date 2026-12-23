@@ -367,6 +367,14 @@
       "placeholder": "/btw 사이드 질문 입력...",
       "asking": "질문 중…",
       "ask": "/btw 질문"
+    },
+    "question": {
+      "title": "에이전트의 질문",
+      "pickMany": "여러 개를 고를 수 있습니다.",
+      "otherPlaceholder": "또는 직접 답을 입력하세요",
+      "otherA11y": "다음 질문에 대한 답: %{question}",
+      "send": "답 보내기",
+      "skip": "건너뛰기"
     }
   },
   "context": {

@@ -19,6 +19,18 @@ describe("parseWebviewMessage", () => {
     });
   });
 
+  it("takes the answers of a form question by key, and refuses other shapes", () => {
+    expect(parseWebviewMessage({ type: "questionAnswer", requestId: "r", answers: { q1: ["Yes"], q2: [] } })).toEqual({
+      type: "questionAnswer",
+      requestId: "r",
+      answers: { q1: ["Yes"], q2: [] },
+    });
+    expect(parseWebviewMessage({ type: "questionSkip", requestId: "r" })).toEqual({ type: "questionSkip", requestId: "r" });
+    for (const answers of [{ x: ["a"] }, { q1: "Yes" }, { q1: [1] }, { q1: ["a".repeat(4001)] }, null]) {
+      expect(parseWebviewMessage({ type: "questionAnswer", requestId: "r", answers })).toBeUndefined();
+    }
+  });
+
   it("accepts the three modes and no other", () => {
     for (const value of ["ask", "auto", "always-approve"]) {
       expect(parseWebviewMessage({ type: "setMode", value })).toEqual({ type: "setMode", value });

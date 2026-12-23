@@ -13,6 +13,13 @@ import {
 import { ICON_NAMES, iconSvgUri } from "./src/ade/icons";
 import { checklistMark, fileLines, knownBlocks, tableLines, textColumns } from "./src/ade/resultBlocks";
 import { progressRows, progressSummary, statusMark } from "./src/ade/toolProgress";
+import {
+  acceptResult,
+  allAnswered,
+  formQuestions,
+  toggleOption,
+  typeOther,
+} from "./src/ade/formQuestions";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };
 const HARNESS = "./src/ade/OptimizationsHarness.tsx";
@@ -552,5 +559,84 @@ describe("Result blocks (ACP extension X15)", () => {
       }),
     ).toEqual(["src/a.rs:3  (3)", "b.rs:9  (1)", "+1 more files"]);
     expect(["done", "doing", "blocked", "new"].map(checklistMark)).toEqual(["✓", "▸", "!", "·"]);
+  });
+});
+
+describe("Form questions (ask_user_question)", () => {
+  const params = {
+    message: "The agent asks 2 questions.",
+    requestedSchema: {
+      type: "object",
+      properties: {
+        q1: {
+          type: "string",
+          title: "Which database?",
+          description: "Database",
+          oneOf: [
+            { const: "Postgres", title: "Postgres" },
+            { const: "SQLite", title: "SQLite" },
+          ],
+        },
+        q2: {
+          type: "array",
+          title: "Which checks?",
+          description: "Checks",
+          items: { anyOf: [{ const: "Lint", title: "Lint" }, { const: "Tests", title: "Tests" }] },
+        },
+      },
+      required: ["q1", "q2"],
+    },
+    _meta: {
+      "pi/questions": [
+        {
+          question: "Which database?",
+          header: "Database",
+          multiSelect: false,
+          options: [
+            { label: "Postgres", description: "The server one" },
+            { label: "SQLite", description: "" },
+          ],
+        },
+        {
+          question: "Which checks?",
+          header: "Checks",
+          multiSelect: true,
+          options: [
+            { label: "Lint", description: "" },
+            { label: "Tests", description: "" },
+          ],
+        },
+      ],
+    },
+  };
+
+  test("reads the metadata first and the schema without it", () => {
+    const fromMeta = formQuestions(params);
+    expect(fromMeta.map((q) => q.key)).toEqual(["q1", "q2"]);
+    expect(fromMeta[0]!.options[0]!.description).toBe("The server one");
+    const bare: Record<string, unknown> = { ...params };
+    delete bare._meta;
+    const fromSchema = formQuestions(bare);
+    expect(fromSchema.map((q) => q.question)).toEqual(["Which database?", "Which checks?"]);
+    expect(fromSchema[1]!.multiSelect).toBe(true);
+    expect(fromSchema[1]!.options.map((o) => o.label)).toEqual(["Lint", "Tests"]);
+    expect(formQuestions(null)).toEqual([]);
+  });
+
+  test("builds the ACP result: typed text replaces a single choice, adds to a multiple one", () => {
+    const qs = formQuestions(params);
+    let a1 = toggleOption(qs[0]!, undefined, "SQLite");
+    a1 = typeOther(qs[0]!, a1, "MySQL");
+    expect(a1).toEqual({ picked: [], other: "MySQL" });
+    let a2 = toggleOption(qs[1]!, undefined, "Lint");
+    a2 = toggleOption(qs[1]!, a2, "Tests");
+    a2 = typeOther(qs[1]!, a2, "Fuzz");
+    const answers = { q1: a1, q2: a2 };
+    expect(allAnswered(qs, answers)).toBe(true);
+    expect(allAnswered(qs, { q1: a1 })).toBe(false);
+    expect(acceptResult(qs, answers)).toEqual({
+      action: "accept",
+      content: { q1: "MySQL", q2: ["Lint", "Tests", "Fuzz"] },
+    });
   });
 });

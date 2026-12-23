@@ -167,7 +167,23 @@ pub trait SessionClient: Send + Sync {
         &self,
         request: acp::RequestPermissionRequest,
     ) -> ServiceResult<acp::RequestPermissionResponse>;
+
+    /// Ask the user a form of questions: the parameters and the result of ACP
+    /// `session/elicitation` (form mode), as JSON. The agent calls it only when the client
+    /// announced `clientCapabilities.elicitation.form`. A client that cannot ask answers
+    /// "method not found".
+    async fn elicit(&self, request: Value) -> ServiceResult<Value> {
+        let _ = request;
+        Err(ServiceError::method_not_found(ELICITATION_METHOD))
+    }
 }
+
+/// The method of an agent's form question in the Rust ACP schema (0.11, unstable). The Python
+/// SDK sends the same request as `elicitation/create` ([`ELICITATION_METHOD_ALT`]); a zycode
+/// client takes both.
+pub const ELICITATION_METHOD: &str = "session/elicitation";
+/// The name of the same request in the Python ACP SDK (0.12).
+pub const ELICITATION_METHOD_ALT: &str = "elicitation/create";
 
 /// Gives the events of one service their numbers and passes them to the client, and keeps the
 /// part of each session's chat that is shown and not yet in its file (for

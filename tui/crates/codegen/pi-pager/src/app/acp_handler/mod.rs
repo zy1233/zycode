@@ -27,6 +27,7 @@ use crate::views::permission_view::{
 use super::agent_view::{AgentPane, AgentView};
 use super::app_view::{ActiveView, AppView};
 
+mod elicitation;
 mod permissions;
 mod prompt_origin;
 mod routing;
@@ -426,7 +427,7 @@ pub(crate) fn handle(msg: AcpClientMessage, app: &mut AppView) -> bool {
             ext.response_tx.send(Ok(())).ok();
             affected
         }
-        AcpClientMessage::ExtMethod(ext) => handle_ext_method(ext),
+        AcpClientMessage::ExtMethod(ext) => handle_ext_method(ext, app),
         AcpClientMessage::WaitForTerminalExit(args) => {
             args.response_tx
                 .send(Err(crate::acp::wait_for_exit_not_supported("pager")))
@@ -723,11 +724,15 @@ fn handle_btw_update_notification(notif: &acp::ExtNotification, app: &mut AppVie
 
 /// Handle an ACP `ext_method` request (blocking request that expects a response).
 ///
-/// The pager registers no reverse `ext_method` handlers: every request gets a
-/// `method_not_found` error. Legacy vendor requests are acknowledged with an
+/// The pager answers one reverse `ext_method`, the form question `pi/elicitation`; every other
+/// request gets a `method_not_found` error. Legacy vendor requests are acknowledged with an
 /// empty result so a stray vendor agent is not left waiting on a reply.
-fn handle_ext_method(ext: pi_acp_lib::AcpArgs<acp::ExtRequest>) -> bool {
+fn handle_ext_method(ext: pi_acp_lib::AcpArgs<acp::ExtRequest>, app: &mut AppView) -> bool {
     let method = ext.request.method.as_ref();
+    // The agent's form question (`ask_user_question`): the question view answers it.
+    if method == crate::backend::in_process::ELICITATION_EXT {
+        return elicitation::handle_elicitation(ext, app);
+    }
     if crate::acp::vendor::is_vendor_ext_method(method) {
         tracing::debug!(method, "ignoring vendor ext_method (standard ACP only)");
         let dummy = serde_json::from_value(serde_json::json!({}))

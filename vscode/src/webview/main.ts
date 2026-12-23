@@ -37,6 +37,8 @@ import {
   type ImageMimeType,
   type NoticeAction,
   type PermissionRequestView,
+  type QuestionDone,
+  type QuestionRequestView,
   type StateMessage,
   type ToolCallView,
   type ToolStatus,
@@ -279,6 +281,10 @@ const messageEls = new Map<string, MessageEntry>();
 const toolEntries = new Map<string, ToolEntry>();
 const permissionEls = new Map<string, HTMLElement>();
 const permissionViews = new Map<string, PermissionRequestView>();
+const questionEls = new Map<string, HTMLElement>();
+const questionViews = new Map<string, QuestionRequestView>();
+/** The answers that the user is putting together on an open question card, by request and key. */
+const questionDrafts = new Map<string, Record<string, { picked: string[]; other: string }>>();
 let followTail = true;
 let awaitingInitialReset = true;
 const openDetails = new Map<string, boolean>();
@@ -1558,6 +1564,108 @@ function renderPermission(request: PermissionRequestView, done?: { outcome: stri
   card.replaceChildren(...parts);
 }
 
+function questionAnswers(request: QuestionRequestView): Record<string, string[]> {
+  const draft = questionDrafts.get(request.requestId) ?? {};
+  const out: Record<string, string[]> = {};
+  for (const q of request.questions) {
+    const entry = draft[q.key] ?? { picked: [], other: "" };
+    const typed = entry.other.trim();
+    // A single choice takes the typed text in place of the option.
+    out[q.key] = q.multiSelect ? [...entry.picked, ...(typed ? [typed] : [])] : typed ? [typed] : entry.picked.slice(0, 1);
+  }
+  return out;
+}
+
+function describeQuestionDone(done: QuestionDone, request: QuestionRequestView): string {
+  if (done.outcome === "skipped") return "Skipped";
+  if (done.outcome === "cancelled") return "Not answered";
+  return request.questions
+    .map((q) => `${q.header || q.question}: ${(done.answers?.[q.key] ?? []).join(", ") || "-"}`)
+    .join(" · ");
+}
+
+/** The agent's form question (`ask_user_question`): options to pick, a field for an own answer, Send and Skip. */
+function renderQuestion(request: QuestionRequestView, done?: QuestionDone): void {
+  questionViews.set(request.requestId, request);
+  const card = questionEls.get(request.requestId) ?? el("article", { class: "permission question" });
+  if (!questionEls.has(request.requestId)) {
+    questionEls.set(request.requestId, card);
+    transcript.append(card);
+  }
+  const parts: Node[] = [el("div", { class: "perm-title", text: "The agent asks" })];
+  if (done) {
+    questionDrafts.delete(request.requestId);
+    for (const q of request.questions) parts.push(el("p", { class: "perm-note", text: q.question }));
+    parts.push(el("div", { class: "perm-done", text: describeQuestionDone(done, request) }));
+    card.replaceChildren(...parts);
+    return;
+  }
+  const draft = questionDrafts.get(request.requestId) ?? {};
+  questionDrafts.set(request.requestId, draft);
+  const send_ = button("Send answer", () => send({ type: "questionAnswer", requestId: request.requestId, answers: questionAnswers(request) }), "primary");
+  const refresh = (): void => {
+    const answers = questionAnswers(request);
+    send_.disabled = request.questions.some((q) => (answers[q.key] ?? []).length === 0);
+  };
+  for (const q of request.questions) {
+    const entry = (draft[q.key] ??= { picked: [], other: "" });
+    const block = el("div", { class: "question-item" });
+    if (q.header) block.append(el("div", { class: "question-header", text: q.header }));
+    block.append(el("div", { class: "question-text", text: q.question }));
+    if (q.multiSelect) block.append(el("div", { class: "perm-note", text: "Pick one or more." }));
+    const options = el("div", { class: "actions left", role: "group", ariaLabel: q.question });
+    const optionButtons: HTMLButtonElement[] = [];
+    const paint = (): void => {
+      optionButtons.forEach((b, i) => {
+        const label = q.options[i]?.label ?? "";
+        const on = entry.picked.includes(label);
+        b.className = on ? "primary" : "secondary";
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    };
+    for (const option of q.options) {
+      const b = button(option.label, () => {
+        if (q.multiSelect) {
+          entry.picked = entry.picked.includes(option.label)
+            ? entry.picked.filter((p) => p !== option.label)
+            : [...entry.picked, option.label];
+        } else {
+          entry.picked = entry.picked[0] === option.label ? [] : [option.label];
+          entry.other = "";
+          other.value = "";
+        }
+        paint();
+        refresh();
+      });
+      if (option.description) b.title = option.description;
+      optionButtons.push(b);
+      options.append(b);
+    }
+    const other = el("input", { class: "question-other", type: "text", ariaLabel: `Your own answer: ${q.question}` });
+    other.placeholder = "Or type your own answer";
+    other.value = entry.other;
+    other.addEventListener("input", () => {
+      entry.other = other.value;
+      if (!q.multiSelect && other.value.trim() !== "") entry.picked = [];
+      paint();
+      refresh();
+    });
+    paint();
+    block.append(options, other);
+    parts.push(block);
+  }
+  refresh();
+  parts.push(
+    el(
+      "div",
+      { class: "actions" },
+      send_,
+      button("Skip", () => send({ type: "questionSkip", requestId: request.requestId })),
+    ),
+  );
+  card.replaceChildren(...parts);
+}
+
 const NOTICE_MESSAGE: Record<NoticeAction["id"], WebviewMessage> = {
   runSetup: { type: "runSetup" },
   openGuide: { type: "openGuide" },
@@ -1654,6 +1762,9 @@ function renderItem(item: TranscriptItem): void {
     case "permission":
       renderPermission(item.request, item.done);
       return;
+    case "question":
+      renderQuestion(item.request, item.done);
+      return;
     case "notice":
       addNotice(item.level, item.text, item.actions);
       return;
@@ -1677,6 +1788,9 @@ function resetTranscript(items: TranscriptItem[]): void {
   toolEntries.clear();
   permissionEls.clear();
   permissionViews.clear();
+  questionEls.clear();
+  questionViews.clear();
+  questionDrafts.clear();
   closePopover();
   if (!isInitial) {
     attachments = [];
@@ -1763,6 +1877,16 @@ function onHostMessage(message: HostMessage): void {
     case "permission":
       renderPermission(message);
       break;
+    case "question":
+      renderQuestion(message);
+      break;
+    case "questionDone": {
+      const request = questionViews.get(message.requestId);
+      if (request) {
+        renderQuestion(request, message.answers === undefined ? { outcome: message.outcome } : { outcome: message.outcome, answers: message.answers });
+      }
+      break;
+    }
     case "permissionDone": {
       const request = permissionViews.get(message.requestId);
       if (request) {
