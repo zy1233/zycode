@@ -163,6 +163,8 @@ context_window = 128000                            # tokens; the agent then tell
 # include_builtin = true
 # ".pi/skills" is relative to the project, so it loads only for a trusted project (see [extensions]).
 paths = ["~/.zycode/skills", ".pi/skills"]
+# Names of skills that the session leaves out, from any folder or built in (both engines).
+# disabled = ["skill-creator"]
 
 [agent]
 # How the TUI spawns the ACP agent of an interactive session (optional).
