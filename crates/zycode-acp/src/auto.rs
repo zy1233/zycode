@@ -740,21 +740,26 @@ impl AutoSession {
         };
         verdict.ms = started.elapsed().as_millis() as u64;
         if verdict.allows() && call.name == "bash" {
-            let auto = &inputs.config.auto;
-            self.limits.put(
-                call.id,
-                BashLimits {
-                    timeout_seconds: Some(auto.bash_timeout_seconds),
-                    // A value of `[auto]` too large for this machine is no smaller limit.
-                    max_output_bytes: Some(
-                        usize::try_from(auto.bash_max_output_mb.saturating_mul(1 << 20))
-                            .unwrap_or(usize::MAX),
-                    ),
-                },
-            );
+            self.put_limits(call.id, &inputs.config);
         }
         self.record(call.id, call.name, call.subagent_cwd.is_some(), &verdict);
         verdict
+    }
+
+    /// Give a `bash` call that runs with no question in Auto its limits (`put_limits`).
+    pub fn put_limits(&self, call_id: &str, config: &AgentConfig) {
+        let auto = &config.auto;
+        self.limits.put(
+            call_id,
+            BashLimits {
+                timeout_seconds: Some(auto.bash_timeout_seconds),
+                // A value of `[auto]` too large for this machine is no smaller limit.
+                max_output_bytes: Some(
+                    usize::try_from(auto.bash_max_output_mb.saturating_mul(1 << 20))
+                        .unwrap_or(usize::MAX),
+                ),
+            },
+        );
     }
 
     async fn decide_inner(
@@ -970,6 +975,28 @@ fn live_problems_of(config: &AgentConfig, path: Option<&str>, shell: Option<&Pat
     problems.extend(path_problems(path));
     problems.extend(shell_problems(shell));
     problems
+}
+
+/// Whether the Auto rules, with no model, show that a shell command only reads. Plan mode uses
+/// it when the permission mode under it is not `ask`. A problem with the settings is a no.
+pub async fn only_reads(call: &AutoCall<'_>, inputs: &AutoInputs) -> bool {
+    let config = inputs.config.clone();
+    let tool_call = ToolCall {
+        name: call.name.to_string(),
+        input: call.input.clone(),
+        annotations: None,
+        builtin: call.builtin,
+    };
+    let context = make_context(inputs, call.subagent_cwd);
+    zycode_core::panic_scope::spawn_blocking(move || {
+        if !live_problems(&config).is_empty() {
+            return false;
+        }
+        let decision = decide_rules_only(&tool_call, &context);
+        decision.outcome == Outcome::Allow && decision.rule_id == "allow.bash.read_only"
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// The context of the rules for the session now (`build_context`): the protected set is

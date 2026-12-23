@@ -1,10 +1,10 @@
 """The permission mode on the ACP wire.
 
-A session has one mode: ``ask``, ``auto`` or ``always-approve``. A client sets and reads it in
-these ways:
+A session has one mode: ``ask``, ``auto`` or ``always-approve``. Plan mode (``plan_mode``) can be
+on top of it: then the value on the wire is ``plan``. A client sets and reads it in these ways:
 
-* The config option ``mode`` (category ``mode``, values ``ask`` and ``auto``): the standard way.
-  ``session/set_config_option`` changes it.
+* The config option ``mode`` (category ``mode``, values ``ask``, ``auto`` and ``plan``): the
+  standard way. ``session/set_config_option`` changes it.
 * ``modes`` in the response that opens a session, and ``session/set_mode``: for ACP v1 clients
   that show no config options.
 * Two items of the TUI pager. They are kept as they are (the design calls them legacy):
@@ -29,6 +29,7 @@ from acp.schema import (
     SessionModeState,
 )
 
+from pi_agent_cli import plan_mode
 from pi_agent_cli.config import PermissionMode
 
 MODE_CONFIG_ID = "mode"
@@ -49,44 +50,55 @@ _DESCRIPTIONS: dict[PermissionMode, str] = {
 _VALID: frozenset[str] = frozenset(_NAMES)
 
 
-def _listed(current: PermissionMode) -> list[PermissionMode]:
-    modes = list(SELECTABLE_MODES)
-    if current not in modes:
-        modes.append(current)
-    return modes
+_PLAN = (plan_mode.MODE_ID, plan_mode.MODE_NAME, plan_mode.MODE_DESCRIPTION)
 
 
-def mode_config_option(current: PermissionMode) -> SessionConfigOptionSelect:
-    """The ``mode`` option of a session in mode *current*."""
+def _listed(current: PermissionMode, plan: bool) -> list[tuple[str, str, str]]:
+    """The modes a session lists (id, name, description): the ones a client can choose, and the
+    current one when it is another. *plan*: Plan mode is one of them."""
+    listed = [(mode, _NAMES[mode], _DESCRIPTIONS[mode]) for mode in SELECTABLE_MODES]
+    if plan:
+        listed.append(_PLAN)
+    if current not in SELECTABLE_MODES:
+        listed.append((current, _NAMES[current], _DESCRIPTIONS[current]))
+    return listed
+
+
+def mode_config_option(
+    current: PermissionMode, *, plan: bool = False, plan_on: bool = False
+) -> SessionConfigOptionSelect:
+    """The ``mode`` option of a session in mode *current*. *plan*: the session has Plan mode;
+    *plan_on*: it is on, on top of *current*."""
     return SessionConfigOptionSelect(
         id=MODE_CONFIG_ID,
         name="Mode",
         description="Which tool calls run with no question.",
         category="mode",
         type="select",
-        current_value=current,
+        current_value=plan_mode.MODE_ID if plan_on else current,
         options=[
-            SessionConfigSelectOption(
-                value=mode, name=_NAMES[mode], description=_DESCRIPTIONS[mode]
-            )
-            for mode in _listed(current)
+            SessionConfigSelectOption(value=mode, name=name, description=description)
+            for mode, name, description in _listed(current, plan)
         ],
     )
 
 
-def session_mode_state(current: PermissionMode) -> SessionModeState:
+def session_mode_state(
+    current: PermissionMode, *, plan: bool = False, plan_on: bool = False
+) -> SessionModeState:
     """The ``modes`` field of a session response, for clients that read it."""
     return SessionModeState(
-        current_mode_id=current,
+        current_mode_id=plan_mode.MODE_ID if plan_on else current,
         available_modes=[
-            SessionMode(id=mode, name=_NAMES[mode], description=_DESCRIPTIONS[mode])
-            for mode in _listed(current)
+            SessionMode(id=mode, name=name, description=description)
+            for mode, name, description in _listed(current, plan)
         ],
     )
 
 
 def selectable_mode(value: object) -> PermissionMode | None:
-    """The mode that a client may select with *value*, or ``None`` (any other value)."""
+    """The permission mode that a client may select with *value*, or ``None`` (any other value,
+    ``plan`` too)."""
     if isinstance(value, str) and value in SELECTABLE_MODES:
         return cast(PermissionMode, value)
     return None

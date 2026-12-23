@@ -45,7 +45,14 @@ pub(super) fn handle_permission_request(
     //    If no `AllowOnce` option exists, falls through to
     //    `enqueue_permission` even in YOLO mode (won't pick
     //    `AllowAlways` by default).
+    //
+    //    Not in Plan mode: what the agent asks then is Plan mode's own question (the plan
+    //    itself, a contract in a source file, a command that can write), and always-approve
+    //    does not answer it.
+    let submitted_plan = crate::views::plan_approval_view::submitted_plan(&perm.request);
     if agent.session.is_yolo()
+        && submitted_plan.is_none()
+        && !agent.plan_mode_active
         && let Some(allow) = perm
             .request
             .options
@@ -80,7 +87,27 @@ pub(super) fn handle_permission_request(
         app.notification_service.mark_permission_notified();
     }
 
-    // 4. Queue on the owning agent's view. Subagent provenance for display
+    // 4. A plan opens in the plan view, where the user can comment on its lines. The permission
+    //    card is the fallback: it needs a free prompt too, so one view is open at a time.
+    let perm = match submitted_plan {
+        Some(plan)
+            if agent.plan_approval_view.is_none()
+                && agent.question_view.is_none()
+                && agent.permission_queue.is_empty() =>
+        {
+            let tool_call_id = perm.request.tool_call.tool_call_id.0.to_string();
+            match crate::views::plan_approval_view::PlanPermission::new(perm) {
+                Ok(permission) => {
+                    agent.open_submitted_plan(tool_call_id, plan, permission);
+                    return is_active;
+                }
+                Err(perm) => perm,
+            }
+        }
+        _ => perm,
+    };
+
+    // 5. Queue on the owning agent's view. Subagent provenance for display
     //    is still resolved via subagent_sessions in enqueue_permission().
     //    Redraw is only needed when the owning agent is currently visible.
     let needs_redraw = enqueue_permission(perm, agent);

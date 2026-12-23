@@ -4612,3 +4612,21 @@ fn a_replayed_call_draws_its_card_and_result_blocks() {
         "the result is not an orphan"
     );
 }
+
+/// The calls of Plan mode have a title that says it all: no kind name ("switchmode") after it.
+#[test]
+fn a_plan_call_shows_its_title_and_no_kind() {
+    let mut tracker = AcpUpdateTracker::new();
+    let mut scrollback = ScrollbackState::new();
+    tracker.handle_update(
+        tool_call_completed("plan-1", acp::ToolKind::SwitchMode, "Plan"),
+        &meta(),
+        &mut scrollback,
+    );
+    match &scrollback.get(0).expect("entry exists").block {
+        RenderBlock::ToolCall(ToolCallBlock::Other(block)) => {
+            assert_eq!((block.name.as_str(), block.summary.as_str()), ("Plan", ""));
+        }
+        other => panic!("not an Other block: {:?}", std::mem::discriminant(other)),
+    }
+}

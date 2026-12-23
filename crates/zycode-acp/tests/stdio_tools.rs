@@ -112,6 +112,8 @@ async fn ask_mode_asks_then_runs_the_allowed_write() {
             "goal_complete",
             "web_search",
             "fetch_url",
+            "enter_plan",
+            "submit_plan",
             "task"
         ]
     );
@@ -568,8 +570,8 @@ async fn a_session_in_always_approve_lists_that_mode() {
         .iter()
         .map(|m| m["id"].as_str().unwrap())
         .collect();
-    // The modes a client can choose (`ask`, `auto`), then the current one.
-    assert_eq!(ids, ["ask", "auto", "always-approve"]);
+    // The modes a client can choose (`ask`, `auto`, `plan`), then the current one.
+    assert_eq!(ids, ["ask", "auto", "plan", "always-approve"]);
     let option = result["configOptions"]
         .as_array()
         .unwrap()
@@ -582,7 +584,7 @@ async fn a_session_in_always_approve_lists_that_mode() {
         .iter()
         .map(|o| o["value"].as_str().unwrap())
         .collect();
-    assert_eq!(values, ["ask", "auto", "always-approve"]);
+    assert_eq!(values, ["ask", "auto", "plan", "always-approve"]);
     // `session/set_mode` refuses a mode with Python's error data.
     let session = result["sessionId"].as_str().unwrap();
     let refused = client
@@ -1583,6 +1585,8 @@ async fn usage_skills_and_commands_reach_the_client() {
                  "input": {"hint": "<args>"}},
                 {"name": "swarm", "description": "Turn on swarm mode for this session: parallel workers and a verifier (more tokens and time)",
                  "input": {"hint": "<job> | on | off"}},
+                {"name": "plan", "description": zycode_acp::plan::COMMAND_DESCRIPTION,
+                 "input": {"hint": "<task> | on | off"}},
                 {"name": "skill:correction-to-check", "description": correction_to_check_description(),
                  "input": {"hint": "<args>"}},
                 {"name": "skill:demo", "description": "A demo skill", "input": {"hint": "<args>"}},
@@ -2371,6 +2375,7 @@ async fn a_side_question_is_answered_while_a_turn_runs_and_is_not_written() {
             "web_search",
             "fetch_url",
             "swarm",
+            "plan",
             "skill:correction-to-check",
             "btw",
             "compact"

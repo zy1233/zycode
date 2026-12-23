@@ -90,6 +90,7 @@
   - **`ask`（默认）：** 按声明授权——除非工具通过 `ToolAnnotations` 声明无害（如只读），否则执行前均会询问；未作声明的工具一律询问。
   - **`auto`：** 只读及规则明确允许范围内的操作自动放行，规则未决的 `bash` 命令交由模型步骤复核（失败闭环为 `ask`；设置 `[auto] classifier = "rules"` 可关闭模型步骤）。
   - **`always-approve`：** 跳过全部工具调用确认（无界面 `-p` 模式亦采用此策略）。
+  - **Plan 模式（`plan`）** 叠加在这三种模式之上：agent 只读代码和写计划，你批准计划之后才写代码。用 `zypi` 的 `Shift+Tab`、VS Code 的模式菜单或 `/plan` 打开；改动较大时，agent 也可以自己进入。它不是沙箱：你允许的 shell 命令仍然可以写文件。见 [`docs/specs/2026-12-23-plan-mode.md`](docs/specs/2026-12-23-plan-mode.md)。
   - **Auto 不是沙箱。** Auto 只约束调用写入或执行的内容，不约束调用读取或外发的内容（`read`、`grep`、`find`、`ls`、`fetch_url`、`web_search` 以及 `bash` 中的递归读取均不询问）。如需隔离边界，请使用沙箱（`zypi --sandbox`、容器或虚拟机）。
 - **项目信任机制**
   - 项目自带的扩展（`<project>/.pi-python/extensions`）、保存的工作流（`<project>/.pi-python/workflows`）、`.pi/SYSTEM.md`、`.pi/APPEND_SYSTEM.md`、项目相对路径技能、`<git_status>` 快照（会在仓库中执行 `git`）以及 `workflow` 的 `isolation` worktree 仅在项目受信任后启用。

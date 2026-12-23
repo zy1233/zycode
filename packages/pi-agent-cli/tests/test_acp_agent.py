@@ -609,6 +609,10 @@ def test_tool_title_extraction():
     assert tool_title("swarm", {"goal": "x" * 90 + " tail"}) == "swarm " + "x" * 77 + "..."
     assert tool_title("swarm", {"goal": "  "}) == "swarm"
     assert tool_title("custom_tool", {"foo": "bar"}) == "custom_tool"
+    assert tool_title("enter_plan", {"reason": "three files change"}) == (
+        "Plan mode: three files change"
+    )
+    assert tool_title("submit_plan", {"plan": "# The plan"}) == "Plan"
 
 
 def test_project_event_bash_lifecycle_terminal_meta():

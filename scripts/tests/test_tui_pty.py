@@ -465,11 +465,10 @@ def test_sessions_reads_the_id_from_each_header(tmp_path):
 def test_the_mode_scenarios_are_well_formed():
     names = [scenario.name for scenario in mp.SCENARIOS]
     assert len(names) == len(set(names))
-    # Every stop of the Shift+Tab ring (Normal, Auto, Always-Approve) and one more lap, and the
-    # command-line flag, are probed. There is no Plan stop to press for.
+    # Every stop of the Shift+Tab ring (Normal, Plan, Auto, Always-Approve) and the next lap,
+    # and the command-line flag, are probed.
     pressed = {len(scenario.keys) for scenario in mp.SCENARIOS}
-    assert {0, 1, 2, 3, 4} <= pressed
-    assert not {5, 6} & pressed
+    assert pressed == {0, 1, 2, 3, 4, 5}
     assert any("--always-approve" in scenario.flags for scenario in mp.SCENARIOS)
     assert all(set(scenario.keys) <= {mp.SHIFT_TAB} for scenario in mp.SCENARIOS)
     # Every value `zypi --permission-mode` takes is probed, each as its own command line.
@@ -492,13 +491,13 @@ def test_the_mode_scenarios_are_well_formed():
     assert mp.Scenario("Normal (nothing chosen)") in mp.SCENARIOS
     # Auto and Normal both get a write outside the working directory (Auto must ask about it).
     outside = [scenario for scenario in mp.SCENARIOS if scenario.outside]
-    assert {len(scenario.keys) for scenario in outside} == {0, 1}
+    assert {len(scenario.keys) for scenario in outside} == {0, 2}
     assert all(not (scenario.flags or scenario.config) for scenario in outside)
     # A shell command that no rule decides is probed in Auto twice: with the model step on (its
     # default; the judge of the test agent cannot answer) and with `classifier = "rules"`.
     shell = [scenario for scenario in mp.SCENARIOS if scenario.shell]
     assert {scenario.classifier for scenario in shell} == {"", "rules"}
-    assert all(scenario.keys == (mp.SHIFT_TAB,) and not scenario.outside for scenario in shell)
+    assert all(scenario.keys == mp.TO_AUTO and not scenario.outside for scenario in shell)
     assert not any(scenario.classifier for scenario in mp.SCENARIOS if not scenario.shell)
 
 

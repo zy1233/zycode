@@ -74,6 +74,8 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         crate::advisor::NAME => (crate::advisor::SNIPPET, &[crate::advisor::GUIDELINE]),
         crate::swarm::NAME => (crate::swarm::SNIPPET, &[crate::swarm::GUIDELINE]),
         crate::ask::NAME => (crate::ask::SNIPPET, &[crate::ask::GUIDELINE]),
+        crate::plan::ENTER_NAME => (crate::plan::ENTER_SNIPPET, &[crate::plan::ENTER_GUIDELINE]),
+        crate::plan::SUBMIT_NAME => (crate::plan::SUBMIT_SNIPPET, &[]),
         _ => return None,
     })
 }
@@ -181,6 +183,8 @@ pub struct PromptOptions {
     pub agents_guideline: Option<String>,
     /// Swarm mode is on (`/swarm`): the second guideline of `swarm` (`MODE_GUIDELINE`).
     pub swarm_mode: bool,
+    /// Plan mode is on (`MODE_GUIDELINE` of [`crate::plan`]); `Some(true)`: with PDD Kit.
+    pub plan_mode: Option<bool>,
     /// The PDD Kit bridge loaded this session's environment ([`crate::pdd_kit::prompt_block`]):
     /// its text, after `append_system_prompt`.
     pub pdd_kit: Option<String>,
@@ -281,6 +285,7 @@ pub fn load_prompt_files(
         git_status: None,
         agents_guideline: None,
         swarm_mode: false,
+        plan_mode: None,
         pdd_kit: None,
     })
 }
@@ -454,6 +459,14 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
             }
             if *name == crate::swarm::NAME && options.swarm_mode {
                 add(crate::swarm::MODE_GUIDELINE);
+            }
+            if *name == crate::plan::SUBMIT_NAME
+                && let Some(pdd) = options.plan_mode
+            {
+                add(crate::plan::MODE_GUIDELINE);
+                if pdd {
+                    add(crate::plan::MODE_GUIDELINE_PDD);
+                }
             }
         }
     }

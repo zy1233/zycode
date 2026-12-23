@@ -133,7 +133,7 @@ pub(crate) static REFUSALS: &[Refusal] = &[
     Refusal {
         flag: "--no-plan",
         also: &[],
-        reason: "The Python agent has no plan mode to switch off.",
+        reason: "The agent does not read it. /plan off leaves Plan mode.",
         given: |args| args.no_plan,
     },
     Refusal {

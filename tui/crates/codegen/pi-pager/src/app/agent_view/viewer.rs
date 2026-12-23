@@ -151,6 +151,9 @@ impl AgentView {
         if in_plan_approval && key!('a').matches(key) {
             return self.approve_plan();
         }
+        if in_plan_approval && key!('A').matches(key) {
+            return self.approve_plan_with_auto();
+        }
 
         // s: switch to prompt so the user can type an overall revision
         // message before submitting. Enter from Prompt does the actual send.

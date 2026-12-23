@@ -4,6 +4,7 @@
 
 ### New
 
+- **Plan mode**: the mode menu and `/mode` take `plan` when the agent lists it. In Plan mode the agent reads and plans, and it writes no code until you approve the plan. The card that asks for the approval shows the whole plan (Markdown source) and the names of its buttons ("Start implementing", "Keep planning"). The setting `zycode.permissionMode` does not end Plan mode of a chat that is open or opened again. **Tests:** `test/always-approve.test.ts`, `test/controller.test.ts`, `test/protocol.test.ts`. **Not verified:** on a screen; the Agents window has no Plan mode yet.
 - **Questions with options in the chat (`ask_user_question`)**: the extension announces ACP form questions (`clientCapabilities.elicitation.form`), so the agent can ask 1 to 4 questions with options. The chat view shows them as a card: a button for each option (one or more for a multiple choice), a field for your own answer, **Send answer** and **Skip**. Skip, a cancelled turn and a new chat answer `cancel`, and the agent goes on without an answer. The extension takes the request under both names (`elicitation/create` from the Python agent, `session/elicitation` from `pi-rust`). The Agents window shows the same question as its own input card (`chat/inputRequested`). **Tests:** `test/controller.test.ts` (both names, the answers, Skip, the capability), `test/protocol.test.ts`. **Not verified:** on a screen.
 
 ## 1.28.0 (unreleased)

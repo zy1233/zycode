@@ -65,7 +65,7 @@ The agent asks before it runs a tool that can change something. Read the request
 | `Esc` | Stop the running turn. |
 | `Ctrl+C` | Stop the running turn when the prompt is empty. When the prompt has text, clear the text. |
 | `Tab` | Move the focus between the prompt and the scrollback. |
-| `Shift+Tab` | Switch between Normal and Always-approve. |
+| `Shift+Tab` | Switch between Normal, Plan, Auto and Always-approve. |
 | `Ctrl+P` | Open the command palette. |
 | `F2` | Open the settings. |
 | `F3` | Open the list of sessions. |

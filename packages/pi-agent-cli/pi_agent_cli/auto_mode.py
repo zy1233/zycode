@@ -688,7 +688,7 @@ class AutoSession:
         # A sub-agent's id is ``subagent-<run>:<id>`` (the gate adds the prefix), so its entry
         # cannot be the one of a call of the session. Any other origin asks, never allows.
         if verdict.allows and name == "bash":
-            self.limits.put(call_id, self._bash_limits())
+            self.put_limits(call_id)
         self._record(call_id, name, origin, verdict)
         return verdict
 
@@ -699,6 +699,10 @@ class AutoSession:
         if auto.classifier != "model":
             return DECISION_TIMEOUT_SECONDS
         return DECISION_TIMEOUT_SECONDS + min(auto.timeout_seconds, MAX_AUTO_MODEL_TIMEOUT_SECONDS)
+
+    def put_limits(self, call_id: str) -> None:
+        """Give a ``bash`` call that runs with no question in Auto its limits."""
+        self.limits.put(call_id, self._bash_limits())
 
     def _bash_limits(self) -> BashLimits:
         auto: AutoConfig = self._get_config().auto
@@ -758,6 +762,39 @@ class AutoSession:
         if decision.outcome is Outcome.JUDGE:
             return await self._judge(call, origin_cwd)
         return _verdict(decision)
+
+    async def only_reads(self, event: Any) -> bool:
+        """Whether the rules, with no model, show that a shell command only reads. Plan mode uses
+        it when the permission mode under it is not ``ask``. It never raises: a problem with the
+        settings, or any failure, is a no."""
+        try:
+            return await asyncio.wait_for(self._only_reads(event), DECISION_TIMEOUT_SECONDS)
+        except Exception:
+            logger.warning("The check for a command that only reads failed", exc_info=True)
+            return False
+
+    async def _only_reads(self, event: Any) -> bool:
+        name = str(event.toolName)
+        origin = getattr(event, "origin", None)
+        origin_cwd: str | None = None
+        if origin:
+            origin_cwd = origin.get("cwd") if isinstance(origin, Mapping) else None
+            if not isinstance(origin_cwd, str) or not origin_cwd:
+                return False
+        await self._ensure_checked()
+        if self._start_problems or await asyncio.to_thread(self._live_problems):
+            return False
+        tool = self._harness.get_tool(name)
+        call = ToolCall(
+            name=name,
+            input=dict(getattr(event, "input", None) or {}),
+            annotations=None,
+            builtin=tool is not None and tool is self._builtin.get(name),
+        )
+        decision = await asyncio.to_thread(
+            lambda: decide_rules_only(call, self._make_context(origin_cwd))
+        )
+        return decision.outcome is Outcome.ALLOW and decision.rule_id == "allow.bash.read_only"
 
     def _decide_blocking(self, call: ToolCall, origin_cwd: str | None) -> RuleDecision:
         """The rules' decision. Only with ``classifier = "model"`` can it be JUDGE (a call that

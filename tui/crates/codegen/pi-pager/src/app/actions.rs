@@ -1150,6 +1150,11 @@ pub enum TaskResult {
     /// Cancel notification was sent (fire-and-forget).
     /// The real turn end comes via PromptResponse.
     CancelComplete,
+    /// The agent refused `session/set_mode`: the mode that the pager showed ahead of the answer
+    /// is not the agent's.
+    SetSessionModeFailed {
+        session_id: acp::SessionId,
+    },
     PreferredModelPersisted {
         result: Result<(), String>,
     },

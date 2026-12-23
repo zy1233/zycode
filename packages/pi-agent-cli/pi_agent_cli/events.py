@@ -38,6 +38,8 @@ _KIND: dict[str, str] = {
     "ls": "search",
     "codemode": "execute",
     "tool_search": "search",
+    "enter_plan": "switch_mode",
+    "submit_plan": "switch_mode",
 }
 
 _CUA_READ_TOOLS: frozenset[str] = frozenset(
@@ -167,6 +169,13 @@ def tool_title(name: str, args: Any = None) -> str:
                 unit = "line" if line_count == 1 else "lines"
                 return f"codemode ({line_count} {unit})"
             return "codemode"
+        elif name == "enter_plan":
+            # Why the model plans first, for the user.
+            reason = args.get("reason")
+            if isinstance(reason, str) and reason.strip():
+                return f"Plan mode: {reason}"
+        elif name == "submit_plan":
+            return "Plan"
         elif name == "task":
             description = args.get("description")
             if isinstance(description, str) and description.strip():

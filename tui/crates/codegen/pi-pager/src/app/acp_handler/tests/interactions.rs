@@ -192,6 +192,133 @@
         }
     }
 
+    /// Always-approve does not answer what the agent asks in Plan mode: turning it on does not
+    /// answer the open question either.
+    #[test]
+    fn always_approve_does_not_answer_the_questions_of_plan_mode() {
+        let mut app = make_app_with_agent("sess-1");
+        {
+            let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+            agent.session.yolo_mode = true;
+            agent.plan_mode_active = true;
+        }
+        let (msg, mut rx) = make_permission_message("sess-1");
+        assert!(handle(msg, &mut app));
+        assert_eq!(app.agents[&AgentId(0)].permission_queue.len(), 1);
+        crate::app::dispatch::dispatch(
+            crate::app::actions::Action::SetPermissionMode(
+                crate::app::actions::PermissionModeKind::AlwaysApprove,
+            ),
+            &mut app,
+        );
+        assert_eq!(app.agents[&AgentId(0)].permission_queue.len(), 1);
+        assert!(rx.try_recv().is_err(), "nobody answered");
+    }
+
+    fn plan_message(
+        session: &str,
+    ) -> (
+        AcpClientMessage,
+        tokio::sync::oneshot::Receiver<
+            pi_acp_lib::AcpResult<acp::RequestPermissionResponse>,
+        >,
+    ) {
+        let request = serde_json::from_value(serde_json::json!({
+            "sessionId": session,
+            "toolCall": {
+                "toolCallId": "call-plan", "title": "Plan ready", "kind": "switch_mode",
+                "rawInput": {"plan": "# The plan\n\nWrite a.txt."},
+                "_meta": {"pi/toolName": "submit_plan"},
+            },
+            "options": [
+                {"optionId": "approve-plan", "name": "Start implementing", "kind": "allow_once"},
+                {"optionId": "reject-plan", "name": "Keep planning", "kind": "reject_once"},
+            ],
+        }))
+        .unwrap();
+        let (response_tx, rx) = tokio::sync::oneshot::channel();
+        let msg = AcpClientMessage::RequestPermission(pi_acp_lib::AcpArgs {
+            request,
+            response_tx,
+        });
+        (msg, rx)
+    }
+
+    fn answered(
+        rx: &mut tokio::sync::oneshot::Receiver<
+            pi_acp_lib::AcpResult<acp::RequestPermissionResponse>,
+        >,
+    ) -> String {
+        match rx.try_recv().expect("an answer").expect("Ok").outcome {
+            acp::RequestPermissionOutcome::Selected(s) => s.option_id.0.to_string(),
+            other => panic!("expected Selected, got {other:?}"),
+        }
+    }
+
+    /// A plan opens in the plan view, also under always-approve, and the draft comes back after
+    /// the decision.
+    #[test]
+    fn a_submitted_plan_opens_the_plan_view_and_waits_for_the_user() {
+        let mut app = make_app_with_agent("sess-1");
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        agent.session.yolo_mode = true;
+        agent.plan_mode_active = true;
+        agent.prompt.set_text("my draft");
+        let (msg, mut rx) = plan_message("sess-1");
+        assert!(handle(msg, &mut app));
+        assert!(rx.try_recv().is_err(), "always-approve approves no plan");
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        assert!(agent.permission_queue.is_empty());
+        assert!(agent.line_viewer.is_some(), "the plan is on the screen");
+        assert!(agent.prompt.text().is_empty());
+        agent.approve_plan();
+        assert_eq!(answered(&mut rx), "approve-plan");
+        assert_eq!(agent.prompt.text(), "my draft");
+        assert!(!agent.in_plan_mode());
+    }
+
+    /// "Quit" says no to the plan and asks the agent to leave Plan mode; comments go out as the
+    /// user's next message.
+    #[test]
+    fn a_plan_can_be_left_or_sent_back_with_comments() {
+        use crate::app::actions::{Action, PlanModeKind};
+        use crate::app::app_view::InputOutcome;
+        let mut app = make_app_with_agent("sess-1");
+        app.agents.get_mut(&AgentId(0)).unwrap().plan_mode_active = true;
+        let (msg, mut rx) = plan_message("sess-1");
+        handle(msg, &mut app);
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        let outcome = agent.abandon_plan();
+        assert_eq!(answered(&mut rx), "reject-plan");
+        assert!(matches!(
+            outcome,
+            InputOutcome::Action(Action::SetPlanMode(PlanModeKind::Off))
+        ));
+
+        let (msg, mut rx) = plan_message("sess-1");
+        handle(msg, &mut app);
+        let agent = app.agents.get_mut(&AgentId(0)).unwrap();
+        let pav = agent.plan_approval_view.as_mut().unwrap();
+        pav.comments
+            .push(crate::views::plan_approval_view::PlanComment {
+                id: 1,
+                line_range: 3..4,
+                text: "write b.txt too".into(),
+            });
+        pav.focus = crate::views::plan_approval_view::PlanApprovalFocus::Prompt;
+        let enter = crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        );
+        let outcome = agent.handle_plan_feedback_key(&enter);
+        assert_eq!(answered(&mut rx), "reject-plan");
+        let InputOutcome::Action(Action::SendPrompt(text)) = outcome else {
+            panic!("the comments are the next message");
+        };
+        assert!(text.contains("> Write a.txt.") && text.contains("write b.txt too"), "{text}");
+        assert!(agent.in_plan_mode(), "still planning");
+    }
+
     #[test]
     fn permission_for_unknown_session_id_is_cancelled() {
         // No agent owns the session and the active agent already has a

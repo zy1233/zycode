@@ -578,22 +578,34 @@ impl PagerArgs {
 }
 /// Every permission mode name that some agent once accepted (the in-TUI agent took all of them).
 /// A value here that `agent_modes` does not accept gets its own error message.
-const KNOWN_PERMISSION_MODES: &[&str] =
-    &["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan"];
+const KNOWN_PERMISSION_MODES: &[&str] = &[
+    "default",
+    "acceptEdits",
+    "auto",
+    "dontAsk",
+    "bypassPermissions",
+    "plan",
+];
 /// `--permission-mode` value parser: only the values the agent can act on
 /// (`agent_modes::permission_mode_flag_values`).
 ///
 /// The flag used to take six values and the agent behind it acts on one of them
 /// (`bypassPermissions`), so the others did nothing while looking accepted
-/// (plan §10.11): `plan` and `auto` promised a mode that never took effect, and
-/// `acceptEdits` / `dontAsk` name modes that exist nowhere in the pager or the
-/// agent. Each now fails with the reason and the values that work.
+/// (plan §10.11): `acceptEdits` / `dontAsk` name modes that exist nowhere in the pager or the
+/// agent, and Plan is on top of a permission mode. Each now fails with the reason and the values
+/// that work.
 pub(crate) fn parse_permission_mode_flag(value: &str) -> Result<String, String> {
     let accepted = crate::app::agent_modes::permission_mode_flag_values();
     if accepted.contains(&value) {
         return Ok(value.to_string());
     }
     let valid = accepted.join(", ");
+    if value == "plan" {
+        return Err(format!(
+            "Plan is on top of a permission mode: start zypi, then press Shift+Tab or type \
+             /plan <task> (valid values: {valid})"
+        ));
+    }
     if KNOWN_PERMISSION_MODES.contains(&value) {
         Err(format!(
             "the agent does not act on `{value}`, so the flag would change nothing \
@@ -727,12 +739,16 @@ mod tests {
             None
         );
     }
-    /// The three values that used to be accepted and ignored and that the agent still ignores fail
-    /// with exit code 2, naming the value, why, and what does work. Unknown values get the same
-    /// list.
+    /// The two values that used to be accepted and ignored and that the agent still ignores fail
+    /// with exit code 2, naming the value, why, and what does work; `plan` says how to turn Plan
+    /// on. Unknown values get the same list.
     #[test]
     fn permission_mode_flag_rejects_modes_the_agent_ignores() {
-        for rejected in ["plan", "acceptEdits", "dontAsk"] {
+        let err = PagerArgs::try_parse_from(["zypi", "--permission-mode", "plan"])
+            .expect_err("plan is not a permission mode");
+        assert_eq!(err.exit_code(), 2);
+        assert!(err.to_string().contains("/plan <task>"), "{err}");
+        for rejected in ["acceptEdits", "dontAsk"] {
             let err = PagerArgs::try_parse_from(["zypi", "--permission-mode", rejected])
                 .expect_err("a mode the agent ignores must be rejected");
             assert_eq!(err.kind(), clap::error::ErrorKind::ValueValidation);
