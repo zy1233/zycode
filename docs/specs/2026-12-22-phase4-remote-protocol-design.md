@@ -1,6 +1,6 @@
 # Phase 4 远程通道：协议设计与威胁清单（草稿）
 
-> **状态**（2026-12-23）：§2 至 §6 的代码已写好（计划的 B1 至 B4），还没有监听口，所以还没有人能从网络连进来。§7（A3）与 §8（A6）已合并。中继与推送没有代码。这是[执行计划](2026-12-22-phase4-remote-and-mobile-plan.md) M4.0 的 A1 与 A2。
+> **状态**（2026-12-23）：§2 至 §6 的代码已写好（计划的 B1 至 B4 与 C1）：daemon 有监听口，默认关闭。还没有客户端能用它（C2、C3）。§7（A3）与 §8（A6）已合并。中继与推送没有代码。这是[执行计划](2026-12-22-phase4-remote-and-mobile-plan.md) M4.0 的 A1 与 A2。
 >
 > **用户已经定的**（2026-12-22）：做手机 App；直连与中继共用一个 Noise 通道，监听口不做 TLS；安全审计最简化，以后有需要再专门加固；先做 Android；加入 `zypi attach --remote`。
 >
@@ -24,8 +24,8 @@ sequenceDiagram
     participant D as zycode-daemon
     participant P as 手机或 zypi
     U->>D: zycode/remote/pair_start（只限本机）
-    D-->>U: 配对链接（二维码），10 分钟有效
-    U->>P: 扫码，或粘贴链接
+    D-->>U: 配对链接，10 分钟有效
+    U->>P: 粘贴链接，或扫二维码
     P->>D: 配对：XKpsk3
     D-->>P: device_id，然后关闭连接
     Note over D,P: 之后每次连接
@@ -59,10 +59,10 @@ sequenceDiagram
    ```
 
    `k` 与 `s` 是 base64url，各 43 个字符。`d` 可以有多个。中继的参数等 Q4 定。
-2. 手机扫二维码，或粘贴这个链接。
+2. 手机扫二维码，或粘贴这个链接。现在只显示链接；二维码随手机 App 加入（M4.4）。
 3. 手机用 `Noise_XKpsk3_25519_ChaChaPoly_BLAKE2s` 连接。第 3 条消息带设备名。
 4. daemon 先让配对密钥失效，再写设备记录，然后发通知 `zycode/remote/paired { device_id }` 并关闭连接。
-5. 电脑上显示"已配对：<设备名>"。
+5. 电脑上显示"已配对：<设备名>"。daemon 不向本机客户端发事件；命令行与桌面应用在等待时每隔一两秒问一次 `zycode/remote/devices`。
 
 规则：
 
@@ -87,14 +87,15 @@ sequenceDiagram
 - 直连用 TCP。没有 HTTP，也没有 WebSocket。原因：配对之前可达的代码最少。
 - 对方提前断开时，不表示一轮对话已经结束。客户端重新 `attach`（`gap` 规则）。这就是 Noise 规范 §13 要求应用处理的截断。
 
-**限制**（建议值）：
+**限制**（建议值，写在 `RemoteLimits`）：
 
 | 项 | 值 |
 |---|---|
 | 握手的总时间 | 10 秒 |
 | 一条握手消息 | 1,024 字节 |
-| 同时进行的握手 | 16 条，多的直接关闭 |
-| 一次写的时间 | 30 秒，超过就关闭连接 |
+| 同时进行的握手 | 16 条，多的直接关闭。设备被承认后，它的位置就空出来 |
+| 一次写的时间 | 30 秒没有进展，就关闭连接。慢但有进展的连接保留 |
+| TCP keepalive | 空闲 60 秒后开始问，每 15 秒一次。原因：手机断网时不发送关闭消息 |
 | 一行 JSON | 16 MiB（现有的 `MAX_AUTH_LINE_BYTES`） |
 
 **daemon 不认识设备时**（撤销了，或没有配对过）：握手完成后，daemon 在加密通道里发一条通知 `zycode/remote/refused`，`reason` 是 `device_unknown`，然后关闭。手机据此显示"请重新配对"。`devices.json` 不能解析时，`reason` 是 `devices_unreadable`：重新配对没有用，用户要看电脑上的日志。
@@ -115,14 +116,22 @@ sequenceDiagram
 | 方法 | 参数 | 结果 |
 |---|---|---|
 | `zycode/remote/pair_start` | — | `{ link, expires_at_ms }` |
-| `zycode/remote/devices` | — | `{ devices: [{ id, name, created_at_ms, last_seen_at_ms, connected }] }` |
-| `zycode/remote/revoke` | `{ id }` | `{ revoked }`。daemon 先写文件，再立即断开这个设备的全部连接 |
+| `zycode/remote/devices` | — | `{ devices: [{ id, name, created_at_ms, last_seen_at_ms, connected }], listen?, problem? }`。`listen` 是正在监听的地址；`problem` 是没有监听的原因；两个都没有，就是远程功能关闭 |
+| `zycode/remote/revoke` | `{ id }` | `{ revoked }`。daemon 先立即断开这个设备的全部连接，再写文件 |
 
 **撤销只断开连接。** 这个设备已经开始的一轮对话会继续，因为一轮对话不属于某一个客户端（聊天网关与 `zypi` 也一样）。手机丢失时，用户撤销设备之后，还要在电脑上看一下正在运行的会话，需要时停止它。
 
 `devices.json` 不能读写时，`revoke` 仍然先断开连接，然后返回错误，说明列表没有改。
 
-远程功能没有打开时，`pair_start` 得到一个错误，`data.reason` 是 `remote_off`。文件（`remote.key`、`devices.json`）不能用时，`data.reason` 是 `remote_file`。监听口（C1）加入后，`remote_off` 的文字要说明在 `agent.toml` 里设置什么。
+`pair_start` 不能给出链接时，错误的 `data.reason` 说明原因：
+
+| `data.reason` | 含义 |
+|---|---|
+| `remote_off` | 没有打开，或者配置写错了。文字说明在 `agent.toml` 里写什么，或哪里错了 |
+| `remote_not_listening` | 已打开，但是现在不能监听这个地址。没有程序在听的链接没有用 |
+| `remote_file` | `remote.key` 或 `devices.json` 不能用 |
+
+`zycode/daemon/status` 有一个新的可选字段 `remote_access`。它是 `true` 时，桌面应用退出不停止 daemon。
 
 配置：
 
@@ -132,7 +141,23 @@ sequenceDiagram
 listen = "100.64.0.10:47800"   # 要写明地址，例如 Tailscale 的地址
 ```
 
-远程功能打开时，daemon 不因空闲而退出。
+配置的规则（实现者定）：
+
+- `listen` 是一个 IP 地址加端口。daemon 拒绝主机名、`0.0.0.0` 与 `[::]`、组播地址、端口 0，以及它不认识的键。原因：用户要写明从哪个网络能连进来。
+- 配置写错时，daemon 照常工作，但不打开远程口。`devices` 与 `pair_start` 说明原因。
+- daemon 启动时读一次配置。改了以后，要停止 daemon（`zycode daemon stop`）；下一个客户端会启动它。
+- 现在不能监听这个地址时（例如 Tailscale 还没有启动），daemon 每 10 秒再试一次。
+- 远程功能打开时，daemon 不因空闲而退出，`idle_timeout_secs` 不起作用。
+- 链接里的地址就是 `listen` 的地址。
+
+用户的入口：
+
+| 入口 | 内容 |
+|---|---|
+| `zycode daemon pair` | 显示链接，等到有设备配对或链接过期。`--no-wait` 不等 |
+| `zycode daemon devices` | 列出设备，并显示监听的地址或原因。`--json` 给程序读 |
+| `zycode daemon revoke <设备>` | 按 id 或名称撤销。两个设备同名时要用 id |
+| 桌面应用：设置 → 守护进程 → 远程访问 | 同样的三个操作 |
 
 ## 7. 队列的上限
 
@@ -161,7 +186,7 @@ listen = "100.64.0.10:47800"   # 要写明地址，例如 Tailscale 的地址
 **没有做：**
 
 - 上限按条数计算，不按字节。一条很大的事件仍占很多内存。
-- 写超时。断开一个长时间不读的客户端是远程口的事（C1）。在本机，一个被暂停的 `zypi` 不应该被断开。
+- 本机连接的写超时。只有远程连接有写超时（§4）。在本机，一个被暂停的 `zypi` 不应该被断开。
 - AHP 端口（VS Code 的 Agents 窗口，默认关闭，只在本机）的写队列仍没有上限。
 
 ## 8. 版本兼容
@@ -186,13 +211,13 @@ listen = "100.64.0.10:47800"   # 要写明地址，例如 Tailscale 的地址
 
 ## 9. 威胁清单
 
-每个威胁有一个对策和一个自动测试。"步"是计划里的步骤。T1、T4、T6、T8、T9 的测试已写好；T5 写好了撤销的部分；T2、T3、T7 写好了通道与队列的部分，监听口的部分等 C1 与 C2。测试在 `crates/zycode-remote`（通道、链接、名称）与 `crates/zycode-daemon`（`src/remote.rs`、`tests/remote_device.rs`）。
+每个威胁有一个对策和一个自动测试。"步"是计划里的步骤。T1、T3、T4、T6 至 T9 的测试已写好；T5 写好了撤销的部分；T2 写好了通道的部分，客户端的部分等 C2。测试在 `crates/zycode-remote`（通道、链接、名称）、`crates/zycode-protocol/src/home.rs`（配置）与 `crates/zycode-daemon`（`src/remote.rs`、`src/transport.rs`、`tests/remote_device.rs`）。
 
 | # | 威胁 | 对策 | 测试（步） |
 |---|---|---|---|
 | T1 | 网络上的人偷看、篡改或重放 | Noise；解密出错就关闭连接 | 改一个字节、重发一帧、丢一帧，连接都关闭（B1） |
 | T2 | 有人冒充 daemon | 设备在配对时记住 daemon 的公钥 | 公钥不符时拒绝连接（C2） |
-| T3 | 没有配对的人连到远程口 | 默认关闭；认证之前不解析 JSON；握手限时限量 | 未知设备不能调用任何方法；第 17 条握手被关闭（C1） |
+| T3 | 没有配对的人连到远程口 | 默认关闭；认证之前不解析 JSON；握手限时限量 | 没有配置时只监听 `127.0.0.1`；未知设备不能调用任何方法；第 17 条握手被关闭（C1） |
 | T4 | 配对链接被别人看到 | 一次有效；10 分钟过期；只有一个有效；显示设备名 | 用过、过期、被替换的链接都被拒绝；两个设备同时用，只有一个成功（B3） |
 | T5 | 手机丢失 | 立即撤销；私钥在系统密钥存储里；回答审批前要生物识别 | 撤销后现有连接断开，新连接被拒绝（B3）；取消识别时不能回答（S3） |
 | T6 | 已配对的设备想扩大权限 | daemon 强制 `remote` | 声明 `local` 得到 `-32060`；白名单外的每个方法都被拒绝（B4） |
