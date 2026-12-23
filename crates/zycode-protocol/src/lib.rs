@@ -10,6 +10,7 @@ pub mod questions;
 pub mod remote;
 pub mod rpc;
 pub mod snapshot;
+pub mod subagent;
 pub mod user_mcp;
 pub mod workspace;
 
@@ -20,5 +21,6 @@ pub use progress::*;
 pub use remote::*;
 pub use rpc::*;
 pub use snapshot::*;
+pub use subagent::*;
 pub use user_mcp::{acp_mcp_servers, expand_env_placeholders};
 pub use workspace::*;

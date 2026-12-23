@@ -67,6 +67,84 @@ export type ResultBlock =
     }
   | { kind: "checklist"; title?: string; items?: { text: string; status?: string }[] };
 
+/** Runtime-assigned X16 origin attribution carried on sub-agent permission requests. */
+export interface ApprovalOrigin {
+  kind: string;
+  actor?: string | null;
+  taskId?: string | null;
+  parentToolCallId?: string | null;
+}
+
+/** One live event streamed by a running sub-agent (`w1`, `w2`, ..., `verifier`): ACP extension X16. */
+export type SubagentEvent =
+  | {
+      seq: number;
+      endSeq?: number;
+      actor: string;
+      taskId?: string | null;
+      kind: "thought_delta";
+      text: string;
+    }
+  | {
+      seq: number;
+      endSeq?: number;
+      actor: string;
+      taskId?: string | null;
+      kind: "text_delta";
+      text: string;
+    }
+  | {
+      seq: number;
+      endSeq?: number;
+      actor: string;
+      taskId?: string | null;
+      kind: "tool_start";
+      toolCallId: string;
+      toolName: string;
+      summary: string;
+    }
+  | {
+      seq: number;
+      endSeq?: number;
+      actor: string;
+      taskId?: string | null;
+      kind: "tool_end";
+      toolCallId: string;
+      toolName: string;
+      isError?: boolean;
+      output?: string;
+    }
+  | {
+      seq: number;
+      endSeq?: number;
+      actor: string;
+      taskId?: string | null;
+      kind: "usage";
+      input?: number;
+      output?: number;
+      totalTokens?: number;
+      costTotal?: number | null;
+    }
+  | {
+      seq: number;
+      endSeq?: number;
+      actor: string;
+      taskId?: string | null;
+      kind: "status";
+      state: string;
+      detail?: string | null;
+    };
+
+/** Cumulative token and cost totals per `(actor, taskId)` retained outside the event ring. */
+export interface SubagentUsageEntry {
+  actor: string;
+  taskId?: string | null;
+  input: number;
+  output: number;
+  totalTokens: number;
+  costTotal?: number | null;
+}
+
 export interface ToolCallRecord {
   tool_call_id: string;
   title: string;
@@ -81,6 +159,12 @@ export interface ToolCallRecord {
   progress?: ToolProgress | null;
   /** The last result blocks of the call (ACP extension X15). */
   blocks?: ResultBlock[] | null;
+  /** Bounded live sub-agent event stream retained in memory by daemon (ACP extension X16). */
+  subagent_events?: SubagentEvent[];
+  /** Cumulative per-`(actor, taskId)` usage retained outside the bounded event ring. */
+  subagent_usage?: SubagentUsageEntry[];
+  /** Number of older sub-agent events evicted from the bounded ring buffer. */
+  subagent_events_dropped?: number;
   started_at_ms: number;
   finished_at_ms?: number | null;
 }
@@ -144,6 +228,8 @@ export interface PendingApproval {
   seq: number;
   kind?: ApprovalKind;
   options?: ApprovalOption[];
+  /** Runtime-assigned X16 attribution (`actor`, `taskId`, `parentToolCallId`). */
+  origin?: ApprovalOrigin | null;
 }
 
 /** A form question of the agent (`ask_user_question`) that waits for the user's answer. */
@@ -213,6 +299,9 @@ export type SessionEventKind =
       raw_input?: unknown;
     }
   | { type: "tool_update"; tool_call_id: string; chunk: string }
+  | { type: "tool_progress"; tool_call_id: string; progress?: ToolProgress | null }
+  | { type: "tool_blocks"; tool_call_id: string; blocks: ResultBlock[] }
+  | { type: "subagent_events"; tool_call_id: string; events: SubagentEvent[] }
   | {
       type: "tool_end";
       tool_call_id: string;
@@ -262,6 +351,7 @@ export interface NativeEventMessage {
   session_id: string;
   envelope: EventEnvelope;
   snapshot: SessionStateSnapshot;
+  committed_transcripts_omitted?: boolean;
 }
 
 /** Events of the session are missing, and the bridge sends no more of them: attach again. */
@@ -597,4 +687,4 @@ export interface ResolvedApprovalLog {
   resolved_at_ms: number;
 }
 
-export type AdeTab = "chat" | "diff" | "approvals" | "settings" | "spike";
+export type AdeTab = "chat" | "swarm" | "diff" | "approvals" | "settings" | "spike";

@@ -1680,6 +1680,10 @@ async fn the_context_breakdown_reaches_the_client() {
         init["result"]["_meta"]["pi/capabilities"]["blocks"],
         json!(["facts", "table", "files", "checklist"])
     );
+    assert_eq!(
+        init["result"]["_meta"]["pi/capabilities"]["subagentStream"],
+        json!(true)
+    );
     let new = client
         .call("session/new", json!({"cwd": work, "mcpServers": []}))
         .await;

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.30.0 (unreleased)
+
+Stable release. It follows 1.28.0 and bundles agent 1.10.0 and `zycode-daemon` 1.10.0 (1.28.0 had 1.9.0 of both). The workflow pins the agent of the release `v1.10.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.28.0 gets it as an update.
 
 ### New
 
@@ -9,9 +11,10 @@
 
 ### Changed
 
+- **Bundles `zycode-agent` 1.10.0 and `zycode-daemon` 1.10.0** for `linux-x64`, `linux-arm64`, `darwin-arm64`, `darwin-x64`, and `win32-x64` (was 1.9.0 of both). In the Agents window, the bundled daemon shows the progress of `task` and `swarm` on the call, and has Plan mode. If you also use `zypi attach` or the desktop app, update them too: a 1.9.0 client can lose a session of a 1.10.0 daemon. The full list of agent and daemon changes is in the [CHANGELOG of the repository](https://github.com/zy1233/zycode/blob/main/CHANGELOG.md).
 - **A long answer streams with less work (item C of the Intelligent UI research)**: before, each draw of a streaming answer (at most one every 80 ms) parsed the whole answer again and built all of its nodes again. Now the chat view keeps the blocks that can not change any more and builds only the last blocks again (`src/core/markdownStream.ts`). A block is kept when two more top-level blocks follow it and a blank line comes after it. Text with a link reference definition (`[x]: url`, also one in a quote or a list item) is parsed whole at each draw, as before. A text selection in a kept block now stays while the answer streams. Tests: `test/markdown-stream.test.ts` checks at each step that the kept blocks and the rebuilt blocks are equal to a whole parse (13 samples, 300 generated answers, pieces of 1 to 13 characters); `test/webview.test.ts` checks that the first paragraph keeps its node. Not measured on a long real answer.
 
-## 1.28.0 (unreleased)
+## 1.28.0 (2026-12-22)
 
 Stable release. It follows 1.26.0 and bundles agent 1.9.0 and `zycode-daemon` 1.9.0 (1.26.0 had 1.8.0 of both). The workflow pins the agent of the release `v1.9.0` when it packages (`docs/RELEASING.md`, step 4). A user of 1.26.0 gets it as an update.
 

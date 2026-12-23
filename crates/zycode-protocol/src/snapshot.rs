@@ -89,10 +89,51 @@ pub struct ToolCallRecord {
         deserialize_with = "crate::blocks::known_blocks"
     )]
     pub blocks: Vec<crate::blocks::ResultBlock>,
+    /// Bounded live sub-agent events (ACP extension X16, `_meta["pi/subagentEvents"]`).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "crate::subagent::known_subagent_events"
+    )]
+    pub subagent_events: Vec<crate::subagent::SubagentEvent>,
+    /// Cumulative live per-`(actor, task_id)` usage retained outside the bounded transcript ring.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subagent_usage: Vec<crate::subagent::SubagentUsageEntry>,
+    /// Number of older sub-agent transcript events evicted by bounds or committed history caps.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub subagent_events_dropped: u64,
     #[serde(default)]
     pub started_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at_ms: Option<u64>,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+/// Retains `subagent_events` on at most [`crate::subagent::MAX_COMMITTED_SWARM_TRANSCRIPTS_PER_SESSION`]
+/// newest committed tool calls per session; older calls keep `subagent_usage`, `progress`,
+/// `blocks`, and `output`, recording evicted event counts in `subagent_events_dropped`.
+pub fn trim_committed_swarm_transcripts<'a>(
+    messages: impl DoubleEndedIterator<Item = &'a mut CommittedMessage>,
+) {
+    let mut kept = 0usize;
+    for msg in messages.rev() {
+        for tc in msg.tool_calls.iter_mut().rev() {
+            if tc.subagent_events.is_empty() {
+                continue;
+            }
+            if kept < crate::subagent::MAX_COMMITTED_SWARM_TRANSCRIPTS_PER_SESSION {
+                kept += 1;
+            } else {
+                tc.subagent_events_dropped = tc
+                    .subagent_events_dropped
+                    .saturating_add(tc.subagent_events.len() as u64);
+                tc.subagent_events.clear();
+            }
+        }
+    }
 }
 
 /// Summary of an attachment included on a committed user message (no raw base64 bytes).
@@ -163,6 +204,9 @@ pub struct PendingApproval {
     pub kind: ApprovalKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<ApprovalOption>,
+    /// Optional structured sub-agent attribution (ACP extension X16, `_meta["pi/origin"]`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::subagent::ApprovalOrigin>,
 }
 
 /// A form question that waits for the user's answer (`ask_user_question`).
@@ -377,6 +421,12 @@ pub enum SessionEventKind {
         tool_call_id: String,
         #[serde(deserialize_with = "crate::blocks::known_blocks")]
         blocks: Vec<crate::blocks::ResultBlock>,
+    },
+    /// Bounded live sub-agent events (ACP extension X16, `_meta["pi/subagentEvents"]`).
+    SubagentEvents {
+        tool_call_id: String,
+        #[serde(deserialize_with = "crate::subagent::known_subagent_events")]
+        events: Vec<crate::subagent::SubagentEvent>,
     },
     ToolEnd {
         tool_call_id: String,

@@ -6,7 +6,9 @@ use regex::Regex;
 use serde_json::{Map, Value, json};
 use zycode_core::{AgentEventKind, AssistantEventKind, ContentBlock, Message, ToolResult};
 use zycode_harness::skills::skill_invocation_command;
-use zycode_protocol::{ACP_BLOCKS_META, ACP_PROGRESS_META, ACP_TOOL_NAME_META};
+use zycode_protocol::{
+    ACP_BLOCKS_META, ACP_PROGRESS_META, ACP_SUBAGENT_EVENTS_META, ACP_TOOL_NAME_META,
+};
 
 pub fn tool_kind(name: &str) -> &'static str {
     match name {
@@ -160,9 +162,9 @@ fn tool_call_start(
     Value::Object(update)
 }
 
-/// X14 and X15: the `details.progress` of a sub-agent tool's result (`task`, `swarm`) as
-/// `_meta["pi/progress"]`, and its `details.blocks` (a list) as `_meta["pi/blocks"]`, so a
-/// client can draw them.
+/// X14, X15 and X16: the `details.progress` of a sub-agent tool's result (`task`, `swarm`) as
+/// `_meta["pi/progress"]`, its `details.blocks` (a list) as `_meta["pi/blocks"]`, and any
+/// non-empty `details.subagentEvents` list as `_meta["pi/subagentEvents"]`.
 fn progress_meta(details: &Value) -> Option<Value> {
     let mut meta = Map::new();
     if let Some(progress) = details.get("progress").filter(|p| p.is_object()) {
@@ -170,6 +172,16 @@ fn progress_meta(details: &Value) -> Option<Value> {
     }
     if let Some(blocks) = details.get("blocks").filter(|b| b.is_array()) {
         meta.insert(ACP_BLOCKS_META.into(), blocks.clone());
+    }
+    if let Some(events) = details
+        .get("subagentEvents")
+        .and_then(Value::as_array)
+        .filter(|e| !e.is_empty())
+    {
+        meta.insert(
+            ACP_SUBAGENT_EVENTS_META.into(),
+            Value::Array(events.clone()),
+        );
     }
     (!meta.is_empty()).then_some(Value::Object(meta))
 }
@@ -278,6 +290,8 @@ pub struct Projector {
     terminal_offsets: HashMap<String, usize>,
     /// Arguments of running `edit` and `write` calls: their end shows a diff of the path.
     file_args: HashMap<String, Value>,
+    /// Last emitted `pi/progress` card per running tool call so unchanged updates omit it (H3).
+    last_progress: HashMap<String, Value>,
 }
 
 impl Projector {
@@ -366,12 +380,26 @@ impl Projector {
                     )]
                 } else {
                     let content = (!text.is_empty()).then(|| vec![tool_content(&text)]);
+                    let mut meta = progress_meta(&partial_result.details);
+                    if let Some(Value::Object(map)) = &mut meta
+                        && let Some(card) = map.get(ACP_PROGRESS_META)
+                    {
+                        if self.last_progress.get(tool_call_id) == Some(card) {
+                            map.remove(ACP_PROGRESS_META);
+                        } else {
+                            self.last_progress
+                                .insert(tool_call_id.clone(), card.clone());
+                        }
+                        if map.is_empty() {
+                            meta = None;
+                        }
+                    }
                     vec![tool_call_update(
                         tool_call_id,
                         "in_progress",
                         content,
                         None,
-                        progress_meta(&partial_result.details),
+                        meta,
                     )]
                 }
             }
@@ -382,6 +410,7 @@ impl Projector {
                 is_error,
             } => {
                 let status = if *is_error { "failed" } else { "completed" };
+                self.last_progress.remove(tool_call_id);
                 if tool_name == "bash" {
                     let text = result_text(&result.content);
                     let offset = self.terminal_offsets.remove(tool_call_id).unwrap_or(0);
@@ -661,8 +690,9 @@ mod tests {
         assert_eq!(updates[0]["_meta"]["pi/progress"], card);
         assert_eq!(updates[0]["_meta"]["pi/blocks"], blocks);
 
-        let plain = ToolResult::text("ok")
-            .with_details(json!({"progress": "not an object", "blocks": "not a list"}));
+        let plain = ToolResult::text("ok").with_details(
+            json!({"progress": "not an object", "blocks": "not a list", "subagentEvents": []}),
+        );
         let updates = projector.project(
             &AgentEventKind::ToolExecutionUpdate {
                 tool_call_id: "r1".into(),
@@ -673,6 +703,52 @@ mod tests {
             "/w",
         );
         assert!(updates[0].get("_meta").is_none());
+
+        let stream_events =
+            json!([{"seq": 1, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "hi"}]);
+        let live = ToolResult::text("w1 start t1")
+            .with_details(json!({"progress": card, "subagentEvents": stream_events}));
+        let updates = projector.project(
+            &AgentEventKind::ToolExecutionUpdate {
+                tool_call_id: "s1".into(),
+                tool_name: "swarm".into(),
+                args: json!({}),
+                partial_result: live,
+            },
+            "/w",
+        );
+        assert_eq!(updates[0]["_meta"]["pi/progress"], card);
+        assert_eq!(updates[0]["_meta"]["pi/subagentEvents"], stream_events);
+
+        // Second update with identical progress card omits pi/progress but keeps subagentEvents.
+        let stream_events_2 =
+            json!([{"seq": 2, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "!"}]);
+        let live_2 = ToolResult::text("w1 start t1")
+            .with_details(json!({"progress": card, "subagentEvents": stream_events_2}));
+        let updates_2 = projector.project(
+            &AgentEventKind::ToolExecutionUpdate {
+                tool_call_id: "s1".into(),
+                tool_name: "swarm".into(),
+                args: json!({}),
+                partial_result: live_2,
+            },
+            "/w",
+        );
+        assert!(updates_2[0]["_meta"].get("pi/progress").is_none());
+        assert_eq!(updates_2[0]["_meta"]["pi/subagentEvents"], stream_events_2);
+
+        // End event always includes final pi/progress even when equal to the last card.
+        let end_same = ToolResult::text("done").with_details(json!({"progress": card}));
+        let end_updates = projector.project(
+            &AgentEventKind::ToolExecutionEnd {
+                tool_call_id: "s1".into(),
+                tool_name: "swarm".into(),
+                result: end_same,
+                is_error: false,
+            },
+            "/w",
+        );
+        assert_eq!(end_updates[0]["_meta"]["pi/progress"], card);
     }
 
     /// X14 and X15 (owner's decision Q3, 2026-12-22): the replay of a stored `swarm` result

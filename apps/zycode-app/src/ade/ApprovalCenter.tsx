@@ -4,6 +4,7 @@ import { t } from "./i18n";
 import { AppIcon } from "./icons";
 import { optionName, planQuestion } from "./planApproval";
 import type { AdeStore } from "./store";
+import { AppTooltip } from "./tooltip";
 import type { PendingApproval } from "./types";
 
 function isProjectTrustApproval(ap: PendingApproval): boolean {
@@ -60,14 +61,15 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                       </Text>
                       <Button
                         testID={`approval-jump-${ap.request_id}`}
+                        accessibilityLabel={t("approvals.jumpToSession")}
+                        tooltip={<AppTooltip label={t("approvals.jumpToSession")} />}
                         onPress={() => {
                           void store.selectSession(ap.session_id);
                           store.activeTab.set("chat");
                         }}
-                        class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        class="min-h-7 min-w-7 items-center justify-center rounded border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <AppIcon name="external-link" size={12} class="tint-foreground" />
-                        <Text class="text-xs text-foreground">{t("approvals.jumpToSession")}</Text>
                       </Button>
                     </View>
                   </View>
@@ -163,14 +165,15 @@ export function ApprovalCenter(props: { store: AdeStore }) {
                     </Text>
                     <Button
                       testID={`approval-jump-${ap.request_id}`}
+                      accessibilityLabel={t("approvals.jumpToSession")}
+                      tooltip={<AppTooltip label={t("approvals.jumpToSession")} />}
                       onPress={() => {
                         void store.selectSession(ap.session_id);
                         store.activeTab.set("chat");
                       }}
-                      class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-7 min-w-7 items-center justify-center rounded border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <AppIcon name="external-link" size={12} class="tint-foreground" />
-                      <Text class="text-xs text-foreground">{t("approvals.jumpToSession")}</Text>
                     </Button>
                   </View>
                 </View>

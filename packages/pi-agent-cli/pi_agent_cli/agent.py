@@ -394,6 +394,8 @@ class PiAcpAgent(Agent):
                     "progress": True,
                     # X15: result blocks in ``_meta["pi/blocks"]``, of the kinds listed.
                     "blocks": ["facts", "table", "files", "checklist"],
+                    # X16: live sub-agent stream and permission origin attribution.
+                    "subagentStream": True,
                 }
             },
         )

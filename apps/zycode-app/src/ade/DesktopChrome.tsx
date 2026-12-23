@@ -2,12 +2,12 @@ import { appInfo, effect, type JSX, keymap, platform, Scroll, signal, Text, View
 import {
   Button,
   Dialog,
-  Input,
   Menu as BaseMenu,
   MenuItem as BaseMenuItem,
   MenuSeparator,
   Submenu,
 } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
 import {
   currentWindow,
   isAvailable as desktopAvailable,
@@ -16,7 +16,15 @@ import {
 import { pathTail } from "./historyGroups";
 import { AppIcon } from "./icons";
 import { type LocalePref, stateLabel, t } from "./i18n";
+import {
+  MENU_POPUP_CLASS,
+  MENU_POPUP_ENDING,
+  MENU_POPUP_STARTING,
+  MENU_ROW_CLASS,
+  MENU_SEPARATOR_CLASS,
+} from "./menuStyles";
 import type { AdeStore } from "./store";
+import { AppTooltip } from "./tooltip";
 
 export interface DesktopActions {
   showMainWindow: () => void;
@@ -136,11 +144,29 @@ export function buildMenuSections(
           },
         },
         {
+          label: t("menu.session.swarmBoard"),
+          shortcut: "mod+2",
+          checked: store.activeTab() === "swarm",
+          onSelect: () => store.openSwarmBoard(),
+        },
+        {
+          label: t("menu.session.toggleSwarmPanel"),
+          shortcut: "mod+shift+s",
+          checked: store.activeTab() === "chat" && store.chatSwarmPanelOpen(),
+          onSelect: () => {
+            store.setupWizardOpen.set(false);
+            store.activeTab.set("chat");
+            store.toggleChatSwarmPanel();
+          },
+        },
+        {
           label: t("menu.session.toggleBtw"),
           checked: store.btwOpen(),
           onSelect: () => {
             store.activeTab.set("chat");
-            store.btwOpen.update((v) => !v);
+            const next = !store.btwOpen();
+            if (next) store.chatSwarmPanelOpen.set(false);
+            store.btwOpen.set(next);
           },
         },
         {
@@ -182,7 +208,7 @@ export function buildMenuSections(
       items: [
         {
           label: t("menu.workspace.diffReviewer"),
-          shortcut: "mod+2",
+          shortcut: "mod+3",
           checked: store.activeTab() === "diff",
           onSelect: () => {
             store.setupWizardOpen.set(false);
@@ -191,7 +217,7 @@ export function buildMenuSections(
         },
         {
           label: t("menu.workspace.approvals", { count: store.allPendingApprovals().length }),
-          shortcut: "mod+3",
+          shortcut: "mod+4",
           checked: store.activeTab() === "approvals",
           onSelect: () => {
             store.setupWizardOpen.set(false);
@@ -262,6 +288,7 @@ export function buildMenuSections(
         {
           label: t("menu.view.toggleSidebar"),
           shortcut: "mod+b",
+          checked: !store.sidebarCollapsed(),
           onSelect: () => actions.toggleSidebar(),
         },
         {
@@ -289,7 +316,7 @@ export function buildMenuSections(
         { type: "separator" },
         {
           label: t("menu.view.settingsAndTrust"),
-          shortcut: "mod+4",
+          shortcut: "mod+5",
           checked: store.activeTab() === "settings",
           onSelect: () => {
             store.setupWizardOpen.set(false);
@@ -430,13 +457,6 @@ export function buildTrayMenu(
   ];
 }
 
-const MENU_POPUP_CLASS =
-  "min-w-56 rounded-xl border border-border bg-popover p-1.5 gap-0.5 shadow-lg transition-all duration-150";
-const MENU_POPUP_STARTING = "opacity-0 scale-95 -translate-y-1";
-const MENU_POPUP_ENDING = "opacity-0 scale-95";
-const MENU_ROW_CLASS =
-  "min-h-7 flex-row items-center justify-between gap-5 rounded-md px-2.5 py-1 hover:bg-accent focus:bg-accent active:opacity-80 disabled:opacity-45";
-
 function renderStyledMenuItems(rawItems: readonly MenuItemEntry[]): JSX.Element {
   const items = rawItems.filter((x): x is MenuItem => Boolean(x));
   const hasChecks = items.some(
@@ -447,7 +467,7 @@ function renderStyledMenuItems(rawItems: readonly MenuItemEntry[]): JSX.Element 
     <>
       {items.map((item) => {
         if (isSeparator(item)) {
-          return <MenuSeparator class="my-1 h-px bg-border" />;
+          return <MenuSeparator class={MENU_SEPARATOR_CLASS} />;
         }
 
         if (item.submenu && item.submenu.length > 0) {
@@ -539,8 +559,40 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
       }}
       class="flex-row items-center justify-between border-b border-sidebar-border bg-sidebar"
     >
-      {/* Left: Brand emblem + styled dropdown menubar (Windows/Linux) */}
+      {/* Left: Sidebar toggle + brand emblem + styled dropdown menubar (Windows/Linux) */}
       <View class="flex-row items-center gap-2">
+        <View desktop={{ windowDrag: false }}>
+          <Button
+            testID="titlebar-sidebar-btn"
+            selected={!store.sidebarCollapsed()}
+            accessibilityLabel={
+              store.sidebarCollapsed()
+                ? t("titlebar.expandSidebar")
+                : t("titlebar.collapseSidebar")
+            }
+            tooltip={
+              <AppTooltip
+                testID="tooltip-titlebar-sidebar"
+                label={
+                  store.sidebarCollapsed()
+                    ? t("titlebar.expandSidebar")
+                    : t("titlebar.collapseSidebar")
+                }
+                shortcut="mod+b"
+                placement="bottom"
+              />
+            }
+            onPress={() => actions.toggleSidebar()}
+            class="min-h-6 min-w-6 items-center justify-center rounded-md bg-transparent px-1 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <AppIcon
+              testID="icon-titlebar-sidebar"
+              name={store.sidebarCollapsed() ? "panel-left-open" : "panel-left-close"}
+              size={14}
+              class="tint-muted-foreground"
+            />
+          </Button>
+        </View>
         <View class="flex-row items-center gap-1.5 pr-0.5">
           <View class="h-2.5 w-2.5 rounded-full bg-primary" />
           <Text class="text-xs font-semibold text-sidebar-foreground">{t("app.brand")}</Text>
@@ -636,50 +688,48 @@ export function DesktopTitleBar(props: { store: AdeStore; actions: DesktopAction
         </Text>
       </View>
 
-      {/* Right: Contextual setup pills & sidebar toggle */}
+      {/* Right: Contextual setup icons & command palette */}
       <View desktop={{ windowDrag: false }} class="shrink-0 flex-row items-center gap-1.5">
         {store.homeInfo()?.needs_migration ? (
           <Button
             testID="menubar-migrate-btn"
+            accessibilityLabel={t("titlebar.migrateBtn")}
+            tooltip={<AppTooltip label={t("titlebar.migrateBtn")} placement="bottom" />}
             onPress={() => void store.migrateLegacyHome(false)}
-            class="min-h-6 flex-row items-center justify-center gap-1 rounded-md bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-6 min-w-6 items-center justify-center rounded-md bg-primary px-1.5 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="folder-input" size={12} class="tint-primary-foreground" />
-            <Text class="text-xs font-medium text-primary-foreground">
-              {t("titlebar.migrateBtn")}
-            </Text>
+            <AppIcon name="folder-input" size={13} class="tint-primary-foreground" />
           </Button>
         ) : null}
         {store.configSummary() && !store.configSummary()!.has_model ? (
           <Button
             testID="menubar-setup-btn"
+            accessibilityLabel={t("titlebar.setupModelBtn")}
+            tooltip={<AppTooltip label={t("titlebar.setupModelBtn")} placement="bottom" />}
             onPress={() => {
               store.setupWizardDismissed.set(false);
               store.setupWizardOpen.set(true);
               store.activeTab.set("chat");
             }}
-            class="min-h-6 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-6 min-w-6 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="sparkles" size={12} class="tint-foreground" />
-            <Text class="text-xs font-medium text-foreground">{t("titlebar.setupModelBtn")}</Text>
+            <AppIcon name="sparkles" size={13} class="tint-foreground" />
           </Button>
         ) : null}
         <Button
           testID="titlebar-cmd-palette-btn"
           accessibilityLabel={t("titlebar.openCommandPalette")}
+          tooltip={
+            <AppTooltip
+              label={t("titlebar.openCommandPalette")}
+              shortcut="mod+k"
+              placement="bottom"
+            />
+          }
           onPress={() => store.commandPaletteOpen.update((v) => !v)}
-          class="min-h-6 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+          class="min-h-6 min-w-6 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <AppIcon name="command" size={12} class="tint-muted-foreground" />
-          <Text class="text-xs text-muted-foreground">{t("titlebar.commandsBtn")}</Text>
-        </Button>
-        <Button
-          testID="titlebar-sidebar-btn"
-          accessibilityLabel={t("titlebar.toggleSidebar")}
-          onPress={() => actions.toggleSidebar()}
-          class="min-h-6 min-w-7 items-center justify-center rounded-md bg-transparent px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <AppIcon testID="icon-titlebar-sidebar" name="panel-left" size={14} class="tint-muted-foreground" />
+          <AppIcon name="command" size={13} class="tint-muted-foreground" />
         </Button>
       </View>
     </View>
@@ -734,6 +784,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
         <Button
           testID="statusbar-daemon-btn"
           accessibilityLabel={t("statusbar.daemonStatusA11y")}
+          tooltip={<AppTooltip label={t("statusbar.daemonStatusA11y")} placement="top" />}
           onPress={() => {
             if (!store.connected()) {
               void store.connectDaemon();
@@ -769,6 +820,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
         <Button
           testID="statusbar-home-btn"
           accessibilityLabel={t("statusbar.homeA11y")}
+          tooltip={<AppTooltip label={t("statusbar.homeA11y")} placement="top" />}
           onPress={() => {
             if (!cfg()?.has_model || home()?.needs_migration) {
               store.setupWizardDismissed.set(false);
@@ -791,6 +843,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
             <Button
               testID="statusbar-trust-btn"
               accessibilityLabel={t("statusbar.trustA11y")}
+              tooltip={<AppTooltip label={t("statusbar.trustA11y")} placement="top" />}
               onPress={() => {
                 store.setupWizardOpen.set(false);
                 store.activeTab.set("diff");
@@ -818,6 +871,7 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
         <Button
           testID="statusbar-model-btn"
           accessibilityLabel={t("statusbar.modelA11y")}
+          tooltip={<AppTooltip label={t("statusbar.modelA11y")} placement="top" />}
           onPress={() => {
             store.setupWizardDismissed.set(false);
             store.setupWizardOpen.set(true);
@@ -843,9 +897,35 @@ export function DesktopStatusBar(props: { store: AdeStore }) {
           </Text>
         ) : null}
 
+        {(() => {
+          const runningSwarms = store.runningSwarmRuns();
+          if (runningSwarms.length === 0) return null;
+          const first = runningSwarms[0];
+          const label =
+            runningSwarms.length === 1 && first.counts.total > 0
+              ? t("statusbar.swarmRunning", {
+                  done: first.counts.done,
+                  total: first.counts.total,
+                })
+              : t("statusbar.swarmRunningCount", { count: runningSwarms.length });
+          return (
+            <Button
+              testID="statusbar-swarm-btn"
+              accessibilityLabel={t("statusbar.swarmA11y")}
+              tooltip={<AppTooltip label={t("statusbar.swarmA11y")} placement="top" />}
+              onPress={() => store.openSwarmBoard(first.sessionId, first.toolCallId)}
+              class="flex-row items-center gap-1 rounded bg-primary px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="kanban" size={12} class="tint-primary-foreground" />
+              <Text class="text-xs font-semibold text-primary-foreground">{label}</Text>
+            </Button>
+          );
+        })()}
+
         <Button
           testID="statusbar-approvals-btn"
           accessibilityLabel={t("statusbar.approvalsA11y")}
+          tooltip={<AppTooltip label={t("statusbar.approvalsA11y")} placement="top" />}
           onPress={() => {
             store.setupWizardOpen.set(false);
             store.activeTab.set("approvals");
@@ -918,10 +998,17 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         },
       },
       {
+        id: "nav-swarm",
+        label: t("palette.items.navSwarm"),
+        section: t("palette.sections.navigation"),
+        shortcut: "mod+2",
+        run: () => store.openSwarmBoard(),
+      },
+      {
         id: "nav-diff",
         label: t("palette.items.navDiff"),
         section: t("palette.sections.navigation"),
-        shortcut: "mod+2",
+        shortcut: "mod+3",
         run: () => {
           store.setupWizardOpen.set(false);
           store.activeTab.set("diff");
@@ -931,7 +1018,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "nav-approvals",
         label: t("palette.items.navApprovals", { count: store.allPendingApprovals().length }),
         section: t("palette.sections.navigation"),
-        shortcut: "mod+3",
+        shortcut: "mod+4",
         run: () => {
           store.setupWizardOpen.set(false);
           store.activeTab.set("approvals");
@@ -941,7 +1028,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         id: "nav-settings",
         label: t("palette.items.navSettings"),
         section: t("palette.sections.navigation"),
-        shortcut: "mod+4",
+        shortcut: "mod+5",
         run: () => {
           store.setupWizardOpen.set(false);
           store.activeTab.set("settings");
@@ -974,7 +1061,20 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
         shortcut: "mod+/",
         run: () => {
           store.activeTab.set("chat");
-          store.btwOpen.update((v) => !v);
+          const next = !store.btwOpen();
+          if (next) store.chatSwarmPanelOpen.set(false);
+          store.btwOpen.set(next);
+        },
+      },
+      {
+        id: "toggle-swarm-panel",
+        label: t("palette.items.toggleSwarmPanel"),
+        section: t("palette.sections.session"),
+        shortcut: "mod+shift+s",
+        run: () => {
+          store.setupWizardOpen.set(false);
+          store.activeTab.set("chat");
+          store.toggleChatSwarmPanel();
         },
       },
       {
@@ -1117,17 +1217,16 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
           <Text class="text-xs font-semibold text-foreground">{t("palette.title")}</Text>
           <Button
             testID="command-palette-close-btn"
+            accessibilityLabel={t("common.close")}
+            tooltip={<AppTooltip label={t("common.close")} shortcut="escape" placement="bottom" />}
             onPress={close}
-            class="min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2 py-0.5 hover:bg-accent"
+            class="min-h-6 min-w-6 items-center justify-center rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
           >
             <AppIcon name="x" size={12} class="tint-muted-foreground" />
-            <Text class="text-xs text-muted-foreground">{t("palette.esc")}</Text>
           </Button>
         </View>
 
-        <Input
-          autoCapitalize="none"
-          autoCorrect={false}
+        <ThemedInput
           testID="command-palette-input"
           accessibilityLabel={t("palette.searchA11y")}
           autoFocus

@@ -507,6 +507,18 @@ async fn a_swarm_runs_its_board_and_a_fix_round() {
         titles[1].starts_with("write (workflow sub-agent in"),
         "{titles:?}"
     );
+    // X16: the swarm call itself has no pi/origin; the worker's write carries actor/taskId/parentToolCallId.
+    assert!(asked[0]["_meta"].get("pi/origin").is_none(), "{}", asked[0]);
+    let swarm_call_id = starts[0]["toolCallId"].as_str().unwrap();
+    assert_eq!(
+        asked[1]["_meta"]["pi/origin"],
+        json!({
+            "kind": "subagent",
+            "actor": "w1",
+            "taskId": "t1",
+            "parentToolCallId": swarm_call_id,
+        })
+    );
 
     let requests = requests.lock().unwrap().clone();
     assert_eq!(requests.len(), 9);
@@ -552,11 +564,56 @@ async fn a_swarm_runs_its_board_and_a_fix_round() {
         "{text}"
     );
     assert!(text.contains("Result of t2 (w1):"), "{text}");
-    let last = client.updates("tool_call_update").pop().unwrap();
+    let all_updates = client.updates("tool_call_update");
+    let last = all_updates.last().unwrap().clone();
     assert_eq!(last["status"], "completed");
     assert!(
         last.to_string().contains("verifier PASS") || last.to_string().contains("Swarm finished"),
         "{last}"
+    );
+    // X16: final completed update does not store subagentEvents (Rule R5), while partial updates streamed them.
+    assert!(last["_meta"].get("pi/subagentEvents").is_none(), "{last}");
+    let streamed: Vec<Value> = all_updates
+        .iter()
+        .filter_map(|u| u["_meta"]["pi/subagentEvents"].as_array())
+        .flatten()
+        .cloned()
+        .collect();
+    assert!(
+        !streamed.is_empty(),
+        "expected X16 pi/subagentEvents in partial updates"
+    );
+    assert!(
+        streamed
+            .windows(2)
+            .all(|w| w[0]["seq"].as_u64() < w[1]["seq"].as_u64()),
+        "seqs must be strictly monotonic: {streamed:?}"
+    );
+    assert!(
+        streamed.iter().any(|e| e["kind"] == "status"
+            && e["actor"] == "w1"
+            && e["taskId"] == "t1"
+            && e["state"] == "started"),
+        "{streamed:?}"
+    );
+    assert!(
+        streamed
+            .iter()
+            .any(|e| e["kind"] == "tool_end" && e["actor"] == "w1" && e["toolName"] == "write"),
+        "{streamed:?}"
+    );
+    assert!(
+        streamed.iter().any(|e| e["kind"] == "text_delta"
+            && e["actor"] == "w1"
+            && e["text"].as_str().unwrap_or("").contains("Wrote note.txt.")),
+        "{streamed:?}"
+    );
+    assert!(
+        streamed.iter().any(|e| e["kind"] == "status"
+            && e["actor"] == "verifier"
+            && e["state"] == "verifier_done"
+            && e["detail"] == "PASS"),
+        "{streamed:?}"
     );
     // X14: the final card has the whole board; a card while it ran had t1 in hand.
     let card = &last["_meta"]["pi/progress"];
@@ -571,7 +628,7 @@ async fn a_swarm_runs_its_board_and_a_fix_round() {
         .collect();
     assert_eq!(ids, ["t1", "t2", "fix1-1"]);
     assert!(
-        client.updates("tool_call_update").iter().any(|u| {
+        all_updates.iter().any(|u| {
             u["_meta"]["pi/progress"]["tasks"][0]
                 == json!({"id": "t1", "title": "write the note", "status": "doing", "worker": "w1"})
         }),

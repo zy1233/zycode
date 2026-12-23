@@ -684,3 +684,206 @@ def test_the_guideline_lets_files_that_belong_together_be_one_task() -> None:
 def test_the_tool_description_is_the_shared_text(tmp_path: Path) -> None:
     tool = create_swarm_tool(_executor(_Llm(lambda role, prompt, turn: "ok"), tmp_path, _Gate()))
     assert tool.description == SWARM_DESCRIPTION
+
+
+async def test_swarm_streams_x16_events_and_origin_without_persisting_transcript(
+    tmp_path: Path,
+) -> None:
+    """X16: workers and verifier stream thought/text/tool/usage/status events with monotonic seq,
+    attributed permission origin, and no transcript array in final details (Rule R5)."""
+    from pi_agent_core.types import TextDeltaEvent, ThinkingDeltaEvent
+
+    target = tmp_path / "hello.txt"
+    target.write_text("hi\n", encoding="utf-8")
+
+    def _rich_stream(model: Any, thought: str, text: str, content: list[Any], stop: str) -> Any:
+        partial = _base_partial(model, content)
+        partial.stopReason = stop
+        partial.usage = Usage(input=30, output=12, totalTokens=42)
+        events = AssistantMessageEventStream()
+        events.push(StartEvent(partial=partial.model_copy(deep=True)))
+        if thought:
+            events.push(ThinkingDeltaEvent(partial=partial.model_copy(deep=True), delta=thought))
+        if text:
+            events.push(TextDeltaEvent(partial=partial.model_copy(deep=True), delta=text))
+        events.push(DoneEvent(partial=partial.model_copy(deep=True), reason=stop))
+        events.set_final_message(partial)
+        events.end()
+        return events
+
+    async def llm(model: Any, context: Any, options: Any = None) -> Any:
+        prompt = _prompt_of(context)
+        role = _role(prompt)
+        turn = sum(1 for m in context.messages if getattr(m, "role", None) == "toolResult")
+        if role == "t1" and turn == 0:
+            return _rich_stream(
+                model,
+                "Let me inspect hello.txt.",
+                "",
+                [_call("write", {"path": "out.txt", "content": "ok\n"})],
+                "toolUse",
+            )
+        if role == "t1":
+            return _rich_stream(
+                model,
+                "",
+                "Wrote out.txt.",
+                [{"type": "text", "text": "Wrote out.txt."}],
+                "stop",
+            )
+        return _rich_stream(
+            model,
+            "Looks good.",
+            "PASS",
+            [{"type": "text", "text": "PASS"}],
+            "stop",
+        )
+
+    gate = _Gate()
+    updates: list[dict[str, Any]] = []
+    tool = create_swarm_tool(_executor(llm, tmp_path, gate))
+    result = await tool.execute(
+        "swarm_call_9",
+        _params(("t1", [])),
+        None,
+        lambda r: updates.append(dict(r.details or {})),
+    )
+
+    # Rule R5: final ToolResult.details does not carry subagentEvents.
+    assert "subagentEvents" not in result.details
+
+    # Worker's write gate call carried runtime-assigned X16 origin fields.
+    assert gate.calls
+    tool_name, origin = gate.calls[0]
+    assert tool_name == "write"
+    assert origin["actor"] == "w1"
+    assert origin["taskId"] == "t1"
+    assert origin["parentToolCallId"] == "swarm_call_9"
+
+    streamed = [ev for d in updates for ev in d.get("subagentEvents", [])]
+    assert streamed
+    seqs = [ev["seq"] for ev in streamed]
+    assert seqs == sorted(seqs) and len(seqs) == len(set(seqs))
+
+    assert any(
+        ev["kind"] == "status"
+        and ev["actor"] == "w1"
+        and ev.get("taskId") == "t1"
+        and ev["state"] == "started"
+        for ev in streamed
+    )
+    assert any(
+        ev["kind"] == "thought_delta" and ev["actor"] == "w1" and "inspect hello.txt" in ev["text"]
+        for ev in streamed
+    )
+    assert any(
+        ev["kind"] == "tool_start" and ev["actor"] == "w1" and ev["toolName"] == "write"
+        for ev in streamed
+    )
+    assert any(
+        ev["kind"] == "tool_end"
+        and ev["actor"] == "w1"
+        and ev["toolName"] == "write"
+        and not ev["isError"]
+        for ev in streamed
+    )
+    assert any(
+        ev["kind"] == "usage" and ev["actor"] == "w1" and ev["input"] == 30 and ev["output"] == 12
+        for ev in streamed
+    )
+    assert any(
+        ev["kind"] == "text_delta" and ev["actor"] == "w1" and "Wrote out.txt." in ev["text"]
+        for ev in streamed
+    )
+    assert any(
+        ev["kind"] == "status"
+        and ev["actor"] == "verifier"
+        and "taskId" not in ev
+        and ev["state"] == "verifier_done"
+        and ev["detail"] == "PASS"
+        for ev in streamed
+    )
+
+
+async def test_swarm_emits_cumulative_usage_and_board_status_events(tmp_path: Path) -> None:
+    """H1/H2: worker board notes/adds emit X16 status events and usage is cumulative per task."""
+
+    def _usage_stream(model: Any, content: list[Any], stop: str, inp: int, out: int) -> Any:
+        partial = _base_partial(model, content)
+        partial.stopReason = stop
+        partial.usage = Usage(input=inp, output=out, totalTokens=inp + out)
+        events = AssistantMessageEventStream()
+        events.push(StartEvent(partial=partial.model_copy(deep=True)))
+        events.push(DoneEvent(partial=partial.model_copy(deep=True), reason=stop))
+        events.set_final_message(partial)
+        events.end()
+        return events
+
+    async def llm(model: Any, context: Any, options: Any = None) -> Any:
+        prompt = _prompt_of(context)
+        role = _role(prompt)
+        turn = sum(1 for m in context.messages if getattr(m, "role", None) == "toolResult")
+        if role == "t1" and turn == 0:
+            return _usage_stream(
+                model,
+                [_call("board", {"action": "note", "text": "found entry point"})],
+                "toolUse",
+                10,
+                5,
+            )
+        if role == "t1" and turn == 1:
+            return _usage_stream(
+                model,
+                [
+                    _call(
+                        "board",
+                        {
+                            "action": "add",
+                            "title": "follow up",
+                            "prompt": "do follow up",
+                        },
+                    )
+                ],
+                "toolUse",
+                20,
+                7,
+            )
+        if role == "t1":
+            return _usage_stream(model, [{"type": "text", "text": "done t1"}], "stop", 30, 8)
+        if role == "a1":
+            return _usage_stream(model, [{"type": "text", "text": "done a1"}], "stop", 15, 4)
+        return _usage_stream(model, [{"type": "text", "text": "PASS"}], "stop", 5, 2)
+
+    updates: list[dict[str, Any]] = []
+    tool = create_swarm_tool(_executor(llm, tmp_path, _Gate()))
+    await tool.execute(
+        "swarm_h1_h2",
+        _params(("t1", [])),
+        None,
+        lambda r: updates.append(dict(r.details or {})),
+    )
+
+    streamed = [ev for d in updates for ev in d.get("subagentEvents", [])]
+    assert any(
+        ev["kind"] == "status"
+        and ev["actor"] == "w1"
+        and ev.get("taskId") == "t1"
+        and ev["state"] == "note"
+        and "found entry point" in (ev.get("detail") or "")
+        for ev in streamed
+    )
+    assert any(
+        ev["kind"] == "status"
+        and ev["actor"] == "w1"
+        and ev.get("taskId") == "t1"
+        and ev["state"] == "task_added"
+        and "a1" in (ev.get("detail") or "")
+        and "follow up" in (ev.get("detail") or "")
+        for ev in streamed
+    )
+    t1_usages = [ev for ev in streamed if ev["kind"] == "usage" and ev.get("taskId") == "t1"]
+    assert t1_usages
+    # Cumulative across 3 LLM calls: (10+20+30, 5+7+8) = (60, 20)
+    assert t1_usages[-1]["input"] == 60
+    assert t1_usages[-1]["output"] == 20
+    assert t1_usages[-1]["totalTokens"] == 80

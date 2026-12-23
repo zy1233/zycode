@@ -5,11 +5,12 @@ import {
   type DiffFile,
   DiffView,
   type DiffViewRef,
-  Input,
 } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
 import { t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
+import { AppTooltip } from "./tooltip";
 
 function summarizeUnifiedDiffStats(patch: string): string {
   if (!patch.trim()) return t("diff.noChanges");
@@ -138,93 +139,110 @@ export function DiffWorkbench(props: { store: AdeStore }) {
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Button
             testID="ade-diff-refresh-btn"
+            accessibilityLabel={t("diff.refreshDiff")}
+            tooltip={<AppTooltip label={t("diff.refreshDiff")} />}
             onPress={() => void store.refreshGitState()}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-8 min-w-8 items-center justify-center rounded-lg bg-primary px-2 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="refresh-cw" size={12} class="tint-primary-foreground" />
-            <Text class="text-xs font-medium text-primary-foreground">{t("diff.refreshDiff")}</Text>
+            <AppIcon name="refresh-cw" size={13} class="tint-primary-foreground" />
           </Button>
           <Button
             testID="ade-diff-staged-btn"
             selected={store.diffStaged()}
+            accessibilityLabel={
+              store.diffStaged() ? t("diff.scopeStaged") : t("diff.scopeUnstaged")
+            }
+            tooltip={
+              <AppTooltip
+                label={store.diffStaged() ? t("diff.scopeStaged") : t("diff.scopeUnstaged")}
+              />
+            }
             onPress={() => void store.toggleDiffStaged()}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class={
+              store.diffStaged()
+                ? "min-h-8 min-w-8 items-center justify-center rounded-lg border border-primary/50 bg-secondary px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                : "min-h-8 min-w-8 items-center justify-center rounded-lg bg-secondary px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            }
           >
             <AppIcon
               name={store.diffStaged() ? "layers" : "git-compare"}
-              size={12}
-              class="tint-secondary-foreground"
+              size={13}
+              class={store.diffStaged() ? "tint-primary" : "tint-secondary-foreground"}
             />
-            <Text class="text-xs font-medium text-secondary-foreground">
-              {store.diffStaged() ? t("diff.scopeStaged") : t("diff.scopeUnstaged")}
-            </Text>
           </Button>
           <Button
             testID="ade-diff-layout-btn"
+            accessibilityLabel={t("diff.layoutLabel", { layout: layout() })}
+            tooltip={<AppTooltip label={t("diff.layoutLabel", { layout: layout() })} />}
             onPress={() => layout.update((v) => (v === "split" ? "unified" : "split"))}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="columns-2" size={12} class="tint-foreground" />
-            <Text class="text-xs font-medium text-foreground">
-              {t("diff.layoutLabel", { layout: layout() })}
-            </Text>
+            <AppIcon
+              name={layout() === "split" ? "columns-2" : "rows-2"}
+              size={13}
+              class="tint-foreground"
+            />
           </Button>
           <Button
             testID="ade-diff-hunk-btn"
+            accessibilityLabel={t("diff.nextHunk")}
+            tooltip={<AppTooltip label={t("diff.nextHunk")} />}
             onPress={() => void jumpNextHunk()}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="arrow-down" size={12} class="tint-foreground" />
-            <Text class="text-xs text-foreground">{t("diff.nextHunk")}</Text>
+            <AppIcon name="arrow-down" size={13} class="tint-foreground" />
           </Button>
           <Button
             testID="ade-diff-collapse-btn"
+            accessibilityLabel={t("diff.toggleFirstFile")}
+            tooltip={<AppTooltip label={t("diff.toggleFirstFile")} />}
             onPress={() => void toggleFirstFile()}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="chevrons-up-down" size={12} class="tint-foreground" />
-            <Text class="text-xs text-foreground">{t("diff.toggleFirstFile")}</Text>
+            <AppIcon name="chevrons-up-down" size={13} class="tint-foreground" />
           </Button>
           <Button
             testID="ade-diff-note-btn"
+            accessibilityLabel={t("diff.addReviewNote")}
+            tooltip={<AppTooltip label={t("diff.addReviewNote")} />}
             onPress={addNoteAtSelected}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="plus" size={12} class="tint-foreground" />
-            <Text class="text-xs text-foreground">{t("diff.addReviewNote")}</Text>
+            <AppIcon name="message-square-plus" size={13} class="tint-foreground" />
           </Button>
         </View>
 
         <View class="flex-row flex-wrap items-center gap-1.5">
           <Button
             testID="ade-diff-copy-path-btn"
+            accessibilityLabel={copiedPath() ? t("common.copied") : t("diff.copyPath")}
+            tooltip={<AppTooltip label={copiedPath() ? t("common.copied") : t("diff.copyPath")} />}
             onPress={() => void handleCopyPath()}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
           >
             <AppIcon
               name={copiedPath() ? "check" : "copy"}
-              size={12}
+              size={13}
               class={copiedPath() ? "tint-ok" : "tint-foreground"}
             />
-            <Text class="text-xs text-foreground">
-              {copiedPath() ? t("common.copied") : t("diff.copyPath")}
-            </Text>
           </Button>
           <Button
             testID="ade-diff-terminal-btn"
+            accessibilityLabel={t("diff.terminal")}
+            tooltip={<AppTooltip label={t("diff.terminal")} />}
             onPress={() => void store.openActiveWorkspaceTerminal()}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="terminal" size={12} class="tint-foreground" />
-            <Text class="text-xs text-foreground">{t("diff.terminal")}</Text>
+            <AppIcon name="terminal" size={13} class="tint-foreground" />
           </Button>
           <Button
             testID="ade-diff-handoff-btn"
+            accessibilityLabel={t("diff.openInIde")}
+            tooltip={<AppTooltip label={t("diff.openInIde")} />}
             onPress={() => store.openActiveWorkspaceInIde()}
-            class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="external-link" size={12} class="tint-foreground" />
-            <Text class="text-xs font-medium text-foreground">{t("diff.openInIde")}</Text>
+            <AppIcon name="external-link" size={13} class="tint-foreground" />
           </Button>
         </View>
       </View>
@@ -263,31 +281,30 @@ export function DiffWorkbench(props: { store: AdeStore }) {
             <View class="flex-row flex-wrap items-center gap-2">
               <Button
                 testID="ade-diff-stage-all-btn"
+                accessibilityLabel={t("diff.stageAll")}
+                tooltip={<AppTooltip label={t("diff.stageAll")} />}
                 onPress={() => void store.stageFiles([])}
-                class="min-h-7 flex-row items-center justify-center gap-1 rounded-md bg-secondary px-2.5 py-1 hover:bg-accent"
+                class="min-h-7 min-w-7 items-center justify-center rounded-md bg-secondary px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <AppIcon name="plus" size={12} class="tint-secondary-foreground" />
-                <Text class="text-xs font-medium text-secondary-foreground">
-                  {t("diff.stageAll")}
-                </Text>
               </Button>
               <Button
                 testID="ade-diff-unstage-all-btn"
+                accessibilityLabel={t("diff.unstageAll")}
+                tooltip={<AppTooltip label={t("diff.unstageAll")} />}
                 onPress={() => void store.unstageFiles([])}
-                class="min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                class="min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <AppIcon name="minus" size={12} class="tint-foreground" />
-                <Text class="text-xs text-foreground">{t("diff.unstageAll")}</Text>
               </Button>
               <Button
                 testID="ade-diff-revert-btn"
+                accessibilityLabel={t("diff.revertChanges")}
+                tooltip={<AppTooltip label={t("diff.revertChanges")} />}
                 onPress={() => void store.revertFiles([], includeUntrackedRevert())}
-                class="min-h-7 flex-row items-center justify-center gap-1 rounded-md bg-destructive px-2.5 py-1 hover:opacity-90"
+                class="min-h-7 min-w-7 items-center justify-center rounded-md bg-destructive px-1.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <AppIcon name="undo-2" size={12} class="tint-destructive-foreground" />
-                <Text class="text-xs font-medium text-destructive-foreground">
-                  {t("diff.revertChanges")}
-                </Text>
               </Button>
               <Button
                 testID="ade-diff-revert-untracked-btn"
@@ -308,9 +325,7 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                   {includeUntrackedRevert() ? t("diff.inclUntrackedOn") : t("diff.inclUntrackedOff")}
                 </Text>
               </Button>
-              <Input
-                autoCapitalize="none"
-                autoCorrect={false}
+              <ThemedInput
                 testID="ade-diff-commit-input"
                 accessibilityLabel={t("diff.commitA11y")}
                 value={commitMessage()}
@@ -321,27 +336,30 @@ export function DiffWorkbench(props: { store: AdeStore }) {
               />
               <Button
                 testID="ade-diff-commit-btn"
+                accessibilityLabel={t("diff.commit")}
+                tooltip={<AppTooltip label={t("diff.commit")} />}
                 onPress={() => void handleCommit()}
-                class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md bg-primary px-3 py-1 hover:opacity-90"
+                class="min-h-7 min-w-7 items-center justify-center rounded-md bg-primary px-2 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <AppIcon name="git-commit" size={12} class="tint-primary-foreground" />
-                <Text class="text-xs font-medium text-primary-foreground">{t("diff.commit")}</Text>
               </Button>
               <Button
                 testID="ade-diff-push-btn"
+                accessibilityLabel={t("diff.push")}
+                tooltip={<AppTooltip label={t("diff.push")} />}
                 onPress={() => void store.pushWorkspace()}
-                class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                class="min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <AppIcon name="upload" size={12} class="tint-foreground" />
-                <Text class="text-xs text-foreground">{t("diff.push")}</Text>
               </Button>
               <Button
                 testID="ade-diff-pr-btn"
+                accessibilityLabel={t("diff.createPr")}
+                tooltip={<AppTooltip label={t("diff.createPr")} />}
                 onPress={() => prOpen.update((v) => !v)}
-                class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                class="min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <AppIcon name="git-pull-request" size={12} class="tint-foreground" />
-                <Text class="text-xs text-foreground">{t("diff.createPr")}</Text>
               </Button>
             </View>
 
@@ -352,18 +370,14 @@ export function DiffWorkbench(props: { store: AdeStore }) {
               >
                 <Text class="text-xs font-semibold text-foreground">{t("diff.prHeading")}</Text>
                 <View class="flex-row flex-wrap gap-2">
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
+                  <ThemedInput
                     testID="ade-pr-title-input"
                     value={prTitle()}
                     placeholder={t("diff.prTitlePlaceholder")}
                     onChange={({ value }) => prTitle.set(value)}
                     class="flex-1 min-w-48 rounded border border-input bg-card px-2.5 py-1 text-xs text-foreground"
                   />
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
+                  <ThemedInput
                     testID="ade-pr-base-input"
                     value={prBase()}
                     placeholder={t("diff.prBasePlaceholder")}
@@ -371,9 +385,7 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                     class="w-40 rounded border border-input bg-card px-2.5 py-1 text-xs text-foreground"
                   />
                 </View>
-                <Input
-                  autoCapitalize="none"
-                  autoCorrect={false}
+                <ThemedInput
                   testID="ade-pr-body-input"
                   value={prBody()}
                   placeholder={t("diff.prBodyPlaceholder")}
@@ -422,11 +434,12 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                   <View class="flex-row items-center justify-between gap-2 rounded bg-background/70 px-2 py-1">
                     <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-ok">{`[S] ${f}`}</Text>
                     <Button
+                      accessibilityLabel={t("diff.unstage")}
+                      tooltip={<AppTooltip label={t("diff.unstage")} />}
                       onPress={() => void store.unstageFiles([f])}
-                      class="shrink-0 flex-row items-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                      class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <AppIcon name="minus" size={11} class="tint-foreground" />
-                      <Text class="text-xs text-foreground">{t("diff.unstage")}</Text>
                     </Button>
                   </View>
                 ))}
@@ -435,18 +448,20 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                     <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-warn">{`[M] ${f}`}</Text>
                     <View class="shrink-0 flex-row gap-1">
                       <Button
+                        accessibilityLabel={t("diff.stage")}
+                        tooltip={<AppTooltip label={t("diff.stage")} />}
                         onPress={() => void store.stageFiles([f])}
-                        class="flex-row items-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                        class="min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <AppIcon name="plus" size={11} class="tint-foreground" />
-                        <Text class="text-xs text-foreground">{t("diff.stage")}</Text>
                       </Button>
                       <Button
+                        accessibilityLabel={t("diff.revert")}
+                        tooltip={<AppTooltip label={t("diff.revert")} />}
                         onPress={() => void store.revertFiles([f], false)}
-                        class="flex-row items-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                        class="min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <AppIcon name="undo-2" size={11} class="tint-destructive" />
-                        <Text class="text-xs text-destructive">{t("diff.revert")}</Text>
                       </Button>
                     </View>
                   </View>
@@ -455,11 +470,12 @@ export function DiffWorkbench(props: { store: AdeStore }) {
                   <View class="flex-row items-center justify-between gap-2 rounded bg-background/70 px-2 py-1">
                     <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-muted-foreground">{`[?] ${f}`}</Text>
                     <Button
+                      accessibilityLabel={t("diff.stage")}
+                      tooltip={<AppTooltip label={t("diff.stage")} />}
                       onPress={() => void store.stageFiles([f])}
-                      class="shrink-0 flex-row items-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                      class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <AppIcon name="plus" size={11} class="tint-foreground" />
-                      <Text class="text-xs text-foreground">{t("diff.stage")}</Text>
                     </Button>
                   </View>
                 ))}

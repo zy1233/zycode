@@ -38,6 +38,7 @@ use zycode_core::{
     AgentEvent, AgentEventKind, AgentTool, AssistantMessage, EventSink, ExecutionMode, Message,
     Model, StopReason, StreamFn, ThinkingLevel, ToolAnnotations, ToolRef, ToolResult, UserMessage,
 };
+use zycode_protocol::ApprovalOrigin;
 use zycode_safety::pydantic::{DefaultValue, Field, Kind, Model as Params};
 use zycode_tools::LimitsForCall;
 use zycode_tools::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, format_size, truncate_head};
@@ -82,6 +83,8 @@ pub struct SubagentCall<'a> {
     pub builtin: bool,
     /// The sub-agent's working folder (the worktree with `isolation`).
     pub cwd: &'a str,
+    /// Optional runtime-assigned X16 origin attribution (`actor`, `taskId`, `parentToolCallId`).
+    pub origin: Option<&'a ApprovalOrigin>,
 }
 
 /// What a sub-agent needs of the session that runs the `task` call.
@@ -111,6 +114,9 @@ pub trait SubagentHost: Send + Sync {
 /// Called with the name and the arguments of each tool call of a sub-agent as it starts (the
 /// `on_tool_start` of `HarnessSubagentExecutor.run_agent`).
 pub(crate) type ToolStartHook = Arc<dyn Fn(&str, &Value) + Send + Sync>;
+
+/// Called with selected live agent events of a sub-agent (ACP X16).
+pub(crate) type SubagentEventHook = Arc<dyn Fn(&AgentEvent) + Send + Sync>;
 
 /// One short line for one tool call of a sub-agent: its name and its main argument.
 pub fn progress_line(tool_name: &str, args: &Value) -> String {
@@ -439,6 +445,8 @@ impl AgentTool for TaskTool {
             description: description.clone(),
             on_update,
             on_tool: None,
+            on_event: None,
+            origin: None,
             local_tools: Vec::new(),
             timeout: None,
         };
@@ -506,6 +514,10 @@ pub(crate) struct SubagentRun {
     pub(crate) on_update: UpdateSink,
     /// When set, called for each tool call in place of the progress lines of `task`.
     pub(crate) on_tool: Option<ToolStartHook>,
+    /// When set, receives selected live agent events for X16 streaming.
+    pub(crate) on_event: Option<SubagentEventHook>,
+    /// Optional runtime-assigned X16 origin attribution for permission prompts.
+    pub(crate) origin: Option<ApprovalOrigin>,
     /// More tools that touch no file, no command and no network (the `board` of `swarm`):
     /// their calls do not go through the gate, because there is nothing on the machine for it
     /// to judge. A name of another tool is refused (the run ends with an error).
@@ -621,6 +633,7 @@ impl SubagentRun {
             run_id,
             cwd: cwd_text,
             local_names,
+            origin: self.origin.clone(),
         });
         let sink = SubagentSink {
             progress: Mutex::new(Vec::new()),
@@ -628,6 +641,7 @@ impl SubagentRun {
             last: Mutex::new(None),
             on_update: self.on_update.clone(),
             on_tool: self.on_tool.clone(),
+            on_event: self.on_event.clone(),
             description: self.description.clone(),
         };
         let user = Message::User(UserMessage::text(prompt));
@@ -705,12 +719,24 @@ struct SubagentSink {
     last: Mutex<Option<AssistantMessage>>,
     on_update: UpdateSink,
     on_tool: Option<ToolStartHook>,
+    on_event: Option<SubagentEventHook>,
     description: String,
 }
 
 #[async_trait]
 impl EventSink for SubagentSink {
     async fn emit(&self, event: AgentEvent) {
+        if let Some(hook) = &self.on_event
+            && matches!(
+                event.kind,
+                AgentEventKind::MessageUpdate { .. }
+                    | AgentEventKind::MessageEnd { .. }
+                    | AgentEventKind::ToolExecutionStart { .. }
+                    | AgentEventKind::ToolExecutionEnd { .. }
+            )
+        {
+            hook(&event);
+        }
         match event.kind {
             AgentEventKind::MessageEnd {
                 message: Message::Assistant(message),
@@ -769,6 +795,7 @@ struct GateHooks {
     cwd: String,
     /// The run's local tools (`SubagentRun::local_tools`): not judged.
     local_names: Vec<String>,
+    origin: Option<ApprovalOrigin>,
 }
 
 #[async_trait]
@@ -793,6 +820,7 @@ impl LoopHooks for GateHooks {
                     annotations: tool.and_then(|t| t.annotations()),
                     builtin: tool.is_some(),
                     cwd: &self.cwd,
+                    origin: self.origin.as_ref(),
                 },
                 signal,
             )
