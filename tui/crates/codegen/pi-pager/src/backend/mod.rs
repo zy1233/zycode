@@ -17,6 +17,7 @@
 pub mod daemon;
 pub mod daemon_map;
 pub mod in_process;
+pub mod user_mcp;
 
 use std::fmt;
 use std::sync::Arc;

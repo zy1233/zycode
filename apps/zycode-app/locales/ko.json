@@ -969,7 +969,7 @@
       "connectBtn": "데몬 연결",
       "busyHint": "현재 세션이 실행 중입니다. 완료를 기다리거나 새 세션을 만들어 시작하세요.",
       "newSessionBtn": "새 세션",
-      "modeOffBtn": "/swarm off 끄기",
+      "modeOffBtn": "스웜 모드 끄기 (/swarm off)",
       "costHint": "단일 에이전트보다 더 많은 토큰과 시간이 소요됩니다. /swarm off로 끌 수 있습니다."
     },
     "toolbar": {

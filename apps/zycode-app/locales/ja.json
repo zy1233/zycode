@@ -969,7 +969,7 @@
       "connectBtn": "デーモンに接続",
       "busyHint": "現在のセッションは実行中です。完了を待つか新しいセッションを作成してから開始してください。",
       "newSessionBtn": "新規セッション",
-      "modeOffBtn": "/swarm off を無効化",
+      "modeOffBtn": "スウォームモードをオフ（/swarm off）",
       "costHint": "単一エージェントより多くのトークンと時間を使用します。/swarm off で無効にできます。"
     },
     "toolbar": {

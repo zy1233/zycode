@@ -17,6 +17,7 @@ pub(crate) use helpers::{
     persist_permission_mode_and_notify, persist_setting, sanitize_user_error,
 };
 use helpers::*;
+use crate::backend::user_mcp::user_mcp_servers;
 use std::path::Path;
 use agent_client_protocol as acp;
 use tokio::task::JoinSet;
@@ -119,9 +120,10 @@ pub(crate) fn execute(
             preferred_session_id,
         } => {
             let tx = backend.clone();
-            // No `mcp_servers` on the request: the Python agent connects to none (plan 1.P4), so
-            // what the project and the user's other tools configure (`.mcp.json`,
-            // `~/.claude.json`, Cursor's `mcp.json`) is not sent to a process that would drop it.
+            // The servers of `<home>/mcp.json` (the desktop app's MCP settings), as the daemon
+            // passes them; both engines connect them (decision E6 of the PDD Kit P1b design).
+            // What other tools configure (`.mcp.json`, `~/.claude.json`, Cursor's `mcp.json`)
+            // is not read. The file is read in the task: a keychain lookup can take a moment.
             #[allow(unused_mut)]
             let mut meta = session_flags.to_meta();
             apply_permission_mode_override(&mut meta, permission_mode_override);
@@ -138,11 +140,16 @@ pub(crate) fn execute(
             tasks
                 .spawn(async move {
                     let _phase = startup::phase_scope(StartupPhase::SessionCreate);
+                    let mcp_servers = tokio::task::spawn_blocking(user_mcp_servers)
+                        .await
+                        .unwrap_or_default();
                     ulog::info("session.create.start", None, None);
                     let create_start = std::time::Instant::now();
                     let result = helpers::bounded(
                             tx.new_session(
-                                acp::NewSessionRequest::new(session_cwd.clone()).meta(meta),
+                                acp::NewSessionRequest::new(session_cwd.clone())
+                                    .mcp_servers(mcp_servers)
+                                    .meta(meta),
                             ),
                             "Session creation",
                         )
@@ -207,11 +214,14 @@ pub(crate) fn execute(
             let tx = backend.clone();
             let meta = session_flags.to_meta();
             let cwd = session_cwd.unwrap_or_else(|| cwd.to_path_buf());
-            // No `mcp_servers`, as in `CreateSession`.
+            // The servers of `<home>/mcp.json`, as in `CreateSession`.
             let acp_session_id = acp::SessionId::new(session_id);
             tasks
                 .spawn(async move {
                     let _phase = startup::phase_scope(StartupPhase::SessionCreate);
+                    let mcp_servers = tokio::task::spawn_blocking(user_mcp_servers)
+                        .await
+                        .unwrap_or_default();
                     ulog::info("session.load.start", Some(&acp_session_id.0), None);
                     let load_started = std::time::Instant::now();
                     let result = helpers::bounded(
@@ -220,6 +230,7 @@ pub(crate) fn execute(
                                         acp_session_id.clone(),
                                         cwd.clone(),
                                     )
+                                    .mcp_servers(mcp_servers.clone())
                                     .meta(meta.clone()),
                             ),
                             "Session loading",

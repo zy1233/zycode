@@ -993,15 +993,32 @@ async fn fetch_session_list_uses_standard_session_list() {
         other => panic!("expected SessionListLoaded, got {other:?}"),
     }
 }
-/// zypi hands the agent no MCP servers (plan 1.P4): the Python agent connects to none, so what the
-/// project and the user's other tools configure stays with them instead of being sent to a process
-/// that drops it. `session/new` and `session/load` both carry an empty list.
+/// zypi hands the agent the servers of `<home>/mcp.json` (decision E6 of the PDD Kit P1b design),
+/// on `session/new` and `session/load`. What the project and the user's other tools configure
+/// (`.mcp.json`) stays with them.
 #[tokio::test]
-async fn session_new_and_load_send_no_mcp_servers() {
+#[serial_test::serial(GROK_HOME)]
+async fn session_new_and_load_send_the_servers_of_mcp_json_only() {
     use pi_acp_lib::AcpAgentMessage;
+    let guard = setup_grok_home_in_tempdir();
+    let home = zycode_protocol::home::resolve_home(None).expect("home").read_path;
+    zycode_protocol::save_user_mcp_servers(
+        &home,
+        &[zycode_protocol::McpServerConfig {
+            name: "mine".into(),
+            transport: "stdio".into(),
+            enabled: true,
+            command: Some("my-server".into()),
+            args: Vec::new(),
+            env: Default::default(),
+            url: None,
+            headers: Default::default(),
+        }],
+    )
+    .unwrap();
     let project = tempfile::tempdir().expect("temp dir");
-    // A project file that the old loader turned into a server for this project: the request
-    // must not carry it now.
+    // A project file that an old loader turned into a server for this project: the request
+    // must not carry it.
     std::fs::write(
         project.path().join(".mcp.json"),
         r#"{"mcpServers":{"files":{"command":"npx","args":["-y","some-server"],"env":{"TOKEN":"secret"}}}}"#,
@@ -1034,21 +1051,28 @@ async fn session_new_and_load_send_no_mcp_servers() {
         project.path(),
         &SessionFlags::default(),
     );
+    let names = |servers: &[acp::McpServer]| -> Vec<String> {
+        servers
+            .iter()
+            .map(|s| serde_json::to_value(s).unwrap()["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
     let (mut created, mut loaded) = (false, false);
     for _ in 0..2 {
         match rx.recv().await.expect("a request") {
             AcpAgentMessage::NewSession(args) => {
-                assert!(args.request.mcp_servers.is_empty(), "session/new sent MCP servers");
+                assert_eq!(names(&args.request.mcp_servers), ["mine"], "session/new");
                 created = true;
             }
             AcpAgentMessage::LoadSession(args) => {
-                assert!(args.request.mcp_servers.is_empty(), "session/load sent MCP servers");
+                assert_eq!(names(&args.request.mcp_servers), ["mine"], "session/load");
                 loaded = true;
             }
             other => panic!("unexpected request {other:?}"),
         }
     }
     assert!(created && loaded);
+    drop(guard);
 }
 /// A scripted `session/list` agent: answers request number `n` with `pages[n]` (`None` ends the
 /// script with an error). Every request's `(cwd, cursor)` is recorded.
@@ -1635,4 +1659,84 @@ fn delete_session_removes_the_pager_cache_after_the_agent_confirms() {
         assert!(cache("refused").exists(), "a refused delete must keep the cache");
         assert!(cache("untouched").exists(), "another session's cache must stay");
     });
+}
+
+/// `zypi` gives the engine the servers of `<home>/mcp.json` as the daemon does (decision E6 of
+/// the PDD Kit P1b design): enabled ones only, with `${NAME}` taken from `local.env`.
+#[test]
+#[serial_test::serial(GROK_HOME)]
+fn session_requests_carry_the_servers_of_mcp_json() {
+    use std::collections::BTreeMap;
+    let guard = setup_grok_home_in_tempdir();
+    let home = zycode_protocol::home::resolve_home(None).expect("home").read_path;
+    assert!(user_mcp_servers().is_empty(), "no mcp.json is no server");
+
+    zycode_protocol::set_local_env_key(&home, "MCP_TEST_TOKEN", "tok-1").unwrap();
+    zycode_protocol::save_user_mcp_servers(
+        &home,
+        &[
+            zycode_protocol::McpServerConfig {
+                name: "files".into(),
+                transport: "stdio".into(),
+                enabled: true,
+                command: Some("files-server".into()),
+                args: vec!["--root".into(), ".".into()],
+                env: BTreeMap::from([("TOKEN".into(), "${MCP_TEST_TOKEN}".into())]),
+                url: None,
+                headers: BTreeMap::new(),
+            },
+            zycode_protocol::McpServerConfig {
+                name: "search".into(),
+                transport: "http".into(),
+                enabled: true,
+                command: None,
+                args: Vec::new(),
+                env: BTreeMap::new(),
+                url: Some("https://example.invalid/mcp".into()),
+                headers: BTreeMap::from([(
+                    "Authorization".into(),
+                    "Bearer ${MCP_TEST_TOKEN}".into(),
+                )]),
+            },
+            zycode_protocol::McpServerConfig {
+                name: "off".into(),
+                transport: "stdio".into(),
+                enabled: false,
+                command: Some("off-server".into()),
+                args: Vec::new(),
+                env: BTreeMap::new(),
+                url: None,
+                headers: BTreeMap::new(),
+            },
+        ],
+    )
+    .unwrap();
+
+    let servers = user_mcp_servers();
+    let json: Vec<serde_json::Value> = servers
+        .iter()
+        .map(|s| serde_json::to_value(s).unwrap())
+        .collect();
+    assert_eq!(json.len(), 2, "{json:?}");
+    assert_eq!(json[0]["name"], "files");
+    assert_eq!(json[0]["command"], "files-server");
+    assert_eq!(json[0]["args"], serde_json::json!(["--root", "."]));
+    assert_eq!(json[0]["env"], serde_json::json!([{"name": "TOKEN", "value": "tok-1"}]));
+    assert_eq!(json[1]["type"], "http");
+    assert_eq!(json[1]["url"], "https://example.invalid/mcp");
+    assert_eq!(
+        json[1]["headers"],
+        serde_json::json!([{"name": "Authorization", "value": "Bearer tok-1"}])
+    );
+    drop(guard);
+}
+
+/// A record that the ACP library cannot read is left out; the others stay.
+#[test]
+fn an_unreadable_mcp_record_is_left_out() {
+    let servers = crate::backend::user_mcp::mcp_servers_from_json(vec![
+        serde_json::json!({"name": "ok", "command": "x", "args": [], "env": []}),
+        serde_json::json!({"name": "bad", "type": "http"}),
+    ]);
+    assert_eq!(servers.len(), 1);
 }

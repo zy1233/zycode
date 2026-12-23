@@ -242,6 +242,54 @@ fn upsert_usage(
     }
 }
 
+fn choose_eviction_index(target: &[SubagentEvent]) -> usize {
+    // Priority order (evict first -> last):
+    // 1. Oldest ToolEnd (large tool outputs are the primary cause of hitting the 256 KB cap).
+    // 2. Oldest TextDelta / ThoughtDelta that is NOT the latest delta for its (actor, task_id).
+    // 3. Oldest ToolStart.
+    // 4. Oldest TextDelta / ThoughtDelta (even if it is the latest for its actor/task).
+    // 5. Oldest Usage (cumulative usage lives outside the ring in `usage`).
+    // 6. Oldest Status (last resort, preserving notes, task_added, and verifier state).
+    let mut oldest_tool_end: Option<usize> = None;
+    let mut oldest_older_delta: Option<usize> = None;
+    let mut oldest_tool_start: Option<usize> = None;
+    let mut oldest_delta: Option<usize> = None;
+    let mut oldest_usage: Option<usize> = None;
+
+    let mut seen_latest_delta: Vec<(&str, Option<&str>)> = Vec::new();
+    for idx in (0..target.len()).rev() {
+        let ev = &target[idx];
+        match ev.kind {
+            SubagentEventKind::ToolEnd { .. } => {
+                oldest_tool_end = Some(idx);
+            }
+            SubagentEventKind::ToolStart { .. } => {
+                oldest_tool_start = Some(idx);
+            }
+            SubagentEventKind::TextDelta { .. } | SubagentEventKind::ThoughtDelta { .. } => {
+                oldest_delta = Some(idx);
+                let key = (ev.actor.as_str(), ev.task_id.as_deref());
+                if seen_latest_delta.contains(&key) {
+                    oldest_older_delta = Some(idx);
+                } else {
+                    seen_latest_delta.push(key);
+                }
+            }
+            SubagentEventKind::Usage { .. } => {
+                oldest_usage = Some(idx);
+            }
+            SubagentEventKind::Status { .. } => {}
+        }
+    }
+
+    oldest_tool_end
+        .or(oldest_older_delta)
+        .or(oldest_tool_start)
+        .or(oldest_delta)
+        .or(oldest_usage)
+        .unwrap_or(0)
+}
+
 /// Applies incoming X16 events into `target`, maintaining cumulative per-`(actor, task_id)` usage
 /// in `usage` (outside the bounded transcript ring) and counting evicted events in `dropped`.
 ///
@@ -250,6 +298,7 @@ fn upsert_usage(
 /// - Coalesces adjacent `text_delta` / `thought_delta` events per `(actor, task_id)` even when
 ///   other actors interleave, keeping `seq` fixed at the first merged chunk and advancing `end_seq`.
 /// - Replaces an actor/task's existing `usage` event in `target` instead of filling the ring.
+/// - Evicts `tool_end` outputs, older deltas, `tool_start`, and `usage` before `status` events (N1).
 pub fn apply_subagent_events(
     target: &mut Vec<SubagentEvent>,
     usage: &mut Vec<SubagentUsageEntry>,
@@ -387,12 +436,14 @@ pub fn apply_subagent_events(
     }
 
     while target.len() > MAX_SUBAGENT_EVENTS_PER_CALL {
-        target.remove(0);
+        let idx = choose_eviction_index(target);
+        target.remove(idx);
         *dropped = dropped.saturating_add(1);
     }
     let mut total_bytes: usize = target.iter().map(event_text_bytes).sum();
     while total_bytes > MAX_SUBAGENT_TRANSCRIPT_BYTES && target.len() > 1 {
-        let removed = target.remove(0);
+        let idx = choose_eviction_index(target);
+        let removed = target.remove(idx);
         total_bytes = total_bytes.saturating_sub(event_text_bytes(&removed));
         *dropped = dropped.saturating_add(1);
     }
@@ -662,6 +713,88 @@ mod tests {
             }
             other => panic!("expected status, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn eviction_preserves_status_and_active_delta_before_tool_outputs() {
+        let mut target = Vec::new();
+        let mut usage = Vec::new();
+        let mut dropped = 0u64;
+        let big_output = "o".repeat(MAX_SUBAGENT_EVENT_TEXT_BYTES);
+
+        // Early note, verifier_start, and an active worker's text block should survive a flood of
+        // oversized tool_end outputs that push the ring well past MAX_SUBAGENT_TRANSCRIPT_BYTES.
+        let mut batch = vec![
+            SubagentEvent {
+                seq: 1,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::Status {
+                    state: "note".into(),
+                    detail: Some("important decision".into()),
+                },
+            },
+            SubagentEvent {
+                seq: 2,
+                end_seq: None,
+                actor: "verifier".into(),
+                task_id: None,
+                kind: SubagentEventKind::Status {
+                    state: "verifier_start".into(),
+                    detail: Some("round 1".into()),
+                },
+            },
+            SubagentEvent {
+                seq: 3,
+                end_seq: None,
+                actor: "w1".into(),
+                task_id: Some("t1".into()),
+                kind: SubagentEventKind::TextDelta {
+                    text: "still writing answer".into(),
+                },
+            },
+        ];
+        let tool_flood_count = (MAX_SUBAGENT_TRANSCRIPT_BYTES / MAX_SUBAGENT_EVENT_TEXT_BYTES) + 12;
+        for idx in 0..tool_flood_count {
+            let seq = 4 + idx as u64;
+            batch.push(SubagentEvent {
+                seq,
+                end_seq: None,
+                actor: "w2".into(),
+                task_id: Some("t2".into()),
+                kind: SubagentEventKind::ToolEnd {
+                    tool_call_id: format!("c{idx}"),
+                    tool_name: "read".into(),
+                    is_error: false,
+                    output: big_output.clone(),
+                },
+            });
+        }
+
+        apply_subagent_events(&mut target, &mut usage, &mut dropped, &batch);
+        let total: usize = target.iter().map(event_text_bytes).sum();
+        assert!(total <= MAX_SUBAGENT_TRANSCRIPT_BYTES);
+        assert!(dropped >= 12);
+        assert!(target.iter().any(|e| {
+            matches!(
+                &e.kind,
+                SubagentEventKind::Status { state, detail: Some(d) }
+                if state == "note" && d == "important decision"
+            )
+        }));
+        assert!(target.iter().any(|e| {
+            matches!(
+                &e.kind,
+                SubagentEventKind::Status { state, .. } if state == "verifier_start"
+            )
+        }));
+        assert!(target.iter().any(|e| {
+            matches!(
+                &e.kind,
+                SubagentEventKind::TextDelta { text } if text == "still writing answer"
+            )
+        }));
     }
 
     #[test]

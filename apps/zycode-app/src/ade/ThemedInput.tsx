@@ -109,10 +109,19 @@ export function ThemedInput(props: ThemedInputProps) {
     const selected = val.slice(start, end);
     closeMenu();
     if (!selected) return;
-    void Clipboard.writeText(selected).catch(() => {
-      // Ignore clipboard write errors on restricted hosts.
-    });
-    applyTextEdit(start, end, "");
+    void Clipboard.writeText(selected)
+      .then((status) => {
+        if (status === "failed") {
+          inputRef?.focus();
+          inputRef?.setSelection(start, end);
+          return;
+        }
+        applyTextEdit(start, end, "");
+      })
+      .catch(() => {
+        inputRef?.focus();
+        inputRef?.setSelection(start, end);
+      });
   };
 
   const handleCopy = () => {

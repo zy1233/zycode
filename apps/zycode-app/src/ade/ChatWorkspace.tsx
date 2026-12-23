@@ -1,4 +1,15 @@
-import { effect, linkedSignal, List, type ListRef, Scroll, type ScrollEvent, signal, Text, View } from "nsh";
+import {
+  computed,
+  effect,
+  linkedSignal,
+  List,
+  type ListRef,
+  Scroll,
+  type ScrollEvent,
+  signal,
+  Text,
+  View,
+} from "nsh";
 import { Button, Collapsible, Popover, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
 import { ThemedInput } from "./ThemedInput";
 import {
@@ -577,6 +588,10 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     void store.activeSessionId();
     return false;
   });
+  const tailFollowing = linkedSignal<boolean>(() => {
+    void store.activeSessionId();
+    return true;
+  });
 
   const snap = () => store.activeSnapshot();
   const status = () => snap()?.session_meta.status ?? "idle";
@@ -588,12 +603,15 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
 
-  const anchors = () => extractChatAnchors(committed());
-  const hasMilestones = () => anchors().some((a) => a.isMilestone);
-  const filteredAnchors = () =>
-    filterChatAnchors(anchors(), hasMilestones() ? anchorFilter() : "all");
-  const activeAnchorId = () => findActiveAnchorId(anchors(), visibleTopIndex(), followTail);
-  const railAnchors = () => selectRailAnchors(anchors(), activeAnchorId(), 20);
+  const anchors = computed(() => extractChatAnchors(committed()));
+  const hasMilestones = computed(() => anchors().some((a) => a.isMilestone));
+  const filteredAnchors = computed(() =>
+    filterChatAnchors(anchors(), hasMilestones() ? anchorFilter() : "all"),
+  );
+  const activeAnchorId = computed(() =>
+    findActiveAnchorId(anchors(), visibleTopIndex(), tailFollowing()),
+  );
+  const railAnchors = computed(() => selectRailAnchors(anchors(), activeAnchorId(), 20));
 
   const anchorKindLabel = (a: ChatAnchor): string => {
     switch (a.kind) {
@@ -658,6 +676,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     lastScrollY = e.offset.y;
     const distanceFromBottom = e.contentSize.height - (e.offset.y + e.size.height);
     followTail = distanceFromBottom <= TAIL_FOLLOW_THRESHOLD;
+    tailFollowing.set(followTail);
     isScrolledUp.set(e.contentSize.height > e.size.height + 80 && !followTail);
   };
 
@@ -677,6 +696,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
   const jumpToAnchor = (anchor: ChatAnchor) => {
     followTail = false;
+    tailFollowing.set(false);
     visibleTopIndex.set(anchor.messageIndex);
     isScrolledUp.set(anchor.messageIndex < Math.max(0, committed().length - 1));
     timelineRef?.scrollToIndex({ index: anchor.messageIndex, animated: true, viewPosition: 0 });
@@ -685,6 +705,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
   const jumpToTop = () => {
     followTail = false;
+    tailFollowing.set(false);
     visibleTopIndex.set(0);
     isScrolledUp.set(committed().length > 1);
     timelineRef?.scrollToOffset({ offset: 0, animated: true });
@@ -693,6 +714,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
   const jumpToLatest = () => {
     followTail = true;
+    tailFollowing.set(true);
     isScrolledUp.set(false);
     visibleTopIndex.set(committed().length > 0 ? committed().length - 1 : null);
     timelineRef?.scrollToEnd({ animated: true });
@@ -821,6 +843,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
     attachments.set([]);
     attachError.set(null);
     fileSuggestions.set([]);
+    tailFollowing.set(true);
     void store.sendPromptOrSteer(trimmed, atts);
   };
 

@@ -969,7 +969,7 @@
       "connectBtn": "Connect Daemon",
       "busyHint": "The active session is busy. Wait for the current turn to finish or start a new session to launch a swarm.",
       "newSessionBtn": "New Session",
-      "modeOffBtn": "Disable /swarm off",
+      "modeOffBtn": "Disable swarm mode (/swarm off)",
       "costHint": "Uses more tokens and time than single-agent mode. Use /swarm off to turn it off."
     },
     "toolbar": {

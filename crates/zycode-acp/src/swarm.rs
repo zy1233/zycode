@@ -823,6 +823,7 @@ impl Shared {
     }
 
     fn log(&self, line: String) {
+        let mut stream = self.stream.lock_ignore_poison();
         let text = {
             let mut progress = self.progress.lock_ignore_poison();
             progress.push(line);
@@ -834,7 +835,6 @@ impl Shared {
                 shown
             }
         };
-        let mut stream = self.stream.lock_ignore_poison();
         stream.last_progress_text = text;
         self.emit_locked(&mut stream, true, true);
     }

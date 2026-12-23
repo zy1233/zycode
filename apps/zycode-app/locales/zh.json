@@ -969,7 +969,7 @@
       "connectBtn": "连接守护进程",
       "busyHint": "当前会话正在运行。请等待当前回合结束，或新建会话后再启动蜂群。",
       "newSessionBtn": "新建会话",
-      "modeOffBtn": "关闭 /swarm off",
+      "modeOffBtn": "关闭 swarm 模式（/swarm off）",
       "costHint": "比单代理消耗更多令牌与时间；可通过 /swarm off 关闭。"
     },
     "toolbar": {

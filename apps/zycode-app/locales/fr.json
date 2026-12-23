@@ -969,7 +969,7 @@
       "connectBtn": "Connecter le démon",
       "busyHint": "La session active est occupée. Attendez la fin du tour ou créez une nouvelle session.",
       "newSessionBtn": "Nouvelle session",
-      "modeOffBtn": "Désactiver /swarm off",
+      "modeOffBtn": "Désactiver le mode essaim (/swarm off)",
       "costHint": "Consomme plus de jetons et de temps qu’un seul agent. Utilisez /swarm off pour désactiver."
     },
     "toolbar": {

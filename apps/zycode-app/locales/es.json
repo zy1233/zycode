@@ -969,7 +969,7 @@
       "connectBtn": "Conectar demonio",
       "busyHint": "La sesión activa está ocupada. Espera a que termine o crea una nueva sesión.",
       "newSessionBtn": "Nueva sesión",
-      "modeOffBtn": "Desactivar /swarm off",
+      "modeOffBtn": "Desactivar modo enjambre (/swarm off)",
       "costHint": "Consume más tokens y tiempo que un solo agente. Usa /swarm off para desactivarlo."
     },
     "toolbar": {
