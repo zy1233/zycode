@@ -556,6 +556,7 @@ mod tests {
         assert!(prompt_block(&PddStatus::VerusReady, true).contains(AST_GREP_TOOL));
     }
 
+    #[cfg(unix)]
     fn pdd_config(command: &str) -> PddKitConfig {
         PddKitConfig {
             enabled: true,
