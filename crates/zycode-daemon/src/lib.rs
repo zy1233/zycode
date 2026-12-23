@@ -4,6 +4,7 @@ pub mod ahp;
 pub mod engine;
 pub mod keychain;
 pub mod lifecycle;
+pub mod remote;
 pub mod session_bus;
 pub mod transport;
 pub mod workspace;
@@ -74,6 +75,9 @@ pub struct DaemonConfig {
     pub rust_worker: PythonWorkerConfig,
     /// Agent Host Protocol endpoint (`None`: off). See [`ahp`].
     pub ahp: Option<ahp::AhpConfig>,
+    /// Remote access for paired devices (`None`: off). No flag and no file sets it yet: that
+    /// comes with the listener for them (Phase 4, step C1). See [`remote`].
+    pub remote: Option<remote::RemoteConfig>,
     /// The version the daemon reports in `daemon.json` and the handshake (`None`: this build's).
     /// For tests of a client that replaces an older daemon; the program has no flag for it.
     pub reported_version: Option<String>,
@@ -91,6 +95,7 @@ impl Default for DaemonConfig {
             python_worker: PythonWorkerConfig::discover(),
             rust_worker: PythonWorkerConfig::discover_rust(),
             ahp: None,
+            remote: None,
             reported_version: None,
         }
     }
@@ -117,6 +122,8 @@ pub struct DaemonState {
     rust_worker: PythonWorkerConfig,
     sessions: Mutex<HashMap<String, ManagedSession>>,
     standby: Mutex<Option<JoinHandle<Result<PreparedPythonChild, EngineError>>>>,
+    /// The paired devices, their connections and the open pairing link.
+    remote: Arc<remote::RemoteAccess>,
     /// Ids of sessions as they are created or loaded (the AHP host follows them).
     session_added_tx: broadcast::Sender<String>,
     /// Sessions that open in or leave the daemon, for every `zycode/*` connection
@@ -319,6 +326,22 @@ impl DaemonState {
     /// change needs no restart.
     pub fn remote_always_approve_allowed(&self) -> bool {
         zycode_protocol::read_daemon_remote_always_approve(&self.home)
+    }
+
+    /// Run `work` on the paired devices. It reads and writes files, so it runs on a thread for
+    /// such work.
+    pub(crate) async fn with_remote<T, E>(
+        &self,
+        work: impl FnOnce(&remote::RemoteAccess) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: Send + 'static,
+    {
+        let remote = Arc::clone(&self.remote);
+        tokio::task::spawn_blocking(move || work(&remote))
+            .await
+            .expect("the work on the paired devices does not panic")
     }
 
     async fn check_permission_mode_allowed(
@@ -995,6 +1018,7 @@ impl DaemonServer {
             rust_worker: config.rust_worker,
             sessions: Mutex::new(HashMap::new()),
             standby: Mutex::new(None),
+            remote: Arc::new(remote::RemoteAccess::new(home.clone(), config.remote)),
             session_added_tx: broadcast::channel(256).0,
             sessions_changed_tx: broadcast::channel(256).0,
             shutdown_tx,

@@ -5,6 +5,7 @@ members = [
     "zycode-daemon",
     "zycode-ahp",
     "zycode-client",
+    "zycode-remote",
     "zycode-core",
     "zycode-llm",
     "zycode-tools",
@@ -36,6 +37,7 @@ allow_attributes_without_reason = "warn"
 zycode-protocol = { path = "zycode-protocol", version = "1.9.0", package = "zycode-pi-protocol" }
 zycode-daemon = { path = "zycode-daemon", version = "1.9.0" }
 zycode-ahp = { path = "zycode-ahp", version = "1.9.0" }
+zycode-remote = { path = "zycode-remote", version = "1.9.0" }
 zycode-core = { path = "zycode-core", version = "1.9.0", package = "zycode-pi-core" }
 zycode-llm = { path = "zycode-llm", version = "1.9.0", package = "zycode-pi-llm" }
 zycode-tools = { path = "zycode-tools", version = "1.9.0", package = "zycode-pi-tools" }

@@ -1,0 +1,51 @@
+{
+  "comment": "Written by scripts/gen_remote_channel_vectors.py; do not edit by hand.",
+  "cases": [
+    {
+      "mode": "P",
+      "device_private": "92ce5e6d9da6249925a897554a13d74dc38e67ebbde72ad64002d2951c9be150",
+      "device_public": "f4139ba0405ac1b8c0ce35cb206d8d0f7dcded71e07d7bdd6fd971fde6cbb94c",
+      "device_ephemeral": "d12e75fbd5850f15aba34a599d1859901035febc276b3d7e8af18d7c17ad1dd9",
+      "daemon_private": "93d3aacc3b7f64d85401a2e805c2b4dc3678305659a03f77eb911416a29d52f2",
+      "daemon_public": "b2d17117029c21f5539d42358821da126f45094984b857b585e6499a6a2ab045",
+      "daemon_ephemeral": "8fdc064d1af544ac7280092f73e87080d5afb0eee836e96995bb5debe207a6f0",
+      "secret": "6dbb5acada8d8f036491fec19d93898fbc25a47fe8a111e954e31b423a597659",
+      "device_name": "Pixel 测试",
+      "device_says": [
+        "{\"hello\":\"daemon\"}\n",
+        "second\n"
+      ],
+      "daemon_says": [
+        "{\"hello\":\"device\"}\n",
+        "zweite Zeile: ü\n"
+      ],
+      "to_daemon": "5a595201500030162a9e295df948cbf7dbcc985839322b94d0e628f15b697f799a5047e3be3611dd3683a17c8ac85d62f3dfaf9974c326004c5774f44e5234b1c8e2c62faad5a412d7505606c0db056acd8910c417a645a1921578a7a1f73680a4f8bfbab993ffe4e1583358e6b15e347e45ea412bcd5bef0ecdb9a5b302b3852920d36121002313d58b8f5440d99c5cbdc913c61f3fe832e8797b14af7f51dab1660c90c1f61d0e37b40017477d6b523353aa44140e673bb36f885b59fe1cd2eb3516",
+      "to_device": "00308beb10df8d6db466e70223b8b214d116d9b3ec501c9881a15490f21001156c279939a85c5777b4c0422f238c77e781060023de8722b738bf0ee667eef77796c8898132a1420878f46591ce570144ac0e05b6f30e480021f74052d2a48f6cae1cf27cf998e8c5a0c8277ee9989437f8aa402e178537188985",
+      "device_adds": "after an empty frame\n",
+      "to_daemon_with_an_empty_frame": "0010ede277dcf39ce594b58aaab9e031f5c6002583761319c43d6bd31d491eefac226e422126e16a42b5373d96e0cfbeec3bdf5db0b9228d4e"
+    },
+    {
+      "mode": "C",
+      "device_private": "92ce5e6d9da6249925a897554a13d74dc38e67ebbde72ad64002d2951c9be150",
+      "device_public": "f4139ba0405ac1b8c0ce35cb206d8d0f7dcded71e07d7bdd6fd971fde6cbb94c",
+      "device_ephemeral": "d12e75fbd5850f15aba34a599d1859901035febc276b3d7e8af18d7c17ad1dd9",
+      "daemon_private": "93d3aacc3b7f64d85401a2e805c2b4dc3678305659a03f77eb911416a29d52f2",
+      "daemon_public": "b2d17117029c21f5539d42358821da126f45094984b857b585e6499a6a2ab045",
+      "daemon_ephemeral": "8fdc064d1af544ac7280092f73e87080d5afb0eee836e96995bb5debe207a6f0",
+      "secret": null,
+      "device_name": null,
+      "device_says": [
+        "{\"hello\":\"daemon\"}\n",
+        "second\n"
+      ],
+      "daemon_says": [
+        "{\"hello\":\"device\"}\n",
+        "zweite Zeile: ü\n"
+      ],
+      "to_daemon": "5a595201430030162a9e295df948cbf7dbcc985839322b94d0e628f15b697f799a5047e3be361111dee74f291856d82bba30588f3132be00407be6f60e09f126d90731e829778fc013df179bf41a7f0e7715b24e0b9567a94956096c74daf2b75f07735016fabc2f52bea80f0d355ab9eac2c950003f2b08030023f16c00a97f2cc473f1ffe82f5f91447e51c82b9fb065398e994b4c525557d98cee309a00171c18ab69fe2cfcc43bfb89686a764c256ff5442e6b5d7f",
+      "to_device": "00308beb10df8d6db466e70223b8b214d116d9b3ec501c9881a15490f21001156c279d34ffd82411955fb03d6e5e7d639337002323aa7d69ffed79efdc9c90f2202623ec343a5338225fd5fd2675ab1f29e2c4c78a7a0c002118c16dae98893df7cc3d782ab0392c88c386fbe75d49971c596355bd38b22b1ec7",
+      "device_adds": "after an empty frame\n",
+      "to_daemon_with_an_empty_frame": "001017de5fd18103e6766f2f69fc5b81609f00257d3c732c35678cddeaaaeafaa0a95eee3b0f167b9606eb946b0947d869a877fd808c25ed4f"
+    }
+  ]
+}

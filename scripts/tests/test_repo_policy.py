@@ -179,7 +179,9 @@ CRATE_DEPENDS_ON: dict[str, set[str]] = {
     "zycode-session": set(),
     "zycode-protocol": set(),
     "zycode-ahp": {"zycode-protocol"},
-    "zycode-daemon": {"zycode-ahp", "zycode-protocol"},
+    # The encrypted channel of a paired device: bytes only, no `zycode/*` method.
+    "zycode-remote": set(),
+    "zycode-daemon": {"zycode-ahp", "zycode-protocol", "zycode-remote"},
     "zycode-client": {"zycode-protocol", "zycode-daemon"},  # the daemon only for its tests
 }
 

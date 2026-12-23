@@ -116,6 +116,18 @@ pub mod methods {
     pub const CONFIG_SKILLS_LIST: &str = "zycode/config/skills_list";
     pub const CONFIG_SKILLS_UPDATE: &str = "zycode/config/skills_update";
     pub const HANDOFF_OPEN: &str = "zycode/handoff/open";
+
+    /// Make a pairing link ([`crate::PairStartResponse`]). The three `zycode/remote/*` requests
+    /// are for a local client only; added in 0.2.1.
+    pub const REMOTE_PAIR_START: &str = "zycode/remote/pair_start";
+    /// The paired devices ([`crate::RemoteDevicesResponse`]).
+    pub const REMOTE_DEVICES: &str = "zycode/remote/devices";
+    /// Remove a device and close its connections ([`crate::RevokeDeviceRequest`]).
+    pub const REMOTE_REVOKE: &str = "zycode/remote/revoke";
+    /// Notification (daemon to a device that pairs): see [`crate::PairedNotification`].
+    pub const REMOTE_PAIRED: &str = "zycode/remote/paired";
+    /// Notification (daemon to a device): see [`crate::RefusedNotification`].
+    pub const REMOTE_REFUSED: &str = "zycode/remote/refused";
 }
 
 /// JSON-RPC 2.0 request frame.

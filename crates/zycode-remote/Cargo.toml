@@ -1,0 +1,28 @@
+[package]
+name = "zycode-remote"
+description = "The encrypted channel between zycode-daemon and a paired device (Noise XK, and XKpsk3 to pair), and the pairing link"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# Not on crates.io: only the crates that `pi-rust` needs are published.
+publish = false
+
+[dependencies]
+base64 = "0.22"
+getrandom.workspace = true
+percent-encoding = "2"
+# Only what the two handshakes need: X25519, ChaCha20-Poly1305 and BLAKE2s.
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-curve25519", "use-chacha20poly1305", "use-blake2", "use-getrandom"] }
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

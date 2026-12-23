@@ -23,16 +23,17 @@ use zycode_protocol::{
     DaemonStatusResponse, DrainAndRestartRequest, DrainAndRestartResponse, HandoffOpenRequest,
     HandshakeRequest, HandshakeResponse, HistoryPageRequest, McpServerConfig, PROTOCOL_VERSION,
     PendingApproval, PromptRequest, QuestionListResponse, QuestionRespondRequest,
-    QuestionRespondResponse, RpcError, RpcNotification, RpcRequest, RpcResponse,
-    SessionContextRequest, SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest,
-    WorkspaceListFilesRequest, WorkspaceRevertRequest, collect_referenced_secret_envs,
-    discover_skills_metadata, error_codes, inspect_agent_config, inspect_agent_config_document,
-    load_user_mcp_servers, methods, protocol_versions_compatible, save_agent_config_update,
-    save_user_mcp_servers,
+    QuestionRespondResponse, RemoteDevicesResponse, RevokeDeviceRequest, RevokeDeviceResponse,
+    RpcError, RpcNotification, RpcRequest, RpcResponse, SessionContextRequest, SkillsConfigSummary,
+    SteerRequest, WorkspaceCreatePrRequest, WorkspaceListFilesRequest, WorkspaceRevertRequest,
+    collect_referenced_secret_envs, discover_skills_metadata, error_codes, inspect_agent_config,
+    inspect_agent_config_document, load_user_mcp_servers, methods, protocol_versions_compatible,
+    save_agent_config_update, save_user_mcp_servers,
 };
 
 use crate::DaemonState;
 use crate::lifecycle::constant_time_token_eq;
+use crate::remote::RemoteAccess;
 use crate::workspace::WorkspaceError;
 
 /// Maximum IPC JSON-RPC line size allowed before `zycode/daemon/handshake` succeeds (64 KiB).
@@ -149,9 +150,12 @@ async fn read_bounded_line<R: AsyncBufRead + Unpin>(
 /// Per-connection session state (tracks authentication and active `attach` forwarder tasks).
 struct ConnectionState {
     authenticated: bool,
-    /// `client_scope: "remote"` in the handshake (chat gateway design §13.6). Once true, it
-    /// stays true for this connection.
+    /// `client_scope: "remote"` in the handshake (chat gateway design §13.6), or a paired
+    /// device. Once true, it stays true for this connection.
     remote: bool,
+    /// A paired device: its key proved who it is, so the handshake asks for no `daemon.token`
+    /// (which a device must never have: it opens the `local` scope).
+    device: bool,
     subscriptions: HashMap<String, JoinHandle<()>>,
     /// The client shows form questions (`zycode/daemon/capabilities`): the sessions that it
     /// attaches to after that count it as a question client.
@@ -163,9 +167,19 @@ impl ConnectionState {
         Self {
             authenticated: pre_authenticated,
             remote: false,
+            device: false,
             subscriptions: HashMap::new(),
             questions: false,
         }
+    }
+
+    /// The connection of a paired device. It is remote from the start, whatever its handshake
+    /// says (Phase 4 design §5).
+    fn of_device() -> Self {
+        let mut conn = Self::new(false);
+        conn.remote = true;
+        conn.device = true;
+        conn
     }
 }
 
@@ -279,7 +293,33 @@ pub async fn serve_ipc_stream<S>(stream: S, state: Arc<DaemonState>)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
+    let conn = ConnectionState::new(false);
+    serve_lines(stream, state, conn, std::future::pending()).await;
+}
+
+/// Handle the connection of a paired device, after the secure channel and the list of devices let
+/// it in. `revoked` ends it.
+pub(crate) async fn serve_device_stream<S>(
+    stream: S,
+    state: Arc<DaemonState>,
+    revoked: impl Future<Output = ()>,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    serve_lines(stream, state, ConnectionState::of_device(), revoked).await;
+}
+
+/// Serve `zycode/*` on a stream of lines until the client goes away or `cut` is ready.
+async fn serve_lines<S>(
+    stream: S,
+    state: Arc<DaemonState>,
+    conn: ConnectionState,
+    cut: impl Future<Output = ()>,
+) where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     state.attached_clients.fetch_add(1, Ordering::SeqCst);
+    let device = conn.device;
     let (read_half, mut write_half) = tokio::io::split(stream);
     let (out_tx, mut out_rx) = mpsc::channel::<String>(OUT_QUEUE_FRAMES);
 
@@ -297,29 +337,43 @@ where
         }
     });
 
-    let conn = Arc::new(Mutex::new(ConnectionState::new(false)));
+    let conn = Arc::new(Mutex::new(conn));
     let changes = forward_sessions_changed(&state, &conn, &out_tx);
     let places = Places::new();
     let mut reader = BufReader::new(read_half);
-    loop {
-        let max_bytes = if conn.lock().await.authenticated {
-            MAX_AUTH_LINE_BYTES
-        } else {
-            MAX_PRE_AUTH_LINE_BYTES
-        };
-        let line = match read_bounded_line(&mut reader, max_bytes).await {
-            Ok(Some(line)) => line,
-            Ok(None) => break,
-            Err(LineReadError::TooLong | LineReadError::InvalidUtf8 | LineReadError::Io) => {
+    let serve = async {
+        loop {
+            let max_bytes = if conn.lock().await.authenticated {
+                MAX_AUTH_LINE_BYTES
+            } else {
+                MAX_PRE_AUTH_LINE_BYTES
+            };
+            let line = match read_bounded_line(&mut reader, max_bytes).await {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(LineReadError::TooLong | LineReadError::InvalidUtf8 | LineReadError::Io) => {
+                    break;
+                }
+            };
+            if line.trim().is_empty() {
+                continue;
+            }
+            if !handle_incoming_frame(line, &state, &conn, &places, &out_tx).await {
                 break;
             }
-        };
-        if line.trim().is_empty() {
-            continue;
         }
-        if !handle_incoming_frame(line, &state, &conn, &places, &out_tx).await {
-            break;
-        }
+    };
+    tokio::select! {
+        // The cut comes first: no request that waits in the socket runs after it.
+        biased;
+        () = cut => {}
+        () = serve => {}
+    }
+    if device {
+        // Close the socket now: after a revocation, and after a frame that did not decrypt. The
+        // writer alone would go on while a request of the device runs (a turn can wait for hours),
+        // or while the device does not read.
+        writer_task.abort();
     }
 
     changes.abort();
@@ -578,7 +632,8 @@ async fn handle_handshake(
             );
         }
     };
-    if !constant_time_token_eq(req.token.trim(), &state.token) {
+    let device = conn.lock().await.device;
+    if !device && !constant_time_token_eq(req.token.trim(), &state.token) {
         return RpcResponse::err(id, RpcError::unauthorized("invalid daemon token"));
     }
     let remote = match req.client_scope.as_deref() {
@@ -662,6 +717,22 @@ async fn dispatch_authenticated(
                 daemon_epoch: state.daemon_epoch.clone(),
             };
             Ok(serde_json::to_value(resp).unwrap())
+        }
+
+        methods::REMOTE_PAIR_START => {
+            let made = state.with_remote(RemoteAccess::start_pairing).await?;
+            Ok(serde_json::to_value(made).unwrap())
+        }
+
+        methods::REMOTE_DEVICES => {
+            let devices = state.with_remote(RemoteAccess::devices).await?;
+            Ok(serde_json::to_value(RemoteDevicesResponse { devices }).unwrap())
+        }
+
+        methods::REMOTE_REVOKE => {
+            let parsed: RevokeDeviceRequest = parse_params(req.params)?;
+            let revoked = state.with_remote(move |r| r.revoke(&parsed.id)).await?;
+            Ok(serde_json::to_value(RevokeDeviceResponse { revoked }).unwrap())
         }
 
         methods::DAEMON_ATTACH => {

@@ -185,6 +185,17 @@ pub fn daemon_token_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("daemon.token")
 }
 
+/// `<home>/daemon/remote.key`: the daemon's private key for paired devices. Every device knows the
+/// daemon by it: with another key, all of them must pair again.
+pub fn remote_key_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("remote.key")
+}
+
+/// `<home>/daemon/devices.json`: the paired devices.
+pub fn remote_devices_path(home: &Path) -> PathBuf {
+    daemon_dir(home).join("devices.json")
+}
+
 /// `<home>/daemon/ahp.token`: the token of the AHP endpoint. It is separate from
 /// `daemon.token` so that the user can rotate it without breaking the desktop app. It gives
 /// full control of the agent all the same (trust prompts, sessions, permission answers), so
