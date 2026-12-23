@@ -894,9 +894,12 @@ def test_network_and_install_commands_ask(world, command, rule_id) -> None:
         "pdd-kit tool verus knowledge src/a.py",
         "pdd-kit tool progress show --format checklist",
         "echo pdd-kit tool verus install",
+        # It downloads the sources (about 46 MB), but the owner decided on 2026-12-23 that it
+        # needs no question (D3c of the P1a PDD Kit design).
+        "pdd-kit tool verus source",
     ],
 )
-def test_pdd_kit_commands_that_download_nothing_have_no_network_floor(world, command) -> None:
+def test_other_pdd_kit_commands_have_no_network_floor(world, command) -> None:
     decision = run_bash(world, command)
     assert decision.reason is not Reason.NETWORK, (command, decision)
 
