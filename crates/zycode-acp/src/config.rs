@@ -136,6 +136,9 @@ pub struct AgentConfig {
     pub skills_dirs: Vec<String>,
     /// `[skills] include_builtin`.
     pub include_builtin_skills: bool,
+    /// `[skills] disabled`: names of skills that the session leaves out, whatever folder
+    /// they come from (`config.py` `disabled_skills`).
+    pub disabled_skills: Vec<String>,
     /// `[prompt]`.
     pub no_context_files: bool,
     pub custom_system_prompt: Option<String>,
@@ -1386,6 +1389,18 @@ pub fn load_config(home: &Path) -> AgentConfig {
             true
         }
     };
+    // `disabled`: a list of names; an empty or false value is no list, any other value is
+    // ignored with a note (`skills.get("disabled") or []` in `config.py`).
+    let disabled_skills = match skills.get("disabled") {
+        Some(Toml::Array(_)) => string_list(skills.get("disabled"), true),
+        Some(value) if truthy(value) => {
+            notes.push(
+                "disabled in [skills] must be a list of skill names, and it is ignored.".into(),
+            );
+            Vec::new()
+        }
+        _ => Vec::new(),
+    };
     let default_project_trust = extensions
         .get("default_project_trust")
         .and_then(Toml::as_str)
@@ -1424,6 +1439,7 @@ pub fn load_config(home: &Path) -> AgentConfig {
         auto_compact_window,
         skills_dirs,
         include_builtin_skills,
+        disabled_skills,
         no_context_files: as_bool(prompt.get("no_context_files"), false),
         custom_system_prompt: optional_str(prompt.get("custom_system_prompt")),
         custom_system_prompt_file: optional_str(prompt.get("custom_system_prompt_file")),

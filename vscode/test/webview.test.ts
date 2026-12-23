@@ -345,6 +345,31 @@ describe.skipIf(!chrome || !built)("webview in headless Chrome", () => {
     });
   });
 
+  it("keeps the nodes of finished blocks while an answer streams, and builds only the tail again", () => {
+    const out = run(`${state}
+      state({});
+      const body = () => document.querySelector(".msg.agent .body");
+      host({ type: "agentText", messageId: "a", text: "One.\\n\\nTwo.\\n\\nThree." });
+      const firstP = body().querySelector("p");
+      setTimeout(() => {
+        host({ type: "agentText", messageId: "a", text: "\\n\\n\\\`\\\`\\\`\\ncode" });
+        setTimeout(() => {
+          host({ type: "agentText", messageId: "a", text: "\\n\\\`\\\`\\\`\\n\\nFour." });
+          setTimeout(() => {
+            const ps = [...body().querySelectorAll(":scope > p")].map((p) => p.textContent);
+            document.getElementById("result").textContent = JSON.stringify({
+              ok: true,
+              sameFirst: body().querySelector("p") === firstP,
+              ps,
+              code: body().querySelector("pre.code code").textContent,
+              children: body().childNodes.length,
+            });
+          }, 300);
+        }, 300);
+      }, 300);`);
+    expect(out).toMatchObject({ ok: true, sameFirst: true, ps: ["One.", "Two.", "Three.", "Four."], code: "code", children: 5 });
+  });
+
   it("does not draw an old answer after the chat was reset, and draws the new one at once", () => {
     const out = run(`${state}
       state({});

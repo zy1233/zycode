@@ -350,6 +350,10 @@ pub fn load_session_skills(cwd: &Path, config: &AgentConfig, trusted: bool) -> V
     for skill in load_skills(&paths).skills {
         by_name.insert(skill.name.clone(), skill);
     }
+    // `[skills] disabled` drops a skill after the merge, as `factory.py` does.
+    for name in &config.disabled_skills {
+        by_name.remove(name);
+    }
     by_name.into_values().collect()
 }
 
@@ -803,6 +807,60 @@ mod tests {
         );
         let config = crate::config::load_config(home.path());
         assert!(load_session_skills(project.path(), &config, false).is_empty());
+    }
+
+    #[test]
+    fn disabled_skills_are_left_out_whatever_folder_they_come_from() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        for name in ["keep", "drop"] {
+            write(
+                home.path(),
+                &format!("mine/{name}/SKILL.md"),
+                &format!("---\nname: {name}\ndescription: {name}\n---\nBody\n"),
+            );
+        }
+        let mine = posix_path(&home.path().join("mine"));
+        let names = |toml: &str| {
+            write(home.path(), "agent.toml", toml);
+            let config = crate::config::load_config(home.path());
+            let skills = load_session_skills(project.path(), &config, false);
+            (
+                skills.into_iter().map(|s| s.name).collect::<Vec<_>>(),
+                config.notes.clone(),
+            )
+        };
+
+        // A configured skill and a built-in one; names are trimmed; an unknown name is no error.
+        let (got, notes) = names(&format!(
+            "[skills]\npaths = [\"{mine}\"]\ndisabled = [\" drop \", \"correction-to-check\", \"none\"]\n"
+        ));
+        assert_eq!(got, ["keep"]);
+        assert!(notes.iter().all(|n| !n.contains("disabled in [skills]")));
+
+        // An empty list, or a false value, leaves every skill in, with no note.
+        for value in ["[]", "false", "\"\""] {
+            let (got, notes) = names(&format!(
+                "[skills]\npaths = [\"{mine}\"]\ndisabled = {value}\n"
+            ));
+            assert_eq!(got, ["correction-to-check", "drop", "keep"], "{value}");
+            assert!(
+                notes.iter().all(|n| !n.contains("disabled in [skills]")),
+                "{value}"
+            );
+        }
+
+        // Any other value is ignored with a note (`config.py`).
+        let (got, notes) = names(&format!(
+            "[skills]\npaths = [\"{mine}\"]\ndisabled = \"drop\"\n"
+        ));
+        assert_eq!(got, ["correction-to-check", "drop", "keep"]);
+        assert!(
+            notes
+                .iter()
+                .any(|n| n
+                    == "disabled in [skills] must be a list of skill names, and it is ignored.")
+        );
     }
 
     #[test]
