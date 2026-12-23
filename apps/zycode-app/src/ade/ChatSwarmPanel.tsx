@@ -7,6 +7,7 @@ import { Button, Input, TextView } from "nsh/base";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
+import { AppTooltip } from "./tooltip";
 import {
   buildActorTranscript,
   buildSwarmFeed,
@@ -147,37 +148,35 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
           {displayRun()?.status === "running" ? (
             <Button
               testID="chat-swarm-stop-btn"
+              accessibilityLabel={t("swarm.toolbar.stop")}
+              tooltip={<AppTooltip label={t("swarm.toolbar.stop")} placement="bottom" />}
               onPress={() => {
                 const cur = displayRun();
                 if (cur) void store.cancelTurnForSession(cur.sessionId);
               }}
-              class="min-h-6 flex-row items-center justify-center gap-1 rounded-md bg-destructive px-2 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="min-h-6 min-w-6 items-center justify-center rounded-md bg-destructive px-1.5 py-0.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <AppIcon name="square" size={10} class="tint-destructive-foreground" />
-              <Text class="text-xs font-semibold text-destructive-foreground">
-                {t("swarm.toolbar.stop")}
-              </Text>
+              <AppIcon name="square" size={11} class="tint-destructive-foreground" />
             </Button>
           ) : null}
           <Button
             testID="chat-swarm-expand-btn"
             accessibilityLabel={t("chat.swarmPanel.fullBoard")}
+            tooltip={<AppTooltip label={t("chat.swarmPanel.fullBoard")} placement="bottom" />}
             onPress={() => {
               const cur = displayRun();
               store.openSwarmBoard(cur?.sessionId, cur?.toolCallId);
             }}
-            class="min-h-6 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-6 min-w-6 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="maximize-2" size={11} class="tint-foreground" />
-            <Text class="text-xs font-medium text-foreground">
-              {t("chat.swarmPanel.fullBoard")}
-            </Text>
+            <AppIcon name="maximize-2" size={12} class="tint-foreground" />
           </Button>
           <Button
             testID="chat-swarm-close-btn"
             accessibilityLabel={t("chat.swarmPanel.closeA11y")}
+            tooltip={<AppTooltip label={t("chat.swarmPanel.closeA11y")} placement="bottom" />}
             onPress={() => store.chatSwarmPanelOpen.set(false)}
-            class="min-h-6 flex-row items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="min-h-6 min-w-6 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-0.5 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <AppIcon name="x" size={12} class="tint-foreground" />
           </Button>
@@ -210,6 +209,8 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
             ) : (
               <View class="gap-2 min-w-0">
                 <Input
+                  autoCapitalize="none"
+                  autoCorrect={false}
                   testID="chat-swarm-launch-input"
                   accessibilityLabel={t("swarm.launcher.inputA11y")}
                   value={draft()}
@@ -219,27 +220,26 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
                   onSubmit={() => submitJob()}
                   class="rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground focus:border-ring"
                 />
-                <View class="flex-row gap-2">
-                  <Button
-                    testID="chat-swarm-launch-btn"
-                    disabled={!canLaunch()}
-                    onPress={submitJob}
-                    class="flex-1 min-h-7 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1 hover:opacity-90 disabled:opacity-50"
-                  >
-                    <AppIcon name="send" size={11} class="tint-primary-foreground" />
-                    <Text class="text-xs font-semibold text-primary-foreground">
-                      {t("swarm.launcher.launchBtn")}
-                    </Text>
-                  </Button>
+                <View class="flex-row items-center justify-end gap-2">
                   <Button
                     testID="chat-swarm-mode-on-btn"
                     disabled={activeBusy()}
                     onPress={() => void store.sendSwarmMode(true)}
-                    class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-lg border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent disabled:opacity-50"
+                    class="flex-1 min-h-7 flex-row items-center justify-center gap-1 rounded-lg border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent disabled:opacity-50"
                   >
                     <Text class="text-xs font-medium text-foreground">
                       {t("swarm.launcher.modeOnBtn")}
                     </Text>
+                  </Button>
+                  <Button
+                    testID="chat-swarm-launch-btn"
+                    accessibilityLabel={t("swarm.launcher.launchBtn")}
+                    tooltip={<AppTooltip label={t("swarm.launcher.launchBtn")} />}
+                    disabled={!canLaunch()}
+                    onPress={submitJob}
+                    class="shrink-0 min-h-7 min-w-8 items-center justify-center rounded-lg bg-primary px-2 py-1 hover:opacity-90 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <AppIcon name="send" size={12} class="tint-primary-foreground" />
                   </Button>
                 </View>
               </View>

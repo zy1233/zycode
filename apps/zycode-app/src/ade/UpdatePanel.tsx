@@ -5,6 +5,7 @@ import { signal, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon, type IconName } from "./icons";
+import { AppTooltip } from "./tooltip";
 import type { Updater } from "./updater";
 
 const PRIMARY_BTN =
@@ -182,7 +183,15 @@ function UpdateActions(props: { updater: Updater; idPrefix: string; withLater: b
         updater.phase() === "ready" ||
         updater.phase() === "busy" ||
         updater.phase() === "error") ? (
-        <ActionButton testID={id("later-btn")} label={t("common.later")} icon="clock" onPress={() => updater.later()} />
+        <Button
+          testID={id("later-btn")}
+          accessibilityLabel={t("common.later")}
+          tooltip={<AppTooltip label={t("common.later")} placement="bottom" />}
+          onPress={() => updater.later()}
+          class="min-h-7 min-w-7 items-center justify-center rounded-lg border border-border bg-background px-1.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <AppIcon name="clock" size={12} class="tint-foreground" />
+        </Button>
       ) : null}
     </View>
   );

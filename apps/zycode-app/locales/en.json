@@ -147,7 +147,9 @@
     "setupModelBtn": "Setup Model",
     "commandsBtn": "Commands",
     "openCommandPalette": "Open Command Palette",
-    "toggleSidebar": "Toggle sidebar"
+    "toggleSidebar": "Toggle sidebar",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar"
   },
   "statusbar": {
     "daemonStatusA11y": "Daemon connection status",

@@ -116,6 +116,13 @@ export function createAdeStore() {
   const commandPaletteComposing = signal(false);
   const activeMenu = signal<string | null>(null);
   const btwComposing = signal(false);
+  const SIDEBAR_COLLAPSED_KEY = "zycode.sidebarCollapsed";
+  const SIDEBAR_WIDTH_KEY = "zycode.sidebarWidth";
+  const DEFAULT_SIDEBAR_WIDTH = 260;
+  const MIN_SIDEBAR_WIDTH = 200;
+  const MAX_SIDEBAR_WIDTH = 420;
+  const sidebarCollapsed = signal(false);
+  const sidebarWidth = signal(DEFAULT_SIDEBAR_WIDTH);
   const connected = signal(false);
   const connecting = signal(false);
   const connectionError = signal<string | null>(null);
@@ -2026,6 +2033,43 @@ export function createAdeStore() {
     })
     .catch(() => {});
 
+  const setSidebarCollapsed = (collapsed: boolean) => {
+    sidebarCollapsed.set(collapsed);
+    void Storage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "true" : "false").catch(() => {});
+  };
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed(!sidebarCollapsed());
+  };
+
+  const setSidebarWidth = (width: number) => {
+    const clamped = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(width)));
+    sidebarWidth.set(clamped);
+    void Storage.setItem(SIDEBAR_WIDTH_KEY, String(clamped)).catch(() => {});
+  };
+
+  void Storage.getItem(SIDEBAR_COLLAPSED_KEY)
+    .then((saved) => {
+      if (saved === "true") {
+        sidebarCollapsed.set(true);
+      } else if (saved === "false") {
+        sidebarCollapsed.set(false);
+      }
+    })
+    .catch(() => {});
+
+  void Storage.getItem(SIDEBAR_WIDTH_KEY)
+    .then((saved) => {
+      if (!saved) return;
+      const parsed = Number(saved);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        sidebarWidth.set(
+          Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(parsed))),
+        );
+      }
+    })
+    .catch(() => {});
+
   refreshEnvInfo();
 
   return {
@@ -2034,6 +2078,11 @@ export function createAdeStore() {
     commandPaletteComposing,
     activeMenu,
     btwComposing,
+    sidebarCollapsed,
+    sidebarWidth,
+    setSidebarCollapsed,
+    toggleSidebar,
+    setSidebarWidth,
     connected,
     connecting,
     connectionError,

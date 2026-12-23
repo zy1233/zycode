@@ -7,6 +7,7 @@ import { fencedCodeMarkdown } from "./ChatWorkspace";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
+import { AppTooltip } from "./tooltip";
 import {
   buildActorTranscript,
   buildSwarmFeed,
@@ -111,18 +112,19 @@ function SwarmLauncher(props: {
               </Text>
               <Button
                 testID="swarm-new-session-btn"
+                accessibilityLabel={t("swarm.launcher.newSessionBtn")}
+                tooltip={<AppTooltip label={t("swarm.launcher.newSessionBtn")} />}
                 onPress={() => void store.createSession()}
-                class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-card px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <AppIcon name="plus" size={12} class="tint-foreground" />
-                <Text class="text-xs font-medium text-foreground">
-                  {t("swarm.launcher.newSessionBtn")}
-                </Text>
               </Button>
             </View>
           ) : null}
           <View class="flex-row flex-wrap items-center gap-2 min-w-0">
             <Input
+              autoCapitalize="none"
+              autoCorrect={false}
               testID="swarm-launch-input"
               accessibilityLabel={t("swarm.launcher.inputA11y")}
               value={props.draft()}
@@ -134,25 +136,23 @@ function SwarmLauncher(props: {
             />
             <Button
               testID="swarm-launch-btn"
+              accessibilityLabel={t("swarm.launcher.launchBtn")}
+              tooltip={<AppTooltip label={t("swarm.launcher.launchBtn")} />}
               disabled={!canSubmit()}
               onPress={submitJob}
-              class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg bg-primary px-2 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <AppIcon name="send" size={12} class="tint-primary-foreground" />
-              <Text class="text-xs font-semibold text-primary-foreground">
-                {t("swarm.launcher.launchBtn")}
-              </Text>
+              <AppIcon name="send" size={13} class="tint-primary-foreground" />
             </Button>
             <Button
               testID="swarm-mode-on-btn"
+              accessibilityLabel={t("swarm.launcher.modeOnBtn")}
+              tooltip={<AppTooltip label={t("swarm.launcher.modeOnBtn")} />}
               disabled={activeBusy()}
               onPress={enableMode}
-              class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <AppIcon name="users" size={12} class="tint-foreground" />
-              <Text class="text-xs font-medium text-foreground">
-                {t("swarm.launcher.modeOnBtn")}
-              </Text>
+              <AppIcon name="users" size={13} class="tint-foreground" />
             </Button>
           </View>
         </>
@@ -385,11 +385,11 @@ function SwarmInspectorPanel(props: {
         <Button
           testID="swarm-inspector-close-btn"
           accessibilityLabel={t("common.close")}
+          tooltip={<AppTooltip label={t("common.close")} shortcut="escape" placement="bottom" />}
           onPress={props.onClose}
-          class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         >
           <AppIcon name="x" size={12} class="tint-foreground" />
-          <Text class="text-xs font-medium text-foreground">{t("common.close")}</Text>
         </Button>
       </View>
 
@@ -1110,35 +1110,48 @@ export function SwarmBoard(props: { store: AdeStore }) {
                     <View class="shrink-0 flex-row flex-wrap items-center gap-1.5">
                       <Button
                         testID="swarm-new-toggle-btn"
+                        accessibilityLabel={
+                          launcherOpen() ? t("common.close") : t("swarm.toolbar.newSwarm")
+                        }
+                        tooltip={
+                          <AppTooltip
+                            label={
+                              launcherOpen() ? t("common.close") : t("swarm.toolbar.newSwarm")
+                            }
+                            placement="bottom"
+                          />
+                        }
                         onPress={() => launcherOpen.update((v) => !v)}
-                        class="min-h-7 flex-row items-center justify-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        class="min-h-7 min-w-7 items-center justify-center rounded-lg border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <AppIcon
                           name={launcherOpen() ? "x" : "plus"}
-                          size={12}
+                          size={13}
                           class="tint-foreground"
                         />
-                        <Text class="text-xs font-medium text-foreground">
-                          {t("swarm.toolbar.newSwarm")}
-                        </Text>
                       </Button>
                       {activeRun()?.status === "running" ? (
                         <Button
                           testID="swarm-stop-btn"
+                          accessibilityLabel={t("swarm.toolbar.stop")}
+                          tooltip={
+                            <AppTooltip label={t("swarm.toolbar.stop")} placement="bottom" />
+                          }
                           onPress={() => {
                             const cur = activeRun();
                             if (cur) void store.cancelTurnForSession(cur.sessionId);
                           }}
-                          class="min-h-7 flex-row items-center justify-center gap-1 rounded-lg bg-destructive px-2.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          class="min-h-7 min-w-7 items-center justify-center rounded-lg bg-destructive px-1.5 py-1 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                         >
-                          <AppIcon name="square" size={11} class="tint-destructive-foreground" />
-                          <Text class="text-xs font-semibold text-destructive-foreground">
-                            {t("swarm.toolbar.stop")}
-                          </Text>
+                          <AppIcon name="square" size={12} class="tint-destructive-foreground" />
                         </Button>
                       ) : null}
                       <Button
                         testID="swarm-open-chat-btn"
+                        accessibilityLabel={t("swarm.toolbar.openChat")}
+                        tooltip={
+                          <AppTooltip label={t("swarm.toolbar.openChat")} placement="bottom" />
+                        }
                         onPress={() => {
                           const cur = activeRun();
                           if (cur) {
@@ -1146,12 +1159,9 @@ export function SwarmBoard(props: { store: AdeStore }) {
                           }
                           store.activeTab.set("chat");
                         }}
-                        class="min-h-7 flex-row items-center justify-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        class="min-h-7 min-w-7 items-center justify-center rounded-lg border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <AppIcon name="external-link" size={12} class="tint-foreground" />
-                        <Text class="text-xs font-medium text-foreground">
-                          {t("swarm.toolbar.openChat")}
-                        </Text>
+                        <AppIcon name="external-link" size={13} class="tint-foreground" />
                       </Button>
                     </View>
                   </View>

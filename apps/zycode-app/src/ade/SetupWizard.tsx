@@ -3,6 +3,7 @@ import { AlertDialog, Button, Input } from "nsh/base";
 import { t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
+import { AppTooltip } from "./tooltip";
 
 type ProviderId = "openai" | "deepseek" | "anthropic" | "gemini";
 
@@ -93,11 +94,11 @@ export function OnboardingBanner(props: { store: AdeStore }) {
                   <Button
                     testID="banner-dismiss-btn"
                     accessibilityLabel={t("setup.dismissOnboardingA11y")}
+                    tooltip={<AppTooltip label={t("common.dismiss")} />}
                     onPress={() => store.bannerDismissed.set(true)}
-                    class="min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <AppIcon name="x" size={12} class="tint-muted-foreground" />
-                    <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
                   </Button>
                 </View>
               </View>
@@ -125,11 +126,11 @@ export function OnboardingBanner(props: { store: AdeStore }) {
                     <Button
                       testID="banner-dismiss-btn"
                       accessibilityLabel={t("setup.dismissSetupA11y")}
+                      tooltip={<AppTooltip label={t("common.dismiss")} />}
                       onPress={() => store.bannerDismissed.set(true)}
-                      class="min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      class="min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <AppIcon name="x" size={12} class="tint-muted-foreground" />
-                      <Text class="text-xs text-muted-foreground">{t("common.dismiss")}</Text>
                     </Button>
                   ) : null}
                 </View>
@@ -280,15 +281,15 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
           <Button
             testID="setup-close-btn"
             accessibilityLabel={t("setup.skipA11y")}
+            tooltip={<AppTooltip label={t("setup.skipBtn")} />}
             onPress={() => {
               store.setupWizardDismissed.set(true);
               store.setupWizardOpen.set(false);
               props.onClose?.();
             }}
-            class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AppIcon name="x" size={12} class="tint-foreground" />
-            <Text class="text-xs font-medium text-foreground">{t("setup.skipBtn")}</Text>
+            <AppIcon name="x" size={13} class="tint-foreground" />
           </Button>
         </View>
 

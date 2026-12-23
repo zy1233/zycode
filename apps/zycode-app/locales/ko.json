@@ -147,7 +147,9 @@
     "setupModelBtn": "모델 설정",
     "commandsBtn": "명령",
     "openCommandPalette": "명령 팔레트 열기",
-    "toggleSidebar": "사이드바 전환"
+    "toggleSidebar": "사이드바 전환",
+    "collapseSidebar": "사이드바 접기",
+    "expandSidebar": "사이드바 펼치기"
   },
   "statusbar": {
     "daemonStatusA11y": "데몬 연결 상태",

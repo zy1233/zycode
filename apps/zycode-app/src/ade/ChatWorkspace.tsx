@@ -7,6 +7,7 @@ import { AppIcon } from "./icons";
 import { QuestionCard } from "./QuestionCard";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
+import { AppTooltip } from "./tooltip";
 import { checklistMark, fileLines, knownBlocks, tableLines } from "./resultBlocks";
 import { isSwarmToolCall } from "./swarmBoard";
 import { LivePulseDot } from "./swarmUi";
@@ -191,11 +192,11 @@ function ContextCardPanel(props: { state: ContextCardState; onClose: () => void 
         <Button
           testID="context-card-close-btn"
           accessibilityLabel={t("context.closeA11y")}
+          tooltip={<AppTooltip label={t("context.closeA11y")} />}
           onPress={props.onClose}
-          class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         >
           <AppIcon name="x" size={12} class="tint-foreground" />
-          <Text class="text-xs font-medium text-foreground">{t("common.close")}</Text>
         </Button>
       </View>
       {st.loading ? (
@@ -391,37 +392,40 @@ export function ToolCallCard(props: {
           {isSwarmToolCall(tc) && props.onOpenSwarmSidePanel ? (
             <Button
               testID={`${cardId}-open-side`}
+              accessibilityLabel={t("chat.openSwarmSide")}
+              tooltip={<AppTooltip label={t("chat.openSwarmSide")} />}
               onPress={() => props.onOpenSwarmSidePanel?.(tc.tool_call_id)}
-              class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AppIcon name="columns-2" size={12} class="tint-foreground" />
-              <Text class="text-xs font-medium text-foreground">{t("chat.openSwarmSide")}</Text>
             </Button>
           ) : null}
           {isSwarmToolCall(tc) && props.onOpenSwarmBoard ? (
             <Button
               testID={`${cardId}-open-board`}
+              accessibilityLabel={t("chat.openSwarmBoard")}
+              tooltip={<AppTooltip label={t("chat.openSwarmBoard")} />}
               onPress={() => props.onOpenSwarmBoard?.(tc.tool_call_id)}
-              class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-primary/40 bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-primary/40 bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AppIcon name="kanban" size={12} class="tint-primary" />
-              <Text class="text-xs font-medium text-primary">{t("chat.openSwarmBoard")}</Text>
             </Button>
           ) : null}
           {hasDetails ? (
             <Button
               testID={toggleId}
+              accessibilityLabel={expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
+              tooltip={
+                <AppTooltip label={expanded() ? t("chat.toolHide") : t("chat.toolInspect")} />
+              }
               onPress={() => expanded.update((v) => !v)}
-              class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AppIcon
                 name={expanded() ? "chevron-up" : "chevron-down"}
                 size={12}
                 class="tint-muted-foreground"
               />
-              <Text class="text-xs text-muted-foreground">
-                {expanded() ? t("chat.toolHide") : t("chat.toolInspect")}
-              </Text>
             </Button>
           ) : null}
         </View>
@@ -801,6 +805,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   testID="chat-context-btn"
                   role="button"
                   accessibilityLabel={t("chat.contextBtnA11y")}
+                  tooltip={<AppTooltip label={t("chat.contextBtnA11y")} placement="bottom" />}
                   onPress={() => void store.showContext("local")}
                   class="flex-row items-center gap-1 rounded px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -814,35 +819,46 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 <Button
                   testID="chat-compact-btn"
                   accessibilityLabel={t("chat.compactA11y")}
+                  tooltip={<AppTooltip label={t("chat.compactA11y")} placement="bottom" />}
                   onPress={() => void store.compactActiveSession()}
-                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <AppIcon name="minimize-2" size={12} class="tint-foreground" />
-                  <Text class="text-xs font-medium text-foreground">{t("chat.compact")}</Text>
+                  <AppIcon name="minimize-2" size={13} class="tint-foreground" />
                 </Button>
               ) : null}
               {isBusy() ? (
                 <Button
                   testID="chat-cancel-btn"
                   accessibilityLabel={t("chat.cancelA11y")}
+                  tooltip={
+                    <AppTooltip
+                      label={t("chat.cancelA11y")}
+                      shortcut="mod+."
+                      placement="bottom"
+                    />
+                  }
                   onPress={() => void store.cancelActiveTurn()}
-                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 min-w-8 items-center justify-center rounded-lg bg-destructive px-2 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <AppIcon name="square" size={12} class="tint-destructive-foreground" />
-                  <Text class="text-xs font-medium text-destructive-foreground">
-                    {t("chat.cancel")}
-                  </Text>
                 </Button>
               ) : null}
               <Button
                 testID="chat-swarm-toggle-btn"
                 selected={store.chatSwarmPanelOpen()}
                 accessibilityLabel={t("chat.swarmPanel.toggleA11y")}
+                tooltip={
+                  <AppTooltip
+                    label={t("chat.swarmPanel.toggleA11y")}
+                    shortcut="mod+shift+s"
+                    placement="bottom"
+                  />
+                }
                 onPress={() => store.toggleChatSwarmPanel()}
                 class={
                   store.chatSwarmPanelOpen()
-                    ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    ? "min-h-8 min-w-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-2 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "min-h-8 min-w-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
                 <AppIcon
@@ -852,13 +868,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 />
                 {(() => {
                   const run = headerSwarmRun();
-                  if (!run) {
-                    return (
-                      <Text class="text-xs font-medium text-foreground">
-                        {t("chat.swarmPanel.toggleBtn")}
-                      </Text>
-                    );
-                  }
+                  if (!run) return null;
                   return (
                     <View class="flex-row items-center gap-1">
                       <LivePulseDot
@@ -868,10 +878,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                         glyph="●"
                       />
                       <Text class="font-mono text-xs font-semibold text-primary">
-                        {t("chat.swarmPanel.toggleRunning", {
-                          done: run.counts.done,
-                          total: run.counts.total,
-                        })}
+                        {`${run.counts.done}/${run.counts.total}`}
                       </Text>
                     </View>
                   );
@@ -881,6 +888,13 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 testID="btw-toggle-btn"
                 selected={store.btwOpen()}
                 accessibilityLabel={t("chat.btwA11y")}
+                tooltip={
+                  <AppTooltip
+                    label={store.btwOpen() ? t("chat.btwClose") : t("chat.btwOpen")}
+                    shortcut="mod+/"
+                    placement="bottom"
+                  />
+                }
                 onPress={() => {
                   const next = !store.btwOpen();
                   if (next) store.chatSwarmPanelOpen.set(false);
@@ -888,14 +902,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 }}
                 class={
                   store.btwOpen()
-                    ? "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-secondary px-3 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
-                    : "min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    ? "min-h-8 min-w-8 items-center justify-center rounded-lg bg-secondary px-2 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    : "min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 }
               >
                 <AppIcon name="panel-right" size={13} class="tint-foreground" />
-                <Text class="text-xs font-medium text-foreground">
-                  {store.btwOpen() ? t("chat.btwClose") : t("chat.btwOpen")}
-                </Text>
               </Button>
             </View>
           </View>
@@ -1005,11 +1016,11 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             </Text>
             <Button
               accessibilityLabel={t("chat.dismissErrorA11y")}
+              tooltip={<AppTooltip label={t("chat.dismissErrorA11y")} />}
               onPress={() => store.sessionError.set(null)}
-              class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+              class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
             >
               <AppIcon name="x" size={12} class="tint-foreground" />
-              <Text class="text-xs text-foreground">{t("common.dismiss")}</Text>
             </Button>
           </View>
         ) : null}
@@ -1288,17 +1299,26 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       {item().role === "assistant" && firstCode() ? (
                         <Button
                           testID={`chat-copy-code-${item().id}`}
+                          accessibilityLabel={
+                            copiedMsgId() === item().id ? t("chat.copiedCode") : t("chat.copyCode")
+                          }
+                          tooltip={
+                            <AppTooltip
+                              label={
+                                copiedMsgId() === item().id
+                                  ? t("chat.copiedCode")
+                                  : t("chat.copyCode")
+                              }
+                            />
+                          }
                           onPress={() => void copyCode(item().id, firstCode()!)}
-                          class="shrink-0 min-h-6 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                          class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-background px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <AppIcon
                             name={copiedMsgId() === item().id ? "check" : "copy"}
                             size={12}
                             class={copiedMsgId() === item().id ? "tint-ok" : "tint-muted-foreground"}
                           />
-                          <Text class="text-xs text-muted-foreground">
-                            {copiedMsgId() === item().id ? t("chat.copiedCode") : t("chat.copyCode")}
-                          </Text>
                         </Button>
                       ) : null}
                     </View>
@@ -1417,10 +1437,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       {`🖼 ${att.name ?? att.mime_type}`}
                     </Text>
                     <Button
+                      accessibilityLabel={t("common.remove")}
+                      tooltip={<AppTooltip label={t("common.remove")} />}
                       onPress={() =>
                         attachments.update((prev) => prev.filter((_, i) => i !== idx))
                       }
-                      class="shrink-0 items-center justify-center px-1"
+                      class="shrink-0 min-h-5 min-w-5 items-center justify-center rounded px-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <AppIcon name="x" size={12} class="tint-muted-foreground" />
                     </Button>
@@ -1445,13 +1467,12 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 />
                 <Button
                   testID="chat-attach-add-btn"
+                  accessibilityLabel={t("chat.attachBtn")}
+                  tooltip={<AppTooltip label={t("chat.attachBtn")} />}
                   onPress={handleAttachImage}
-                  class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded bg-primary px-2.5 py-1"
+                  class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded bg-primary px-1.5 py-1 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <AppIcon name="plus" size={12} class="tint-primary-foreground" />
-                  <Text class="text-xs font-medium text-primary-foreground">
-                    {t("chat.attachBtn")}
-                  </Text>
                 </Button>
               </View>
             ) : null}
@@ -1486,6 +1507,8 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               <View class="shrink-0 flex-row items-center gap-1.5">
                 <Button
                   testID="chat-attach-toggle-btn"
+                  accessibilityLabel={t("chat.addImageBtn")}
+                  tooltip={<AppTooltip label={t("chat.addImageBtn")} />}
                   onPress={() => {
                     void store.pickImageAttachments().then((res) => {
                       if (!res.available) {
@@ -1502,19 +1525,18 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                       }
                     });
                   }}
-                  class="min-h-7 flex-row items-center justify-center gap-1.5 rounded border border-border bg-background px-2.5 py-1 hover:bg-accent"
+                  class="min-h-7 min-w-7 items-center justify-center rounded border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <AppIcon name="image" size={12} class="tint-foreground" />
-                  <Text class="text-xs text-foreground">{t("chat.addImageBtn")}</Text>
+                  <AppIcon name="image" size={13} class="tint-foreground" />
                 </Button>
                 <Button
                   testID="chat-attach-path-toggle-btn"
                   accessibilityLabel={t("chat.pathToggleA11y")}
+                  tooltip={<AppTooltip label={t("chat.pathToggleA11y")} />}
                   onPress={() => attachOpen.update((v) => !v)}
-                  class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-background px-2 py-1 hover:bg-accent"
+                  class="min-h-7 min-w-7 items-center justify-center rounded border border-border bg-background px-1.5 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <AppIcon name="paperclip" size={12} class="tint-muted-foreground" />
-                  <Text class="text-xs text-muted-foreground">{t("chat.pathBtn")}</Text>
+                  <AppIcon name="paperclip" size={13} class="tint-muted-foreground" />
                 </Button>
               </View>
               <Text
@@ -1530,17 +1552,21 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 testID="chat-send-btn"
                 busy={store.creatingSession()}
                 accessibilityLabel={isBusy() ? t("chat.sendSteerA11y") : t("chat.sendA11y")}
+                tooltip={
+                  <AppTooltip
+                    label={
+                      store.creatingSession()
+                        ? t("chat.sendStarting")
+                        : isBusy()
+                          ? t("chat.sendSteerA11y")
+                          : t("chat.sendA11y")
+                    }
+                  />
+                }
                 onPress={() => handleComposerSubmit(draft())}
-                class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
+                class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg bg-primary px-2 py-1.5 hover:opacity-90 active:opacity-80 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <AppIcon testID="icon-chat-send" name="send" size={13} class="tint-primary-foreground" />
-                <Text class="text-xs font-semibold text-primary-foreground">
-                  {store.creatingSession()
-                    ? t("chat.sendStarting")
-                    : isBusy()
-                      ? t("chat.sendSteer")
-                      : t("chat.send")}
-                </Text>
+                <AppIcon testID="icon-chat-send" name="send" size={14} class="tint-primary-foreground" />
               </Button>
             </View>
           </View>
@@ -1584,15 +1610,21 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                 <Button
                   testID="btw-close-btn"
                   accessibilityLabel={t("chat.btw.closeA11y")}
+                  tooltip={
+                    <AppTooltip
+                      label={t("chat.btw.closeA11y")}
+                      shortcut="escape"
+                      placement="bottom"
+                    />
+                  }
                   onPress={() => {
                     btwComposing.set(false);
                     store.btwComposing.set(false);
                     store.btwOpen.set(false);
                   }}
-                  class="shrink-0 min-h-7 flex-row items-center justify-center gap-1 rounded-md border border-sidebar-border bg-card px-2.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="shrink-0 min-h-7 min-w-7 items-center justify-center rounded-md border border-sidebar-border bg-card px-1.5 py-1 hover:bg-sidebar-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <AppIcon name="x" size={12} class="tint-foreground" />
-                  <Text class="text-xs text-foreground">{t("common.close")}</Text>
                 </Button>
               </View>
 
@@ -1627,43 +1659,43 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               </Scroll>
 
               <View class="border-t border-sidebar-border p-3 gap-2">
-                <Input
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  testID="btw-input"
-                  accessibilityLabel={t("chat.btw.inputA11y")}
-                  value={btwDraft()}
-                  placeholder={t("chat.btw.placeholder")}
-                  onChange={({ value }) => btwDraft.set(value)}
-                  onCompositionChange={({ composing: c }) => {
-                    btwComposing.set(c);
-                    store.btwComposing.set(c);
-                  }}
-                  onSubmit={({ text }) => handleBtwSubmit(text)}
-                  class="rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground focus:border-ring"
-                />
-                <View class="flex-row gap-2">
+                <View class="flex-row items-center gap-1.5">
+                  <Input
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    testID="btw-input"
+                    accessibilityLabel={t("chat.btw.inputA11y")}
+                    value={btwDraft()}
+                    placeholder={t("chat.btw.placeholder")}
+                    onChange={({ value }) => btwDraft.set(value)}
+                    onCompositionChange={({ composing: c }) => {
+                      btwComposing.set(c);
+                      store.btwComposing.set(c);
+                    }}
+                    onSubmit={({ text }) => handleBtwSubmit(text)}
+                    class="flex-1 min-w-0 rounded-lg border border-input bg-card px-2.5 py-2 text-xs text-foreground focus:border-ring"
+                  />
                   <Button
                     testID="btw-send-btn"
                     busy={store.btwBusy()}
+                    accessibilityLabel={store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")}
+                    tooltip={
+                      <AppTooltip label={store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")} />
+                    }
                     onPress={() => handleBtwSubmit(btwDraft())}
-                    class="flex-1 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                    class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg bg-primary px-2 py-1.5 hover:opacity-90 active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <AppIcon name="send" size={12} class="tint-primary-foreground" />
-                    <Text class="text-xs font-semibold text-primary-foreground">
-                      {store.btwBusy() ? t("chat.btw.asking") : t("chat.btw.ask")}
-                    </Text>
+                    <AppIcon name="send" size={13} class="tint-primary-foreground" />
                   </Button>
                   {store.btwBusy() ? (
                     <Button
                       testID="btw-cancel-btn"
+                      accessibilityLabel={t("chat.cancel")}
+                      tooltip={<AppTooltip label={t("chat.cancel")} />}
                       onPress={() => void store.cancelBtw()}
-                      class="shrink-0 min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg bg-destructive px-3 py-1.5 hover:opacity-90"
+                      class="shrink-0 min-h-8 min-w-8 items-center justify-center rounded-lg bg-destructive px-2 py-1.5 hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <AppIcon name="square" size={12} class="tint-destructive-foreground" />
-                      <Text class="text-xs font-semibold text-destructive-foreground">
-                        {t("chat.cancel")}
-                      </Text>
                     </Button>
                   ) : null}
                 </View>

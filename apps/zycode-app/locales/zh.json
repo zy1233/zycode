@@ -147,7 +147,9 @@
     "setupModelBtn": "配置模型",
     "commandsBtn": "命令",
     "openCommandPalette": "打开命令面板",
-    "toggleSidebar": "切换侧边栏"
+    "toggleSidebar": "切换侧边栏",
+    "collapseSidebar": "收起侧边栏",
+    "expandSidebar": "展开侧边栏"
   },
   "statusbar": {
     "daemonStatusA11y": "守护进程连接状态",

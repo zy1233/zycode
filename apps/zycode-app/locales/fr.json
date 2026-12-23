@@ -147,7 +147,9 @@
     "setupModelBtn": "Configurer le modèle",
     "commandsBtn": "Commandes",
     "openCommandPalette": "Ouvrir la palette de commandes",
-    "toggleSidebar": "Afficher/masquer la barre latérale"
+    "toggleSidebar": "Afficher/masquer la barre latérale",
+    "collapseSidebar": "Réduire la barre latérale",
+    "expandSidebar": "Développer la barre latérale"
   },
   "statusbar": {
     "daemonStatusA11y": "État de connexion du démon",

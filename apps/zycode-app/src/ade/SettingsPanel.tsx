@@ -4,6 +4,7 @@ import type { TranslationKey } from "nsh/i18n";
 import { type LocalePref, resolvedLocaleName, t } from "./i18n";
 import { AppIcon, type IconName } from "./icons";
 import type { AdeStore, ColorSchemePref } from "./store";
+import { AppTooltip } from "./tooltip";
 import type { Updater } from "./updater";
 import { UpdateSettingsCard } from "./UpdatePanel";
 import type {
@@ -718,6 +719,8 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                 </Text>
                 <Button
                   testID="settings-reload-config-btn"
+                  accessibilityLabel={t("settings.models.reload")}
+                  tooltip={<AppTooltip label={t("settings.models.reload")} />}
                   disabled={!store.connected()}
                   onPress={() => {
                     primaryTimeoutError.set(null);
@@ -725,10 +728,9 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     void store.refreshFullConfig();
                     store.refreshEnvInfo();
                   }}
-                  class="min-h-7 flex-row items-center justify-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 hover:bg-accent disabled:opacity-50"
+                  class="min-h-7 min-w-7 items-center justify-center rounded-md border border-border bg-background px-1.5 py-1 hover:bg-accent disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <AppIcon name="refresh-cw" size={12} class="tint-foreground" />
-                  <Text class="text-xs text-foreground">{t("settings.models.reload")}</Text>
                 </Button>
               </View>
               <View class="flex-row flex-wrap gap-3">
@@ -859,11 +861,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                       {`${m.provider ?? t("settings.models.inherit")}/${m.id}${m.api_key_env ? ` (${m.api_key_env})` : ""}${m.base_url ? ` · ${m.base_url}` : ""}${m.stream_chunk_timeout_seconds !== undefined && m.stream_chunk_timeout_seconds !== null ? ` · timeout=${m.stream_chunk_timeout_seconds}s` : ""}`}
                     </Text>
                     <Button
+                      accessibilityLabel={t("common.remove")}
+                      tooltip={<AppTooltip label={t("common.remove")} />}
                       onPress={() => void handleRemoveExtraModel(idx)}
-                      class="shrink-0 flex-row items-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                      class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <AppIcon name="trash-2" size={11} class="tint-destructive" />
-                      <Text class="text-xs text-destructive">{t("common.remove")}</Text>
+                      <AppIcon name="trash-2" size={12} class="tint-destructive" />
                     </Button>
                   </View>
                 ))}
@@ -980,11 +983,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     {s.configured ? (
                       <Button
                         testID={`settings-secret-delete-${s.env_name}`}
+                        accessibilityLabel={t("common.delete")}
+                        tooltip={<AppTooltip label={t("common.delete")} />}
                         onPress={() => void store.deleteSecret(s.env_name)}
-                        class="shrink-0 flex-row items-center gap-1 rounded border border-border bg-card px-2 py-0.5 hover:bg-accent"
+                        class="shrink-0 min-h-6 min-w-6 items-center justify-center rounded border border-border bg-card px-1 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <AppIcon name="trash-2" size={11} class="tint-destructive" />
-                        <Text class="text-xs text-destructive">{t("common.delete")}</Text>
+                        <AppIcon name="trash-2" size={12} class="tint-destructive" />
                       </Button>
                     ) : null}
                   </View>
@@ -1081,11 +1085,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
                     </Text>
                   </Button>
                   <Button
+                    accessibilityLabel={t("common.remove")}
+                    tooltip={<AppTooltip label={t("common.remove")} />}
                     onPress={() => void handleRemoveMcp(srv.name)}
-                    class="min-h-7 flex-row items-center justify-center gap-1 rounded border border-border bg-card px-2 py-0.5"
+                    class="min-h-7 min-w-7 items-center justify-center rounded border border-border bg-card px-1.5 py-0.5 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <AppIcon name="trash-2" size={11} class="tint-destructive" />
-                    <Text class="text-xs text-destructive">{t("common.remove")}</Text>
+                    <AppIcon name="trash-2" size={12} class="tint-destructive" />
                   </Button>
                 </View>
               </View>
@@ -1660,13 +1665,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               </Button>
               <Button
                 testID="settings-cu-reset-btn"
+                accessibilityLabel={t("settings.cu.resetBtn")}
+                tooltip={<AppTooltip label={t("settings.cu.resetBtn")} />}
                 onPress={() => syncComputerUseForm(DEFAULT_COMPUTER_USE_CONFIG)}
-                class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <AppIcon name="undo-2" size={12} class="tint-foreground" />
-                <Text class="text-xs font-medium text-foreground">
-                  {t("settings.cu.resetBtn")}
-                </Text>
+                <AppIcon name="undo-2" size={13} class="tint-foreground" />
               </Button>
             </View>
           </View>
@@ -1768,13 +1772,12 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <View class="flex-row flex-wrap gap-2">
                 <Button
                   testID="settings-refresh-status-btn"
+                  accessibilityLabel={t("settings.daemon.refreshStatus")}
+                  tooltip={<AppTooltip label={t("settings.daemon.refreshStatus")} />}
                   onPress={() => void store.refreshDaemonStatus()}
-                  class="min-h-8 flex-row items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="min-h-8 min-w-8 items-center justify-center rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <AppIcon name="refresh-cw" size={12} class="tint-foreground" />
-                  <Text class="text-xs font-medium text-foreground">
-                    {t("settings.daemon.refreshStatus")}
-                  </Text>
+                  <AppIcon name="refresh-cw" size={13} class="tint-foreground" />
                 </Button>
                 <Button
                   testID="settings-drain-btn"

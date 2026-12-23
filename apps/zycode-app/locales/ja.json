@@ -147,7 +147,9 @@
     "setupModelBtn": "モデル設定",
     "commandsBtn": "コマンド",
     "openCommandPalette": "コマンドパレットを開く",
-    "toggleSidebar": "サイドバーを切り替え"
+    "toggleSidebar": "サイドバーを切り替え",
+    "collapseSidebar": "サイドバーを折りたたむ",
+    "expandSidebar": "サイドバーを展開"
   },
   "statusbar": {
     "daemonStatusA11y": "デーモン接続状態",

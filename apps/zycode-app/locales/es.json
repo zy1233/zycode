@@ -147,7 +147,9 @@
     "setupModelBtn": "Configurar modelo",
     "commandsBtn": "Comandos",
     "openCommandPalette": "Abrir paleta de comandos",
-    "toggleSidebar": "Alternar barra lateral"
+    "toggleSidebar": "Alternar barra lateral",
+    "collapseSidebar": "Contraer barra lateral",
+    "expandSidebar": "Expandir barra lateral"
   },
   "statusbar": {
     "daemonStatusA11y": "Estado de conexión del demonio",
