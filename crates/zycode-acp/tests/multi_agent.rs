@@ -644,7 +644,8 @@ async fn two_workers_take_two_free_tasks() {
 /// for the model after the provider, and it has only the tools that the sample lists.
 #[tokio::test]
 async fn the_reviewer_sample_of_the_pdd_kit_page_runs_on_the_gateway_model() {
-    let page = include_str!("../../../docs/PDD-KIT.md");
+    // A Windows checkout can have CRLF line ends.
+    let page = include_str!("../../../docs/PDD-KIT.md").replace("\r\n", "\n");
     let sample = page
         .split("```markdown\n")
         .nth(1)
@@ -719,7 +720,8 @@ async fn the_reviewer_sample_of_the_pdd_kit_page_runs_on_the_gateway_model() {
 /// on, the project trusted, the longer time for Auto.
 #[test]
 fn the_agent_toml_of_the_pdd_kit_page_reads_with_no_note() {
-    let page = include_str!("../../../docs/PDD-KIT.md");
+    // A Windows checkout can have CRLF line ends.
+    let page = include_str!("../../../docs/PDD-KIT.md").replace("\r\n", "\n");
     let toml = page
         .split("```toml\n")
         .nth(1)
