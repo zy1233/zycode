@@ -655,6 +655,8 @@ pub struct PlanViewerExtras {
     pub send_hovered: bool,
     pub show_action_buttons: bool,
     pub feedback_active: bool,
+    /// What the approve button does, in the agent's words ("Prove this plan"); `None`: "approve".
+    pub approve_label: Option<String>,
     pub approve_button_area: Option<Rect>,
     pub approve_hovered: bool,
     pub comment_button_area: Option<Rect>,
@@ -1726,13 +1728,18 @@ pub fn render_line_viewer(
         // In approval mode, show `a approve` (or `a approve w/ comments`
         // when inline comments are pending). In casual mode, show `s send`
         // only when comments exist.
+        let approve_label = viewer
+            .plan_ref()
+            .and_then(|p| p.approve_label.clone())
+            .unwrap_or_else(|| "approve".to_owned());
+        let approve_label = if comment_count > 0 {
+            format!("{approve_label} w/ comments")
+        } else {
+            approve_label
+        };
         let (_action_label, action_w, action_spans): (&str, u16, Option<Vec<Span>>) = if is_approval
         {
-            let label = if comment_count > 0 {
-                "approve w/ comments"
-            } else {
-                "approve"
-            };
+            let label = approve_label.as_str();
             let spans = build_shortcut_button('a', label, approve_hovered, theme);
             let w: u16 = spans.iter().map(|s| s.width() as u16).sum();
             (label, w, Some(spans))

@@ -545,10 +545,10 @@ async def test_a_new_session_reports_its_mode_as_a_config_option_and_as_modes(tm
     assert plain.modes.current_mode_id == "ask"
     assert mode_value(auto.config_options) == "auto"
     assert auto.modes.current_mode_id == "auto"
-    assert [mode.id for mode in auto.modes.available_modes] == ["ask", "auto"]
+    assert [mode.id for mode in auto.modes.available_modes] == ["ask", "auto", "plan"]
     (option,) = [o for o in auto.config_options if o.id == "mode"]
     assert option.category == "mode"
-    assert [choice.value for choice in option.options] == ["ask", "auto"]
+    assert [choice.value for choice in option.options] == ["ask", "auto", "plan"]
 
 
 async def test_set_config_option_changes_the_mode_and_the_answer_says_so(tmp_path):
@@ -609,7 +609,7 @@ async def test_set_mode_changes_the_mode_for_a_client_that_reads_modes(tmp_path)
     assert marker.exists()
 
 
-@pytest.mark.parametrize("mode_id", ["always-approve", "plan", "", "AUTO"])
+@pytest.mark.parametrize("mode_id", ["always-approve", "PLAN", "", "AUTO"])
 async def test_a_mode_that_a_client_cannot_choose_is_refused_as_invalid_params(tmp_path, mode_id):
     home, project = mode_folders(tmp_path)
     client = ToolClient(cancelled)

@@ -2,31 +2,31 @@
 //!
 //! The pager came with several ways to choose how tool calls are approved, all of them implemented
 //! by the Rust runtime it used to embed: Normal (ask), Plan, Auto, Always-Approve, the settings
-//! page's "Default" (a second spelling of ask) and the six `--permission-mode` values. The agent
-//! now behind it is the Python one (`pi_agent_cli`). It asks (`ask`), approves everything
-//! (`always-approve`), or runs Auto (`auto`: rules decide which calls are clearly in scope and the
-//! rest asks; it never refuses by itself; design: `docs/specs/2026-11-02-auto-mode-design.md`).
-//! The pager tells it with `pi/yolo_mode_changed` and, at the start of a session, with
-//! `_meta.yoloMode` / `_meta.autoMode`. What the other modes do against the real `zypi` is in the
-//! plan (section 10.11, appendix A, 1.P3) and in `scripts/tui_pty/mode_probe.py`:
+//! page's "Default" (a second spelling of ask) and the six `--permission-mode` values. The agents
+//! now behind it (`pi-rust` and `pi-python`) ask (`ask`), approve everything (`always-approve`),
+//! or run Auto (`auto`: rules decide which calls are clearly in scope and the rest asks; it never
+//! refuses by itself; design: `docs/specs/2026-11-02-auto-mode-design.md`). The pager tells them
+//! with `pi/yolo_mode_changed` and, at the start of a session, with `_meta.yoloMode` /
+//! `_meta.autoMode`.
 //!
-//! - **Plan** restricts nothing. `session/set_mode` rejects `plan` with `invalid_params` on the
-//!   Python side, so the call fails and is only logged, while the UI goes on saying `plan`.
-//! - **Default** is dropped by Python (`default` is not one of the three values it recognises in
+//! - **Plan** is on top of those three: the pager turns it on and off with `session/set_mode`
+//!   (`plan`, `default`), and the agent says with `current_mode_update` that it is on or off. The
+//!   agent refuses edits until the user approves the plan of `submit_plan`; that question opens the
+//!   plan view (`views::plan_approval_view`). `zypi attach` does not offer it yet ([`plan_gate`]).
+//! - **Default** is dropped by the agent (`default` is not one of the three values it recognises in
 //!   `pi/yolo_mode_changed`): after Always-Approve it shows Default and the agent still never asks.
 //!
-//! A mode that is offered and does not work is worse than one that is missing, so these two are
-//! hidden: not on the Shift+Tab ring, not in the settings pickers, not taken by `--permission-mode`,
-//! and a mode saved by an earlier version is shown as Ask. The code behind them is kept, behind the
-//! constants below; flip one when the agent honours the mode (1.P3 (b)) and the mode comes back
-//! with its tests.
+//! A mode that is offered and does not work is worse than one that is missing, so Default is
+//! hidden: not on the Shift+Tab ring, not in the settings pickers, and a mode saved by an earlier
+//! version is shown as Ask. The code behind it is kept, behind the constant below; flip it when the
+//! agent honours the mode and the mode comes back with its tests.
 //!
 //! Auto is offered, but a fresh launch does not start in it: it starts in Ask unless the user chose
 //! Auto (`--permission-mode auto`, or `[ui] permission_mode = "auto"` saved by an earlier pick).
 //! The interactive soft default of the vendored resolver is Auto; [`launch_auto`] does not use it.
 
 /// The agent honours Plan: it handles `session/set_mode` and plan mode restricts its tools.
-pub(crate) const PLAN: bool = false;
+pub(crate) const PLAN: bool = true;
 
 /// The agent honours Auto: it judges each tool call, runs the ones that are clearly in scope and
 /// asks about the rest.
@@ -36,15 +36,20 @@ pub(crate) const AUTO: bool = true;
 /// drops on the floor.
 pub(crate) const DEFAULT: bool = false;
 
-/// The values `--permission-mode` takes: the ones the agent can act on.
+/// Whether this process offers Plan. The daemon does not pass the mode on yet, so a session of
+/// `zypi attach` has no Plan stop.
+pub(crate) fn plan_gate() -> bool {
+    PLAN && !crate::acp::spawn::is_daemon_attach()
+}
+
+/// The values `--permission-mode` takes: the ones the agent can act on at the start.
 ///
 /// `default` means no flag and `bypassPermissions` means `--always-approve`. `acceptEdits` and
 /// `dontAsk` have no counterpart anywhere in the pager or the agent, so they are never accepted.
+/// `plan` is not a permission mode of the agent (Plan is on top of one): Shift+Tab or `/plan`
+/// turns it on.
 pub(crate) fn permission_mode_flag_values() -> Vec<&'static str> {
     let mut values = vec!["default", "bypassPermissions"];
-    if PLAN {
-        values.push("plan");
-    }
     if AUTO {
         values.push("auto");
     }
@@ -71,12 +76,11 @@ pub(crate) fn launch_auto(
 mod tests {
     use super::*;
 
-    /// The shipped agent honours Ask, Always-Approve and Auto. If this fails because a constant was
-    /// flipped on purpose, the mode's own tests, `--permission-mode` and the plan's appendix A
-    /// change with it.
+    /// The shipped agents honour Ask, Always-Approve, Auto and Plan. If this fails because a
+    /// constant was flipped on purpose, the mode's own tests and `--permission-mode` change with it.
     #[test]
-    fn the_python_agent_honours_auto_and_neither_plan_nor_default() {
-        assert!(!PLAN);
+    fn the_agent_honours_auto_and_plan_and_not_default() {
+        assert!(PLAN);
         assert!(AUTO);
         assert!(!DEFAULT);
         assert_eq!(

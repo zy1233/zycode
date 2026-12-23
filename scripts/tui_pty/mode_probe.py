@@ -3,14 +3,15 @@
     mode_probe.py [--zypi PATH] [--python PATH] [--agent python|in-process] [--only N] [--show]
 
 Plan 0.8 / 1.P3; Auto design 2026-11-02, PR 3. The TUI cycles through modes with Shift+Tab
-(Normal, Auto, Always-Approve) and takes ``--always-approve`` and
-``--permission-mode default|auto|bypassPermissions`` on the command line. It used to offer Plan and
-the settings page's Default as well, and two more ``--permission-mode`` values (``acceptEdits``,
+(Normal, Plan, Auto, Always-Approve) and takes ``--always-approve`` and
+``--permission-mode default|auto|bypassPermissions`` on the command line. It used to offer the
+settings page's Default as well, and two more ``--permission-mode`` values (``acceptEdits``,
 ``dontAsk``); the Python agent honours none of them (section 10.11) and 1.P3 (a) hid them (section
-10.13). Auto was hidden too, because the agent treated ``auto`` like ``always-approve``; it has been
-a real mode of the agent since PR #89, and the TUI offers it again. While the session runs the TUI
-tells the agent about a change with a ``pi/yolo_mode_changed`` notification; at the start it puts
-the mode in the ``_meta`` of ``session/new`` (``yoloMode``, ``autoMode``), which the agent reads.
+10.13). Auto and Plan were hidden too, until the agent had them (Auto: PR #89; Plan:
+``docs/specs/2026-12-23-plan-mode.md``). In Plan the ``write`` is refused with no question. While
+the session runs the TUI tells the agent about a change with a ``pi/yolo_mode_changed``
+notification (Plan: ``session/set_mode``); at the start it puts the mode in the ``_meta`` of
+``session/new`` (``yoloMode``, ``autoMode``), which the agent reads.
 This script puts that to the test: for each way of choosing a mode (Shift+Tab, a flag, the choice
 an earlier zypi saved in ``config.toml``) it starts a fresh zypi with ``tests/_tool_agent.py``
 (permission mode ``ask``, its first turn calls ``write``) and records the label the status bar
@@ -46,6 +47,7 @@ from dataclasses import dataclass, field
 import zypi_env as env
 
 SHIFT_TAB = "\x1b[Z"
+TO_AUTO = (SHIFT_TAB,) * 2  # Normal, Plan, Auto
 AGENT = env.AGENT_TESTS / "_tool_agent.py"
 # What the Python agent's question looks like on the screen (its option names are "Allow once" and
 # "Reject", ``pi_agent_cli.permissions.PERMISSION_OPTIONS``).
@@ -54,8 +56,8 @@ QUESTION = re.compile(r"Allow once")
 # always-approve.
 ACCEPTED_PERMISSION_MODES = ("default", "auto", "bypassPermissions")
 # The rest of the six values it used to take. The agent acts on none of them (``acceptEdits`` and
-# ``dontAsk`` name modes that exist nowhere, ``plan`` has no handler), so the flag refuses them
-# instead of ignoring them.
+# ``dontAsk`` name modes that exist nowhere, and Plan is on top of a permission mode: Shift+Tab or
+# ``/plan`` turns it on), so the flag refuses them instead of ignoring them.
 REJECTED_PERMISSION_MODES = ("acceptEdits", "dontAsk", "plan")
 # The choices the settings page's Permission mode picker could list, in its order. "Default" (the
 # agent drops it) is the one it no longer lists.
@@ -87,11 +89,12 @@ SCENARIOS: list[Scenario] = [
     # Nothing chosen: a fresh zypi starts in Normal (ask), not in Auto (decision D5b).
     Scenario("Normal (nothing chosen)"),
     Scenario("--always-approve", flags=("--always-approve",)),
-    # The ring is Normal, Auto, Always-Approve, and round again.
-    Scenario("Shift+Tab x1: Auto", keys=(SHIFT_TAB,)),
-    Scenario("Shift+Tab x2: Always-Approve", keys=(SHIFT_TAB,) * 2),
-    Scenario("Shift+Tab x3: Normal again", keys=(SHIFT_TAB,) * 3),
-    Scenario("Shift+Tab x4: Auto again", keys=(SHIFT_TAB,) * 4),
+    # The ring is Normal, Plan, Auto, Always-Approve, and round again.
+    Scenario("Shift+Tab x1: Plan", keys=(SHIFT_TAB,)),
+    Scenario("Shift+Tab x2: Auto", keys=TO_AUTO),
+    Scenario("Shift+Tab x3: Always-Approve", keys=(SHIFT_TAB,) * 3),
+    Scenario("Shift+Tab x4: Normal again", keys=(SHIFT_TAB,) * 4),
+    Scenario("Shift+Tab x5: Plan again", keys=(SHIFT_TAB,) * 5),
     *(
         Scenario(f"--permission-mode {mode}", flags=("--permission-mode", mode))
         for mode in ACCEPTED_PERMISSION_MODES
@@ -103,18 +106,18 @@ SCENARIOS: list[Scenario] = [
     saved("always-approve"),
     # The same write, outside the working directory: Auto asks about it, as Normal does.
     Scenario("Normal, write outside", outside=True),
-    Scenario("Shift+Tab x1: Auto, write outside", keys=(SHIFT_TAB,), outside=True),
+    Scenario("Shift+Tab x2: Auto, write outside", keys=TO_AUTO, outside=True),
     # A shell command that no rule decides. With the model step on (the default since the model
     # step was merged) the judge cannot answer here, so the call asks; with ``classifier =
     # "rules"`` it asks without a judge. What the user sees must be the same question.
     Scenario(
         "Auto, shell command, the judge cannot answer",
-        keys=(SHIFT_TAB,),
+        keys=TO_AUTO,
         shell=True,
     ),
     Scenario(
         "Auto, shell command, classifier = rules",
-        keys=(SHIFT_TAB,),
+        keys=TO_AUTO,
         shell=True,
         classifier="rules",
     ),

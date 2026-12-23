@@ -276,6 +276,19 @@ describe("chat", () => {
     }
   });
 
+  it("shows the text of a plan on the card, with the names of its options", async () => {
+    const { controller, messages } = setup();
+    await controller.start();
+    const turn = controller.send("tool:plan");
+    await waitFor(() => ofType(messages, "permission").length === 1, "the plan card");
+    const card = ofType(messages, "permission")[0]!;
+    expect(card).toMatchObject({ kind: "tool", title: "Plan ready", summary: "# The plan\n\nWrite a.txt." });
+    expect(card.options.map((o) => o.name)).toEqual(["Start implementing", "Keep planning"]);
+    expect(controller.answerPermission(card.requestId, "approve-plan")).toBe(true);
+    await turn;
+    expect(agentText(messages)).toBe("approve-plan");
+  });
+
   it("shows the built-in workflow of a workflow call by name, and nothing for an MCP tool with a name", async () => {
     for (const [prompt, title, summary] of [
       ["tool:workflow-name", "workflow", 'built-in workflow: deep-research\nargs: {"question":"why?"}'],

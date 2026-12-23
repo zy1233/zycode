@@ -38,16 +38,17 @@ import {
 } from "./mentions.js";
 import {
   ALWAYS_APPROVE,
+  PLAN_MODE,
   type BtwState,
   type BtwTurnView,
   type HostMessage,
   type ImageAttachment,
+  type MenuModeName,
   type ModeState,
   type ModelState,
   type NoticeAction,
   type NoticeLevel,
   type PendingSteerView,
-  type PermissionModeName,
   type PermissionOptionView,
   type PermissionOutcome,
   type PermissionRequestView,
@@ -84,7 +85,7 @@ import {
   writeThinkingLevel,
   type ThinkingRead,
 } from "./thinking.js";
-import { ToolCallStore, summarizeInput } from "./tool-calls.js";
+import { ToolCallStore, submittedPlan, summarizeInput } from "./tool-calls.js";
 import { agentVersionAtLeast, checkAgentIdentity } from "./version.js";
 
 export const TRUST_NOTE =
@@ -818,6 +819,8 @@ export class ChatController {
   }
 
   private async applyPermissionSetting(announce = false): Promise<void> {
+    // A chat that is planning goes on planning: the setting is about the mode under Plan mode.
+    if (this.mode?.current === PLAN_MODE) return;
     const wanted = this.host.settings().permissionMode;
     if (wanted === ALWAYS_APPROVE) await this.enterAlwaysApproveFromSetting();
     else await this.setSessionMode(wanted, announce);
@@ -867,9 +870,9 @@ export class ChatController {
 
   /**
    * Sets the permission mode of the open session. Used for the setting (`ask`, `auto`) and for the
-   * menu of the view (also `always-approve`).
+   * menu of the view (also `plan` and `always-approve`).
    */
-  async applyPermissionMode(mode: PermissionModeName): Promise<void> {
+  async applyPermissionMode(mode: MenuModeName): Promise<void> {
     if (mode === ALWAYS_APPROVE) await this.enterAlwaysApprove();
     else await this.setSessionMode(mode, true);
     this.emit(this.stateMessage());
@@ -904,8 +907,18 @@ export class ChatController {
     }
   }
 
-  /** `ask` or `auto`. Leaving `always-approve` also puts the start mode of the agent back. */
-  private async setSessionMode(wanted: StartModeName, announce: boolean): Promise<void> {
+  /** The agent runs in `always-approve`, also when Plan mode is on top of it. */
+  private baseIsAlwaysApprove(): boolean {
+    const mode = this.mode;
+    // The agent lists `always-approve` only while it is the mode of the session.
+    return (
+      mode?.current === ALWAYS_APPROVE ||
+      (mode?.current === PLAN_MODE && mode.options.some((option) => option.id === ALWAYS_APPROVE))
+    );
+  }
+
+  /** `ask`, `auto` or `plan`. Leaving `always-approve` also puts the start mode of the agent back. */
+  private async setSessionMode(wanted: StartModeName | typeof PLAN_MODE, announce: boolean): Promise<void> {
     const conn = this.conn;
     const sessionId = this.sessionId;
     if (!conn || !sessionId) return;
@@ -922,16 +935,18 @@ export class ChatController {
       } else if (wanted === "auto" && !this.modeNoticeShown) {
         this.modeNoticeShown = true;
         this.pushNotice("warning", "This agent version has no Auto mode.");
+      } else if (wanted === PLAN_MODE) {
+        this.pushNotice("warning", "This agent version has no Plan mode.");
       }
       return;
     }
     if (mode.current === wanted) return;
-    const wasAlwaysApprove = mode.current === ALWAYS_APPROVE;
+    const leavesAlwaysApprove = wanted !== PLAN_MODE && this.baseIsAlwaysApprove();
     try {
       const options = await conn.setConfigOption(sessionId, "mode", wanted);
       if (options.length > 0) this.readConfigOptions(options);
       else this.mode = { ...mode, current: wanted };
-      if (wasAlwaysApprove) {
+      if (leavesAlwaysApprove) {
         // The agent keeps the last mode it was given as the start mode of later sessions.
         await conn.notifyPermissionMode(wanted).catch((error: unknown) => {
           this.host.log.warn(`could not reset the start mode: ${messageOf(error)}`);
@@ -965,6 +980,8 @@ export class ChatController {
       this.pushNotice("warning", `Always approve is not available: ${stillOffered.reason}`);
       return;
     }
+    // The notification changes the mode under Plan mode, so Plan mode is left first.
+    if (this.mode?.current === PLAN_MODE) await this.setSessionMode("ask", false);
     const confirmed = this.waitForMode(ALWAYS_APPROVE, MODE_CONFIRM_MS);
     try {
       await conn.notifyPermissionMode(ALWAYS_APPROVE);
@@ -981,10 +998,18 @@ export class ChatController {
 
   /** Before a new session: a session that starts must not inherit `always-approve` (the setting can turn it on again). */
   private async leaveAlwaysApprove(): Promise<void> {
-    if (this.mode?.current !== ALWAYS_APPROVE) return;
+    if (!this.baseIsAlwaysApprove()) return;
     const setting = this.host.settings().permissionMode;
     // With the setting at always-approve, the next session turns it on again (applyPermissionSetting).
-    await this.setSessionMode(setting === ALWAYS_APPROVE ? "ask" : setting, false);
+    const next = setting === ALWAYS_APPROVE ? "ask" : setting;
+    if (this.mode?.current === PLAN_MODE) {
+      // The chat that is left stays in Plan mode; only the mode under it and the start mode change.
+      await this.conn?.notifyPermissionMode(next).catch((error: unknown) => {
+        this.host.log.warn(`could not reset the start mode: ${messageOf(error)}`);
+      });
+      return;
+    }
+    await this.setSessionMode(next, false);
   }
 
   /** Stops the turn, the process and the connection. */
@@ -2115,6 +2140,10 @@ export class ChatController {
         return { ...base, kind: "trust", title: toolCall.title ?? "loading this project's resources", summary: TRUST_NOTE };
       }
       return { ...base, kind: "tool", title: `Unexpected trust question: ${title}`, summary: "" };
+    }
+    const plan = submittedPlan(toolCall._meta, rawInput);
+    if (plan !== undefined) {
+      return { ...base, kind: "tool", title: toolCall.title ?? title, summary: plan };
     }
     return { ...base, kind: "tool", title, summary: summarizeInput(rawInput, title) };
   }

@@ -26,6 +26,7 @@ import {
   type RankedMention,
 } from "../core/mentions.js";
 import {
+  isMenuMode,
   ALLOWED_IMAGE_MIMES,
   MAX_IMAGES,
   MAX_IMAGE_DATA_CHARS,
@@ -672,8 +673,9 @@ function renderHeader(): void {
     }
     select.value = mode.current;
     select.addEventListener("change", () => {
-      if (select.value === "ask" || select.value === "auto" || select.value === "always-approve") {
-        send({ type: "setMode", value: select.value });
+      const value: unknown = select.value;
+      if (isMenuMode(value)) {
+        send({ type: "setMode", value });
       }
     });
     controls.append(el("label", { class: "mode" }, "Mode ", select));

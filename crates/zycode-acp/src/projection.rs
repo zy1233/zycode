@@ -14,6 +14,7 @@ pub fn tool_kind(name: &str) -> &'static str {
         "edit" | "write" => "edit",
         "bash" | "codemode" => "execute",
         "grep" | "find" | "ls" | "tool_search" => "search",
+        crate::plan::ENTER_NAME | crate::plan::SUBMIT_NAME => "switch_mode",
         _ => "other",
     }
 }
@@ -30,6 +31,9 @@ pub fn tool_title(name: &str, args: &Value) -> String {
     };
     match name {
         "bash" => s("command").map(str::to_string),
+        // Why the model plans first, for the user.
+        crate::plan::ENTER_NAME => s("reason").map(|r| format!("Plan mode: {r}")),
+        crate::plan::SUBMIT_NAME => Some("Plan".to_string()),
         "write" | "edit" | "read" => s("path").map(|p| format!("{name} {p}")),
         "grep" | "find" => match (s("pattern"), s("path")) {
             (Some(pattern), Some(path)) => Some(format!("{name} {pattern} {path}")),
@@ -550,6 +554,11 @@ mod tests {
         assert_eq!(tool_title("grep", &json!({"pattern": "x"})), "grep x");
         assert_eq!(tool_title("ls", &json!({})), "ls .");
         assert_eq!(tool_title("mystery", &json!({})), "mystery");
+        assert_eq!(
+            tool_title("enter_plan", &json!({"reason": "three files change"})),
+            "Plan mode: three files change"
+        );
+        assert_eq!(tool_title("submit_plan", &json!({"plan": "# x"})), "Plan");
         // `swarm`: the first line of the goal, on one line, cut to 80 characters (as Python).
         assert_eq!(
             tool_title(

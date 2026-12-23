@@ -518,11 +518,14 @@ pub(crate) fn execute(
             let tx = backend.clone();
             tasks
                 .spawn(async move {
-                    let req = acp::SetSessionModeRequest::new(session_id, mode_id);
-                    if let Err(e) = tx.set_session_mode(req).await {
-                        tracing::warn!("Failed to set session mode: {e}");
+                    let req = acp::SetSessionModeRequest::new(session_id.clone(), mode_id);
+                    match tx.set_session_mode(req).await {
+                        Ok(_) => TaskResult::CancelComplete,
+                        Err(e) => {
+                            tracing::warn!("Failed to set session mode: {e}");
+                            TaskResult::SetSessionModeFailed { session_id }
+                        }
                     }
-                    TaskResult::CancelComplete
                 });
         }
         Effect::SwitchModel {

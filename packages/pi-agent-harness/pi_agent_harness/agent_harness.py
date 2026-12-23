@@ -2121,6 +2121,15 @@ class AgentHarness:
         self.thinking_level = level
         await self._emit_any(ThinkingLevelUpdateEvent(level=level, previousLevel=previous))
 
+    async def append_custom_entry(self, custom_type: str, data: Any = None) -> None:
+        """Keep *data* in the session file: now, or at the end of the turn when one runs."""
+        if self.phase == "idle":
+            await self.session.append_custom_entry(custom_type, data)
+        else:
+            self.pending_session_writes.append(
+                {"type": "custom_entry", "custom_type": custom_type, "data": data}
+            )
+
     async def set_tools(
         self, tools: list[AgentTool], active_tool_names: list[str] | None = None
     ) -> None:

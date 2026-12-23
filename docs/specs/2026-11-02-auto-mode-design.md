@@ -1,7 +1,7 @@
 # Auto mode for the Python agent: design
 
 > Scope: a real Auto permission mode for `pi_agent_cli`: what it does, how it decides, how it reaches an ACP client, how it is measured, and how it is built in pull requests.
-> Decided: 2026-11-02. The user chose a real Auto mode and **no** real Plan mode (decision 7 of the Rust TUI strip plan, `docs/PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md`). The user then accepted every recommendation of the first draft: section 8 is the table of decisions.
+> Decided: 2026-11-02. The user chose a real Auto mode and **no** real Plan mode (decision 7 of the Rust TUI strip plan, `docs/PLAN/PLAN-RUST-AGENT-RUNTIME-REMOVAL.md`). On 2026-12-23 the user reversed the second part: Plan mode is built, see `docs/specs/2026-12-23-plan-mode.md`. The user then accepted every recommendation of the first draft: section 8 is the table of decisions.
 > Status: **All five pull requests are merged: PR 0 (this record, #80), PR 1a (the rules and the corpus, #81, with the first red-team fixes, #87), PR 1b (the rules, wired into the agent, #89), PR 2 (the model step, #95, with the third review, #98) and PR 3 (the pager offers Auto, #94).** Section 11 says what PR 1b built, where it differs from the text above, and what Auto does not protect. Section 12 says the same for PR 2. Each of the two sections is a snapshot of its pull request: where one says that `zypi` does not offer Auto yet, that was true then, and PR 3 changed it. PR 3 has no section of its own; its record is section 10.44 of `docs/PLAN/archive/PLAN-RUST-AGENT-RUNTIME-REMOVAL-EXECUTION-LOG.md` and pull request #94. The sections above are the design as it was decided; they were not rewritten. On 2026-11-04 (plan round r43) the user decided that the pager keeps the legacy items of decision D5. The move of the pager to the standard channel (section 4.2, "for later") is not planned. Since 2026-11-05 (plan round r44) the two legacy items of section 4.2 are in the register `docs/specs/2026-11-05-acp-extension-registry.md` (items X7 and X8); the cell "not registered today" in the table of section 4.2 is the state of 2026-11-02.
 > Base of the facts: `origin/main` at `6af773f`. Facts that need a later check say so in section 10.
 > Code: `packages/pi-agent-cli/pi_agent_cli/{auto_rules,auto_reasons,auto_classifier,auto_mode,permission_modes,agent,permissions,config,headless}.py`, `scripts/auto_eval.py`, `scripts/auto_mutation_check.py`. PR 3: `tui/crates/codegen/pi-pager/src/app/agent_modes.rs` and `effective_auto_for_launch` in `tui/crates/codegen/pi-shell/src/util/config/permissions.rs`.
@@ -295,7 +295,7 @@ The first plan was to flip `AUTO` only. That is not enough:
 | 4 | Update `scripts/tui_pty/mode_probe.py` (`--permission-mode auto` moves from "rejected" to "accepted"; the Shift+Tab ring has Auto again; picker choices) and the e2e file `python_agent_e2e.rs` (one Auto case) | small to medium | They assert the old state |
 | 5 | Docs: plan appendix A row "模式切换", pi-agent-cli `AGENTS.md` ("What zypi offers"), README "Status", `web/` text if it names the modes | docs | Keep claims equal (root `AGENTS.md`) |
 
-`PLAN` and `DEFAULT` stay `false`. The Plan code stays dormant. (The user's decision: no real Plan. What to do with the dormant Plan code is a separate cleanup question, not part of this design.)
+`PLAN` and `DEFAULT` stay `false`. The Plan code stays dormant. (The user's decision: no real Plan. What to do with the dormant Plan code is a separate cleanup question, not part of this design.) Changed on 2026-12-23: `PLAN` is `true`, see `docs/specs/2026-12-23-plan-mode.md`.
 
 ### 4.4 Other ACP clients
 
@@ -439,7 +439,7 @@ The user decided every item on 2026-11-02 ("all as recommended"). There are no o
 | D7 | Tools that declare nothing (third party, MCP) | Always ASK. The model does not judge them. | Section 2.2, 3.3. |
 | D8 | The old gap in F15 (`fetch_url` can carry data in a URL; `ask` allows it) | Leave it. Rule A0 stays. A separate issue is the place for a fix in both modes. | Section 2.3, 3.6. |
 | D9 | When PR 3 comes | After PR 2. No early rules-only version for users. | Section 9. |
-| D10 | Plan mode | Not wanted. `PLAN` and `DEFAULT` stay `false`. The dormant Plan code is a separate cleanup question. | Section 4.3. |
+| D10 | Plan mode | **Reversed by the user on 2026-12-23: Plan mode is built (`docs/specs/2026-12-23-plan-mode.md`).** The decision of 2026-11-02 was: Not wanted. `PLAN` and `DEFAULT` stay `false`. The dormant Plan code is a separate cleanup question. | Section 4.3. |
 
 ## 9. PR breakdown
 

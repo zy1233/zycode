@@ -2125,23 +2125,21 @@ fn set_plan_mode_idempotency_uses_pending_over_active() {
 
 // ── The modes the agent behind the pager honours (`app::agent_modes`) ────────
 //
-// The fixtures above offer every mode (`test_app` turns all three gates on) so the Plan / Auto /
-// Default tests keep running; the tests below turn the gates off, as a real launch has them
-// (Auto is the exception: a launch offers it, and `app_without_plan` closes its gate to test the
-// ring that has no Auto stop, which is the ring while the Auto gate is closed by configuration).
+// The fixtures above offer every mode (`test_app` turns all three gates on) so the Default tests
+// keep running; the tests below turn gates off: Default as a real launch has it, Plan as
+// `zypi attach` has it, and Auto as it is while its gate is closed by configuration.
 
-/// A freshly built app — what a launch starts from — offers Auto, and neither Plan nor Default.
+/// A freshly built app — what a launch starts from — offers Plan and Auto, and not Default.
 #[test]
-fn a_new_app_offers_auto_and_neither_plan_nor_default() {
+fn a_new_app_offers_plan_and_auto_and_not_default() {
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let app = AppView::new(tx, ModelState::default(), Vec::new());
-    assert!(!app.plan_mode_gate, "Plan hidden");
+    assert!(app.plan_mode_gate, "Plan offered");
     assert!(app.auto_mode_gate, "Auto offered");
     assert!(!app.default_mode_gate, "Default hidden");
 }
 
-/// The test fixture with the Plan and Default gates a launch has (both hidden) and the Auto gate
-/// closed, as it is while `[auto_mode] enabled = false` or the remote kill switch says so.
+/// The test fixture with Plan hidden (`zypi attach`), Default hidden and the Auto gate closed, as it is while `[auto_mode] enabled = false` or the remote kill switch says so.
 fn app_without_plan() -> AppView {
     let mut app = test_app_with_agent();
     app.plan_mode_gate = false;
@@ -2150,7 +2148,7 @@ fn app_without_plan() -> AppView {
     app
 }
 
-/// The test fixture with the gates a launch has: Auto offered, Plan and Default hidden.
+/// The test fixture with the gates of `zypi attach`: Auto offered, Plan and Default hidden.
 fn app_as_launched() -> AppView {
     let mut app = app_without_plan();
     app.auto_mode_gate = crate::app::agent_modes::AUTO;
@@ -2617,4 +2615,32 @@ fn the_plan_nudge_is_off_without_plan() {
     app.plan_mode_gate = true;
     app.apply_contextual_hints(pi_shell::util::config::ResolvedContextualHints::default());
     assert!(app.contextual_hints.plan_mode, "with Plan offered it is on");
+}
+
+/// The agent refused the mode: the pager shows the mode that the agent confirmed last, and says so.
+#[test]
+fn a_refused_plan_is_not_shown_as_on() {
+    let mut app = test_app_with_agent();
+    let id = AgentId(0);
+    app.agents.get_mut(&id).unwrap().session.session_id = Some(acp::SessionId::new("s1"));
+    let effects = dispatch(Action::CycleMode, &mut app);
+    let session_id = effects
+        .iter()
+        .find_map(|e| match e {
+            Effect::SetSessionMode { session_id, .. } => Some(session_id.clone()),
+            _ => None,
+        })
+        .expect("Shift+Tab asks the agent for Plan");
+    assert_eq!(app.agents[&id].plan_mode_pending, Some(true));
+    let result = Action::TaskComplete(TaskResult::SetSessionModeFailed { session_id });
+    dispatch(result, &mut app);
+    let agent = &app.agents[&id];
+    assert_eq!(agent.plan_mode_pending, None);
+    assert!(!agent.in_plan_mode());
+    assert!(
+        agent
+            .toast
+            .as_ref()
+            .is_some_and(|(text, _)| text.contains("Plan mode is off")),
+    );
 }

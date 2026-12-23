@@ -32,8 +32,18 @@ export type Status =
   | "untrusted"
   | "unavailable";
 
-/** The modes of the mode menu, and the values of `zycode.permissionMode`. */
+/** The values of `zycode.permissionMode`. */
 export type PermissionModeName = "ask" | "auto" | "always-approve";
+
+/** Plan mode of the agent: it is on top of a permission mode, and the agent lists it as a mode. */
+export const PLAN_MODE = "plan" as const;
+
+/** The modes of the mode menu. */
+export type MenuModeName = PermissionModeName | typeof PLAN_MODE;
+
+export function isMenuMode(value: unknown): value is MenuModeName {
+  return value === "ask" || value === "auto" || value === "always-approve" || value === PLAN_MODE;
+}
 
 /** The modes that the standard `mode` option sets. `always-approve` goes through `pi/yolo_mode_changed`. */
 export type StartModeName = "ask" | "auto";
@@ -296,7 +306,7 @@ export type WebviewMessage =
   | { type: "questionAnswer"; requestId: string; answers: Record<string, string[]> }
   | { type: "questionSkip"; requestId: string }
   | { type: "showDiff"; toolCallId: string }
-  | { type: "setMode"; value: PermissionModeName }
+  | { type: "setMode"; value: MenuModeName }
   | { type: "setThinking"; value: ThinkingLevel }
   | { type: "setModel"; value: string }
   | { type: "queryMentions"; requestId: number; query: string }
@@ -474,7 +484,7 @@ export function parseWebviewMessage(value: unknown): WebviewMessage | undefined 
       if (!shortString(value.toolCallId, MAX_ID_CHARS)) return undefined;
       return { type: "showDiff", toolCallId: value.toolCallId };
     case "setMode":
-      if (value.value !== "ask" && value.value !== "auto" && value.value !== "always-approve") return undefined;
+      if (!isMenuMode(value.value)) return undefined;
       return { type: "setMode", value: value.value };
     case "setThinking":
       if (

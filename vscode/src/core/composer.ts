@@ -1,6 +1,6 @@
 import { fuzzyScore } from "./mentions.js";
 import { CONTEXT_UNSUPPORTED, parseContextArgument } from "./context-breakdown.js";
-import type { NoticeLevel, StateMessage, Status, WebviewMessage } from "./protocol.js";
+import { isMenuMode, type NoticeLevel, type StateMessage, type Status, type WebviewMessage } from "./protocol.js";
 
 export interface SlashCommandInfo {
   name: string;
@@ -388,8 +388,9 @@ export function resolveClientSlashCommand(
       return { kind: "notice", level: "info", text: `Current permission mode: ${state.mode.current}. Usage: /mode <${available}>` };
     }
     const found = options.find((o) => o.id.toLowerCase() === arg.toLowerCase() || o.name.toLowerCase() === arg.toLowerCase());
-    if (found && (found.id === "ask" || found.id === "auto" || found.id === "always-approve")) {
-      return { kind: "message", message: { type: "setMode", value: found.id } };
+    const id = found?.id;
+    if (isMenuMode(id)) {
+      return { kind: "message", message: { type: "setMode", value: id } };
     }
     return { kind: "notice", level: "warning", text: `Unknown permission mode "${arg}". Available: ${available}.` };
   }

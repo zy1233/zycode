@@ -1,9 +1,8 @@
 //! Plan, yolo, auto, and permission mode transitions and toasts.
 //!
 //! Which of these the user can reach depends on what the agent honours
-//! (`crate::app::agent_modes`): with the Python agent that is Normal and Always-Approve, and
-//! the Plan / Auto / Default paths below stay behind `plan_mode_gate`, `auto_mode_gate` and
-//! `default_mode_gate`.
+//! (`crate::app::agent_modes`): Normal, Plan, Auto and Always-Approve. The Plan / Auto / Default
+//! paths below stay behind `plan_mode_gate`, `auto_mode_gate` and `default_mode_gate`.
 
 use super::ctx::NO_SESSION_NOTICE;
 use super::settings::ui::{refresh_open_settings_modals, save_success_toast};
@@ -18,9 +17,8 @@ use pi_telemetry::session_ctx::log_event;
 /// sets `plan_mode_pending`, refreshes modals, toasts, then emits
 /// `Effect::SetSessionMode`. Shell confirms via `CurrentModeUpdate`.
 ///
-/// No explicit rollback — `SetSessionMode` has no failure surface.
-/// If the ACP transport drops, `plan_mode_pending` stays set until
-/// the next `CurrentModeUpdate` or session restart.
+/// When the agent refuses the mode, [`handle_set_session_mode_failed`] goes back to the mode the
+/// agent confirmed last.
 ///
 /// Idempotent: same value toasts but skips the ACP round-trip.
 ///
@@ -85,6 +83,26 @@ pub(super) fn set_plan_mode(
         session_id,
         mode_id,
     }]
+}
+
+/// The agent did not take the mode of `Effect::SetSessionMode`: show the mode it confirmed last,
+/// and say so. A Plan that is shown and not on would promise a restriction that is not there.
+pub(super) fn handle_set_session_mode_failed(app: &mut AppView, session_id: &acp::SessionId) {
+    let Some(agent) = app
+        .agents
+        .values_mut()
+        .find(|a| a.session.session_id.as_ref() == Some(session_id))
+    else {
+        return;
+    };
+    agent.plan_mode_pending = None;
+    let toast = if agent.plan_mode_active {
+        "\u{26A0} The agent did not change the mode. Plan mode is still on."
+    } else {
+        "\u{26A0} The agent did not change the mode. Plan mode is off."
+    };
+    agent.show_toast(toast);
+    refresh_open_settings_modals(app);
 }
 
 /// Format the `Plan mode` toast. Non-destructive in both directions
@@ -211,7 +229,9 @@ pub(super) fn set_yolo_mode_inner(app: &mut AppView, new: bool) {
     // contract.
     agent.session.yolo_mode = new;
 
-    if new {
+    // In Plan mode the open questions are Plan mode's own, and always-approve does not answer
+    // them: the user does.
+    if new && !agent.in_plan_mode() {
         // YOLO ON: auto-approve all queued permissions. Drain runs
         // even on idempotent re-dispatch. Prefers `AllowOnce`; falls
         // back to `Cancelled` (never `AllowAlways`).
@@ -520,13 +540,13 @@ pub(super) fn active_agent_plan_nudge_state(app: &AppView) -> (bool, bool) {
     }
 }
 
-/// Cycle session mode: Normal → Plan → Always-Approve → Normal.
+/// Cycle session mode: Normal → Plan → Auto → Always-Approve → Normal.
 ///
 /// Uses `plan_mode_pending` (optimistic) when available, falling back to
 /// `plan_mode_active` (confirmed by ACP). This prevents double-sends when
 /// the user presses Shift+Tab faster than the ACP round-trip.
 ///
-/// When the agent does not honour Plan (`plan_mode_gate` off, the case for the Python agent) the
+/// When Plan is not offered (`plan_mode_gate` off, the case for `zypi attach`) the
 /// ring is [`dispatch_cycle_mode_without_plan`] instead.
 fn dispatch_cycle_mode_inner(app: &mut AppView) -> Vec<Effect> {
     if !app.plan_mode_gate {

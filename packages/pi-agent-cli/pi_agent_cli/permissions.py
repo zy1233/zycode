@@ -8,7 +8,7 @@ date: a tool nobody thought of, an extension's say, is asked about until it decl
 ``auto`` mode starts from the same test: a tool that declares itself harmless is never asked
 about. For the other calls the Auto rules decide (``auto_mode``); the calls that they cannot
 allow are put to the user in the same way, with the reason in the title of the question.
-``always-approve`` asks about nothing.
+``always-approve`` asks about nothing. Plan mode (``plan_mode``) answers before all three.
 
 ``workflow`` declares nothing, so starting one is a decision of its own; it fans work out to
 sub-agents that can run ``bash`` / ``edit`` / ``write`` themselves. Their tool calls are
@@ -40,7 +40,7 @@ PERMISSION_OPTIONS = [
 ]
 
 
-def _declares_itself_harmless(annotations: Any) -> bool:
+def declares_itself_harmless(annotations: Any) -> bool:
     """Whether a tool's own hints put it outside the prompt.
 
     Two things qualify: ``readOnlyHint: true``, or ``destructiveHint: false`` together with
@@ -72,7 +72,7 @@ def needs_permission(mode: PermissionMode, annotations: Mapping[str, Any] | None
     """
     if mode == "always-approve":
         return False
-    return not _declares_itself_harmless(annotations)
+    return not declares_itself_harmless(annotations)
 
 
 def _prompt_title(
@@ -80,8 +80,9 @@ def _prompt_title(
     origin: dict[str, Any] | None,
     auto_reason: Reason | None = None,
     target_label: str | None = None,
+    plan_note: str | None = None,
 ) -> str:
-    """The tool name, plus why Auto asks and where a workflow sub-agent's call runs.
+    """The tool name, plus why Auto or Plan mode asks and where a workflow sub-agent's call runs.
 
     The prompt shows the tool's own input, which for a relative path says nothing about
     the directory it lands in, and a workflow script can point a sub-agent anywhere.
@@ -93,6 +94,8 @@ def _prompt_title(
     """
     head = f"{tool_name} — {target_label}" if target_label else tool_name
     notes: list[str] = []
+    if plan_note is not None:
+        notes.append(plan_note)
     if auto_reason is not None:
         notes.append(f"Auto: {sentence(auto_reason)}")
     if origin and origin.get("kind") == "subagent":
@@ -112,15 +115,29 @@ def permission_tool_call(
     origin: dict[str, Any] | None = None,
     auto_reason: Reason | None = None,
     target_label: str | None = None,
+    plan_note: str | None = None,
 ) -> ToolCallUpdate:
     return ToolCallUpdate(
         tool_call_id=tool_call_id,
-        title=_prompt_title(tool_name, origin, auto_reason, target_label=target_label),
+        title=_prompt_title(
+            tool_name, origin, auto_reason, target_label=target_label, plan_note=plan_note
+        ),
         kind=tool_kind(tool_name),  # type: ignore[arg-type]
         status="pending",
         raw_input=raw_input,
         field_meta={TOOL_NAME_META: tool_name},
     )
+
+
+def selected_option(outcome: AllowedOutcome | DeniedOutcome | Any) -> str | None:
+    """The id of the option that the user selected; ``None`` for any other answer."""
+    if isinstance(outcome, Mapping):
+        kind = outcome.get("outcome")
+        option_id = outcome.get("optionId", outcome.get("option_id"))
+    else:
+        kind = getattr(outcome, "outcome", None)
+        option_id = getattr(outcome, "option_id", None)
+    return option_id if kind == "selected" and isinstance(option_id, str) else None
 
 
 def outcome_allows(outcome: AllowedOutcome | DeniedOutcome | Any) -> bool:
@@ -132,13 +149,10 @@ def outcome_allows(outcome: AllowedOutcome | DeniedOutcome | Any) -> bool:
     option id, or has a shape that is not known is no (invariant 9b): an odd answer never
     runs a call.
     """
-    if isinstance(outcome, Mapping):
-        kind = outcome.get("outcome")
-        option_id = outcome.get("optionId", outcome.get("option_id"))
-    else:
-        kind = getattr(outcome, "outcome", None)
-        option_id = getattr(outcome, "option_id", None)
-    if kind != "selected" or not isinstance(option_id, str):
-        return False
-    option_id = option_id.strip().lower()
+    return option_allows(selected_option(outcome))
+
+
+def option_allows(option_id: str | None) -> bool:
+    """:func:`outcome_allows` for the id of the selected option."""
+    option_id = (option_id or "").strip().lower()
     return bool(option_id) and not option_id.startswith("reject")

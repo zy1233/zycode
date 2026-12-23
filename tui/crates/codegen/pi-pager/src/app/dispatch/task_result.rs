@@ -201,6 +201,10 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
             tracing::trace!("Cancel notification sent successfully");
             vec![]
         }
+        TaskResult::SetSessionModeFailed { session_id } => {
+            super::modes::handle_set_session_mode_failed(app, &session_id);
+            vec![]
+        }
         TaskResult::SwitchModelComplete {
             agent_id,
             model_id,
@@ -431,10 +435,8 @@ pub(super) fn dispatch_task_result(result: TaskResult, app: &mut AppView) -> Vec
                 }
                 Err(error) => {
                     agent.active_btw_answer.clear();
-                    agent.btw_state = Some(crate::views::btw_overlay::BtwOverlayState::Error {
-                        question,
-                        error,
-                    });
+                    agent.btw_state =
+                        Some(crate::views::btw_overlay::BtwOverlayState::Error { question, error });
                     agent.btw_focused = false;
                 }
             }
