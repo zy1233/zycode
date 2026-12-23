@@ -192,6 +192,28 @@
         }
     }
 
+    /// The mode of a session on another computer is the one that the other computer says. What it
+    /// asks is for the user, whatever mode zypi shows: a yes from zypi would go around the rule
+    /// of that computer that no remote client uses always-approve.
+    #[test]
+    fn always_approve_does_not_answer_for_another_computer() {
+        let mut app = make_app_with_agent("sess-1");
+        app.yolo_answers = false;
+        app.agents.get_mut(&AgentId(0)).unwrap().session.yolo_mode = true;
+        let (msg, mut rx) = make_permission_message("sess-1");
+        assert!(handle(msg, &mut app));
+        assert_eq!(app.agents[&AgentId(0)].permission_queue.len(), 1);
+        // Turning it on does not answer the open question either.
+        crate::app::dispatch::dispatch(
+            crate::app::actions::Action::SetPermissionMode(
+                crate::app::actions::PermissionModeKind::AlwaysApprove,
+            ),
+            &mut app,
+        );
+        assert_eq!(app.agents[&AgentId(0)].permission_queue.len(), 1);
+        assert!(rx.try_recv().is_err(), "nobody answered");
+    }
+
     /// Always-approve does not answer what the agent asks in Plan mode: turning it on does not
     /// answer the open question either.
     #[test]

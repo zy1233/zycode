@@ -129,7 +129,41 @@ sequenceDiagram
 
 daemon 拒绝设备时，先发原因，然后读完设备正在发的内容，再关闭。原因：带着没有读的数据关闭 TCP 连接会产生 RST，设备的系统可能因此丢掉那条原因。
 
-**没有做**：网络断开、但是没有关闭消息时，设备要等系统的超时才知道。TCP keepalive 只在没有数据等待确认时有用。C3 做断线重连时处理。
+**网络断开、但是没有关闭消息时**，设备自己检查（C3）。15 秒没有收到任何内容，它就发一个 `zycode/daemon/status`。10 秒内没有收到任何内容，它就关闭连接。所以设备最多在 25 秒后知道网络断开了。原因：TCP keepalive 只在没有数据等待确认时有用，系统的超时要很多分钟。关闭时，设备丢掉没有发出的内容（`SO_LINGER` 是 0）：否则一条旧的请求会在网络恢复后才到，但是用户已经知道它失败了。本机连接没有这个检查。
+
+### `zypi attach --remote`
+
+**状态**：代码已写好（C3，分支 `claude/phase4-c2`，未合并）。
+
+| 命令 | 作用 |
+|---|---|
+| `zypi attach --pair <链接>` | 配对，然后连接那台电脑。以后用下一行的命令：链接只能用一次 |
+| `zypi attach --remote <电脑名> [<会话 id>]` | 连接一台已配对的电脑 |
+| `--cwd <文件夹>` | 新会话在那台电脑上的文件夹，要写完整路径。不写时，用当前文件夹的路径。那台电脑没有这个文件夹时，会话不开始，`zypi` 说明原因 |
+
+**连接断开时**，会话在那台电脑上继续，`zypi` 自己重连：
+
+- 它显示一次原因，然后一直重试，两次之间最多等 2 秒。连上后显示"Connected to … again."。本机的 daemon 仍然只重试 60 秒。
+- 设备被撤销，或者两边的版本不兼容时，重试没有用。`zypi` 停止，并显示原因与再次连接的命令。
+- **用户的回答不会丢失。** 断线时回答的审批或问题，在重连后送到 daemon。daemon 只接受第一个回答，所以工具只运行一次。
+- **提示词不会重复，也不会无声地丢失。** `zypi` 发出提示词后断线时，它不知道 daemon 有没有收到。它不自动重发，而是在重连后看会话里有没有这条消息。5 秒后还没有，就告诉用户没有收到。
+- daemon 重新启动过时，正在运行的一轮对话已经结束，`zypi` 说明这一点。
+- 退出 `zypi` 不等待网络。
+
+**文件在那台电脑上。** `zypi` 不把 agent 给出的路径当作本机的路径：不读本机的 git 分支，`@` 不列出本机的文件，不打开本机的图片或 diff，不使用本机对文件夹的信任。状态栏显示 `<电脑名>:<文件夹>`。
+
+**远程不能用的功能**都显示原因：
+
+| 功能 | `zypi` 的做法 |
+|---|---|
+| 删除会话 | 显示"only possible on <电脑名> itself" |
+| `/context` 的分项数据 | 说明在那台电脑上用 `/context` |
+| 项目信任的问题 | 说明要在那台电脑上回答，并给出命令 |
+| `allow_always` 选项 | 不显示 |
+| Plan mode | `Shift+Tab` 跳过它 |
+| `always-approve` | 见 §5 |
+
+**没有做**：`@` 列出远程文件（白名单里没有列文件的方法）；`zypi` 里列出或删除已配对电脑的命令。
 
 ## 5. 权限
 
@@ -137,6 +171,9 @@ daemon 拒绝设备时，先发原因，然后读完设备正在发的内容，�
 - 这条连接上的 `zycode/daemon/handshake` 不检查 `token`，因为设备已经用密钥证明了身份。
 - 客户端声明 `local` 时，握手得到 `-32060`。现有的规则"`remote` 连接一直是 `remote`"已经这样做。
 - 其余规则不变（用户，2026-12-10）：不能回答项目信任；不能选 `allow_always`；默认不能进入 `always-approve`。
+- **客户端也要遵守 `always-approve` 的规则**（C3，实现者定）。`zypi` 在这个模式下会自己回答审批。daemon 看到的是一个普通的"允许一次"，所以它不能区分。处理有两层：
+  1. 握手的应答有一个新的字段 `remote_always_approve`（daemon 的 `[daemon] remote_always_approve`）。没有这个字段时，值是 `false`。值是 `false` 时，`zypi` 不提供这个模式，并显示原因；保存过这个模式的 `zypi` 从 `ask` 开始。
+  2. 在远程连接上，`zypi` 不替用户回答任何审批，无论它显示哪个模式。会话的模式由那台电脑决定。
 
 ## 6. 本机方法
 
@@ -240,7 +277,7 @@ listen = "100.64.0.10:47800"   # 要写明地址，例如 Tailscale 的地址
 
 ## 9. 威胁清单
 
-每个威胁有一个对策和一个自动测试。"步"是计划里的步骤。T1、T3、T4、T6 至 T9 的测试已写好；T2 的测试也写好了；T5 写好了撤销的部分。测试在 `crates/zycode-remote`（通道、链接、名称）、`crates/zycode-client/tests/remote_connection.rs`（设备一侧，T2）、`crates/zycode-protocol/src/home.rs`（配置）与 `crates/zycode-daemon`（`src/remote.rs`、`src/transport.rs`、`tests/remote_device.rs`）。
+每个威胁有一个对策和一个自动测试。"步"是计划里的步骤。T1、T3、T4、T6 至 T9 的测试已写好；T2 的测试也写好了；T5 写好了撤销的部分。`zypi` 一侧的测试在 `tui/crates/codegen/pi-pager/src/backend/daemon_remote_tests.rs`，真实程序的脚本是 `scripts/tui_pty/remote_probe.py`。其余的测试在 `crates/zycode-remote`（通道、链接、名称）、`crates/zycode-client/tests/remote_connection.rs`（设备一侧，T2）、`crates/zycode-protocol/src/home.rs`（配置）与 `crates/zycode-daemon`（`src/remote.rs`、`src/transport.rs`、`tests/remote_device.rs`）。
 
 | # | 威胁 | 对策 | 测试（步） |
 |---|---|---|---|

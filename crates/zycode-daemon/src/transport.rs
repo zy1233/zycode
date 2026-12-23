@@ -709,6 +709,7 @@ async fn handle_handshake(
             CLIENT_SCOPE_LOCAL
         }
         .to_owned(),
+        remote_always_approve: state.remote_always_approve_allowed(),
     };
     RpcResponse::ok(id, serde_json::to_value(resp).unwrap_or(Value::Null))
 }

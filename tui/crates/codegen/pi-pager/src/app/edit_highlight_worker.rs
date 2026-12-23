@@ -193,6 +193,10 @@ fn read_file_capped(path: &std::path::Path, max_bytes: u64) -> Option<String> {
 }
 
 fn resolve_edit_target_path(path: &str, session_cwd: Option<&std::path::Path>) -> Option<PathBuf> {
+    if crate::acp::spawn::remote_target().is_some() {
+        // The file is not here, and another one can have its path.
+        return None;
+    }
     crate::render::tool_paths::resolve_tool_path_target(path, session_cwd)
 }
 

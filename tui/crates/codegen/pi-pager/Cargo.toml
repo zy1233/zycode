@@ -94,6 +94,8 @@ zycode-core = { workspace = true }
 zycode-llm = { workspace = true }
 zycode-session = { workspace = true }
 zycode-client = { workspace = true }
+# The name of this computer, for the one that `zypi attach --pair` pairs with.
+gethostname = { workspace = true }
 zycode-protocol = { workspace = true }
 # Crash-recovery registry of open TUI sessions.
 pi-active-sessions = { workspace = true }
@@ -167,6 +169,7 @@ windows-sys = { version = "0.59", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
 zycode-daemon = { workspace = true }
+zycode-remote = { workspace = true }
 # The fixture that builds a `[ui.status_line]` section field by field.
 pi-status-line = { workspace = true, features = ["test-support"] }
 pi-pager-render = { path = "../pi-pager-render", features = ["test-support"] }

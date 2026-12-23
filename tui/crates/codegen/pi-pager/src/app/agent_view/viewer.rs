@@ -25,6 +25,11 @@ impl AgentView {
         path: &std::path::Path,
         initial_range: Option<std::ops::Range<usize>>,
     ) {
+        if let Some(remote) = crate::acp::spawn::remote_target() {
+            self.prompt.textarea.cancel_undo_group();
+            self.show_toast(&format!("The files are on {}", remote.computer));
+            return;
+        }
         // Resolve path relative to cwd.
         let full_path = if path.is_relative() {
             self.session.cwd.join(path)

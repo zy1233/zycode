@@ -229,7 +229,8 @@ fn seed_trust_state(app: &mut AppView, remote: Option<&pi_shell::util::config::R
     use std::io::IsTerminal;
 
     let feature = feature_enabled(remote);
-    if !feature {
+    // The daemon of another computer asks about a project there, and this one has no say in it.
+    if !feature || crate::acp::spawn::remote_target().is_some() {
         app.trust_state = TrustState::Done;
         return;
     }
@@ -956,10 +957,13 @@ pub(crate) async fn run(
     let remote_permission_mode = remote_settings
         .as_ref()
         .and_then(|s| s.permission_mode.as_deref());
-    let launch_yolo = pi_shell::util::config::effective_yolo_for_launch(
-        args.yolo,
-        args.permission_mode_flag.as_deref(),
-        remote_permission_mode,
+    let launch_yolo = super::agent_modes::launch_yolo(
+        pi_shell::util::config::effective_yolo_for_launch(
+            args.yolo,
+            args.permission_mode_flag.as_deref(),
+            remote_permission_mode,
+        ),
+        app.backend.always_approve_block(),
     );
     app.default_yolo = launch_yolo.yolo;
     // Gated launch-auto (CLI `--permission-mode auto` or a config that chose it;
@@ -1365,7 +1369,8 @@ pub(crate) async fn run(
     // per-session (in-memory `app.tip_seen_counts`), so each run starts fresh.
 
     // Cache whether cwd is inside a git repo (avoids repeated stat() in draw).
-    app.cwd_has_git_ancestor = app.cwd.ancestors().any(|p| p.join(".git").exists());
+    app.cwd_has_git_ancestor = crate::acp::spawn::remote_target().is_none()
+        && app.cwd.ancestors().any(|p| p.join(".git").exists());
 
     // Probe / auto-cadence / terminal telemetry — see `display_refresh_startup`.
     let motion = super::display_refresh_startup::start(
@@ -1498,6 +1503,12 @@ pub(crate) async fn run(
             launch_effective_ui.as_ref(),
             remote_permission_mode,
         )
+    };
+    // The resolver knows the policy of this computer only, not that of the other one.
+    let display_mode = if display_mode == "always-approve" && !launch_yolo.yolo {
+        "ask"
+    } else {
+        display_mode
     };
     app.current_ui.permission_mode = Some(display_mode.to_string());
     super::dispatch::downgrade_displayed_auto_if_gated(&mut app);

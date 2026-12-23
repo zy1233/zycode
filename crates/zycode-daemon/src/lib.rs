@@ -23,9 +23,10 @@ use tokio::sync::{Mutex, broadcast, watch};
 use tokio::task::JoinHandle;
 use zycode_protocol::{
     BtwResponse, CreateSessionRequest, CreateSessionResponse, DaemonDiscovery, HandoffOpenRequest,
-    HistoryPageResponse, PROTOCOL_VERSION, PromptAttachment, RpcError, SESSION_CHANGE_ADDED,
-    SESSION_CHANGE_REMOVED, SessionMeta, SessionStatus, SessionsChangedNotification, SteerResponse,
-    UNTRUSTED_PROJECT_REASON, error_codes, resolve_home,
+    HistoryPageResponse, NO_SUCH_FOLDER_REASON, PROTOCOL_VERSION, PromptAttachment, RpcError,
+    SESSION_CHANGE_ADDED, SESSION_CHANGE_REMOVED, SessionMeta, SessionStatus,
+    SessionsChangedNotification, SteerResponse, UNTRUSTED_PROJECT_REASON, error_codes,
+    resolve_home,
 };
 
 use crate::engine::{
@@ -390,6 +391,15 @@ impl DaemonState {
         }
 
         let (engine_choice, engine) = self.resolve_engine(req.engine.as_deref())?;
+        // The agent would start all the same, and then every tool call would fail. (The mock
+        // uses no folder.)
+        if engine.is_some() && !Path::new(&req.cwd).is_dir() {
+            return Err(RpcError::with_reason(
+                error_codes::INVALID_PARAMS,
+                NO_SUCH_FOLDER_REASON,
+                format!("the daemon's computer has no folder {}", req.cwd),
+            ));
+        }
         let canonical_cwd = dunce::canonicalize(Path::new(&req.cwd))
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| req.cwd.clone());

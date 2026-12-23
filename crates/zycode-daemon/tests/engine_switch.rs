@@ -130,6 +130,34 @@ impl Lab {
     }
 }
 
+/// A client on another computer can name a folder that is not here. The agent would start all the
+/// same, and then every tool call would fail.
+#[tokio::test]
+async fn a_new_session_needs_a_folder_that_exists() {
+    let lab = Lab::new();
+    let daemon = lab.daemon(Engine::Python).await;
+    let missing = Path::new(&lab.work).join("missing");
+    let file = Path::new(&lab.work).join("file");
+    std::fs::write(&file, "").unwrap();
+
+    for cwd in [&missing, &file] {
+        let cwd = cwd.to_string_lossy().into_owned();
+        let request = CreateSessionRequest {
+            cwd: cwd.clone(),
+            ..lab.create("s-folder", Some("rust"))
+        };
+        let refused = daemon.state().create_session(request).await;
+        let refused = refused.expect_err("the session started in a folder that is not there");
+        assert_eq!(refused.code, error_codes::INVALID_PARAMS);
+        assert_eq!(refused.data.as_ref().unwrap()["reason"], "no_such_folder");
+        assert!(refused.message.contains(&cwd), "{}", refused.message);
+    }
+    assert_eq!(count(&lab.rust_log, "start"), 0, "an agent started");
+
+    let request = lab.create("s-folder", Some("rust"));
+    daemon.state().create_session(request).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_session_runs_on_the_engine_it_asks_for() {
     let lab = Lab::new();

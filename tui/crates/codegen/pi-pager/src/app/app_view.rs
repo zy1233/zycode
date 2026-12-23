@@ -5,6 +5,7 @@
 //! and knows nothing about input routing, overlays, or view internals.
 use super::ScreenMode;
 use crate::acp::model_state::ModelState;
+use crate::acp::spawn::{remote_target, start_folder};
 use crate::actions::{ActionId, ActionRegistry, When};
 use crate::appearance::AppearanceConfig;
 use crate::input::KeyboardNormalizer;
@@ -464,6 +465,10 @@ pub struct AppView {
     pub cwd_has_git_ancestor: bool,
     /// Where requests to the agent go (shared resource, cloned into agents).
     pub backend: crate::backend::Backend,
+    /// In always-approve, zypi itself says yes to a question of the agent. Not when the sessions
+    /// are on another computer: that one has the mode of the session, and what it asks is for the
+    /// user.
+    pub yolo_answers: bool,
     /// Reusable scratch buffer for rendering.
     pub scratch: ScratchBuffer,
     /// Cursor state for blink-preserving cursor management.
@@ -674,9 +679,9 @@ pub struct AppView {
     /// remote settings). When `false`, the Shift+Tab cycle skips Auto and the settings picker
     /// hides it. See `pi_shell::util::config::resolve_auto_permission_mode_enabled`.
     pub auto_mode_gate: bool,
-    /// Whether Plan is offered (`agent_modes::PLAN`). When `false` the Shift+Tab cycle has no
-    /// Plan stop, the `plan_mode` setting and its hint toggle are hidden and the plan nudge never
-    /// shows.
+    /// Whether Plan is offered (`agent_modes::PLAN`, and the sessions are on this computer). When
+    /// `false` the Shift+Tab cycle has no Plan stop, the `plan_mode` setting and its hint toggle
+    /// are hidden and the plan nudge never shows.
     pub plan_mode_gate: bool,
     /// Whether "Default" is offered as a permission mode (`agent_modes::DEFAULT`). When `false`
     /// the settings picker hides it and a saved `default` is shown as Ask.
@@ -1018,6 +1023,7 @@ impl AppView {
         models: ModelState,
         bootstrap_acp_commands: Vec<agent_client_protocol::AvailableCommand>,
     ) -> Self {
+        let backend = backend.into();
         let slash_mru =
             std::rc::Rc::new(std::cell::RefCell::new(crate::slash::mru::SlashMru::new()));
         let command_tags =
@@ -1035,11 +1041,13 @@ impl AppView {
             registry: ActionRegistry::defaults(),
             settings_registry: Arc::new(crate::settings::SettingsRegistry::defaults()),
             current_ui: pi_shell::agent::config::UiConfig::default(),
-            cwd: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            cwd_has_git_ancestor: std::env::current_dir()
+            cwd: start_folder().unwrap_or_else(|_| PathBuf::from(".")),
+            cwd_has_git_ancestor: start_folder()
                 .ok()
+                .filter(|_| remote_target().is_none())
                 .is_some_and(|c| c.ancestors().any(|p| p.join(".git").exists())),
-            backend: backend.into(),
+            yolo_answers: backend.computer().is_none(),
+            backend,
             scratch: ScratchBuffer::new(),
             cursor: CursorState::new(),
             pending_action: None,
@@ -1106,7 +1114,9 @@ impl AppView {
             permission_mode_from_soft_default: true,
             auto_mode_gate: crate::app::agent_modes::AUTO
                 && pi_shell::util::config::auto_permission_mode_enabled_from_disk(),
-            plan_mode_gate: crate::app::agent_modes::PLAN,
+            // The daemon of another computer refuses Plan mode.
+            plan_mode_gate: crate::app::agent_modes::PLAN
+                && crate::acp::spawn::remote_target().is_none(),
             default_mode_gate: crate::app::agent_modes::DEFAULT,
             yolo_policy_block: None,
             yolo_launch_block_notice: None,

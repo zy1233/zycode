@@ -952,24 +952,15 @@ async fn the_pager_gets_the_end_of_its_turn_after_it_handled_the_turn_events() {
     let (out, mut rx) = mpsc::unbounded_channel();
     let sink = Sink::new(out);
     let (_commands, commands) = mpsc::unbounded_channel();
-    let mut pump = Pump {
-        session_id: "s1".to_owned(),
-        cwd: h.cwd.to_string_lossy().into_owned(),
-        api: h.api.clone(),
-        sink: sink.clone(),
-        metas: Arc::new(Mutex::new(HashMap::new())),
-        translator: Translator::new("s1"),
-        epoch: None,
-        last_seq: 0,
-        asked: HashMap::new(),
-        asked_forms: HashMap::new(),
-        own: VecDeque::new(),
-        advertised: true,
-        commands,
-        events: None,
-    };
+    let cwd = h.cwd.to_string_lossy();
+    let mut pump = Pump::new("s1", &cwd, h.api.clone(), sink.clone(), commands);
     let (done, mut done_rx) = oneshot::channel();
-    pump.own.push_back((1, done));
+    let own = Command::Own {
+        id: 1,
+        text: "hello".to_owned(),
+        done,
+    };
+    assert!(pump.on_command(Some(own)).await.is_continue());
 
     // The turn's last text is with the pager, which has not handled it yet.
     let text = daemon_map::from_json(json!({
@@ -993,6 +984,9 @@ async fn the_pager_gets_the_end_of_its_turn_after_it_handled_the_turn_events() {
         .await
         .expect("the turn did not end")
         .expect("the end");
+    let PromptEnd::Turn(end) = end else {
+        panic!("no end of a turn");
+    };
     assert_eq!(end.stop_reason, "end_turn");
 }
 
@@ -1015,3 +1009,6 @@ async fn a_new_session_runs_on_the_engine_of_zypi() {
         .expect("the session is in the daemon");
     assert_eq!(meta.engine, "rust");
 }
+
+#[path = "daemon_remote_tests.rs"]
+mod remote;

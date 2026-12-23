@@ -67,6 +67,16 @@ pub struct PermissionModeChanged {
 pub trait SessionBackend: Send + Sync {
     fn kind(&self) -> BackendKind;
 
+    /// The name of the other computer that the sessions are on. None: this computer.
+    fn computer(&self) -> Option<&str> {
+        None
+    }
+
+    /// Why no session of this backend can be in always-approve. None: a session can.
+    fn always_approve_block(&self) -> Option<&'static str> {
+        None
+    }
+
     async fn initialize(
         &self,
         request: acp::InitializeRequest,

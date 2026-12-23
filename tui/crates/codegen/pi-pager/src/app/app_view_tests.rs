@@ -102,6 +102,7 @@ pub(crate) fn test_app() -> AppView {
         cwd: std::path::PathBuf::from("/tmp"),
         cwd_has_git_ancestor: false,
         backend: tx.into(),
+        yolo_answers: true,
         scratch: crate::scrollback::render::ScratchBuffer::new(),
         cursor: CursorState::new(),
         pending_action: None,

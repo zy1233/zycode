@@ -230,8 +230,8 @@ pub(super) fn set_yolo_mode_inner(app: &mut AppView, new: bool) {
     agent.session.yolo_mode = new;
 
     // In Plan mode the open questions are Plan mode's own, and always-approve does not answer
-    // them: the user does.
-    if new && !agent.in_plan_mode() {
+    // them: the user does. The user answers those of another computer too.
+    if new && app.yolo_answers && !agent.in_plan_mode() {
         // YOLO ON: auto-approve all queued permissions. Drain runs
         // even on idempotent re-dispatch. Prefers `AllowOnce`; falls
         // back to `Cancelled` (never `AllowAlways`).

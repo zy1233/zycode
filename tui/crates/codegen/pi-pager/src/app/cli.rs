@@ -73,15 +73,24 @@ Examples:
     /// Show what the zypi home (~/.pi-python) uses on disk
     #[command(name = "du", visible_alias = "disk-usage")]
     DiskUsage(crate::disk_usage_cmd::DiskUsageArgs),
-    /// Attach to a session in the local zycode-daemon (starts the daemon if it is not running)
+    /// Attach to a session in the zycode-daemon of this computer, or of another one (--remote)
     #[command(long_about = "\
-Attach to a session in the local zycode-daemon.
+Attach to a session in the zycode-daemon of this computer, or of another one.
 
 The daemon runs the agent, so the session goes on when zypi quits; run
 `zypi attach <SESSION_ID>` to attach to it again, from this terminal or another.
 With no session ID, zypi starts a new session in the daemon, in the current
 directory. The daemon starts when it is not running: zypi looks for
 `zycode-daemon` in ZYCODE_DAEMON_BIN, next to zypi, then on PATH.
+
+With --remote, the daemon is on another computer that this one is paired with.
+The agent, its files and its commands are on that computer. zypi connects again
+by itself when the network was away, and the session goes on meanwhile. zypi does
+not start a daemon there. To pair, make a link on the other computer (`zycode
+daemon pair`, or the zycode app: Settings, Remote access), and give it to --pair
+here one time:
+
+    zypi attach --pair '<LINK>' --cwd /path/on/the/other/computer
 ")]
     Attach(AttachArgs),
 }
@@ -92,7 +101,22 @@ pub struct AttachArgs {
     /// The daemon session to attach to. None: a new session in the current directory.
     #[arg(value_name = "SESSION_ID")]
     pub session_id: Option<String>,
+    /// The name of the other computer, which this one is paired with
+    #[arg(long, value_name = "COMPUTER", group = "elsewhere")]
+    pub remote: Option<String>,
+    /// Pair with the computer that made this link, and attach there
+    #[arg(long, value_name = "LINK", group = "elsewhere")]
+    pub pair: Option<String>,
+    /// The folder of a new session on the other computer (the default: the path of this one)
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires = "elsewhere",
+        value_parser = super::attach_cmd::folder_elsewhere
+    )]
+    pub cwd: Option<String>,
 }
+
 /// Arguments for the `wrap` subcommand: the command to run, then its args.
 #[derive(Debug, clap::Args, Clone)]
 pub struct WrapArgs {
@@ -537,17 +561,17 @@ impl PagerArgs {
     pub fn chat(&self) -> bool {
         false
     }
-    /// `zypi attach [SESSION_ID]` is an interactive session in the local zycode-daemon: take the
-    /// subcommand off and load its session (none: a new session). `true` when it was `attach`.
-    pub fn take_attach(&mut self) -> bool {
+    /// `zypi attach [SESSION_ID]` is an interactive session in a zycode-daemon: take the
+    /// subcommand off and load its session (none: a new session).
+    pub fn take_attach(&mut self) -> Option<AttachArgs> {
         let Some(Command::Attach(attach)) = self
             .command
             .take_if(|command| matches!(command, Command::Attach(_)))
         else {
-            return false;
+            return None;
         };
-        self.load_session = attach.session_id;
-        true
+        self.load_session = attach.session_id.clone();
+        Some(attach)
     }
 
     /// Get the session ID to resume, from either --resume or --load (hidden alias).
@@ -933,17 +957,42 @@ mod tests {
     #[test]
     fn attach_becomes_an_interactive_session_that_loads_its_session() {
         let mut with_id = PagerArgs::try_parse_from(["zypi", "attach", "s-42"]).expect("parses");
-        assert!(with_id.take_attach());
+        assert!(with_id.take_attach().is_some());
         assert!(with_id.command.is_none());
         assert_eq!(with_id.session_to_resume(), Some("s-42"));
 
         let mut new = PagerArgs::try_parse_from(["zypi", "attach"]).expect("parses");
-        assert!(new.take_attach());
+        assert!(new.take_attach().is_some());
         assert!(new.command.is_none());
         assert_eq!(new.session_to_resume(), None);
 
         let mut other = PagerArgs::try_parse_from(["zypi", "doctor"]).expect("parses");
-        assert!(!other.take_attach());
+        assert!(other.take_attach().is_none());
         assert!(other.command.is_some());
+    }
+
+    #[test]
+    fn attach_takes_one_other_computer_and_a_folder_there() {
+        let parse = |args: &[&str]| {
+            let args = ["zypi", "attach"].iter().chain(args);
+            PagerArgs::try_parse_from(args).map(|mut args| args.take_attach().expect("attach"))
+        };
+        let remote = parse(&["--remote", "desk", "--cwd", "/srv/app", "s-42"]).expect("parses");
+        assert_eq!(remote.remote.as_deref(), Some("desk"));
+        assert_eq!(remote.cwd.as_deref(), Some("/srv/app"));
+        assert_eq!(remote.session_id.as_deref(), Some("s-42"));
+        let pair = parse(&["--pair", "zycode://pair"]).expect("parses");
+        assert_eq!(pair.pair.as_deref(), Some("zycode://pair"));
+
+        use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument, ValueValidation};
+        for (args, kind) in [
+            (&["--remote", "desk", "--pair", "x"][..], ArgumentConflict),
+            // On this computer, `zypi --cwd DIR attach` does it.
+            (&["--cwd", "/srv/app"], MissingRequiredArgument),
+            (&["--remote", "desk", "--cwd", "app"], ValueValidation),
+        ] {
+            let error = parse(args).expect_err("refused");
+            assert_eq!(error.kind(), kind, "{args:?}: {error}");
+        }
     }
 }

@@ -116,7 +116,7 @@ M4.4 与 M4.1 至 M4.3 可以并行。
 |---|---|---|
 | C1 | daemon 的远程监听口，默认关闭。`agent.toml` 的 `[daemon.remote]` 打开它，并写明绑定的地址。打开时，daemon 不因空闲退出。现有的本机端口与规则不变。同时加 CLI 与桌面设置页的配对入口（从 B3 移来）。**代码已写好（#265，未合并）。** 做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4 与 §6。没有做二维码：C2 与 C3 的客户端是 `zypi`，粘贴链接就够；二维码移到 S4 | 没有配置时，daemon 只监听 `127.0.0.1`；未配对的连接在握手阶段被关闭；握手有超时与并发上限；长时间不读数据的连接被关闭（写超时） |
 | C2 | `zycode-client` 加远程连接：地址加 daemon 的公钥。远程连接不会启动 daemon。**代码已写好（分支 `claude/phase4-c2`，在 #265 之上，未合并）。** 也包括设备一侧的配对，因为没有配对就没有公钥。做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“设备一侧” | 公钥不符时拒绝连接 |
-| C3 | `zypi attach --remote <设备名>`（Q7），以及在 `zypi` 里用链接配对的命令。网络断开、但是没有关闭消息时，`zypi` 也要及时发现（C2 没有做）。远程连接不能用的功能（删除会话、`/context`）显示原因 | PTY 测试：远程连接上完成一轮对话、一次审批、一次断线重连 |
+| C3 | `zypi attach --remote <电脑名>`（Q7），以及在 `zypi` 里用链接配对的命令 `zypi attach --pair <链接>`。网络断开、但是没有关闭消息时，`zypi` 也要及时发现（C2 没有做）。远程连接不能用的功能（删除会话、`/context`）显示原因。**代码已写好（分支 `claude/phase4-c2`，未合并）。** 做法见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §4“`zypi attach --remote`”与 §5 | PTY 测试（`scripts/tui_pty/remote_probe.py`）：远程连接上完成一轮对话、一次审批、一次断线重连 |
 | C4 | 经过真实 socket 的 RM-1 测试：断线期间注入超过 2,500 条事件、一个审批、一个 `steer` | 重连得到 `gap: true`；状态与全程在线的客户端逐字段一致；审批不遗漏、不重复 |
 | C5 | 用户文档：局域网与 Tailscale 或 WireGuard 的步骤 | 在两台真实机器上走一遍 |
 

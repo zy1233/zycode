@@ -48,9 +48,10 @@ pub(super) fn handle_permission_request(
     //
     //    Not in Plan mode: what the agent asks then is Plan mode's own question (the plan
     //    itself, a contract in a source file, a command that can write), and always-approve
-    //    does not answer it.
+    //    does not answer it. Nor on another computer (`AppView::yolo_answers`).
     let submitted_plan = crate::views::plan_approval_view::submitted_plan(&perm.request);
-    if agent.session.is_yolo()
+    if app.yolo_answers
+        && agent.session.is_yolo()
         && submitted_plan.is_none()
         && !agent.plan_mode_active
         && let Some(allow) = perm

@@ -102,12 +102,14 @@ fn resume(session: &ListedSession, here: &Path) -> MaterializedStartup {
     }
 }
 
-/// Every session of `cwd`, or of every directory when `cwd` is `None`.
+/// Every session of `cwd`, or of every directory when `cwd` is `None` or the sessions are on
+/// another computer.
 async fn list_all(
     backend: &dyn SessionBackend,
     cwd: Option<&Path>,
 ) -> Result<(Vec<ListedSession>, WalkEnd), acp::Error> {
     let mut rows = Vec::new();
+    let cwd = cwd.filter(|_| backend.computer().is_none());
     let end = walk_session_list(backend, cwd, |page| {
         rows.extend(page.sessions.iter().map(ListedSession::from));
         ControlFlow::Continue(())

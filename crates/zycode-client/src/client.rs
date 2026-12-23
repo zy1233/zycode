@@ -355,6 +355,7 @@ impl ZycodeClient {
                 compatible: false,
                 engine_default: String::new(),
                 client_scope: String::new(),
+                remote_always_approve: false,
             },
             tasks: vec![writer, reader],
         };

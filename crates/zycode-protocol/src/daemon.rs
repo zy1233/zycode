@@ -51,6 +51,10 @@ pub struct HandshakeResponse {
     /// The scope the daemon gave this connection (`local` or `remote`).
     #[serde(default = "default_client_scope")]
     pub client_scope: String,
+    /// `[daemon] remote_always_approve`: the daemon lets a remote client choose
+    /// `always-approve`. A client on another computer does not offer the mode without it.
+    #[serde(default)]
+    pub remote_always_approve: bool,
 }
 
 fn default_client_scope() -> String {

@@ -79,7 +79,13 @@ pub struct CwdGitInfo {
 /// when a view opens), never per frame. Returns `None` when `cwd` is not
 /// inside a git repository, so callers can leave existing cached values
 /// untouched rather than clobbering them with empties.
+///
+/// Also `None` for a folder of another computer (`zypi attach --remote`): what is here under
+/// the same path is another folder.
 pub fn compute_cwd_git_info(cwd: &Path) -> Option<CwdGitInfo> {
+    if crate::acp::spawn::remote_target().is_some() {
+        return None;
+    }
     let snap = compute_snapshot(cwd);
     // `repo_root_display` is `Some` only when repo discovery succeeded;
     // a `None` here means `cwd` is not a repo (or discovery failed).

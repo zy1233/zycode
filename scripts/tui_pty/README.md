@@ -40,9 +40,10 @@ ACP only when it is chosen. The scripts were written for the Python agent, and t
 | `settings_probe.py` | The same question for the settings page (plan decision 14): the rows that the page offers; the permission question with `remember_tool_approvals` unset, on and off; the row that the cursor is on for each value of `default_selected_permission`; whether `[models].default` is the model of the next start; whether a config file that sets the other settings meant for the old agent changes anything on the wire. Judges nothing |
 | `cold_start.py` | The Phase 3 exit-gate report (spec section 6.5.1): the same zypi with pi-rust in its own process and with `pi-rust` as an ACP child (`--pi-rust PATH`). The two modes take turns, one warm-up and `--runs` counted runs each: the time to the welcome page, the time to the first mock reply (it types `hello` when the welcome page shows) and the resident memory of zypi and its children. It prints each run and the medians |
 | `attach_probe.py` | `zypi attach` (Phase 4, step A4) with a real `zycode-daemon` and a real agent, `pi-rust` and then the Python agent: a session in the daemon, a quit that leaves its question open, a second `zypi attach <id>` that answers the question of a `bash` call, the question of the first `zypi` closes while the call runs, `/exit` of both leaves the daemon and the session running, and a later attach shows the conversation. It needs `--daemon` and `--pi-rust` (build them in `crates/`), and uses `any_term.py`. No CI job runs it |
+| `remote_probe.py` | `zypi attach --remote` (Phase 4, step C3) with the same programs. Two homes on this computer take the part of two computers. `zypi` pairs with a link, runs a turn and answers a question. Then the script stops the network between the two (it closes no connection): `zypi` must say so, take an answer, connect again, and the call must run one time. It also checks what a remote connection may not do, and that `zypi` gives the reason. It takes about 80 seconds for each engine. No CI job runs it |
 
 `pty_term.py` is the driver (`Term`, plus `/proc` helpers); `any_term.py` wraps it for macOS and adds a ConPTY driver for
-Windows (used by `portable_smoke.py` and `attach_probe.py`); `zypi_env.py` finds the binary and builds
+Windows (used by `portable_smoke.py`, `attach_probe.py` and `remote_probe.py`); `zypi_env.py` finds the binary and builds
 a throw-away home. `status_proxy_agent.py` is a stand-in agent: the Python agent plus a status message of its own.
 `status_line_probe.py` starts it through `PI_AGENT_COMMAND`.
 
@@ -55,7 +56,7 @@ both ways into a log; it starts `context_spy_agent.py`, which is the Python agen
 
 ## Running
 
-Linux only (they use `pty`, `termios` and `/proc`), except `portable_smoke.py` and `attach_probe.py`. From the repository root:
+Linux only (they use `pty`, `termios` and `/proc`), except `portable_smoke.py`, `attach_probe.py` and `remote_probe.py`. From the repository root:
 
 ```bash
 pip install pyte                       # into the interpreter that runs the scripts
@@ -78,6 +79,7 @@ python scripts/tui_pty/portable_smoke.py --zypi tui/target/debug/zypi --python .
 # `zypi attach` (build zycode-daemon and pi-rust first: `cargo build` in crates/):
 python scripts/tui_pty/attach_probe.py --zypi tui/target/debug/zypi --python .venv/bin/python \
     --daemon crates/target/debug/zycode-daemon --pi-rust crates/target/debug/pi-rust
+# `zypi attach --remote`: `remote_probe.py` with the same arguments.
 # One real turn. The key comes from the environment, never from the command line:
 REAL_LLM_API_KEY=... python scripts/tui_pty/net_audit.py --model-from ~/.zycode/agent.toml \
     --zypi tui/target/debug/zypi --python .venv/bin/python
