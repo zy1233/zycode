@@ -1031,7 +1031,7 @@ _VERSION_PURE = _words(
 _PROJECT_CODE = _words(
     "pytest py.test tox nox make gmake ninja just task rake rspec gradle gradlew mvn mvnw ant "
     "bazel jest vitest mocha mypy pylint eslint webpack vite rustc javac gcc g++ cc clang "
-    "clang++"
+    "clang++ cargo-verus"
 )
 _SCRIPT_RUNNERS = frozenset({"npm", "yarn", "pnpm", "bun"})
 _NPM_NETWORK = _words(
@@ -1042,9 +1042,27 @@ _NPM_NETWORK = _words(
 _CARGO_NETWORK = _words(
     "install add publish update fetch login yank owner search rm remove vendor uninstall"
 )
+# ``verus``: ``cargo verus`` builds the crate as ``cargo build`` does (build scripts, proc
+# macros), then verifies it.
 _CARGO_CODE = frozenset(
-    {"test", "build", "run", "check", "bench", "clippy", "doc", "b", "t", "r", "c", "nextest"}
+    {
+        "test",
+        "build",
+        "run",
+        "check",
+        "bench",
+        "clippy",
+        "doc",
+        "b",
+        "t",
+        "r",
+        "c",
+        "nextest",
+        "verus",
+    }
 )
+# ``pdd-kit``: the commands that download programs (PDD Kit's tools and its own update).
+_PDD_KIT_TOOL_NETWORK = frozenset({"install"})
 _GO_NETWORK = frozenset({"get", "install", "mod", "work", "clean"})
 _GO_CODE = frozenset({"test", "build", "run", "vet", "generate"})
 _DOTNET_NETWORK = frozenset({"restore", "add", "publish", "tool", "nuget", "workload", "new"})
@@ -2085,6 +2103,13 @@ def _program_rules(words: list[_Word], dynamic: bool, st: _State, depth: int = 0
         if sub in ("install", "update", "add", "remove", "lock"):
             raise _Floor(Reason.NETWORK, "bash.network.package_manager")
         st.project_code = sub == "exec" or st.project_code
+    elif program == "pdd-kit":
+        # ``pdd-kit update`` and ``pdd-kit tool <backend> install`` download programs, as
+        # ``cargo install`` does.
+        if sub == "update" or (
+            sub == "tool" and len(args.pos) > 2 and args.pos[2] in _PDD_KIT_TOOL_NETWORK
+        ):
+            raise _Floor(Reason.NETWORK, "bash.network.package_manager")
     elif program in _PROJECT_CODE:
         st.project_code = True
     if project_path_program:

@@ -307,6 +307,12 @@ _EDGE_COMMANDS = (
     "/usr/bin/git status",
     "C:/x/y.exe",
     "ls -C\u0130",
+    # PDD Kit: downloads (network floor) and builds of the project (untrusted project code).
+    "pdd-kit tool verus install",
+    "pdd-kit update",
+    "pdd-kit tool verus ready",
+    "cargo verus verify",
+    "cargo-verus verus verify",
 )
 
 

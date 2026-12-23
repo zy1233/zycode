@@ -851,6 +851,9 @@ NETWORK = [
     ("bun install", "bash.network.package_manager"),
     ("cargo install ripgrep", "bash.network.package_manager"),
     ("cargo add serde", "bash.network.package_manager"),
+    ("pdd-kit tool verus install", "bash.network.package_manager"),
+    ("pdd-kit tool lean install", "bash.network.package_manager"),
+    ("pdd-kit update", "bash.network.package_manager"),
     ("go get example.com/x", "bash.network.package_manager"),
     ("go mod tidy", "bash.network.package_manager"),
     ("uv add requests", "bash.network.package_manager"),
@@ -881,6 +884,21 @@ NETWORK = [
 @pytest.mark.parametrize(("command", "rule_id"), NETWORK)
 def test_network_and_install_commands_ask(world, command, rule_id) -> None:
     assert_ask(run_bash(world, command), Reason.NETWORK, rule_id)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pdd-kit tool env",
+        "pdd-kit tool verus ready",
+        "pdd-kit tool verus knowledge src/a.py",
+        "pdd-kit tool progress show --format checklist",
+        "echo pdd-kit tool verus install",
+    ],
+)
+def test_pdd_kit_commands_that_download_nothing_have_no_network_floor(world, command) -> None:
+    decision = run_bash(world, command)
+    assert decision.reason is not Reason.NETWORK, (command, decision)
 
 
 SECRETS = [
@@ -1222,6 +1240,8 @@ PROJECT_CODE = [
     "cargo test",
     "cargo build",
     "cargo run",
+    "cargo verus verify",
+    "cargo-verus verus verify",
     "go test ./...",
     "go run main.go",
     "./scripts/run.sh",

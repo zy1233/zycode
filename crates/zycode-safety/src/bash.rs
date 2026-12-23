@@ -109,7 +109,7 @@ word_set!(
     PROJECT_CODE,
     "pytest py.test tox nox make gmake ninja just task rake rspec gradle gradlew mvn mvnw ant ",
     "bazel jest vitest mocha mypy pylint eslint webpack vite rustc javac gcc g++ cc clang ",
-    "clang++"
+    "clang++ cargo-verus"
 );
 word_set!(SCRIPT_RUNNERS, "npm yarn pnpm bun");
 word_set!(
@@ -122,10 +122,14 @@ word_set!(
     CARGO_NETWORK,
     "install add publish update fetch login yank owner search rm remove vendor uninstall"
 );
+// `verus`: `cargo verus` builds the crate as `cargo build` does (build scripts, proc macros),
+// then verifies it.
 word_set!(
     CARGO_CODE,
-    "test build run check bench clippy doc b t r c nextest"
+    "test build run check bench clippy doc b t r c nextest verus"
 );
+// `pdd-kit`: the `tool <backend>` commands that download programs.
+word_set!(PDD_KIT_TOOL_NETWORK, "install");
 word_set!(GO_NETWORK, "get install mod work clean");
 word_set!(GO_CODE, "test build run vet generate");
 word_set!(
@@ -1595,6 +1599,18 @@ fn program_rules(words: &[Word], dynamic: bool, st: &mut State, depth: usize) ->
             return floor(Reason::Network, "bash.network.package_manager");
         }
         st.project_code = sub == "exec" || st.project_code;
+    } else if program == "pdd-kit" {
+        // `pdd-kit update` and `pdd-kit tool <backend> install` download programs, as
+        // `cargo install` does.
+        if sub == "update"
+            || (sub == "tool"
+                && args
+                    .pos
+                    .get(2)
+                    .is_some_and(|p| PDD_KIT_TOOL_NETWORK.contains(p.as_str())))
+        {
+            return floor(Reason::Network, "bash.network.package_manager");
+        }
     } else if PROJECT_CODE.contains(program) {
         st.project_code = true;
     }
