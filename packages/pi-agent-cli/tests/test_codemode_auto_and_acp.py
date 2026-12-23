@@ -325,7 +325,8 @@ async def test_factory_wires_codemode_only_mode_and_extension_settings(world: _W
         extensions=[deferred_mcp_stub],
     )
     assert harness.get_extension_settings("pi-codemode") == cfg.codemode.to_dict()
-    assert harness.get_extension_settings("pi-mcp") == {"defer_mcp": True}
+    # No `[pdd_kit]`, so no server of its own is kept out of `tool_search`.
+    assert harness.get_extension_settings("pi-mcp") == {"defer_mcp": True, "direct_servers": []}
 
     await harness.load_extensions()
     await harness.prompt("hello")
