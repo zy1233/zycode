@@ -403,6 +403,25 @@
       "tabTasks": "Tâches (%{count})",
       "tabFeed": "Fil (%{count})",
       "tabTranscript": "Journal"
+    },
+    "anchors": {
+      "toggleA11y": "Plan de la conversation",
+      "railA11y": "Ancres de la conversation",
+      "title": "Plan",
+      "count": "(%{count})",
+      "jumpTop": "Aller en haut",
+      "jumpLatest": "Aller au plus récent",
+      "filterAll": "Tout",
+      "filterUser": "Requêtes",
+      "filterKey": "Clés",
+      "empty": "Aucune ancre correspondante.",
+      "attachmentFallback": "Image jointe",
+      "kindSwarm": "Essaim",
+      "kindError": "Erreur",
+      "kindDiff": "Diff",
+      "kindCode": "Code",
+      "kindTools": "%{count} outils",
+      "kindNotice": "Note"
     }
   },
   "context": {
@@ -1095,5 +1114,15 @@
         "verifier_done": "Vérificateur terminé"
       }
     }
+  },
+  "inputMenu": {
+    "ariaLabel": "Actions d’édition de texte",
+    "undo": "Annuler",
+    "redo": "Rétablir",
+    "cut": "Couper",
+    "copy": "Copier",
+    "paste": "Coller",
+    "selectAll": "Tout sélectionner",
+    "clear": "Effacer"
   }
 }

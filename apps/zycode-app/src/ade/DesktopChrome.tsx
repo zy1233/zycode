@@ -2,12 +2,12 @@ import { appInfo, effect, type JSX, keymap, platform, Scroll, signal, Text, View
 import {
   Button,
   Dialog,
-  Input,
   Menu as BaseMenu,
   MenuItem as BaseMenuItem,
   MenuSeparator,
   Submenu,
 } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
 import {
   currentWindow,
   isAvailable as desktopAvailable,
@@ -16,6 +16,13 @@ import {
 import { pathTail } from "./historyGroups";
 import { AppIcon } from "./icons";
 import { type LocalePref, stateLabel, t } from "./i18n";
+import {
+  MENU_POPUP_CLASS,
+  MENU_POPUP_ENDING,
+  MENU_POPUP_STARTING,
+  MENU_ROW_CLASS,
+  MENU_SEPARATOR_CLASS,
+} from "./menuStyles";
 import type { AdeStore } from "./store";
 import { AppTooltip } from "./tooltip";
 
@@ -450,13 +457,6 @@ export function buildTrayMenu(
   ];
 }
 
-const MENU_POPUP_CLASS =
-  "min-w-56 rounded-xl border border-border bg-popover p-1.5 gap-0.5 shadow-lg transition-all duration-150";
-const MENU_POPUP_STARTING = "opacity-0 scale-95 -translate-y-1";
-const MENU_POPUP_ENDING = "opacity-0 scale-95";
-const MENU_ROW_CLASS =
-  "min-h-7 flex-row items-center justify-between gap-5 rounded-md px-2.5 py-1 hover:bg-accent focus:bg-accent active:opacity-80 disabled:opacity-45";
-
 function renderStyledMenuItems(rawItems: readonly MenuItemEntry[]): JSX.Element {
   const items = rawItems.filter((x): x is MenuItem => Boolean(x));
   const hasChecks = items.some(
@@ -467,7 +467,7 @@ function renderStyledMenuItems(rawItems: readonly MenuItemEntry[]): JSX.Element 
     <>
       {items.map((item) => {
         if (isSeparator(item)) {
-          return <MenuSeparator class="my-1 h-px bg-border" />;
+          return <MenuSeparator class={MENU_SEPARATOR_CLASS} />;
         }
 
         if (item.submenu && item.submenu.length > 0) {
@@ -1226,9 +1226,7 @@ export function CommandPalette(props: { store: AdeStore; actions: DesktopActions
           </Button>
         </View>
 
-        <Input
-          autoCapitalize="none"
-          autoCorrect={false}
+        <ThemedInput
           testID="command-palette-input"
           accessibilityLabel={t("palette.searchA11y")}
           autoFocus

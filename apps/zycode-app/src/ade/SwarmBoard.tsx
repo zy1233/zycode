@@ -2,7 +2,8 @@
 // unified chronological Board Feed, Kanban quick filters, and isolated live timers.
 
 import { effect, keymap, Scroll, signal, Text, View, windowSize } from "nsh";
-import { Button, Input, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { Button, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
 import { fencedCodeMarkdown } from "./ChatWorkspace";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
@@ -129,9 +130,7 @@ function SwarmLauncher(props: {
             </View>
           ) : null}
           <View class="flex-row flex-wrap items-center gap-2 min-w-0">
-            <Input
-              autoCapitalize="none"
-              autoCorrect={false}
+            <ThemedInput
               testID="swarm-launch-input"
               accessibilityLabel={t("swarm.launcher.inputA11y")}
               value={props.draft()}

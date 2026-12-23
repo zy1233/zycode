@@ -403,6 +403,25 @@
       "tabTasks": "Tareas (%{count})",
       "tabFeed": "Actividad (%{count})",
       "tabTranscript": "Registro"
+    },
+    "anchors": {
+      "toggleA11y": "Esquema de la conversación",
+      "railA11y": "Anclas de la conversación",
+      "title": "Esquema",
+      "count": "(%{count})",
+      "jumpTop": "Ir al inicio",
+      "jumpLatest": "Ir al final",
+      "filterAll": "Todo",
+      "filterUser": "Consultas",
+      "filterKey": "Clave",
+      "empty": "No hay anclas coincidentes.",
+      "attachmentFallback": "Imagen adjunta",
+      "kindSwarm": "Enjambre",
+      "kindError": "Error",
+      "kindDiff": "Diff",
+      "kindCode": "Código",
+      "kindTools": "%{count} herramientas",
+      "kindNotice": "Aviso"
     }
   },
   "context": {
@@ -1095,5 +1114,15 @@
         "verifier_done": "Verificador finalizado"
       }
     }
+  },
+  "inputMenu": {
+    "ariaLabel": "Acciones de edición de texto",
+    "undo": "Deshacer",
+    "redo": "Rehacer",
+    "cut": "Cortar",
+    "copy": "Copiar",
+    "paste": "Pegar",
+    "selectAll": "Seleccionar todo",
+    "clear": "Limpiar"
   }
 }

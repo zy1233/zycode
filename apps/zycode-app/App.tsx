@@ -254,18 +254,21 @@ function ZycodeAdeRoot() {
     void updater.start();
   }
 
-  // Configure adaptive, uncluttered scrollbars across every scroll view and list.
+  // Configure Paper & Ink scrollbars across every scroll view, list, and multiline input.
+  // NSH `Scrollbar` sizes thumbs only along the scroll axis; `w-full` / `h-full` keeps cross-axis
+  // thickness visible. `mode: "always"` automatically stays hidden while content fits the viewport.
   Scrollbar.setTheme({
-    mode: "hover",
-    motion: { idle: 1200, enter: 120, exit: 240, entrance: "fade" },
-    minThumbLength: 40,
+    mode: "always",
+    minThumbLength: 36,
     vertical: {
-      class: "w-2.5 p-0.5 bg-transparent",
-      thumbClass: "rounded-full bg-muted-foreground/40 hover:bg-muted-foreground/70",
+      class: "absolute inset-y-0 right-0 w-3 p-0.5 group bg-transparent",
+      thumbClass:
+        "w-full rounded-full bg-muted-foreground/40 group-hover:bg-muted-foreground/70 active:bg-foreground/75 transition-colors",
     },
     horizontal: {
-      class: "h-2.5 p-0.5 bg-transparent",
-      thumbClass: "rounded-full bg-muted-foreground/40 hover:bg-muted-foreground/70",
+      class: "absolute inset-x-0 bottom-0 h-3 p-0.5 group bg-transparent",
+      thumbClass:
+        "h-full rounded-full bg-muted-foreground/40 group-hover:bg-muted-foreground/70 active:bg-foreground/75 transition-colors",
     },
   });
 

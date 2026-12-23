@@ -403,6 +403,25 @@
       "tabTasks": "작업 (%{count})",
       "tabFeed": "피드 (%{count})",
       "tabTranscript": "실시간 기록"
+    },
+    "anchors": {
+      "toggleA11y": "대화 개요",
+      "railA11y": "대화 앵커",
+      "title": "개요",
+      "count": "(%{count})",
+      "jumpTop": "맨 위로 이동",
+      "jumpLatest": "최신으로 이동",
+      "filterAll": "전체",
+      "filterUser": "질문",
+      "filterKey": "핵심",
+      "empty": "일치하는 앵커가 없습니다.",
+      "attachmentFallback": "이미지 첨부",
+      "kindSwarm": "스웜",
+      "kindError": "오류",
+      "kindDiff": "변경",
+      "kindCode": "코드",
+      "kindTools": "도구 %{count}개",
+      "kindNotice": "알림"
     }
   },
   "context": {
@@ -1095,5 +1114,15 @@
         "verifier_done": "검증 완료"
       }
     }
+  },
+  "inputMenu": {
+    "ariaLabel": "텍스트 편집 메뉴",
+    "undo": "실행 취소",
+    "redo": "다시 실행",
+    "cut": "잘라내기",
+    "copy": "복사",
+    "paste": "붙여넣기",
+    "selectAll": "모두 선택",
+    "clear": "지우기"
   }
 }

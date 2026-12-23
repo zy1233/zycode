@@ -3,7 +3,8 @@
 // leaving the conversation, and expands 1-click into the full standalone Swarm Board.
 
 import { effect, Scroll, signal, Text, View } from "nsh";
-import { Button, Input, TextView } from "nsh/base";
+import { Button, TextView } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
@@ -208,9 +209,7 @@ export function ChatSwarmPanel(props: { store: AdeStore }) {
               </Button>
             ) : (
               <View class="gap-2 min-w-0">
-                <Input
-                  autoCapitalize="none"
-                  autoCorrect={false}
+                <ThemedInput
                   testID="chat-swarm-launch-input"
                   accessibilityLabel={t("swarm.launcher.inputA11y")}
                   value={draft()}

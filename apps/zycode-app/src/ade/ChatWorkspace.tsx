@@ -1,9 +1,19 @@
-import { effect, List, type ListRef, Scroll, type ScrollEvent, signal, Text, View } from "nsh";
-import { Button, Collapsible, Input, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { effect, linkedSignal, List, type ListRef, Scroll, type ScrollEvent, signal, Text, View } from "nsh";
+import { Button, Collapsible, Popover, ResizablePanel, ResizablePanelGroup, TextView } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
+import {
+  type ChatAnchor,
+  type ChatAnchorFilter,
+  extractChatAnchors,
+  filterChatAnchors,
+  findActiveAnchorId,
+  selectRailAnchors,
+} from "./chatAnchors";
 import { ChatSwarmPanel } from "./ChatSwarmPanel";
 import type { ContextCardView } from "./contextBreakdown";
 import { currentLocaleTag, stateLabel, t } from "./i18n";
 import { AppIcon } from "./icons";
+import { MENU_POPUP_ENDING, MENU_POPUP_STARTING } from "./menuStyles";
 import { QuestionCard } from "./QuestionCard";
 import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
@@ -551,6 +561,22 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const attachments = signal<PromptAttachment[]>([]);
   const fileSuggestions = signal<string[]>([]);
   const copiedMsgId = signal<string | null>(null);
+  const anchorsOpen = linkedSignal<boolean>(() => {
+    void store.activeSessionId();
+    return false;
+  });
+  const anchorFilter = linkedSignal<ChatAnchorFilter>(() => {
+    void store.activeSessionId();
+    return "all";
+  });
+  const visibleTopIndex = linkedSignal<number | null>(() => {
+    void store.activeSessionId();
+    return null;
+  });
+  const isScrolledUp = linkedSignal<boolean>(() => {
+    void store.activeSessionId();
+    return false;
+  });
 
   const snap = () => store.activeSnapshot();
   const status = () => snap()?.session_meta.status ?? "idle";
@@ -561,6 +587,63 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const runningTools = () => snap()?.running_tools ?? [];
   const pendingApprovals = () => snap()?.pending_approvals ?? [];
   const pendingSteers = () => snap()?.pending_steers ?? [];
+
+  const anchors = () => extractChatAnchors(committed());
+  const hasMilestones = () => anchors().some((a) => a.isMilestone);
+  const filteredAnchors = () =>
+    filterChatAnchors(anchors(), hasMilestones() ? anchorFilter() : "all");
+  const activeAnchorId = () => findActiveAnchorId(anchors(), visibleTopIndex(), followTail);
+  const railAnchors = () => selectRailAnchors(anchors(), activeAnchorId(), 20);
+
+  const anchorKindLabel = (a: ChatAnchor): string => {
+    switch (a.kind) {
+      case "user":
+        return `#${a.turnNumber ?? 1}`;
+      case "swarm":
+        return t("chat.anchors.kindSwarm");
+      case "error":
+        return t("chat.anchors.kindError");
+      case "diff":
+        return t("chat.anchors.kindDiff");
+      case "code":
+        return t("chat.anchors.kindCode");
+      case "tools":
+        return t("chat.anchors.kindTools", { count: a.toolCount });
+      case "notice":
+        return t("chat.anchors.kindNotice");
+    }
+  };
+
+  const anchorPreviewText = (a: ChatAnchor): string => {
+    if (a.title) return a.title;
+    if (a.hasAttachment) return t("chat.anchors.attachmentFallback");
+    return anchorKindLabel(a);
+  };
+
+  const anchorSummaryLabel = (a: ChatAnchor): string => {
+    const preview = anchorPreviewText(a);
+    const kind = anchorKindLabel(a);
+    return preview === kind ? kind : `${kind} · ${preview}`;
+  };
+
+  const anchorTickBarClass = (a: ChatAnchor, active: boolean): string => {
+    const size = active
+      ? "h-1.5 w-3 rounded-full"
+      : a.isMilestone
+        ? "h-0.5 w-1.5 rounded-full"
+        : "h-1 w-2.5 rounded-full";
+    if (active) return `${size} bg-primary`;
+    switch (a.kind) {
+      case "error":
+        return `${size} bg-destructive`;
+      case "swarm":
+        return `${size} bg-primary/70`;
+      case "diff":
+        return `${size} bg-ok`;
+      default:
+        return `${size} bg-muted-foreground/55`;
+    }
+  };
 
   // The timeline follows its tail while the reader is at the end. A scroll up pauses it; sending a
   // message or switching session resumes it.
@@ -573,7 +656,47 @@ export function ChatWorkspace(props: { store: AdeStore }) {
   const onTimelineScroll = (e: ScrollEvent) => {
     if (e.offset.y === lastScrollY) return;
     lastScrollY = e.offset.y;
-    followTail = e.contentSize.height - (e.offset.y + e.size.height) <= TAIL_FOLLOW_THRESHOLD;
+    const distanceFromBottom = e.contentSize.height - (e.offset.y + e.size.height);
+    followTail = distanceFromBottom <= TAIL_FOLLOW_THRESHOLD;
+    isScrolledUp.set(e.contentSize.height > e.size.height + 80 && !followTail);
+  };
+
+  const onTimelineViewableChange = (info: {
+    viewableItems: { index: number; isViewable: boolean }[];
+  }) => {
+    let minIdx: number | null = null;
+    for (const v of info.viewableItems) {
+      if (v.isViewable && (minIdx === null || v.index < minIdx)) {
+        minIdx = v.index;
+      }
+    }
+    if (minIdx !== null) {
+      visibleTopIndex.set(minIdx);
+    }
+  };
+
+  const jumpToAnchor = (anchor: ChatAnchor) => {
+    followTail = false;
+    visibleTopIndex.set(anchor.messageIndex);
+    isScrolledUp.set(anchor.messageIndex < Math.max(0, committed().length - 1));
+    timelineRef?.scrollToIndex({ index: anchor.messageIndex, animated: true, viewPosition: 0 });
+    anchorsOpen.set(false);
+  };
+
+  const jumpToTop = () => {
+    followTail = false;
+    visibleTopIndex.set(0);
+    isScrolledUp.set(committed().length > 1);
+    timelineRef?.scrollToOffset({ offset: 0, animated: true });
+    anchorsOpen.set(false);
+  };
+
+  const jumpToLatest = () => {
+    followTail = true;
+    isScrolledUp.set(false);
+    visibleTopIndex.set(committed().length > 0 ? committed().length - 1 : null);
+    timelineRef?.scrollToEnd({ animated: true });
+    anchorsOpen.set(false);
   };
 
   effect(() => {
@@ -884,6 +1007,165 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                   );
                 })()}
               </Button>
+              {anchors().length > 0 ? (
+                <Popover
+                  open={anchorsOpen()}
+                  onOpenChange={({ open }) => anchorsOpen.set(open)}
+                  placement="bottom"
+                  align="end"
+                  offset={6}
+                  margin={12}
+                  popupClass="w-80 max-w-80 rounded-xl border border-border bg-popover p-2 gap-1.5 shadow-lg transition-all duration-150"
+                  popupStartingClass={MENU_POPUP_STARTING}
+                  popupEndingClass={MENU_POPUP_ENDING}
+                  trigger={
+                    <Button
+                      testID="chat-anchors-toggle-btn"
+                      selected={anchorsOpen()}
+                      accessibilityLabel={t("chat.anchors.toggleA11y")}
+                      tooltip={<AppTooltip label={t("chat.anchors.toggleA11y")} placement="bottom" />}
+                      class={
+                        anchorsOpen()
+                          ? "min-h-8 min-w-8 flex-row items-center justify-center gap-1 rounded-lg bg-secondary px-2 py-1.5 border border-primary/50 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                          : "min-h-8 min-w-8 flex-row items-center justify-center gap-1 rounded-lg border border-border bg-background px-2 py-1.5 hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+                      }
+                    >
+                      <AppIcon name="list-tree" size={13} class="tint-foreground" />
+                      <Text class="font-mono text-xs text-muted-foreground">
+                        {String(anchors().length)}
+                      </Text>
+                    </Button>
+                  }
+                >
+                  <View testID="chat-anchors-popover" class="w-full min-w-0 gap-1.5 bg-popover">
+                    <View class="flex-row items-center justify-between gap-2 px-1">
+                      <View class="flex-row items-center gap-1.5 min-w-0">
+                        <Text class="text-xs font-semibold text-popover-foreground">
+                          {t("chat.anchors.title")}
+                        </Text>
+                        <Text class="text-xs text-muted-foreground">
+                          {t("chat.anchors.count", { count: anchors().length })}
+                        </Text>
+                      </View>
+                      <View class="shrink-0 flex-row items-center gap-1">
+                        <Button
+                          testID="chat-anchor-top-btn"
+                          accessibilityLabel={t("chat.anchors.jumpTop")}
+                          tooltip={<AppTooltip label={t("chat.anchors.jumpTop")} placement="bottom" />}
+                          onPress={jumpToTop}
+                          class="min-h-6 min-w-6 items-center justify-center rounded-md border border-border bg-background px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <AppIcon name="arrow-up" size={12} class="tint-foreground" />
+                        </Button>
+                        <Button
+                          testID="chat-anchor-bottom-btn"
+                          accessibilityLabel={t("chat.anchors.jumpLatest")}
+                          tooltip={<AppTooltip label={t("chat.anchors.jumpLatest")} placement="bottom" />}
+                          onPress={jumpToLatest}
+                          class="min-h-6 min-w-6 items-center justify-center rounded-md border border-border bg-background px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <AppIcon name="arrow-down" size={12} class="tint-foreground" />
+                        </Button>
+                      </View>
+                    </View>
+                    {hasMilestones() ? (
+                      <View class="flex-row items-center gap-1 px-1">
+                        <Button
+                          testID="chat-anchors-filter-all"
+                          selected={anchorFilter() === "all"}
+                          onPress={() => anchorFilter.set("all")}
+                          class={
+                            anchorFilter() === "all"
+                              ? "min-h-6 justify-center rounded-md bg-secondary px-2 py-0.5 border border-primary/40"
+                              : "min-h-6 justify-center rounded-md border border-border bg-background px-2 py-0.5 hover:bg-accent"
+                          }
+                        >
+                          <Text class="text-xs text-popover-foreground">
+                            {t("chat.anchors.filterAll")}
+                          </Text>
+                        </Button>
+                        <Button
+                          testID="chat-anchors-filter-user"
+                          selected={anchorFilter() === "user"}
+                          onPress={() => anchorFilter.set("user")}
+                          class={
+                            anchorFilter() === "user"
+                              ? "min-h-6 justify-center rounded-md bg-secondary px-2 py-0.5 border border-primary/40"
+                              : "min-h-6 justify-center rounded-md border border-border bg-background px-2 py-0.5 hover:bg-accent"
+                          }
+                        >
+                          <Text class="text-xs text-popover-foreground">
+                            {t("chat.anchors.filterUser")}
+                          </Text>
+                        </Button>
+                        <Button
+                          testID="chat-anchors-filter-key"
+                          selected={anchorFilter() === "key"}
+                          onPress={() => anchorFilter.set("key")}
+                          class={
+                            anchorFilter() === "key"
+                              ? "min-h-6 justify-center rounded-md bg-secondary px-2 py-0.5 border border-primary/40"
+                              : "min-h-6 justify-center rounded-md border border-border bg-background px-2 py-0.5 hover:bg-accent"
+                          }
+                        >
+                          <Text class="text-xs text-popover-foreground">
+                            {t("chat.anchors.filterKey")}
+                          </Text>
+                        </Button>
+                      </View>
+                    ) : null}
+                    <Scroll
+                      testID="chat-anchors-list"
+                      class="max-h-72 w-full min-w-0"
+                      contentClass="gap-1 pr-2"
+                    >
+                      {filteredAnchors().length === 0 ? (
+                        <Text class="px-2 py-3 text-xs text-muted-foreground">
+                          {t("chat.anchors.empty")}
+                        </Text>
+                      ) : (
+                        filteredAnchors().map((a) => {
+                          const isActive = () => activeAnchorId() === a.id;
+                          return (
+                            <Button
+                              testID={`chat-anchor-item-${a.id}`}
+                              selected={isActive()}
+                              onPress={() => jumpToAnchor(a)}
+                              class={
+                                isActive()
+                                  ? `w-full min-w-0 flex-row items-center gap-2 rounded-md border border-primary/50 bg-accent py-1.5 pr-2 ${a.isMilestone ? "pl-3" : "px-2"}`
+                                  : `w-full min-w-0 flex-row items-center gap-2 rounded-md border border-transparent py-1.5 pr-2 hover:bg-accent ${a.isMilestone ? "pl-3" : "px-2"}`
+                              }
+                            >
+                              <Text
+                                class={
+                                  a.kind === "error"
+                                    ? "shrink-0 font-mono text-xs font-semibold text-destructive"
+                                    : a.kind === "swarm"
+                                      ? "shrink-0 font-mono text-xs font-semibold text-primary"
+                                      : a.kind === "diff"
+                                        ? "shrink-0 font-mono text-xs font-semibold text-ok"
+                                        : "shrink-0 font-mono text-xs text-muted-foreground"
+                                }
+                              >
+                                {anchorKindLabel(a)}
+                              </Text>
+                              <Text class="flex-1 min-w-0 line-clamp-1 text-xs text-popover-foreground">
+                                {anchorPreviewText(a)}
+                              </Text>
+                              {a.steered ? (
+                                <Text class="shrink-0 text-xs font-medium text-primary">
+                                  {t("chat.steered")}
+                                </Text>
+                              ) : null}
+                            </Button>
+                          );
+                        })
+                      )}
+                    </Scroll>
+                  </View>
+                </Popover>
+              ) : null}
               <Button
                 testID="btw-toggle-btn"
                 selected={store.btwOpen()}
@@ -1122,18 +1404,20 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           </View>
         ) : null}
 
-        {/* Virtualized Message Timeline */}
-        <List<CommittedMessage>
-          testID="chat-timeline"
-          each={committed()}
-          keyExtractor={(m) => m.id}
-          ref={(r) => {
-            timelineRef = r;
-          }}
-          onScroll={onTimelineScroll}
-          initialScrollAtEnd
-          class="flex-1 min-w-0 bg-background"
-          contentClass="px-5 py-5 gap-3.5"
+        {/* Virtualized Message Timeline with floating key-content anchor rail */}
+        <View class="relative flex-1 min-w-0 overflow-hidden bg-background">
+          <List<CommittedMessage>
+            testID="chat-timeline"
+            each={committed()}
+            keyExtractor={(m) => m.id}
+            ref={(r) => {
+              timelineRef = r;
+            }}
+            onScroll={onTimelineScroll}
+            onViewableItemsChange={onTimelineViewableChange}
+            initialScrollAtEnd
+            class="flex-1 min-w-0 bg-background"
+            contentClass="px-5 py-5 gap-3.5"
           header={
             store.activeHasMoreHistory() ? (
               <View class="w-full max-w-3xl self-center pb-2 items-center">
@@ -1369,6 +1653,60 @@ export function ChatWorkspace(props: { store: AdeStore }) {
           }}
         </List>
 
+          {anchors().length >= 2 ? (
+            <View
+              style={{ pointerEvents: "box-none" }}
+              class="absolute inset-y-4 right-3.5 justify-center items-end"
+            >
+              <View
+                testID="chat-anchor-rail"
+                accessibilityLabel={t("chat.anchors.railA11y")}
+                class="rounded-full border border-border/80 bg-popover/90 px-1 py-1.5 gap-1 shadow-sm items-center"
+              >
+                {railAnchors().map((a) => {
+                  const isActive = () => activeAnchorId() === a.id;
+                  return (
+                    <Button
+                      testID={`chat-anchor-tick-${a.id}`}
+                      selected={isActive()}
+                      accessibilityLabel={anchorSummaryLabel(a)}
+                      tooltip={
+                        <AppTooltip label={anchorSummaryLabel(a)} placement="left" delay={150} />
+                      }
+                      onPress={() => jumpToAnchor(a)}
+                      class="h-3 w-4 items-center justify-center rounded-full hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <View class={anchorTickBarClass(a, isActive())} />
+                    </Button>
+                  );
+                })}
+                <View class="my-0.5 h-px w-2.5 bg-border" />
+                <Button
+                  testID="chat-anchor-rail-outline-btn"
+                  accessibilityLabel={t("chat.anchors.toggleA11y")}
+                  tooltip={<AppTooltip label={t("chat.anchors.toggleA11y")} placement="left" />}
+                  onPress={() => anchorsOpen.update((v) => !v)}
+                  class="h-5 w-5 items-center justify-center rounded-full hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <AppIcon name="list-tree" size={11} class="tint-muted-foreground" />
+                </Button>
+              </View>
+            </View>
+          ) : null}
+
+          {isScrolledUp() ? (
+            <Button
+              testID="chat-scroll-bottom-btn"
+              accessibilityLabel={t("chat.anchors.jumpLatest")}
+              tooltip={<AppTooltip label={t("chat.anchors.jumpLatest")} placement="left" />}
+              onPress={jumpToLatest}
+              class="absolute bottom-3 right-11 min-h-8 min-w-8 items-center justify-center rounded-full border border-border bg-popover/95 px-2 py-1.5 shadow-md hover:bg-accent active:opacity-80 focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <AppIcon name="arrow-down" size={13} class="tint-foreground" />
+            </Button>
+          ) : null}
+        </View>
+
         {/* Elevated IME-Safe Composer Card */}
         <View class="border-t border-border bg-background px-5 py-3 gap-2 min-w-0">
           {/* Slash Command Autocomplete Palette */}
@@ -1454,9 +1792,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
             {/* Inline Image Path Attachment Picker */}
             {attachOpen() ? (
               <View class="flex-row flex-wrap items-center gap-2 rounded-lg border border-border bg-background p-2">
-                <Input
-                  autoCapitalize="none"
-                  autoCorrect={false}
+                <ThemedInput
                   testID="chat-attach-path-input"
                   accessibilityLabel={t("chat.attachPathA11y")}
                   value={attachPath()}
@@ -1483,9 +1819,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
               </Text>
             ) : null}
 
-            <Input
-              autoCapitalize="none"
-              autoCorrect={false}
+            <ThemedInput
               testID="chat-composer"
               accessibilityLabel={t("chat.composerA11y")}
               multiline
@@ -1660,9 +1994,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
 
               <View class="border-t border-sidebar-border p-3 gap-2">
                 <View class="flex-row items-center gap-1.5">
-                  <Input
-                    autoCapitalize="none"
-                    autoCorrect={false}
+                  <ThemedInput
                     testID="btw-input"
                     accessibilityLabel={t("chat.btw.inputA11y")}
                     value={btwDraft()}

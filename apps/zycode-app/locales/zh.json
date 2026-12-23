@@ -403,6 +403,25 @@
       "tabTasks": "任务 (%{count})",
       "tabFeed": "动态 (%{count})",
       "tabTranscript": "实时记录"
+    },
+    "anchors": {
+      "toggleA11y": "会话大纲与锚点",
+      "railA11y": "会话锚点导航",
+      "title": "会话大纲",
+      "count": "（%{count}）",
+      "jumpTop": "回到顶部",
+      "jumpLatest": "跳到最新",
+      "filterAll": "全部",
+      "filterUser": "提问",
+      "filterKey": "关键",
+      "empty": "暂无匹配的锚点。",
+      "attachmentFallback": "图片附件",
+      "kindSwarm": "蜂群",
+      "kindError": "错误",
+      "kindDiff": "变更",
+      "kindCode": "代码",
+      "kindTools": "%{count} 个工具",
+      "kindNotice": "提示"
     }
   },
   "context": {
@@ -1095,5 +1114,15 @@
         "verifier_done": "验证器已完成"
       }
     }
+  },
+  "inputMenu": {
+    "ariaLabel": "文本编辑菜单",
+    "undo": "撤销",
+    "redo": "重做",
+    "cut": "剪切",
+    "copy": "复制",
+    "paste": "粘贴",
+    "selectAll": "全选",
+    "clear": "清空"
   }
 }

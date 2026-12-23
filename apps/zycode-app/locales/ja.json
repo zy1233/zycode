@@ -403,6 +403,25 @@
       "tabTasks": "タスク (%{count})",
       "tabFeed": "フィード (%{count})",
       "tabTranscript": "ライブ記録"
+    },
+    "anchors": {
+      "toggleA11y": "会話アウトライン",
+      "railA11y": "会話アンカー",
+      "title": "アウトライン",
+      "count": "（%{count}）",
+      "jumpTop": "先頭へ移動",
+      "jumpLatest": "最新へ移動",
+      "filterAll": "すべて",
+      "filterUser": "質問",
+      "filterKey": "重要",
+      "empty": "一致するアンカーがありません。",
+      "attachmentFallback": "画像添付",
+      "kindSwarm": "スウォーム",
+      "kindError": "エラー",
+      "kindDiff": "差分",
+      "kindCode": "コード",
+      "kindTools": "%{count} ツール",
+      "kindNotice": "通知"
     }
   },
   "context": {
@@ -1095,5 +1114,15 @@
         "verifier_done": "検証完了"
       }
     }
+  },
+  "inputMenu": {
+    "ariaLabel": "テキスト編集メニュー",
+    "undo": "取り消す",
+    "redo": "やり直す",
+    "cut": "切り取り",
+    "copy": "コピー",
+    "paste": "貼り付け",
+    "selectAll": "すべて選択",
+    "clear": "クリア"
   }
 }

@@ -403,6 +403,25 @@
       "tabTasks": "Tasks (%{count})",
       "tabFeed": "Feed (%{count})",
       "tabTranscript": "Transcript"
+    },
+    "anchors": {
+      "toggleA11y": "Conversation outline",
+      "railA11y": "Conversation anchors",
+      "title": "Outline",
+      "count": "(%{count})",
+      "jumpTop": "Jump to top",
+      "jumpLatest": "Jump to latest",
+      "filterAll": "All",
+      "filterUser": "Prompts",
+      "filterKey": "Key",
+      "empty": "No matching anchors.",
+      "attachmentFallback": "Image attachment",
+      "kindSwarm": "Swarm",
+      "kindError": "Error",
+      "kindDiff": "Diff",
+      "kindCode": "Code",
+      "kindTools": "%{count} tools",
+      "kindNotice": "Notice"
     }
   },
   "context": {
@@ -1095,5 +1114,15 @@
         "verifier_done": "Verifier Done"
       }
     }
+  },
+  "inputMenu": {
+    "ariaLabel": "Text editing actions",
+    "undo": "Undo",
+    "redo": "Redo",
+    "cut": "Cut",
+    "copy": "Copy",
+    "paste": "Paste",
+    "selectAll": "Select All",
+    "clear": "Clear"
   }
 }

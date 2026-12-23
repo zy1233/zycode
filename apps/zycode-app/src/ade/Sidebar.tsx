@@ -1,5 +1,6 @@
 import { appInfo, Scroll, signal, Storage, Text, View } from "nsh";
-import { Button, Collapsible, Input } from "nsh/base";
+import { Button, Collapsible } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
 import { groupHistoryByWorkspace, pathTail, relativeSubpath } from "./historyGroups";
 import { stateLabel, t } from "./i18n";
 import { AppIcon, type IconName } from "./icons";
@@ -287,9 +288,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
 
         {/* Session & History Search */}
         <View class="px-1">
-          <Input
-            autoCapitalize="none"
-            autoCorrect={false}
+          <ThemedInput
             testID="sidebar-search-input"
             accessibilityLabel={t("sidebar.search.ariaLabel")}
             value={searchQuery()}
@@ -439,9 +438,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
             class="gap-1.5"
             content={
               <View class="flex-row gap-1.5 px-1 pt-0.5">
-                <Input
-                  autoCapitalize="none"
-                  autoCorrect={false}
+                <ThemedInput
                   testID="ws-path-input"
                   accessibilityLabel={t("sidebar.workspaces.pathA11y")}
                   value={newWsPath()}
@@ -577,9 +574,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                 class="gap-2"
                 content={
                   <View class="gap-1.5 pt-1">
-                    <Input
-                      autoCapitalize="none"
-                      autoCorrect={false}
+                    <ThemedInput
                       testID="wt-branch-input"
                       accessibilityLabel={t("sidebar.workspaces.wtBranchA11y")}
                       value={newWtBranch()}
@@ -587,9 +582,7 @@ export function Sidebar(props: { store: AdeStore; onNavigate?: () => void }) {
                       onChange={({ value }) => newWtBranch.set(value)}
                       class="rounded-md border border-input bg-background px-2 py-1.5 text-xs text-foreground focus:border-ring"
                     />
-                    <Input
-                      autoCapitalize="none"
-                      autoCorrect={false}
+                    <ThemedInput
                       testID="wt-dir-input"
                       accessibilityLabel={t("sidebar.workspaces.wtDirA11y")}
                       value={newWtDir()}

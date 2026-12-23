@@ -1,5 +1,6 @@
 import { Scroll, signal, Text, View } from "nsh";
-import { AlertDialog, Button, Input } from "nsh/base";
+import { AlertDialog, Button } from "nsh/base";
+import { ThemedInput } from "./ThemedInput";
 import { t } from "./i18n";
 import { AppIcon } from "./icons";
 import type { AdeStore } from "./store";
@@ -366,9 +367,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
           <View class="gap-1">
             <Text class="text-xs font-medium text-foreground">{t("setup.modelIdLabel")}</Text>
             <Text class="text-xs text-muted-foreground">{t("setup.modelIdHint")}</Text>
-            <Input
-              autoCapitalize="none"
-              autoCorrect={false}
+            <ThemedInput
               testID="setup-model-id-input"
               accessibilityLabel={t("setup.modelIdLabel")}
               value={modelId()}
@@ -395,9 +394,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
           <View class="gap-1">
             <Text class="text-xs font-medium text-foreground">{t("setup.baseUrlLabel")}</Text>
             <Text class="text-xs text-muted-foreground">{t("setup.baseUrlHint")}</Text>
-            <Input
-              autoCapitalize="none"
-              autoCorrect={false}
+            <ThemedInput
               testID="setup-base-url-input"
               accessibilityLabel={t("setup.baseUrlLabel")}
               value={baseUrl()}
@@ -425,9 +422,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             <View class="flex-1 min-w-0 gap-1">
               <Text class="text-xs font-medium text-foreground">{t("setup.keyEnvLabel")}</Text>
               <Text class="text-xs text-muted-foreground">{t("setup.keyEnvHint")}</Text>
-              <Input
-                autoCapitalize="none"
-                autoCorrect={false}
+              <ThemedInput
                 testID="setup-key-env-input"
                 accessibilityLabel={t("setup.keyEnvA11y")}
                 value={apiKeyEnv()}
@@ -453,9 +448,7 @@ export function SetupWizard(props: { store: AdeStore; onClose?: () => void }) {
             <View class="flex-1 min-w-0 gap-1">
               <Text class="text-xs font-medium text-foreground">{t("setup.apiKeyLabel")}</Text>
               <Text class="text-xs text-muted-foreground">{t("setup.apiKeyHint")}</Text>
-              <Input
-                autoCapitalize="none"
-                autoCorrect={false}
+              <ThemedInput
                 testID="setup-api-key-input"
                 accessibilityLabel={t("setup.apiKeyLabel")}
                 value={apiKey()}
