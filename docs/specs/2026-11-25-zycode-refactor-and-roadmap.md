@@ -356,6 +356,7 @@ flowchart TB
    - `zycode/approval/respond`：跨端审批仲裁——Desktop 与 Mobile 同时在线时，任一端响应即原子消费并广播 `approval_resolved`。
    - `zycode/config/*`：结构化读写模型列表、Thinking 默认等级、权限模式、MCP Servers、Skills、Project Trust、引擎选择（`python` / `rust`）与脱敏密钥状态。
    - `zycode/handoff/open`：一键在用户偏好的外部 IDE 或系统终端打开文件/Worktree。
+   - `zycode/remote/pair_start`、`zycode/remote/devices`、`zycode/remote/revoke`（2026-12-23 加，Phase 4 B3）：生成配对链接、列出已配对的设备、撤销一个设备。只有本机连接能调用。daemon 只向设备发两条通知：`zycode/remote/paired` 与 `zycode/remote/refused`。见[协议设计](2026-12-22-phase4-remote-protocol-design.md) §3、§4、§6。
 3. **本地零开销面（进程内 Rust Trait）**：供 `tui/`（`pi-pager`）直连 `pi-rust` 使用，与 §3.2.3 共用同一份 `SessionStateSnapshot` 结构（详见 §4.3）。
 
 #### 3.2.2 `zycode-daemon` 独立进程形态与生命周期规范（RM-2）
