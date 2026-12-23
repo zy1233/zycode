@@ -63,10 +63,13 @@ export interface LocatedBlock {
  * Like `parseMarkdown`, but each top-level block also has the lines it came from
  * (src/core/markdownStream.ts uses them). The blocks are the same as the ones `parseMarkdown` gives.
  */
-export function parseLocatedBlocks(source: string): LocatedBlock[] {
+export function parseLocatedBlocks(source: string): { located: LocatedBlock[]; hasReferences: boolean } {
   const located: LocatedBlock[] = [];
-  readBlocks(md.parse(source, {}), 0, "", located);
-  return located;
+  // markdown-it puts each link reference definition (`[x]: url`, also inside a quote or a list) in
+  // `env.references`.
+  const env: Record<string, unknown> = {};
+  readBlocks(md.parse(source, env), 0, "", located);
+  return { located, hasReferences: Object.keys((env.references as object | undefined) ?? {}).length > 0 };
 }
 
 /** The plain text of some inline parts, without markup. A line break is a space. */

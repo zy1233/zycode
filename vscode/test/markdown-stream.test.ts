@@ -37,9 +37,9 @@ const SAMPLES: Record<string, string> = {
   "whitespace-only blank lines": "One.\n   \nTwo.\n\t\nThree.\n\n- a\n  \n- b\n",
 };
 
-// Pieces for generated answers: the kinds of lines that can join blocks, or split them. A link reference
-// definition is not here: with one, the stream parses the whole text (a test below).
+// Pieces for generated answers: the kinds of lines that can join blocks, or split them.
 const PIECES = [
+  "[ref]: https://example.com", "> [ref]: https://example.com", "- [ref]: /x",
   "text", "more text", "- item", "* star", "+ plus", "1. one", "3. three", "-", "2.", "  indented", "    code",
   "> quote", ">", "```", "```py", "~~~", "| a | b |", "| --- | --- |", "===", "---", "***", "# head", "## sub",
   "see [ref]", "**bold", "bold**", "`tick", "  - nested", "     deep", "",
@@ -97,9 +97,14 @@ describe("MarkdownStream", () => {
     expect([...update.frozen, ...update.tail]).toEqual(parseMarkdown("Other text.\n\nMore."));
   });
 
-  it("parses the whole text when it has a link reference definition", () => {
-    const source = "See [the docs][d] and more.\n\nSecond paragraph.\n\n[d]: https://example.com/docs\n\nLast.";
-    for (const size of [1, 5, source.length]) streamIn(source, size);
+  it("parses the whole text when it has a link reference definition, also one in a quote or a list item", () => {
+    const sources = [
+      "See [the docs][d] and more.\n\nSecond paragraph.\n\n[d]: https://example.com/docs\n\nLast.",
+      "See [x] here\n\np2\n\np3\n\n> [x]: https://a.com\n\np4\n\np5\n",
+      "See [x] here\n\np2\n\np3\n\n- [x]: https://a.com\n\np4\n\np5\n",
+      "See [x] here\n\np2\n\n1. item\n\n   [x]: https://a.com\n\np4\n",
+    ];
+    for (const source of sources) for (const size of [1, 5, source.length]) streamIn(source, size);
     const stream = new MarkdownStream();
     stream.update("One.\n\nTwo.\n\nThree.");
     const update = stream.update("One.\n\nTwo.\n\nThree.\n\n[x]: https://example.com\n");
