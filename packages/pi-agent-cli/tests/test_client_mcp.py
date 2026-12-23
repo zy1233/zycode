@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -34,6 +35,7 @@ from pi_agent_cli.client_mcp import (
 from pi_agent_cli.config import CliConfig
 from pi_agent_cli.events import project_event
 from pi_agent_cli.extension_trust import TRUST_ENV
+from pi_agent_cli.pdd_kit import PddKitConfig
 from pi_agent_core.extensions import ClientMcpServer, ExtensionAPI, ExtensionLoader
 from pi_agent_core.extensions.loader import ENTRY_POINT_GROUP
 from pi_agent_core.tests.mock_stream import mock_text_stream
@@ -413,6 +415,38 @@ class TestHandOver:
             ("search", "http"),
             ("events", "sse"),
         ]
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="the PDD Kit bridge is off on Windows")
+    async def test_pdd_kit_servers_come_after_the_clients_and_the_clients_win(self, world: Any):
+        program = world.project.parent / "pdd-kit"
+        program.write_text("#!/bin/sh\n", encoding="utf-8")
+        program.chmod(0o755)
+        agent = PiAcpAgent(
+            stream_fn=mock_text_stream,
+            home=world.pi_home,
+            config=CliConfig(
+                permission="always-approve",  # type: ignore[arg-type]
+                provider="mock",
+                model_id="mock",
+                pdd_kit=PddKitConfig(enabled=True, command=str(program), pldb=True),
+            ),
+        )
+        agent.on_connect(Client())
+
+        plain = await agent.new_session(cwd=str(world.project), mcp_servers=[stdio()])
+        theirs = await agent.new_session(cwd=str(world.project), mcp_servers=[stdio("pdd-kit")])
+        await settle(agent)
+
+        assert [(s.name, s.transport) for s in passed(agent, plain.session_id)] == [
+            ("files", "stdio"),
+            ("pdd-kit", "stdio"),
+            ("pldb", "http"),
+        ]
+        added = passed(agent, plain.session_id)[1]
+        assert (added.command, added.args) == (str(program), ("mcp",))
+        # The client's ``pdd-kit`` is the one the session has.
+        mine = [s for s in passed(agent, theirs.session_id) if s.name == "pdd-kit"]
+        assert [s.command for s in mine] == ["npx"]
 
     async def test_no_servers_is_an_empty_list_not_an_error(self, world: Any):
         agent, _ = make_agent(world)

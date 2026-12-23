@@ -79,9 +79,27 @@ async fn open_session(
     permission: &str,
     answer: Value,
 ) -> World {
+    open_session_with(bodies, servers, permission, answer, |_| String::new()).await
+}
+
+/// [`open_session`] with more of `agent.toml`, made from the home folder.
+async fn open_session_with(
+    bodies: Vec<String>,
+    servers: Value,
+    permission: &str,
+    answer: Value,
+    more_toml: impl FnOnce(&Path) -> String,
+) -> World {
     let (url, requests) = fake_model(bodies).await;
     let home = tempfile::tempdir().unwrap();
     agent_toml(home.path(), &url, permission);
+    let more = more_toml(home.path());
+    if !more.is_empty() {
+        let file = home.path().join("agent.toml");
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str(&more);
+        std::fs::write(&file, text).unwrap();
+    }
     let work = home.path().join("project");
     std::fs::create_dir(&work).unwrap();
     let mut client = Client::spawn(home.path(), answer);
@@ -609,4 +627,149 @@ async fn auto_runs_the_mcp_calls_of_one_message_one_by_one() {
     let (lines, asked) = two_readonly_calls("ask", json!({"autoMode": true})).await;
     assert!(asked.is_empty(), "{asked:?}");
     assert_eq!(lines, ["start", "end", "start", "end"], "one at a time");
+}
+
+// -- [pdd_kit]: the agent starts `pdd-kit mcp` itself -------------------------------------------
+
+/// A fake `pdd-kit` in `home`: `pdd-kit mcp` is the MCP test server, `pdd-kit tool env` prints
+/// one `PATH` line, as PDD Kit's own does.
+#[cfg(unix)]
+fn fake_pdd_kit(home: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = home.join("pdd-kit");
+    let script = format!(
+        r#"#!/bin/sh
+if [ "$1" = mcp ]; then exec '{}'; fi
+cat <<'END'
+export PATH='/opt/pdd-kit/bin':"$PATH"
+END
+"#,
+        test_server().display()
+    );
+    let partial = home.join("pdd-kit.partial");
+    std::fs::write(&partial, script).unwrap();
+    std::fs::set_permissions(&partial, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&partial, &program).unwrap();
+    program
+}
+
+#[cfg(unix)]
+fn offered_tools(request: &Value) -> Vec<String> {
+    request["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["function"]["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// With `[pdd_kit] enabled`, a session that the client gave no server has `pdd-kit mcp`: its
+/// read-only tool runs in ask mode without a question, it starts in the session's folder, and
+/// the prompt names `ast_grep`'s MCP name.
+#[cfg(unix)]
+#[tokio::test]
+async fn pdd_kit_gives_the_session_its_mcp_server() {
+    let mut world = open_session_with(
+        vec![
+            tool_call("mcp__pdd-kit__readonly", json!({})),
+            tool_call("mcp__pdd-kit__cwd", json!({})),
+            text_reply("done"),
+        ],
+        json!([]),
+        "ask",
+        json!({"outcome": "selected", "optionId": "allow-once"}),
+        |home| {
+            format!(
+                "[pdd_kit]\nenabled = true\ncommand = \"{}\"\n",
+                fake_pdd_kit(home).display()
+            )
+        },
+    )
+    .await;
+
+    let answer = world.prompt("go").await;
+
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    // Only the call of `cwd`, which does not say that it only reads, asks.
+    assert_eq!(world.permission_questions(), 1);
+    let results = world.tool_results();
+    assert_eq!(results.len(), 2, "{results:?}");
+    let project = dunce::canonicalize(world.home.path().join("project")).unwrap();
+    assert_eq!(
+        dunce::canonicalize(results[1].trim()).unwrap(),
+        project,
+        "{results:?}"
+    );
+    let first = world.requests.lock().unwrap()[0].clone();
+    assert!(offered_tools(&first).contains(&"mcp__pdd-kit__readonly".into()));
+    assert!(
+        !offered_tools(&first)
+            .iter()
+            .any(|t| t.starts_with("mcp__pldb__"))
+    );
+    let prompt = first["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        prompt.contains(
+            "The tool that PDD Kit's skills call `ast_grep` is `mcp__pdd-kit__ast_grep` here"
+        ),
+        "{prompt}"
+    );
+    assert_eq!(world.client.close().await, 0);
+}
+
+/// `mcp = false` keeps the bridge and leaves out the server and its prompt line; a server named
+/// `pdd-kit` that the client passed is the one the session uses.
+#[cfg(unix)]
+#[tokio::test]
+async fn pdd_kit_mcp_can_be_off_and_the_clients_server_wins() {
+    let mut world = open_session_with(
+        vec![text_reply("done")],
+        json!([]),
+        "always-approve",
+        json!({"outcome": "cancelled"}),
+        |home| {
+            format!(
+                "[pdd_kit]\nenabled = true\nmcp = false\ncommand = \"{}\"\n",
+                fake_pdd_kit(home).display()
+            )
+        },
+    )
+    .await;
+    world.prompt("go").await;
+    let first = world.requests.lock().unwrap()[0].clone();
+    assert!(!offered_tools(&first).iter().any(|t| t.starts_with("mcp__")));
+    let prompt = first["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(prompt.contains("PDD Kit environment:"), "{prompt}");
+    assert!(!prompt.contains("ast_grep"), "{prompt}");
+    assert_eq!(world.client.close().await, 0);
+
+    // The client's `pdd-kit` (here with an environment variable that tells it apart) is used.
+    let mut theirs = mock_server(&[("WHO", "client")]);
+    theirs["name"] = json!("pdd-kit");
+    let mut world = open_session_with(
+        vec![
+            tool_call("mcp__pdd-kit__env_value", json!({"name": "WHO"})),
+            text_reply("done"),
+        ],
+        json!([theirs]),
+        "always-approve",
+        json!({"outcome": "cancelled"}),
+        |home| {
+            format!(
+                "[pdd_kit]\nenabled = true\ncommand = \"{}\"\n",
+                fake_pdd_kit(home).display()
+            )
+        },
+    )
+    .await;
+    world.prompt("go").await;
+    assert_eq!(world.tool_results(), ["client"]);
+    assert!(!world.agent_messages().iter().any(|m| m.contains("twice")));
+    assert_eq!(world.client.close().await, 0);
 }

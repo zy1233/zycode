@@ -27,7 +27,13 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.create_harness import build_coding_agent_harness_system_prompt
 from pi_agent_cli.extension_trust import ProjectTrust, project_extensions_trusted
-from pi_agent_cli.pdd_kit import PddKitBridge, make_reload_hook
+from pi_agent_cli.pdd_kit import (
+    MCP_SERVER,
+    PLDB_SERVER,
+    PddKitBridge,
+    make_reload_hook,
+    serves_ast_grep,
+)
 from pi_agent_cli.post_edit_checks import make_post_edit_hook
 from pi_agent_cli.prompt_options import load_system_prompt_options
 from pi_agent_core.coding_tools import create_all_tools
@@ -501,7 +507,11 @@ async def create_session_harness(
         )
         if pdd is not None:
             # After ``append_system_prompt``, as in pi-rust (``PromptOptions::pdd_kit``).
-            appended = [t for t in (options.append_system_prompt, pdd.prompt_block()) if t]
+            # The servers are final by the time the prompt is built (``set_client_mcp_servers``
+            # comes before the first turn).
+            built = harness_holder["harness"]
+            ast_grep = built is not None and serves_ast_grep(built.client_mcp_servers)
+            appended = [t for t in (options.append_system_prompt, pdd.prompt_block(ast_grep)) if t]
             options = replace(options, append_system_prompt="\n\n".join(appended))
         return build_coding_agent_harness_system_prompt(
             cwd=cwd_s,
@@ -544,7 +554,12 @@ async def create_session_harness(
     harness.set_extension_settings("pi-codemode", config.codemode.to_dict())
     harness.set_extension_settings(
         "pi-mcp",
-        {"defer_mcp": config.codemode.enabled and config.codemode.defer_mcp},
+        {
+            "defer_mcp": config.codemode.enabled and config.codemode.defer_mcp,
+            # The servers of ``[pdd_kit]``: the skills call their tools by name (E5 of the P1b
+            # design), so they are never behind ``tool_search``.
+            "direct_servers": [MCP_SERVER, PLDB_SERVER] if config.pdd_kit.enabled else [],
+        },
     )
     harness.set_extension_settings(
         "pi-dynamic-workflows",

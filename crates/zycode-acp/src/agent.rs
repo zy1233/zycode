@@ -118,6 +118,8 @@ struct SessionState {
 struct PddBridge {
     env: zycode_tools::SessionEnvHandle,
     status: Mutex<crate::pdd_kit::PddStatus>,
+    /// The session has `pdd-kit mcp`, so the prompt block names `ast_grep`'s MCP name.
+    ast_grep: bool,
 }
 
 /// The lines that the MCP servers of a session send the user (`ExtensionAPI.notify`). A client
@@ -1000,8 +1002,13 @@ impl Agent {
             };
             auto.enter(&inputs).await;
         }
-        // The MCP servers of the client (`set_client_mcp_servers`, then `pi-mcp`).
+        // The MCP servers of the client (`set_client_mcp_servers`, then `pi-mcp`), and after
+        // them those of `[pdd_kit]` (`pdd-kit mcp`, pldb) that the client did not pass.
         let notices = Arc::new(NoticeGate::new(self.events.clone(), &id));
+        let mut mcp_servers = mcp_servers;
+        let pdd_servers = crate::pdd_kit::mcp_servers(&config.pdd_kit, &mcp_servers);
+        mcp_servers.extend(pdd_servers);
+        let ast_grep = config.pdd_kit.enabled && crate::pdd_kit::serves_ast_grep(&mcp_servers);
         let mcp = {
             let notices = notices.clone();
             Arc::new(zycode_mcp::Manager::new(
@@ -1021,6 +1028,7 @@ impl Agent {
                 Ok(loaded) => Some(PddBridge {
                     env: Arc::new(std::sync::RwLock::new(loaded.env)),
                     status: Mutex::new(loaded.status),
+                    ast_grep,
                 }),
                 Err(why) => {
                     notices.notify(why);
@@ -2982,10 +2990,9 @@ impl Agent {
             .as_deref()
             .map(crate::agents::agents_guideline);
         options.swarm_mode = state.swarm_mode.load(Ordering::SeqCst);
-        options.pdd_kit = state
-            .pdd
-            .as_ref()
-            .map(|pdd| crate::pdd_kit::prompt_block(&pdd.status.lock_ignore_poison()));
+        options.pdd_kit = state.pdd.as_ref().map(|pdd| {
+            crate::pdd_kit::prompt_block(&pdd.status.lock_ignore_poison(), pdd.ast_grep)
+        });
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,

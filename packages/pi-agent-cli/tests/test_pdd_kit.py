@@ -18,6 +18,8 @@ from pi_agent_cli.config import CliConfig, load_config
 from pi_agent_cli.extension_trust import ProjectTrust
 from pi_agent_cli.factory import create_session_harness
 from pi_agent_cli.pdd_kit import (
+    AST_GREP_TOOL,
+    PLDB_URL,
     PddKitBridge,
     PddKitConfig,
     PddKitUnavailable,
@@ -25,13 +27,16 @@ from pi_agent_cli.pdd_kit import (
     SessionEnv,
     load,
     make_reload_hook,
+    mcp_servers,
     parse_env_lines,
     prompt_block,
     reload_line,
+    serves_ast_grep,
     verus_status,
     wants_reload,
 )
 from pi_agent_core.event_stream import AssistantMessageEventStream
+from pi_agent_core.extensions import ClientMcpServer
 from pi_agent_core.messages import AssistantMessage, Usage
 from pi_agent_core.tests.mock_stream import mock_text_stream
 from pi_agent_core.types import DoneEvent, StartEvent
@@ -94,6 +99,63 @@ def test_the_table_is_read_with_notes(tmp_path: Path):
     # The notes reach the user with the other notes of the configuration.
     for note in bad.pdd_kit.notes:
         assert note in bad.auto.notes
+
+
+def test_the_mcp_server_is_on_and_pldb_off_unless_set(tmp_path: Path):
+    assert (PddKitConfig().mcp, PddKitConfig().pldb) == (True, False)
+    (tmp_path / "agent.toml").write_text(
+        "[pdd_kit]\nenabled = true\nmcp = false\npldb = true\n", encoding="utf-8"
+    )
+    config = load_config(tmp_path).pdd_kit
+    assert (config.mcp, config.pldb, config.notes) == (False, True, ())
+
+    (tmp_path / "agent.toml").write_text(
+        '[pdd_kit]\nenabled = true\nmcp = 1\npldb = "no"\n', encoding="utf-8"
+    )
+    config = load_config(tmp_path).pdd_kit
+    assert (config.mcp, config.pldb) == (True, False)
+    assert config.notes == (
+        "mcp in [pdd_kit] must be true or false. The agent starts the PDD Kit MCP server.",
+        "pldb in [pdd_kit] must be true or false. The paper search (pldb) is off.",
+    )
+
+
+# --- the MCP servers -----------------------------------------------------------------------
+
+
+@unix_only
+def test_the_session_gets_pdd_kit_mcp_and_pldb_when_asked(tmp_path: Path):
+    program = tmp_path / "pdd-kit"
+    program.write_text("", encoding="utf-8")
+    on = PddKitConfig(enabled=True, command=str(program))
+
+    [added] = mcp_servers(on, [])
+    assert (added.name, added.transport, added.command, added.args) == (
+        "pdd-kit",
+        "stdio",
+        str(program),
+        ("mcp",),
+    )
+    assert serves_ast_grep([added])
+
+    with_pldb = PddKitConfig(enabled=True, command=str(program), pldb=True)
+    added_both = mcp_servers(with_pldb, [])
+    assert [s.name for s in added_both] == ["pdd-kit", "pldb"]
+    assert (added_both[1].transport, added_both[1].url) == ("http", PLDB_URL)
+
+    # The client's servers of the same names win.
+    theirs = [
+        ClientMcpServer(name="pdd-kit", transport="stdio", command="/their/pdd-kit"),
+        ClientMcpServer(name="pldb", transport="http", url="https://example.invalid/mcp"),
+    ]
+    assert mcp_servers(with_pldb, theirs) == []
+    assert [s.name for s in mcp_servers(with_pldb, theirs[:1])] == ["pldb"]
+
+    # Off, ``mcp = false``, or no program: no ``pdd-kit mcp``.
+    assert mcp_servers(PddKitConfig(command=str(program), pldb=True), []) == []
+    assert mcp_servers(PddKitConfig(enabled=True, command=str(program), mcp=False), []) == []
+    assert mcp_servers(PddKitConfig(enabled=True, command=str(tmp_path / "nothing")), []) == []
+    assert not serves_ast_grep([])
 
 
 # --- reading the output ------------------------------------------------------------------
@@ -240,10 +302,28 @@ def _rust_strings(path: Path) -> str:
     return re.sub(r"\\n\\\n\s*", "\n", path.read_text(encoding="utf-8"))
 
 
+def test_the_prompt_block_with_ast_grep_is_the_rust_text():
+    # The same text, word for word, is in ``the_prompt_block_with_ast_grep_is_the_python_text``.
+    assert prompt_block(PddStatus.VERUS_READY, ast_grep=True) == (
+        "PDD Kit environment: zycode loaded `pdd-kit tool env` for this session, and every "
+        "`bash` call gets it.\n"
+        "The pinned Verus is ready: it is first on PATH.\n"
+        "Do not load the environment yourself: no `eval` and no `pdd-kit tool env` in a command.\n"
+        "Run `cargo-verus` and `verus` by name; do not compute the pinned folder from PATH.\n"
+        "After `pdd-kit tool <backend> install` or `ready`, zycode loads the environment again "
+        "and says so in that call's result.\n"
+        "For a request to verify or prove code, start with the `pdd-kit-manual` skill.\n"
+        "The tool that PDD Kit's skills call `ast_grep` is `mcp__pdd-kit__ast_grep` here; "
+        "use it for structural code search before text search."
+    )
+    assert AST_GREP_TOOL in prompt_block(PddStatus.VERUS_READY, ast_grep=True)
+    assert "ast_grep" not in prompt_block(PddStatus.VERUS_READY)
+
+
 def test_both_engines_say_the_same_words():
     rust = _rust_strings(RUST_SOURCE)
     for status in PddStatus:
-        for line in prompt_block(status).splitlines():
+        for line in prompt_block(status, ast_grep=True).splitlines():
             assert line in rust or line in (
                 "The pinned Verus is ready: it is first on PATH.",
                 "The pinned Verus is not installed yet.",
@@ -264,6 +344,8 @@ def test_both_engines_say_the_same_words():
     config_rust = _rust_strings(RUST_CONFIG)
     for note in (
         "enabled in [pdd_kit] must be true or false. The PDD Kit bridge is off.",
+        "mcp in [pdd_kit] must be true or false. The agent starts the PDD Kit MCP server.",
+        "pldb in [pdd_kit] must be true or false. The paper search (pldb) is off.",
         "command in [pdd_kit] must be an absolute path or a path that starts with ~/.",
         "timeout_seconds in [pdd_kit] must be a number from {} to {}.",
     ):
@@ -452,6 +534,8 @@ async def test_a_session_gets_the_environment_and_reloads_it_after_an_install(tm
     assert harness.bash_session_env is not None
     assert "PDD Kit environment: zycode loaded `pdd-kit tool env`" in prompts[0]
     assert "The pinned Verus is not installed yet." in prompts[0]
+    # No ``pdd-kit`` server was handed to this harness, so the prompt does not name ``ast_grep``.
+    assert "ast_grep" not in prompts[0]
     context = await session.build_context()
     first, second = [
         "".join(block.get("text", "") for block in m.content)
@@ -482,3 +566,34 @@ async def test_a_session_with_the_bridge_off_runs_no_program(tmp_path: Path):
 
     assert harness.bash_session_env is None
     assert notes == []
+
+
+@unix_only
+async def test_the_prompt_names_ast_grep_when_the_session_has_pdd_kit_mcp(tmp_path: Path):
+    project = tmp_path / "project"
+    project.mkdir()
+    fake = _fake_pdd_kit(
+        tmp_path / "pdd-kit", 'echo "export PATH=\'/opt/pdd/bin\':\\"\\$PATH\\""\n'
+    )
+    config = CliConfig(pdd_kit=PddKitConfig(enabled=True, command=str(fake)))
+    prompts: list[str] = []
+    session = await JsonlSessionRepo(tmp_path / "sessions").create({"cwd": str(project)})
+    trust = ProjectTrust()
+    trust.grant()
+    harness = await create_session_harness(
+        session=session,
+        cwd=project,
+        config=config,
+        stream_fn=_bash_calls_stream([], prompts),
+        home=tmp_path,
+        trust=trust,
+    )
+    harness.set_client_mcp_servers(mcp_servers(config.pdd_kit, []))
+    settings = harness.get_extension_settings("pi-mcp")
+
+    await harness.prompt("find it")
+
+    assert (
+        "The tool that PDD Kit's skills call `ast_grep` is `mcp__pdd-kit__ast_grep`" in prompts[0]
+    )
+    assert settings["direct_servers"] == ["pdd-kit", "pldb"]

@@ -128,6 +128,7 @@ from pi_agent_cli.factory import (
     start_stream_preload,
 )
 from pi_agent_cli.mcp_notice import ignored_mcp_servers_notice
+from pi_agent_cli.pdd_kit import mcp_servers as pdd_mcp_servers
 from pi_agent_cli.permission_modes import (
     MODE_CONFIG_ID,
     mode_config_option,
@@ -1552,7 +1553,10 @@ class PiAcpAgent(Agent):
                 self._elicit if _client_supports_form_questions(self._client_capabilities) else None
             ),
         )
-        harness.set_client_mcp_servers(client_mcp_servers(mcp_servers))
+        # The client's servers, then those of ``[pdd_kit]`` that it did not pass (as pi-rust).
+        servers = client_mcp_servers(mcp_servers)
+        servers += pdd_mcp_servers(self._config.pdd_kit, servers)
+        harness.set_client_mcp_servers(servers)
         self._session_models[session_id] = choice
         # Built before any extension loads: the tool objects that are ours are taken by identity.
         auto = AutoSession(

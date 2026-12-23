@@ -17,6 +17,12 @@ After a ``bash`` call that installs or checks a backend (``pdd-kit tool <backend
 ``pdd-kit tool <backend> ready``, ``pdd-kit update``), the session loads the environment again
 and says so in that call's result. The system prompt is not built again for it.
 
+``[pdd_kit] mcp`` (on by default) also gives the session ``pdd-kit mcp``, PDD Kit's MCP server of
+``ast_grep`` and ``pdd_status``, and ``[pdd_kit] pldb`` (off by default) the remote paper search
+that the ``pl-research`` skill names (:func:`mcp_servers`). They join the servers the client
+passed, so every client gets them; a server of the same name that the client passed wins. Their
+tools are never deferred behind ``tool_search``: the skills tell the model to call them.
+
 ``pi-rust`` has the same bridge, with the same texts (``crates/zycode-acp/src/pdd_kit.rs``).
 """
 
@@ -27,18 +33,24 @@ import contextlib
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from pi_agent_core.extensions import ClientMcpServer
+
 __all__ = [
     "ALLOWED_NAMES",
+    "AST_GREP_TOOL",
     "DEFAULT_PDD_KIT_COMMAND",
     "DEFAULT_PDD_KIT_TIMEOUT_SECONDS",
     "MAX_PDD_KIT_TIMEOUT_SECONDS",
+    "MCP_SERVER",
     "MIN_PDD_KIT_TIMEOUT_SECONDS",
+    "PLDB_SERVER",
+    "PLDB_URL",
     "Loaded",
     "PddKitBridge",
     "PddKitConfig",
@@ -47,9 +59,11 @@ __all__ = [
     "SessionEnv",
     "load",
     "make_reload_hook",
+    "mcp_servers",
     "parse_env_lines",
     "prompt_block",
     "reload_line",
+    "serves_ast_grep",
     "verus_status",
     "wants_reload",
 ]
@@ -58,6 +72,15 @@ DEFAULT_PDD_KIT_COMMAND = "~/.local/bin/pdd-kit"
 DEFAULT_PDD_KIT_TIMEOUT_SECONDS = 30.0
 MIN_PDD_KIT_TIMEOUT_SECONDS = 1.0
 MAX_PDD_KIT_TIMEOUT_SECONDS = 120.0
+
+#: The name of PDD Kit's own MCP server: the model sees its tools as ``mcp__pdd-kit__<tool>``.
+MCP_SERVER = "pdd-kit"
+#: The tool name of ``ast_grep`` for the model.
+AST_GREP_TOOL = "mcp__pdd-kit__ast_grep"
+#: The name of the remote paper search (``pldbServer`` of PDD Kit's ``session.ts``).
+PLDB_SERVER = "pldb"
+#: Where it is (``pldbServer.url``): read-only, with no sign-in. The words of a search go there.
+PLDB_URL = "https://pldb.kirancodes.me/mcp"
 
 #: The names ``pdd-kit tool env`` writes (``sessionEnvironment`` of PDD Kit's ``session.ts``, and
 #: the Rust that it can pin, ``archivedRust`` of ``account.ts``), besides ``PATH``.
@@ -80,12 +103,16 @@ class PddKitConfig:
     """``[pdd_kit]`` of ``agent.toml``. Off by default; read from the home file only.
 
     *command* is the ``pdd-kit`` program: an absolute path or a ``~`` path, never a bare name,
-    so a file in the project cannot stand in for it.
+    so a file in the project cannot stand in for it. *mcp* (on by default) also starts
+    ``pdd-kit mcp``, the server of ``ast_grep``; *pldb* (off by default) adds the remote paper
+    search of the ``pl-research`` skill. Both count only while *enabled* is true.
     """
 
     enabled: bool = False
     command: str = DEFAULT_PDD_KIT_COMMAND
     timeout_seconds: float = DEFAULT_PDD_KIT_TIMEOUT_SECONDS
+    mcp: bool = True
+    pldb: bool = False
     notes: tuple[str, ...] = field(default=(), compare=False)
 
 
@@ -357,7 +384,46 @@ def verus_status(env: SessionEnv) -> PddStatus:
     return PddStatus.VERUS_NOT_INSTALLED
 
 
-def prompt_block(status: PddStatus) -> str:
+def mcp_servers(
+    config: PddKitConfig, from_client: Sequence[ClientMcpServer]
+) -> list[ClientMcpServer]:
+    """The MCP servers that ``[pdd_kit]`` adds to those of the client, in this order:
+    ``pdd-kit mcp`` with *mcp*, then pldb with *pldb*.
+
+    None while the bridge is off, none on Windows (where the bridge does not run either), and no
+    ``pdd-kit mcp`` when there is no program at *command* (the bridge already says so). A server
+    whose name the client already passed is not added: the client's is used. ``pdd-kit mcp``
+    starts in the session's folder, as every stdio server does, so ``ast_grep`` resolves a
+    relative path from there. ``pi-rust`` adds the same (``pdd_kit::mcp_servers``).
+    """
+    if not config.enabled or sys.platform == "win32":
+        return []
+    taken = {server.name for server in from_client}
+    servers: list[ClientMcpServer] = []
+    command = os.path.expanduser(config.command)
+    if config.mcp and MCP_SERVER not in taken and Path(command).is_file():
+        servers.append(
+            ClientMcpServer(name=MCP_SERVER, transport="stdio", command=command, args=("mcp",))
+        )
+    if config.pldb and PLDB_SERVER not in taken:
+        servers.append(ClientMcpServer(name=PLDB_SERVER, transport="http", url=PLDB_URL))
+    return servers
+
+
+def serves_ast_grep(servers: Sequence[ClientMcpServer]) -> bool:
+    """Whether the session has PDD Kit's ``ast_grep``, from the servers it was given."""
+    return any(server.name == MCP_SERVER for server in servers)
+
+
+#: The line of the prompt block when the session has ``pdd-kit mcp``: the skills say
+#: ``ast_grep``, and the model sees the tool under its MCP name.
+_AST_GREP_LINE = (
+    "\nThe tool that PDD Kit's skills call `ast_grep` is `mcp__pdd-kit__ast_grep` here; "
+    "use it for structural code search before text search."
+)
+
+
+def prompt_block(status: PddStatus, ast_grep: bool = False) -> str:
     """The text the system prompt ends with while the bridge has loaded the environment. The
     same words are in ``pi-rust``."""
     verus = (
@@ -374,6 +440,7 @@ def prompt_block(status: PddStatus) -> str:
         "After `pdd-kit tool <backend> install` or `ready`, zycode loads the environment again "
         "and says so in that call's result.\n"
         "For a request to verify or prove code, start with the `pdd-kit-manual` skill."
+        + (_AST_GREP_LINE if ast_grep else "")
     )
 
 
@@ -442,8 +509,8 @@ class PddKitBridge:
         """The variables for one ``bash`` call, read when the call starts."""
         return self._env.pairs(os.environ.get("PATH"))
 
-    def prompt_block(self) -> str:
-        return prompt_block(self.status)
+    def prompt_block(self, ast_grep: bool = False) -> str:
+        return prompt_block(self.status, ast_grep)
 
     async def reload(self) -> str:
         """Load again; on success the new environment replaces the old one. The line for the

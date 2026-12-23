@@ -31,6 +31,7 @@ async def _make_harness(
     stream_fn: Any = None,
     codemode_settings: dict[str, Any] | None = None,
     mcp_settings: dict[str, Any] | None = None,
+    servers: tuple[str, ...] = ("mock",),
 ) -> AgentHarness:
     harness = AgentHarness(
         session=Session(await MemorySessionStorage.create(session_id="mcp-deferred")),
@@ -42,7 +43,7 @@ async def _make_harness(
         harness.set_extension_settings("pi-codemode", codemode_settings)
     if mcp_settings is not None:
         harness.set_extension_settings("pi-mcp", mcp_settings)
-    harness.set_client_mcp_servers([_server()])
+    harness.set_client_mcp_servers([_server(name) for name in servers])
     return harness
 
 
@@ -180,3 +181,32 @@ class TestMcpDeferredWithCodemode:
             assert "mcp__mock__echo" in harness_deferred.deferred_tool_names
         finally:
             await harness_deferred.close()
+
+
+class TestDirectServers:
+    async def test_the_tools_of_a_direct_server_are_never_deferred(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``direct_servers`` (the agent's own ``pdd-kit``): its tools stay in the model's list
+        while codemode defers the tools of every other server."""
+        monkeypatch.delenv("PI_MCP_EXPOSURE", raising=False)
+        offered: list[list[str]] = []
+
+        async def llm(model: Model, context: LlmContext, options: StreamOptions | None = None):
+            offered.append([t.name for t in context.tools])
+            return await mock_text_stream(model, context, options)
+
+        harness = await _make_harness(
+            extensions=[pi_codemode.activate, pi_mcp.activate],
+            stream_fn=llm,
+            mcp_settings={"defer_mcp": True, "direct_servers": ["pdd-kit"]},
+            servers=("mock", "pdd-kit"),
+        )
+        try:
+            await harness.prompt("go")
+            assert "mcp__pdd-kit__echo" in offered[0]
+            assert "mcp__pdd-kit__echo" not in harness.deferred_tool_names
+            assert "mcp__mock__echo" not in offered[0]
+            assert "mcp__mock__echo" in harness.deferred_tool_names
+        finally:
+            await harness.close()

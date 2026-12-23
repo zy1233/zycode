@@ -142,7 +142,11 @@ class Manager:
             try:
                 self._pi.register_tool(
                     self._definition(
-                        connection, tool_name, name, tool, deferred=self._should_defer()
+                        connection,
+                        tool_name,
+                        name,
+                        tool,
+                        deferred=self._should_defer(connection.name),
                     )
                 )
             except Exception:
@@ -163,8 +167,24 @@ class Manager:
             return False
         return bool(active & {"codemode", "tool_search"})
 
-    def _should_defer(self) -> bool:
+    def _host_settings(self) -> Mapping[str, Any]:
+        get_settings = getattr(self._pi, "get_settings", None)
+        if callable(get_settings):
+            try:
+                host_settings = get_settings()
+            except Exception:
+                return {}
+            if isinstance(host_settings, Mapping):
+                return host_settings
+        return {}
+
+    def _should_defer(self, server: str | None = None) -> bool:
         if self._settings.exposure == "direct":
+            return False
+        # The host's ``direct_servers`` (the agent's own servers, such as ``pdd-kit``): their
+        # tools are always in the model's list, whatever the rest.
+        direct = self._host_settings().get("direct_servers")
+        if server is not None and isinstance(direct, (list, tuple)) and server in direct:
             return False
         if not self._has_discovery_tool():
             if self._settings.exposure == "deferred":
@@ -176,15 +196,7 @@ class Manager:
             return False
         if self._settings.exposure == "deferred":
             return True
-        get_settings = getattr(self._pi, "get_settings", None)
-        if callable(get_settings):
-            try:
-                host_settings = get_settings()
-                if isinstance(host_settings, Mapping) and host_settings.get("defer_mcp") is False:
-                    return False
-            except Exception:
-                pass
-        return True
+        return self._host_settings().get("defer_mcp") is not False
 
     @staticmethod
     def _definition(

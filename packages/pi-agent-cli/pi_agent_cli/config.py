@@ -1570,7 +1570,7 @@ def _post_edit_checks_config(value: object) -> PostEditChecksConfig:
     )
 
 
-_PDD_KIT_KEYS = frozenset({"enabled", "command", "timeout_seconds"})
+_PDD_KIT_KEYS = frozenset({"enabled", "command", "timeout_seconds", "mcp", "pldb"})
 
 
 def _pdd_kit_config(value: object) -> PddKitConfig:
@@ -1592,6 +1592,24 @@ def _pdd_kit_config(value: object) -> PddKitConfig:
             enabled = raw_enabled
         else:
             notes.append("enabled in [pdd_kit] must be true or false. The PDD Kit bridge is off.")
+
+    mcp = True
+    raw_mcp = value.get("mcp")
+    if raw_mcp is not None:
+        if isinstance(raw_mcp, bool):
+            mcp = raw_mcp
+        else:
+            notes.append(
+                "mcp in [pdd_kit] must be true or false. The agent starts the PDD Kit MCP server."
+            )
+
+    pldb = False
+    raw_pldb = value.get("pldb")
+    if raw_pldb is not None:
+        if isinstance(raw_pldb, bool):
+            pldb = raw_pldb
+        else:
+            notes.append("pldb in [pdd_kit] must be true or false. The paper search (pldb) is off.")
 
     command = DEFAULT_PDD_KIT_COMMAND
     raw_command = value.get("command")
@@ -1621,7 +1639,12 @@ def _pdd_kit_config(value: object) -> PddKitConfig:
             )
 
     return PddKitConfig(
-        enabled=enabled, command=command, timeout_seconds=timeout_seconds, notes=tuple(notes)
+        enabled=enabled,
+        command=command,
+        timeout_seconds=timeout_seconds,
+        mcp=mcp,
+        pldb=pldb,
+        notes=tuple(notes),
     )
 
 

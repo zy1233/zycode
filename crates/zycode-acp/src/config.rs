@@ -720,12 +720,16 @@ fn read_advisor(value: Option<&Toml>, notes: &mut Vec<String>) -> AdvisorConfig 
 ///
 /// Off by default. Read from the home file only (invariant 9), like every table here. `command`
 /// is the `pdd-kit` program: an absolute path or a `~` path, never a bare name, so a file in the
-/// project cannot stand in for it.
+/// project cannot stand in for it. `mcp` (on by default) also starts `pdd-kit mcp`, the server of
+/// `ast_grep`; `pldb` (off by default) adds the remote paper search of the `pl-research` skill.
+/// Both count only while `enabled` is true.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PddKitConfig {
     pub enabled: bool,
     pub command: String,
     pub timeout_seconds: f64,
+    pub mcp: bool,
+    pub pldb: bool,
 }
 
 pub const DEFAULT_PDD_KIT_COMMAND: &str = "~/.local/bin/pdd-kit";
@@ -739,6 +743,8 @@ impl Default for PddKitConfig {
             enabled: false,
             command: DEFAULT_PDD_KIT_COMMAND.to_string(),
             timeout_seconds: DEFAULT_PDD_KIT_TIMEOUT_SECONDS,
+            mcp: true,
+            pldb: false,
         }
     }
 }
@@ -755,7 +761,7 @@ fn read_pdd_kit(value: Option<&Toml>, notes: &mut Vec<String>) -> PddKitConfig {
         }
     };
     for key in table.keys() {
-        if !["enabled", "command", "timeout_seconds"].contains(&key.as_str()) {
+        if !["enabled", "command", "timeout_seconds", "mcp", "pldb"].contains(&key.as_str()) {
             notes.push(format!(
                 "The key \"{key}\" in [pdd_kit] is not known, and it is ignored."
             ));
@@ -766,6 +772,21 @@ fn read_pdd_kit(value: Option<&Toml>, notes: &mut Vec<String>) -> PddKitConfig {
         Some(Toml::Boolean(b)) => config.enabled = *b,
         Some(_) => notes
             .push("enabled in [pdd_kit] must be true or false. The PDD Kit bridge is off.".into()),
+    }
+    match table.get("mcp") {
+        None => {}
+        Some(Toml::Boolean(b)) => config.mcp = *b,
+        Some(_) => notes.push(
+            "mcp in [pdd_kit] must be true or false. The agent starts the PDD Kit MCP server."
+                .into(),
+        ),
+    }
+    match table.get("pldb") {
+        None => {}
+        Some(Toml::Boolean(b)) => config.pldb = *b,
+        Some(_) => notes.push(
+            "pldb in [pdd_kit] must be true or false. The paper search (pldb) is off.".into(),
+        ),
     }
     match table.get("command") {
         None => {}
@@ -1977,12 +1998,17 @@ tokenizer = "llama"
             PddKitConfig {
                 enabled: true,
                 command: "/opt/pdd/bin/pdd-kit".into(),
-                timeout_seconds: 5.0
+                timeout_seconds: 5.0,
+                mcp: true,
+                pldb: false,
             }
         );
         assert!(config.notes.is_empty(), "{:?}", config.notes);
+        let config = config_of("[pdd_kit]\nenabled = true\nmcp = false\npldb = true\n");
+        assert!(!config.pdd_kit.mcp && config.pdd_kit.pldb);
+        assert!(config.notes.is_empty(), "{:?}", config.notes);
         let config = config_of(
-            "[pdd_kit]\nenabled = \"yes\"\ncommand = \"pdd-kit\"\ntimeout_seconds = 0\nother = 1\n",
+            "[pdd_kit]\nenabled = \"yes\"\ncommand = \"pdd-kit\"\ntimeout_seconds = 0\nother = 1\nmcp = 1\npldb = \"no\"\n",
         );
         assert_eq!(config.pdd_kit, PddKitConfig::default());
         assert_eq!(
@@ -1990,6 +2016,8 @@ tokenizer = "llama"
             vec![
                 "The key \"other\" in [pdd_kit] is not known, and it is ignored.",
                 "enabled in [pdd_kit] must be true or false. The PDD Kit bridge is off.",
+                "mcp in [pdd_kit] must be true or false. The agent starts the PDD Kit MCP server.",
+                "pldb in [pdd_kit] must be true or false. The paper search (pldb) is off.",
                 "command in [pdd_kit] must be an absolute path or a path that starts with ~/. The agent uses ~/.local/bin/pdd-kit.",
                 "timeout_seconds in [pdd_kit] must be a number from 1 to 120. The agent uses 30 seconds.",
             ]
