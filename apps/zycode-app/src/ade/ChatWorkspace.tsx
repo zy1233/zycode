@@ -9,7 +9,7 @@ import { OnboardingBanner } from "./SetupWizard";
 import type { AdeStore, ContextCardState } from "./store";
 import { AppTooltip } from "./tooltip";
 import { checklistMark, fileLines, knownBlocks, tableLines } from "./resultBlocks";
-import { isSwarmToolCall } from "./swarmBoard";
+import { isSwarmToolCall } from "./swarmModel";
 import { LivePulseDot } from "./swarmUi";
 import { progressRows, progressSummary } from "./toolProgress";
 import type {

@@ -24,7 +24,10 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use zycode_core::sync::LockExt as _;
 use zycode_core::tool::UpdateSink;
-use zycode_core::{AgentEvent, AgentEventKind, AgentTool, AssistantEventKind, ContentBlock, Message, ToolRef, ToolResult};
+use zycode_core::{
+    AgentEvent, AgentEventKind, AgentTool, AssistantEventKind, ContentBlock, Message, ToolRef,
+    ToolResult,
+};
 use zycode_protocol::{
     ApprovalOrigin, BLOCK_MAX_ROWS, MAX_SUBAGENT_EVENT_TEXT_BYTES, PROGRESS_MAX_TASKS,
     SubagentEvent, SubagentEventKind, truncate_utf8,
@@ -637,7 +640,13 @@ impl SubagentStreamState {
         seq
     }
 
-    fn emit_delta(&mut self, actor: String, task_id: Option<String>, kind: &'static str, text: String) {
+    fn emit_delta(
+        &mut self,
+        actor: String,
+        task_id: Option<String>,
+        kind: &'static str,
+        text: String,
+    ) {
         let seq = self.take_seq();
         let payload = if kind == "thought_delta" {
             SubagentEventKind::ThoughtDelta { text }
@@ -667,14 +676,18 @@ impl SubagentStreamState {
         self.pending_deltas = kept;
     }
 
-    fn push_delta(&mut self, actor: &str, task_id: Option<&str>, kind: &'static str, delta: &str) -> bool {
+    fn push_delta(
+        &mut self,
+        actor: &str,
+        task_id: Option<&str>,
+        kind: &'static str,
+        delta: &str,
+    ) -> bool {
         if delta.is_empty() {
             return false;
         }
         // Preserve strict thought/text ordering within the same actor/task.
-        self.flush_matching(|k, _| {
-            k.0 == actor && k.1.as_deref() == task_id && k.2 != kind
-        });
+        self.flush_matching(|k, _| k.0 == actor && k.1.as_deref() == task_id && k.2 != kind);
         if let Some((_, buf)) = self
             .pending_deltas
             .iter_mut()
@@ -1160,8 +1173,12 @@ impl SwarmRun {
     }
 
     async fn verify(&self, round: u32, signal: &CancellationToken) -> (&'static str, Vec<String>) {
-        self.shared
-            .push_status("verifier", None, "verifier_start", Some(format!("round {round}")));
+        self.shared.push_status(
+            "verifier",
+            None,
+            "verifier_start",
+            Some(format!("round {round}")),
+        );
         self.shared.log(format!("verifier start (round {round})"));
         let mut definition = worker_definition();
         definition.tools = Some(VERIFIER_TOOLS.map(String::from).to_vec());

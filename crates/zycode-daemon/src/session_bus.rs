@@ -479,19 +479,16 @@ impl SessionBus {
         options: Vec<ApprovalOption>,
     ) -> (EventEnvelope, oneshot::Receiver<String>) {
         self.request_approval_with_origin(
-            request_id,
-            kind,
-            tool_name,
-            summary,
-            payload,
-            options,
-            None,
+            request_id, kind, tool_name, summary, payload, options, None,
         )
         .await
     }
 
     /// Register a pending HITL approval with optional structured X16 [`ApprovalOrigin`].
-    #[allow(clippy::too_many_arguments, reason = "matches existing request_approval_with_options signature plus optional X16 origin")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "matches existing request_approval_with_options signature plus optional X16 origin"
+    )]
     pub async fn request_approval_with_origin(
         &self,
         request_id: String,

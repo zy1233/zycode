@@ -19,7 +19,7 @@ import {
   type LocalePref,
   t,
 } from "./i18n";
-import { collectSwarmRuns, type SwarmRunView } from "./swarmBoard";
+import { collectSwarmRuns, type SwarmRunView } from "./swarmModel";
 import type {
   AdeTab,
   AgentConfigDocument,

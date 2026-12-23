@@ -17,7 +17,7 @@ import {
   type SwarmTranscriptBlock,
   type SwarmVerifierState,
   type SwarmWorkerView,
-} from "./swarmBoard";
+} from "./swarmModel";
 import type { PendingApproval } from "./types";
 
 export interface ActorBadgeStyle {

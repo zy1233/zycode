@@ -167,10 +167,7 @@ fn event_text_bytes(ev: &SubagentEvent) -> usize {
 
 /// Appends incoming X16 events into `target` with monotonic `seq` deduplication, adjacent delta
 /// coalescing for the same `(actor, task_id, kind)`, and count/byte bounds.
-pub fn append_bounded_subagent_events(
-    target: &mut Vec<SubagentEvent>,
-    incoming: &[SubagentEvent],
-) {
+pub fn append_bounded_subagent_events(target: &mut Vec<SubagentEvent>, incoming: &[SubagentEvent]) {
     if incoming.is_empty() {
         return;
     }
@@ -184,15 +181,15 @@ pub fn append_bounded_subagent_events(
         }
         let mut ev = raw.clone();
         match &mut ev.kind {
-            SubagentEventKind::ThoughtDelta { text } | SubagentEventKind::TextDelta { text } => {
-                if text.len() > MAX_SUBAGENT_EVENT_TEXT_BYTES {
-                    *text = truncate_utf8(text, MAX_SUBAGENT_EVENT_TEXT_BYTES);
-                }
+            SubagentEventKind::ThoughtDelta { text } | SubagentEventKind::TextDelta { text }
+                if text.len() > MAX_SUBAGENT_EVENT_TEXT_BYTES =>
+            {
+                *text = truncate_utf8(text, MAX_SUBAGENT_EVENT_TEXT_BYTES);
             }
-            SubagentEventKind::ToolEnd { output, .. } => {
-                if output.len() > MAX_SUBAGENT_EVENT_TEXT_BYTES {
-                    *output = truncate_utf8(output, MAX_SUBAGENT_EVENT_TEXT_BYTES);
-                }
+            SubagentEventKind::ToolEnd { output, .. }
+                if output.len() > MAX_SUBAGENT_EVENT_TEXT_BYTES =>
+            {
+                *output = truncate_utf8(output, MAX_SUBAGENT_EVENT_TEXT_BYTES);
             }
             _ => {}
         }
@@ -299,17 +296,13 @@ mod tests {
                 seq: 1,
                 actor: "w1".into(),
                 task_id: Some("t1".into()),
-                kind: SubagentEventKind::TextDelta {
-                    text: "hel".into(),
-                },
+                kind: SubagentEventKind::TextDelta { text: "hel".into() },
             },
             SubagentEvent {
                 seq: 2,
                 actor: "w1".into(),
                 task_id: Some("t1".into()),
-                kind: SubagentEventKind::TextDelta {
-                    text: "lo".into(),
-                },
+                kind: SubagentEventKind::TextDelta { text: "lo".into() },
             },
         ];
         append_bounded_subagent_events(&mut target, &batch1);
@@ -341,7 +334,10 @@ mod tests {
             .collect();
         append_bounded_subagent_events(&mut target, &flood);
         assert_eq!(target.len(), MAX_SUBAGENT_EVENTS_PER_CALL);
-        assert_eq!(target.last().unwrap().seq, MAX_SUBAGENT_EVENTS_PER_CALL as u64 + 25);
+        assert_eq!(
+            target.last().unwrap().seq,
+            MAX_SUBAGENT_EVENTS_PER_CALL as u64 + 25
+        );
 
         // Byte bound drops oldest oversized chunks while keeping the newest.
         let big_text = "x".repeat(MAX_SUBAGENT_EVENT_TEXT_BYTES);

@@ -19,7 +19,7 @@ import {
   type SwarmTaskStatus,
   type SwarmTaskView,
   taskDependencyRole,
-} from "./swarmBoard";
+} from "./swarmModel";
 import {
   actorBadgeClasses,
   feedKindClass,

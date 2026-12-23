@@ -579,25 +579,40 @@ async fn a_swarm_runs_its_board_and_a_fix_round() {
         .flatten()
         .cloned()
         .collect();
-    assert!(!streamed.is_empty(), "expected X16 pi/subagentEvents in partial updates");
     assert!(
-        streamed.windows(2).all(|w| w[0]["seq"].as_u64() < w[1]["seq"].as_u64()),
+        !streamed.is_empty(),
+        "expected X16 pi/subagentEvents in partial updates"
+    );
+    assert!(
+        streamed
+            .windows(2)
+            .all(|w| w[0]["seq"].as_u64() < w[1]["seq"].as_u64()),
         "seqs must be strictly monotonic: {streamed:?}"
     );
     assert!(
-        streamed.iter().any(|e| e["kind"] == "status" && e["actor"] == "w1" && e["taskId"] == "t1" && e["state"] == "started"),
+        streamed.iter().any(|e| e["kind"] == "status"
+            && e["actor"] == "w1"
+            && e["taskId"] == "t1"
+            && e["state"] == "started"),
         "{streamed:?}"
     );
     assert!(
-        streamed.iter().any(|e| e["kind"] == "tool_end" && e["actor"] == "w1" && e["toolName"] == "write"),
+        streamed
+            .iter()
+            .any(|e| e["kind"] == "tool_end" && e["actor"] == "w1" && e["toolName"] == "write"),
         "{streamed:?}"
     );
     assert!(
-        streamed.iter().any(|e| e["kind"] == "text_delta" && e["actor"] == "w1" && e["text"].as_str().unwrap_or("").contains("Wrote note.txt.")),
+        streamed.iter().any(|e| e["kind"] == "text_delta"
+            && e["actor"] == "w1"
+            && e["text"].as_str().unwrap_or("").contains("Wrote note.txt.")),
         "{streamed:?}"
     );
     assert!(
-        streamed.iter().any(|e| e["kind"] == "status" && e["actor"] == "verifier" && e["state"] == "verifier_done" && e["detail"] == "PASS"),
+        streamed.iter().any(|e| e["kind"] == "status"
+            && e["actor"] == "verifier"
+            && e["state"] == "verifier_done"
+            && e["detail"] == "PASS"),
         "{streamed:?}"
     );
     // X14: the final card has the whole board; a card while it ran had t1 in hand.

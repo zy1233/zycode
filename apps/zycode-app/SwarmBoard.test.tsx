@@ -1,4 +1,4 @@
-// Unit tests for src/ade/swarmBoard.ts and headless UI tests for the standalone Swarm Board view.
+// Unit tests for src/ade/swarmModel.ts and headless UI tests for the standalone Swarm Board view.
 import { describe, expect, open, test } from "nsh/test";
 import {
   actorToneIndex,
@@ -18,7 +18,7 @@ import {
   parseSwarmActivity,
   parseSwarmOutput,
   taskDependencyRole,
-} from "./src/ade/swarmBoard";
+} from "./src/ade/swarmModel";
 import type { PendingApproval, SessionStateSnapshot, ToolCallRecord } from "./src/ade/types";
 
 const DESKTOP = { width: 1280, height: 860, platform: "linux" as const };

@@ -3619,7 +3619,11 @@ mod tests {
                 SessionEventKind::SubagentEvents {
                     tool_call_id,
                     events,
-                } => format!("subagent {tool_call_id} len={} seq={}", events.len(), events[0].seq),
+                } => format!(
+                    "subagent {tool_call_id} len={} seq={}",
+                    events.len(),
+                    events[0].seq
+                ),
                 SessionEventKind::ToolUpdate { chunk, .. } => format!("update {chunk:?}"),
                 SessionEventKind::ToolEnd { output, .. } => format!("end {output:?}"),
                 other => format!("{other:?}"),

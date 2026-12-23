@@ -3157,6 +3157,10 @@ impl Agent {
 
     /// Put a call to the user. `title` is the tool name, with why Auto asks when it does
     /// (`_prompt_title`).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "matches existing ask_permission signature plus optional X16 origin"
+    )]
     async fn ask_permission(
         &self,
         state: &SessionState,

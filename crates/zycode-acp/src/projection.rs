@@ -178,7 +178,10 @@ fn progress_meta(details: &Value) -> Option<Value> {
         .and_then(Value::as_array)
         .filter(|e| !e.is_empty())
     {
-        meta.insert(ACP_SUBAGENT_EVENTS_META.into(), Value::Array(events.clone()));
+        meta.insert(
+            ACP_SUBAGENT_EVENTS_META.into(),
+            Value::Array(events.clone()),
+        );
     }
     (!meta.is_empty()).then_some(Value::Object(meta))
 }
@@ -670,8 +673,9 @@ mod tests {
         assert_eq!(updates[0]["_meta"]["pi/progress"], card);
         assert_eq!(updates[0]["_meta"]["pi/blocks"], blocks);
 
-        let plain = ToolResult::text("ok")
-            .with_details(json!({"progress": "not an object", "blocks": "not a list", "subagentEvents": []}));
+        let plain = ToolResult::text("ok").with_details(
+            json!({"progress": "not an object", "blocks": "not a list", "subagentEvents": []}),
+        );
         let updates = projector.project(
             &AgentEventKind::ToolExecutionUpdate {
                 tool_call_id: "r1".into(),
@@ -683,7 +687,8 @@ mod tests {
         );
         assert!(updates[0].get("_meta").is_none());
 
-        let stream_events = json!([{"seq": 1, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "hi"}]);
+        let stream_events =
+            json!([{"seq": 1, "actor": "w1", "taskId": "t1", "kind": "text_delta", "text": "hi"}]);
         let live = ToolResult::text("w1 start t1")
             .with_details(json!({"progress": card, "subagentEvents": stream_events}));
         let updates = projector.project(
