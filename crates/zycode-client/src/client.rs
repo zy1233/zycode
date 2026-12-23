@@ -24,7 +24,8 @@ use zycode_protocol::{
 use crate::ClientError;
 use crate::discovery::read_discovery;
 
-type PendingRpcMap = Arc<Mutex<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>;
+/// The calls that wait for an answer; none: the connection ended, and no answer can come.
+type PendingRpcMap = Arc<Mutex<Option<HashMap<i64, oneshot::Sender<Result<Value, RpcError>>>>>>;
 type EventSinkMap = Arc<Mutex<HashMap<String, mpsc::Sender<EventEnvelope>>>>;
 
 /// Events of one session that wait for the program that uses this library. At the limit the
@@ -171,7 +172,7 @@ impl ZycodeClient {
             }
         });
 
-        let pending: PendingRpcMap = Arc::new(Mutex::new(HashMap::new()));
+        let pending: PendingRpcMap = Arc::new(Mutex::new(Some(HashMap::new())));
         let event_sinks: EventSinkMap = Arc::new(Mutex::new(HashMap::new()));
 
         let reader_pending = Arc::clone(&pending);
@@ -190,7 +191,12 @@ impl ZycodeClient {
                 if frame.get("method").is_none()
                     && let Some(id) = frame.get("id").and_then(Value::as_i64)
                 {
-                    if let Some(tx) = reader_pending.lock().await.remove(&id) {
+                    let waiting = reader_pending
+                        .lock()
+                        .await
+                        .as_mut()
+                        .and_then(|m| m.remove(&id));
+                    if let Some(tx) = waiting {
                         if let Some(err_val) = frame.get("error") {
                             let rpc_err = serde_json::from_value::<RpcError>(err_val.clone())
                                 .unwrap_or_else(|_| RpcError::new(-32603, err_val.to_string()));
@@ -230,9 +236,9 @@ impl ZycodeClient {
                 }
             }
 
-            // Fail all pending requests on EOF
-            let mut map = reader_pending.lock().await;
-            for (_, tx) in map.drain() {
+            // Fail all pending requests on EOF, and every later one (`raw_call`).
+            let waiting = reader_pending.lock().await.take();
+            for (_, tx) in waiting.into_iter().flatten() {
                 let _ = tx.send(Err(RpcError::new(-32000, "daemon connection closed")));
             }
             reader_sinks.lock().await.clear();
@@ -285,11 +291,16 @@ impl ZycodeClient {
     pub async fn raw_call(&self, method: &str, params: Value) -> Result<Value, ClientError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().await.insert(id, tx);
+        match self.pending.lock().await.as_mut() {
+            Some(waiting) => waiting.insert(id, tx),
+            None => return Err(ClientError::Closed),
+        };
         let req = RpcRequest::new(id, method, params);
         let encoded = serde_json::to_string(&req)?;
         if self.out_tx.send(encoded).is_err() {
-            self.pending.lock().await.remove(&id);
+            if let Some(waiting) = self.pending.lock().await.as_mut() {
+                waiting.remove(&id);
+            }
             return Err(ClientError::Closed);
         }
         let result = rx.await.map_err(|_| ClientError::Closed)?;
@@ -1212,6 +1223,45 @@ mod newer_daemon_tests {
             let error = client.attach(request).await.map(|(reply, _)| reply);
             assert!(matches!(error, Err(ClientError::Json(_))), "got {error:?}");
             assert_eq!(attaches.lock().await.len(), calls);
+        }
+    }
+}
+
+/// The end of a connection. The daemon here is the other end of an in-memory stream.
+#[cfg(test)]
+mod closed_connection_tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_call_on_a_closed_connection_is_an_error() {
+        let (ours, theirs) = tokio::io::duplex(1 << 16);
+        tokio::spawn(async move {
+            let mut stream = BufReader::new(theirs);
+            let mut line = String::new();
+            stream.read_line(&mut line).await.unwrap();
+            let id = serde_json::from_str::<Value>(&line).unwrap()["id"].clone();
+            let result = json!({
+                "daemon_epoch": "e1",
+                "daemon_version": "1.0.0",
+                "protocol_version": PROTOCOL_VERSION,
+                "compatible": true,
+                "engine_default": "mock",
+            });
+            let answer = json!({"jsonrpc": "2.0", "id": id, "result": result});
+            let answer = format!("{answer}\n");
+            stream.write_all(answer.as_bytes()).await.unwrap();
+            // The daemon goes away here.
+        });
+        let client = ZycodeClient::from_stream(ours, "token", "test", true)
+            .await
+            .expect("connect");
+        // The first call can wait already when the connection ends. The others start after it.
+        for call in 1..=3 {
+            let answer = tokio::time::timeout(Duration::from_secs(5), client.status()).await;
+            let answer = answer.unwrap_or_else(|_| panic!("call {call} waits without an end"));
+            assert!(answer.is_err(), "call {call}: {answer:?}");
         }
     }
 }

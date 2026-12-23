@@ -35,7 +35,7 @@ use crate::transport::serve_device_stream;
 
 /// How long a pairing link is valid.
 pub const PAIRING_TIME: Duration = Duration::from_secs(600);
-/// The time to send the last line to a device before the daemon closes the connection.
+/// The time for the last line to a device, until the device closes the connection too.
 const LAST_LINE_TIME: Duration = Duration::from_secs(10);
 /// The version of `devices.json`. A file of another version, or with a field that this version
 /// does not know, is refused as a whole: a later version can add a limit for one device, and an
@@ -636,6 +636,9 @@ fn refused(reason: Refusal) -> RpcNotification {
 }
 
 /// The last line of a connection. A device that does not read it does not hold the daemon.
+///
+/// The daemon drops what the device still sends. To close with unread bytes makes a TCP reset,
+/// and the device's system can then drop the line before the device reads it.
 async fn say_and_close<S>(mut stream: SecureStream<S>, line: &RpcNotification)
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -643,7 +646,8 @@ where
     let text = format!("{}\n", serde_json::to_string(line).unwrap());
     let _ = tokio::time::timeout(LAST_LINE_TIME, async {
         stream.write_all(text.as_bytes()).await?;
-        stream.shutdown().await
+        stream.shutdown().await?;
+        tokio::io::copy(&mut stream, &mut tokio::io::sink()).await
     })
     .await;
 }
