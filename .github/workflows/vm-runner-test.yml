@@ -1,0 +1,72 @@
+name: VM runner test
+
+# Temporary, for the branch test/cursor-vm-runner only: does a self-hosted runner in the Cursor
+# macOS VM do a real job? The steps are those of "Build and test (darwin-aarch64)" in
+# agent-binaries.yml, plus setup-protoc of tui-ci.yml. No repository secrets. Never merge this.
+on:
+  push:
+    branches: [test/cursor-vm-runner]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-runner-test
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test in the VM
+    runs-on: [self-hosted, zycode-vm-test]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install protoc
+        uses: arduino/setup-protoc@v3
+        with:
+          version: "28.x"
+          repo-token: ${{ github.token }}
+      - name: Versions
+        run: |
+          sw_vers
+          python --version
+          protoc --version
+      - name: Install the packages and PyInstaller
+        shell: bash
+        run: >-
+          pip install -c packaging/agent/constraints.txt "pyinstaller~=6.22" pytest pytest-asyncio
+          "cryptography<49" . ./packages/pi-agent-harness ./packages/pi-agent-cli ./packages/pi-web-access
+          ./packages/pi-goal-x ./packages/pi-dynamic-workflows ./packages/pi-mcp ./packages/pi-codemode
+          ./packages/pi-computer-use
+      - name: Build
+        shell: bash
+        run: python packaging/agent/build.py
+      - name: Where the programs are
+        shell: bash
+        run: |
+          echo "AGENT_PROGRAM=$PWD/dist/agent/zycode-agent" >> "$GITHUB_ENV"
+          echo "CHILD_PROGRAM=$PWD/build/agent/child-dist/pi-sandbox-child/pi-sandbox-child" >> "$GITHUB_ENV"
+      - name: Smoke test (workflow script, bundled provider, tools)
+        shell: bash
+        run: python packaging/agent/smoke.py --frozen "$AGENT_PROGRAM"
+      - name: ACP contract tests against the program
+        shell: bash
+        run: PI_ACP_CONTRACT_COMMAND="$AGENT_PROGRAM" python -m pytest -v -p no:cacheprovider packages/pi-agent-cli/tests/test_acp_stdio_contract.py
+      - name: Sandbox tests against the frozen script process
+        shell: bash
+        run: >-
+          PI_SANDBOX_FROZEN_CHILD="$CHILD_PROGRAM" python -m pytest -v -p no:cacheprovider
+          pi_agent_core/tests/test_sandbox_v2.py
+          packages/pi-dynamic-workflows/tests/test_sandbox_isolation.py
+          packages/pi-dynamic-workflows/tests/test_sandbox_protocol.py
+          packages/pi-dynamic-workflows/tests/test_sandbox_frozen.py
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vm-runner-test-agent
+          path: dist/agent/zycode-agent-*.tar.gz
+          if-no-files-found: error
+          retention-days: 1
