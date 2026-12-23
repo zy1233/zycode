@@ -760,6 +760,25 @@
       "trayHide": "Window Close: Hide to Tray",
       "trayQuit": "Window Close: Quit & Stop Daemon"
     },
+    "remote": {
+      "title": "Remote Access",
+      "description": "A paired device can read and steer every session of this computer. No independent security audit has been made.",
+      "on": "On. Devices connect to %{address}. The daemon keeps running when you quit this app.",
+      "problem": "Not listening: %{reason}",
+      "off": "Off. To turn it on, add these lines to agent.toml, then stop the daemon and connect again. Use an address of your own network, for example the Tailscale address of this computer.",
+      "pair": "Pair a Device",
+      "copy": "Copy Link",
+      "linkHint": "One device can use this link, until %{time}. Treat it as a password.",
+      "paired": "%{name} is paired.",
+      "revoked": "%{name} has no access any more.",
+      "expired": "The pairing link expired. No device used it.",
+      "none": "No device is paired.",
+      "connected": "Connected now",
+      "lastSeen": "Last seen: %{time}",
+      "neverSeen": "Not seen yet",
+      "revoke": "Revoke",
+      "revokeConfirm": "Press again to revoke"
+    },
     "home": {
       "title": "Configuration Home",
       "pathLine": "home=%{path} (source=%{source})",

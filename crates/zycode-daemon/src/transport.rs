@@ -5,12 +5,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::handshake::server::{
@@ -23,9 +24,9 @@ use zycode_protocol::{
     DaemonStatusResponse, DrainAndRestartRequest, DrainAndRestartResponse, HandoffOpenRequest,
     HandshakeRequest, HandshakeResponse, HistoryPageRequest, McpServerConfig, PROTOCOL_VERSION,
     PendingApproval, PromptRequest, QuestionListResponse, QuestionRespondRequest,
-    QuestionRespondResponse, RemoteDevicesResponse, RevokeDeviceRequest, RevokeDeviceResponse,
-    RpcError, RpcNotification, RpcRequest, RpcResponse, SessionContextRequest, SkillsConfigSummary,
-    SteerRequest, WorkspaceCreatePrRequest, WorkspaceListFilesRequest, WorkspaceRevertRequest,
+    QuestionRespondResponse, RevokeDeviceRequest, RevokeDeviceResponse, RpcError, RpcNotification,
+    RpcRequest, RpcResponse, SessionContextRequest, SkillsConfigSummary, SteerRequest,
+    WorkspaceCreatePrRequest, WorkspaceListFilesRequest, WorkspaceRevertRequest,
     collect_referenced_secret_envs, discover_skills_metadata, error_codes, inspect_agent_config,
     inspect_agent_config_document, load_user_mcp_servers, methods, protocol_versions_compatible,
     save_agent_config_update, save_user_mcp_servers,
@@ -294,19 +295,42 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let conn = ConnectionState::new(false);
-    serve_lines(stream, state, conn, std::future::pending()).await;
+    serve_lines(stream, state, conn, None, std::future::pending()).await;
 }
 
 /// Handle the connection of a paired device, after the secure channel and the list of devices let
-/// it in. `revoked` ends it.
+/// it in. `revoked` ends it, and so does a device that takes no data for `write_limit`.
 pub(crate) async fn serve_device_stream<S>(
     stream: S,
     state: Arc<DaemonState>,
+    write_limit: Duration,
     revoked: impl Future<Output = ()>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    serve_lines(stream, state, ConnectionState::of_device(), revoked).await;
+    let conn = ConnectionState::of_device();
+    serve_lines(stream, state, conn, Some(write_limit), revoked).await;
+}
+
+/// Write one line. With a `limit`, each part of it must go out in that time. The limit is not for
+/// the whole line: a long one (the state of a session) takes its time on a slow network.
+async fn write_line<W>(out: &mut W, line: &str, limit: Option<Duration>) -> std::io::Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let Some(limit) = limit else {
+        out.write_all(line.as_bytes()).await?;
+        return out.flush().await;
+    };
+    let mut rest = line.as_bytes();
+    while !rest.is_empty() {
+        let n = tokio::time::timeout(limit, out.write(rest)).await??;
+        if n == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        rest = &rest[n..];
+    }
+    tokio::time::timeout(limit, out.flush()).await?
 }
 
 /// Serve `zycode/*` on a stream of lines until the client goes away or `cut` is ready.
@@ -314,6 +338,7 @@ async fn serve_lines<S>(
     stream: S,
     state: Arc<DaemonState>,
     conn: ConnectionState,
+    write_limit: Option<Duration>,
     cut: impl Future<Output = ()>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -323,15 +348,18 @@ async fn serve_lines<S>(
     let (read_half, mut write_half) = tokio::io::split(stream);
     let (out_tx, mut out_rx) = mpsc::channel::<String>(OUT_QUEUE_FRAMES);
 
+    // Dropped when the writer ends.
+    let (writing, writer_ended) = oneshot::channel::<()>();
     let writer_task = tokio::spawn(async move {
+        let _writing = writing;
         while let Some(mut line) = out_rx.recv().await {
             if !line.ends_with('\n') {
                 line.push('\n');
             }
-            if write_half.write_all(line.as_bytes()).await.is_err() {
-                break;
-            }
-            if write_half.flush().await.is_err() {
+            if let Err(error) = write_line(&mut write_half, &line, write_limit).await {
+                if error.kind() == std::io::ErrorKind::TimedOut {
+                    tracing::info!("a device took no data for too long; its connection ends");
+                }
                 break;
             }
         }
@@ -367,6 +395,8 @@ async fn serve_lines<S>(
         // The cut comes first: no request that waits in the socket runs after it.
         biased;
         () = cut => {}
+        // A device that takes no data must not keep its connection.
+        _ = writer_ended, if device => {}
         () = serve => {}
     }
     if device {
@@ -694,6 +724,7 @@ async fn dispatch_authenticated(
                 pending_approvals,
                 attached_clients: state.attached_clients.load(Ordering::SeqCst),
                 session_count,
+                remote_access: state.remote.config().is_some(),
             };
             Ok(serde_json::to_value(status).unwrap())
         }
@@ -725,8 +756,8 @@ async fn dispatch_authenticated(
         }
 
         methods::REMOTE_DEVICES => {
-            let devices = state.with_remote(RemoteAccess::devices).await?;
-            Ok(serde_json::to_value(RemoteDevicesResponse { devices }).unwrap())
+            let list = state.with_remote(RemoteAccess::overview).await?;
+            Ok(serde_json::to_value(list).unwrap())
         }
 
         methods::REMOTE_REVOKE => {
@@ -1598,5 +1629,38 @@ mod tests {
             validate_ws_upgrade_headers(&bad_auth, "secret-tok"),
             Err((StatusCode::UNAUTHORIZED, "unauthorized"))
         );
+    }
+
+    /// Phase 4 design §4: 30 seconds for one write, and not for a whole line. A long line on a
+    /// slow network goes through; a device that stops to read does not hold the daemon.
+    #[tokio::test(start_paused = true)]
+    async fn a_write_ends_when_nothing_moves_and_not_when_it_is_slow() {
+        use tokio::io::AsyncReadExt;
+        let limit = Some(Duration::from_secs(30));
+        let line = "x".repeat(100);
+        for (reads, whole) in [(10, true), (4, false)] {
+            let (mut out, mut device) = tokio::io::duplex(10);
+            // 10 bytes every 29 seconds.
+            let device = tokio::spawn(async move {
+                let mut part = [0u8; 10];
+                for _ in 0..reads {
+                    tokio::time::sleep(Duration::from_secs(29)).await;
+                    device.read_exact(&mut part).await.unwrap();
+                }
+                device
+            });
+            let start = tokio::time::Instant::now();
+            let written = write_line(&mut out, &line, limit).await;
+            let took = start.elapsed().as_secs();
+            if whole {
+                assert!(written.is_ok(), "{written:?} after {took} s");
+            } else {
+                let error = written.expect_err("nobody reads");
+                assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+                // The last part that moved, and then 30 seconds.
+                assert_eq!(took, 4 * 29 + 30);
+            }
+            drop(device.await.unwrap());
+        }
     }
 }

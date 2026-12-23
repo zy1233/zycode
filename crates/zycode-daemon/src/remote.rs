@@ -1,16 +1,17 @@
-//! Paired devices (Phase 4, steps B2 to B4; design
-//! `docs/specs/2026-12-22-phase4-remote-protocol-design.md` §2, §3, §5 and §6).
+//! Paired devices (Phase 4, steps B2 to C1; design
+//! `docs/specs/2026-12-22-phase4-remote-protocol-design.md` §2 to §6).
 //!
 //! A device is known by its public key. [`RemoteAccess`] keeps the list of devices, the one
 //! pairing link that is valid, and the connections. [`serve_remote_stream`] takes a connection
 //! from its first byte: the handshake of `zycode-remote`, then either the pairing or the
 //! `zycode/*` lines with the rights of a remote client.
 //!
-//! **Nothing here opens a port.** The listener is step C1. Until then only tests call
-//! [`serve_remote_stream`], and [`DaemonConfig::remote`](crate::DaemonConfig::remote) is off.
+//! The daemon listens for devices only when `[daemon.remote]` of `<home>/agent.toml` tells it on
+//! which address (or [`DaemonConfig::remote`](crate::DaemonConfig::remote) does, for tests).
 
 use std::collections::HashMap;
 use std::io;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -18,12 +19,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::sync::watch;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Semaphore, watch};
 use zycode_protocol::{
     PairStartResponse, PairedNotification, REFUSED_DEVICE_UNKNOWN, REFUSED_DEVICES_UNREADABLE,
-    REFUSED_LINK_NOT_VALID, REFUSED_NOT_SAVED, REMOTE_FILE_REASON, REMOTE_OFF_REASON,
-    RefusedNotification, RemoteDevice, RpcError, RpcNotification, error_codes, methods,
-    remote_devices_path, remote_key_path,
+    REFUSED_LINK_NOT_VALID, REFUSED_NOT_SAVED, REMOTE_FILE_REASON, REMOTE_NOT_LISTENING_REASON,
+    REMOTE_OFF_REASON, RefusedNotification, RemoteDevice, RemoteDevicesResponse, RpcError,
+    RpcNotification, error_codes, methods, remote_devices_path, remote_key_path,
 };
 use zycode_remote::{Accepted, Keypair, PairingLink, PairingSecret, PublicKey, SecureStream};
 
@@ -40,19 +42,64 @@ const LAST_LINE_TIME: Duration = Duration::from_secs(10);
 /// older daemon must not drop it.
 const FILE_VERSION: u32 = 1;
 
-/// How a device reaches this daemon: what a pairing link says.
-#[derive(Debug, Clone, Default)]
+/// The time without data after which TCP asks whether the device is still there, and the time
+/// between two questions. A phone that loses its network says no goodbye: without this, its
+/// connection would stay, and the list would show it as connected.
+const KEEPALIVE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(15));
+/// The wait after the system could not give the daemon a new connection (for example with too
+/// many open files), so that the loop does not spin.
+const ACCEPT_PAUSE: Duration = Duration::from_secs(1);
+
+/// How a device reaches this daemon.
+#[derive(Debug, Clone)]
 pub struct RemoteConfig {
-    /// `host:port`, in the order in which a device tries them.
-    pub addresses: Vec<String>,
+    /// The address of this computer on which the daemon listens. Port 0 (tests): any free one.
+    pub listen: SocketAddr,
     /// The name of this computer, which the device shows.
     pub computer: String,
+    pub limits: RemoteLimits,
+}
+
+impl RemoteConfig {
+    pub fn new(listen: SocketAddr) -> Self {
+        Self {
+            listen,
+            computer: gethostname::gethostname().to_string_lossy().into_owned(),
+            limits: RemoteLimits::default(),
+        }
+    }
+}
+
+/// The limits of the design §4 that the daemon keeps. The user cannot set them.
+#[derive(Debug, Clone, Copy)]
+pub struct RemoteLimits {
+    /// Handshakes at the same time. One more connection is closed at once.
+    pub handshakes: usize,
+    /// How long a device can take no data before its connection ends.
+    pub write: Duration,
+    /// The time between two tries to listen, when the address is not there (yet): a VPN can start
+    /// after the daemon.
+    pub retry: Duration,
+}
+
+impl Default for RemoteLimits {
+    fn default() -> Self {
+        Self {
+            handshakes: 16,
+            write: Duration::from_secs(30),
+            retry: Duration::from_secs(10),
+        }
+    }
 }
 
 #[derive(Debug, Error)]
 pub enum RemoteError {
-    #[error("remote access is off in this daemon")]
-    Off,
+    #[error(
+        "remote access is off. To turn it on, write the section [daemon.remote] with listen = \"<address of this computer>:47800\" in {config}, and start the daemon again"
+    )]
+    Off { config: String },
+    #[error("the daemon takes no connections from devices: {0}")]
+    NotListening(String),
     #[error("{path}: {why}")]
     File { path: String, why: String },
     #[error(transparent)]
@@ -72,9 +119,14 @@ impl From<RemoteError> for RpcError {
     fn from(error: RemoteError) -> Self {
         let text = error.to_string();
         match error {
-            RemoteError::Off => {
+            RemoteError::Off { .. } => {
                 RpcError::with_reason(error_codes::INVALID_REQUEST, REMOTE_OFF_REASON, text)
             }
+            RemoteError::NotListening(_) => RpcError::with_reason(
+                error_codes::INVALID_REQUEST,
+                REMOTE_NOT_LISTENING_REASON,
+                text,
+            ),
             RemoteError::File { .. } => {
                 RpcError::with_reason(error_codes::INTERNAL_ERROR, REMOTE_FILE_REASON, text)
             }
@@ -111,6 +163,8 @@ struct Pairing {
 
 #[derive(Default)]
 struct Inner {
+    /// Where the daemon listens for devices, or why it does not. `None`: remote access is off.
+    listening: Option<Result<SocketAddr, String>>,
     keys: Option<Keypair>,
     pairing: Option<Pairing>,
     /// The connections of each device, by id. Each connection holds a receiver, and it ends when
@@ -131,16 +185,42 @@ struct Admitted {
 pub struct RemoteAccess {
     home: PathBuf,
     config: Option<RemoteConfig>,
+    /// One place for each handshake that runs.
+    handshakes: Arc<Semaphore>,
     inner: Mutex<Inner>,
 }
 
 impl RemoteAccess {
-    pub(crate) fn new(home: PathBuf, config: Option<RemoteConfig>) -> Self {
+    /// `config`: `None` is off, and an error says why the configuration cannot be used (then
+    /// remote access is off too, but the user learns why).
+    pub(crate) fn new(home: PathBuf, config: Result<Option<RemoteConfig>, String>) -> Self {
+        let (config, problem) = match config {
+            Ok(config) => (config, None),
+            Err(why) => (None, Some(Err(why))),
+        };
+        let limits = config.as_ref().map_or_else(Default::default, |c| c.limits);
         Self {
             home,
             config,
-            inner: Mutex::default(),
+            handshakes: Arc::new(Semaphore::new(limits.handshakes)),
+            inner: Mutex::new(Inner {
+                listening: problem,
+                ..Inner::default()
+            }),
         }
+    }
+
+    pub(crate) fn config(&self) -> Option<&RemoteConfig> {
+        self.config.as_ref()
+    }
+
+    /// `true`: it was different before.
+    fn set_listening(&self, now: Result<SocketAddr, String>) -> bool {
+        let now = Some(now);
+        let mut inner = self.lock();
+        let changed = inner.listening != now;
+        inner.listening = now;
+        changed
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -220,15 +300,24 @@ impl RemoteAccess {
     }
 
     fn start_pairing_at(&self, now: Instant) -> Result<PairStartResponse, RemoteError> {
-        let config = self.config.as_ref().ok_or(RemoteError::Off)?;
         let mut inner = self.lock();
+        let address = match &inner.listening {
+            Some(Ok(address)) => address.to_string(),
+            Some(Err(why)) => return Err(RemoteError::NotListening(why.clone())),
+            None => return Err(self.off()),
+        };
         // With a list that nobody can read, the pairing could not end well.
         self.read_devices()?;
         let link = PairingLink {
             daemon: *self.keys(&mut inner)?.public(),
             secret: PairingSecret::generate()?,
-            addresses: config.addresses.clone(),
-            computer: config.computer.clone(),
+            addresses: vec![address],
+            computer: self
+                .config
+                .as_ref()
+                .ok_or_else(|| self.off())?
+                .computer
+                .clone(),
         };
         let made = PairStartResponse {
             link: link.to_text(),
@@ -241,10 +330,16 @@ impl RemoteAccess {
         Ok(made)
     }
 
+    fn off(&self) -> RemoteError {
+        RemoteError::Off {
+            config: self.home.join("agent.toml").display().to_string(),
+        }
+    }
+
     /// The daemon's keys and the secret of the link that is valid now: what a handshake needs.
     fn for_handshake(&self) -> Result<(Keypair, Option<PairingSecret>), RemoteError> {
         if self.config.is_none() {
-            return Err(RemoteError::Off);
+            return Err(self.off());
         }
         let mut inner = self.lock();
         let keys = self.keys(&mut inner)?;
@@ -322,7 +417,8 @@ impl RemoteAccess {
         Ok(Admitted { id, revoked })
     }
 
-    pub(crate) fn devices(&self) -> Result<Vec<RemoteDevice>, RemoteError> {
+    /// The devices, and where the daemon listens for them.
+    pub(crate) fn overview(&self) -> Result<RemoteDevicesResponse, RemoteError> {
         let inner = self.lock();
         let devices = self.read_devices()?.into_iter().map(|device| RemoteDevice {
             connected: inner
@@ -334,7 +430,16 @@ impl RemoteAccess {
             created_at_ms: device.created_at_ms,
             last_seen_at_ms: device.last_seen_at_ms,
         });
-        Ok(devices.collect())
+        let (listen, problem) = match &inner.listening {
+            Some(Ok(address)) => (Some(address.to_string()), None),
+            Some(Err(why)) => (None, Some(why.clone())),
+            None => (None, None),
+        };
+        Ok(RemoteDevicesResponse {
+            devices: devices.collect(),
+            listen,
+            problem,
+        })
     }
 
     /// Take a device off the list and end its connections. `false`: no device has this id.
@@ -369,6 +474,93 @@ fn unreadable(error: RemoteError) -> Refusal {
     REFUSED_DEVICES_UNREADABLE
 }
 
+/// The port for devices. It is open from [`RemoteListener::open`] on, unless the address is not
+/// there; [`RemoteListener::run`] then tries again until it is.
+pub(crate) struct RemoteListener {
+    state: Arc<DaemonState>,
+    config: RemoteConfig,
+    port: Option<TcpListener>,
+}
+
+impl RemoteListener {
+    /// `None`: remote access is off.
+    pub(crate) async fn open(state: Arc<DaemonState>) -> Option<Self> {
+        let config = state.remote.config()?.clone();
+        let mut listener = Self {
+            state,
+            config,
+            port: None,
+        };
+        listener.bind().await;
+        Some(listener)
+    }
+
+    async fn bind(&mut self) {
+        let wanted = self.config.listen;
+        let bound = match TcpListener::bind(wanted).await {
+            Ok(port) => port.local_addr().map(|address| (port, address)),
+            Err(error) => Err(error),
+        };
+        let now = match bound {
+            Ok((port, address)) => {
+                self.port = Some(port);
+                Ok(address)
+            }
+            Err(error) => Err(format!("cannot listen on {wanted}: {error}")),
+        };
+        // One line for each new state, not one for each try.
+        if self.state.remote.set_listening(now.clone()) {
+            match now {
+                Ok(address) => tracing::info!(%address, "listening for paired devices"),
+                Err(why) => tracing::warn!(why, "no remote access now; the daemon tries again"),
+            }
+        }
+    }
+
+    /// Take connections until the daemon ends.
+    pub(crate) async fn run(mut self) {
+        let state = Arc::clone(&self.state);
+        tokio::select! {
+            () = state.wait_shutdown() => {}
+            () = self.accept() => {}
+        }
+    }
+
+    async fn accept(&mut self) {
+        loop {
+            let Some(port) = &self.port else {
+                tokio::time::sleep(self.config.limits.retry).await;
+                self.bind().await;
+                continue;
+            };
+            match port.accept().await {
+                Ok((stream, _)) => {
+                    prepare(&stream);
+                    tokio::spawn(serve_remote_stream(stream, Arc::clone(&self.state)));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "could not take a connection from a device");
+                    tokio::time::sleep(ACCEPT_PAUSE).await;
+                }
+            }
+        }
+    }
+}
+
+/// Settings that make a connection better, so that a failure is no reason to refuse it.
+fn prepare(stream: &TcpStream) {
+    let (time, interval) = KEEPALIVE;
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(time)
+        .with_interval(interval);
+    let set = stream
+        .set_nodelay(true)
+        .and_then(|()| socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive));
+    if let Err(error) = set {
+        tracing::debug!(%error, "could not set the options of a connection");
+    }
+}
+
 /// Handle one connection from the network, from its first byte to its end.
 ///
 /// What a stranger can reach is the handshake only: no JSON is read before the device proved a
@@ -377,6 +569,12 @@ pub async fn serve_remote_stream<S>(stream: S, state: Arc<DaemonState>)
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
+    // First of all: a connection without a place costs the daemon nothing more. The place is free
+    // again when the daemon knows the device, or when the connection ends.
+    let Ok(place) = Arc::clone(&state.remote.handshakes).try_acquire_owned() else {
+        tracing::debug!("too many handshakes at the same time; a connection was closed");
+        return;
+    };
     let (keys, secret) = match state.with_remote(RemoteAccess::for_handshake).await {
         Ok(found) => found,
         Err(error) => {
@@ -408,9 +606,14 @@ where
         Ok(Accepted::Connect { stream, device }) => {
             match state.with_remote(move |r| r.admit(&device)).await {
                 Ok(Admitted { id, mut revoked }) => {
+                    drop(place);
                     tracing::info!(device = %id, "a device connected");
                     let revoked = async move { while revoked.changed().await.is_ok() {} };
-                    serve_device_stream(stream, state, revoked).await;
+                    let limits = state
+                        .remote
+                        .config()
+                        .map_or_else(Default::default, |c| c.limits);
+                    serve_device_stream(stream, state, limits.write, revoked).await;
                     tracing::info!(device = %id, "a connection of a device ended");
                 }
                 Err(reason) => {
@@ -462,11 +665,14 @@ mod tests {
         }
 
         fn access(&self) -> RemoteAccess {
+            let listen = "127.0.0.1:47800".parse().unwrap();
             let config = RemoteConfig {
-                addresses: vec!["127.0.0.1:47800".into()],
                 computer: "test computer".into(),
+                ..RemoteConfig::new(listen)
             };
-            RemoteAccess::new(self.path.clone(), Some(config))
+            let remote = RemoteAccess::new(self.path.clone(), Ok(Some(config)));
+            remote.set_listening(Ok(listen));
+            remote
         }
     }
 
@@ -486,7 +692,7 @@ mod tests {
     }
 
     fn names(remote: &RemoteAccess) -> Vec<String> {
-        let devices = remote.devices().unwrap();
+        let devices = remote.overview().unwrap().devices;
         devices.into_iter().map(|d| d.name).collect()
     }
 
@@ -522,7 +728,7 @@ mod tests {
                 assert_eq!(done, Err(REFUSED_LINK_NOT_VALID));
             }
         }
-        assert_eq!(remote.devices().unwrap().len(), 1);
+        assert_eq!(names(&remote).len(), 1);
     }
 
     /// Both devices end the handshake before the daemon writes the first one.
@@ -576,7 +782,7 @@ mod tests {
         let home = Home::new();
         let remote = home.access();
         let (_, key) = paired(&remote, "phone");
-        let show = || remote.devices().unwrap().remove(0);
+        let show = || remote.overview().unwrap().devices.remove(0);
         assert_eq!((show().last_seen_at_ms, show().connected), (None, false));
         let connection = remote.admit(&key).ok().unwrap();
         assert!(show().last_seen_at_ms.is_some() && show().connected);
@@ -636,7 +842,7 @@ mod tests {
                 Some(REFUSED_DEVICES_UNREADABLE),
                 "{what}"
             );
-            assert!(remote.devices().is_err(), "{what}");
+            assert!(remote.overview().is_err(), "{what}");
             let error = remote.start_pairing().expect_err(what).to_string();
             assert!(error.contains("devices.json"), "{what}: {error}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), bad, "{what}");
@@ -676,10 +882,54 @@ mod tests {
     #[test]
     fn without_a_configuration_there_is_no_link_and_no_key_file() {
         let home = Home::new();
-        let remote = RemoteAccess::new(home.path.clone(), None);
-        assert!(matches!(remote.start_pairing(), Err(RemoteError::Off)));
-        assert!(matches!(remote.for_handshake(), Err(RemoteError::Off)));
+        let remote = RemoteAccess::new(home.path.clone(), Ok(None));
+        let error = remote.start_pairing().unwrap_err();
+        assert!(matches!(error, RemoteError::Off { .. }), "{error}");
+        // The user learns what to write, and in which file.
+        let file = home.path.join("agent.toml").display().to_string();
+        for part in ["[daemon.remote]", "listen = ", &file] {
+            assert!(error.to_string().contains(part), "no {part} in: {error}");
+        }
+        assert!(remote.for_handshake().is_err());
+        assert_eq!(remote.overview().unwrap(), RemoteDevicesResponse::default());
         assert!(!home.path.exists());
+    }
+
+    #[test]
+    fn a_configuration_that_is_wrong_is_off_and_says_why() {
+        let home = Home::new();
+        let remote = RemoteAccess::new(home.path.clone(), Err("no listen".into()));
+        assert!(remote.config().is_none(), "nothing may open a port");
+        assert!(remote.for_handshake().is_err());
+        let error = remote.start_pairing().unwrap_err().to_string();
+        assert!(error.contains("no listen"), "{error}");
+        let shown = remote.overview().unwrap();
+        assert_eq!(
+            (shown.listen, shown.problem),
+            (None, Some("no listen".into()))
+        );
+    }
+
+    /// Without it, the connection of a phone that lost its network stays for hours.
+    #[tokio::test]
+    async fn a_connection_asks_whether_the_device_is_still_there() {
+        let port = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (dialed, accepted) = tokio::join!(
+            TcpStream::connect(port.local_addr().unwrap()),
+            port.accept()
+        );
+        dialed.unwrap();
+        let (stream, _) = accepted.unwrap();
+        prepare(&stream);
+        assert!(socket2::SockRef::from(&stream).keepalive().unwrap());
+        assert!(stream.nodelay().unwrap());
+    }
+
+    #[test]
+    fn the_limits_are_those_of_the_design() {
+        let limits = RemoteLimits::default();
+        assert_eq!(limits.handshakes, 16);
+        assert_eq!(limits.write, Duration::from_secs(30));
     }
 
     #[cfg(unix)]

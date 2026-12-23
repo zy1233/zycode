@@ -63,6 +63,8 @@ grep-regex = "0.1"
 grep-searcher = "0.1"
 ignore = "0.4"
 similar = "2"
+# TCP keepalive on the connections of paired devices; tokio has it already.
+socket2 = "0.6"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
 tokio-util = "0.7"
@@ -72,6 +74,8 @@ dirs = "6"
 dunce = "1"
 futures-util = "0.3"
 getrandom = "0.3"
+# The name of this computer in a pairing link.
+gethostname = "1"
 hex = "0.4"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

@@ -5,6 +5,7 @@
 //! `tests/conformance/home-dir-vectors.json`.
 
 use std::ffi::{OsStr, OsString};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 pub const ZYCODE_HOME_ENV: &str = "ZYCODE_HOME";
@@ -2192,6 +2193,56 @@ pub fn read_daemon_remote_always_approve(home_dir: &Path) -> bool {
         == Some(true)
 }
 
+/// Where `[daemon.remote]` of `<home>/agent.toml` tells the daemon to listen for paired devices
+/// (Phase 4 design §6). `None`: there is no such section, and remote access is off.
+///
+/// Anything that is not exactly right is an error, and then the daemon opens no port: this
+/// section opens the computer to a network. So the address is one address of this computer, not
+/// "all of them", and a key that this version does not know is no key to pass over (a later
+/// version can add a limit).
+pub fn read_daemon_remote_listen(home_dir: &Path) -> Result<Option<SocketAddr>, String> {
+    let path = home_dir.join("agent.toml");
+    let raw = match std::fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    parse_daemon_remote_listen(&raw).map_err(|why| format!("{}: {why}", path.display()))
+}
+
+fn parse_daemon_remote_listen(raw: &str) -> Result<Option<SocketAddr>, String> {
+    let table = toml::from_str::<toml::Table>(raw).map_err(|e| e.message().to_owned())?;
+    let Some(section) = table
+        .get("daemon")
+        .and_then(toml::Value::as_table)
+        .and_then(|daemon| daemon.get("remote"))
+    else {
+        return Ok(None);
+    };
+    let form = r#"write the section [daemon.remote] with one key, listen = "<address>:<port>""#;
+    let section = section.as_table().ok_or(form)?;
+    if let Some(key) = section.keys().find(|key| *key != "listen") {
+        return Err(format!(
+            "[daemon.remote] has the unknown key {key:?}; {form}"
+        ));
+    }
+    let listen = section.get("listen").and_then(toml::Value::as_str);
+    let listen = listen.ok_or_else(|| format!("[daemon.remote] has no listen; {form}"))?;
+    let address = listen.trim().parse::<SocketAddr>().map_err(|_| {
+        format!(
+            r#"[daemon.remote] listen = {listen:?} is not an IP address and a port, for example "100.64.0.10:47800""#
+        )
+    })?;
+    // `::ffff:0.0.0.0` is 0.0.0.0 to the system, but not to `is_unspecified`.
+    let ip = address.ip().to_canonical();
+    if ip.is_unspecified() || ip.is_multicast() || address.port() == 0 {
+        return Err(format!(
+            "[daemon.remote] listen = {listen:?} must be one address of this computer and a port that is not 0"
+        ));
+    }
+    Ok(Some(address))
+}
+
 /// Read full non-secret `AgentConfigDocument` from `<home>/agent.toml`.
 pub fn inspect_agent_config_document(home_dir: &Path) -> AgentConfigDocument {
     let config_path = home_dir.join("agent.toml");
@@ -3689,5 +3740,70 @@ custom_preserved_flag = true
         assert_eq!(msgs[1].tool_calls[0].exit_code, Some(0));
         assert!(msgs[2].steered);
         assert_eq!(msgs[2].steer_id.as_deref(), Some("st-9"));
+    }
+
+    /// Phase 4 design §6. `[daemon.remote]` opens the computer to a network, so whatever is not
+    /// exactly right opens nothing and says why.
+    #[test]
+    fn only_a_section_that_is_right_opens_the_remote_port() {
+        for (raw, address) in [
+            ("", None),
+            ("model_id = \"m\"\n[daemon]\nidle_timeout_secs = 5\n", None),
+            (
+                "[daemon.remote]\nlisten = \"100.64.0.10:47800\"\n",
+                Some("100.64.0.10:47800"),
+            ),
+            (
+                "[daemon]\nremote = { listen = \"[fd7a::1]:47800\" }\n",
+                Some("[fd7a::1]:47800"),
+            ),
+        ] {
+            let read = parse_daemon_remote_listen(raw).map(|a| a.map(|a| a.to_string()));
+            assert_eq!(read, Ok(address.map(str::to_owned)), "{raw}");
+        }
+        for (raw, why) in [
+            ("[daemon.remote]\n", "no listen"),
+            ("[daemon]\nremote = true\n", "with one key"),
+            ("[daemon.remote]\nlisten = 47800\n", "no listen"),
+            ("[daemon.remote]\nlisten = \"100.64.0.10\"\n", "a port"),
+            (
+                "[daemon.remote]\nlisten = \"desk:47800\"\n",
+                "an IP address",
+            ),
+            // Every network of the computer, also the next café.
+            (
+                "[daemon.remote]\nlisten = \"0.0.0.0:47800\"\n",
+                "one address",
+            ),
+            ("[daemon.remote]\nlisten = \"[::]:47800\"\n", "one address"),
+            // The same as 0.0.0.0, written as an IPv6 address.
+            (
+                "[daemon.remote]\nlisten = \"[::ffff:0.0.0.0]:47800\"\n",
+                "one address",
+            ),
+            // A port that changes: every device would lose the daemon.
+            ("[daemon.remote]\nlisten = \"100.64.0.10:0\"\n", "not 0"),
+            (
+                "[daemon.remote]\nlisten = \"100.64.0.10:47800\"\nallow = [\"a\"]\n",
+                "unknown key \"allow\"",
+            ),
+            ("[daemon.remote\nlisten = \"100.64.0.10:47800\"\n", ""),
+        ] {
+            let error = parse_daemon_remote_listen(raw).expect_err(raw);
+            assert!(error.contains(why), "{raw}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_remote_address_comes_from_the_agent_toml_of_the_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(read_daemon_remote_listen(tmp.path()), Ok(None));
+        let file = tmp.path().join("agent.toml");
+        std::fs::write(&file, "[daemon.remote]\nlisten = \"127.0.0.1:47800\"\n").unwrap();
+        let read = read_daemon_remote_listen(tmp.path());
+        assert_eq!(read, Ok(Some("127.0.0.1:47800".parse().unwrap())));
+        std::fs::write(&file, "[daemon.remote]\n").unwrap();
+        let error = read_daemon_remote_listen(tmp.path()).unwrap_err();
+        assert!(error.starts_with(file.to_str().unwrap()), "{error}");
     }
 }

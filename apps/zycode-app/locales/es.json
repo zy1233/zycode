@@ -760,6 +760,25 @@
       "trayHide": "Cerrar ventana: Ocultar en bandeja",
       "trayQuit": "Cerrar ventana: Salir y detener demonio"
     },
+    "remote": {
+      "title": "Acceso remoto",
+      "description": "Un dispositivo vinculado puede leer y dirigir todas las sesiones de este ordenador. No se ha hecho ninguna auditoría de seguridad independiente.",
+      "on": "Activado. Los dispositivos se conectan a %{address}. El demonio sigue en marcha cuando cierras la aplicación.",
+      "problem": "No está escuchando: %{reason}",
+      "off": "Desactivado. Para activarlo, añade estas líneas a agent.toml, detén el demonio y vuelve a conectar. Usa una dirección de tu propia red, por ejemplo la dirección de Tailscale de este ordenador.",
+      "pair": "Vincular un dispositivo",
+      "copy": "Copiar enlace",
+      "linkHint": "Solo un dispositivo puede usar este enlace, hasta las %{time}. Trátalo como una contraseña.",
+      "paired": "%{name} está vinculado.",
+      "revoked": "%{name} ya no tiene acceso.",
+      "expired": "El enlace de vinculación caducó. Ningún dispositivo lo usó.",
+      "none": "No hay dispositivos vinculados.",
+      "connected": "Conectado ahora",
+      "lastSeen": "Última conexión: %{time}",
+      "neverSeen": "Aún no se ha conectado",
+      "revoke": "Revocar",
+      "revokeConfirm": "Pulsa otra vez para revocar"
+    },
     "home": {
       "title": "Inicio de configuración",
       "pathLine": "home=%{path} (source=%{source})",

@@ -129,6 +129,16 @@ paths = ["~/.zycode/skills", ".pi/skills"]
 # Idle auto-exit timeout in seconds for on-demand zycode-daemon processes (default: 600, 0 = never):
 # idle_timeout_secs = 600
 
+# Remote access: paired devices reach the sessions of this computer over your own network. Off
+# without this section. A paired device can run commands here, as you can: pair only your own.
+# The channel is encrypted, but no independent security audit has been made. Use an address of a
+# network that you trust, for example the Tailscale address of this computer; all addresses
+# (0.0.0.0) and host names are refused. The daemon reads this when it starts (`zycode daemon stop`;
+# the next client starts it), and with this section it does not exit when it is idle. Then:
+# `zycode daemon pair`, `zycode daemon devices`, `zycode daemon revoke <device>`.
+# [daemon.remote]
+# listen = "100.64.0.10:47800"
+
 [agent]
 # Read by the Rust TUI (`zypi`) only. Its interactive sessions run the Rust agent `pi-rust` by
 # default; `zypi -p` and `zypi --setup` always run the Python agent, because pi-rust has neither.

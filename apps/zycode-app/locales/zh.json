@@ -760,6 +760,25 @@
       "trayHide": "关闭窗口：隐藏到托盘",
       "trayQuit": "关闭窗口：退出并停止守护进程"
     },
+    "remote": {
+      "title": "远程访问",
+      "description": "已配对的设备可以读取并操作这台电脑上的所有会话。此功能没有做过独立的安全审计。",
+      "on": "已打开。设备连接到 %{address}。退出此应用后，守护进程会继续运行。",
+      "problem": "没有在监听：%{reason}",
+      "off": "已关闭。要打开它，请把下面两行加到 agent.toml，然后停止守护进程并重新连接。请使用你自己网络中的地址，例如这台电脑的 Tailscale 地址。",
+      "pair": "配对设备",
+      "copy": "复制链接",
+      "linkHint": "此链接只能由一台设备使用，有效期到 %{time}。请像保管密码一样保管它。",
+      "paired": "%{name} 已配对。",
+      "revoked": "%{name} 不再有访问权限。",
+      "expired": "配对链接已过期，没有设备使用它。",
+      "none": "没有已配对的设备。",
+      "connected": "当前已连接",
+      "lastSeen": "上次在线：%{time}",
+      "neverSeen": "尚未连接过",
+      "revoke": "撤销",
+      "revokeConfirm": "再按一次以撤销"
+    },
     "home": {
       "title": "配置主目录",
       "pathLine": "home=%{path}（来源=%{source}）",

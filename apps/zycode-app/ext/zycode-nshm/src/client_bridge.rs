@@ -24,7 +24,8 @@ use zycode_client::{
 };
 use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, BtwRequest,
-    ClientCapabilitiesRequest, ComputerUseConfigRequest, CreateSessionRequest, EventEnvelope,
+    ClientCapabilitiesRequest, ComputerUseConfigRequest, CreateSessionRequest,
+    DaemonStatusResponse, EventEnvelope,
     HandoffOpenRequest, InitialConfigRequest, McpServerConfig, PromptAttachment,
     QuestionRespondRequest, SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest,
     WorkspaceRevertRequest, daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config,
@@ -849,6 +850,27 @@ impl ZycodeNativeClient {
         serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
     }
 
+    /// Makes a pairing link for one device (`zycode/remote/pair_start`) as JSON.
+    pub async fn remote_pair_start(this: Instance<Self>) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let resp = run_on_rt(async move { client.remote_pair_start().await }).await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Fetches the paired devices and the remote address (`zycode/remote/devices`) as JSON.
+    pub async fn remote_devices(this: Instance<Self>) -> Result<String, JsError> {
+        let client = require_client(&this)?;
+        let resp = run_on_rt(async move { client.remote_devices().await }).await?;
+        serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
+    }
+
+    /// Takes the access of a paired device away and closes its connections. `false`: no device
+    /// has this id.
+    pub async fn remote_revoke(this: Instance<Self>, id: String) -> Result<bool, JsError> {
+        let client = require_client(&this)?;
+        run_on_rt(async move { client.remote_revoke(id).await }).await
+    }
+
     /// Requests graceful `zycode/daemon/drain_and_restart` as JSON.
     pub async fn drain_and_restart(
         this: Instance<Self>,
@@ -862,6 +884,7 @@ impl ZycodeNativeClient {
 
     /// Cleanly stops `zycode-daemon` on desktop app exit when no other client is attached (`attached_clients <= 1`),
     /// preventing orphaned `zycode-daemon.exe` processes while preserving shared daemons for other clients (RM-2).
+    /// Without `force` it also keeps a daemon with remote access on: a paired phone needs it.
     pub async fn shutdown_for_app_exit(
         this: Instance<Self>,
         force: Option<bool>,
@@ -882,9 +905,7 @@ impl ZycodeNativeClient {
         let drained = run_on_rt(async move {
             let result = tokio::time::timeout(Duration::from_millis(400), async {
                 let status = client.status().await?;
-                if status.attached_clients <= 1
-                    && (f || (status.active_turns == 0 && status.pending_approvals == 0))
-                {
+                if status.attached_clients <= 1 && (f || nobody_needs(&status)) {
                     let resp = client.drain_and_restart(f).await?;
                     if resp.drained {
                         // Allow the daemon's 50ms shutdown timer to flush cleanup_runtime_files and exit.
@@ -921,8 +942,7 @@ impl ZycodeNativeClient {
             let res = tokio::time::timeout(Duration::from_millis(160), async {
                 if let Ok(status) = client.status().await
                     && status.attached_clients <= 1
-                    && status.active_turns == 0
-                    && status.pending_approvals == 0
+                    && nobody_needs(&status)
                     && let Ok(resp) = client.drain_and_restart(false).await
                     && resp.drained
                 {
@@ -1844,6 +1864,12 @@ impl ZycodeNativeClient {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Whether the app may stop the daemon when it ends, if no other client is attached: no turn runs,
+/// no approval waits, and no paired device can need it later (Phase 4, step C1).
+fn nobody_needs(status: &DaemonStatusResponse) -> bool {
+    status.active_turns == 0 && status.pending_approvals == 0 && !status.remote_access
+}
+
 async fn connect_inner(
     this: Instance<ZycodeNativeClient>,
     home: Option<String>,
@@ -2003,6 +2029,28 @@ mod tests {
             event: SessionEventKind::TextDelta {
                 delta: "x".to_owned(),
             },
+        }
+    }
+
+    /// The first exit condition of Phase 4: the user ends the desktop app, and the phone goes on.
+    #[test]
+    fn the_app_leaves_a_daemon_that_a_device_can_need() {
+        let idle = DaemonStatusResponse {
+            daemon_epoch: "e".to_owned(),
+            pid: 1,
+            active_turns: 0,
+            pending_approvals: 0,
+            attached_clients: 1,
+            session_count: 1,
+            remote_access: false,
+        };
+        assert!(nobody_needs(&idle));
+        for (what, status) in [
+            ("a turn", DaemonStatusResponse { active_turns: 1, ..idle.clone() }),
+            ("an approval", DaemonStatusResponse { pending_approvals: 1, ..idle.clone() }),
+            ("remote access", DaemonStatusResponse { remote_access: true, ..idle.clone() }),
+        ] {
+            assert!(!nobody_needs(&status), "{what}");
         }
     }
 

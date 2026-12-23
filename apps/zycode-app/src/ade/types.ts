@@ -301,6 +301,27 @@ export interface DaemonStatusResponse {
   session_count: number;
 }
 
+/** `zycode/remote/pair_start`: a link that lets one device pair, once. It is a secret. */
+export interface PairStartResponse {
+  link: string;
+  expires_at_ms: number;
+}
+
+export interface RemoteDevice {
+  id: string;
+  name: string;
+  created_at_ms: number;
+  last_seen_at_ms?: number;
+  connected: boolean;
+}
+
+/** `zycode/remote/devices`. With no `listen` and no `problem`, remote access is off. */
+export interface RemoteDevicesResponse {
+  devices: RemoteDevice[];
+  listen?: string;
+  problem?: string;
+}
+
 export interface DrainAndRestartResponse {
   drained: boolean;
   active_turns: number;

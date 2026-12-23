@@ -760,6 +760,25 @@
       "trayHide": "Fermeture : Réduire dans la zone",
       "trayQuit": "Fermeture : Quitter et arrêter le démon"
     },
+    "remote": {
+      "title": "Accès à distance",
+      "description": "Un appareil associé peut lire et piloter toutes les sessions de cet ordinateur. Aucun audit de sécurité indépendant n’a été réalisé.",
+      "on": "Activé. Les appareils se connectent à %{address}. Le démon continue de fonctionner quand vous quittez l’application.",
+      "problem": "Pas en écoute : %{reason}",
+      "off": "Désactivé. Pour l’activer, ajoutez ces lignes à agent.toml, puis arrêtez le démon et reconnectez-vous. Utilisez une adresse de votre propre réseau, par exemple l’adresse Tailscale de cet ordinateur.",
+      "pair": "Associer un appareil",
+      "copy": "Copier le lien",
+      "linkHint": "Un seul appareil peut utiliser ce lien, jusqu’à %{time}. Traitez-le comme un mot de passe.",
+      "paired": "%{name} est associé.",
+      "revoked": "%{name} n’a plus accès.",
+      "expired": "Le lien d’association a expiré. Aucun appareil ne l’a utilisé.",
+      "none": "Aucun appareil associé.",
+      "connected": "Connecté",
+      "lastSeen": "Dernière connexion : %{time}",
+      "neverSeen": "Jamais connecté",
+      "revoke": "Révoquer",
+      "revokeConfirm": "Appuyez encore pour révoquer"
+    },
     "home": {
       "title": "Dossier de configuration",
       "pathLine": "home=%{path} (source=%{source})",

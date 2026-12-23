@@ -12,6 +12,7 @@ import {
   parseContextBreakdown,
 } from "./contextBreakdown";
 import { normalizePathForPlatform } from "./historyGroups";
+import { createRemoteAccess } from "./remoteAccess";
 import {
   applyLocalePref,
   isLocalePref,
@@ -46,11 +47,13 @@ import type {
   McpServerConfig,
   NativeEventMessage,
   NativeGapMessage,
+  PairStartResponse,
   PendingApproval,
   PendingQuestion,
   PersistedSessionSummary,
   PromptAttachment,
   QuestionRespondResponse,
+  RemoteDevicesResponse,
   ResolvedApprovalLog,
   SecretStatusEntry,
   SessionMeta,
@@ -503,6 +506,13 @@ export function createAdeStore() {
       pushLog(`status error: ${errorMessage(err)}`);
     }
   };
+
+  const remoteAccess = createRemoteAccess({
+    devices: async () => JSON.parse(await native.remoteDevices()) as RemoteDevicesResponse,
+    pairStart: async () => JSON.parse(await native.remotePairStart()) as PairStartResponse,
+    revoke: (id) => native.remoteRevoke(id),
+    epoch: () => daemonEpoch(),
+  });
 
   const refreshWorkspaces = async () => {
     if (!connected()) return;
@@ -2045,6 +2055,7 @@ export function createAdeStore() {
     disconnectDaemon,
     refreshDaemonStatus,
     drainAndRestartDaemon,
+    remoteAccess,
     shutdownDaemonForAppExit,
     stopDaemonForUpdate,
     shutdownDaemonSync,

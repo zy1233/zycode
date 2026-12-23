@@ -75,8 +75,8 @@ pub struct DaemonConfig {
     pub rust_worker: PythonWorkerConfig,
     /// Agent Host Protocol endpoint (`None`: off). See [`ahp`].
     pub ahp: Option<ahp::AhpConfig>,
-    /// Remote access for paired devices (`None`: off). No flag and no file sets it yet: that
-    /// comes with the listener for them (Phase 4, step C1). See [`remote`].
+    /// The port for paired devices. `None`: what `[daemon.remote]` of `<home>/agent.toml` says,
+    /// and without that section the daemon opens none. See [`remote`].
     pub remote: Option<remote::RemoteConfig>,
     /// The version the daemon reports in `daemon.json` and the handshake (`None`: this build's).
     /// For tests of a client that replaces an older daemon; the program has no flag for it.
@@ -1000,6 +1000,15 @@ impl DaemonServer {
             None => None,
         };
 
+        let remote_config = match config.remote {
+            Some(remote) => Ok(Some(remote)),
+            None => zycode_protocol::read_daemon_remote_listen(&home)
+                .map(|listen| listen.map(remote::RemoteConfig::new)),
+        };
+        if let Err(why) = &remote_config {
+            tracing::error!(why, "remote access stays off");
+        }
+
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = Arc::new(DaemonState {
             home: home.clone(),
@@ -1018,7 +1027,7 @@ impl DaemonServer {
             rust_worker: config.rust_worker,
             sessions: Mutex::new(HashMap::new()),
             standby: Mutex::new(None),
-            remote: Arc::new(remote::RemoteAccess::new(home.clone(), config.remote)),
+            remote: Arc::new(remote::RemoteAccess::new(home.clone(), remote_config)),
             session_added_tx: broadcast::channel(256).0,
             sessions_changed_tx: broadcast::channel(256).0,
             shutdown_tx,
@@ -1120,8 +1129,15 @@ impl DaemonServer {
             ahp_port = Some(port);
         }
 
+        // A daemon that ends cannot be reached: with remote access on, it does not end by itself.
+        let mut idle_timeout = config.idle_timeout;
+        if let Some(listener) = remote::RemoteListener::open(Arc::clone(&state)).await {
+            idle_timeout = None;
+            tasks.push(tokio::spawn(listener.run()));
+        }
+
         // RM-2 decoupled idle exit task: never exits while active turns, pending approvals, or attached clients exist.
-        if let Some(idle_timeout) = config.idle_timeout {
+        if let Some(idle_timeout) = idle_timeout {
             let idle_state = Arc::clone(&state);
             tasks.push(tokio::spawn(async move {
                 let check_every =

@@ -5,6 +5,9 @@ Subcommands:
   zycode daemon stop [--home PATH] [--force]
   zycode daemon install-service [--home PATH] [--daemon-bin PATH] [--dry-run]
   zycode daemon uninstall-service [--home PATH] [--dry-run]
+  zycode daemon pair [--home PATH] [--no-wait]
+  zycode daemon devices [--home PATH] [--json]
+  zycode daemon revoke [--home PATH] DEVICE
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape as xml_escape
@@ -25,6 +29,8 @@ CLIENT_VERSION = "1.9.0"
 SYSTEMD_UNIT_NAME = "zycode-daemon.service"
 LAUNCHD_LABEL = "dev.zycode.daemon"
 WINDOWS_TASK_NAME = "ZycodeDaemon"
+METHOD_NOT_FOUND = -32601
+PAIR_POLL_SECONDS = 1.0
 
 
 def resolve_daemon_home(explicit: Path | str | None = None) -> Path:
@@ -455,6 +461,116 @@ def _cmd_uninstall_service(args: argparse.Namespace) -> int:
     return 0
 
 
+class _RemoteError(Exception):
+    """What went wrong, for the user."""
+
+
+def _call_running(home: Path, calls: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The results of ``calls`` from the daemon that runs in ``home``."""
+    found = read_discovery(home)
+    not_running = (
+        f"zycode-daemon is not running under {home}. The desktop app and `zypi attach` start it; "
+        "`zycode daemon install-service` keeps it running."
+    )
+    if found is None:
+        raise _RemoteError(not_running)
+    discovery, token = found
+    try:
+        endpoint = str(discovery.get("ipc_endpoint") or "")
+        responses = _ipc_rpc_sequence(endpoint, token, calls)
+    except (OSError, RuntimeError) as exc:
+        raise _RemoteError(f"{not_running} ({exc})") from exc
+    results = []
+    for response in responses[1:]:
+        error = response.get("error")
+        if error is not None:
+            if error.get("code") == METHOD_NOT_FOUND:
+                version = discovery.get("daemon_version")
+                raise _RemoteError(
+                    f"the running zycode-daemon ({version}) is too old for paired devices. "
+                    "Stop it with `zycode daemon stop` and start the new one."
+                )
+            raise _RemoteError(str(error.get("message") or error))
+        results.append(response.get("result") or {})
+    return results
+
+
+def _remote_devices(home: Path) -> dict[str, Any]:
+    return _call_running(home, [("zycode/remote/devices", {})])[0]
+
+
+def _cmd_pair(args: argparse.Namespace) -> int:
+    home = resolve_daemon_home(args.home)
+    before, made = _call_running(
+        home, [("zycode/remote/devices", {}), ("zycode/remote/pair_start", {})]
+    )
+    minutes = round((made["expires_at_ms"] / 1000 - time.time()) / 60)
+    print(made["link"])
+    print()
+    print(f"Open this link on the device. It works once, for {minutes} minutes.")
+    print("Keep it secret: who uses it first can run commands on this computer.")
+    if args.no_wait:
+        return 0
+
+    # A device that pairs again keeps its id, and gets a new time.
+    known = {(d["id"], d["created_at_ms"]) for d in before["devices"]}
+    print("Waiting for the device (Ctrl+C ends the wait; the link stays valid) ...", flush=True)
+    try:
+        while time.time() * 1000 < made["expires_at_ms"]:
+            time.sleep(PAIR_POLL_SECONDS)
+            for device in _remote_devices(home)["devices"]:
+                if (device["id"], device["created_at_ms"]) not in known:
+                    print(f"Paired: {device['name']}")
+                    return 0
+    except KeyboardInterrupt:
+        print()
+        return 130
+    print("The link expired, and no device used it. Run the command again.", file=sys.stderr)
+    return 1
+
+
+def _cmd_devices(args: argparse.Namespace) -> int:
+    shown = _remote_devices(resolve_daemon_home(args.home))
+    if args.json:
+        print(json.dumps(shown, indent=2, ensure_ascii=False))
+        return 0
+    if shown.get("listen"):
+        print(f"Remote access: on, {shown['listen']}")
+    elif shown.get("problem"):
+        print(f"Remote access: not available: {shown['problem']}")
+    else:
+        print("Remote access: off")
+    for device in shown["devices"]:
+        seen = device.get("last_seen_at_ms")
+        state = "connected" if device["connected"] else f"last seen {_local_time(seen)}"
+        paired = _local_time(device["created_at_ms"])
+        print(f"  {device['id']}  {device['name']}  (paired {paired}, {state})")
+    if not shown["devices"]:
+        print("  no paired devices")
+    return 0
+
+
+def _local_time(ms: int | None) -> str:
+    return "never" if ms is None else time.strftime("%Y-%m-%d %H:%M", time.localtime(ms / 1000))
+
+
+def _cmd_revoke(args: argparse.Namespace) -> int:
+    home = resolve_daemon_home(args.home)
+    devices = _remote_devices(home)["devices"]
+    # A device chooses its name, so the id comes first: no name can stand for another device.
+    matches = [d for d in devices if d["id"] == args.device]
+    matches = matches or [d for d in devices if d["name"] == args.device]
+    if len(matches) != 1:
+        why = "several devices have the name" if matches else "no paired device has the id or name"
+        raise _RemoteError(f"{why} {args.device!r}; see `zycode daemon devices` and give the id")
+    device = matches[0]
+    if not _call_running(home, [("zycode/remote/revoke", {"id": device["id"]})])[0]["revoked"]:
+        raise _RemoteError(f"the device {device['name']!r} is not paired any more")
+    print(f"Revoked: {device['name']}. Its connections are closed.")
+    print("A turn that it started goes on: look at the running sessions, and stop it if needed.")
+    return 0
+
+
 def _run_best_effort(cmd: list[str], *, quiet_error: bool = False) -> None:
     try:
         proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
@@ -533,6 +649,24 @@ def build_daemon_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Show target path without modifying files or services.",
     )
+
+    p_pair = sub.add_parser(
+        "pair",
+        help="Make a link that lets one device (a phone, another computer) use this daemon.",
+    )
+    p_pair.add_argument(
+        "--no-wait", action="store_true", help="Print the link and do not wait for the device."
+    )
+    p_devices = sub.add_parser("devices", help="List the paired devices.")
+    p_devices.add_argument("--json", action="store_true", help="Emit machine-readable JSON.")
+    p_revoke = sub.add_parser(
+        "revoke", help="Take the access of a paired device away and close its connections."
+    )
+    p_revoke.add_argument("device", metavar="DEVICE", help="The id or the name of the device.")
+    for command in (p_pair, p_devices, p_revoke):
+        command.add_argument(
+            "--home", type=Path, default=None, help="Override ZYCODE_HOME directory."
+        )
     return parser
 
 
@@ -547,5 +681,12 @@ def run_daemon_cli(argv: list[str]) -> int:
         return _cmd_install_service(args)
     if args.subcommand == "uninstall-service":
         return _cmd_uninstall_service(args)
+    remote = {"pair": _cmd_pair, "devices": _cmd_devices, "revoke": _cmd_revoke}
+    if args.subcommand in remote:
+        try:
+            return remote[args.subcommand](args)
+        except _RemoteError as exc:
+            print(f"zycode daemon {args.subcommand}: {exc}", file=sys.stderr)
+            return 1
     parser.error(f"unknown daemon subcommand: {args.subcommand}")
     return 2

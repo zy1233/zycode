@@ -37,10 +37,16 @@ pub struct RemoteDevice {
     pub connected: bool,
 }
 
-/// `zycode/remote/devices` response.
+/// `zycode/remote/devices` response. Without `listen` and without `problem`, remote access is off.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RemoteDevicesResponse {
     pub devices: Vec<RemoteDevice>,
+    /// `<address>:<port>` where the daemon takes connections from devices now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listen: Option<String>,
+    /// Why it takes none, although the configuration asks for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// `zycode/remote/revoke` request.
@@ -83,6 +89,9 @@ pub const REFUSED_NOT_SAVED: &str = "not_saved";
 
 /// `data.reason` of the error of `zycode/remote/pair_start` when remote access is off.
 pub const REMOTE_OFF_REASON: &str = "remote_off";
+/// `data.reason` of the error of `zycode/remote/pair_start` when the configuration asks for remote
+/// access, and the daemon cannot listen: the message says why.
+pub const REMOTE_NOT_LISTENING_REASON: &str = "remote_not_listening";
 /// `data.reason` of an error of `zycode/remote/*` when the daemon cannot use one of its files
 /// (`remote.key`, `devices.json`).
 pub const REMOTE_FILE_REASON: &str = "remote_file";

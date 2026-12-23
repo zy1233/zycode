@@ -14,9 +14,10 @@ use zycode_protocol::{
     ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest, AttachResponse, BtwRequest,
     BtwResponse, ClientCapabilitiesRequest, CreateSessionRequest, CreateSessionResponse,
     DaemonStatusResponse, DrainAndRestartRequest, DrainAndRestartResponse, EventEnvelope,
-    GitStatusSummary, HandshakeRequest, HandshakeResponse, PROTOCOL_VERSION, PendingQuestion,
-    PromptRequest, QuestionListResponse, QuestionRespondRequest, QuestionRespondResponse, RpcError,
-    RpcRequest, SessionMeta, SessionsChangedNotification, SteerRequest, SteerResponse,
+    GitStatusSummary, HandshakeRequest, HandshakeResponse, PROTOCOL_VERSION, PairStartResponse,
+    PendingQuestion, PromptRequest, QuestionListResponse, QuestionRespondRequest,
+    QuestionRespondResponse, RemoteDevicesResponse, RevokeDeviceRequest, RevokeDeviceResponse,
+    RpcError, RpcRequest, SessionMeta, SessionsChangedNotification, SteerRequest, SteerResponse,
     WorkspaceRecord, WorktreeInfo, methods,
 };
 
@@ -317,6 +318,23 @@ impl ZycodeClient {
             serde_json::to_value(DrainAndRestartRequest { force })?,
         )
         .await
+    }
+
+    /// Make a link that lets one device pair (local clients only, as the next two).
+    pub async fn remote_pair_start(&self) -> Result<PairStartResponse, ClientError> {
+        self.call(methods::REMOTE_PAIR_START, Value::Null).await
+    }
+
+    /// The paired devices, and where the daemon listens for them.
+    pub async fn remote_devices(&self) -> Result<RemoteDevicesResponse, ClientError> {
+        self.call(methods::REMOTE_DEVICES, Value::Null).await
+    }
+
+    /// Take the access of a device away. `false`: no device has this id.
+    pub async fn remote_revoke(&self, id: String) -> Result<bool, ClientError> {
+        let params = serde_json::to_value(RevokeDeviceRequest { id })?;
+        let done: RevokeDeviceResponse = self.call(methods::REMOTE_REVOKE, params).await?;
+        Ok(done.revoked)
     }
 
     pub async fn create_session(

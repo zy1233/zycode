@@ -1,14 +1,16 @@
-//! Paired devices, from the first byte of a connection (Phase 4, steps B3 and B4; threats T4, T5,
-//! T6 and T9 of `docs/specs/2026-12-22-phase4-remote-protocol-design.md` §9). The device's side
-//! is `zycode-remote`, and the connection is in memory: the daemon has no port for devices yet.
+//! Paired devices, from the first byte of a connection (Phase 4, steps B3 to C1; threats T3 to T7
+//! and T9 of `docs/specs/2026-12-22-phase4-remote-protocol-design.md` §9). The device's side is
+//! `zycode-remote`. Most connections are in memory; the last part uses the real port.
 
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream};
-use zycode_daemon::remote::{RemoteConfig, serve_remote_stream};
+use tokio::net::{TcpListener, TcpStream};
+use zycode_daemon::remote::{RemoteConfig, RemoteLimits, serve_remote_stream};
 use zycode_daemon::transport::serve_ipc_stream;
 use zycode_daemon::{DaemonConfig, DaemonServer, DaemonState};
 use zycode_protocol::{CreateSessionRequest, PROTOCOL_VERSION, error_codes, remote_devices_path};
@@ -38,11 +40,7 @@ impl Daemon {
     }
 
     async fn start() -> Self {
-        Self::start_with(Some(RemoteConfig {
-            addresses: vec!["127.0.0.1:47800".into()],
-            computer: "desk".into(),
-        }))
-        .await
+        Self::start_with(Some(RemoteConfig::new(any_port()))).await
     }
 
     fn state(&self) -> Arc<DaemonState> {
@@ -81,14 +79,22 @@ impl Daemon {
         PairingLink::parse(made["link"].as_str().unwrap()).expect("a link")
     }
 
+    /// The answer of `zycode/remote/devices`.
+    async fn remote(&self) -> Value {
+        let mut local = self.local("local").await;
+        let shown = local.call("zycode/remote/devices", json!({})).await;
+        shown.expect("devices")
+    }
+
     async fn devices(&self) -> Vec<Value> {
-        let listed = self
-            .local("local")
-            .await
-            .call("zycode/remote/devices", json!({}))
-            .await
-            .expect("devices");
-        listed["devices"].as_array().unwrap().clone()
+        self.remote().await["devices"].as_array().unwrap().clone()
+    }
+
+    /// A connection through the port that the daemon shows.
+    async fn dial_port(&self) -> TcpStream {
+        let shown = self.remote().await;
+        let address = shown["listen"].as_str().expect("the daemon listens");
+        TcpStream::connect(address).await.expect("connect")
     }
 
     async fn revoke(&self, id: &str) -> Value {
@@ -147,7 +153,7 @@ impl Device {
         self.connect_on(daemon.dial()).await
     }
 
-    async fn connect_on(&self, wire: DuplexStream) -> Rpc<SecureStream<DuplexStream>> {
+    async fn connect_on<S: Wire>(&self, wire: S) -> Rpc<SecureStream<S>> {
         let stream = zycode_remote::connect(wire, &self.keys, &self.link.daemon);
         Rpc::new(stream.await.expect("the secure channel"))
     }
@@ -161,12 +167,19 @@ impl Device {
     }
 }
 
+trait Wire: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin {}
+impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Wire for S {}
+
+fn any_port() -> SocketAddr {
+    "127.0.0.1:0".parse().unwrap()
+}
+
 struct Rpc<S> {
     stream: BufReader<S>,
     next: i64,
 }
 
-impl<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin> Rpc<S> {
+impl<S: Wire> Rpc<S> {
     fn new(stream: S) -> Self {
         Self {
             stream: BufReader::new(stream),
@@ -600,6 +613,7 @@ async fn by_default_there_is_no_link_and_no_answer() {
     let answer = local.call("zycode/remote/pair_start", json!({})).await;
     let error = answer.expect_err("no link");
     assert_eq!(error["data"]["reason"], "remote_off", "{error}");
+    assert_eq!(daemon.remote().await, json!({"devices": []}));
     let mut wire = daemon.dial();
     let _ = wire.write_all(b"ZYR\x01C").await;
     let mut said = Vec::new();
@@ -607,4 +621,379 @@ async fn by_default_there_is_no_link_and_no_answer() {
     end.expect("the daemon closes the connection").unwrap();
     assert!(said.is_empty(), "{said:?}");
     daemon.server.shutdown().await;
+}
+
+// --- the port (C1) --------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_device_pairs_and_works_through_the_port() {
+    let daemon = Daemon::start().await;
+    let link = daemon.link().await;
+    let shown = daemon.remote().await;
+    assert_eq!(json!([shown["listen"]]), json!(link.addresses));
+    assert!(!link.computer.is_empty(), "the device must show a name");
+    let keys = Keypair::generate().unwrap();
+    let device = Device { keys, link };
+    let wire = TcpStream::connect(&device.link.addresses[0]).await.unwrap();
+    let (key, secret) = (&device.link.daemon, &device.link.secret);
+    let stream = zycode_remote::pair(wire, &device.keys, key, secret, "phone").await;
+    let said = Rpc::new(stream.unwrap()).rest().await;
+    assert_eq!(said[0]["method"], "zycode/remote/paired", "{said:?}");
+
+    let mut rpc = device.connect_on(daemon.dial_port().await).await;
+    rpc.handshake("", Some("remote")).await.unwrap();
+    let status = rpc.call("zycode/daemon/status", json!({})).await;
+    assert!(status.is_ok(), "{status:?}");
+    daemon.server.shutdown().await;
+}
+
+/// T3: who is not paired reaches the handshake only. No request is read, also not with the token.
+#[tokio::test]
+async fn the_port_answers_no_request_without_a_handshake() {
+    let daemon = Daemon::start().await;
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "zycode/daemon/handshake", "params": {
+        "token": daemon.server.token(), "client_name": "x", "client_version": "0",
+        "protocol_version": PROTOCOL_VERSION,
+    }});
+    for first in [format!("{hello}\n"), "GET / HTTP/1.1\r\n\r\n".to_owned()] {
+        let mut wire = daemon.dial_port().await;
+        wire.write_all(first.as_bytes()).await.unwrap();
+        let mut said = Vec::new();
+        // The daemon closes with bytes unread, so the end can also be a reset.
+        let end = tokio::time::timeout(WAIT, wire.read_to_end(&mut said)).await;
+        let _ = end.expect("the daemon closes the connection");
+        assert!(said.is_empty(), "{first:?}: {said:?}");
+    }
+    daemon.server.shutdown().await;
+}
+
+/// T3: at most 16 handshakes at the same time. A device that is in keeps no place.
+#[tokio::test]
+async fn the_17th_handshake_is_closed_and_a_free_place_is_used_again() {
+    let daemon = Daemon::start().await;
+    let (device, _) = Device::paired(&daemon, "x").await;
+    let mut inside = Vec::new();
+    for _ in 0..3 {
+        inside.push(device.session(&daemon).await);
+    }
+    // They connect and say nothing.
+    let mut silent: Vec<DuplexStream> = (0..16).map(|_| daemon.dial()).collect();
+    // One thread runs the test and the daemon, so each of them has its place now.
+    tokio::task::yield_now().await;
+    let late = zycode_remote::connect(daemon.dial(), &device.keys, &device.link.daemon).await;
+    assert!(late.is_err(), "a 17th handshake");
+    let mut byte = [0u8; 1];
+    for (i, wire) in silent.iter_mut().enumerate() {
+        let end = tokio::time::timeout(Duration::ZERO, wire.read(&mut byte)).await;
+        assert!(end.is_err(), "connection {} was closed: {end:?}", i + 1);
+    }
+    silent.pop();
+    tokio::time::timeout(WAIT, async {
+        while zycode_remote::connect(daemon.dial(), &device.keys, &device.link.daemon)
+            .await
+            .is_err()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the place of a connection that ended stays taken");
+    for rpc in &mut inside {
+        let status = rpc.call("zycode/daemon/status", json!({})).await;
+        assert!(status.is_ok(), "{status:?}");
+    }
+    daemon.server.shutdown().await;
+}
+
+/// T7: a device that takes no data loses its connection, and nobody revoked it.
+#[tokio::test]
+async fn a_device_that_does_not_read_is_cut_off() {
+    let mut config = RemoteConfig::new(any_port());
+    config.limits.write = Duration::from_millis(50);
+    let daemon = Daemon::start_with(Some(config)).await;
+    let (device, _) = Device::paired(&daemon, "x").await;
+    // A small pipe: the answers of the daemon fill it at once.
+    let mut deaf = device.connect_on(daemon.dial_with(256)).await;
+    deaf.handshake("", Some("remote")).await.unwrap();
+    let ask = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"zycode/daemon/status\"}\n";
+    tokio::time::timeout(WAIT, async {
+        // It only asks.
+        while deaf.stream.write_all(ask).await.is_ok() && deaf.stream.flush().await.is_ok() {}
+    })
+    .await
+    .expect("the connection stays open");
+    let shown = daemon.devices().await;
+    assert_eq!(shown.len(), 1, "the device itself stays: {shown:?}");
+    let mut again = device.connect_on(daemon.dial_port().await).await;
+    assert!(again.handshake("", Some("remote")).await.is_ok());
+    daemon.server.shutdown().await;
+}
+
+/// The address of a VPN can come after the daemon starts, for example at login.
+#[tokio::test]
+async fn the_daemon_listens_as_soon_as_the_address_is_there() {
+    let taken = TcpListener::bind(any_port()).await.unwrap();
+    let listen = taken.local_addr().unwrap();
+    let config = RemoteConfig {
+        limits: RemoteLimits {
+            retry: Duration::from_millis(20),
+            ..Default::default()
+        },
+        ..RemoteConfig::new(listen)
+    };
+    let daemon = Daemon::start_with(Some(config)).await;
+    let shown = daemon.remote().await;
+    assert_eq!(shown["listen"], Value::Null, "{shown}");
+    let problem = shown["problem"].as_str().expect("the user sees why");
+    assert!(problem.contains(&listen.to_string()), "{problem}");
+    let mut local = daemon.local("local").await;
+    let answer = local.call("zycode/remote/pair_start", json!({})).await;
+    let error = answer.expect_err("a link that leads to nothing");
+    assert_eq!(error["data"]["reason"], "remote_not_listening", "{error}");
+    drop(taken);
+    tokio::time::timeout(WAIT, async {
+        while daemon.remote().await["listen"] != listen.to_string() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the daemon does not try again");
+    assert_eq!(daemon.remote().await["problem"], Value::Null);
+    daemon.server.shutdown().await;
+}
+
+/// The home decides, and an error in the file opens nothing but keeps the daemon useful.
+#[tokio::test]
+async fn the_agent_toml_of_the_home_opens_the_port() {
+    let free = TcpListener::bind(any_port()).await.unwrap();
+    let address = free.local_addr().unwrap().to_string();
+    drop(free);
+    for (text, listen) in [
+        (
+            format!("[daemon.remote]\nlisten = \"{address}\"\n"),
+            Some(&address),
+        ),
+        (
+            "[daemon.remote]\nlisten = \"0.0.0.0:47800\"\n".to_owned(),
+            None,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::write(home.join("agent.toml"), &text).unwrap();
+        let server = DaemonServer::start(DaemonConfig {
+            home: Some(home),
+            idle_timeout: None,
+            use_mock_engine: true,
+            ..DaemonConfig::default()
+        })
+        .await
+        .expect("the daemon starts in every case");
+        let daemon = Daemon { server, tmp };
+        let shown = daemon.remote().await;
+        assert_eq!(
+            shown["listen"].as_str(),
+            listen.map(String::as_str),
+            "{text}"
+        );
+        let problem = shown["problem"].as_str();
+        assert_eq!(problem.is_some(), listen.is_none(), "{text}: {problem:?}");
+        assert!(
+            problem.is_none_or(|p| p.contains("agent.toml")),
+            "{problem:?}"
+        );
+        daemon.server.shutdown().await;
+    }
+}
+
+/// A daemon that ended cannot be reached. The two others show that the time was long enough.
+#[tokio::test]
+async fn a_daemon_with_remote_access_does_not_end_by_itself() {
+    async fn start(remote: Option<RemoteConfig>) -> (tempfile::TempDir, DaemonServer) {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = DaemonConfig {
+            home: Some(tmp.path().join("home")),
+            idle_timeout: Some(Duration::from_millis(100)),
+            use_mock_engine: true,
+            remote,
+            ..DaemonConfig::default()
+        };
+        (tmp, DaemonServer::start(config).await.unwrap())
+    }
+    let (_tmp, kept) = start(Some(RemoteConfig::new(any_port()))).await;
+    for _ in 0..2 {
+        let (_tmp, plain) = start(None).await;
+        tokio::time::timeout(WAIT, plain.run_until_shutdown())
+            .await
+            .expect("an idle daemon without remote access ends");
+    }
+    assert!(!kept.state().is_shutting_down());
+    kept.shutdown().await;
+}
+
+/// The user's side: `zycode daemon pair`, `devices` and `revoke` with this daemon and a device.
+/// The module needs the standard library only, so any Python runs it.
+#[tokio::test]
+async fn the_command_line_pairs_lists_and_revokes() {
+    let Some(python) = python() else {
+        eprintln!("skipped: no Python on this computer");
+        return;
+    };
+    let daemon = Daemon::start().await;
+    let command = |args: &[&str]| {
+        let module = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/pi-agent-cli/pi_agent_cli/daemon_cli.py"
+        );
+        let run = "import runpy, sys\n\
+                   cli = runpy.run_path(sys.argv[1])['run_daemon_cli']\n\
+                   sys.exit(cli(sys.argv[2:]))";
+        let mut command = tokio::process::Command::new(&python);
+        command
+            .args(["-I", "-c", run, module])
+            .args(args)
+            .arg("--home")
+            .arg(&daemon.state().home)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        command
+    };
+    async fn output(mut command: tokio::process::Command) -> (bool, String) {
+        let done = tokio::time::timeout(WAIT, command.output()).await;
+        let done = done.expect("the command ends").unwrap();
+        let text = [done.stdout, done.stderr].concat();
+        (done.status.success(), String::from_utf8(text).unwrap())
+    }
+
+    let mut pair = command(&["pair"]).spawn().unwrap();
+    let mut said = BufReader::new(pair.stdout.take().unwrap());
+    let mut first = String::new();
+    let read = tokio::time::timeout(WAIT, said.read_line(&mut first)).await;
+    read.expect("the command prints the link").unwrap();
+    let device = Device {
+        keys: Keypair::generate().unwrap(),
+        link: PairingLink::parse(first.trim()).unwrap_or_else(|e| panic!("{e}: {first:?}")),
+    };
+    device.pair(&daemon, "My Pixel").await.expect("it pairs");
+    let mut rest = String::new();
+    let read = tokio::time::timeout(WAIT, said.read_to_string(&mut rest)).await;
+    read.expect("the command sees the new device and ends")
+        .unwrap();
+    assert!(rest.contains("for 10 minutes"), "{rest}");
+    assert!(rest.trim_end().ends_with("Paired: My Pixel"), "{rest}");
+    assert!(pair.wait().await.unwrap().success());
+
+    let mut rpc = device.session(&daemon).await;
+    let (ok, text) = output(command(&["devices"])).await;
+    let shown = daemon.remote().await;
+    assert!(
+        ok && text.contains(shown["listen"].as_str().unwrap()),
+        "{text}"
+    );
+    assert!(
+        text.contains("My Pixel") && text.contains("connected"),
+        "{text}"
+    );
+    let (ok, text) = output(command(&["revoke", "My Pixel"])).await;
+    assert!(ok && text.contains("Revoked: My Pixel"), "{text}");
+    rpc.rest().await;
+    let (ok, text) = output(command(&["revoke", "My Pixel"])).await;
+    assert!(!ok && text.contains("no paired device"), "{text}");
+    daemon.server.shutdown().await;
+}
+
+/// `PI_E2E_PYTHON` (CI), the virtual environment of this repository, or a Python on the path.
+fn python() -> Option<String> {
+    let venv = |program: &str| format!("{}/../../.venv/{program}", env!("CARGO_MANIFEST_DIR"));
+    let from_ci = std::env::var("PI_E2E_PYTHON").unwrap_or_default();
+    let known = [venv("bin/python"), venv("Scripts/python.exe")];
+    let on_path = ["python3", "python"].map(str::to_owned);
+    [from_ci]
+        .into_iter()
+        .chain(known)
+        .chain(on_path)
+        .find(|python| {
+            // Windows has a `python3` that only opens the store.
+            let version = std::process::Command::new(python).arg("--version").output();
+            version.is_ok_and(|v| v.status.success() && v.stdout.starts_with(b"Python 3"))
+        })
+}
+
+/// What the program opens, as the system sees it: only 127.0.0.1, and the address of the file.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_program_listens_on_this_computer_only_without_a_configuration() {
+    use std::process::Stdio;
+
+    /// The local addresses of the TCP sockets of `pid` that listen.
+    fn listening(pid: u32) -> BTreeSet<String> {
+        let sockets: BTreeSet<String> = std::fs::read_dir(format!("/proc/{pid}/fd"))
+            .unwrap()
+            .filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
+            .filter_map(|to| {
+                let inode = to.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?;
+                Some(inode.to_owned())
+            })
+            .collect();
+        let mut found = BTreeSet::new();
+        for table in ["tcp", "tcp6"] {
+            // A computer without IPv6 has no `tcp6`.
+            let text =
+                std::fs::read_to_string(format!("/proc/{pid}/net/{table}")).unwrap_or_default();
+            for line in text.lines().skip(1) {
+                let part: Vec<&str> = line.split_whitespace().collect();
+                // 0A: LISTEN. The address is hexadecimal, in the byte order of the computer.
+                if part[3] == "0A" && sockets.contains(part[9]) {
+                    let (ip, _port) = part[1].split_once(':').unwrap();
+                    found.insert(match u32::from_str_radix(ip, 16) {
+                        Ok(v4) => std::net::Ipv4Addr::from(v4.to_ne_bytes()).to_string(),
+                        Err(_) => format!("IPv6 {ip}"),
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    let free = TcpListener::bind("127.0.0.2:0").await.unwrap();
+    let remote = free.local_addr().unwrap();
+    drop(free);
+    for (text, expected) in [
+        (String::new(), vec!["127.0.0.1"]),
+        (
+            format!("[daemon.remote]\nlisten = \"{remote}\"\n"),
+            vec!["127.0.0.1", "127.0.0.2"],
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("agent.toml"), &text).unwrap();
+        let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_zycode-daemon"))
+            .args(["--mock-engine", "--home"])
+            .arg(tmp.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        // The daemon writes the file when all its ports are open.
+        let ready = tmp.path().join("daemon/daemon.json");
+        tokio::time::timeout(WAIT, async {
+            while !ready.is_file() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the daemon starts");
+        let found = listening(program.id().unwrap());
+        assert_eq!(
+            found,
+            expected.into_iter().map(str::to_owned).collect(),
+            "{text:?}"
+        );
+        program.kill().await.unwrap();
+    }
 }

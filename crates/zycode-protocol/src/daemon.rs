@@ -99,6 +99,10 @@ pub struct DaemonStatusResponse {
     pub pending_approvals: usize,
     pub attached_clients: usize,
     pub session_count: usize,
+    /// The configuration opens a port for paired devices. A local client that ends must not stop
+    /// this daemon, also when it is the only one: a device could not reach it any more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_access: bool,
 }
 
 /// `zycode/session/create` request.

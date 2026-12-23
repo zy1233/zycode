@@ -18,12 +18,14 @@ zycode-ahp.workspace = true
 zycode-remote.workspace = true
 dunce.workspace = true
 futures-util.workspace = true
+gethostname.workspace = true
 getrandom.workspace = true
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 similar.workspace = true
+socket2.workspace = true
 subtle.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
@@ -36,6 +38,8 @@ uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# A clock that the tests move: they wait for no real time limit.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true
