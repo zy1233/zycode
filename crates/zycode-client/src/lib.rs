@@ -4,6 +4,8 @@
 pub mod client;
 pub mod discovery;
 pub mod projection;
+pub mod remote;
+mod remote_store;
 
 use std::time::Duration;
 
@@ -16,6 +18,8 @@ pub use discovery::{
     read_discovery, spawn_detached_daemon, stop_daemon, wait_for_daemon_exit,
 };
 pub use projection::{ClientSessionProjection, ProjectionGap};
+pub use remote::{Computer, RemoteError};
+pub use remote_store::RemoteStore;
 
 #[derive(Debug, Error)]
 pub enum ClientError {
@@ -39,6 +43,10 @@ pub enum ClientError {
     },
     #[error("IPC peer verification failed: {0}")]
     PeerVerificationFailed(String),
+    /// The daemon on another computer knows this device's key, and does not let it in. The reason
+    /// is one of `zycode_protocol::REFUSED_*`, or one that this version does not know.
+    #[error("the daemon refuses this device ({0:?})")]
+    DeviceRefused(String),
     #[error("daemon RPC error ({}): {}", .0.code, .0.message)]
     Rpc(RpcError),
     #[error("I/O error: {0}")]

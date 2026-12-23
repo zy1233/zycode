@@ -2,8 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -32,6 +32,14 @@ type EventSinkMap = Arc<Mutex<HashMap<String, mpsc::Sender<EventEnvelope>>>>;
 /// channel of [`ZycodeClient::attach`] closes. The reader does not wait for a place in it: the
 /// replies come through the same socket.
 const EVENT_QUEUE: usize = 4096;
+
+/// How a client proves itself to the daemon.
+pub(crate) enum Scope<'a> {
+    /// A program on the same computer, with `daemon.token`.
+    Local { token: &'a str },
+    /// A paired device. Its key proved it already, on the encrypted channel.
+    Remote,
+}
 
 /// Live authenticated connection to `zycode-daemon`.
 pub struct ZycodeClient {
@@ -98,7 +106,13 @@ impl ZycodeClient {
                     "socket peer pid {got_pid} does not match discovery pid {want_pid}"
                 )));
             }
-            Self::from_stream(stream, token, client_name, require_compatible).await
+            Self::from_stream(
+                stream,
+                Scope::Local { token },
+                client_name,
+                require_compatible,
+            )
+            .await
         }
         #[cfg(windows)]
         {
@@ -129,7 +143,13 @@ impl ZycodeClient {
                     )));
                 }
             }
-            Self::from_stream(stream, token, client_name, require_compatible).await
+            Self::from_stream(
+                stream,
+                Scope::Local { token },
+                client_name,
+                require_compatible,
+            )
+            .await
         }
     }
 
@@ -146,9 +166,10 @@ impl ZycodeClient {
         .await
     }
 
-    async fn from_stream<S>(
+    /// Speak the `zycode/*` protocol on `stream`, and do its handshake.
+    pub(crate) async fn from_stream<S>(
         stream: S,
-        token: &str,
+        scope: Scope<'_>,
         client_name: &str,
         require_compatible: bool,
     ) -> Result<Self, ClientError>
@@ -179,6 +200,8 @@ impl ZycodeClient {
         let reader_sinks = Arc::clone(&event_sinks);
         let sessions_changed = broadcast::channel(256).0;
         let reader_changes = sessions_changed.clone();
+        let refusal = Arc::new(OnceLock::new());
+        let reader_refusal = Arc::clone(&refusal);
         let reader = tokio::spawn(async move {
             let mut lines = BufReader::new(read_half).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -218,6 +241,12 @@ impl ZycodeClient {
                     {
                         let _ = reader_changes.send(change);
                     }
+                    continue;
+                }
+
+                if frame.get("method").and_then(Value::as_str) == Some(methods::REMOTE_REFUSED) {
+                    let reason = frame["params"]["reason"].as_str().unwrap_or_default();
+                    let _ = reader_refusal.set(reason.to_owned());
                     continue;
                 }
 
@@ -261,7 +290,11 @@ impl ZycodeClient {
             tasks: vec![writer, reader],
         };
 
-        let hs: HandshakeResponse = client
+        let (token, client_scope) = match scope {
+            Scope::Local { token } => (token, None),
+            Scope::Remote => ("", Some("remote".to_owned())),
+        };
+        let answer = client
             .call(
                 methods::DAEMON_HANDSHAKE,
                 serde_json::to_value(HandshakeRequest {
@@ -269,10 +302,15 @@ impl ZycodeClient {
                     client_name: client_name.to_owned(),
                     client_version: env!("CARGO_PKG_VERSION").to_owned(),
                     protocol_version: PROTOCOL_VERSION.to_owned(),
-                    client_scope: None,
+                    client_scope,
                 })?,
             )
-            .await?;
+            .await;
+        // The daemon says why it refuses a device, and then it closes the connection.
+        let hs: HandshakeResponse = match (answer, refusal.get()) {
+            (Err(_), Some(reason)) => return Err(ClientError::DeviceRefused(reason.clone())),
+            (answer, _) => answer?,
+        };
         if require_compatible && !hs.compatible {
             return Err(ClientError::IncompatibleVersion {
                 client_protocol: PROTOCOL_VERSION.to_owned(),
@@ -1139,9 +1177,10 @@ mod newer_daemon_tests {
                 }
             }
         });
-        let client = ZycodeClient::from_stream(ours, "token", "old-client", true)
-            .await
-            .expect("connect");
+        let client =
+            ZycodeClient::from_stream(ours, Scope::Local { token: "token" }, "old-client", true)
+                .await
+                .expect("connect");
         (client, attaches)
     }
 
@@ -1254,7 +1293,7 @@ mod closed_connection_tests {
             stream.write_all(answer.as_bytes()).await.unwrap();
             // The daemon goes away here.
         });
-        let client = ZycodeClient::from_stream(ours, "token", "test", true)
+        let client = ZycodeClient::from_stream(ours, Scope::Local { token: "token" }, "test", true)
             .await
             .expect("connect");
         // The first call can wait already when the connection ends. The others start after it.

@@ -1,6 +1,6 @@
 # Phase 4 远程通道：协议设计与威胁清单（草稿）
 
-> **状态**（2026-12-23）：§2 至 §6 的代码已写好（计划的 B1 至 B4 与 C1）：daemon 有监听口，默认关闭。还没有客户端能用它（C2、C3）。§7（A3）与 §8（A6）已合并。中继与推送没有代码。这是[执行计划](2026-12-22-phase4-remote-and-mobile-plan.md) M4.0 的 A1 与 A2。
+> **状态**（2026-12-23）：§2 至 §6 的代码已写好（计划的 B1 至 B4、C1 与 C2）：daemon 有监听口，默认关闭；`zycode-client` 能配对与连接。还没有命令让用户使用它（C3）。§7（A3）与 §8（A6）已合并。中继与推送没有代码。这是[执行计划](2026-12-22-phase4-remote-and-mobile-plan.md) M4.0 的 A1 与 A2。
 >
 > **用户已经定的**（2026-12-22）：做手机 App；直连与中继共用一个 Noise 通道，监听口不做 TLS；安全审计最简化，以后有需要再专门加固；先做 Android；加入 `zypi attach --remote`。
 >
@@ -42,6 +42,7 @@ sequenceDiagram
 | 设备密钥 | X25519 密钥对，在设备上生成，私钥不离开设备 | 手机：系统密钥存储（Spike S3）。`zypi`：`<home>/remote/` 下的文件，`0600` |
 | 配对密钥 | 32 字节随机数，一次有效 | 只在 daemon 的内存里。daemon 重启后失效 |
 | 设备记录 | `id`、名称、公钥、配对时间、最后连接时间 | `<home>/daemon/devices.json`，`0600` |
+| 电脑记录（`zypi`） | 电脑的名称、daemon 公钥、地址 | `<home>/remote/computers.json`，`0600` |
 
 规则：
 
@@ -49,6 +50,7 @@ sequenceDiagram
 - `remote.key` 不能解析时，daemon 报错，不生成新的密钥。原因：换了密钥，全部设备都连不上，而用户不知道为什么。
 - 设备名来自设备，所以是不可信的输入。daemon 去掉控制字符与看不见的格式字符（例如改变文字方向的字符），最多保留 64 个字符。原因：这个名称会显示在终端里。
 - `daemon.token` 不给远程设备。拿到它的进程可以声明 `local`。
+- 从 `~/.pi-python` 迁移到 `~/.zycode` 时，`daemon/` 不复制，所以 `remote.key` 与 `devices.json` 留在旧的主目录里。迁移之后，全部设备要重新配对。`remote/` 会复制。（从代码读出，没有运行。）
 
 ## 3. 配对
 
@@ -101,6 +103,33 @@ sequenceDiagram
 **daemon 不认识设备时**（撤销了，或没有配对过）：握手完成后，daemon 在加密通道里发一条通知 `zycode/remote/refused`，`reason` 是 `device_unknown`，然后关闭。手机据此显示"请重新配对"。`devices.json` 不能解析时，`reason` 是 `devices_unreadable`：重新配对没有用，用户要看电脑上的日志。
 
 **线上的字节有固定的测试向量**（`tests/conformance/remote_channel/vectors.json`）。它们由另一份实现生成（`scripts/gen_remote_channel_vectors.py`，照 Noise 规范写），这份实现先通过公开的 cacophony 向量。
+
+### 设备一侧
+
+`zycode-client` 的 `remote::pair` 与 `remote::connect` 是设备一侧的代码。密钥是它们的参数，因为手机与 `zypi` 保存密钥的方法不同。`RemoteStore` 是 `zypi` 的方法：`<home>/remote/` 下的文件。
+
+- **公钥说明这是哪台电脑，地址只说明去哪里找。** 对方不能证明公钥时，设备关闭连接。对方只收到第一条握手消息，收不到任何请求，也收不到设备名。
+- 有多个地址时，按顺序试。没有连上，或者对方不能证明公钥时，试下一个。daemon 证明了公钥、但是拒绝设备时，不再试。
+- **远程连接不启动 daemon。** 只有本机连接用的 `discover_or_spawn` 会启动 daemon，远程连接不经过它。
+- 时间限制：TCP 连接 10 秒，Noise 握手 10 秒，`zycode/*` 握手 10 秒。
+- 设备先保存自己的密钥，并检查文件能不能用，然后才使用配对链接。原因：链接只能用一次。
+- 一个名称不会换成另一台电脑。两台电脑同名时，后配对的那台叫 `<名称>-2`。同一台电脑（同一个公钥）再配对时，地址更新。
+- `device.key` 与 `computers.json` 不能解析时，报错，不改写。两个程序同时配对时，用同一个密钥（`<home>/remote/lock`）。
+
+设备能区分这些失败：
+
+| 失败 | 含义 | 用户做什么 |
+|---|---|---|
+| `Unreachable` | 这个地址没有应答 | 检查网络，以及电脑上的 daemon |
+| `NotProven` | 有程序应答，但是它不能证明公钥 | 地址可能换给了别的电脑。daemon 换了密钥时，重新配对 |
+| `Refused`，`device_unknown` | 设备被撤销了 | 重新配对 |
+| `Refused`，其他原因 | daemon 不能读写设备列表 | 看电脑上的日志 |
+| `LinkNotValid` | 链接用过、过期或被替换 | 生成新的链接 |
+| `IncompatibleVersion` | 两边的协议版本不兼容（§8） | 升级旧的一边 |
+
+daemon 拒绝设备时，先发原因，然后读完设备正在发的内容，再关闭。原因：带着没有读的数据关闭 TCP 连接会产生 RST，设备的系统可能因此丢掉那条原因。
+
+**没有做**：网络断开、但是没有关闭消息时，设备要等系统的超时才知道。TCP keepalive 只在没有数据等待确认时有用。C3 做断线重连时处理。
 
 ## 5. 权限
 
@@ -211,12 +240,12 @@ listen = "100.64.0.10:47800"   # 要写明地址，例如 Tailscale 的地址
 
 ## 9. 威胁清单
 
-每个威胁有一个对策和一个自动测试。"步"是计划里的步骤。T1、T3、T4、T6 至 T9 的测试已写好；T5 写好了撤销的部分；T2 写好了通道的部分，客户端的部分等 C2。测试在 `crates/zycode-remote`（通道、链接、名称）、`crates/zycode-protocol/src/home.rs`（配置）与 `crates/zycode-daemon`（`src/remote.rs`、`src/transport.rs`、`tests/remote_device.rs`）。
+每个威胁有一个对策和一个自动测试。"步"是计划里的步骤。T1、T3、T4、T6 至 T9 的测试已写好；T2 的测试也写好了；T5 写好了撤销的部分。测试在 `crates/zycode-remote`（通道、链接、名称）、`crates/zycode-client/tests/remote_connection.rs`（设备一侧，T2）、`crates/zycode-protocol/src/home.rs`（配置）与 `crates/zycode-daemon`（`src/remote.rs`、`src/transport.rs`、`tests/remote_device.rs`）。
 
 | # | 威胁 | 对策 | 测试（步） |
 |---|---|---|---|
 | T1 | 网络上的人偷看、篡改或重放 | Noise；解密出错就关闭连接 | 改一个字节、重发一帧、丢一帧，连接都关闭（B1） |
-| T2 | 有人冒充 daemon | 设备在配对时记住 daemon 的公钥 | 公钥不符时拒绝连接（C2） |
+| T2 | 有人冒充 daemon | 设备在配对时记住 daemon 的公钥 | 另一个 daemon 占用这个地址、假的 daemon 应答、别的程序应答：设备都拒绝连接，对方收不到请求（C2） |
 | T3 | 没有配对的人连到远程口 | 默认关闭；认证之前不解析 JSON；握手限时限量 | 没有配置时只监听 `127.0.0.1`；未知设备不能调用任何方法；第 17 条握手被关闭（C1） |
 | T4 | 配对链接被别人看到 | 一次有效；10 分钟过期；只有一个有效；显示设备名 | 用过、过期、被替换的链接都被拒绝；两个设备同时用，只有一个成功（B3） |
 | T5 | 手机丢失 | 立即撤销；私钥在系统密钥存储里；回答审批前要生物识别 | 撤销后现有连接断开，新连接被拒绝（B3）；取消识别时不能回答（S3） |

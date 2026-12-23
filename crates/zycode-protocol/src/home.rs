@@ -197,6 +197,23 @@ pub fn remote_devices_path(home: &Path) -> PathBuf {
     daemon_dir(home).join("devices.json")
 }
 
+/// `<home>/remote`: this computer as a device of a daemon on another computer. The daemon of this
+/// computer uses nothing in it.
+pub fn remote_dir(home: &Path) -> PathBuf {
+    home.join("remote")
+}
+
+/// `<home>/remote/device.key`: the private key of this computer as a device. Every daemon that it
+/// paired with knows it by this key.
+pub fn device_key_path(home: &Path) -> PathBuf {
+    remote_dir(home).join("device.key")
+}
+
+/// `<home>/remote/computers.json`: the computers that this one paired with.
+pub fn paired_computers_path(home: &Path) -> PathBuf {
+    remote_dir(home).join("computers.json")
+}
+
 /// `<home>/daemon/ahp.token`: the token of the AHP endpoint. It is separate from
 /// `daemon.token` so that the user can rotate it without breaking the desktop app. It gives
 /// full control of the agent all the same (trust prompts, sessions, permission answers), so
@@ -588,6 +605,11 @@ fn set_owner_only_dir(path: &Path) -> std::io::Result<()> {
         let _ = path;
     }
     Ok(())
+}
+
+/// Replace `path` as a whole, readable by its owner only (`0600` on POSIX).
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    atomic_write_file(path, bytes, true)
 }
 
 fn atomic_write_file(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
