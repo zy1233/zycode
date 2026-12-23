@@ -181,6 +181,9 @@ pub struct PromptOptions {
     pub agents_guideline: Option<String>,
     /// Swarm mode is on (`/swarm`): the second guideline of `swarm` (`MODE_GUIDELINE`).
     pub swarm_mode: bool,
+    /// The PDD Kit bridge loaded this session's environment ([`crate::pdd_kit::prompt_block`]):
+    /// its text, after `append_system_prompt`.
+    pub pdd_kit: Option<String>,
 }
 
 /// `_load_prompt_file`: the project's file (only when `include_project`), else the one in
@@ -278,6 +281,7 @@ pub fn load_prompt_files(
         git_status: None,
         agents_guideline: None,
         swarm_mode: false,
+        pdd_kit: None,
     })
 }
 
@@ -394,12 +398,15 @@ fn append_git_status(prompt: String, git_status: Option<&str>) -> String {
 
 fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> String {
     let prompt_cwd = cwd.display().to_string().replace('\\', "/");
-    let append_section = options
-        .append_system_prompt
-        .as_deref()
-        .filter(|a| !a.is_empty())
-        .map(|a| format!("\n\n{a}"))
-        .unwrap_or_default();
+    let append_section: String = [
+        options.append_system_prompt.as_deref(),
+        options.pdd_kit.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|a| !a.is_empty())
+    .map(|a| format!("\n\n{a}"))
+    .collect();
     let has = |n: &str| tools.contains(&n);
 
     if let Some(custom) = options.custom_prompt.as_deref().filter(|c| !c.is_empty()) {

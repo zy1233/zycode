@@ -107,6 +107,17 @@ struct SessionState {
     /// The sub-agent definitions of `task`, loaded at the first prompt (once the question
     /// about the project is answered) and again when the project becomes trusted.
     agents: Mutex<Option<Arc<crate::agents::AgentDefinitions>>>,
+    /// The PDD Kit bridge (`[pdd_kit]`, [`crate::pdd_kit`]): what it added to this session's
+    /// commands. `None` when it is off or found nothing to load.
+    pdd: Option<PddBridge>,
+}
+
+/// What the PDD Kit bridge loaded for one session: the variables that each of its `bash`
+/// commands gets (the main loop, `task` and swarm sub-agents, post-edit checks), and what it
+/// knows of the pinned Verus for the system prompt.
+struct PddBridge {
+    env: zycode_tools::SessionEnvHandle,
+    status: Mutex<crate::pdd_kit::PddStatus>,
 }
 
 /// The lines that the MCP servers of a session send the user (`ExtensionAPI.notify`). A client
@@ -311,6 +322,10 @@ impl SessionState {
     }
     fn thinking(&self) -> ThinkingLevel {
         *self.thinking.lock_ignore_poison()
+    }
+    /// What the PDD Kit bridge adds to this session's commands, if it is on.
+    fn pdd_env(&self) -> Option<zycode_tools::SessionEnvHandle> {
+        self.pdd.as_ref().map(|pdd| pdd.env.clone())
     }
 }
 
@@ -999,6 +1014,22 @@ impl Agent {
         };
         // `session_start` of `pi-goal-x`: the last saved goal, if it is still active.
         let goal = Arc::new(crate::goal::Goal::restored(file.entries()));
+        // The PDD Kit bridge: `pdd-kit tool env` in the session's folder, for this session's
+        // commands only. A failure leaves a line for the user and no bridge.
+        let pdd = if config.pdd_kit.enabled {
+            match crate::pdd_kit::load(&config.pdd_kit, &cwd).await {
+                Ok(loaded) => Some(PddBridge {
+                    env: Arc::new(std::sync::RwLock::new(loaded.env)),
+                    status: Mutex::new(loaded.status),
+                }),
+                Err(why) => {
+                    notices.notify(why);
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let state = Arc::new(SessionState {
             id: id.clone(),
             cwd,
@@ -1025,6 +1056,7 @@ impl Agent {
             notices,
             goal,
             agents: Mutex::new(None),
+            pdd,
         });
         let old = self.sessions.lock_ignore_poison().insert(id, state.clone());
         if let Some(old) = old {
@@ -2466,7 +2498,8 @@ impl Agent {
         // `pi-python` loads before the MCP servers are ready), then those of the MCP servers that
         // have been ready, in the order they came (`_put_extension_tool`). While Auto is on, all
         // of them run one at a time.
-        let mut tools = zycode_tools::coding_tools_with_limits(&state.cwd, Some(limits_for_call));
+        let mut tools =
+            zycode_tools::coding_tools_with_env(&state.cwd, Some(limits_for_call), state.pdd_env());
         // The multi-agent tools: `advisor` only when `[advisor]` names a model of `agent.toml`
         // (it sends the whole conversation to that model; a tool of the CLI's own list in
         // Python), and `task` (an extension's tool, as `pi-dynamic-workflows` adds it).
@@ -2949,6 +2982,10 @@ impl Agent {
             .as_deref()
             .map(crate::agents::agents_guideline);
         options.swarm_mode = state.swarm_mode.load(Ordering::SeqCst);
+        options.pdd_kit = state
+            .pdd
+            .as_ref()
+            .map(|pdd| crate::pdd_kit::prompt_block(&pdd.status.lock_ignore_poison()));
         if config.git_enabled && trusted {
             options.git_status = snapshot_git_context(
                 &cwd,
@@ -3125,6 +3162,40 @@ struct TurnHooks {
     compacted: Arc<AtomicBool>,
 }
 
+impl TurnHooks {
+    /// After a successful `bash` call that installs or checks a PDD Kit backend, load the
+    /// environment again ([`crate::pdd_kit::wants_reload`]) and say so at the end of that
+    /// call's result. A failed load keeps the environment the session had. The system prompt
+    /// is not built again: the result tells the model.
+    async fn reload_pdd_after(
+        &self,
+        ctx: &zycode_core::agent_loop::AfterToolCallContext<'_>,
+    ) -> Option<zycode_core::agent_loop::AfterToolCallResult> {
+        let pdd = self.state.pdd.as_ref()?;
+        let command = ctx.args.get("command").and_then(Value::as_str)?;
+        if !crate::pdd_kit::wants_reload(command) {
+            return None;
+        }
+        let config = self.agent.config().pdd_kit;
+        let outcome = crate::pdd_kit::load(&config, &self.state.cwd).await;
+        if let Ok(loaded) = &outcome {
+            *pdd.env
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = loaded.env.clone();
+            *pdd.status.lock_ignore_poison() = loaded.status.clone();
+        }
+        let mut content = ctx.result.content.clone();
+        content.push(zycode_core::messages::ContentBlock::text(format!(
+            "\n\n{}",
+            crate::pdd_kit::reload_line(&outcome)
+        )));
+        Some(zycode_core::agent_loop::AfterToolCallResult {
+            content: Some(content),
+            ..Default::default()
+        })
+    }
+}
+
 #[async_trait]
 impl LoopHooks for TurnHooks {
     /// `_drain_queue` (one at a time): the oldest steer goes to the model at this turn
@@ -3194,6 +3265,9 @@ impl LoopHooks for TurnHooks {
         ctx: zycode_core::agent_loop::AfterToolCallContext<'_>,
         signal: &CancellationToken,
     ) -> Result<Option<zycode_core::agent_loop::AfterToolCallResult>, String> {
+        if !ctx.is_error && ctx.tool_call.name == "bash" {
+            return Ok(self.reload_pdd_after(&ctx).await);
+        }
         if ctx.is_error || !crate::post_edit::EDIT_TOOLS.contains(&ctx.tool_call.name.as_str()) {
             return Ok(None);
         }
@@ -3204,8 +3278,14 @@ impl LoopHooks for TurnHooks {
         if path.is_empty() || !checks.active() || !self.state.trust.trusted() {
             return Ok(None);
         }
-        let Some(text) =
-            crate::post_edit::run_post_edit_checks(&checks, &self.state.cwd, path, signal).await
+        let Some(text) = crate::post_edit::run_post_edit_checks(
+            &checks,
+            &self.state.cwd,
+            path,
+            self.state.pdd_env(),
+            signal,
+        )
+        .await
         else {
             return Ok(None);
         };
@@ -3308,6 +3388,10 @@ impl crate::task::SubagentHost for SessionBridge {
 
     fn trusted(&self) -> bool {
         self.state.trust.trusted()
+    }
+
+    fn session_env(&self) -> Option<zycode_tools::SessionEnvHandle> {
+        self.state.pdd_env()
     }
 
     fn session_model(&self) -> (zycode_core::Model, Arc<dyn StreamFn>, Option<String>) {

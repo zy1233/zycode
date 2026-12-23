@@ -331,6 +331,10 @@ class AgentHarness:
         # saw it, just before the command starts (see ``create_bash_tool``). Set by the owner of
         # the permission layer that lets some calls through with no question; ``None`` is no limit.
         self.bash_limits_for_call: Callable[[str], Any] | None = None
+        # Asked by the Bash tool of a workflow sub-agent just before a command starts: the
+        # variables that the session adds to its own ``bash`` calls (the PDD Kit bridge of the
+        # CLI). ``None`` adds nothing.
+        self.bash_session_env: Callable[[], dict[str, str]] | None = None
         self.compaction = (
             compaction
             if isinstance(compaction, CompactionSettings)
@@ -986,6 +990,10 @@ class AgentHarness:
             @property
             def bash_limits_for_call(self) -> Any:
                 return harness.bash_limits_for_call
+
+            @property
+            def bash_session_env(self) -> Any:
+                return harness.bash_session_env
 
             def add_hook(self, event: str, handler: Any) -> None:
                 harness._hooks.setdefault(event, []).append(handler)

@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +27,7 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.create_harness import build_coding_agent_harness_system_prompt
 from pi_agent_cli.extension_trust import ProjectTrust, project_extensions_trusted
+from pi_agent_cli.pdd_kit import PddKitBridge, make_reload_hook
 from pi_agent_cli.post_edit_checks import make_post_edit_hook
 from pi_agent_cli.prompt_options import load_system_prompt_options
 from pi_agent_core.coding_tools import create_all_tools
@@ -313,11 +315,14 @@ def _build_tools(
     session_file: str,
     harness_holder: dict[str, AgentHarness | None],
     bash_limits: Callable[[str], BashLimits | None] | None = None,
+    session_env: Callable[[], dict[str, str]] | None = None,
 ) -> list[Any]:
     def prepare_pi_env() -> dict[str, str]:
+        # The PDD Kit environment of this session (``pi_agent_cli.pdd_kit``), whatever the rest.
+        extra = session_env() if session_env is not None else {}
         harness = harness_holder.get("harness")
         if harness is None:
-            return {}
+            return extra
         env: dict[str, str] = {
             "PI_SESSION_ID": session_id,
             "PI_SESSION_FILE": session_file,
@@ -326,6 +331,7 @@ def _build_tools(
         }
         if harness.thinking_level:
             env["PI_REASONING_LEVEL"] = str(harness.thinking_level)
+        env.update(extra)
         return env
 
     tools_dict = create_all_tools(cwd)
@@ -402,6 +408,7 @@ async def create_session_harness(
     model_choice: ModelChoice | None = None,
     thinking_level: ThinkingLevel | None = None,
     bash_limits: Callable[[str], BashLimits | None] | None = None,
+    on_note: Callable[[str], Any] | None = None,
     ask_user_question: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
 ) -> AgentHarness:
     """Build the harness for one session.
@@ -430,6 +437,9 @@ async def create_session_harness(
     command; the answer is the limits of that call (Auto's, for a call that it let through).
     Not used with *tools*. The Bash tool of a workflow sub-agent asks it too, with the id that
     the gate saw (``subagent-<run>:<id>``).
+
+    *on_note*: gets a line for the user about this session's setup, such as why the PDD Kit
+    bridge (``[pdd_kit]``) loaded nothing. The caller decides when it is shown.
     """
     cwd_s = str(Path(normalize_host_path(str(cwd))).resolve())
     home_path = pi_home(home)
@@ -438,6 +448,8 @@ async def create_session_harness(
     session_file = str(getattr(metadata, "path", "") or "")
 
     harness_holder: dict[str, AgentHarness | None] = {"harness": None}
+    # Only for the tools built here: a caller that brings its own has its own environment.
+    pdd = await PddKitBridge.start(config.pdd_kit, cwd_s, notify=on_note) if tools is None else None
     tools_list = (
         tools
         if tools is not None
@@ -447,6 +459,7 @@ async def create_session_harness(
             session_file=session_file,
             harness_holder=harness_holder,
             bash_limits=bash_limits,
+            session_env=pdd.env if pdd is not None else None,
         )
     )
     advisor = _advisor_for(config, stream_fn, harness_holder)
@@ -486,6 +499,10 @@ async def create_session_harness(
             home=home_path,
             trusted=trust.trusted if trust is not None else None,
         )
+        if pdd is not None:
+            # After ``append_system_prompt``, as in pi-rust (``PromptOptions::pdd_kit``).
+            appended = [t for t in (options.append_system_prompt, pdd.prompt_block()) if t]
+            options = replace(options, append_system_prompt="\n\n".join(appended))
         return build_coding_agent_harness_system_prompt(
             cwd=cwd_s,
             tools=all_tools,
@@ -522,6 +539,8 @@ async def create_session_harness(
     if advisor is not None:
         harness.subscribe(advisor.listener)
     harness.bash_limits_for_call = bash_limits
+    if pdd is not None:
+        harness.bash_session_env = pdd.env
     harness.set_extension_settings("pi-codemode", config.codemode.to_dict())
     harness.set_extension_settings(
         "pi-mcp",
@@ -542,6 +561,9 @@ async def create_session_harness(
         harness.on("tool_call", on_tool_call)
     if on_tool_result is not None:
         harness.on("tool_result", on_tool_result)
+    if pdd is not None:
+        # Before the post-edit checks: those look at ``edit`` and ``write``, this at ``bash``.
+        harness.on("tool_result", make_reload_hook(pdd))
     if config.post_edit_checks.active:
         # Registered last, so its result is the one that the harness keeps (``_emit_hook``).
         # The checks run commands in the project: only in a trusted project (Invariant 9).
@@ -552,6 +574,11 @@ async def create_session_harness(
 
         harness.on(
             "tool_result",
-            make_post_edit_hook(config.post_edit_checks, cwd_s, checks_trusted),
+            make_post_edit_hook(
+                config.post_edit_checks,
+                cwd_s,
+                checks_trusted,
+                session_env=pdd.env if pdd is not None else None,
+            ),
         )
     return harness

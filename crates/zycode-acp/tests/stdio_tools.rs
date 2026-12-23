@@ -3047,3 +3047,96 @@ async fn a_post_edit_check_failure_reaches_the_model_only_in_a_trusted_project()
         assert_eq!(client.close().await, 0);
     }
 }
+
+/// The PDD Kit bridge (`[pdd_kit]`): the session runs a fake `pdd-kit tool env` in its folder,
+/// tells the model in the system prompt, gives every `bash` call the variables, and loads them
+/// again after `pdd-kit tool verus install`, saying so in that call's result.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pdd_kit_bridge_loads_the_environment_and_reloads_it_after_an_install() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().unwrap();
+    let tools = home.path().join("tools");
+    std::fs::create_dir(&tools).unwrap();
+    let bin = home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let fake = bin.join("pdd-kit");
+    let t = tools.display();
+    std::fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in\n  \"tool env --shell sh\") echo \"export PATH='{t}':\\\"\\$PATH\\\"\"; echo \"export VERUS_Z3_PATH='{t}/z3'\";;\n  \"tool verus install\") : > '{t}/verus'; : > '{t}/cargo-verus';;\n  *) exit 9;;\nesac\n"
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let call = |id: &str, command: String| {
+        let args = json!({"command": command}).to_string();
+        sse(&[
+            json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": id, "function": {"name": "bash", "arguments": args}}]}}]}),
+            json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        ])
+    };
+    let install = call("call_i", format!("{} tool verus install", fake.display()));
+    let show = call(
+        "call_s",
+        "echo \"${PATH%%:*}|${VERUS_Z3_PATH:-none}\"".to_string(),
+    );
+    let (url, requests) = fake_model(vec![install, show, text_reply("done")]).await;
+    std::fs::write(
+        home.path().join("agent.toml"),
+        format!(
+            "permission = \"always-approve\"\n[model]\nprovider = \"openai\"\nid = \"fake-model\"\nbase_url = \"{url}\"\napi_key_env = \"FAKE_KEY\"\n[git]\nenabled = false\n[pdd_kit]\nenabled = true\ncommand = \"{}\"\n",
+            fake.display()
+        ),
+    )
+    .unwrap();
+    let work = home.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let mut client = Client::spawn(home.path(), json!({"outcome": "cancelled"}));
+    client
+        .call("initialize", json!({"protocolVersion": 1}))
+        .await;
+    let new = client
+        .call("session/new", json!({"cwd": work, "mcpServers": []}))
+        .await;
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    let answer = prompt(&mut client, &session, "prove it").await;
+    assert_eq!(answer["result"]["stopReason"], "end_turn");
+    let seen = requests.lock().unwrap().clone();
+    let system = seen[0]["messages"][0]["content"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        system.contains("PDD Kit environment: zycode loaded `pdd-kit tool env` for this session"),
+        "{system}"
+    );
+    assert!(
+        system.contains("The pinned Verus is not installed yet."),
+        "{system}"
+    );
+    let tool_texts = |request: &Value| -> Vec<String> {
+        request["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .map(|m| m["content"].as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let after_install = tool_texts(&seen[1]);
+    assert!(
+        after_install[0].ends_with(
+            "PDD Kit environment reloaded for this session: the pinned Verus is ready (first on PATH)."
+        ),
+        "{after_install:?}"
+    );
+    let after_show = tool_texts(&seen[2]);
+    assert!(
+        after_show[1].starts_with(&format!("{t}|{t}/z3")),
+        "{after_show:?}"
+    );
+    assert_eq!(client.close().await, 0);
+}

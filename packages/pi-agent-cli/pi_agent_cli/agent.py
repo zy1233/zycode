@@ -1531,6 +1531,8 @@ class PiAcpAgent(Agent):
         choice = await self._restored_choice(session) or self._config.default_choice()
         thinking_level = await self._restored_thinking_level(session)
         limits = BashLimitRegistry()
+        # Lines about the setup (the PDD Kit bridge): held like an extension's, see below.
+        setup_notes: list[str] = []
         harness = await create_session_harness(
             session=session,
             cwd=cwd,
@@ -1545,6 +1547,7 @@ class PiAcpAgent(Agent):
             model_choice=choice,
             thinking_level=thinking_level,
             bash_limits=limits.take,
+            on_note=setup_notes.append,
             ask_user_question=(
                 self._elicit if _client_supports_form_questions(self._client_capabilities) else None
             ),
@@ -1640,6 +1643,9 @@ class PiAcpAgent(Agent):
         self._session_cwds[session_id] = cwd
         self._context_used.pop(session_id, None)  # the number of an earlier harness is gone
         self._trust[session_id] = state
+        if setup_notes:
+            # Sent with the lines of the extensions, once the client knows the session.
+            self._held_notices.setdefault(session_id, []).extend(setup_notes)
         if replaced is not None and replaced is not harness:
             await self._end_replaced_harness(session_id, replaced)
 
