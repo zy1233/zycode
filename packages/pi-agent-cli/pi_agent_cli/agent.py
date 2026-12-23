@@ -184,6 +184,13 @@ def _client_supports_btw(capabilities: ClientCapabilities | None) -> bool:
     return isinstance(pi_caps, Mapping) and pi_caps.get("btw") is True
 
 
+def _client_supports_form_questions(capabilities: ClientCapabilities | None) -> bool:
+    """Whether the client can show a form question (``clientCapabilities.elicitation.form``,
+    ACP unstable): then the sessions get ``ask_user_question``."""
+    elicitation = getattr(capabilities, "elicitation", None) if capabilities else None
+    return getattr(elicitation, "form", None) is not None
+
+
 _installed_version = installed_version
 
 
@@ -874,6 +881,23 @@ class PiAcpAgent(Agent):
             if task is not None and not task.done():
                 task.cancel()
 
+    async def _elicit(self, request: dict[str, Any]) -> Any:
+        """Send a form question to the client (``ask_user_question``) and give back its result.
+
+        The SDK's ``create_elicitation`` builds typed models; the tool sends the same JSON as
+        ``pi-rust`` (``ask.rs``), so it goes out as it is, under this SDK's method name."""
+        from pi_agent_cli.ask_user_question import NotShownError
+
+        conn = getattr(self._conn, "_conn", None)
+        if conn is None:
+            raise NotShownError()
+        try:
+            return await conn.send_request("elicitation/create", request)
+        except RequestError as error:
+            if getattr(error, "code", None) == -32601:
+                raise NotShownError() from error
+            raise
+
     async def _send_ext_notification(self, method: str, params: dict[str, Any]) -> None:
         if self._conn is None:
             return
@@ -1521,6 +1545,9 @@ class PiAcpAgent(Agent):
             model_choice=choice,
             thinking_level=thinking_level,
             bash_limits=limits.take,
+            ask_user_question=(
+                self._elicit if _client_supports_form_questions(self._client_capabilities) else None
+            ),
         )
         harness.set_client_mcp_servers(client_mcp_servers(mcp_servers))
         self._session_models[session_id] = choice

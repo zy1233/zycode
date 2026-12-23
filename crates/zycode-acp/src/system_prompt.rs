@@ -73,6 +73,7 @@ fn tool_prompt(name: &str) -> Option<(&'static str, &'static [&'static str])> {
         crate::task::NAME => (crate::task::SNIPPET, &[crate::task::GUIDELINE]),
         crate::advisor::NAME => (crate::advisor::SNIPPET, &[crate::advisor::GUIDELINE]),
         crate::swarm::NAME => (crate::swarm::SNIPPET, &[crate::swarm::GUIDELINE]),
+        crate::ask::NAME => (crate::ask::SNIPPET, &[crate::ask::GUIDELINE]),
         _ => return None,
     })
 }

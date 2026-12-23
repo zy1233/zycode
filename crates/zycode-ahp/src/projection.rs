@@ -6,9 +6,10 @@ use ahp::reducers::apply_action_to_terminal;
 use ahp::reducers::{ReduceOutcome, apply_action_to_chat, apply_action_to_session};
 use ahp_types::StateAction;
 use ahp_types::state::{
-    ChangesetFile, ChangesetState, ChangesetStatus, ChatState, ContentRef, FileEdit,
-    FileEditDiffStats, FileEditSide, Message, PendingMessageKind, SessionState, SessionStatus,
-    SessionSummary, TerminalLifecycleState, TerminalState,
+    ChangesetFile, ChangesetState, ChangesetStatus, ChatInputAnswer, ChatInputAnswerValue,
+    ChatInputResponseKind, ChatState, ContentRef, FileEdit, FileEditDiffStats, FileEditSide,
+    Message, PendingMessageKind, ResponsePart, SessionState, SessionStatus, SessionSummary,
+    TerminalLifecycleState, TerminalState,
 };
 use serde_json::{Value, json};
 use zycode_protocol::{
@@ -16,6 +17,9 @@ use zycode_protocol::{
     SessionEventKind, SessionMeta, SessionStateSnapshot, SessionStatus as DaemonStatus, TokenUsage,
     ToolProgress,
 };
+
+use zycode_protocol::PendingQuestion;
+use zycode_protocol::questions::{FormQuestion, accept_result, cancel_result, form_questions};
 
 use crate::config::{self, ConfigChoice};
 use crate::{AGENT_PROVIDER, DEFAULT_MODEL_ID, chat_uri, file_uri, iso_from_ms, typed};
@@ -82,6 +86,8 @@ pub enum ClientEffect {
     /// pending message's id as the steer id. Give the daemon's answer to
     /// [`SessionProjection::on_steer_result`].
     Steer { id: String, text: String },
+    /// Answer an open form question (`zycode/question/respond`) with this ACP result.
+    Answer { request_id: String, result: Value },
 }
 
 /// Where a steering message is that the host gave to the agent.
@@ -235,6 +241,8 @@ pub struct SessionProjection {
     /// Terminal channels of `bash` calls, by URI, and their order (oldest first).
     terminals: HashMap<String, TerminalState>,
     terminal_order: VecDeque<String>,
+    /// Open form questions shown as `chat/inputRequested`, by request id.
+    questions: HashMap<String, Vec<FormQuestion>>,
 }
 
 impl SessionProjection {
@@ -341,6 +349,7 @@ impl SessionProjection {
             meta: meta.clone(),
             part_counter: 0,
             steers: HashMap::new(),
+            questions: HashMap::new(),
             turn_counter: 0,
             contents: HashMap::new(),
             content_order: VecDeque::new(),
@@ -547,6 +556,12 @@ impl SessionProjection {
                 request_id,
                 decision,
             } => self.on_approval_resolved(request_id, decision),
+            SessionEventKind::QuestionRequested { question } => {
+                self.on_question_requested(question)
+            }
+            SessionEventKind::QuestionResolved { request_id, action } => {
+                self.on_question_resolved(request_id, action)
+            }
             SessionEventKind::TurnUsage { usage } => self.on_usage(usage),
             SessionEventKind::TurnFinished { stop_reason } => {
                 self.on_turn_finished(stop_reason, now)
@@ -734,6 +749,38 @@ impl SessionProjection {
                     ClientEffect::Approve {
                         request_id,
                         decision,
+                    },
+                )
+            }
+            StateAction::ChatInputAnswerChanged(a) => {
+                if !self.questions.contains_key(&a.request_id) {
+                    return Err("Input request is not open".to_owned());
+                }
+                return Ok((vec![self.apply_chat(action.clone())?], ClientEffect::None));
+            }
+            StateAction::ChatInputCompleted(a) => {
+                let Some(questions) = self.questions.get(&a.request_id).cloned() else {
+                    return Err("Input request is not open".to_owned());
+                };
+                let result = match a.response {
+                    ChatInputResponseKind::Accept => {
+                        let answers = self.final_answers(&a.request_id, a.answers.as_ref());
+                        let picked: Vec<Vec<String>> = questions
+                            .iter()
+                            .map(|q| answers.get(&q.key).map(answer_values).unwrap_or_default())
+                            .collect();
+                        accept_result(&questions, &picked)
+                    }
+                    ChatInputResponseKind::Decline => json!({ "action": "decline" }),
+                    ChatInputResponseKind::Cancel => cancel_result(),
+                };
+                let applied = self.apply_chat(action.clone())?;
+                self.questions.remove(&a.request_id);
+                (
+                    vec![applied],
+                    ClientEffect::Answer {
+                        request_id: a.request_id.clone(),
+                        result,
                     },
                 )
             }
@@ -1405,6 +1452,98 @@ impl SessionProjection {
             tool.phase = ToolPhase::PendingConfirmation;
             tool.request_id = Some(approval.request_id.clone());
             tool.options = options;
+        }
+        out
+    }
+
+    /// A form question from the agent: an input request in the running turn, with one
+    /// select question for each question and room for the user's own answer.
+    fn on_question_requested(&mut self, question: &PendingQuestion) -> Vec<Emitted> {
+        if self.turn.is_none() || self.questions.contains_key(&question.request_id) {
+            return Vec::new();
+        }
+        let questions = form_questions(&question.params);
+        if questions.is_empty() {
+            return Vec::new();
+        }
+        let message = question
+            .params
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let items: Vec<Value> = questions
+            .iter()
+            .map(|q| {
+                let mut item = json!({
+                    "kind": if q.multi_select { "multi-select" } else { "single-select" },
+                    "id": q.key,
+                    "message": q.question,
+                    "required": true,
+                    "allowFreeformInput": true,
+                    "options": q.options.iter().map(|o| {
+                        let mut option = json!({ "id": o.label, "label": o.label });
+                        if !o.description.is_empty() {
+                            option["description"] = json!(o.description);
+                        }
+                        option
+                    }).collect::<Vec<_>>(),
+                });
+                if !q.header.is_empty() {
+                    item["title"] = json!(q.header);
+                }
+                item
+            })
+            .collect();
+        let mut request = json!({ "id": question.request_id, "questions": items });
+        if let Some(message) = message {
+            request["message"] = json!(message);
+        }
+        let out = self.emit_chat(json!({ "type": "chat/inputRequested", "request": request }));
+        if !out.is_empty() {
+            self.questions
+                .insert(question.request_id.clone(), questions);
+        }
+        out
+    }
+
+    /// Another daemon client answered the question, or the turn closed it.
+    fn on_question_resolved(&mut self, request_id: &str, action: &str) -> Vec<Emitted> {
+        if self.questions.remove(request_id).is_none() {
+            return Vec::new();
+        }
+        let response = match action {
+            "accept" => "accept",
+            "decline" => "decline",
+            _ => "cancel",
+        };
+        self.emit_chat(json!({
+            "type": "chat/inputCompleted",
+            "requestId": request_id,
+            "response": response,
+        }))
+    }
+
+    /// The answers of an open input request: the synced drafts, replaced by `answers`.
+    fn final_answers(
+        &self,
+        request_id: &str,
+        answers: Option<&HashMap<String, ChatInputAnswer>>,
+    ) -> HashMap<String, ChatInputAnswer> {
+        let mut out = self
+            .chat
+            .active_turn
+            .as_ref()
+            .into_iter()
+            .flat_map(|t| t.response_parts.iter())
+            .find_map(|part| match part {
+                ResponsePart::InputRequest(input) if input.request.id == request_id => {
+                    input.request.answers.clone()
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        if let Some(answers) = answers {
+            out.extend(answers.iter().map(|(k, v)| (k.clone(), v.clone())));
         }
         out
     }
@@ -2244,6 +2383,32 @@ fn chat_summary_json(chat: &ChatState) -> Value {
         "provider": AGENT_PROVIDER,
         "workingDirectories": chat.working_directories,
     })
+}
+
+/// The values of one answer: the chosen options and any text that the user typed.
+fn answer_values(answer: &ChatInputAnswer) -> Vec<String> {
+    let (value, freeform) = match answer {
+        ChatInputAnswer::Draft(a) | ChatInputAnswer::Submitted(a) => (Some(&a.value), None),
+        ChatInputAnswer::Skipped(s) => (None, s.freeform_values.as_ref()),
+    };
+    let mut out = Vec::new();
+    match value {
+        Some(ChatInputAnswerValue::Selected(v)) => {
+            out.push(v.value.clone());
+            out.extend(v.freeform_values.iter().flatten().cloned());
+        }
+        Some(ChatInputAnswerValue::SelectedMany(v)) => {
+            out.extend(v.value.iter().cloned());
+            out.extend(v.freeform_values.iter().flatten().cloned());
+        }
+        Some(ChatInputAnswerValue::Text(v)) => out.push(v.value.clone()),
+        Some(ChatInputAnswerValue::Number(v)) => out.push(v.value.to_string()),
+        Some(ChatInputAnswerValue::Boolean(v)) => out.push(v.value.to_string()),
+        Some(ChatInputAnswerValue::Unknown(_)) | None => {}
+    }
+    out.extend(freeform.into_iter().flatten().cloned());
+    out.retain(|v| !v.trim().is_empty());
+    out
 }
 
 #[cfg(test)]

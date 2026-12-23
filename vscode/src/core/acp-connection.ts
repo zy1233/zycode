@@ -92,6 +92,11 @@ export interface ConnectionHandlers {
     request: acp.RequestPermissionRequest,
     signal: AbortSignal,
   ): Promise<acp.RequestPermissionResponse>;
+  /**
+   * The user's answer to a form question (`ask_user_question`): ACP `elicitation/create` (Python
+   * agent) or `session/elicitation` (pi-rust), with the same params. Resolves with the ACP result.
+   */
+  requestQuestion?(params: unknown, signal: AbortSignal): Promise<unknown>;
   /** Called when the agent sends `_pi/queue_update` (register item X9). */
   onQueueUpdate?(notification: QueueUpdateNotification): void;
   /** Called when the agent sends `_pi/btw_update` (register item X10). */
@@ -146,6 +151,17 @@ function parseBtwUpdate(raw: unknown): BtwUpdateNotification | null {
   };
 }
 
+/** The ACP form question: `elicitation/create` (Python SDK) or `session/elicitation` (Rust schema). */
+const QUESTION_METHODS = ["elicitation/create", "session/elicitation"];
+
+/** A client without the handler has no way to show the question: "method not found". */
+function answerQuestion(handlers: ConnectionHandlers, params: unknown, signal: AbortSignal): Promise<unknown> {
+  if (!handlers.requestQuestion) {
+    return Promise.reject(new acp.RequestError(METHOD_NOT_FOUND_CODE, "form questions are not shown here"));
+  }
+  return handlers.requestQuestion(params, signal);
+}
+
 function promptBlocks(text: string, images?: readonly ImageAttachment[]): acp.ContentBlock[] {
   const imageBlocks: acp.ContentBlock[] =
     images?.map((img) => ({ type: "image" as const, mimeType: img.mimeType, data: img.data })) ?? [];
@@ -170,6 +186,12 @@ export class AcpConnection {
       .client({ name: "zycode-vscode" })
       .onRequest(acp.methods.client.session.requestPermission, (context) =>
         handlers.requestPermission(context.params, context.signal),
+      )
+      // Form questions come under two names (see `answerQuestion`); any other request is unknown.
+      .onRequest("*", (context) =>
+        QUESTION_METHODS.includes(context.method)
+          ? answerQuestion(handlers, context.params, context.signal)
+          : Promise.reject(new acp.RequestError(METHOD_NOT_FOUND_CODE, `method not found: ${context.method}`)),
       )
       .onNotification(acp.methods.client.session.update, (context) => {
         handlers.onUpdate(context.params);
@@ -196,6 +218,8 @@ export class AcpConnection {
       protocolVersion: acp.PROTOCOL_VERSION,
       clientCapabilities: {
         auth: { terminal: true },
+        // Form questions (`ask_user_question`): the chat shows them as a card.
+        elicitation: { form: {} },
         _meta: { "pi/capabilities": { steer: true, btw: true } },
       },
       clientInfo: { name: "zycode-vscode", title: "zycode for VS Code", version: clientVersion },

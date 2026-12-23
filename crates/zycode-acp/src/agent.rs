@@ -332,6 +332,9 @@ pub struct Agent {
     mock: bool,
     /// Whether the client opted into `/btw` (`clientCapabilities._meta["pi/capabilities"]`).
     client_btw: AtomicBool,
+    /// Whether the client can show a form question (`clientCapabilities.elicitation.form`,
+    /// ACP unstable): then the sessions get `ask_user_question`.
+    client_elicitation: AtomicBool,
     /// The side chats in flight, by session and `btwId` (X10).
     btw_runs: Mutex<HashMap<(String, String), CancellationToken>>,
     /// One change of a session's mode at a time (`_mode_lock`).
@@ -593,6 +596,7 @@ impl Agent {
             stream_fn,
             mock,
             client_btw: AtomicBool::new(false),
+            client_elicitation: AtomicBool::new(false),
             btw_runs: Mutex::new(HashMap::new()),
             mode_lock: tokio::sync::Mutex::new(()),
             tokenizers,
@@ -677,6 +681,10 @@ impl Agent {
                     .and_then(Value::as_bool)
                     == Some(true);
                 self.client_btw.store(btw, Ordering::SeqCst);
+                let elicitation = params
+                    .pointer("/clientCapabilities/elicitation/form")
+                    .is_some_and(Value::is_object);
+                self.client_elicitation.store(elicitation, Ordering::SeqCst);
                 Ok(self.initialize())
             }
             "authenticate" => Ok(json!({})),
@@ -2474,6 +2482,11 @@ impl Agent {
         }
         tools.extend(state.goal.tools());
         tools.extend(zycode_web::web_tools());
+        // `ask_user_question`: only for a client that can show a form question. A sub-agent
+        // (`task`, a swarm worker) never gets it: its tools are not built here.
+        if self.client_elicitation.load(Ordering::SeqCst) {
+            tools.push(Arc::new(crate::ask::AskTool::new(bridge.clone())));
+        }
         // `[task] enabled = false` and `[swarm] enabled = true` (the rows of the swarm
         // comparison), in the order `pi-dynamic-workflows` registers them.
         let config = self.config();
@@ -3328,6 +3341,23 @@ impl crate::task::SubagentHost for SessionBridge {
             subagent_cwd: Some(call.cwd),
         };
         self.agent.gate_call(&self.state, gate, signal).await
+    }
+}
+
+#[async_trait]
+impl crate::ask::AskHost for SessionBridge {
+    fn session_id(&self) -> String {
+        self.state.id.clone()
+    }
+
+    async fn elicit(&self, request: Value) -> Result<Value, Option<String>> {
+        // One question to the user at a time, permission questions included.
+        let _one_at_a_time = self.state.asking.lock().await;
+        match self.agent.events.client().elicit(request).await {
+            Ok(result) => Ok(result),
+            Err(error) if error.code == -32601 || error.is_client_gone() => Err(None),
+            Err(error) => Err(Some(error.message)),
+        }
     }
 }
 

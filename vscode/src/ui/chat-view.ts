@@ -154,6 +154,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
       case "permissionAnswer":
         controller.answerPermission(message.requestId, message.optionId);
         return;
+      case "questionAnswer":
+        controller.answerQuestion(message.requestId, message.answers);
+        return;
+      case "questionSkip":
+        controller.skipQuestion(message.requestId);
+        return;
       case "setMode":
         await controller.applyPermissionMode(message.value);
         return;

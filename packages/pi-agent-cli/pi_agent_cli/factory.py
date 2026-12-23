@@ -402,8 +402,13 @@ async def create_session_harness(
     model_choice: ModelChoice | None = None,
     thinking_level: ThinkingLevel | None = None,
     bash_limits: Callable[[str], BashLimits | None] | None = None,
+    ask_user_question: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
 ) -> AgentHarness:
     """Build the harness for one session.
+
+    *ask_user_question*: sends a form question to the client and gives back its result. When
+    it is given (the client announced ``elicitation.form``), the session has the
+    ``ask_user_question`` tool. A workflow sub-agent never has it.
 
     *trust*: whether the project's own extensions, saved workflows, prompt files and skills may
     be used. It is read again whenever the system prompt is built, so an answer given after
@@ -449,6 +454,10 @@ async def create_session_harness(
         from pi_agent_cli.advisor import create_advisor_tool
 
         tools_list = [*tools_list, create_advisor_tool(advisor)]
+    if ask_user_question is not None:
+        from pi_agent_cli.ask_user_question import create_ask_user_question_tool
+
+        tools_list = [*tools_list, create_ask_user_question_tool(session_id, ask_user_question)]
     resolved_resources = resources or AgentHarnessResources()
     choice = model_choice or config.default_choice()
     level: ThinkingLevel = thinking_level or config.thinking_level

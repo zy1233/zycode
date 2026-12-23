@@ -367,6 +367,14 @@
       "placeholder": "/btw の質問を入力...",
       "asking": "質問中…",
       "ask": "/btw を送信"
+    },
+    "question": {
+      "title": "エージェントからの質問",
+      "pickMany": "複数選べます。",
+      "otherPlaceholder": "または自分の回答を入力",
+      "otherA11y": "次の質問への回答: %{question}",
+      "send": "回答を送信",
+      "skip": "スキップ"
     }
   },
   "context": {

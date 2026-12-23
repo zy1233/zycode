@@ -367,6 +367,14 @@
       "placeholder": "输入 /btw 侧边问题...",
       "asking": "提问中…",
       "ask": "发送 /btw"
+    },
+    "question": {
+      "title": "智能体向你提问",
+      "pickMany": "可以选多个。",
+      "otherPlaceholder": "或者输入你自己的回答",
+      "otherA11y": "你对此问题的回答：%{question}",
+      "send": "发送回答",
+      "skip": "跳过"
     }
   },
   "context": {

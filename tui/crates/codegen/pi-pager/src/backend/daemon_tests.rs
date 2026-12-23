@@ -185,6 +185,24 @@ impl DaemonApi for Faulty {
         self.alive()?;
         self.inner.respond_approval(req).await
     }
+
+    async fn declare_questions(&self) -> Result<bool, ClientError> {
+        self.alive()?;
+        self.inner.declare_questions().await
+    }
+
+    async fn list_questions(&self, session_id: &str) -> Result<Vec<PendingQuestion>, ClientError> {
+        self.alive()?;
+        self.inner.list_questions(session_id).await
+    }
+
+    async fn respond_question(
+        &self,
+        req: QuestionRespondRequest,
+    ) -> Result<QuestionRespondResponse, ClientError> {
+        self.alive()?;
+        self.inner.respond_question(req).await
+    }
 }
 
 /// What the pager got, in a few words; every message is answered, as the event loop does, and
@@ -224,6 +242,23 @@ fn describe(message: AcpClientMessage) -> String {
                         "allow-once",
                     )),
                 )));
+            text
+        }
+        AcpClientMessage::ExtMethod(args) => {
+            let params: Value = serde_json::from_str(args.request.params.get()).unwrap_or_default();
+            let text = format!(
+                "question {} {} {}",
+                args.request.method,
+                params["sessionId"].as_str().unwrap_or_default(),
+                params["message"].as_str().unwrap_or_default()
+            );
+            let answer = serde_json::value::to_raw_value(
+                &json!({"action": "accept", "content": {"q1": "Yes"}}),
+            )
+            .expect("raw");
+            let _ = args
+                .response_tx
+                .send(Ok(acp::ExtResponse::new(Arc::from(answer))));
             text
         }
         _ => "other".to_owned(),
@@ -572,6 +607,20 @@ fn the_daemon_of_a_bundle_is_found_through_a_link_to_zypi() {
 }
 
 #[tokio::test]
+async fn a_form_question_goes_to_the_pager_and_its_answer_to_the_daemon() {
+    let mut h = Harness::start().await;
+    let id = h.new_session("attach-question").await;
+
+    let answer = h.prompt(&id, "/ask Ship it?").await;
+
+    assert_eq!(answer.stop_reason, acp::StopReason::EndTurn);
+    h.pager
+        .wait_for(&format!("question pi/elicitation {id} Ship it?"))
+        .await;
+    h.pager.wait_for("text The user answered \"Yes\".").await;
+}
+
+#[tokio::test]
 async fn a_file_edit_shows_its_diff() {
     let mut h = Harness::start().await;
     let id = h.new_session("attach-edit").await;
@@ -739,6 +788,7 @@ async fn the_pager_gets_the_end_of_its_turn_after_it_handled_the_turn_events() {
         epoch: None,
         last_seq: 0,
         asked: HashMap::new(),
+        asked_forms: Default::default(),
         own: VecDeque::new(),
         advertised: true,
         commands,

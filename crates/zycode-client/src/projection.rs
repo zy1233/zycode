@@ -384,6 +384,9 @@ impl ClientSessionProjection {
             // `Unknown`: the daemon is newer than this client. Its `seq` counts, nothing else.
             SessionEventKind::BtwDelta { .. }
             | SessionEventKind::BtwDone { .. }
+            // A client that shows questions keeps them itself (`zycode/question/list`).
+            | SessionEventKind::QuestionRequested { .. }
+            | SessionEventKind::QuestionResolved { .. }
             | SessionEventKind::Unknown => {}
         }
         Ok(())

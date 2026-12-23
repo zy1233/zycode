@@ -609,6 +609,7 @@ pub(super) fn make_current_mode_update(mode_id: &str) -> acp::SessionUpdate {
         acp::CurrentModeUpdate::new(acp::SessionModeId::new(mode_id)),
     )
 }
+mod elicitation;
 mod permissions;
 mod session_events;
 mod follow_ups;

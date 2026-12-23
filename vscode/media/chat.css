@@ -671,6 +671,19 @@ pre.code code {
 .perm-title { font-weight: 600; }
 .perm-note { margin: 4px 0; color: var(--vscode-descriptionForeground); }
 .perm-done { margin-top: 4px; color: var(--vscode-descriptionForeground); font-style: italic; }
+.question-item { margin-top: 8px; }
+.question-header { font-size: 0.85em; color: var(--vscode-descriptionForeground); }
+.question-text { margin: 2px 0; }
+.question-other {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
+  padding: 3px 6px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 2px;
+}
 .actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 6px; flex-wrap: wrap; }
 .notice {
   font-size: 0.9em;

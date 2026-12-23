@@ -51,6 +51,8 @@ import {
   type PermissionOptionView,
   type PermissionOutcome,
   type PermissionRequestView,
+  type QuestionDone,
+  type QuestionRequestView,
   type SetupInfo,
   type StartModeName,
   type StateMessage,
@@ -71,6 +73,7 @@ import {
   type SessionListState,
   type SessionRow,
 } from "./session-list.js";
+import { acceptResult, formQuestions, type FormQuestion, type FormResult } from "./form-questions.js";
 import { readUsageUpdate, sameUsage } from "./status-row.js";
 import {
   MAX_LEVEL_SINCE,
@@ -162,6 +165,11 @@ interface PendingPermission {
   view: PermissionRequestView;
 }
 
+interface PendingQuestion {
+  resolve: (result: FormResult) => void;
+  questions: FormQuestion[];
+}
+
 interface TerminalAuthMethod {
   id: string;
   args: string[];
@@ -244,6 +252,7 @@ export class ChatController {
   private readonly tools = new ToolCallStore();
   private readonly diffs: DiffTracker;
   private readonly pending = new Map<string, PendingPermission>();
+  private readonly pendingQuestions = new Map<string, PendingQuestion>();
   private readonly listeners = new Set<(message: HostMessage) => void>();
   private readonly ignoredKinds = new Set<string>();
 
@@ -311,7 +320,9 @@ export class ChatController {
     const thinking = this.thinkingState();
     if (thinking) message.thinking = thinking;
     if (this.status === "needs-setup" && this.setupInfo) message.setup = this.setupInfo;
-    if (this.pending.size > 0) message.pendingPermissions = this.pending.size;
+    if (this.pending.size + this.pendingQuestions.size > 0) {
+      message.pendingPermissions = this.pending.size + this.pendingQuestions.size;
+    }
     return message;
   }
 
@@ -598,6 +609,7 @@ export class ChatController {
       const conn = AcpConnection.open(proc, {
         onUpdate: (notification) => this.onUpdate(notification),
         requestPermission: (request, signal) => this.onPermissionRequest(request, signal),
+        requestQuestion: (params, signal) => this.onQuestionRequest(params, signal),
         onQueueUpdate: (notification) => this.onQueueUpdate(notification),
         onBtwUpdate: (notification) => this.onBtwUpdate(notification),
       });
@@ -2107,6 +2119,64 @@ export class ChatController {
     return { ...base, kind: "tool", title, summary: summarizeInput(rawInput, title) };
   }
 
+  /**
+   * A form question of the agent (`ask_user_question`): a card with the questions, answered with
+   * the ACP result. A question for another session, or with no questions, is cancelled.
+   */
+  private onQuestionRequest(params: unknown, signal: AbortSignal): Promise<FormResult> {
+    const sessionId = (params as { sessionId?: unknown } | null)?.sessionId;
+    const questions = formQuestions(params);
+    if (sessionId !== this.sessionId || questions.length === 0) return Promise.resolve({ action: "cancel" });
+    const requestId = this.nextId("question");
+    const view: QuestionRequestView = { requestId, questions };
+    return new Promise<FormResult>((resolve) => {
+      this.pendingQuestions.set(requestId, { resolve, questions });
+      this.finishActiveThought();
+      this.segmentId = undefined;
+      this.items.push({ type: "question", request: view });
+      this.emit({ type: "question", ...view });
+      this.emit(this.stateMessage());
+      if (signal.aborted) {
+        this.settleQuestion(requestId, { outcome: "cancelled" });
+      } else {
+        signal.addEventListener("abort", () => this.settleQuestion(requestId, { outcome: "cancelled" }), { once: true });
+      }
+    });
+  }
+
+  /** The user's answers on a question card, by question key. */
+  answerQuestion(requestId: string, answers: Record<string, string[]>): boolean {
+    const entry = this.pendingQuestions.get(requestId);
+    if (!entry) return false;
+    const known = new Set(entry.questions.map((q) => q.key));
+    const kept: Record<string, string[]> = {};
+    for (const [key, values] of Object.entries(answers)) {
+      if (known.has(key)) kept[key] = values;
+    }
+    this.settleQuestion(requestId, { outcome: "answered", answers: kept });
+    return true;
+  }
+
+  /** The user skipped a question card: the agent goes on without an answer. */
+  skipQuestion(requestId: string): boolean {
+    if (!this.pendingQuestions.has(requestId)) return false;
+    this.settleQuestion(requestId, { outcome: "skipped" });
+    return true;
+  }
+
+  private settleQuestion(requestId: string, done: QuestionDone): void {
+    const entry = this.pendingQuestions.get(requestId);
+    if (!entry) return;
+    this.pendingQuestions.delete(requestId);
+    const item = this.items.find((i) => i.type === "question" && i.request.requestId === requestId);
+    if (item?.type === "question") item.done = done;
+    entry.resolve(
+      done.outcome === "answered" ? acceptResult(entry.questions, done.answers ?? {}) : { action: "cancel" },
+    );
+    this.emit({ type: "questionDone", requestId, ...done });
+    this.emit(this.stateMessage());
+  }
+
   /** The user's choice on a card. Only an option that the request listed counts. */
   answerPermission(requestId: string, optionId: string): boolean {
     const entry = this.pending.get(requestId);
@@ -2144,6 +2214,7 @@ export class ChatController {
 
   private cancelAllPermissions(): void {
     for (const requestId of [...this.pending.keys()]) this.settlePermission(requestId, "cancelled");
+    for (const requestId of [...this.pendingQuestions.keys()]) this.settleQuestion(requestId, { outcome: "cancelled" });
   }
 
   // ----- helpers

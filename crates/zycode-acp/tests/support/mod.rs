@@ -81,6 +81,14 @@ pub fn write_call(path: &str, content: &str) -> String {
     ])
 }
 
+/// One call of a tool by name.
+pub fn tool_call(name: &str, args: &Value) -> String {
+    sse(&[
+        json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_t", "function": {"name": name, "arguments": args.to_string()}}]}}]}),
+        json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+    ])
+}
+
 /// A call that the server refuses with status 400 (not retried).
 pub fn refused_call(message: &str) -> String {
     let body = json!({"error": {"message": message}}).to_string();
@@ -108,6 +116,8 @@ pub struct Client {
     pub permission_answer: Value,
     /// Runs with each `session/request_permission`, before the answer goes out.
     pub before_answer: Option<BeforeAnswer>,
+    /// The result for `session/elicitation` (a form question); `None`: "method not found".
+    pub elicitation_answer: Option<Value>,
 }
 
 impl Client {
@@ -139,6 +149,7 @@ impl Client {
             seen: Vec::new(),
             permission_answer,
             before_answer: None,
+            elicitation_answer: None,
         }
     }
 
@@ -166,6 +177,17 @@ impl Client {
                     before(&message);
                 }
                 let answer = json!({"jsonrpc": "2.0", "id": message["id"], "result": {"outcome": self.permission_answer}});
+                self.send(answer).await;
+                continue;
+            }
+            if message["method"] == "session/elicitation" {
+                let answer = match &self.elicitation_answer {
+                    Some(result) => {
+                        json!({"jsonrpc": "2.0", "id": message["id"], "result": result})
+                    }
+                    None => json!({"jsonrpc": "2.0", "id": message["id"],
+                        "error": {"code": -32601, "message": "Method not found"}}),
+                };
                 self.send(answer).await;
                 continue;
             }

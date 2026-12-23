@@ -14,8 +14,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use zycode_protocol::{
     ACP_BLOCKS_META, ACP_PROGRESS_META, ACP_TOOL_NAME_META, CommittedMessage, ContextUsage,
-    FileDiff, PendingApproval, PendingSteer, SessionEventKind, SessionMeta, SessionStateSnapshot,
-    ToolCallRecord,
+    FileDiff, PendingApproval, PendingQuestion, PendingSteer, SessionEventKind, SessionMeta,
+    SessionStateSnapshot, ToolCallRecord,
 };
 
 /// The most text of one tool call's live output that the pager gets again with each part.
@@ -32,6 +32,8 @@ pub enum Out {
     Ext(&'static str, Value),
     /// A permission question of the agent.
     Ask(Box<PendingApproval>),
+    /// A form question of the agent (`ask_user_question`).
+    Question(Box<PendingQuestion>),
     /// A turn ended (`TurnFinished`), with its stop reason.
     TurnFinished(String),
 }
@@ -197,6 +199,9 @@ impl Translator {
             SessionEventKind::ApprovalRequested { approval } => {
                 vec![Out::Ask(Box::new(approval.clone()))]
             }
+            SessionEventKind::QuestionRequested { question } => {
+                vec![Out::Question(Box::new(question.clone()))]
+            }
             SessionEventKind::SteerQueued { steer_id, preview } => {
                 self.steers.retain(|s| &s.steer_id != steer_id);
                 self.steers.push(PendingSteer {
@@ -253,7 +258,8 @@ impl Translator {
             // The pager follows the turn from the prompt it sent; another client's answer to a
             // question does not change the view (its tool call comes as its own update).
             SessionEventKind::SessionStatusChanged { .. }
-            | SessionEventKind::ApprovalResolved { .. } => Vec::new(),
+            | SessionEventKind::ApprovalResolved { .. }
+            | SessionEventKind::QuestionResolved { .. } => Vec::new(),
         }
     }
 

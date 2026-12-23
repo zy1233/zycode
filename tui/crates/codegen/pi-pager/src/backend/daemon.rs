@@ -59,13 +59,14 @@ use tokio::sync::{Semaphore, mpsc, oneshot};
 use zycode_client::{ClientError, ZycodeClient};
 use zycode_protocol::{
     ApprovalRespondRequest, ApprovalRespondResponse, AttachRequest, AttachResponse, BtwRequest,
-    BtwResponse, CreateSessionRequest, CreateSessionResponse, EventEnvelope, LoadSessionRequest,
-    LoadSessionResponse, PendingApproval, PersistedSessionSummary, PromptAttachment,
+    BtwResponse, ClientCapabilitiesRequest, CreateSessionRequest, CreateSessionResponse,
+    EventEnvelope, LoadSessionRequest, LoadSessionResponse, PendingApproval, PendingQuestion,
+    PersistedSessionSummary, PromptAttachment, QuestionRespondRequest, QuestionRespondResponse,
     SessionEventKind, SessionMeta, SessionStateSnapshot, SteerRequest, SteerResponse, error_codes,
 };
 
 use super::daemon_map::{self, Out, Translator};
-use super::in_process::{IN_FLIGHT, RESYNC_BEGIN, RESYNC_END};
+use super::in_process::{ELICITATION_EXT, IN_FLIGHT, RESYNC_BEGIN, RESYNC_END};
 use super::{BackendKind, DeleteSessionRequest, PermissionModeChanged, SessionBackend};
 use crate::acp::spawn::program_next_to_exe;
 
@@ -144,6 +145,25 @@ pub trait DaemonApi: Send + Sync {
         &self,
         req: ApprovalRespondRequest,
     ) -> Result<ApprovalRespondResponse, ClientError>;
+    /// Tell the daemon that this connection shows form questions (`ask_user_question`).
+    /// `false`: the daemon is too old for questions.
+    async fn declare_questions(&self) -> Result<bool, ClientError> {
+        Ok(false)
+    }
+    /// The open form questions of a session.
+    async fn list_questions(&self, _session_id: &str) -> Result<Vec<PendingQuestion>, ClientError> {
+        Ok(Vec::new())
+    }
+    /// Answer a form question with its ACP result.
+    async fn respond_question(
+        &self,
+        req: QuestionRespondRequest,
+    ) -> Result<QuestionRespondResponse, ClientError> {
+        Ok(QuestionRespondResponse {
+            claimed: false,
+            request_id: req.request_id,
+        })
+    }
 }
 
 /// Makes a new connection to the daemon.
@@ -306,6 +326,23 @@ impl DaemonApi for IpcDaemon {
     ) -> Result<ApprovalRespondResponse, ClientError> {
         self.client().respond_approval(req).await
     }
+
+    async fn declare_questions(&self) -> Result<bool, ClientError> {
+        self.client()
+            .declare_capabilities(ClientCapabilitiesRequest { questions: true })
+            .await
+    }
+
+    async fn list_questions(&self, session_id: &str) -> Result<Vec<PendingQuestion>, ClientError> {
+        self.client().list_questions(session_id).await
+    }
+
+    async fn respond_question(
+        &self,
+        req: QuestionRespondRequest,
+    ) -> Result<QuestionRespondResponse, ClientError> {
+        self.client().respond_question(req).await
+    }
 }
 
 /// The way to the pager's event loop, shared by the pumps. At most [`IN_FLIGHT`] messages wait
@@ -363,6 +400,19 @@ impl Sink {
     async fn settled(&self) {
         let all = u32::try_from(IN_FLIGHT).unwrap_or(u32::MAX);
         let _permits = self.in_flight.acquire_many(all).await;
+    }
+
+    /// Ask the pager a form question (the extension request [`ELICITATION_EXT`], as the
+    /// in-process backend sends it); the ACP result comes on the returned channel.
+    fn elicit(&self, params: &Value) -> oneshot::Receiver<AcpResult<acp::ExtResponse>> {
+        let (answer, answered) = oneshot::channel();
+        let raw = serde_json::value::to_raw_value(params)
+            .unwrap_or_else(|_| serde_json::value::to_raw_value(&Value::Null).expect("null"));
+        let _ = self.out.send(AcpClientMessage::from(AcpArgs {
+            request: acp::ExtRequest::new(ELICITATION_EXT, Arc::from(raw)),
+            response_tx: answer,
+        }));
+        answered
     }
 
     /// Ask the pager a permission question; the answer comes on the returned channel.
@@ -523,6 +573,7 @@ impl DaemonClientBackend {
             epoch: None,
             last_seq: 0,
             asked: HashMap::new(),
+            asked_forms: HashSet::new(),
             own: VecDeque::new(),
             advertised: false,
             commands: commands_rx,
@@ -1009,6 +1060,8 @@ struct Pump {
     last_seq: u64,
     /// The approval questions that went to the pager and are open in the daemon.
     asked: HashMap<String, Asked>,
+    /// The form questions that went to the pager.
+    asked_forms: HashSet<String>,
     /// The pager's prompts whose turns did not end yet, oldest first.
     own: VecDeque<(u64, oneshot::Sender<TurnEnd>)>,
     /// Whether the command list went to the pager after it knew the session.
@@ -1086,7 +1139,17 @@ impl Pump {
         }
     }
 
+    /// Tell the daemon, on the current connection, that the pager shows form questions. It
+    /// must come before the attach: the daemon counts the client for the sessions that it
+    /// attaches to after it. An older daemon does not know it; the pager goes on without.
+    async fn declare_questions(&self) {
+        if let Err(error) = self.api.declare_questions().await {
+            tracing::debug!(session_id = %self.session_id, %error, "questions not declared");
+        }
+    }
+
     async fn first_attach(&mut self, start: Start) -> Result<SessionMeta, ClientError> {
+        self.declare_questions().await;
         let (response, events) = self
             .api
             .attach(AttachRequest {
@@ -1103,6 +1166,7 @@ impl Pump {
             for envelope in response.events.unwrap_or_default() {
                 let _ = self.on_event(&envelope).await;
             }
+            self.ask_open_questions().await;
             return Ok(self.meta_now());
         };
         self.take_snapshot(snapshot);
@@ -1121,6 +1185,7 @@ impl Pump {
                 self.send_queue(snapshot).await;
                 self.advertised = !snapshot.session_meta.commands.is_empty();
                 self.ask_pending(snapshot).await;
+                self.ask_open_questions().await;
             }
         }
         Ok(snapshot.session_meta.clone())
@@ -1216,6 +1281,7 @@ impl Pump {
                 Out::Update(update) => self.sink.update(&self.session_id, update).await,
                 Out::Ext(method, params) => self.sink.ext(method, &params).await,
                 Out::Ask(approval) => self.ask(*approval),
+                Out::Question(question) => self.ask_question(*question),
                 Out::TurnFinished(stop_reason) => {
                     if !self.turn_finished(stop_reason) {
                         return Err(Again::Rebuild);
@@ -1225,6 +1291,9 @@ impl Pump {
         }
         if let SessionEventKind::ApprovalResolved { request_id, .. } = &envelope.event {
             self.keep_questions(|asked| asked != request_id).await;
+        }
+        if let SessionEventKind::QuestionResolved { request_id, .. } = &envelope.event {
+            self.asked_forms.remove(request_id);
         }
         Ok(())
     }
@@ -1288,6 +1357,60 @@ impl Pump {
                 }
             }
         });
+    }
+
+    /// Show a form question in the pager and send its answer to the daemon. The pager's
+    /// session id goes in the request (the agent's own session id may differ).
+    fn ask_question(&mut self, question: PendingQuestion) {
+        if !self.asked_forms.insert(question.request_id.clone()) {
+            return;
+        }
+        let mut params = question.params;
+        if let Some(object) = params.as_object_mut() {
+            object.insert("sessionId".to_owned(), json!(self.session_id));
+        }
+        let answered = self.sink.elicit(&params);
+        let api = self.api.clone();
+        let session_id = self.session_id.clone();
+        let request_id = question.request_id;
+        tokio::spawn(async move {
+            let result = match answered.await {
+                Ok(Ok(response)) => serde_json::from_str::<Value>(response.0.get())
+                    .unwrap_or_else(|_| json!({"action": "cancel"})),
+                _ => json!({"action": "cancel"}),
+            };
+            match api
+                .respond_question(QuestionRespondRequest {
+                    session_id: session_id.clone(),
+                    request_id: request_id.clone(),
+                    result,
+                })
+                .await
+            {
+                Ok(answer) if !answer.claimed => {
+                    tracing::info!(%session_id, %request_id, "the question was answered elsewhere");
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%session_id, %request_id, %error, "question answer failed");
+                }
+            }
+        });
+    }
+
+    /// The open form questions that the pager does not show yet (a question asked before
+    /// this attach is in no event that the pager gets).
+    async fn ask_open_questions(&mut self) {
+        match self.api.list_questions(&self.session_id).await {
+            Ok(questions) => {
+                for question in questions {
+                    self.ask_question(question);
+                }
+            }
+            Err(error) => {
+                tracing::debug!(session_id = %self.session_id, %error, "no list of open questions");
+            }
+        }
     }
 
     /// Ask the questions of a snapshot that the pager does not have yet, and take back those
@@ -1378,6 +1501,7 @@ impl Pump {
                 after_seq: None,
             },
         };
+        self.declare_questions().await;
         let attached = match self.api.attach(cursor.clone()).await {
             Err(error) if is_not_found(&error) => {
                 // A new daemon: it loads the session from its saved history.
@@ -1409,6 +1533,7 @@ impl Pump {
                 )));
             };
             self.resync(&snapshot).await;
+            self.ask_open_questions().await;
             return Ok(());
         }
         self.epoch = Some(response.current_epoch.clone());
@@ -1419,6 +1544,7 @@ impl Pump {
                 return Box::pin(self.attach_once(again)).await;
             }
         }
+        self.ask_open_questions().await;
         Ok(())
     }
 
