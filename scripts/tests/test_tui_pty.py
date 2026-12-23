@@ -944,7 +944,8 @@ def test_the_process_tree_reaches_a_grandchild_and_names_it_by_command_line():
     try:
         deadline = time.monotonic() + 10
         tree = na.process_tree(child.pid)
-        while len(tree) < 2 and time.monotonic() < deadline:
+        # The new process has the command line of `sh` until it starts `sleep`.
+        while "sleep 30" not in tree.values() and time.monotonic() < deadline:
             time.sleep(0.05)
             tree = na.process_tree(child.pid)
         assert sorted(tree.values()) == ["sh -c sleep 30 & wait", "sleep 30"]
