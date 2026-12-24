@@ -3,7 +3,8 @@
 
 The app updates itself from these archives (docs/specs/2026-12-15-desktop-app-auto-update.md):
 `nsh update-manifest` lists them in a signed `latest.json`. Each holds one directory, the app,
-with `zycode-daemon`, `pi-rust` and `zycode-agent` beside the app's executable, as the installers have them:
+with `zycode-daemon`, `pi-rust` and `zycode-agent` beside the app's executable, as the
+installers have them:
 
 - Linux: ``zycode-<version>-linux-x86_64.tar.gz`` holding ``zycode/``;
 - macOS: ``zycode-<version>-macos-aarch64.tar.gz`` holding ``zycode.app/`` (links kept, no

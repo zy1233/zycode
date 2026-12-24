@@ -1,6 +1,6 @@
 // The page of an MCP tool under the message that called it (MCP Apps, ACP extension X17): the
 // button that opens it, the web view, and the question about a link. See `mcpApps.ts`.
-import { colorScheme, computed, effect, If, Text, View, WebView, type WebViewRef } from "nsh";
+import { colorScheme, computed, effect, Text, View, WebView, type WebViewRef } from "nsh";
 import { Button } from "nsh/base";
 import { currentLocaleTag, t } from "./i18n";
 import { AppIcon } from "./icons";
@@ -102,7 +102,7 @@ export function McpAppView(props: {
           <Text class="text-xs text-foreground">
             {t("chat.mcpApp.linkQuestion", { server: app.server })}
           </Text>
-          <Text selectable class="w-full min-w-0 font-mono text-xs text-muted-foreground">
+          <Text class="select-text w-full min-w-0 font-mono text-xs text-muted-foreground">
             {page()?.link?.url ?? ""}
           </Text>
           <View class="flex-row gap-2">

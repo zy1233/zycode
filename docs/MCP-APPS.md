@@ -23,7 +23,7 @@ A page opens only when you press the button. It runs code that the MCP server wr
 | Client | Pages |
 |--------|-------|
 | Desktop app on macOS and Windows | In the chat (WebView) |
-| Desktop app on Linux | In the chat with WebKitGTK 6.0; without it, in your browser |
+| Desktop app on Linux | In the chat with WebKitGTK 6.0. In your browser where that is missing, or where the system does not let it start its sandbox (Ubuntu 24.04 can do this) |
 | `zypi`, VS Code, the Agents window, the chat gateway, a remote device | Not shown. The text result shows as before |
 
 ## 3. What a page can do
@@ -57,6 +57,7 @@ The messages between engine, daemon and client are item X17 of [`docs/specs/2026
 - The tool calls that a page makes are not written to the chat, and the model does not see them.
 - If you close a page while one of its calls waits for your permission, the permission card stays until you answer it.
 - The button shows when the message is finished, not while the turn runs.
+- A page that you scroll far away can load again when you come back.
 - On Windows a page is drawn above the app, so it can cover an open menu.
 
 ## 6. Decisions
@@ -66,5 +67,10 @@ The messages between engine, daemon and client are item X17 of [`docs/specs/2026
 
 ## 7. What was tested
 
-- **Tested on Linux:** the engine, the daemon and the wire between them, with a test MCP server: the listeners and their checks, the permission check, a refusal, the close, the script of the host page (in Node), and the logic of the card in the desktop app (in Node, without its UI).
-- **Not tested:** a real browser or WebView, the GHSA attack in one, a real MCP server with pages, macOS, Windows. The UI of the desktop app was not compiled.
+All on Linux, 2026-12-24, with a fake model and a test MCP server:
+
+- **The engine and the daemon:** the listeners and their checks, the permission check, a refusal and the close, in automatic tests.
+- **The desktop app:** the type check and all its headless tests. Also once by script in a real window (GTK 4, WebKitGTK 2.52): the page showed in the chat, a permission card named the page's server, a second turn did not load the page again, and a refused link stayed closed.
+- **The box around a page:** in WebKitGTK, a hostile page tried to send data to another address with `fetch`, a beacon, a WebSocket, an image, a script and a frame, and to leave its frame with a link, a form, a refresh, a new window, a `blob:` page and the top page. No request arrived. As a control, the same navigation in a frame without our host page did arrive.
+
+**Not tested:** Chromium and WebView2 (Windows), WKWebView (macOS), WebRTC as a way out, the browser fallback in a real browser, and a real MCP server with pages.

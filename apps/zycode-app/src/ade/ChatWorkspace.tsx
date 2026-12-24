@@ -1,6 +1,5 @@
 import {
   computed,
-  Each,
   effect,
   linkedSignal,
   List,
@@ -1724,7 +1723,7 @@ export function ChatWorkspace(props: { store: AdeStore }) {
                     does not load again. */}
                 <Each
                   of={callsWithPage(item())}
-                  key={(tc: ToolCallRecord) => `${store.activeSessionId()} ${tc.tool_call_id}`}
+                  key={(tc) => `${store.activeSessionId()} ${tc.tool_call_id}`}
                 >
                   {(tc) => (
                     <McpAppView
