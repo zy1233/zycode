@@ -27,6 +27,7 @@ from pi_agent_cli.config import (
 )
 from pi_agent_cli.create_harness import build_coding_agent_harness_system_prompt
 from pi_agent_cli.extension_trust import ProjectTrust, project_extensions_trusted
+from pi_agent_cli.mcp_apps import AppStore
 from pi_agent_cli.pdd_kit import (
     MCP_SERVER,
     PLDB_SERVER,
@@ -418,6 +419,7 @@ async def create_session_harness(
     on_note: Callable[[str], Any] | None = None,
     ask_user_question: Callable[[dict[str, Any]], Awaitable[Any]] | None = None,
     plan: PlanHost | None = None,
+    mcp_apps: AppStore | None = None,
 ) -> AgentHarness:
     """Build the harness for one session.
 
@@ -568,6 +570,8 @@ async def create_session_harness(
             # The servers of ``[pdd_kit]``: the skills call their tools by name (E5 of the P1b
             # design), so they are never behind ``tool_search``.
             "direct_servers": [MCP_SERVER, PLDB_SERVER] if config.pdd_kit.enabled else [],
+            # Where the calls of tools with a page are kept (X17); ``None``: no pages.
+            "apps": mcp_apps,
         },
     )
     harness.set_extension_settings(

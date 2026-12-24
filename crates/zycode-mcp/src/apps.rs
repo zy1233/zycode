@@ -217,9 +217,9 @@ impl AppCsp {
         }
     }
 
-    /// The `Content-Security-Policy` header of the page. `ancestor` is the origin of the page
-    /// that frames it, the only one that may.
-    pub fn header(&self, ancestor: &str) -> String {
+    /// The `Content-Security-Policy` header of the page. `ancestors` are the pages that may
+    /// frame it.
+    pub fn header(&self, ancestors: &str) -> String {
         let with = |first: &str, more: &[String]| {
             let mut sources = vec![first.to_string()];
             sources.extend(more.iter().cloned());
@@ -259,7 +259,7 @@ impl AppCsp {
             "object-src 'none'".to_string(),
             "form-action 'none'".to_string(),
             "webrtc 'block'".to_string(),
-            format!("frame-ancestors {ancestor}"),
+            format!("frame-ancestors {ancestors}"),
         ]
         .join("; ")
     }

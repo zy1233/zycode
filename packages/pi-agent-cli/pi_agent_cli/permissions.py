@@ -103,6 +103,9 @@ def _prompt_title(
         notes.append(f"workflow sub-agent{f' in {cwd}' if cwd else ''}")
     elif origin and origin.get("kind") == "codemode":
         notes.append("codemode")
+    elif origin and origin.get("kind") == "mcp_app":
+        # First, as in ``pi-rust``: who asks, then why.
+        notes.insert(0, f'asked by the page of the MCP server "{origin.get("server")}"')
     if not notes:
         return head
     return f"{head} ({'; '.join(notes)})"

@@ -3841,8 +3841,8 @@ impl Agent {
     }
 
     /// `pi/session/mcp_app_open` (X17): serve the page of a finished tool call, and say where.
-    /// `sessionId` and `toolCallId` are needed; `theme`, `locale` and `browser` say how it is
-    /// shown ([`crate::mcp_apps::Look`]).
+    /// `sessionId` and `toolCallId` are needed; `theme`, `locale`, `browser` and `embed` say how
+    /// it is shown ([`crate::mcp_apps::Look`]).
     async fn open_mcp_app(self: &Arc<Self>, params: &Value) -> RpcResult {
         let method = zycode_protocol::ACP_MCP_APP_OPEN_METHOD;
         let need = |name: &str, snake: &str| {
@@ -3897,6 +3897,7 @@ impl Agent {
         Ok(json!({
             "appId": opened.id,
             "url": opened.url,
+            "appUrl": opened.app_url,
             "prefersBorder": opened.prefers_border,
         }))
     }

@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from pi_agent_core.extensions import ToolDefinition
 from pi_agent_core.types import AgentTool, AgentToolResult
+from pi_mcp.apps import SETTING, AppConnection, AppStore, keep_raw_result
 from pi_mcp.connection import ServerConnection
 from pi_mcp.errors import ConnectionUnavailable
 from pi_mcp.settings import BARRIER_WAIT, EXPOSURE_ENV, Settings
@@ -47,6 +48,9 @@ class Manager:
             cwd: str | None = pi.cwd
         except RuntimeError:
             cwd = None
+        self._apps: AppStore | None = self._host_settings().get(SETTING)
+        """Where the host program keeps the calls whose page the user can open (MCP Apps).
+        ``None``: it shows no pages."""
         self.connections: dict[str, ServerConnection] = {}
         self._repeated: list[str] = []
         for server in servers:
@@ -60,6 +64,7 @@ class Manager:
                 settings=settings,
                 on_ready=self._on_ready,
                 on_event=self._on_event,
+                shows_apps=self._apps is not None,
             )
 
     # -- life ------------------------------------------------------------------------------
@@ -139,6 +144,10 @@ class Manager:
             if key in self._public:
                 continue
             name = public_name(connection.name, tool_name, self._taken)
+            # A page opens from a call of the model itself, and ``codemode`` hides those that it
+            # makes: a tool with a page is always in the model's list.
+            info = connection.tool_info(tool_name)
+            has_page = self._apps is not None and info is not None and info.ui.resource_uri
             try:
                 self._pi.register_tool(
                     self._definition(
@@ -146,7 +155,7 @@ class Manager:
                         tool_name,
                         name,
                         tool,
-                        deferred=self._should_defer(connection.name),
+                        deferred=not has_page and self._should_defer(connection.name),
                     )
                 )
             except Exception:
@@ -198,8 +207,13 @@ class Manager:
             return True
         return self._host_settings().get("defer_mcp") is not False
 
-    @staticmethod
+    def _public_name(self, server: str, tool: str) -> str:
+        """The name of a tool for the user. One that the model does not have gets the name that
+        it would have."""
+        return self._public.get((server, tool)) or public_name(server, tool, set())
+
     def _definition(
+        self,
         connection: ServerConnection,
         tool_name: str,
         name: str,
@@ -210,8 +224,27 @@ class Manager:
         async def execute(
             tool_call_id: str, params: Any, signal: Any | None = None, on_update: Any | None = None
         ) -> AgentToolResult:
-            result = await connection.call(tool_name, tool_call_id, params, signal)
-            return shape_result(result, server=connection.name, tool=tool_name)
+            uri = info.ui.resource_uri if (info := connection.tool_info(tool_name)) else None
+            if apps is None or uri is None:
+                result = await connection.call(tool_name, tool_call_id, params, signal)
+                return shape_result(result, server=connection.name, tool=tool_name)
+            with keep_raw_result() as raw:
+                result = await connection.call(tool_name, tool_call_id, params, signal)
+            shaped = shape_result(result, server=connection.name, tool=tool_name)
+            if raw and apps.put(
+                tool_call_id,
+                connection=AppConnection(connection, self._public_name),
+                tool=tool_name,
+                resource_uri=uri,
+                arguments=dict(params) if isinstance(params, Mapping) else {},
+                result=raw[-1],
+            ):
+                # For the live event only: a stored session has no page to open.
+                page = {"server": connection.name, "tool": tool_name, "resourceUri": uri}
+                shaped.with_event_details({"mcpApp": page})
+            return shaped
+
+        apps = self._apps
 
         description = (tool.description or "").strip()
         return ToolDefinition(
