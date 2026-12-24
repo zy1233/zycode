@@ -331,6 +331,7 @@ The TUI is a vendored fork of [xai-org/grok-build](https://github.com/xai-org/gr
 |----------|----------|
 | [Phase 4 design spec](specs/2026-08-25-phase4-coding-agent-cli-design.md) | Coding Agent CLI architecture |
 | [Phase 5 design spec](specs/2026-09-02-phase5-prompt-engine-design.md) | Prompt engine design |
+| [Use zycode from another computer](REMOTE-ACCESS.md) | `zypi attach --remote` over Tailscale, WireGuard or your local network |
 | [Windows notes](WINDOWS.md) | Windows/WSL2 setup guide |
 | [Benchmark report](benchmarks/FRONTIER-HARNESS-30-EVAL-REPORT.md) | FrontierHarness 30-task evaluation |
 | [Pelican benchmark](benchmarks/PELCAN-BICYCLE.md) | Foundation SVG smoke test |

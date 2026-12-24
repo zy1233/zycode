@@ -259,6 +259,7 @@ cd vscode && npm run check
 | [**ACP CLI 包文档**](packages/pi-agent-cli/README.md) | `pi-agent-cli-lc` 入口、无界面参数、配置与向导 |
 | [**核心运行时与编程工具**](pi_agent_core/README.md) | `pi-agent-core-lc`：Agent Loop、LangChain 适配、结构化输出、护栏、编程工具、事件契约与 pi 概念映射 |
 | [**AgentHarness 运行时**](packages/pi-agent-harness/README.md) | `pi-agent-harness-lc`：会话树、上下文压缩、自定义消息、技能模板与 `LocalExecutionEnv` |
+| [**从另一台电脑使用 zycode**](docs/REMOTE-ACCESS.md)（英文） | 经 Tailscale、WireGuard 或局域网使用 `zypi attach --remote`：设置、配对、限制。尚未发布 |
 | [**PDD Kit**](docs/PDD-KIT.md)（英文） | 用 PDD Kit 计划、编写并证明代码：安装、`agent.toml`、Plan 模式、审阅子代理、限制 |
 | [**DeepSeek Harness 集成指南**](docs/DEEPSEEK-HARNESS.md) | 在 DeepSeek Harness 中运行 zycode（子智能体与社区 ACP 适配器） |
 | [Windows 使用说明](docs/WINDOWS.md) | Windows 配置、WSL2 下 TUI 构建与启动说明 |
@@ -282,7 +283,7 @@ cd vscode && npm run check
 | 第 2 阶段 | Rust 引擎（`pi-rust`），并发布与 Python 版 agent 的对比；结论决定 Rust 引擎是否成为默认引擎 | 1.3.0 发布 `pi-rust` v1 **alpha** 版；1.5.0 中它已有 Python 版 agent 的大部分功能，并发布到 crates.io。**已定**（2026-12-09）：路线 B，默认引擎仍是 Python 版 agent，`zycode-daemon` 可运行两种引擎。**已定**（2026-12-11）：`zypi` 的默认引擎换成 `pi-rust`（1.6.0 中是独立的 ACP 进程；自 1.7.0 起在 `zypi` 进程内，见第 3 阶段），已在 1.6.0 发布；桌面应用与 VS Code 插件待定。第一轮部分对比见 [`docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md`](docs/benchmarks/PI-RUST-V1-RM5-2026-12-08.md)；完整对比尚未完成 |
 | 第 0 阶段 | Windows x86_64 的 `zypi` 预编译版（审计 RM-15）：原生 Windows 能构建，CI 在 Windows 上跑单元测试，Release 流程会构建它 | 仓库内**已完成**（2026-12-01）；从 1.3.0 起发布 |
 | 第 3 阶段 | `zypi` 在自己的进程里调用 Rust 引擎（不再启动 ACP 子进程） | **完成**（2026-12-18），在 1.7.0 中发布。ACP 子进程作为开关保留（`ZYCODE_AGENT_TRANSPORT=acp`）。`zypi attach` 移到第 4 阶段，原生 `/tree` 没有做。决定、计划与门禁结果见 [`docs/specs/2026-12-15-phase3-in-process-pi-rust.md`](docs/specs/2026-12-15-phase3-in-process-pi-rust.md) |
-| 第 4 阶段 | 远程中继与移动端应用，以及 `zypi attach`（从第 3 阶段移来） | `zypi attach` 在 1.8.0 中发布。**已定**（2026-12-22）：做移动端应用，先做 Android；加入 `zypi attach --remote`。两者都在计划中，还没有代码；远程中继仍为提案。计划（草稿）：[`docs/specs/2026-12-22-phase4-remote-and-mobile-plan.md`](docs/specs/2026-12-22-phase4-remote-and-mobile-plan.md) |
+| 第 4 阶段 | 远程中继与移动端应用，以及 `zypi attach`（从第 3 阶段移来） | `zypi attach` 在 1.8.0 中发布。**已定**（2026-12-22）：做移动端应用，先做 Android；加入 `zypi attach --remote`。`zypi attach --remote` 已在仓库中，尚未发布（[使用方法](docs/REMOTE-ACCESS.md)，英文），还没有人在两台真实电脑上试过；移动端应用还没有代码；远程中继仍为提案。计划（草稿）：[`docs/specs/2026-12-22-phase4-remote-and-mobile-plan.md`](docs/specs/2026-12-22-phase4-remote-and-mobile-plan.md) |
 
 **计划中**表示范围已明确。**提案**表示计划已写成，但设计决策尚未做出，且[计划审计](docs/AUDIT/AUDIT-ROADMAP-2026-11-27.md)列出了尚未解决的设计问题。暂无且不计划提供 macOS `x86_64` 版 `zypi`，`zypi` 亦没有自动更新。
 

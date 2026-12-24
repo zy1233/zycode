@@ -1,6 +1,6 @@
 # Phase 4 远程通道：协议设计与威胁清单（草稿）
 
-> **状态**（2026-12-23）：§2 至 §6 的代码已写好（计划的 B1 至 B4、C1 与 C2）：daemon 有监听口，默认关闭；`zycode-client` 能配对与连接。还没有命令让用户使用它（C3）。§7（A3）与 §8（A6）已合并。中继与推送没有代码。这是[执行计划](2026-12-22-phase4-remote-and-mobile-plan.md) M4.0 的 A1 与 A2。
+> **状态**（2026-12-24）：§2 至 §6 的代码已写好（计划的 B1 至 B4、C1 至 C4）：daemon 有监听口，默认关闭；`zycode-client` 能配对与连接。`zypi attach --remote` 使用它。用户文档是 [`docs/REMOTE-ACCESS.md`](../REMOTE-ACCESS.md)（C5）。§7（A3）与 §8（A6）已合并。中继与推送没有代码。这是[执行计划](2026-12-22-phase4-remote-and-mobile-plan.md) M4.0 的 A1 与 A2。
 >
 > **用户已经定的**（2026-12-22）：做手机 App；直连与中继共用一个 Noise 通道，监听口不做 TLS；安全审计最简化，以后有需要再专门加固；先做 Android；加入 `zypi attach --remote`。
 >

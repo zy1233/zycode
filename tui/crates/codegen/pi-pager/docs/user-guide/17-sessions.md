@@ -51,10 +51,21 @@ When you quit `zypi`, it detaches from the session. A turn that runs continues i
 
 If the connection to the daemon stops, `zypi` connects again for 60 seconds. If the daemon stopped, `zypi` starts it again and opens the session again. If `zypi` cannot connect, it writes a message in the chat. The session is still in the daemon: run `zypi attach <id>` again.
 
-Limits:
+If another client answers a permission question or a form first, `zypi` closes it.
 
-- `zypi attach` connects only to the daemon on this computer. A connection to a daemon on another computer is not available yet.
-- If another client answers a permission question first, the question stays in `zypi` until you answer it or the turn ends. The daemon ignores the second answer.
+### Another computer
+
+`zypi` can attach to the daemon of another computer that this one is paired with. The agent, its files and its commands stay on that computer.
+
+| Task | How |
+| --- | --- |
+| Pair with the computer that made a link | Run `zypi attach --pair '<link>' --cwd <folder on that computer>` one time. |
+| Start a new session there | Run `zypi attach --remote <computer> --cwd <folder on that computer>`. |
+| Attach to a session there again | Run `zypi attach --remote <computer> <id>`. |
+
+Remote access is off until the other computer turns it on. The page [Use zycode from another computer](https://github.com/zy1233/zycode/blob/main/docs/REMOTE-ACCESS.md) has all the steps: Tailscale, WireGuard or your local network, the firewall, the pairing link, and how to take the access away.
+
+When the network goes away, the session goes on, and `zypi` connects again as long as it runs. `zypi` does not start a daemon on another computer.
 
 ## What a session keeps
 
