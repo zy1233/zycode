@@ -1,5 +1,5 @@
 """The parts of MCP Apps (``pi_agent_cli.mcp_apps``, X17) that need no MCP server. The whole way is
-in ``packages/pi-mcp/tests/test_mcp_apps.py``."""
+in ``packages/pi-mcp/tests/test_app_pages.py``."""
 
 from __future__ import annotations
 
