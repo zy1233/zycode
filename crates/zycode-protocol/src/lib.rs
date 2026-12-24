@@ -26,3 +26,7 @@ pub use snapshot::*;
 pub use subagent::*;
 pub use user_mcp::{acp_mcp_servers, expand_env_placeholders};
 pub use workspace::*;
+
+/// Capability key in `_meta["pi/capabilities"]` for model-authored `iui` interactive UI blocks
+/// (ACP extension X18, `docs/specs/2026-12-24-intelligent-ui-design.md`).
+pub const ACP_INTELLIGENT_UI_CAPABILITY: &str = "intelligentUi";

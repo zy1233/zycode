@@ -188,7 +188,25 @@ pub struct PromptOptions {
     /// The PDD Kit bridge loaded this session's environment ([`crate::pdd_kit::prompt_block`]):
     /// its text, after `append_system_prompt`.
     pub pdd_kit: Option<String>,
+    /// The client supports Intelligent UI (`_meta["pi/capabilities"]["intelligentUi"]`, X18):
+    /// append compact authoring guidance for ```` ```iui ```` blocks.
+    pub intelligent_ui: bool,
 }
+
+/// Compact guidance for Intelligent UI (`docs/specs/2026-12-24-intelligent-ui-design.md`).
+/// Keep in sync with `INTELLIGENT_UI_PROMPT` in `packages/pi-agent-cli/pi_agent_cli/factory.py`.
+pub const INTELLIGENT_UI_PROMPT: &str = "\
+## Interactive UI (`iui` blocks)
+This client renders fenced ```iui code blocks as native interactive UI widgets inline in your reply.
+Use an `iui` block only when an interactive control, comparison, calculator, chart, or tabbed view makes the answer clearer than plain Markdown; keep ordinary answers as Markdown.
+
+Inside ```iui:
+- Optional reactive state lines at the top: `const [x, setX] = useState(initial)`
+- JSX tree composed from these primitives:
+  - Layout: `<Card title=\"...\" subtitle=\"...\">`, `<Row>`, `<Col>`, `<Grid cols={2}>`, `<Divider />`
+  - Display: `<Text variant=\"body|muted|bold|mono|heading\" tone=\"default|ok|warn|danger|accent\">`, `<Badge label=\"...\" tone=\"...\" />`, `<Metric label=\"...\" value=\"...\" delta=\"...\" tone=\"...\" />`, `<Progress label=\"...\" value={n} max={100} />`, `<Table columns=\"A,B\"><Tr cells=\"1,2\" /></Table>`, `<BarChart items=\"A:10; B:25\" unit=\"ms\" />`, `<Diff title=\"...\" before=\"...\" after=\"...\" />`
+  - Interactive: `<Button label=\"...\" variant=\"primary|secondary|ghost\" onClick={() => setX(x + 1)} />`, `<Slider label=\"...\" value={x} min={1} max={20} onChange={setX} />`, `<Tabs value={tab} options=\"A,B\" onChange={setTab} />`, `<TabPanel when={tab == \"A\">...</TabPanel>`
+- Expressions support arithmetic, comparisons, ternary (`c ? a : b`), string interpolation (`\"{x} items\"`), and pure helpers: `round`, `floor`, `ceil`, `abs`, `min`, `max`, `clamp`, `fixed`, `pct`, `pad2`, `hour12`, `len`. Do not use arbitrary JS APIs, `fetch`, or raw HTML.";
 
 /// `_load_prompt_file`: the project's file (only when `include_project`), else the one in
 /// `<home>/agent/`. A file that is there and cannot be read is an error, as in Python.
@@ -287,6 +305,7 @@ pub fn load_prompt_files(
         swarm_mode: false,
         plan_mode: None,
         pdd_kit: None,
+        intelligent_ui: false,
     })
 }
 
@@ -410,6 +429,7 @@ fn build_coding_prompt(cwd: &Path, tools: &[&str], options: &PromptOptions) -> S
     let append_section: String = [
         options.append_system_prompt.as_deref(),
         options.pdd_kit.as_deref(),
+        options.intelligent_ui.then_some(INTELLIGENT_UI_PROMPT),
     ]
     .into_iter()
     .flatten()
@@ -898,5 +918,22 @@ mod tests {
             assert_eq!(prompt.matches(VERIFIED_CLAIMS_GUIDELINE).count(), 1);
             assert!(prompt.contains(&line), "{prompt}");
         }
+    }
+
+    #[test]
+    fn intelligent_ui_prompt_is_included_only_when_negotiated() {
+        let cwd = Path::new("/work");
+        let without = build_system_prompt(cwd, &["read"], &PromptOptions::default());
+        assert!(!without.contains(INTELLIGENT_UI_PROMPT));
+
+        let with = build_system_prompt(
+            cwd,
+            &["read"],
+            &PromptOptions {
+                intelligent_ui: true,
+                ..PromptOptions::default()
+            },
+        );
+        assert!(with.contains(INTELLIGENT_UI_PROMPT));
     }
 }

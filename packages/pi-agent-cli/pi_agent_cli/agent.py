@@ -205,6 +205,15 @@ def _client_supports_form_questions(capabilities: ClientCapabilities | None) -> 
     return getattr(elicitation, "form", None) is not None
 
 
+def _client_supports_intelligent_ui(capabilities: ClientCapabilities | None) -> bool:
+    """Whether the client opted into X18 Intelligent UI via ``clientCapabilities._meta``."""
+    if capabilities is None:
+        return False
+    meta = capabilities.field_meta or {}
+    pi_caps = meta.get("pi/capabilities")
+    return isinstance(pi_caps, Mapping) and pi_caps.get("intelligentUi") is True
+
+
 _installed_version = installed_version
 
 
@@ -396,6 +405,8 @@ class PiAcpAgent(Agent):
                     "blocks": ["facts", "table", "files", "checklist"],
                     # X16: live sub-agent stream and permission origin attribution.
                     "subagentStream": True,
+                    # X18: model-authored ``iui`` interactive UI blocks in Markdown.
+                    "intelligentUi": True,
                 }
             },
         )
@@ -1837,6 +1848,9 @@ class PiAcpAgent(Agent):
                 self._elicit if _client_supports_form_questions(self._client_capabilities) else None
             ),
             plan=plan_host if has_plan or plan.on else None,
+            intelligent_ui=(
+                _client_supports_intelligent_ui(self._client_capabilities) and has_plan
+            ),
         )
         # The client's servers, then those of ``[pdd_kit]`` that it did not pass (as pi-rust).
         servers = client_mcp_servers(mcp_servers)

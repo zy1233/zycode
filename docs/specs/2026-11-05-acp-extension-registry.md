@@ -62,6 +62,7 @@ For an item that is in use and fails a rule, `docs/DESIGN.md` section 8.5 says: 
 | X15 | `_meta["pi/blocks"]`: structured result blocks of a tool call (`facts`, `table`, `files`, `checklist`) | key in `tool_call_update` | agent to client | in use (2026-12-22; `docs/specs/2026-12-21-structured-result-blocks.md`) |
 | X16 | `_meta["pi/subagentEvents"]` and `_meta["pi/origin"]`: live sub-agent transcripts, usage, status, and permission attribution | keys in `tool_call_update` and `session/request_permission` `toolCall` | agent to client | in use (2026-12-22; `docs/specs/2026-12-22-swarm-live-observability.md`) |
 | X17 | `_meta["pi/mcpApp"]`, `pi/session/mcp_app_open`, `pi/session/mcp_app_close`: the page of an MCP tool (MCP Apps) | key in `tool_call_update` + requests | agent to client (key), client to agent (requests) | in use, `pi-rust` only, off by default (2026-12-24; `docs/MCP-APPS.md`) |
+| X18 | `_meta["pi/capabilities"]["intelligentUi"]`: client/agent capability for model-authored `iui` interactive blocks in Markdown | capability key in `initialize` | bidirectional | in use, VS Code first (2026-12-24; `docs/specs/2026-12-24-intelligent-ui-design.md`) |
 
 Registered in another spec: the terminal login (`clientCapabilities.auth.terminal`, `_meta["terminal-auth"]`, the authentication method `pi-setup`). Zed defines the first two. The spec `docs/specs/2026-10-28-acp-terminal-auth-setup-design.md` (section 3.2) describes all three. They are not repeated here.
 
@@ -257,6 +258,15 @@ Paths of the pager are relative to `tui/crates/codegen/pi-pager/src/`. Paths of 
 - **Tests.** `crates/zycode-mcp/tests/apps.rs`, `crates/zycode-acp/tests/mcp_apps.rs` (with `tests/data/mcp_app_host_test.mjs`), `zycode-protocol` `mcp_app::tests`, the daemon's `a_local_client_opens_the_page_of_an_mcp_tool` and its test of the remote refusal, `apps/zycode-app/McpApps.test.tsx`.
 - **Status.** In use, `pi-rust` only. It does not meet rule 2 (a Python side): the owner decided on 2026-12-24 to do the desktop app and the Rust engine first.
 
+### X18. `_meta["pi/capabilities"]["intelligentUi"]` (Intelligent UI)
+
+- **Capability.** Bidirectional capability in `initialize`: the client sends `clientCapabilities._meta["pi/capabilities"]["intelligentUi"] = true` when it can render model-authored ```` ```iui ```` interactive blocks in assistant Markdown; the agent answers with `agentCapabilities._meta["pi/capabilities"]["intelligentUi"] = true`.
+- **Wire.** No new RPC methods or `_meta` keys on `session/update`. When negotiated for an interactive session (not sub-agents, headless `-p`, or chat gateway), the agent appends compact authoring guidance for ```` ```iui ```` fenced blocks to the system prompt. Replies flow over standard `agent_message_chunk` Markdown and replay automatically via `session/load`.
+- **Type.** `ACP_INTELLIGENT_UI_CAPABILITY` in `crates/zycode-protocol/src/lib.rs`; streaming parser & zero-`eval` runtime in `vscode/src/core/intelligent-ui.ts`.
+- **Sent by / Read by.** Client: `vscode/src/core/acp-connection.ts` (`initialize`). Engines: `crates/zycode-acp/src/{agent,system_prompt}.rs` (`pi-rust`) and `packages/pi-agent-cli/pi_agent_cli/{agent,factory,system_prompt}.py` (`pi-python`).
+- **Tests.** `crates/zycode-acp/src/system_prompt.rs`, `packages/pi-agent-cli/tests/test_acp_agent.py`, `vscode/test/intelligent-ui.test.ts`, and `vscode/test/webview.test.ts`.
+- **Status.** In use (2026-12-24; `docs/specs/2026-12-24-intelligent-ui-design.md`). Meets all five admission rules.
+
 ## 4. The admission check
 
 Each cell says how the item stands against the five rules. "Harmless" means: a client that does not know the item ignores it, and the agent works without it.
@@ -280,6 +290,7 @@ Each cell says how the item stands against the five rules. "Harmless" means: a c
 | X15 | meets: ACP's tool call `content` is text, a diff or a terminal, with no structured result | yes | yes | yes (`ResultBlock` in `zycode-protocol`, the pager's copy in `pi-acp-lib/src/extensions/blocks.rs`) | announced (`_meta["pi/capabilities"]["blocks"]`, with the kinds); harmless (a client that does not know the key or a kind shows the text) |
 | X16 | meets: ACP v1 has no live sub-agent transcript/usage stream or structured permission origin | yes | yes | yes (`SubagentEvent`, `ApprovalOrigin` in `zycode-protocol`) | announced (`_meta["pi/capabilities"]["subagentStream"]`); harmless (clients that do not know the keys show text and prompts as before) |
 | X17 | meets: ACP v1 has no page of a tool call | **no Python side**: the owner put the Rust engine first (2026-12-24); the Python agent does not announce it | yes | yes (`McpAppRef` and the requests in `zycode-protocol`) | negotiated both ways (`_meta["pi/capabilities"]["mcpApps"]`); harmless (a client that does not know the key shows the text) |
+| X18 | meets: ACP v1 has no capability to negotiate model-authored interactive UI blocks | yes (capability + prompt injection + test) | yes | yes (`ACP_INTELLIGENT_UI_CAPABILITY` in `zycode-protocol`) | negotiated both ways (`_meta["pi/capabilities"]["intelligentUi"]`); harmless (clients that do not announce it receive normal Markdown) |
 
 Result. Four items fail rule 1 (X1, X4, X7, X8). Each of them has a decision that keeps it (section 3). Six items have a Rust party (X1, X2, X4, X5, X7, X8) and none of them has its type in `pi-acp-lib`. No item is negotiated in `initialize`: the `initialize` response of the agent has no `_meta` (plan item 1.P5). Rule 3 is met by this document. The owner decided on 2026-11-05 that rules 4 and 5 apply to new items only (section 7), so the gap in rules 4 and 5 does not change any item.
 

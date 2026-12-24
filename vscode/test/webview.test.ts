@@ -2856,4 +2856,58 @@ describe.skipIf(!chrome || !built)("webview: P1 images, insertMention, saveAll, 
     });
     expect((out.afterPaste as { size: number }).size).toBeLessThan(2_100_000);
   });
+
+  it("renders streaming iui blocks interactively, preserves state across chunks, and toggles source (X18)", () => {
+    const part1 = [
+      "Intro text.",
+      "",
+      "```iui",
+      "const [count, setCount] = useState(3)",
+      '<Card title="Counter">',
+      '  <Metric label="Count" value="{count}" />',
+      '  <Button label="+1" onClick={() => setCount(count + 1)} />',
+    ].join("\n");
+    const part2 = [
+      "",
+      '  <Table columns="Item,Total">',
+      '    <Tr cells="Doubled,{count * 2}" />',
+      "  </Table>",
+      "</Card>",
+      "```",
+    ].join("\n");
+    const out = run(
+      `${state}
+      state({});
+      host({ type: "agentText", messageId: "m1", text: ${lit(part1)} });
+      host({ type: "turnEnd" });
+      const beforeClick = document.querySelector(".iui-metric-val")?.textContent;
+      document.querySelector(".iui-btn")?.click();
+      const afterClick = document.querySelector(".iui-metric-val")?.textContent;
+      host({ type: "agentText", messageId: "m1", text: ${lit(part2)} });
+      host({ type: "turnEnd" });
+      const afterStreamMetric = document.querySelector(".iui-metric-val")?.textContent;
+      const afterStreamCell = [...document.querySelectorAll(".iui-table td")].map((td) => td.textContent);
+      const toggle = document.querySelector(".iui-source-toggle");
+      toggle?.click();
+      const sourceHiddenAfterToggle = document.querySelector(".iui-source")?.hidden;
+      const stageHiddenAfterToggle = document.querySelector(".iui-stage")?.hidden;
+      window.__result = {
+        beforeClick,
+        afterClick,
+        afterStreamMetric,
+        afterStreamCell,
+        sourceHiddenAfterToggle,
+        stageHiddenAfterToggle,
+      };`,
+    );
+    expect(out).toMatchObject({
+      ok: true,
+      beforeClick: "3",
+      afterClick: "4",
+      afterStreamMetric: "4",
+      afterStreamCell: ["Doubled", "8"],
+      sourceHiddenAfterToggle: false,
+      stageHiddenAfterToggle: true,
+    });
+  });
 });

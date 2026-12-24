@@ -1,6 +1,8 @@
 import { cleanCodeLine, codeLanguageLabel } from "../core/copy.js";
+import { isIntelligentUiLang } from "../core/intelligent-ui.js";
 import { inlineText, type Align, type Block, type Inline } from "../core/markdown.js";
 import { isSafeLink } from "../core/protocol.js";
+import { renderIntelligentUiBlock, type IntelligentUiStore } from "./intelligent-ui-dom.js";
 
 type Child = Node | string | null | undefined | false;
 
@@ -344,7 +346,12 @@ export function tokenizeCodeLine(line: string, lang?: string): Node[] {
   return nodes;
 }
 
-function blockNodes(block: Block): Node[] {
+export interface RenderBlocksOptions {
+  iuiStore?: IntelligentUiStore;
+  iuiKeyOffset?: number;
+}
+
+function blockNodes(block: Block, index: number, opts?: RenderBlocksOptions): Node[] {
   switch (block.t) {
     case "p":
       return block.tight ? inlineNodes(block.inline) : [el("p", {}, ...inlineNodes(block.inline))];
@@ -353,6 +360,10 @@ function blockNodes(block: Block): Node[] {
       return [el(tag, {}, ...inlineNodes(block.inline))];
     }
     case "code": {
+      if (isIntelligentUiLang(block.lang)) {
+        const key = String((opts?.iuiKeyOffset ?? 0) + index);
+        return [renderIntelligentUiBlock(block.text, key, opts?.iuiStore)];
+      }
       const langLabel = codeLanguageLabel(block.lang);
       const copyAria = block.lang ? `Copy ${block.lang} code` : "Copy code";
       const head = el(
@@ -363,8 +374,8 @@ function blockNodes(block: Block): Node[] {
       );
       const codeEl = el("code");
       const lines = block.text.split("\n");
-      lines.forEach((line, index) => {
-        if (index > 0) codeEl.append(document.createTextNode("\n"));
+      lines.forEach((line, lineIndex) => {
+        if (lineIndex > 0) codeEl.append(document.createTextNode("\n"));
         const lineEl = el("span", { class: "code-line" }, ...tokenizeCodeLine(line, block.lang));
         if (line.trim() !== "") {
           lineEl.append(copyButton(cleanCodeLine(line, block.lang), "Copy line", "line-copy", ""));
@@ -392,6 +403,6 @@ function blockNodes(block: Block): Node[] {
 }
 
 /** Builds DOM nodes from parsed Markdown. It never sets `innerHTML`. */
-export function renderBlocks(blocks: Block[]): Node[] {
-  return blocks.flatMap(blockNodes);
+export function renderBlocks(blocks: Block[], opts?: RenderBlocksOptions): Node[] {
+  return blocks.flatMap((block, index) => blockNodes(block, index, opts));
 }

@@ -52,6 +52,7 @@ import { throttle, type Scheduler, type Throttled } from "../core/throttle.js";
 import { checklistMark, type ResultBlockView } from "../core/tool-blocks.js";
 import { progressRows, progressSummary } from "../core/tool-progress.js";
 import { copyButton, el, highlightedText, renderBlocks } from "./dom.js";
+import { createIntelligentUiStore, type IntelligentUiStore } from "./intelligent-ui-dom.js";
 
 interface PersistedWebviewState {
   draft: string;
@@ -235,6 +236,10 @@ type MessageEntry = {
   stream: MarkdownStream;
   /** The number of child nodes of `text` that show the frozen blocks of `stream`. */
   frozenNodes: number;
+  /** The number of frozen Markdown blocks (used for stable Intelligent UI block keys). */
+  frozenBlocks: number;
+  /** Preserves Intelligent UI runtime state across streaming tail re-renders. */
+  iuiStore: IntelligentUiStore;
   /** The thought text that `thought` shows now. */
   drawnThought: string;
   /** Draws `raw.text` into `text`. */
@@ -1131,12 +1136,24 @@ function drawText(entry: MessageEntry): void {
   entry.drawn = entry.raw.text;
   // Only the tail is built again. The nodes of the frozen blocks stay, with a text selection in them.
   const update = entry.stream.update(entry.raw.text);
-  if (update.reset) entry.frozenNodes = 0;
+  if (update.reset) {
+    entry.frozenNodes = 0;
+    entry.frozenBlocks = 0;
+  }
   const node = entry.text;
   while (node.childNodes.length > entry.frozenNodes) node.lastChild?.remove();
-  const frozen = renderBlocks(update.frozen);
-  node.append(...frozen, ...renderBlocks(update.tail));
+  const frozen = renderBlocks(update.frozen, {
+    iuiStore: entry.iuiStore,
+    iuiKeyOffset: entry.frozenBlocks,
+  });
+  const tailOffset = entry.frozenBlocks + update.frozen.length;
+  const tail = renderBlocks(update.tail, {
+    iuiStore: entry.iuiStore,
+    iuiKeyOffset: tailOffset,
+  });
+  node.append(...frozen, ...tail);
   entry.frozenNodes += frozen.length;
+  entry.frozenBlocks = tailOffset;
   // A draw that waited changed the height after the message that asked for it was handled.
   scrollToEnd();
 }
@@ -1180,6 +1197,8 @@ function agentMessage(id: string): MessageEntry {
       drawn: "",
       stream: new MarkdownStream(),
       frozenNodes: 0,
+      frozenBlocks: 0,
+      iuiStore: createIntelligentUiStore(),
       drawnThought: "",
       draw: throttle(() => drawText(created), DRAW_INTERVAL_MS, scheduler),
       drawThought: throttle(() => drawThoughtText(created), DRAW_INTERVAL_MS, scheduler),

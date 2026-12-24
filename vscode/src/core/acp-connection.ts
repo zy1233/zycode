@@ -220,7 +220,7 @@ export class AcpConnection {
         auth: { terminal: true },
         // Form questions (`ask_user_question`): the chat shows them as a card.
         elicitation: { form: {} },
-        _meta: { "pi/capabilities": { steer: true, btw: true } },
+        _meta: { "pi/capabilities": { steer: true, btw: true, intelligentUi: true } },
       },
       clientInfo: { name: "zycode-vscode", title: "zycode for VS Code", version: clientVersion },
     });
