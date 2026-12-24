@@ -180,7 +180,8 @@ def probe(engine: str, args: argparse.Namespace) -> smoke.Result:
             return result
         link = ask_daemon(desk / "home", "zycode/remote/pair_start")["link"]
         lost = zypi("--pair", link, "--cwd", str(desk / "missing"))
-        result.check("the pairing link works", lost.wait_for(r"Paired with \S+", 20))
+        # On the screen for some milliseconds only: then zypi opens its full-screen view.
+        result.check("the pairing link works", lost.wait_for_output("Paired with ", 20))
         saved = laptop / "home" / "remote" / "computers.json"
         computers = json.loads(saved.read_text(encoding="utf-8"))
         name = computers["computers"][0]["name"]
