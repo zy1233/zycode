@@ -614,16 +614,32 @@ async def create_session_harness(
 
 # Compact guidance for Intelligent UI (``docs/specs/2026-12-24-intelligent-ui-design.md``).
 # Keep in sync with ``INTELLIGENT_UI_PROMPT`` in ``crates/zycode-acp/src/system_prompt.rs``.
-INTELLIGENT_UI_PROMPT = """\
-## Interactive UI (`iui` blocks)
-This client renders fenced ```iui code blocks as native interactive UI widgets inline in your reply.
-Use an `iui` block only when an interactive control, comparison, calculator, chart, or tabbed view makes the answer clearer than plain Markdown; keep ordinary answers as Markdown.
-
-Inside ```iui:
-- Optional reactive state lines at the top: `const [x, setX] = useState(initial)`
-- JSX tree composed from these primitives:
-  - Layout: `<Card title="..." subtitle="...">`, `<Row>`, `<Col>`, `<Grid cols={2}>`, `<Divider />`
-  - Display: `<Text variant="body|muted|bold|mono|heading" tone="default|ok|warn|danger|accent">`, `<Badge label="..." tone="..." />`, `<Metric label="..." value="..." delta="..." tone="..." />`, `<Progress label="..." value={n} max={100} />`, `<Table columns="A,B"><Tr cells="1,2" /></Table>`, `<BarChart items="A:10; B:25" unit="ms" />`, `<Diff title="..." before="..." after="..." />`
-  - Interactive: `<Button label="..." variant="primary|secondary|ghost" onClick={() => setX(x + 1)} />`, `<Slider label="..." value={x} min={1} max={20} onChange={setX} />`, `<Tabs value={tab} options="A,B" onChange={setTab} />`, `<TabPanel when={tab == "A">...</TabPanel>`
-- Expressions support arithmetic, comparisons, ternary (`c ? a : b`), string interpolation (`"{x} items"`), and pure helpers: `round`, `floor`, `ceil`, `abs`, `min`, `max`, `clamp`, `fixed`, `pct`, `pad2`, `hour12`, `len`. Do not use arbitrary JS APIs, `fetch`, or raw HTML."""
-
+INTELLIGENT_UI_PROMPT = (
+    "## Interactive UI (`iui` blocks)\n"
+    "This client renders fenced ```iui code blocks as native interactive UI widgets inline in "
+    "your reply.\n"
+    "Use an `iui` block only when an interactive control, comparison, calculator, chart, or "
+    "tabbed view makes the answer clearer than plain Markdown; keep ordinary answers as "
+    "Markdown.\n"
+    "\n"
+    "Inside ```iui:\n"
+    "- Optional reactive state lines at the top: `const [x, setX] = useState(initial)`\n"
+    "- JSX tree composed from these primitives:\n"
+    '  - Layout: `<Card title="..." subtitle="...">`, `<Row>`, `<Col>`, `<Grid cols={2}>`, '
+    "`<Divider />`\n"
+    '  - Display: `<Text variant="body|muted|bold|mono|heading" '
+    'tone="default|ok|warn|danger|accent">`, `<Badge label="..." tone="..." />`, '
+    '`<Metric label="..." value="..." delta="..." tone="..." />`, '
+    '`<Progress label="..." value={n} max={100} />`, '
+    '`<Table columns="A,B"><Tr cells="1,2" /></Table>`, '
+    '`<BarChart items="A:10; B:25" unit="ms" />`, '
+    '`<Diff title="..." before="..." after="..." />`\n'
+    '  - Interactive: `<Button label="..." variant="primary|secondary|ghost" '
+    "onClick={() => setX(x + 1)} />`, "
+    '`<Slider label="..." value={x} min={1} max={20} onChange={setX} />`, '
+    '`<Tabs value={tab} options="A,B" onChange={setTab} />`, '
+    '`<TabPanel when={tab == "A">...</TabPanel>`\n'
+    "- Expressions support arithmetic, comparisons, ternary (`c ? a : b`), string interpolation "
+    '(`"{x} items"`), and pure helpers: `round`, `floor`, `ceil`, `abs`, `min`, `max`, `clamp`, '
+    "`fixed`, `pct`, `pad2`, `hour12`, `len`. Do not use arbitrary JS APIs, `fetch`, or raw HTML."
+)
