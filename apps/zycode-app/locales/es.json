@@ -736,6 +736,7 @@
     "cu": {
       "title": "Control del equipo (cua-driver)",
       "description": "Automatización de escritorio en segundo plano mediante cua-driver (pi-computer-use-py). Se guarda solo en agent.toml y viene desactivada por defecto. En modo ask, las herramientas de observación envían capturas al proveedor sin avisar; JSONL y ACP las sustituyen por marcadores.",
+      "pythonOnly": "Solo el motor Python tiene control del equipo, y esta aplicación usa el motor Rust. Para usarlo, define engine = \"python\" en [agent] de agent.toml y abre una sesión nueva.",
       "binary": "cua-driver: %{path}",
       "notFound": "no encontrado en PATH",
       "enabled": "Activado (requiere reiniciar sesiones para aplicar)",

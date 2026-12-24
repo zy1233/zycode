@@ -232,6 +232,20 @@ impl PythonWorkerConfig {
         }
         program("pi-rust".to_owned())
     }
+
+    /// Whether [`Self::program`] names a file that is there: the path itself, or for a bare
+    /// name a file of that name in a folder of `PATH`. It does not start the program.
+    pub fn program_exists(&self) -> bool {
+        let program = Path::new(&self.program);
+        if program.components().count() > 1 {
+            return program.is_file();
+        }
+        let name = format!("{}{}", self.program, std::env::consts::EXE_SUFFIX);
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path)
+                .any(|dir| dir.join(&self.program).is_file() || dir.join(&name).is_file())
+        })
+    }
 }
 
 /// Only when the running executable itself lives inside `<checkout>/crates/target/<profile>/...`

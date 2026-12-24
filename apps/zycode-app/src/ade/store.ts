@@ -689,6 +689,9 @@ export function createAdeStore() {
         protocolMismatch.set(null);
       });
       pushLog(`connected daemon epoch=${hs.daemon_epoch} engine=${hs.engine_default}`);
+      if (hs.rust_missing) {
+        pushLog("this daemon has no pi-rust program: new sessions run on the Python engine");
+      }
       refreshEnvInfo(chosenHome);
       await Promise.all([
         refreshDaemonStatus(),

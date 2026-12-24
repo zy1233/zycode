@@ -379,7 +379,10 @@ export interface HandshakeResponse {
   daemon_version: string;
   protocol_version: string;
   compatible: boolean;
+  /** The engine of the sessions that this app opens, not the default of the daemon. */
   engine_default: string;
+  /** The app wants `rust`, and the daemon found no `pi-rust`: its sessions run on `python`. */
+  rust_missing?: boolean;
 }
 
 export interface DaemonStatusResponse {

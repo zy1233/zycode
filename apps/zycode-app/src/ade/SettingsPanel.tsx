@@ -1296,6 +1296,11 @@ export function SettingsPanel(props: { store: AdeStore; updater?: Updater }) {
               <View class="flex-1 min-w-0 gap-0.5">
                 <Text class="text-sm font-semibold text-foreground">{t("settings.cu.title")}</Text>
                 <Text class="text-xs text-muted-foreground">{t("settings.cu.description")}</Text>
+                {store.daemonEngine() === "rust" ? (
+                  <Text testID="settings-cu-engine-note" class="text-xs text-muted-foreground">
+                    {t("settings.cu.pythonOnly")}
+                  </Text>
+                ) : null}
                 <Text class="text-xs text-muted-foreground">
                   {t("settings.cu.binary", {
                     path: cfg()?.cua_driver_binary ?? t("settings.cu.notFound"),

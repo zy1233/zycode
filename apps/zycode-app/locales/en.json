@@ -736,6 +736,7 @@
     "cu": {
       "title": "Computer Use (cua-driver)",
       "description": "Background desktop automation via cua-driver (pi-computer-use-py). Stored in home agent.toml only and disabled by default. Observation tools send screenshots to your model provider without prompting in ask mode; session JSONL and ACP updates replace screenshots with placeholders.",
+      "pythonOnly": "Only the Python engine has Computer Use, and this app runs the Rust engine. To use it, set engine = \"python\" in [agent] of agent.toml, then open a new session.",
       "binary": "cua-driver: %{path}",
       "notFound": "not found on PATH",
       "enabled": "Enabled (requires agent session restart to apply)",

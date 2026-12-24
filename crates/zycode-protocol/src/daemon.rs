@@ -48,6 +48,10 @@ pub struct HandshakeResponse {
     pub protocol_version: String,
     pub compatible: bool,
     pub engine_default: String,
+    /// Whether the daemon found a `pi-rust` program, so that a session can ask for
+    /// `engine = "rust"`. A daemon of 1.10.0 or older does not say it (false).
+    #[serde(default)]
+    pub rust_available: bool,
     /// The scope the daemon gave this connection (`local` or `remote`).
     #[serde(default = "default_client_scope")]
     pub client_scope: String,

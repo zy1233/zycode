@@ -229,7 +229,7 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
   );
 
   test(
-    "ADE E2E 3: drives real pi-python ACP worker (pi_agent_cli) through standalone zycode-daemon (prompt + X10 /btw + RM-3 diff)",
+    "ADE E2E 3: drives the real default engine (pi-rust, an ACP worker) through standalone zycode-daemon (prompt + X10 /btw + RM-3 diff)",
     async () => {
       const app = await open("./App.tsx", DESKTOP);
       if (!app.shows("id:ade-py-sandbox-btn")) {
@@ -240,18 +240,18 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
       try {
         await app.press("id:ade-py-sandbox-btn");
         await app.waitUntil(
-          () => app.texts().some((t) => t.includes("Daemon Online (python)")),
+          () => app.texts().some((t) => t.includes("Daemon Online (rust)")),
           { timeout: 20000 },
         );
         await app.waitUntil(
           () =>
-            app.texts().some((t) => t.startsWith("status=idle |") && t.includes("engine=python")) &&
+            app.texts().some((t) => t.startsWith("status=idle |") && t.includes("engine=rust")) &&
             app.texts().some((t) => t.includes("Untrusted · 0 git spawns")),
           { timeout: 15000 },
         );
 
-        // 1. Send prompt to REAL pi_agent_cli over ACP stdio and verify live streamed reply in <List>.
-        await app.type("id:chat-composer", "hello real pi-python ADE");
+        // 1. Send prompt to the REAL pi-rust over ACP stdio and verify live streamed reply in <List>.
+        await app.type("id:chat-composer", "hello real pi-rust ADE");
         await app.press("id:chat-send-btn");
         await app.waitUntil(
           () => app.texts().some((t) => t.includes("Hello from mock")),
@@ -264,19 +264,19 @@ describe("Phase 1 Desktop ADE E2E (real zycode-daemon over Local IPC)", () => {
           { timeout: 10000 },
         );
 
-        // 2. Run X10 /btw side chat against REAL pi_agent_cli (_pi/session/btw + _pi/btw_update).
+        // 2. Run X10 /btw side chat against the REAL pi-rust (_pi/session/btw + _pi/btw_update).
         await app.press("id:btw-toggle-btn");
         await app.waitUntil(() => app.shows("id:btw-drawer"), { timeout: 5000 });
-        await app.type("id:btw-input", "side check via real pi-python");
+        await app.type("id:btw-input", "side check via real pi-rust");
         await app.press("id:btw-send-btn");
         await app.waitUntil(
           () =>
-            app.texts().some((t) => t.includes("Q: side check via real pi-python")) &&
+            app.texts().some((t) => t.includes("Q: side check via real pi-rust")) &&
             app.texts().filter((t) => t.includes("Hello from mock")).length >= 2,
           { timeout: 15000 },
         );
 
-        // 3. Verify RM-3 untrusted guard -> explicit trust -> real DiffView under python engine.
+        // 3. Verify RM-3 untrusted guard -> explicit trust -> real DiffView under the rust engine.
         await app.press("id:nav-ade-diff");
         await app.waitUntil(() => app.shows("id:rm3-trust-guard"), { timeout: 10000 });
         await app.press("id:rm3-grant-trust-btn");

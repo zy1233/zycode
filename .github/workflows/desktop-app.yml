@@ -26,6 +26,9 @@ on:
       - "crates/zycode-protocol/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
+      # `pi-rust`, the engine of the app's sessions, is in the package.
+      - "crates/zycode-acp/**"
+      - "crates/zycode-mcp/**"
       - "packaging/desktop/**"
       - ".github/workflows/desktop-app.yml"
   push:
@@ -35,6 +38,9 @@ on:
       - "crates/zycode-protocol/**"
       - "crates/zycode-client/**"
       - "crates/zycode-daemon/**"
+      # `pi-rust`, the engine of the app's sessions, is in the package.
+      - "crates/zycode-acp/**"
+      - "crates/zycode-mcp/**"
       - "packaging/desktop/**"
       - ".github/workflows/desktop-app.yml"
   workflow_dispatch:
@@ -308,10 +314,10 @@ jobs:
           pip install -e . -e "./packages/pi-agent-harness" -e "./packages/pi-agent-cli"
           echo "PI_E2E_PYTHON=$(which python)" >> "$GITHUB_ENV"
 
-      - name: Build standalone zycode-daemon for ADE E2E tests
+      - name: Build standalone zycode-daemon & pi-rust for ADE E2E tests
         if: ${{ !inputs.skip_tests }}
         working-directory: crates
-        run: cargo build --bin zycode-daemon
+        run: cargo build --bin zycode-daemon --bin pi-rust
 
       - name: Check Rust nshm & TSX types
         run: nsh check apps/zycode-app
@@ -327,9 +333,9 @@ jobs:
           ${{ matrix.target == 'macos' && '--sign -' || '' }}
           -o apps/zycode-app/dist/${{ matrix.target }}
 
-      - name: Build release zycode-daemon for desktop bundle
+      - name: Build release zycode-daemon & pi-rust for desktop bundle
         working-directory: crates
-        run: cargo build --release --bin zycode-daemon
+        run: cargo build --release --bin zycode-daemon --bin pi-rust
 
       - name: Fetch SHA-256 verified standalone zycode-agent (${{ matrix.target }})
         if: inputs.tag == '' && !inputs.agent_from_artifact
@@ -402,12 +408,13 @@ jobs:
           fi
           ls -lh vscode/bin/
 
-      - name: Co-locate zycode-daemon & zycode-agent and archive packaged app (Unix)
+      - name: Co-locate zycode-daemon, pi-rust & zycode-agent and archive packaged app (Unix)
         if: matrix.target != 'windows'
         shell: bash
         run: |
           set -euo pipefail
           DAEMON="crates/target/release/zycode-daemon"
+          PI_RUST="crates/target/release/pi-rust"
           AGENT="vscode/bin/zycode-agent"
           DIST="apps/zycode-app/dist/${{ matrix.target }}"
           OUT="apps/zycode-app/dist/upload-${{ matrix.target }}"
@@ -417,6 +424,7 @@ jobs:
           if [ "${{ matrix.target }}" = "linux" ]; then
             test -d "$DIST/zycode"
             cp "$DAEMON" "$DIST/zycode/zycode-daemon"
+            cp "$PI_RUST" "$DIST/zycode/pi-rust"
             cp "$AGENT" "$DIST/zycode/zycode-agent"
             if [ -d vscode/bin/_internal ]; then
               rm -rf "$DIST/zycode/_internal"
@@ -425,7 +433,7 @@ jobs:
             # The OFL asks that the license goes with the fonts that the app holds.
             mkdir -p "$DIST/zycode/licenses"
             cp apps/zycode-app/assets/fonts/*-OFL.txt "$DIST/zycode/licenses/"
-            chmod +x "$DIST/zycode/zycode-daemon" "$DIST/zycode/zycode-agent" "$DIST/zycode/zycode"
+            chmod +x "$DIST/zycode/zycode-daemon" "$DIST/zycode/pi-rust" "$DIST/zycode/zycode-agent" "$DIST/zycode/zycode"
             tar -C "$DIST" -czf "$OUT/zycode-linux.tar.gz" zycode
           fi
           if [ "${{ matrix.target }}" = "macos" ]; then
@@ -433,6 +441,7 @@ jobs:
             for app_bundle in "$DIST"/*.app; do
               if [ -d "$app_bundle/Contents/MacOS" ]; then
                 cp "$DAEMON" "$app_bundle/Contents/MacOS/zycode-daemon"
+                cp "$PI_RUST" "$app_bundle/Contents/MacOS/pi-rust"
                 rm -rf "$app_bundle/Contents/MacOS/zycode-agent" "$app_bundle/Contents/Resources/zycode-agent"
                 if [ -d vscode/bin/_internal ]; then
                   # A one-folder agent (zycode-agent + _internal/) cannot be in Contents/MacOS: there
@@ -472,10 +481,11 @@ jobs:
                 fi
                 mkdir -p "$app_bundle/Contents/Resources/licenses"
                 cp apps/zycode-app/assets/fonts/*-OFL.txt "$app_bundle/Contents/Resources/licenses/"
-                chmod +x "$app_bundle/Contents/MacOS/zycode-daemon" "$app_bundle/Contents/MacOS/zycode-agent"
-                # Re-sign bundle ad-hoc after injecting daemon + agent so Apple Silicon does not SIGKILL.
+                chmod +x "$app_bundle/Contents/MacOS/zycode-daemon" "$app_bundle/Contents/MacOS/pi-rust" "$app_bundle/Contents/MacOS/zycode-agent"
+                # Re-sign bundle ad-hoc after injecting daemon + pi-rust + agent so Apple Silicon does not SIGKILL.
                 codesign --force --deep --sign - "$app_bundle"
                 codesign --verify --deep --strict "$app_bundle"
+                "$app_bundle/Contents/MacOS/pi-rust" --version
                 if [ -d "$app_bundle/Contents/Resources/zycode-agent/_internal" ]; then
                   # Start the agent through the link: macOS accepts the signatures, and the
                   # bootloader finds _internal/ next to the program.
@@ -492,12 +502,13 @@ jobs:
           fi
           ls -lh "$OUT"
 
-      - name: Bundle zycode-daemon.exe & zycode-agent.exe into Windows installer & smoke-verify
+      - name: Bundle zycode-daemon.exe, pi-rust.exe & zycode-agent.exe into Windows installer & smoke-verify
         if: matrix.target == 'windows'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $daemon = "crates\target\release\zycode-daemon.exe"
+          $piRust = "crates\target\release\pi-rust.exe"
           $agent = "vscode\bin\zycode-agent.exe"
           $dist = "apps\zycode-app\dist\windows"
           $appDir = Join-Path $dist "zycode"
@@ -506,12 +517,14 @@ jobs:
           $out = "apps\zycode-app\dist\upload-windows"
 
           if (-not (Test-Path $daemon)) { throw "Missing release daemon: $daemon" }
+          if (-not (Test-Path $piRust)) { throw "Missing release pi-rust: $piRust" }
           if (-not (Test-Path $agent)) { throw "Missing verified standalone agent: $agent" }
           if (-not (Test-Path (Join-Path $appDir "zycode.exe"))) { throw "Missing packaged app: $appDir\zycode.exe" }
           if (-not (Test-Path $iss)) { throw "Missing Inno Setup script: $iss" }
 
-          # Inject zycode-daemon.exe and zycode-agent.exe beside zycode.exe before compiling the Inno Setup installer.
+          # Inject zycode-daemon.exe, pi-rust.exe and zycode-agent.exe beside zycode.exe before compiling the Inno Setup installer.
           Copy-Item $daemon (Join-Path $appDir "zycode-daemon.exe") -Force
+          Copy-Item $piRust (Join-Path $appDir "pi-rust.exe") -Force
           Copy-Item $agent (Join-Path $appDir "zycode-agent.exe") -Force
           $agentInternal = "vscode\bin\_internal"
           if (Test-Path $agentInternal) {
@@ -529,7 +542,7 @@ jobs:
           Remove-Item (Join-Path $dist "Output") -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item (Join-Path $dist "zycode.zip") -Force -ErrorAction SilentlyContinue
 
-          # Locate Inno Setup 6 compiler (ISCC.exe) and rebuild zycode-setup.exe with daemon + agent included.
+          # Locate Inno Setup 6 compiler (ISCC.exe) and rebuild zycode-setup.exe with daemon + pi-rust + agent included.
           $isccCmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
           $iscc = if ($isccCmd) { $isccCmd.Source } else { $null }
           if (-not $iscc) {
@@ -550,7 +563,7 @@ jobs:
             throw "Rebuilt installer missing under $dist\Output or $dist"
           }
 
-          # Smoke-test silent installation and verify zycode.exe + zycode-daemon.exe + zycode-agent.exe are installed side-by-side.
+          # Smoke-test silent installation and verify zycode.exe + zycode-daemon.exe + pi-rust.exe + zycode-agent.exe are installed side-by-side.
           $smokeDir = Join-Path $env:RUNNER_TEMP "zycode-install-smoke"
           if (Test-Path $smokeDir) { Remove-Item $smokeDir -Recurse -Force }
           $installProc = Start-Process -FilePath $rebuiltSetup -ArgumentList @(
@@ -565,15 +578,19 @@ jobs:
           }
           $installedApp = Join-Path $smokeDir "zycode.exe"
           $installedDaemon = Join-Path $smokeDir "zycode-daemon.exe"
+          $installedPiRust = Join-Path $smokeDir "pi-rust.exe"
           $installedAgent = Join-Path $smokeDir "zycode-agent.exe"
           if (-not (Test-Path $installedApp)) { throw "zycode.exe missing after install in $smokeDir" }
           if (-not (Test-Path $installedDaemon)) { throw "zycode-daemon.exe missing after install in $smokeDir" }
+          if (-not (Test-Path $installedPiRust)) { throw "pi-rust.exe missing after install in $smokeDir" }
           if (-not (Test-Path $installedAgent)) { throw "zycode-agent.exe missing after install in $smokeDir" }
           if ((Test-Path "vscode\bin\_internal") -and -not (Test-Path (Join-Path $smokeDir "_internal"))) {
             throw "_internal missing after install in $smokeDir"
           }
           & $installedDaemon --version
           if ($LASTEXITCODE -ne 0) { throw "Installed zycode-daemon.exe --version failed ($LASTEXITCODE)" }
+          & $installedPiRust --version
+          if ($LASTEXITCODE -ne 0) { throw "Installed pi-rust.exe --version failed ($LASTEXITCODE)" }
           $uninst = Join-Path $smokeDir "unins000.exe"
           if (Test-Path $uninst) {
             Start-Process -FilePath $uninst -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait | Out-Null
@@ -629,7 +646,7 @@ jobs:
           set -euo pipefail
           BIN=$(find apps/zycode-app/dist/linux -maxdepth 3 -type f -executable -name 'zycode' | head -n 1)
           test -n "$BIN"
-          ls -lh "$BIN" "$(dirname "$BIN")/zycode-daemon" "$(dirname "$BIN")/zycode-agent"
+          ls -lh "$BIN" "$(dirname "$BIN")/zycode-daemon" "$(dirname "$BIN")/pi-rust" "$(dirname "$BIN")/zycode-agent"
           ldd "$BIN" | head -n 30
           timeout 5s xvfb-run -a "$BIN" || [ $? -eq 124 ]
 

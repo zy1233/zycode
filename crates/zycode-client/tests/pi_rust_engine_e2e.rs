@@ -108,6 +108,8 @@ async fn the_daemon_drives_pi_rust_and_pi_python_continues_the_chat() {
     let client = ZycodeClient::connect_home(&home, "e2e-rust-engine")
         .await
         .expect("connect");
+    // The desktop app asks for `rust` only from a daemon that says it has `pi-rust`.
+    assert!(client.handshake().rust_available);
     let created = client
         .create_session(CreateSessionRequest {
             cwd: work.to_string_lossy().into_owned(),

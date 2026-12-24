@@ -3,7 +3,7 @@
 
 The app updates itself from these archives (docs/specs/2026-12-15-desktop-app-auto-update.md):
 `nsh update-manifest` lists them in a signed `latest.json`. Each holds one directory, the app,
-with `zycode-daemon` and `zycode-agent` beside the app's executable, as the installers have them:
+with `zycode-daemon`, `pi-rust` and `zycode-agent` beside the app's executable, as the installers have them:
 
 - Linux: ``zycode-<version>-linux-x86_64.tar.gz`` holding ``zycode/``;
 - macOS: ``zycode-<version>-macos-aarch64.tar.gz`` holding ``zycode.app/`` (links kept, no
@@ -46,12 +46,13 @@ def resources_dir(app: Path, platform: str) -> Path:
 
 
 def companions(app: Path, platform: str) -> list[Path]:
-    """The programs that must be in the app: the app's own, the daemon and the agent."""
+    """The programs that must be in the app: the app's own, the daemon and the two engines."""
     if platform.startswith("macos-"):
         macos = app / "Contents" / "MacOS"
-        return [macos / "zycode-daemon", macos / "zycode-agent"]
+        return [macos / name for name in ("zycode-daemon", "pi-rust", "zycode-agent")]
     exe = ".exe" if platform.startswith("windows-") else ""
-    return [app / f"zycode{exe}", app / f"zycode-daemon{exe}", app / f"zycode-agent{exe}"]
+    programs = ("zycode", "zycode-daemon", "pi-rust", "zycode-agent")
+    return [app / f"{name}{exe}" for name in programs]
 
 
 def check_layout(app: Path, platform: str, app_id: str | None) -> list[str]:

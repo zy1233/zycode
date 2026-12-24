@@ -66,9 +66,11 @@ pub struct DaemonConfig {
     pub ring_config: RingConfig,
     /// Use in-process [`MockWorker`] instead of spawning ACP workers.
     pub use_mock_engine: bool,
-    /// The engine of a session whose request names none (`--engine`). The warm standby
-    /// worker is one of this engine.
+    /// The engine of a session whose request names none (`--engine`).
     pub default_engine: Engine,
+    /// The engine of the warm standby worker (`--standby`; `None`: the default engine). The
+    /// desktop app asks for its own engine by name in each request, so it sets this one too.
+    pub standby_engine: Option<Engine>,
     /// Command used to spawn `pi-python` ACP workers when `use_mock_engine == false`.
     pub python_worker: PythonWorkerConfig,
     /// Command used to spawn `pi-rust` ACP workers when `use_mock_engine == false`.
@@ -92,6 +94,7 @@ impl Default for DaemonConfig {
             ring_config: RingConfig::default(),
             use_mock_engine: false,
             default_engine: Engine::default(),
+            standby_engine: None,
             python_worker: PythonWorkerConfig::discover(),
             rust_worker: PythonWorkerConfig::discover_rust(),
             ahp: None,
@@ -118,6 +121,8 @@ pub struct DaemonState {
     ring_config: RingConfig,
     use_mock_engine: bool,
     default_engine: Engine,
+    standby_engine: Engine,
+    rust_available: bool,
     python_worker: PythonWorkerConfig,
     rust_worker: PythonWorkerConfig,
     sessions: Mutex<HashMap<String, ManagedSession>>,
@@ -140,6 +145,11 @@ impl DaemonState {
         } else {
             self.default_engine.as_str()
         }
+    }
+
+    /// Whether a `pi-rust` program was found when the daemon started.
+    pub fn rust_available(&self) -> bool {
+        self.rust_available
     }
 
     fn worker_config(&self, engine: Engine) -> &PythonWorkerConfig {
@@ -174,7 +184,7 @@ impl DaemonState {
         Ok((name.to_owned(), (!self.use_mock_engine).then_some(engine)))
     }
 
-    /// Pre-warm one ACP worker process of the default engine in the background.
+    /// Pre-warm one ACP worker process of the standby engine in the background.
     pub async fn ensure_warm_standby(&self) {
         if self.use_mock_engine || self.is_shutting_down() {
             return;
@@ -183,7 +193,7 @@ impl DaemonState {
         if guard.is_some() || self.is_shutting_down() {
             return;
         }
-        let cfg = self.worker_config(self.default_engine).clone();
+        let cfg = self.worker_config(self.standby_engine).clone();
         let home = self.home.clone();
         *guard = Some(tokio::spawn(async move {
             PreparedPythonChild::spawn_standby(&cfg, &home).await
@@ -196,7 +206,7 @@ impl DaemonState {
         &self,
         engine: Engine,
     ) -> Result<PreparedPythonChild, EngineError> {
-        if engine != self.default_engine {
+        if engine != self.standby_engine {
             return PreparedPythonChild::spawn_and_initialize(
                 self.worker_config(engine),
                 &self.home,
@@ -1064,6 +1074,8 @@ impl DaemonServer {
             ring_config: config.ring_config,
             use_mock_engine: config.use_mock_engine,
             default_engine: config.default_engine,
+            standby_engine: config.standby_engine.unwrap_or(config.default_engine),
+            rust_available: config.rust_worker.program_exists(),
             python_worker: config.python_worker,
             rust_worker: config.rust_worker,
             sessions: Mutex::new(HashMap::new()),

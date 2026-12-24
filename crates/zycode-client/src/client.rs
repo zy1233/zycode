@@ -250,6 +250,7 @@ impl ZycodeClient {
                 protocol_version: String::new(),
                 compatible: false,
                 engine_default: String::new(),
+                rust_available: false,
                 client_scope: String::new(),
             },
             tasks: vec![writer, reader],

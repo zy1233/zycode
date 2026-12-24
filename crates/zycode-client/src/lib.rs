@@ -3,6 +3,7 @@
 
 pub mod client;
 pub mod discovery;
+pub mod engine;
 pub mod projection;
 
 use std::time::Duration;
@@ -15,6 +16,7 @@ pub use discovery::{
     ConnectOptions, StopOutcome, daemon_is_older, daemon_running, discover_or_spawn,
     read_discovery, spawn_detached_daemon, stop_daemon, wait_for_daemon_exit,
 };
+pub use engine::{ENGINE_ENV, SessionEngine, app_engine, session_engine};
 pub use projection::{ClientSessionProjection, ProjectionGap};
 
 #[derive(Debug, Error)]

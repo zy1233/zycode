@@ -19,8 +19,8 @@ use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use zycode_client::{
-    ClientError, ClientSessionProjection, ConnectOptions, ZycodeClient, discover_or_spawn,
-    stop_daemon,
+    ClientError, ClientSessionProjection, ConnectOptions, ENGINE_ENV, ZycodeClient, app_engine,
+    discover_or_spawn, session_engine, stop_daemon,
 };
 use zycode_protocol::{
     AgentConfigUpdateRequest, ApprovalRespondRequest, AttachRequest, BtwRequest,
@@ -29,8 +29,8 @@ use zycode_protocol::{
     HandoffOpenRequest, InitialConfigRequest, McpServerConfig, PromptAttachment,
     QuestionRespondRequest, SkillsConfigSummary, SteerRequest, WorkspaceCreatePrRequest,
     WorkspaceRevertRequest, daemon_discovery_path, daemon_ipc_endpoint, inspect_agent_config,
-    migrate_legacy_home, resolve_home, save_computer_use_config, save_initial_agent_config,
-    trust_store_path,
+    migrate_legacy_home, read_agent_engine, resolve_home, save_computer_use_config,
+    save_initial_agent_config, trust_store_path,
 };
 
 /// Shared multi-threaded Tokio runtime driving `zycode_client` Local IPC sockets off the UI thread.
@@ -740,6 +740,8 @@ fn copy_text_to_os_clipboard(text: &str) -> bool {
 #[class]
 pub struct ZycodeNativeClient {
     client: Option<Arc<ZycodeClient>>,
+    /// The home of the connected daemon: `agent.toml` there can name the engine.
+    home: Option<PathBuf>,
     daemon_epoch: String,
     engine_default: String,
     projections: HashMap<String, ClientSessionProjection>,
@@ -754,6 +756,7 @@ impl ZycodeNativeClient {
     pub fn new() -> Self {
         Self {
             client: None,
+            home: None,
             daemon_epoch: String::new(),
             engine_default: String::new(),
             projections: HashMap::new(),
@@ -774,7 +777,7 @@ impl ZycodeNativeClient {
         self.daemon_epoch.clone()
     }
 
-    /// Default engine advertised by the connected daemon (`"python"` or `"mock"`).
+    /// The engine of the sessions that the app opens in the connected daemon (`"rust"`, `"python"` or `"mock"`).
     #[getter]
     pub fn engine_default(&self) -> String {
         self.engine_default.clone()
@@ -1062,6 +1065,7 @@ impl ZycodeNativeClient {
         permission_mode: Option<String>,
     ) -> Result<String, JsError> {
         let client = require_client(&this)?;
+        let engine = engine_for_request(&this, &client, None)?;
         let req = zycode_protocol::LoadSessionRequest {
             session_id,
             cwd: cwd
@@ -1070,7 +1074,7 @@ impl ZycodeNativeClient {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned),
             permission_mode,
-            engine: None,
+            engine: Some(engine),
         };
         let resp = run_on_rt(async move { client.load_session(req).await }).await?;
         serde_json::to_string(&resp).map_err(|e| JsError::Error(e.to_string()))
@@ -1085,10 +1089,11 @@ impl ZycodeNativeClient {
         permission_mode: Option<String>,
     ) -> Result<String, JsError> {
         let client = require_client(&this)?;
+        let engine = engine_for_request(&this, &client, engine)?;
         let req = CreateSessionRequest {
             cwd,
             session_id,
-            engine,
+            engine: Some(engine),
             permission_mode,
             ..Default::default()
         };
@@ -1107,10 +1112,11 @@ impl ZycodeNativeClient {
         worktree_path: Option<String>,
     ) -> Result<String, JsError> {
         let client = require_client(&this)?;
+        let engine = engine_for_request(&this, &client, engine)?;
         let req = CreateSessionRequest {
             cwd,
             session_id,
-            engine,
+            engine: Some(engine),
             permission_mode,
             workspace_root,
             worktree_path,
@@ -1863,13 +1869,30 @@ impl ZycodeNativeClient {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The engine that a session request of the app names: what the caller gave, else the engine of
+/// the app ([`session_engine`]), read again for each request so that a change of `agent.toml`
+/// counts for the next session.
+fn engine_for_request(
+    this: &Instance<ZycodeNativeClient>,
+    client: &ZycodeClient,
+    asked: Option<String>,
+) -> Result<String, JsError> {
+    if let Some(name) = asked.filter(|name| !name.trim().is_empty()) {
+        return Ok(name);
+    }
+    let home = this.with(|state| state.home.clone()).unwrap_or_default();
+    session_engine(client.handshake(), &home)
+        .map(|engine| engine.name)
+        .map_err(JsError::Error)
+}
+
 /// Whether the app may stop the daemon when it ends, if no other client is attached: no turn runs,
 /// no approval waits, and no paired device can need it later (Phase 4, step C1).
 fn nobody_needs(status: &DaemonStatusResponse) -> bool {
     status.active_turns == 0 && status.pending_approvals == 0 && !status.remote_access
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn connect_inner(
     this: Instance<ZycodeNativeClient>,
     home: Option<String>,
@@ -1908,6 +1931,22 @@ async fn connect_inner(
             extra_args.push(py.to_string_lossy().into_owned());
         }
     }
+    let home_dir = home
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| resolve_home(None).map(|h| h.read_path));
+    if !mock_engine.unwrap_or(false)
+        && let Ok(engine) = app_engine(
+            std::env::var(ENGINE_ENV).ok().as_deref(),
+            home_dir.as_deref().and_then(read_agent_engine).as_deref(),
+        )
+    {
+        // The app names its engine in each request; the warm worker is of that engine too.
+        extra_args.push("--standby".to_owned());
+        extra_args.push(engine.to_owned());
+    }
     if let Some(secs) = idle_timeout_secs {
         extra_args.push("--idle-timeout-secs".to_owned());
         extra_args.push(secs.to_string());
@@ -1938,13 +1977,22 @@ async fn connect_inner(
         Ok(connected)
     })
     .await?;
-    let hs = connected.handshake().clone();
+    let mut hs = connected.handshake().clone();
+    let chosen = home_dir
+        .as_deref()
+        .and_then(|home| session_engine(&hs, home).ok());
+    // What the app shows is the engine of its own sessions, not the default of the daemon.
+    if let Some(chosen) = &chosen {
+        hs.engine_default = chosen.name.clone();
+    }
+    let rust_missing = chosen.is_some_and(|c| c.rust_missing);
     let mut changes = connected.subscribe_sessions_changed();
     let client_arc = Arc::new(connected);
     let pump_client = Arc::clone(&client_arc);
 
     this.with_mut(|state| {
         state.client = Some(client_arc);
+        state.home = home_dir;
         state.daemon_epoch = hs.daemon_epoch.clone();
         state.engine_default = hs.engine_default.clone();
         state.projections.clear();
@@ -1986,7 +2034,10 @@ async fn connect_inner(
         }
     });
 
-    serde_json::to_string(&hs).map_err(|e| JsError::Error(e.to_string()))
+    let mut answer = serde_json::to_value(&hs).map_err(|e| JsError::Error(e.to_string()))?;
+    // The app wants `rust` and this daemon has no `pi-rust`: the TSX side says so in its log.
+    answer["rust_missing"] = json!(rust_missing);
+    Ok(answer.to_string())
 }
 
 /// What the pump of a session tells the TSX side about the next item of its channel.

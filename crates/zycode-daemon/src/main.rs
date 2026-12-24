@@ -28,6 +28,7 @@ OPTIONS:
     --pi-use-mock               Pass PI_USE_MOCK=1 to spawned agent workers
     --python-bin <PATH>         Path to Python executable for the Python worker
     --engine <python|rust>      Default worker engine
+    --standby <python|rust>     Engine of the warm standby worker (default: --engine)
     --rust-bin <PATH>           Path to pi-rust executable for the Rust worker
     -V, --version               Print version information and exit
     -h, --help                  Print this help message and exit";
@@ -112,6 +113,16 @@ async fn main() -> ExitCode {
                     Some(engine) => cfg.default_engine = engine,
                     None => {
                         eprintln!("zycode-daemon: --engine must be python or rust, not {val:?}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
+            "--standby" => {
+                let val = args.next().unwrap_or_default();
+                match Engine::parse(&val) {
+                    Some(engine) => cfg.standby_engine = Some(engine),
+                    None => {
+                        eprintln!("zycode-daemon: --standby must be python or rust, not {val:?}");
                         return ExitCode::FAILURE;
                     }
                 }

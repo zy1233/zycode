@@ -736,6 +736,7 @@
     "cu": {
       "title": "Contrôle d'ordinateur (cua-driver)",
       "description": "Automatisation de bureau en arrière-plan via cua-driver (pi-computer-use-py). Stocké uniquement dans agent.toml et désactivé par défaut. En mode ask, les outils d'observation envoient des captures au fournisseur sans confirmation ; JSONL et ACP les remplacent par des espaces réservés.",
+      "pythonOnly": "Seul le moteur Python propose le contrôle d'ordinateur, et cette application utilise le moteur Rust. Pour l'utiliser, définissez engine = \"python\" dans [agent] de agent.toml, puis ouvrez une nouvelle session.",
       "binary": "cua-driver : %{path}",
       "notFound": "introuvable dans PATH",
       "enabled": "Activé (redémarrage des sessions requis)",

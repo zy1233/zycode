@@ -2175,6 +2175,17 @@ pub fn read_daemon_idle_timeout_secs(home_dir: &Path) -> Option<u64> {
     u64::try_from(secs).ok()
 }
 
+/// Read `[agent].engine` from `<home>/agent.toml`, then from `<home>/config.toml`, as `zypi`
+/// does. `None`: no file names one. The value is as written; the caller checks it.
+pub fn read_agent_engine(home_dir: &Path) -> Option<String> {
+    ["agent.toml", "config.toml"].iter().find_map(|name| {
+        let raw = std::fs::read_to_string(home_dir.join(name)).ok()?;
+        let table = toml::from_str::<toml::Table>(&raw).ok()?;
+        let engine = table.get("agent")?.as_table()?.get("engine")?.as_str()?;
+        Some(engine.to_owned())
+    })
+}
+
 /// Read `[daemon].remote_always_approve` from `<home>/agent.toml`: may a remote client (the
 /// chat gateway) put a session in `always-approve`? Off unless it is `true` (chat gateway
 /// design §13.8, the user, 2026-12-10). It is in the home, never in a project.

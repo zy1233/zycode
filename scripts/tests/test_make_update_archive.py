@@ -42,7 +42,7 @@ def _nsh_resources(res: Path) -> None:
 
 def linux_app(root: Path) -> Path:
     app = root / "zycode"
-    for name in ("zycode", "zycode-daemon", "zycode-agent"):
+    for name in ("zycode", "zycode-daemon", "pi-rust", "zycode-agent"):
         _write(app / name, "#!/bin/sh\n", 0o755)
     _write(app / "_internal" / "lib.so", "lib")
     _nsh_resources(app / "nsh")
@@ -54,6 +54,7 @@ def macos_app(root: Path) -> Path:
     macos = app / "Contents" / "MacOS"
     _write(macos / "zycode", "bin", 0o755)
     _write(macos / "zycode-daemon", "bin", 0o755)
+    _write(macos / "pi-rust", "bin", 0o755)
     agent = app / "Contents" / "Resources" / "zycode-agent" / "zycode-agent"
     _write(agent, "bin", 0o755)
     os.symlink("../Resources/zycode-agent/zycode-agent", macos / "zycode-agent")
@@ -67,7 +68,7 @@ def macos_app(root: Path) -> Path:
 
 def windows_app(root: Path) -> Path:
     app = root / "zycode"
-    for name in ("zycode.exe", "zycode-daemon.exe", "zycode-agent.exe"):
+    for name in ("zycode.exe", "zycode-daemon.exe", "pi-rust.exe", "zycode-agent.exe"):
         _write(app / name, "MZ")
     _write(app / "_internal" / "python312.dll", "dll")
     _nsh_resources(app / "nsh")
@@ -101,7 +102,7 @@ def test_linux_archive_holds_one_directory_with_its_modes(tmp_path):
         names = tar.getnames()
         assert {n.split("/")[0] for n in names} == {"zycode"}
         assert "zycode/nsh/assets/nsh-updater.json" in names
-        for program in ("zycode", "zycode-daemon", "zycode-agent"):
+        for program in ("zycode", "zycode-daemon", "pi-rust", "zycode-agent"):
             info = tar.getmember(f"zycode/{program}")
             assert info.mode & stat.S_IXUSR, program
         assert all(m.uid == 0 and m.uname == "" for m in tar.getmembers())
@@ -149,9 +150,11 @@ def test_an_app_without_its_update_configuration_is_refused(tmp_path, capsys):
 def test_an_app_without_the_daemon_or_of_another_id_is_refused(tmp_path, capsys):
     app = windows_app(tmp_path / "dist")
     (app / "zycode-daemon.exe").unlink()
+    (app / "pi-rust.exe").unlink()
     assert run(app, "windows-x86_64", tmp_path / "out", "--id", "other.app") == 1
     err = capsys.readouterr().err
     assert "zycode-daemon.exe is missing" in err
+    assert "pi-rust.exe is missing" in err
     assert "expected 'other.app'" in err
 
 

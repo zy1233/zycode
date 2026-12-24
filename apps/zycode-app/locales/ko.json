@@ -736,6 +736,7 @@
     "cu": {
       "title": "컴퓨터 사용 (cua-driver)",
       "description": "cua-driver(pi-computer-use-py)를 통한 백그라운드 데스크톱 자동화입니다. 홈 agent.toml에만 저장되며 기본적으로 비활성화되어 있습니다. ask 모드에서 관찰 도구는 확인 없이 스크린샷을 모델 제공자에 전송합니다. 세션 JSONL 및 ACP 업데이트에서는 자리 표시자로 대체됩니다.",
+      "pythonOnly": "컴퓨터 사용은 Python 엔진에만 있으며, 이 앱은 Rust 엔진을 실행합니다. 사용하려면 agent.toml의 [agent]에 engine = \"python\"을 설정한 다음 새 세션을 여세요.",
       "binary": "cua-driver: %{path}",
       "notFound": "PATH에서 찾을 수 없음",
       "enabled": "사용함 (적용하려면 에이전트 세션 재시작 필요)",

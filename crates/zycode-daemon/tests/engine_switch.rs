@@ -245,6 +245,65 @@ async fn the_default_engine_can_be_rust() {
     daemon.shutdown().await;
 }
 
+/// `--standby`: the desktop app names `rust` in each request, and the daemon's default stays
+/// `python` for the other clients.
+#[tokio::test]
+async fn the_standby_can_be_another_engine_than_the_default() {
+    let lab = Lab::new();
+    let daemon = DaemonServer::start(DaemonConfig {
+        home: Some(lab.home.clone()),
+        ws_port: 0,
+        idle_timeout: None,
+        use_mock_engine: false,
+        default_engine: Engine::Python,
+        standby_engine: Some(Engine::Rust),
+        python_worker: lab.stub(&lab.python_log),
+        rust_worker: lab.stub(&lab.rust_log),
+        ..DaemonConfig::default()
+    })
+    .await
+    .expect("start daemon");
+    let state = daemon.state();
+    assert_eq!(state.default_engine_name(), "python");
+    until("the rust standby", || {
+        count(&lab.rust_log, "initialize") == 1
+    })
+    .await;
+    assert_eq!(count(&lab.python_log, "start"), 0);
+
+    let rust = state
+        .create_session(lab.create("on-rust", Some("rust")))
+        .await
+        .expect("a rust session");
+    assert_eq!(rust.engine, "rust");
+    // The standby was used, and a new one is made.
+    until("a new rust standby", || count(&lab.rust_log, "start") == 2).await;
+    assert_eq!(count(&lab.python_log, "start"), 0);
+
+    let other = state
+        .create_session(lab.create("no-name", None))
+        .await
+        .expect("a session on the default engine");
+    assert_eq!(other.engine, "python");
+
+    daemon.shutdown().await;
+}
+
+#[test]
+fn a_program_that_is_not_there_is_no_engine() {
+    let dir = TempDir::new().unwrap();
+    let there = dir.path().join("pi-rust");
+    let config = |program: &Path| PythonWorkerConfig {
+        program: program.to_string_lossy().into_owned(),
+        args: Vec::new(),
+        extra_env: Vec::new(),
+    };
+    assert!(!config(&there).program_exists());
+    std::fs::write(&there, "").unwrap();
+    assert!(config(&there).program_exists());
+    assert!(!config(Path::new("no-such-program-of-zycode")).program_exists());
+}
+
 #[tokio::test]
 async fn a_mock_daemon_keeps_every_session_on_the_mock() {
     let lab = Lab::new();

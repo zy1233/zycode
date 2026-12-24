@@ -703,6 +703,7 @@ async fn handle_handshake(
         protocol_version: PROTOCOL_VERSION.to_owned(),
         compatible,
         engine_default: state.default_engine_name().to_owned(),
+        rust_available: state.rust_available(),
         client_scope: if remote {
             CLIENT_SCOPE_REMOTE
         } else {
